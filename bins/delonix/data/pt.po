@@ -14877,8 +14877,8 @@ msgstr "reescreve o ficheiro no lugar em vez de o imprimir"
 msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086)"
 msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086)"
 
-msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086).\n\nThe nine `v1alpha1` groups fold into the six the catalog is born with at `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). The Kinds ADR-0123 retires become their successors: an `Application` a `Pod`, a `Workload` the `Pod` or `VirtualMachine` the load makes of it, and a `Container` written as a Pod (`spec.containers`) a `Pod`; each rewrite is listed with what it changes. Every other document keeps every comment and byte of layout. The old spellings still load with a warning; this is how the warning is made to stop. Prints the result by default; `--write` rewrites the file in place."
-msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086).\n\nOs nove grupos `v1alpha1` fundem-se nos seis com que o catálogo nasce em `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Os Kinds que o ADR-0123 retira passam aos seus sucessores: um `Application` a `Pod`, um `Workload` ao `Pod` ou à `VirtualMachine` que o load faz dele, e um `Container` escrito como Pod (`spec.containers`) a `Pod`; cada reescrita é listada com o que muda. Todos os outros documentos mantêm cada comentário e byte do layout. As grafias antigas ainda carregam com um aviso; é assim que o aviso pára. Imprime o resultado por omissão; `--write` reescreve o ficheiro no lugar."
+msgid "Rewrite an old manifest to the catalog-v1 apiVersions (ADR-0086).\n\nThe nine `v1alpha1` groups fold into the six the catalog is born with at `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). The Kinds ADR-0123 retires become their successors: an `Application` a `Pod`, a `Workload` the `Pod` or `VirtualMachine` the load makes of it, and a `Container` a `Pod` of one member (one with a field no Pod key carries is left as written, and the field named), and an `App` the `Image` whose `build.buildpack` builds it; each rewrite is listed with what it changes. Every other document keeps every comment and byte of layout. The old spellings still load with a warning; this is how the warning is made to stop. Prints the result by default; `--write` rewrites the file in place."
+msgstr "Reescreve um manifesto antigo para as apiVersions do catálogo v1 (ADR-0086).\n\nOs nove grupos `v1alpha1` fundem-se nos seis com que o catálogo nasce em `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`, `gateway`→`networking`, `infrastructure`→`cluster`). Os Kinds que o ADR-0123 retira passam aos seus sucessores: um `Application` a `Pod`, um `Workload` ao `Pod` ou à `VirtualMachine` que o load faz dele, e um `Container` a um `Pod` de um só membro (um que tenha um campo sem chave no Pod fica como foi escrito, e o campo é nomeado), e um `App` ao `Image` cujo `build.buildpack` o constrói; cada reescrita é listada com o que muda. Todos os outros documentos mantêm cada comentário e byte do layout. As grafias antigas ainda carregam com um aviso; é assim que o aviso pára. Imprime o resultado por omissão; `--write` reescreve o ficheiro no lugar."
 
 msgid "what the machine changed since the last apply, every stack"
 msgstr "o que a máquina mudou desde o último apply, em todas as stacks"
@@ -17772,6 +17772,9 @@ msgstr "gitopssource {namespace}/{name} (ver `delonix get gitopssources`)"
 msgid "{n} invalid GitOpsSource spec(s)"
 msgstr "{n} spec(s) de GitOpsSource inválida(s)"
 
+msgid "{n} invalid container name(s)"
+msgstr "{n} nome(s) de container inválido(s)"
+
 msgid "GitOpsSource '{source}' applies its passes into stack '{stack}', the stack this command acts on: a local plan, apply or prune of it sees only this manifest, and would plan everything the passes applied for deletion. Give this stack another name (--name), or set the source's spec.stack to a stack of its own"
 msgstr "a GitOpsSource '{source}' aplica as suas passagens na stack '{stack}', a stack sobre a qual este comando age: um plan, apply ou prune local dela só vê este manifesto, e planearia apagar tudo o que as passagens aplicaram. Dá outro nome a esta stack (--name), ou põe na spec.stack da fonte uma stack só dela"
 
@@ -19817,8 +19820,11 @@ msgstr "'{img}' não tem nenhuma base de dados de pacotes que este scanner leia 
 msgid "no attestations attached to {ref}"
 msgstr "nenhuma attestation anexada a {ref}"
 
-msgid "no provenance cached for '{img}' — build it with `delonix build --provenance` (provenance records the build inputs, so it can only be produced at build time)."
-msgstr "não há proveniência em cache para '{img}' — constrói-a com `delonix build --provenance` (a proveniência regista as entradas da build, por isso só pode ser produzida no momento da build)."
+msgid "provenance cached for '{img}' — build it with `delonix build --provenance` (provenance records the build inputs, so it can only be produced at build time)."
+msgstr "proveniência em cache para '{img}' — constrói-a com `delonix build --provenance` (a proveniência regista as entradas da build, por isso só pode ser produzida no momento da build)."
+
+msgid "registry copy of {img} — it is only in the local store, and attestations and signatures live in a registry. Push it first (`delonix image push {img} REGISTRY/REPO:TAG`), or `delonix image login <registry>` if it is in a private one."
+msgstr "cópia de {img} no registo — só está no store local, e as atestações e as assinaturas vivem num registo. Faz primeiro o push (`delonix image push {img} REGISTO/REPO:TAG`), ou `delonix image login <registo>` se estiver num repositório privado."
 
 msgid "attached provenance attestation {att} to {ref} (subject sha256:{sub})"
 msgstr "anexada a attestation de proveniência {att} a {ref} (subject sha256:{sub})"
@@ -19841,14 +19847,20 @@ msgstr "Comparação de scan · {base} → {target}"
 msgid "no difference in findings"
 msgstr "nenhuma diferença nos achados"
 
-msgid "trust policy {path} is not valid JSON: {err}"
-msgstr "a política de confiança {path} não é JSON válido: {err}"
+msgid "trust policy {path} is not valid JSON: {err} — refused.{removed}"
+msgstr "a política de confiança {path} não é JSON válido: {err} — recusado.{removed}"
 
-msgid "trust policy rule matched but has no 'key' — cannot verify trust"
-msgstr "uma regra da política de confiança correspondeu mas não tem 'key' — não é possível verificar a confiança"
+msgid "trust policy rule matched but has no 'key' — cannot verify trust, refused.{removed}"
+msgstr "uma regra da política de confiança correspondeu mas não tem 'key' — não é possível verificar a confiança, recusado.{removed}"
 
-msgid "trust policy key {key} unreadable: {err}"
-msgstr "a chave {key} da política de confiança não se consegue ler: {err}"
+msgid "trust policy key {key} unreadable: {err} — refused.{removed}"
+msgstr "a chave {key} da política de confiança não se consegue ler: {err} — recusado.{removed}"
+
+msgid " Image removed."
+msgstr " Imagem removida."
+
+msgid " The image could NOT be removed — remove it by hand before retrying."
+msgstr " NÃO foi possível remover a imagem — remova-a à mão antes de tentar de novo."
 
 msgid "→ trust: valid signature for {reference} ({digest})"
 msgstr "→ confiança: assinatura válida para {reference} ({digest})"
@@ -21235,3 +21247,51 @@ msgstr "'{reference}' admitida sem dados de vulnerabilidades, a teu pedido. Para
 
 msgid "image '{reference}' REJECTED by the admission policy: {why}, so the scan cannot tell whether it carries known CVEs (DELONIX_SCAN_ON_PULL={policy}).{removed} Sync the feed (`delonix image scan --update`) and pull again, or accept the risk for this image with DELONIX_SCAN_ACCEPT_UNCOVERED={repo}"
 msgstr "imagem '{reference}' REJEITADA pela política de admissão: {why}, por isso o scan não consegue saber se traz CVEs conhecidas (DELONIX_SCAN_ON_PULL={policy}).{removed} Sincroniza o feed (`delonix image scan --update`) e volta a fazer o pull, ou aceita o risco para esta imagem com DELONIX_SCAN_ACCEPT_UNCOVERED={repo}"
+
+msgid "an empty entrypoint clears the image's, and a Pod's `command: []` means \"the image's\""
+msgstr "um entrypoint vazio apaga o da imagem, e o `command: []` de um Pod quer dizer «o da imagem»"
+
+msgid "`{entry}` has no value; a Pod's env names one"
+msgstr "`{entry}` não tem valor; o env de um Pod indica um"
+
+msgid "it reads a file on the node; a Pod names a `kind: Secret` or `kind: Config` in `envFrom`"
+msgstr "lê um ficheiro no nó; um Pod indica um `kind: Secret` ou um `kind: Config` no `envFrom`"
+
+msgid "`{entry}`: only `source:/target[:ro]` has a Pod form"
+msgstr "`{entry}`: só `origem:/destino[:ro]` tem forma de Pod"
+
+msgid "`{entry}`: a Pod's memory `emptyDir` takes no mount options"
+msgstr "`{entry}`: o `emptyDir` em memória de um Pod não aceita opções de montagem"
+
+msgid "`{user}` is a name; a Pod takes the numeric `runAsUser` and `runAsGroup`"
+msgstr "`{user}` é um nome; um Pod aceita o `runAsUser` e o `runAsGroup` numéricos"
+
+msgid "empty: name a profile, or `unconfined`"
+msgstr "vazio: indica um perfil, ou `unconfined`"
+
+msgid "`{ctx}` is not a complete `user:role:type:level` context"
+msgstr "`{ctx}` não é um contexto `user:role:type:level` completo"
+
+msgid "`{entry}` has no value"
+msgstr "`{entry}` não tem valor"
+
+msgid "a diagnosis run, not desired state: use `delonix container run --detect`"
+msgstr "é uma corrida de diagnóstico, não estado desejado: usa `delonix container run --detect`"
+
+msgid "a Pod has no per-container login block yet"
+msgstr "um Pod ainda não tem um bloco de login por container"
+
+msgid "`{key}` is also a metadata label, with another value"
+msgstr "`{key}` também é uma etiqueta de metadata, com outro valor"
+
+msgid "left as a Container — no Pod key carries {fields}"
+msgstr "fica como Container — nenhuma chave do Pod leva {fields}"
+
+msgid "`{net}`: a Pod always has its own network namespace, on the default bridge or a custom network"
+msgstr "`{net}`: um Pod tem sempre o seu próprio namespace de rede, na bridge por omissão ou numa rede custom"
+
+msgid "`false` runs it in the foreground; a Pod's members always run in the background"
+msgstr "`false` corre-o em primeiro plano; os membros de um Pod correm sempre em segundo plano"
+
+msgid "Image '{name}': `build.buildpack` builds from the source with Cloud Native Buildpacks, and {fields} belong to a Dockerfile build — remove them, or the buildpack"
+msgstr "Image '{name}': o `build.buildpack` constrói a partir da fonte com Cloud Native Buildpacks, e {fields} são de um build com Dockerfile — remove-os, ou remove o buildpack"

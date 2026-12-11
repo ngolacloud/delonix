@@ -26,6 +26,9 @@ delonix-compute = { workspace = true }
 delonix-state = { workspace = true }
 # R3d-e — bin composes the container-create host adapters behind RunResolver.
 delonix-oci = { workspace = true }
+# The pull admission (trust policy, CVE scan on pull) the CLI applies, so a
+# container run through this API does not fetch an image past it.
+delonix-scanner = { workspace = true }
 delonix-volume = { workspace = true }
 delonix-linux = { workspace = true }
 # R3d-e — bin installs the SDN VM-network + linux process-leaves providers into

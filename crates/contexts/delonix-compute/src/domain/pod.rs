@@ -787,6 +787,12 @@ pub struct PodSecurityContext {
     pub privileged: bool,
     #[serde(default, rename = "runAsUser")]
     pub run_as_user: Option<i64>,
+    /// k8s `runAsGroup`: the primary group, composed with `runAsUser` into the
+    /// engine's `uid:gid`. Refused alone — the engine's user takes a group only
+    /// after a user, and a group that silently fell back to the image's would
+    /// read as applied (ADR-0123: what a flat `user: "101:101"` becomes).
+    #[serde(default, rename = "runAsGroup")]
+    pub run_as_group: Option<i64>,
     #[serde(default, rename = "readOnlyRootFilesystem")]
     pub read_only_root_filesystem: bool,
     #[serde(default)]
@@ -836,6 +842,7 @@ pub struct PodSecurityContext {
 pub const POD_SECURITY_CONTEXT_FIELDS: &[&str] = &[
     "privileged",
     "runAsUser",
+    "runAsGroup",
     "readOnlyRootFilesystem",
     "capabilities",
     "appArmorProfile",
@@ -1835,7 +1842,18 @@ pub fn container_to_run_opts(
     if let Some(sc) = &c.security_context {
         privileged = sc.privileged;
         read_only = sc.read_only_root_filesystem;
-        user = sc.run_as_user.map(|u| u.to_string());
+        user = match (sc.run_as_user, sc.run_as_group) {
+            (Some(u), Some(g)) => Some(format!("{u}:{g}")),
+            (Some(u), None) => Some(u.to_string()),
+            (None, Some(_)) => {
+                return Err(Error::Invalid(format!(
+                    "container '{name}': securityContext.runAsGroup needs a runAsUser — \
+                     this engine sets the group as part of the user (`uid:gid`), so a \
+                     group alone would fall back to the image's user and read as applied"
+                )))
+            }
+            (None, None) => None,
+        };
         if let Some(caps) = &sc.capabilities {
             cap_add = caps.add.clone();
             cap_drop = caps.drop.clone();
@@ -2962,6 +2980,19 @@ mod container_security_tests {
         );
     }
 
+    /// `runAsGroup` composes with `runAsUser` into the engine's `uid:gid`,
+    /// the shape a flat `user: "101:101"` is converted to (ADR-0123).
+    #[test]
+    fn run_as_group_joins_the_user_and_is_refused_alone() {
+        let o = opts(&format!(
+            r#"{ONE},"securityContext":{{"runAsUser":101,"runAsGroup":102}}"#
+        ))
+        .expect("opts");
+        assert_eq!(o.user.as_deref(), Some("101:102"));
+        let e = err_of(&format!(r#"{ONE},"securityContext":{{"runAsGroup":102}}"#));
+        assert!(e.contains("runAsGroup needs a runAsUser"), "{e}");
+    }
+
     /// The validator must name exactly the keys the mapping honours. The two
     /// lists were hand-written copies, which is how the warning came to call
     /// `appArmorProfile` unhonoured after it was wired.
@@ -2970,6 +3001,7 @@ mod container_security_tests {
         for key in [
             "privileged",
             "runAsUser",
+            "runAsGroup",
             "readOnlyRootFilesystem",
             "capabilities",
             "appArmorProfile",

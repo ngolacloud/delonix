@@ -33,6 +33,11 @@ delonix-sdn = { workspace = true }
 # `delonix-warm` orchestrator directly (a bin may name an adapter), so the
 # `delonix-cri` interface names no warm-plane type.
 delonix-warm = { workspace = true }
+# The pull admission (trust policy, CVE scan on pull) the CLI applies: the
+# kubelet's `PullImage` fetched images past it. The bin checks the image the
+# engine stored, so it names the image store and the scanner directly.
+delonix-oci = { workspace = true }
+delonix-scanner = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 

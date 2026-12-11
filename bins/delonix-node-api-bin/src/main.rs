@@ -217,6 +217,19 @@ impl RunResolver for HostResolver {
         use delonix_oci::rootfs_user::UserLookupError;
         let images = delonix_oci::ImageStore::open(&self.0)?;
         let announce_pull = |_r: &str| {};
+        // The admission every fetched image goes through (trust, then the CVE
+        // scan), as the CLI applies it, without asking: nobody is at this
+        // server's terminal. A refusal fails the create and takes the image
+        // back out of the store.
+        let admit = |reference: &str, img: &delonix_oci::Image| {
+            delonix_scanner::admission::admit_unattended(&images, reference, img, &self.0)
+                .map(|notes| {
+                    for note in notes {
+                        eprintln!("delonix-node-api: warning: {note}");
+                    }
+                })
+                .map_err(|refused| Error::Invalid(refused.to_string()))
+        };
         // No progress line: run the unpacking straight through.
         let unpacking =
             |prepare: &mut dyn FnMut() -> delonix_model::Result<std::path::PathBuf>| prepare();
@@ -246,9 +259,7 @@ impl RunResolver for HostResolver {
                 store: &images,
                 announce_pull: &announce_pull,
                 pull_events: None,
-                // No admission on this path yet: `DELONIX_SCAN_ON_PULL` and the
-                // trust policy live in the CLI crate. A known gap, not a choice.
-                admit: &|_, _| Ok(()),
+                admit: &admit,
                 unpacking: &unpacking,
                 user_error: &user_error,
             },

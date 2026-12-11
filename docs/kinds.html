@@ -731,15 +731,20 @@ spec:
 # at startup. With `configFiles: true` they would go to /run/config/&lt;key&gt;.
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: demo-app
 spec:
-  image: busybox:latest
-  command: [&quot;sh&quot;, &quot;-c&quot;, &quot;echo LOG_LEVEL=$LOG_LEVEL FEATURE_FLAGS=$FEATURE_FLAGS; sleep 3600&quot;]
-  config:                         # Config names, injected as env
-    - app-tuning
-  configFiles: false              # true =&gt; configs as /run/config/&lt;key&gt; instead of env</code></pre>
+  containers:
+  - image: busybox:latest
+    args:
+    - sh
+    - -c
+    - echo LOG_LEVEL=$LOG_LEVEL FEATURE_FLAGS=$FEATURE_FLAGS; sleep 3600
+    envFrom:
+    - configMapRef:            # Config names, injected as env (configFiles: true =&gt; /run/config/&lt;key&gt;)
+        name: app-tuning
+  restartPolicy: Never</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 3</span><span class='lang-en'><code>spec</code> fields — 3</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>data</code></td><td>object</td><td><span class="req-no">—</span></td><td><code>{}</code></td><td>Inline `KEY: value` pairs — the ConfigMap `data`. In cleartext in the manifest, which is fine: a Config is non-secret by definition (that is the difference from a `Secret`&#x27;s `stringData`, which warns).</td></tr>
 <tr><td><code>fromEnv</code></td><td>FromEnv</td><td><span class="req-no">—</span></td><td>—</td><td>Keys read from the PROCESS&#x27;s environment at apply time — the same two shapes a Secret&#x27;s `fromEnv` accepts (a list of names, or a `key: VAR` mapping).</td></tr>
@@ -1301,7 +1306,7 @@ spec:
 <tr><td><code>cephRgw</code></td><td>CephRgwBlock</td><td><span class="req-no">—</span></td><td>—</td><td>Present for (and only for) `backend: cephRgw`.</td></tr>
 <tr><td><code>external</code></td><td>ExternalBlock</td><td><span class="req-no">—</span></td><td>—</td><td>Present for (and only for) `backend: external`.</td></tr></table></details>
 <h2 id='image'>Image</h2>
-<p class='lang-pt'>Pré-puxa (ou constrói) uma imagem antes dos containers que dependem dela. As imagens VM douradas não têm Kind próprio — geram-se por <code>delonix vm image build</code>.</p><p class='lang-en'>Pre-pulls (or builds) an image before the containers that depend on it. Golden VM images have no Kind of their own — they're built with <code>delonix vm image build</code>.</p>
+<p class='lang-pt'>Pré-puxa (ou constrói) uma imagem antes dos containers que dependem dela. Constrói por Dockerfile ou, com <code>build.buildpack</code>, por Cloud Native Buildpacks (Paketo/Heroku) a partir do código, sem Dockerfile (ADR-0123). As imagens VM douradas não têm Kind próprio — geram-se por <code>delonix vm image build</code>.</p><p class='lang-en'>Pre-pulls (or builds) an image before the containers that depend on it. Golden VM images have no Kind of their own — they're built with <code>delonix vm image build</code>.</p>
 <pre data-file="examples/artifact/image.yaml" data-validated="schema"><code># ============================================================================
 # kind: Image — ensure an image is present: PULL it or BUILD it
 #
@@ -1309,9 +1314,11 @@ spec:
 # idempotent; an image&#x27;s identity is its REFERENCE, not `metadata.name`.
 # `pullSecret` names a `kind: Secret` with the registry credentials — only
 # meaningful with `pull:` (a `build:` produces the image locally and
-# authenticates nowhere, so a pullSecret there is refused). A built image does
-# NOT converge: there is no build cache, every apply rebuilds and replaces the
-# tag.
+# authenticates nowhere, so a pullSecret there is refused). A Dockerfile build
+# does NOT converge: there is no build cache, every apply rebuilds and replaces
+# the tag. A `build.buildpack` build (section 4) DOES: it records what it was
+# built from and rebuilds only when the source, the builder or the run image
+# change.
 #
 # Apply:    delonix stack apply -f examples/artifact/image.yaml
 # ============================================================================
@@ -1372,77 +1379,156 @@ spec:
       - VERSION=1.2.3
       - CHANNEL=stable
     secrets:                         # build-time secrets, `id=&lt;name&gt;,src=&lt;path&gt;`; used with
-      - id=npmrc,src=./npmrc.txt     #     RUN --mount=type=secret,id=npmrc — never lands in a layer</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 3</span><span class='lang-en'><code>spec</code> fields — 3</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
-<tr><td><code>build</code></td><td>BuildSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
-<tr><td><code>pull</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
-<tr><td><code>pullSecret</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>`kind: Secret` holding `username`/`password` for the registry this image is pulled from. Without it the pull uses the machine&#x27;s credential vault (`delonix image login`) — per-MACHINE state that a manifest cannot carry. A `kind: Image` naming a private registry therefore applied cleanly on the host where someone had logged in and failed on every other one, with an authentication error about a registry the manifest never mentioned a credential for. Naming a Secret makes the document self-contained, which is the whole point of GitOps. Only meaningful with `pull:` — a `build:` produces an image locally and authenticates nowhere.</td></tr></table></details>
-<h2 id='app'>App</h2>
-<p class='lang-pt'>Build por Cloud Native Buildpacks (Paketo/Heroku), sem Dockerfile: aponta para o código e o motor detecta a linguagem, constrói e deixa a imagem no store local.</p><p class='lang-en'>Build with Cloud Native Buildpacks (Paketo/Heroku), no Dockerfile: point it at the source and the engine detects the language, builds, and leaves the image in the local store.</p>
-<pre data-file="examples/artifact/app.yaml" data-validated="schema"><code># ============================================================================
-# kind: App — build an application image from source with Cloud Native
-#             Buildpacks, no Dockerfile
-#
-# `image` is the ONLY required field — the tag the built image gets in the
-# LOCAL ImageStore. `source` (default &quot;.&quot;) is relative to where you RUN the
-# command (not to this file), the same convention `kind: Image`&#x27;s
-# `build.context` uses. `builder` selects how the stack is built: `auto`
-# (detect the stack — go.mod, package.json, requirements.txt, … — and use the
-# Paketo builder), `heroku` (the Heroku family), or a custom builder image
-# reference — and a custom builder MAKES `runImage` REQUIRED (the engine does
-# not read a custom builder&#x27;s `builder.toml` to guess its run image; refusing
-# is the honest answer). No build cache: every apply rebuilds.
-#
-# Apply:    delonix stack apply -f examples/artifact/app.yaml
-# ============================================================================
+      - id=npmrc,src=./npmrc.txt     #     RUN --mount=type=secret,id=npmrc — never lands in a layer
 
-# ── 1. auto — auto-detected stack (Paketo builder) ───────────────────────────
+# ── 4. buildpack — build from the source, no Dockerfile (ADR-0123) ──────────
+# Cloud Native Buildpacks, what `kind: App` did (`delonix manifest convert
+# --write` rewrites an App into this). `context` is the source, relative to
+# where you RUN the command; `tag` is the image. `builder`: `auto` (detect the
+# stack — go.mod, package.json, requirements.txt, … — and use the Paketo
+# builder; the default), `heroku`, or a custom builder image, which then
+# REQUIRES `runImage`. `file`, `target`, `buildArgs`, `secrets`, `platform` and
+# `noCache` belong to a Dockerfile build and are refused beside `buildpack`.
 ---
 apiVersion: core.delonix.io/v1beta1
-kind: App
+kind: Image
 metadata:
   name: shop-auto
   labels:
     app: shop
 spec:
-  source: .                          # directory to build; relative to CWD, not this file
-  builder: auto                      # auto | heroku | &lt;builder image ref&gt; (default auto)
-  image: shop-auto:latest            # REQUIRED — tag of the built image in the local store
+  build:
+    tag: shop-auto:latest            # required — the tag of the built image
+    context: .                       # the source to build (default &quot;.&quot;)
+    buildpack:
+      builder: auto                  # auto | heroku | &lt;builder image ref&gt; (default auto)
 
-# ── 2. heroku — the Heroku builder family ────────────────────────────────────
 ---
 apiVersion: core.delonix.io/v1beta1
-kind: App
-metadata:
-  name: shop-heroku
-spec:
-  source: .
-  builder: heroku
-  image: shop-heroku:latest
-
-# ── 3. custom — a custom builder image (requires runImage) ───────────────────
-# `runImage` is required here (omitting it is an error) and meaningless with
-# auto/heroku — the engine only reads it in this case.
----
-apiVersion: core.delonix.io/v1beta1
-kind: App
+kind: Image
 metadata:
   name: shop-custom
 spec:
-  source: .                          # any directory holding the source (e.g. ./services/shop); apply (and --dry-run) refuse one that does not exist
-  builder: registry.example.com/buildpacks/builder-jammy-base:latest
-  runImage: registry.example.com/buildpacks/run-jammy-base:latest
-  image: shop-custom:1.0.0
+  build:
+    tag: shop-custom:1.0.0
+    context: .
+    buildpack:
+      builder: registry.example.com/buildpacks/builder-jammy-base:latest
+      runImage: registry.example.com/buildpacks/run-jammy-base:latest   # required with a custom builder</code></pre>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 3</span><span class='lang-en'><code>spec</code> fields — 3</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<tr><td><code>build</code></td><td>BuildSpec</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>pull</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>pullSecret</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>`kind: Secret` holding `username`/`password` for the registry this image is pulled from. Without it the pull uses the machine&#x27;s credential vault (`delonix image login`) — per-MACHINE state that a manifest cannot carry. A `kind: Image` naming a private registry therefore applied cleanly on the host where someone had logged in and failed on every other one, with an authentication error about a registry the manifest never mentioned a credential for. Naming a Secret makes the document self-contained, which is the whole point of GitOps. Only meaningful with `pull:` — a `build:` produces an image locally and authenticates nowhere.</td></tr></table></details>
+<h2 id='app'>App</h2>
+<p class='lang-pt'><strong>Descontinuado</strong> pelo ADR-0123: escreve um <code>kind: Image</code> com <code>build.buildpack</code> (o exemplo, secção 4). Um <code>App</code> continua a construir como antes, o <code>load</code> avisa, e <code>delonix manifest convert --write</code> reescreve-o: o <code>source</code> passa a <code>context</code>, a <code>image</code> a <code>tag</code>, e com o mesmo nome a imagem já construída não volta a ser construída.</p><p class='lang-en'>Build with Cloud Native Buildpacks (Paketo/Heroku), no Dockerfile: point it at the source and the engine detects the language, builds, and leaves the image in the local store.</p>
+<pre data-file="examples/artifact/image.yaml" data-validated="schema"><code># ============================================================================
+# kind: Image — ensure an image is present: PULL it or BUILD it
+#
+# `pull` and `build` are MUTUALLY EXCLUSIVE (one document each). A pull is
+# idempotent; an image&#x27;s identity is its REFERENCE, not `metadata.name`.
+# `pullSecret` names a `kind: Secret` with the registry credentials — only
+# meaningful with `pull:` (a `build:` produces the image locally and
+# authenticates nowhere, so a pullSecret there is refused). A Dockerfile build
+# does NOT converge: there is no build cache, every apply rebuilds and replaces
+# the tag. A `build.buildpack` build (section 4) DOES: it records what it was
+# built from and rebuilds only when the source, the builder or the run image
+# change.
+#
+# Apply:    delonix stack apply -f examples/artifact/image.yaml
+# ============================================================================
 
-# ── 4. defaults — only the image tag is mandatory ────────────────────────────
-# source defaults to &quot;.&quot;, builder to &quot;auto&quot;.
+# ── 1. pull — pull a public image (idempotent) ───────────────────────────────
 ---
 apiVersion: core.delonix.io/v1beta1
-kind: App
+kind: Image
 metadata:
-  name: shop-defaults
+  name: alpine
 spec:
-  image: shop-defaults:latest</code></pre>
+  pull: alpine:3.19            # pull this reference
+
+# ── Supporting Secret — registry credentials for the private pull below ──────
+# From the ENVIRONMENT (nothing secret is written in the manifest; the shape
+# a CI job has). Alternative: `stringData: { username, password }` (cleartext).
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Secret
+metadata:
+  name: registry-cred
+spec:
+  fromEnv:
+    username: REGISTRY_USER
+    password: REGISTRY_TOKEN
+
+# ── 2. private pull — credentials named by the manifest ──────────────────────
+# Without `pullSecret`, a pull uses the MACHINE&#x27;s credential vault
+# (`delonix image login`) — per-machine state a manifest cannot carry, so it
+# applied cleanly on the host where someone logged in and failed on every
+# other one. Naming a Secret makes the document self-contained.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: private-app
+spec:
+  pull: ghcr.io/ngolacloud/private-app:1.0
+  pullSecret: registry-cred    # `kind: Secret` with username+password; only with pull
+
+# ── 3. build — build from a Delonixfile/Dockerfile (every build field) ───────
+# Every BuildSpec field. Only `tag` is required; the rest mirror the CLI&#x27;s
+# flags (`delonix image build`).
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: app-built
+spec:
+  build:
+    tag: app:dev                     # required — the tag to produce
+    context: .                       # build context directory (default &quot;.&quot;)
+    file: Delonixfile                # file path (default: ./Delonixfile, then ./Dockerfile)
+    target: runtime                  # multi-stage: build up to this stage (name or index)
+    platform: linux/amd64            # target architecture, like the CLI&#x27;s --platform
+    noCache: true                    # bypass the layer cache, like --no-cache
+    buildArgs:                       # ARG overrides KEY=VALUE (only for ARGs the file declares)
+      - VERSION=1.2.3
+      - CHANNEL=stable
+    secrets:                         # build-time secrets, `id=&lt;name&gt;,src=&lt;path&gt;`; used with
+      - id=npmrc,src=./npmrc.txt     #     RUN --mount=type=secret,id=npmrc — never lands in a layer
+
+# ── 4. buildpack — build from the source, no Dockerfile (ADR-0123) ──────────
+# Cloud Native Buildpacks, what `kind: App` did (`delonix manifest convert
+# --write` rewrites an App into this). `context` is the source, relative to
+# where you RUN the command; `tag` is the image. `builder`: `auto` (detect the
+# stack — go.mod, package.json, requirements.txt, … — and use the Paketo
+# builder; the default), `heroku`, or a custom builder image, which then
+# REQUIRES `runImage`. `file`, `target`, `buildArgs`, `secrets`, `platform` and
+# `noCache` belong to a Dockerfile build and are refused beside `buildpack`.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: shop-auto
+  labels:
+    app: shop
+spec:
+  build:
+    tag: shop-auto:latest            # required — the tag of the built image
+    context: .                       # the source to build (default &quot;.&quot;)
+    buildpack:
+      builder: auto                  # auto | heroku | &lt;builder image ref&gt; (default auto)
+
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Image
+metadata:
+  name: shop-custom
+spec:
+  build:
+    tag: shop-custom:1.0.0
+    context: .
+    buildpack:
+      builder: registry.example.com/buildpacks/builder-jammy-base:latest
+      runImage: registry.example.com/buildpacks/run-jammy-base:latest   # required with a custom builder</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 4</span><span class='lang-en'><code>spec</code> fields — 4</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>builder</code></td><td>string</td><td><span class="req-no">—</span></td><td><code>&quot;auto&quot;</code></td><td>`&quot;auto&quot;` (detect the stack, use the Paketo builder), `&quot;heroku&quot;`, or an explicit builder image reference — the last one REQUIRES `runImage` (this engine does not introspect a custom builder&#x27;s own `builder.toml` to discover its run image; refusing is the honest answer, not a guess).</td></tr>
 <tr><td><code>image</code></td><td>string</td><td><strong class='lang-pt'>sim</strong><strong class='lang-en'>yes</strong></td><td>—</td><td>Tag the built image gets in the LOCAL `ImageStore` once the build succeeds.</td></tr>
@@ -2022,302 +2108,260 @@ spec:
 <tr><td><code>tolerations</code></td><td>array&lt;PodToleration&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>k8s `tolerations`: the node taints this pod accepts. A scheduler ABOVE the node reads them (ADR-0101 §3: the node advertises its taints and does not enforce them), so on this node they place nothing; their shape is checked, and they travel to the Kubernetes translation as written.</td></tr>
 <tr><td><code>volumes</code></td><td>array&lt;PodVolume&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>—</td></tr></table></details>
 <h2 id='container'>Container</h2>
-<p class='lang-pt'>Um container único, com o schema plano (só <code>image</code> é obrigatório). Aplica-se, mas está anunciado como <em>sunset → Pod</em> (ADR-0123): o <code>load</code> avisa uma vez e aponta o sucessor. Para um serviço novo, escreve um <code>kind: Pod</code>.</p><p class='lang-en'>A single container, with the flat schema (only <code>image</code> is required). It applies, but is announced as <em>sunset → Application</em>: the <code>load</code> warns once and names the successor. For a new service, write a <code>kind: Application</code> with <code>replicas: 1</code>.</p>
-<pre data-file="examples/compute/container.yaml" data-validated="schema"><code># ============================================================================
-# kind: Container — the everyday workload (flat and grouped shapes)
+<p class='lang-pt'><strong>Descontinuado</strong> pelo ADR-0123: escreve um <code>kind: Pod</code> (o exemplo). Um <code>Container</code> — plano, agrupado ou com <code>spec.containers</code> — continua a carregar, e <code>delonix manifest convert --write</code> reescreve-o como um Pod de um só membro, com as mesmas opções de execução: o membro passa a chamar-se <code>&lt;nome&gt;-c0</code> e ganha a rede do Pod. Um campo que nenhuma chave do Pod leva (um <code>user</code> por nome, <code>envFile</code>, <code>detect</code>, <code>credentials</code>) deixa o documento como está, e o <code>convert</code> diz qual.</p><p class='lang-en'>A single container, with the flat schema (only <code>image</code> is required). It applies, but is announced as <em>sunset → Application</em>: the <code>load</code> warns once and names the successor. For a new service, write a <code>kind: Application</code> with <code>replicas: 1</code>.</p>
+<pre data-file="examples/compute/pod.yaml" data-validated="schema"><code># ============================================================================
+# kind: Pod — N containers sharing one network namespace (ADR-0006)
 #
-# `image` is the ONLY required field; everything else has a default. Fields
-#     may be written flat at the top of `spec` (historic form) OR grouped by
-#     concern (resources/network/security/storage/env/limits) — both shapes
-#     describe the same container and are accepted. NOTE: the default of
-#     `restartPolicy` is &quot;no&quot; (never restarts).
+# k8s schema (`spec.containers[]` with structured ports/env/resources/
+#     securityContext + pod-level `volumes[]`) plus an engine-specific `network`
+#     field. Members share the pod netns (same IP, `localhost` between them) and
+#     the IPC/UTS namespaces; `shareProcessNamespace: true` shares PID too. Only
+#     `containers[].image` is mandatory.
 #
-# The k8s shape (`spec.containers[]`) on a `kind: Container` is a sunset form
-#     — use `kind: Pod` for that (see compute/pod.yaml).
-#
-# Apply:     delonix stack apply -f examples/compute/container.yaml
+# Apply:     delonix stack apply -f examples/compute/pod.yaml
 # ============================================================================
 
-# ── 1. minimal — the only mandatory field ──────────────────────────────────
+# ── 1. minimal — only containers[].image is mandatory ──────────────────────
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
-  name: minimal
+  name: minimal-pod
 spec:
-  image: alpine:3.20          # the only required field
+  containers:
+    - image: alpine:3.20              # unnamed member =&gt; container &quot;minimal-pod-c0&quot;
+      command: [&quot;sleep&quot;, &quot;infinity&quot;]
 
-# ── 2. grouped shape with the defaults made explicit ────────────────────────
----
-apiVersion: compute.delonix.io/v1beta1
-kind: Container
-metadata:
-  name: web
-spec:
-  image: nginx:alpine         # required
-  command: []                 # overrides the image CMD, e.g. [&quot;nginx&quot;,&quot;-g&quot;,&quot;daemon off;&quot;]
-  entrypoint: null            # overrides the ENTRYPOINT (&quot;&quot; clears it)
-  user: null                  # UID/GID or name, e.g. &quot;1000:1000&quot;
-  hostname: null              # container hostname (default: the name)
-  detach: true                # run in the background (a manifest is declarative)
-  restartPolicy: &quot;no&quot;         # no (default) | on-failure[:max] | always | unless-stopped
-  addHost: []                 # extra /etc/hosts entries, `name:ip`
-
-  resources:                  # cgroup v2 limits
-    memory: max               # 64M | 2G | max (no cap)
-    cpus: &quot;1.0&quot;               # CPU cores
-    cpuWeight: null           # relative CPU weight under contention (1-10000)
-    cpuset: null              # pin to CPUs, e.g. &quot;0-3&quot;
-    ioWeight: null            # relative I/O weight
-
-  network:
-    name: host                # host | none | &lt;a network from `network create`&gt;
-    ports: []                 # [&quot;8080:80&quot;] — gives its own netns + slirp NAT
-    expose: null              # HTTP port to auto-register in the L7 proxy (see kind: Gateway)
-    alias: []                 # DNS aliases on the network
-    knows: []                 # restrict name resolution to these containers
-    rateBps: null             # egress rate limit (e.g. &quot;10mbit&quot;), custom network only
-    rateBurst: null           # burst for rateBps
-
-  security:
-    privileged: false         # all caps, seccomp off — trusted only
-    readOnly: false           # read-only rootfs (writes go to tmpfs/volumes)
-    capAdd: []                # [&quot;NET_ADMIN&quot;]
-    capDrop: []               # [&quot;MKNOD&quot;]
-    securityOpt: []           # [&quot;seccomp=unconfined&quot;,&quot;apparmor=&lt;profile&gt;&quot;]
-    apparmor: null            # AppArmor profile
-    selinux: null             # SELinux context
-    userns: false             # force the subuid userns (default-on in rootless)
-    hostPid: false            # share the host PID namespace
-    hostIpc: false            # share the host IPC namespace
-    detect: false             # seccomp in log mode — discover syscalls
-
-  storage:
-    volumes: []               # [&quot;data:/var/lib&quot;,&quot;/host/path:/inside:ro&quot;]
-    tmpfs: []                 # [&quot;/scratch&quot;]
-
-  env:
-    vars: []                  # [&quot;KEY=value&quot;]
-    files: []                 # [&quot;./.env&quot;]
-    secrets: []               # vault secret names (see `delonix secret`), injected as env
-    secretFiles: false        # true → secrets to /run/secrets/&lt;name&gt; instead of env
-
-  limits:
-    devices: []               # [&quot;/dev/fuse&quot;]
-    gpus: null                # all | nvidia | dri
-    ulimit: []                # [&quot;nofile=1024:2048&quot;]
-    sysctl: []                # [&quot;net.core.somaxconn=1024&quot;]
-
-  labels: []                  # [&quot;tier=frontend&quot;]
-  logDriver: null             # json | cri
-
-# ── 3. supporting resources for the full scenarios below ────────────────────
+# ── 2. supporting resources for the scenarios below ────────────────────────
 ---
 apiVersion: networking.delonix.io/v1beta1
 kind: Network
 metadata:
-  name: app-net
+  name: pod-net
 spec:
   driver: bridge
----
-apiVersion: core.delonix.io/v1beta1
-kind: Secret
-metadata:
-  name: app-secret
-spec:
-  stringData:
-    DB_PASSWORD: change-me-example   # injected as env (or /run/secrets/, see secretFiles)
 ---
 apiVersion: storage.delonix.io/v1beta1
 kind: Volume
 metadata:
-  name: app-data
+  name: pod-data                      # referenced via `persistentVolumeClaim.claimName`
 spec:
   driver: local
 ---
-# a peer container so `knows:` has something to resolve.
-apiVersion: compute.delonix.io/v1beta1
-kind: Container
+apiVersion: storage.delonix.io/v1beta1
+kind: Volume
 metadata:
-  name: peer
+  name: pod-cache                     # referenced via `source` (delonix extension)
 spec:
-  image: busybox:latest
-  command: [&quot;sleep&quot;, &quot;infinity&quot;]
-  network: app-net
+  driver: local
 
-# ── 4. full flat — every field at the top level of spec ─────────────────────
+# ── 3. single container — k8s schema with ports/env/volumes/securityContext ─
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
-  name: full-flat
-  namespace: default                  # isolation namespace
-  labels:                             # metadata labels (engine adds its own delonix.io/*)
-    tier: frontend
-  annotations:
-    example.delonix.io/purpose: full-spec-demo
+  name: web
+  namespace: default
 spec:
-  image: nginx:alpine                 # REQUIRED (pulled if missing)
-  detach: true                        # run in the background
-  command: [&quot;nginx&quot;, &quot;-g&quot;, &quot;daemon off;&quot;]   # overrides the image CMD
-  entrypoint: /docker-entrypoint.sh   # overrides the ENTRYPOINT (&quot;&quot; clears it)
-  user: &quot;101:101&quot;                     # uid[:gid] or user name to run as
-  hostname: full-flat-host            # hostname (default: the name)
-  restartPolicy: on-failure:3         # no | on-failure[:max] | always | unless-stopped (legacy alias `restart`)
-  addHost:                            # extra /etc/hosts entries, `name:ip`
-    - legacy-api:10.0.0.9
-  labels:                             # container labels `key=value` (spec-level, distinct from metadata.labels)
-    - tier=frontend
-    - team=platform
+  network: pod-net                    # host | none | &lt;custom network&gt;
+  restartPolicy: Always               # Always | OnFailure | Never (delonix spellings also OK)
+  expose: 80                          # auto-register this HTTP port in the L7 proxy (optional)
+  hostAliases:                        # extra /etc/hosts entries, k8s shape
+    - ip: 10.0.0.9
+      hostnames: [legacy-api, legacy-api.internal]
+  containers:
+    - name: web
+      image: nginx:latest
+      command: [&quot;/bin/sh&quot;, &quot;-c&quot;]      # overrides ENTRYPOINT (k8s semantics)
+      args: [&quot;nginx -g &#x27;daemon off;&#x27;&quot;]   # overrides CMD
+      ports:
+        - containerPort: 80
+          hostPort: 8080              # published only when hostPort is set
+          protocol: TCP
+      env:
+        - name: TZ
+          value: UTC
+      volumeMounts:
+        - name: site
+          mountPath: /usr/share/nginx/html
+          readOnly: true
+        - name: scratch
+          mountPath: /tmp/cache
+      resources:
+        limits:
+          cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
+          memory: 256Mi
+      securityContext:
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [&quot;ALL&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;]
+  volumes:
+    - name: site
+      hostPath:
+        path: /srv/www                # bind mount of a host directory
+    - name: scratch
+      emptyDir: {}                    # ephemeral =&gt; tmpfs
 
-  # --- network ---
-  network: app-net                    # host | none | &lt;custom network&gt; (custom =&gt; own netns on the SDN)
-  ports:                              # publish host:container[/proto]; [hostIp:] and ranges too
-    - &quot;127.0.0.1:18080:80&quot;
-    - &quot;18443:443/tcp&quot;
-    - &quot;19000-19002:9000-9002&quot;
-  expose: 80                          # auto-register this HTTP port in the L7 proxy (needs a custom network)
-  networkAlias:                       # extra DNS names on the custom network
-    - web
-    - frontend
-  knows:                              # restrict reach to these peers (directed Dependency)
-    - peer
-  netBps: 10mbit                      # egress rate limit (needs a custom network)
-  netBurst: 20mbit                    # burst for netBps
-
-  # --- resources (cgroup v2) ---
-  memory: 256M                        # 64M | 2G | max
-  cpus: &quot;0.5&quot;                         # CPU cores
-  cpuWeight: &quot;200&quot;                    # relative CPU weight under contention (1-10000)
-  cpuset: &quot;0&quot;                         # pin to CPUs (needs the cpuset controller delegated)
-  ioWeight: &quot;100&quot;                     # relative block-I/O weight
-  cgroupParent:                       # shared intermediate cgroup bounding a GROUP of containers
-    name: app-tier                    # a single safe path segment
-    memoryMax: &quot;1073741824&quot;           # aggregate memory ceiling (bytes)
-    cpus: &quot;2&quot;                         # aggregate CPU cores
-    pidsMax: &quot;512&quot;                    # aggregate process ceiling
-
-  # --- security ---
-  readOnly: true                      # read-only rootfs
-  capDrop: [&quot;ALL&quot;]                    # capabilities to drop
-  capAdd: [&quot;NET_BIND_SERVICE&quot;]        # capabilities to add back
-  securityOpt:                        # docker-style security options
-    - no-new-privileges
-  userns: true                        # force the subuid userns (already default in rootless)
-
-  # --- storage ---
-  volumes:                            # named volume or bind mount; optional :ro
-    - app-data:/var/lib/app
-    - /etc/hostname:/etc/host-name:ro
-  tmpfs:                              # in-memory mounts
-    - /tmp
-    - /run/cache
-
-  # --- environment ---
-  env:                                # KEY=value list
-    - TZ=Africa/Luanda
-    - LOG_LEVEL=info
-  secret:                             # vault secret names, injected as env (or files, below)
-    - app-secret
-  secretFiles: false                  # true =&gt; secrets as /run/secrets/&lt;key&gt; instead of env
-
-  # --- misc limits ---
-  ulimit:
-    - nofile=1024:2048
-  sysctl:
-    - net.core.somaxconn=1024
-  logDriver: json                     # json | cri
-
-# ── 5. full grouped — the same fields, organised by concern ─────────────────
+# ── 4. full multi-container — every pod-level and container field ───────────
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
-  name: full-grouped
+  name: full-pod
+  namespace: default                  # isolation namespace (a pod is isolated like a container)
+  labels:
+    app: full-pod                     # set on EVERY member container — this is what a
+                                      # `kind: Service` selects (selector.matchLabels).
+                                      # Keys under `delonix.io/` are the engine&#x27;s own
+                                      # and are dropped with a warning.
 spec:
-  image: nginx:alpine
-  detach: true
-  command: [&quot;nginx&quot;, &quot;-g&quot;, &quot;daemon off;&quot;]
-  entrypoint: /docker-entrypoint.sh
-  user: &quot;101:101&quot;
-  hostname: full-grouped-host
-  restartPolicy: always
-  addHost: [&quot;legacy-api:10.0.0.9&quot;]
-  labels: [&quot;tier=frontend&quot;]
-  logDriver: json
+  # ---- pod-level ----
+  network: pod-net                    # delonix extension: SDN network of the pod&#x27;s shared netns
+  restartPolicy: OnFailure            # Always | OnFailure | Never (also always/on-failure/no)
+  hostname: full-pod-host             # hostname shared by every member (default: pod name)
+  shareProcessNamespace: false        # true =&gt; members see each other&#x27;s processes (see scenario 5)
+  cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,
+    name: full-pod-group              # with AGGREGATE ceilings — not one per member
+    memoryMax: &quot;1073741824&quot;
+    pidsMax: &quot;200&quot;
+  hostAliases:                        # extra /etc/hosts entries in every member, k8s shape
+    - ip: 10.0.0.9
+      hostnames: [legacy-api, legacy-api.internal]
+    - ip: 10.0.0.10
+      hostnames: [billing]
 
-  resources:                          # cgroup v2 limits
-    memory: 256M
-    cpus: &quot;0.5&quot;
-    cpuWeight: &quot;200&quot;
-    cpuset: &quot;0&quot;
-    ioWeight: &quot;100&quot;
-    cgroupParent:
-      name: app-tier-grouped
-      memoryMax: &quot;1073741824&quot;
-      cpus: &quot;2&quot;
-      pidsMax: &quot;512&quot;
+  # ---- pod network (netns-level: a pod IS one netns, one address, one veth) ----
+  networkAlias:                       # delonix extension: extra DNS names for the POD&#x27;s address.
+    - full-pod.internal               # On a `kind: Application` with replicas &gt; 1 this is
+    - site                            # REFUSED: an alias resolves to ONE replica, so it would
+                                      # not balance — declare a `kind: Service` for that.
+  knows:                              # delonix extension: the ONLY names this pod may resolve.
+    - billing                         # `knows: []` means &quot;resolves nothing&quot; (--knows-none);
+                                      # OMITTING the field means no restriction at all. The two
+                                      # are opposites, which is why [] is spelled explicitly.
+  netBps: 10mbit                      # delonix extension: bandwidth cap on the POD&#x27;s own veth,
+  netBurst: 1mb                       # applied once. `netBurst` alone is REFUSED (a burst is an
+                                      # allowance ABOVE a rate). Not settable per member: a
+                                      # member&#x27;s network is `host`, so it has no veth of its own.
 
-  network:                            # a mapping here (a plain string is the flat form)
-    name: app-net                     # host | none | &lt;custom network&gt;
-    ports: [&quot;18081:80&quot;]
-    expose: 80                        # auto-register in the L7 proxy
-    alias: [web-grouped]              # =&gt; networkAlias
-    knows: [peer]
-    rateBps: 10mbit                   # =&gt; netBps
-    rateBurst: 20mbit                 # =&gt; netBurst
+  # ---- pod volumes, referenced via containers[].volumeMounts[].name ----
+  volumes:
+    - name: site
+      hostPath:                       # bind mount of a host directory
+        path: /srv/www
+    - name: scratch
+      emptyDir:                       # ephemeral, backed by tmpfs (host RAM)
+        medium: Memory                # &quot;&quot; would warn: k8s means node disk, this engine always uses tmpfs
+    - name: data
+      persistentVolumeClaim:          # a NAMED volume (`kind: Volume`), by name
+        claimName: pod-data
+    - name: cache
+      source: pod-cache               # delonix extension: named Volume by plain source string
 
-  security:
-    privileged: false                 # true =&gt; all caps, seccomp off (trusted only)
-    readOnly: true
-    capAdd: [&quot;NET_BIND_SERVICE&quot;]
-    capDrop: [&quot;ALL&quot;]
-    securityOpt: [&quot;no-new-privileges&quot;]
-    userns: true
-    hostPid: false                    # share the HOST pid namespace
-    hostIpc: false                    # share the HOST ipc namespace
-    detect: false                     # seccomp in log mode
+  # ---- members ----
+  containers:
+    - name: web                       # member name; container is &lt;pod&gt;-&lt;name&gt; (default c&lt;index&gt;)
+      image: nginx:latest             # REQUIRED
+      command: [&quot;/bin/sh&quot;, &quot;-c&quot;]      # k8s `command` =&gt; overrides ENTRYPOINT
+      args: [&quot;nginx -g &#x27;daemon off;&#x27;&quot;]   # k8s `args` =&gt; overrides CMD
+      workingDir: /usr/share/nginx/html  # directory the process starts in
+      ports:
+        - containerPort: 80
+          hostPort: 8080              # published only when hostPort is set
+          protocol: TCP               # TCP | UDP (default TCP)
+          hostIP: 127.0.0.1           # bind address of the published port
+        - containerPort: 443          # no hostPort =&gt; informational only, not published
+      env:
+        - name: TZ
+          value: Africa/Luanda
+        - name: LOG_LEVEL
+          value: info
+      volumeMounts:
+        - name: site
+          mountPath: /usr/share/nginx/html
+          readOnly: true
+        - name: scratch
+          mountPath: /tmp/cache
+        - name: data
+          mountPath: /var/lib/web
+        - name: cache
+          mountPath: /var/cache/web
+      resources:
+        limits:                       # enforced as cgroup limits (`requests` advisory)
+          cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
+          memory: 256Mi
+          # Only `cpu` and `memory` are enforced here. Any OTHER resource name
+          # (`nvidia.com/gpu`, `ephemeral-storage`, `hugepages-*`) is REFUSED by
+          # name, not dropped — this engine has no device-count scheduler.
+        cpuWeight: &quot;200&quot;              # delonix extensions, BESIDE `limits` because they
+        cpuset: &quot;0-3&quot;                 # are not Kubernetes resource names
+        ioWeight: &quot;300&quot;
+      devices: [&quot;/dev/fuse&quot;]          # host device, or a CDI qualified name
+      gpus: nvidia                    # `all` | `nvidia` | `dri` — every card, never a count
+      securityContext:
+        privileged: false
+        runAsUser: 101
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [&quot;ALL&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;]
 
-  storage:
-    volumes: [&quot;app-data:/var/lib/app&quot;]
-    tmpfs: [&quot;/tmp&quot;]
+    - name: sidecar                   # 2nd member: reaches `web` on localhost (shared netns)
+      image: busybox:latest
+      command: [&quot;sh&quot;, &quot;-c&quot;]
+      args: [&quot;while true; do wget -qO- http://localhost:80/ &gt;/dev/null 2&gt;&amp;1; sleep 10; done&quot;]
+      resources:
+        limits:
+          cpu: &quot;100m&quot;
+          memory: 64Mi
 
-  env:                                # grouped env (vars/files/secrets/secretFiles)
-    vars: [&quot;TZ=Africa/Luanda&quot;]
-    files: []                         # [&quot;./.env&quot;] — env files read at apply time
-    secrets: [app-secret]
-    secretFiles: true                 # secrets as /run/secrets/&lt;key&gt;
-
-  limits:
-    ulimit: [&quot;nofile=1024:2048&quot;]
-    sysctl: [&quot;net.core.somaxconn=1024&quot;]
-    devices: [&quot;/dev/null:/dev/fuse-demo&quot;]   # extra device nodes
-
-# ── 6. env as a plain KEY: value mapping (what compose/k8s users write) ──────
+# ── 5. shared PID — the members see each other&#x27;s processes ──────────────────
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
-  name: env-map
+  name: shared-pid
 spec:
-  image: busybox:latest
-  command: [&quot;sleep&quot;, &quot;infinity&quot;]
-  env:
-    POSTGRES_USER: app
-    POSTGRES_PASSWORD: example-only
-    PORT: 8080                        # non-strings are stringified
-
-# ── 7. foreground — detach false blocks apply until the process exits ───────
----
-apiVersion: compute.delonix.io/v1beta1
-kind: Container
-metadata:
-  name: foreground
-spec:
-  image: busybox:latest
-  command: [&quot;echo&quot;, &quot;hello&quot;]
-  detach: false
-  restartPolicy: &quot;no&quot;</code></pre>
+  shareProcessNamespace: true
+  containers:
+    - name: app
+      image: busybox:latest
+      command: [&quot;sleep&quot;, &quot;infinity&quot;]
+      # ---- per-container security and limits (these DO differ between members) ----
+      securityContext:
+        allowPrivilegeEscalation: false   # k8s&#x27; hardening line. INVERTED against the engine&#x27;s
+                                          # flag: this asks for --security-opt
+                                          # no-new-privileges=true, which is also the default.
+        seccompProfile:
+          type: RuntimeDefault            # RuntimeDefault == the engine&#x27;s own filter, so it adds
+                                          # no flag. &#x27;Unconfined&#x27; turns it off. &#x27;Localhost&#x27; is
+                                          # REFUSED: it would read the profile from the applying
+                                          # node, so one manifest would mean different syscall
+                                          # policies on different nodes.
+      securityOpt: [&quot;apparmor=unconfined&quot;]  # the escape hatch for what k8s cannot say. Writing a
+                                          # key here AND its k8s equivalent is refused when the
+                                          # two disagree, never resolved by precedence.
+      ulimit: [&quot;nofile=1024:2048&quot;]        # k8s has no field for this; the engine&#x27;s spelling is
+                                          # the only one there is.
+      logDriver: journald                 # per container: each one&#x27;s stdout is its own stream.
+    - name: debug
+      image: busybox:latest
+      command: [&quot;sleep&quot;, &quot;infinity&quot;]
+# Fields accepted but IGNORED on a `kind: Pod`:
+#   spec.detach, spec.expose   members always start detached and are not auto-registered in
+#                              the L7 proxy — use a HTTPRoute/Ingress for L7 exposure.
+#   containers[].tty           accepted and ignored (the engine decides tty by attach/detach).
+#   resources.requests         advisory only; the engine enforces `limits`.
+# REFUSED by `apply` (named by `manifest validate` first, never silently dropped):
+#   containers[].envFile       reads a path on the APPLYING NODE&#x27;s filesystem, so the manifest
+#                              would apply on one node and fail on another with no Kind declaring
+#                              the dependency. Use a `kind: Secret`/`kind: Config` + `envFrom`.
+#   seccompProfile.Localhost   same reason, for a syscall filter.
+# Fields that a `kind: Container` has per container but a POD has once, because a pod is one
+# netns: networkAlias, knows, netBps/netBurst. Writing any of them inside `containers[]` is
+# accepted, warned and IGNORED (there is no second address or second veth for it to describe),
+# and the warning says to move it up to `spec` rather than to check the spelling.</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 52</span><span class='lang-en'><code>spec</code> fields — 52</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>addHost</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>—</td></tr>
 <tr><td><code>apparmor</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
@@ -2841,8 +2885,8 @@ spec:
 # — the L4 firewall is now `kind: NetworkPolicy` (see
 # ../networking/networkpolicy.yaml).
 #
-# Backends MUST be `kind: Container` with an IP on a custom SDN network (not
-# --net host/none). No effect (accepted for k8s fidelity): `ingressClassName`
+# Backends MUST be a `kind: Pod` with an IP on a custom SDN network (not
+# --net host/none), named by the Pod&#x27;s name. No effect (accepted for k8s fidelity): `ingressClassName`
 # (the embedded proxy is the only class), `tls[].hosts` (reported as not
 # applied), `pathType: Exact` (served as a prefix, warned), a `tls` list longer
 # than one (only the first is used) and named ports (`port.name` is refused:
@@ -2861,28 +2905,34 @@ spec:
   driver: bridge              # the L7 proxy only reaches backends on the SDN
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: web
 spec:
-  image: &quot;nginx:alpine&quot;       # nginx serves on :80
+  containers:
+  - image: nginx:alpine       # nginx serves on :80
   network: sdn-demo
+  restartPolicy: Never
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: api
 spec:
-  image: &quot;caddy:alpine&quot;       # caddy:alpine serves on :80
+  containers:
+  - image: caddy:alpine       # caddy:alpine serves on :80
   network: sdn-demo
+  restartPolicy: Never
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: docs
 spec:
-  image: &quot;httpd:2.4-alpine&quot;   # httpd serves on :80
+  containers:
+  - image: httpd:2.4-alpine   # httpd serves on :80
   network: sdn-demo
+  restartPolicy: Never
 
 # ── 2. secretRef — BYO certificate from a kind: Secret ───────────────────────
 ---
@@ -3477,9 +3527,9 @@ spec:
 # proxy (Compat→HTTPRoute, see ingress.yaml); the L4 firewall is `kind:
 # NetworkPolicy` (see ../networking/networkpolicy.yaml).
 #
-# Backends MUST be `kind: Container` with an IP on a custom SDN network (not
-# --net host/none): each container keeps its own name and IP, so a route names
-# it directly.
+# Backends MUST have an IP on a custom SDN network (not --net host/none): a
+# `kind: Pod` is reached at the pod&#x27;s address under the POD&#x27;s name (ADR-0046),
+# so a route names the Pod directly.
 #
 # Apply:    delonix stack apply -f examples/gateway/httproute.yaml
 # ============================================================================
@@ -3494,30 +3544,40 @@ spec:
   driver: bridge              # custom network: gives backends an internal IP
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: web
 spec:
-  image: &quot;nginx:1.27-alpine&quot;
-  network: appnet             # on a custom network, so the proxy reaches it by IP
+  containers:
+  - image: nginx:1.27-alpine
+  network: appnet             # on a custom network, so the proxy reaches the Pod by IP
+  restartPolicy: Never
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: api
 spec:
-  image: &quot;hashicorp/http-echo:latest&quot;
-  command: [&quot;-listen=:3000&quot;, &quot;-text=hello from api&quot;]   # serves on :3000
+  containers:
+  - image: hashicorp/http-echo:latest
+    args:
+    - -listen=:3000        # serves on :3000
+    - -text=hello from api
   network: appnet
+  restartPolicy: Never
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: admin
 spec:
-  image: &quot;hashicorp/http-echo:latest&quot;
-  command: [&quot;-listen=:9000&quot;, &quot;-text=admin&quot;]            # serves on :9000
+  containers:
+  - image: hashicorp/http-echo:latest
+    args:
+    - -listen=:9000        # serves on :9000
+    - -text=admin
   network: appnet
+  restartPolicy: Never
 
 # ── 2. selfSigned (default) — main route, two listeners ──────────────────────
 ---

@@ -102,7 +102,9 @@ pub(crate) fn cmd_sbom(image: &str, attach: bool) -> Result<()> {
 pub(crate) fn cmd_attestations(image: &str) -> Result<()> {
     let (images, _store) = open_stores()?;
     let mut c = delonix_oci::registry::registry_client(&images, image)?;
-    let refs = c.list_referrers()?;
+    let refs = c
+        .list_referrers()
+        .map_err(|e| only_local(&images, image, e.into()))?;
     if refs.is_empty() {
         println!(
             "{}",
@@ -132,6 +134,41 @@ pub(crate) fn cmd_attestations(image: &str) -> Result<()> {
     Ok(())
 }
 
+/// The registry's «no such image» about an image the LOCAL store holds, said
+/// as what it is. Attestations and signatures live in a registry next to the
+/// image, so asking for them on an image that was only built or tagged here
+/// reached the registry and printed «it does not exist, or it is private»
+/// about an image `image exists` had just confirmed. The class stays «not
+/// found» (exit 4, same number) — the registry copy really is absent; only the
+/// sentence changes, and it names the next step. Any other failure, and a
+/// not-found for an image this store does not hold either, passes through.
+pub(crate) fn only_local(images: &ImageStore, image: &str, e: Error) -> Error {
+    if e.number() / 1000 != 4 || images.resolve(image).is_err() {
+        return e;
+    }
+    Error::coded(
+        e.number(),
+        Error::NotFound(super::po::tf(
+            "registry copy of {img} — it is only in the local store, and attestations and \
+             signatures live in a registry. Push it first (`delonix image push {img} \
+             REGISTRY/REPO:TAG`), or `delonix image login <registry>` if it is in a private one.",
+            &[("img", image)],
+        )),
+    )
+}
+
+/// What `image provenance` answers for an image that has none cached.
+/// NotFound (exit 4), not Invalid (exit 1): the argument is fine and the image
+/// is there; what is absent is the provenance, and that is the class a script
+/// branches on.
+fn no_provenance(image: &str) -> Error {
+    Error::NotFound(super::po::tf(
+        "provenance cached for '{img}' — build it with `delonix build --provenance` \
+         (provenance records the build inputs, so it can only be produced at build time).",
+        &[("img", image)],
+    ))
+}
+
 /// `delonix image provenance <ref> [--attach]` — print or attach the SLSA
 /// provenance a `--provenance` build cached. `--attach` wraps it in an in-toto
 /// Statement and pushes it to the registry via the SAME referrer path the SBOM
@@ -142,13 +179,7 @@ pub(crate) fn cmd_provenance(image: &str, attach: bool) -> Result<()> {
     let (images, _store) = open_stores()?;
     let img = resolve_or_pull(&images, image)?;
     let path = provenance_path(images.root(), &img.id);
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        Error::Invalid(super::po::tf(
-            "no provenance cached for '{img}' — build it with `delonix build --provenance` \
-             (provenance records the build inputs, so it can only be produced at build time).",
-            &[("img", image)],
-        ))
-    })?;
+    let text = std::fs::read_to_string(&path).map_err(|_| no_provenance(image))?;
     if !attach {
         print!("{text}");
         return Ok(());
@@ -214,129 +245,57 @@ fn attach_sbom(images: &ImageStore, img: &Image, reference: &str) -> Result<()> 
     Ok(())
 }
 
-/// The embedded placeholder database — 5 entries, so the scan doesn't blow up without a
-/// synced feed. It is NEVER presented as definitive (see `Provenance`).
-const EMBEDDED_ADVISORIES: &str =
-    include_str!("../../../../crates/adapters/delonix-scanner/data/advisories.json");
-
-/// How many distribution entries of the embedded placeholder carry no release —
-/// the baseline a synced database is compared against before it is called
-/// stale (those few apply to any release on purpose).
-fn embedded_untagged_distro() -> usize {
-    AdvisoryDb::load(EMBEDDED_ADVISORIES).map_or(0, |db| db.untagged_distro_count())
-}
-
-struct Provenance {
-    label: String,
-    synced_unix: Option<u64>,
-    placeholder: bool,
-    /// What each synced feed said about itself (`advisories.meta.json`
-    /// `feeds`). Empty for a database synced before it was recorded.
-    feeds: Vec<FeedMeta>,
-    /// The one source such an older database names.
-    legacy_source: Option<String>,
-}
-
-/// One synced feed, as `advisories.meta.json` records it.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-struct FeedMeta {
-    source: String,
-    synced_unix: u64,
-    /// The newest `modified` among its records — how current the feed itself
-    /// is, which the sync time does not say.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    newest_modified: Option<String>,
-    #[serde(default)]
-    withdrawn: usize,
-    /// The releases it covers, with how many entries each.
-    #[serde(default)]
-    releases: std::collections::BTreeMap<String, usize>,
-}
-
 use delonix_node::now_unix;
+use delonix_scanner::admission::{self, Gap, Provenance};
 
-/// The synced feeds recorded in `advisories.meta.json`.
-fn read_meta(root: &Path) -> Option<serde_json::Value> {
-    std::fs::read_to_string(root.join("advisories.meta.json"))
-        .ok()
-        .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
-}
-
-fn meta_feeds(meta: Option<&serde_json::Value>) -> Vec<FeedMeta> {
-    meta.and_then(|m| m.get("feeds"))
-        .and_then(|f| serde_json::from_value(f.clone()).ok())
-        .unwrap_or_default()
-}
-
-/// Loads the advisory database: the synced one (`<root>/advisories.json`) takes
-/// precedence; otherwise `$DELONIX_ADVISORIES`; otherwise the embedded placeholder.
+/// Loads the advisory database under the state root (see
+/// [`admission::load_advisories`]).
 fn load_advisories() -> Result<(AdvisoryDb, Provenance)> {
-    let root = state_root();
-    let synced = root.join("advisories.json");
-    if let Ok(text) = std::fs::read_to_string(&synced) {
-        let db = AdvisoryDb::load(&text)?;
-        let meta = read_meta(&root);
-        let feeds = meta_feeds(meta.as_ref());
-        let legacy_source = meta
-            .as_ref()
-            .and_then(|m| m.get("source"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        let synced_unix = meta
-            .as_ref()
-            .and_then(|m| m.get("synced_unix"))
-            .and_then(|v| v.as_u64());
-        let src = if feeds.is_empty() {
-            legacy_source
-                .clone()
-                .unwrap_or_else(|| super::po::t("unknown").to_string())
-        } else {
-            feeds
-                .iter()
-                .map(|f| f.source.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let label = if meta.is_some() {
+    Ok(admission::load_advisories(&state_root())?)
+}
+
+/// Where the database came from, as the report names it.
+fn prov_label(prov: &Provenance) -> String {
+    match &prov.origin {
+        admission::Origin::Synced { meta: false } => super::po::t("synced").into(),
+        admission::Origin::Synced { meta: true } => {
+            let src = if prov.feeds.is_empty() {
+                prov.legacy_source
+                    .clone()
+                    .unwrap_or_else(|| super::po::t("unknown").to_string())
+            } else {
+                prov.feeds
+                    .iter()
+                    .map(|f| f.source.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             super::po::tf("synced from {src}", &[("src", &src)])
-        } else {
-            super::po::t("synced").into()
-        };
-        return Ok((
-            db,
-            Provenance {
-                label,
-                synced_unix,
-                placeholder: false,
-                feeds,
-                legacy_source,
-            },
-        ));
+        }
+        admission::Origin::EnvFile(path) => format!("$DELONIX_ADVISORIES ({path})"),
+        admission::Origin::Embedded => super::po::t("EMBEDDED database (placeholder)").into(),
     }
-    if let Ok(path) = std::env::var("DELONIX_ADVISORIES") {
-        let db = AdvisoryDb::load(&std::fs::read_to_string(&path)?)?;
-        return Ok((
-            db,
-            Provenance {
-                label: format!("$DELONIX_ADVISORIES ({path})"),
-                synced_unix: None,
-                placeholder: false,
-                feeds: Vec::new(),
-                legacy_source: None,
-            },
-        ));
+}
+
+/// Why a scan's "no vulnerabilities" would mean nothing, in the operator's
+/// language.
+fn gap_text(gap: &Gap) -> String {
+    match gap {
+        Gap::NoAdvisories { release } => super::po::tf(
+            "the advisories database holds nothing for {release}",
+            &[("release", release)],
+        ),
+        Gap::UnknownRelease => {
+            super::po::t("the image's distribution release is unknown").to_string()
+        }
+        Gap::FrozenFeed { release, newest } => super::po::tf(
+            "the feed for {release} is frozen (newest record {date})",
+            &[("release", release), ("date", newest)],
+        ),
+        Gap::FrozenExport => {
+            super::po::t("the database comes from a frozen OSV per-release export").to_string()
+        }
     }
-    let db = AdvisoryDb::load(EMBEDDED_ADVISORIES)?;
-    Ok((
-        db,
-        Provenance {
-            label: super::po::t("EMBEDDED database (placeholder)").into(),
-            synced_unix: None,
-            placeholder: true,
-            feeds: Vec::new(),
-            legacy_source: None,
-        },
-    ))
 }
 
 /// `image scan <image>` — vulnerability dashboard. Pulls the image if missing
@@ -438,12 +397,12 @@ pub(crate) fn cmd_scan(image: &str, opts: ScanOpts) -> Result<()> {
     // A gate never passes on a scan that could not look: "no findings"
     // against a database with nothing for this release is not a clean image.
     if policy_file.is_some() || fail_on.is_some() {
-        if let Some(why) = &outcome.uncovered {
+        if let Some(gap) = &outcome.gap {
             eprintln!(
                 "{}",
                 super::po::tf(
                     "gate REFUSED: {why}, so this scan proves nothing — sync the feed for it (`delonix image scan --update`) and scan again",
-                    &[("why", why)],
+                    &[("why", &gap_text(gap))],
                 )
             );
             std::process::exit(1);
@@ -563,18 +522,8 @@ fn scan_compare(images: &ImageStore, base_img: &Image, base: &str, target: &str)
     Ok(())
 }
 
-/// What a scan concluded, beyond its findings.
-pub struct ScanOutcome {
-    /// The worst severity found (`None` = none).
-    pub worst: Option<Severity>,
-    /// Why "no findings" would mean nothing — the database holds no advisory
-    /// for the image's release, or the release is unknown. A gate refuses to
-    /// pass on such a scan.
-    pub uncovered: Option<String>,
-}
-
 /// Scans an image and prints the dashboard. Reusable by scan-on-pull.
-pub fn scan_image(images: &ImageStore, image: &Image) -> Result<ScanOutcome> {
+pub fn scan_image(images: &ImageStore, image: &Image) -> Result<admission::Verdict> {
     scan_report(images, image, false, false)
 }
 
@@ -786,8 +735,9 @@ fn print_scan_json(
             })
         })
         .collect();
+    let label = prov_label(prov);
     let sources: Vec<&str> = if prov.feeds.is_empty() {
-        vec![prov.label.as_str()]
+        vec![label.as_str()]
     } else {
         prov.feeds.iter().map(|f| f.source.as_str()).collect()
     };
@@ -806,7 +756,12 @@ fn print_scan_json(
 }
 
 /// The dashboard. `all` lists every vulnerability instead of the riskiest.
-fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Result<ScanOutcome> {
+fn scan_report(
+    images: &ImageStore,
+    image: &Image,
+    all: bool,
+    json: bool,
+) -> Result<admission::Verdict> {
     // The text report prints only for `-o table`; the coverage verdict and the
     // warnings (stderr) are the same for both, so `-o json` cannot be "clean"
     // where the table says "not checked".
@@ -823,13 +778,9 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Res
     let ids: std::collections::HashSet<&str> = findings.iter().map(|f| f.id.as_str()).collect();
     let intel = load_intel(&state_root(), &ids);
     let rows = risk_rows(&findings, &intel);
-    let distro_pkgs = sbom.iter().any(|p| {
-        matches!(
-            p.ecosystem,
-            delonix_scanner::Ecosystem::Apk | delonix_scanner::Ecosystem::Dpkg
-        )
-    });
-    let coverage = release.as_deref().map(|r| db.release_count(r));
+    let distro_pkgs = admission::has_distro_packages(&sbom);
+    let cov = admission::coverage(&db, &prov, release.as_deref(), distro_pkgs);
+    let coverage = cov.advisories;
 
     // ---- the summary: what the image carries, in one line each --------------
     say!(
@@ -915,11 +866,9 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Res
     // HONEST provenance: without this, a "no vulnerabilities" against the placeholder
     // database looked like a clean bill of health — a false guarantee. One line:
     // where the data comes from, what it covers, and how current each part is.
-    let feed_of_release = release
-        .as_deref()
-        .and_then(|r| prov.feeds.iter().find(|f| f.releases.contains_key(r)));
+    let feed_of_release = cov.feed;
     let mut source = vec![if prov.feeds.is_empty() {
-        prov.label.clone()
+        prov_label(&prov)
     } else {
         prov.feeds
             .iter()
@@ -970,45 +919,12 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Res
     );
     let synced_unix = feed_of_release.map(|f| f.synced_unix).or(prov.synced_unix);
     let stale = delonix_scanner::db_is_stale(synced_unix, now_unix(), 14);
-    let frozen = feed_of_release.and_then(|f| {
-        let newest = f.newest_modified.as_deref()?;
-        let lag = delonix_scanner::distro::feed_lag_days(newest, f.synced_unix)?;
-        (lag > delonix_scanner::distro::FROZEN_AFTER_DAYS).then_some((f, newest, lag))
-    });
-    // A database synced before the per-feed record existed names one source;
-    // a frozen per-release export is recognisable by its URL alone.
-    let legacy_frozen = if prov.feeds.is_empty() {
-        prov.legacy_source
-            .as_deref()
-            .and_then(|s| delonix_scanner::distro::live_replacement(s).map(|live| (s, live)))
-    } else {
-        None
-    };
+    let frozen = cov.frozen;
+    let legacy_frozen = cov.legacy_frozen.clone();
+    let gap = cov.gap.clone();
+    let uncovered = gap.as_ref().map(gap_text);
 
-    let mut uncovered = None;
-    if distro_pkgs && release.is_some() && coverage == Some(0) {
-        let r = release.as_deref().unwrap_or_default();
-        uncovered = Some(super::po::tf(
-            "the advisories database holds nothing for {release}",
-            &[("release", r)],
-        ));
-    } else if distro_pkgs && release.is_none() && db.has_release_tagged() {
-        uncovered = Some(super::po::t("the image's distribution release is unknown").to_string());
-    } else if let Some((_, newest, _)) = frozen {
-        uncovered = Some(super::po::tf(
-            "the feed for {release} is frozen (newest record {date})",
-            &[
-                ("release", release.as_deref().unwrap_or_default()),
-                ("date", newest.get(..10).unwrap_or(newest)),
-            ],
-        ));
-    } else if legacy_frozen.is_some() {
-        uncovered = Some(
-            super::po::t("the database comes from a frozen OSV per-release export").to_string(),
-        );
-    }
-
-    if prov.placeholder {
+    if prov.placeholder() {
         output::warn(&super::po::tf(
             "EMBEDDED CVE database (placeholder, {n} entries) — NOT a real feed; a \"no vulnerabilities\" is not to be trusted. \
              Sync: `delonix image scan --update --feed {feed}`",
@@ -1035,7 +951,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Res
             "the database was synced from {src}, an OSV per-release export that is no longer updated (its records stop in 2024) — the vulnerabilities published since are missing. Sync the live export: `delonix image scan --update --feed {feed}`",
             &[("src", src), ("feed", &live)],
         ));
-    } else if db.untagged_distro_count() > embedded_untagged_distro() {
+    } else if db.untagged_distro_count() > admission::embedded_untagged_distro() {
         output::warn(&super::po::tf(
             "the advisories database predates per-release matching, and its distribution entries apply to every release (false positives) — re-sync: `delonix image scan --update --feed {feed}`",
             &[("feed", &feed)],
@@ -1062,7 +978,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Res
     }
 
     if findings.is_empty() {
-        if prov.placeholder {
+        if prov.placeholder() {
             say!(
                 "  {}",
                 output::dim(super::po::t(
@@ -1088,10 +1004,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Res
                 uncovered.as_deref(),
             )?;
         }
-        return Ok(ScanOutcome {
-            worst: None,
-            uncovered,
-        });
+        return Ok(admission::Verdict { worst: None, gap });
     }
 
     // ---- the vulnerabilities, riskiest first ---------------------------------
@@ -1183,7 +1096,7 @@ fn scan_report(images: &ImageStore, image: &Image, all: bool, json: bool) -> Res
             uncovered.as_deref(),
         )?;
     }
-    Ok(ScanOutcome { worst, uncovered })
+    Ok(admission::Verdict { worst, gap })
 }
 
 /// `CRITICAL 9   HIGH 61 …` — only the levels present. UNKNOWN counts the
@@ -1722,7 +1635,8 @@ fn sync_feed(images: &ImageStore, source: &str) -> Result<()> {
     }
 
     let dst = images.root().join("advisories.json");
-    let embedded: Vec<Advisory> = serde_json::from_str(EMBEDDED_ADVISORIES).unwrap_or_default();
+    let embedded: Vec<Advisory> =
+        serde_json::from_str(admission::EMBEDDED_ADVISORIES).unwrap_or_default();
     let existing: Vec<Advisory> = std::fs::read_to_string(&dst)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -1733,7 +1647,7 @@ fn sync_feed(images: &ImageStore, source: &str) -> Result<()> {
 
     // The per-feed record: what each feed covers and how current it is. A
     // release this feed covers is no longer another feed's.
-    let mut feeds = meta_feeds(read_meta(images.root()).as_ref());
+    let mut feeds = admission::meta_feeds(admission::read_meta(images.root()).as_ref());
     feeds.retain(|f| f.source != source);
     for f in &mut feeds {
         let had = !f.releases.is_empty();
@@ -1743,7 +1657,7 @@ fn sync_feed(images: &ImageStore, source: &str) -> Result<()> {
         }
     }
     feeds.retain(|f| !f.source.is_empty());
-    feeds.push(FeedMeta {
+    feeds.push(admission::FeedMeta {
         source: source.to_string(),
         synced_unix: now,
         newest_modified: parsed.newest_modified.clone(),
@@ -1793,183 +1707,42 @@ fn sync_feed(images: &ImageStore, source: &str) -> Result<()> {
     Ok(())
 }
 
-/// Does the admission policy reject? `worst >= threshold`.
-pub fn admission_rejects(worst: Option<Severity>, policy: &str) -> bool {
-    match Severity::parse(policy) {
-        Some(th) => worst.map(|w| w >= th).unwrap_or(false),
-        None => false,
-    }
-}
-
-/// `true` for the shapes `DELONIX_SCAN_ON_PULL` accepts: `warn`,
-/// `require-sbom`, or a real severity threshold. Factored out so the
-/// fail-closed validation in `admission_scan_on_pull` is unit-testable without
-/// an `ImageStore`.
-fn valid_admission_policy(policy: &str) -> bool {
-    policy == "warn" || policy == "require-sbom" || Severity::parse(policy).is_some()
-}
-
-/// `true` for the `require-sbom` policy: the pull is refused when the scanner
-/// finds NO inventory at all (no package-manager database, no embedded binary
-/// manifest). It turns the one outcome every other policy treats as benign
-/// ("nothing to scan, pull allowed") into a hard rejection — the knob an
-/// operator who only wants to admit images with a readable SBOM reaches for.
-fn requires_sbom(policy: &str) -> bool {
-    policy == "require-sbom"
-}
-
-/// `true` when a scan failure means "this image has no package manager this
-/// scanner reads" (`delonix_scanner::Error::EmptySbom`, DX-1401) — the one
-/// scan outcome that is NOT a reason to refuse admission. Compares by
-/// dictionary number rather than the message text, because by the time
-/// `scan_image`'s `?` has converted the error it is already a
-/// `delonix_model::Error` and the original variant is gone — the number
-/// survives the conversion (`delonix-scanner/src/error.rs`'s own test
-/// requires it to). Factored out, like `valid_admission_policy`, so the
-/// EmptySbom-vs-everything-else split is unit-testable without an
-/// `ImageStore`.
-fn is_nothing_to_scan(e: &Error) -> bool {
-    e.number() == delonix_scanner::Error::EmptySbom.number()
-}
-
-/// Takes back an image an admission gate refused, and says whether it is gone.
-///
-/// `images.remove(reference)` alone was not enough: a pull records the image
-/// under its tag AND pinned by digest (`ubuntu@sha256:…`), and removing a
-/// record's tag while it has another only untags. The rejected image stayed
-/// in `image ls`, and since a local digest pin is trusted as that content,
-/// `run ubuntu@sha256:…` started the very image the gate refused, with no pull
-/// to stop it. Measured on 2026-12-10 with `ubuntu:24.04`.
-///
-/// So once the tag is gone, a record left with nothing but digest pins (what
-/// the pull wrote beside the tag) is deleted. One that still carries a plain
-/// tag (`ubuntu:latest`, already there before this pull) keeps it: that name
-/// was not this pull's to take.
-fn remove_rejected(images: &ImageStore, reference: &str) -> bool {
-    let Ok(img) = images.resolve(reference) else {
-        return false;
-    };
-    if images.remove(reference).is_err() {
-        return false;
-    }
-    let Ok(rest) = images.resolve(&img.id) else {
-        return true;
-    };
-    if !only_digest_pins(&rest.repo_tags) {
-        return true;
-    }
-    images.remove(&img.id).is_ok() && images.resolve(&img.id).is_err()
-}
-
-/// `true` when every tag left is a digest pin (`repo@sha256:…`), or none is
-/// left: nothing a person named remains.
-fn only_digest_pins(tags: &[String]) -> bool {
-    tags.iter().all(|t| t.contains('@'))
-}
-
 /// The removal clause for a rejection/failure message — honest about whether
 /// the undo actually worked, instead of the message claiming "Image removed"
-/// regardless of what `images.remove` returned.
+/// regardless of what the removal returned.
 fn removed_note(removed: bool) -> &'static str {
     if removed {
-        " Image removed."
+        super::po::t(" Image removed.")
     } else {
-        " The image could NOT be removed — remove it by hand before retrying."
-    }
-}
-
-/// The repo part of `reference`: `host:port/repo:tag` → `host:port/repo`. The
-/// ':' inside host:port is BEFORE the last '/', so only the trailing ':tag' or
-/// '@digest' (after the last '/') is dropped.
-fn repo_of(reference: &str) -> String {
-    match reference.rsplit_once('/') {
-        Some((pre, last)) => {
-            let last_no_tag = last.split([':', '@']).next().unwrap_or(last);
-            format!("{pre}/{last_no_tag}")
-        }
-        None => reference
-            .split([':', '@'])
-            .next()
-            .unwrap_or(reference)
-            .to_string(),
-    }
-}
-
-/// `true` if `pattern` matches the repo part of `reference` (the `host/repo`,
-/// with the `:tag`/`@digest` dropped so a trust rule names the repo, not a tag).
-/// A single trailing `*` is a prefix wildcard (`ghcr.io/ngolacloud/*`); anything
-/// else is an exact match. Pure, so the trust-policy matching is unit-testable
-/// without a registry.
-fn repo_matches(pattern: &str, reference: &str) -> bool {
-    let repo = repo_of(reference);
-    match pattern.strip_suffix('*') {
-        Some(prefix) => repo.starts_with(prefix),
-        None => repo == pattern,
+        super::po::t(" The image could NOT be removed — remove it by hand before retrying.")
     }
 }
 
 /// **Signature-trust admission on pull** (GAP-0017, supply-chain). A declarative
 /// trust policy — `$DELONIX_TRUST_POLICY`, else `<root>/trust.json` — maps repo
-/// patterns to the trusted public key that must have signed the image. On pull,
-/// if a rule matches the reference, the image's cosign signature is verified
-/// against that key (reusing `verify_signature`); `mode: "enforce"` (default)
-/// REFUSES an image not signed by the trusted key, `mode: "warn"` only reports.
-/// No policy file, or no rule matching the repo, means no trust requirement —
-/// explicit, never a silent allow for a repo the operator did put under policy.
-///
-/// Shape:
-/// `{ "mode": "enforce", "rules": [ { "repo": "ghcr.io/ngolacloud/*",
-///    "key": "/path/to/key.pub" } ] }`
+/// patterns to the trusted public key that must have signed the image (see
+/// [`admission::check_trust`]); `mode: "enforce"` (default) REFUSES an image
+/// not signed by the trusted key, `mode: "warn"` only reports. No policy file,
+/// or no rule matching the repo, means no trust requirement.
 pub fn admission_trust_on_pull(images: &ImageStore, reference: &str) -> Result<()> {
-    let path = std::env::var("DELONIX_TRUST_POLICY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| state_root().join("trust.json"));
-    admission_trust_at(images, reference, &path)
+    admission_trust_at(
+        images,
+        reference,
+        &admission::trust_policy_path(&state_root()),
+    )
 }
 
-/// [`admission_trust_on_pull`] against the trust policy at `path`.
+/// [`admission_trust_on_pull`] against the trust policy at `path`, in the
+/// operator's language.
+///
+/// Every refusal takes the image back, a policy that cannot be applied
+/// included: the pull already stored it, and left there the next `run` of the
+/// same name resolves it LOCALLY and never asks again.
 fn admission_trust_at(images: &ImageStore, reference: &str, path: &Path) -> Result<()> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Ok(()); // no trust policy configured
-    };
-    let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
-        Error::Invalid(super::po::tf(
-            "trust policy {path} is not valid JSON: {err}",
-            &[
-                ("path", &path.display().to_string()),
-                ("err", &e.to_string()),
-            ],
-        ))
-    })?;
-    let enforce = doc
-        .get("mode")
-        .and_then(|m| m.as_str())
-        .unwrap_or("enforce")
-        != "warn";
-    let rules = doc.get("rules").and_then(|r| r.as_array());
-    let Some(rule) = rules.and_then(|rs| {
-        rs.iter().find(|r| {
-            r.get("repo")
-                .and_then(|p| p.as_str())
-                .map(|pat| repo_matches(pat, reference))
-                .unwrap_or(false)
-        })
-    }) else {
-        return Ok(()); // this repo is not under the trust policy
-    };
-    let key = rule.get("key").and_then(|k| k.as_str()).ok_or_else(|| {
-        Error::Invalid(
-            super::po::t("trust policy rule matched but has no 'key' — cannot verify trust").into(),
-        )
-    })?;
-    let pem = std::fs::read_to_string(key).map_err(|e| {
-        Error::Invalid(super::po::tf(
-            "trust policy key {key} unreadable: {err}",
-            &[("key", key), ("err", &e.to_string())],
-        ))
-    })?;
-    match delonix_oci::verify_signature(images, reference, &pem) {
-        Ok(digest) => {
+    use admission::{Trust, TrustPolicyError};
+    let refused = match admission::check_trust(images, reference, path) {
+        Ok(Trust::NotRequired) => return Ok(()),
+        Ok(Trust::Trusted(digest)) => {
             eprintln!(
                 "{}",
                 super::po::tf(
@@ -1977,32 +1750,47 @@ fn admission_trust_at(images: &ImageStore, reference: &str, path: &Path) -> Resu
                     &[("reference", reference), ("digest", &digest)],
                 )
             );
-            Ok(())
+            return Ok(());
         }
-        Err(e) if !enforce => {
+        Ok(Trust::Untrusted {
+            enforce: false,
+            err,
+        }) => {
             output::warn(&super::po::tf(
                 "trust policy (warn): {reference} failed signature trust: {err}",
-                &[("reference", reference), ("err", &e.to_string())],
+                &[("reference", reference), ("err", &err)],
             ));
-            Ok(())
+            return Ok(());
         }
-        Err(e) => {
-            // The pull already stored it. Left there, the next `run` of the
-            // same name resolves it LOCALLY and never asks again — the refusal
-            // would stop this command and nothing after it.
-            let removed = remove_rejected(images, reference);
-            Err(Error::Invalid(super::po::tf(
-                "refused: '{reference}' is not signed by a key trusted for this repo per the \
-                 trust policy ({path}): {err}.{removed}",
-                &[
-                    ("reference", reference),
-                    ("path", &path.display().to_string()),
-                    ("err", &e.to_string()),
-                    ("removed", removed_note(removed)),
-                ],
-            )))
-        }
-    }
+        Ok(Trust::Untrusted { enforce: true, err }) => Err(err),
+        Err(e) => Ok(e),
+    };
+    let removed = removed_note(admission::remove_rejected(images, reference));
+    let path = path.display().to_string();
+    Err(Error::Invalid(match refused {
+        Err(err) => super::po::tf(
+            "refused: '{reference}' is not signed by a key trusted for this repo per the \
+             trust policy ({path}): {err}.{removed}",
+            &[
+                ("reference", reference),
+                ("path", &path),
+                ("err", &err),
+                ("removed", removed),
+            ],
+        ),
+        Ok(TrustPolicyError::NotJson(err)) => super::po::tf(
+            "trust policy {path} is not valid JSON: {err} — refused.{removed}",
+            &[("path", &path), ("err", &err), ("removed", removed)],
+        ),
+        Ok(TrustPolicyError::NoKey) => super::po::tf(
+            "trust policy rule matched but has no 'key' — cannot verify trust, refused.{removed}",
+            &[("removed", removed)],
+        ),
+        Ok(TrustPolicyError::KeyUnreadable { key, err }) => super::po::tf(
+            "trust policy key {key} unreadable: {err} — refused.{removed}",
+            &[("key", &key), ("err", &err), ("removed", removed)],
+        ),
+    }))
 }
 
 /// The admission every image FETCHED from a registry goes through, whatever
@@ -2011,7 +1799,9 @@ fn admission_trust_at(images: &ImageStore, reference: &str, path: &Path) -> Resu
 ///
 /// It lived only in `image pull`, so the pull-on-miss of `run`, compose, a
 /// `kind: Image`, the Docker API and a build's `FROM` fetched untrusted images
-/// past a trust policy that said no. It now runs where the bytes arrive.
+/// past a trust policy that said no. It now runs where the bytes arrive. The
+/// servers (node API, CRI) reach the same decisions through
+/// [`admission::admit_unattended`].
 ///
 /// It may ask the operator a question (an image the scan has no data for), so
 /// it is for a CLI process. A server answering a request uses
@@ -2032,51 +1822,6 @@ pub(crate) fn admit_pulled_unattended(
 ) -> Result<()> {
     admission_trust_on_pull(images, reference)?;
     admission_scan_on_pull(images, reference, img, false)
-}
-
-/// What the admission gate does with a scan that could not look: the
-/// advisories database holds nothing for the image's release, the release is
-/// unknown, or the feed is frozen. "No vulnerabilities" from such a scan means
-/// nothing, so a gate does not pass it on its own.
-#[derive(Debug, PartialEq, Eq)]
-enum Uncovered {
-    /// The policy does not judge vulnerabilities (`warn`, `require-sbom`):
-    /// the report's own warning is all there is to say.
-    NotJudged,
-    /// The operator accepted the risk for this image beforehand, in
-    /// `DELONIX_SCAN_ACCEPT_UNCOVERED`; carries the pattern that matched.
-    Accepted(String),
-    /// Nobody accepted it yet and someone is at a terminal: ask them.
-    Ask,
-    /// Nobody accepted it and nobody can be asked: refuse.
-    Refuse,
-}
-
-/// The decision for [`Uncovered`], pure so it is testable without an image
-/// store or a terminal. `accepted` is `DELONIX_SCAN_ACCEPT_UNCOVERED`: image
-/// patterns separated by commas or spaces, each matching the way a trust rule
-/// does (`alpine`, `ghcr.io/org/*`, `*`) or naming one exact reference
-/// (`alpine:3.24` accepts that tag and no other).
-fn uncovered_verdict(
-    policy: &str,
-    reference: &str,
-    accepted: Option<&str>,
-    can_ask: bool,
-) -> Uncovered {
-    if Severity::parse(policy).is_none() {
-        return Uncovered::NotJudged;
-    }
-    let matched = accepted
-        .unwrap_or_default()
-        .split([',', ' ', '\t', '\n'])
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .find(|p| *p == reference || repo_matches(p, reference));
-    match matched {
-        Some(p) => Uncovered::Accepted(p.to_string()),
-        None if can_ask => Uncovered::Ask,
-        None => Uncovered::Refuse,
-    }
 }
 
 /// `true` for the answers that mean yes, in the two languages the catalog
@@ -2108,51 +1853,36 @@ fn operator_at_terminal() -> bool {
 /// **CVE admission policy on pull** (supply-chain). Controlled by
 /// `DELONIX_SCAN_ON_PULL`: unset/empty = off (no latency); `warn` = scan +
 /// report; `require-sbom` = fail-closed GATE that refuses an image the scanner
-/// can read NO inventory from (no package-manager database, no embedded binary
-/// manifest); `low|medium|high|critical` = fail-closed GATE — removes the image
-/// and refuses if there is a vulnerability >= that severity.
+/// can read NO inventory from; `low|medium|high|critical` = fail-closed GATE —
+/// removes the image and refuses if there is a vulnerability >= that severity,
+/// or if the scan has NO DATA for it and the operator does not accept the risk
+/// (asked when `may_ask` and a terminal is there, else by naming it in
+/// `DELONIX_SCAN_ACCEPT_UNCOVERED`).
 ///
-/// It is the enforcement mechanism the supply-chain audit flagged as missing:
-/// without this, a `pull` accepts any image without looking at what it brings inside.
-///
-/// A severity gate also refuses an image the scan has NO DATA for (see
-/// [`Uncovered`]): it used to admit it, because "0 vulnerabilities" against a
-/// database with nothing for that release passed the threshold. The operator
-/// decides whether to use it anyway: asked when `may_ask` and a terminal is
-/// there, else by naming it in `DELONIX_SCAN_ACCEPT_UNCOVERED`.
+/// The decision is [`admission::decide`], the one the servers make too; this
+/// prints the report, says it in the operator's language and may ask.
 pub fn admission_scan_on_pull(
     images: &ImageStore,
     reference: &str,
     img: &Image,
     may_ask: bool,
 ) -> Result<()> {
-    let policy = match std::env::var("DELONIX_SCAN_ON_PULL") {
-        Ok(p) => p.trim().to_lowercase(),
-        Err(_) => return Ok(()),
-    };
-    if policy.is_empty() {
+    use admission::{Decision, Refusal};
+    let Some(policy) = admission::policy_value() else {
         return Ok(());
-    }
-    // BUG FOUND: an unrecognized policy value (a typo — "criticl" for
-    // "critical") used to fall through `admission_rejects` (Severity::parse
-    // fails → `false`, meaning "does not reject") and only get flagged with
-    // a stderr warning AFTER the pull had already succeeded — a
-    // misconfigured GATE silently downgraded to advisory-only. This is
-    // documented as a "fail-closed GATE"; validate the policy string BEFORE
-    // scanning anything, so a bad value refuses instead of admitting.
-    //
-    // The refused image is taken back like any other: it used to stay in the
-    // store, so the next `run` found it local and started it with no pull and
-    // no gate (measured 2026-12-10).
-    if !valid_admission_policy(&policy) {
-        let removed = remove_rejected(images, reference);
+    };
+    // An unrecognized value (a typo — "criticl" for "critical") is not "no
+    // policy": the gate is fail-closed, so it refuses before scanning, and
+    // takes the image back like any other refusal.
+    let Some(parsed) = admission::Policy::parse(&policy) else {
+        let removed = admission::remove_rejected(images, reference);
         return Err(Error::Invalid(super::po::tf(
             "DELONIX_SCAN_ON_PULL='{policy}' invalid (warn|low|medium|high|critical) — \
              refused (the policy is a fail-closed gate; an unknown value is not treated \
              as 'no policy').{removed}",
             &[("policy", &policy), ("removed", removed_note(removed))],
         )));
-    }
+    };
     eprintln!(
         "{}",
         super::po::tf(
@@ -2160,218 +1890,116 @@ pub fn admission_scan_on_pull(
             &[("reference", reference), ("policy", &policy)],
         )
     );
-    let outcome = match scan_image(images, img) {
-        Ok(o) => o,
-        // No package manager this scanner reads (scratch/distroless) — nothing
-        // to scan. Under `require-sbom` that is itself the rejection reason
-        // (fail-closed GATE); under every other policy it is benign — warn and
-        // let the pull through.
-        Err(e) if is_nothing_to_scan(&e) => {
-            if requires_sbom(&policy) {
-                let removed = remove_rejected(images, reference);
-                return Err(Error::Invalid(super::po::tf(
-                    "image '{reference}' REJECTED by the admission policy: no SBOM could be \
-                     read ({e}) and DELONIX_SCAN_ON_PULL=require-sbom demands one.{removed} \
-                     Use an image with a package database or embedded manifest, or relax \
-                     the policy.",
-                    &[
-                        ("reference", reference),
-                        ("e", &e.to_string()),
-                        ("removed", removed_note(removed)),
-                    ],
-                )));
-            }
+    let accepted = admission::accepted_value();
+    let can_ask = may_ask && operator_at_terminal();
+    let refusal = match admission::decide(
+        parsed,
+        scan_image(images, img),
+        reference,
+        accepted.as_deref(),
+        can_ask,
+    ) {
+        Decision::Admit => return Ok(()),
+        Decision::NothingToScan(e) => {
             output::warn(&super::po::tf(
                 "no SBOM for '{reference}' ({e}) — admission scan skipped, pull allowed.",
                 &[("reference", reference), ("e", &e.to_string())],
             ));
             return Ok(());
         }
-        // Any OTHER scan failure — a corrupted advisories database, an
-        // unreadable layer blob — is an infrastructure fault, not "nothing to
-        // scan". Treating it the same as the case above would let a broken
-        // feed or a damaged CAS blob silently disable the gate: the exact
-        // mistake the bad-policy-value refusal above already exists to
-        // prevent. Fail closed, same as that one.
-        Err(e) => {
-            let removed = remove_rejected(images, reference);
-            return Err(Error::Invalid(super::po::tf(
-                "admission scan FAILED for '{reference}': {e} — refused (the policy is a \
-                 fail-closed gate; a broken scan is not treated as 'nothing to scan').{removed} \
-                 Fix the advisories database or the image store and retry.",
-                &[
-                    ("reference", reference),
-                    ("e", &e.to_string()),
-                    ("removed", removed_note(removed)),
-                ],
-            )));
-        }
-    };
-    // A finding at or above the threshold refuses even on partial data (a
-    // frozen feed still knows old CVEs), so it is judged first.
-    if admission_rejects(outcome.worst, &policy) {
-        let removed = remove_rejected(images, reference);
-        return Err(Error::Invalid(super::po::tf(
-            "image '{reference}' REJECTED by the admission policy: vulnerability >= {policy} \
-             (DELONIX_SCAN_ON_PULL).{removed} Fix the image or adjust the policy.",
-            &[
-                ("reference", reference),
-                ("policy", &policy),
-                ("removed", removed_note(removed)),
-            ],
-        )));
-    }
-    let Some(why) = outcome.uncovered else {
-        return Ok(());
-    };
-    let accepted = std::env::var("DELONIX_SCAN_ACCEPT_UNCOVERED").ok();
-    let can_ask = may_ask && operator_at_terminal();
-    let admitted = match uncovered_verdict(&policy, reference, accepted.as_deref(), can_ask) {
-        Uncovered::NotJudged => return Ok(()),
-        Uncovered::Accepted(pattern) => {
+        Decision::Accepted { gap, pattern } => {
             output::warn(&super::po::tf(
                 "'{reference}' admitted without vulnerability data ({why}): the risk was \
                  accepted in DELONIX_SCAN_ACCEPT_UNCOVERED ({pattern}).",
                 &[
                     ("reference", reference),
-                    ("why", &why),
+                    ("why", &gap_text(&gap)),
                     ("pattern", &pattern),
                 ],
             ));
             return Ok(());
         }
-        Uncovered::Ask => {
+        Decision::Ask(gap) => {
             output::warn(&super::po::tf(
                 "there is no vulnerability data for '{reference}': {why}. The scan cannot \
                  tell whether the image carries known CVEs, so its \"0 vulnerabilities\" \
                  means nothing (DELONIX_SCAN_ON_PULL={policy}).",
-                &[("reference", reference), ("why", &why), ("policy", &policy)],
+                &[
+                    ("reference", reference),
+                    ("why", &gap_text(&gap)),
+                    ("policy", &policy),
+                ],
             ));
-            ask_operator(super::po::t("Use it anyway, accepting the risk? [y/N]"))
+            if ask_operator(super::po::t("Use it anyway, accepting the risk? [y/N]")) {
+                output::warn(&super::po::tf(
+                    "'{reference}' admitted without vulnerability data, at your request. To \
+                     accept it without being asked: DELONIX_SCAN_ACCEPT_UNCOVERED={repo}",
+                    &[
+                        ("reference", reference),
+                        ("repo", &admission::repo_of(reference)),
+                    ],
+                ));
+                return Ok(());
+            }
+            Refusal::Uncovered(gap)
         }
-        Uncovered::Refuse => false,
+        Decision::Refuse(r) => r,
     };
-    if admitted {
-        output::warn(&super::po::tf(
-            "'{reference}' admitted without vulnerability data, at your request. To accept \
-             it without being asked: DELONIX_SCAN_ACCEPT_UNCOVERED={repo}",
-            &[("reference", reference), ("repo", &repo_of(reference))],
-        ));
-        return Ok(());
-    }
-    let removed = remove_rejected(images, reference);
-    Err(Error::Invalid(super::po::tf(
-        "image '{reference}' REJECTED by the admission policy: {why}, so the scan cannot \
-         tell whether it carries known CVEs (DELONIX_SCAN_ON_PULL={policy}).{removed} Sync \
-         the feed (`delonix image scan --update`) and pull again, or accept the risk for \
-         this image with DELONIX_SCAN_ACCEPT_UNCOVERED={repo}",
-        &[
-            ("reference", reference),
-            ("why", &why),
-            ("policy", &policy),
-            ("removed", removed_note(removed)),
-            ("repo", &repo_of(reference)),
-        ],
-    )))
+    let removed = removed_note(admission::remove_rejected(images, reference));
+    Err(Error::Invalid(match refusal {
+        // No package manager this scanner reads, and `require-sbom` demands one.
+        Refusal::NoSbom(e) => super::po::tf(
+            "image '{reference}' REJECTED by the admission policy: no SBOM could be \
+             read ({e}) and DELONIX_SCAN_ON_PULL=require-sbom demands one.{removed} \
+             Use an image with a package database or embedded manifest, or relax \
+             the policy.",
+            &[
+                ("reference", reference),
+                ("e", &e.to_string()),
+                ("removed", removed),
+            ],
+        ),
+        // A corrupted advisories database, an unreadable layer blob: an
+        // infrastructure fault, not "nothing to scan". Read as the latter, a
+        // broken feed would silently disable the gate.
+        Refusal::ScanFailed(e) => super::po::tf(
+            "admission scan FAILED for '{reference}': {e} — refused (the policy is a \
+             fail-closed gate; a broken scan is not treated as 'nothing to scan').{removed} \
+             Fix the advisories database or the image store and retry.",
+            &[
+                ("reference", reference),
+                ("e", &e.to_string()),
+                ("removed", removed),
+            ],
+        ),
+        Refusal::Vulnerable => super::po::tf(
+            "image '{reference}' REJECTED by the admission policy: vulnerability >= {policy} \
+             (DELONIX_SCAN_ON_PULL).{removed} Fix the image or adjust the policy.",
+            &[
+                ("reference", reference),
+                ("policy", &policy),
+                ("removed", removed),
+            ],
+        ),
+        Refusal::Uncovered(gap) => super::po::tf(
+            "image '{reference}' REJECTED by the admission policy: {why}, so the scan cannot \
+             tell whether it carries known CVEs (DELONIX_SCAN_ON_PULL={policy}).{removed} Sync \
+             the feed (`delonix image scan --update`) and pull again, or accept the risk for \
+             this image with DELONIX_SCAN_ACCEPT_UNCOVERED={repo}",
+            &[
+                ("reference", reference),
+                ("why", &gap_text(&gap)),
+                ("policy", &policy),
+                ("removed", removed),
+                ("repo", &admission::repo_of(reference)),
+            ],
+        ),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn repo_matches_exact_wildcard_and_drops_the_tag() {
-        // Exact repo, tag ignored.
-        assert!(repo_matches(
-            "127.0.0.1:5000/alpine",
-            "127.0.0.1:5000/alpine:att"
-        ));
-        // The host's own ':port' is kept; only the trailing ':tag' is dropped.
-        assert!(!repo_matches(
-            "127.0.0.1:5000/alpine",
-            "127.0.0.1:5000/busybox"
-        ));
-        // Prefix wildcard.
-        assert!(repo_matches(
-            "ghcr.io/ngolacloud/*",
-            "ghcr.io/ngolacloud/delonix:1.0"
-        ));
-        assert!(!repo_matches("ghcr.io/ngolacloud/*", "ghcr.io/other/x:1.0"));
-        // A digest reference drops the '@sha256:…' too.
-        assert!(repo_matches(
-            "docker.io/library/alpine",
-            "docker.io/library/alpine@sha256:abc"
-        ));
-    }
-
-    #[test]
-    fn admission_rejects_by_severity() {
-        // Gate `high`: rejects critical/high, accepts medium/low/nothing.
-        assert!(admission_rejects(Some(Severity::Critical), "high"));
-        assert!(admission_rejects(Some(Severity::High), "high"));
-        assert!(!admission_rejects(Some(Severity::Medium), "high"));
-        assert!(!admission_rejects(Some(Severity::Low), "high"));
-        assert!(!admission_rejects(None, "high"));
-        // `warn` is not a severity → never rejects (only reports).
-        assert!(!admission_rejects(Some(Severity::Critical), "warn"));
-    }
-
-    #[test]
-    fn valid_admission_policy_rejects_unknown_values() {
-        // BUG regression guard: a typo like "criticl" (for "critical") used
-        // to fall through Severity::parse → admission_rejects returns
-        // false → the pull was silently ADMITTED, only warned about after
-        // the fact — a misconfigured fail-closed gate degrading to
-        // advisory-only. Validating up front turns that into a hard error.
-        assert!(valid_admission_policy("warn"));
-        assert!(valid_admission_policy("require-sbom"));
-        assert!(valid_admission_policy("low"));
-        assert!(valid_admission_policy("critical"));
-        assert!(valid_admission_policy("crit")); // Severity::parse's own alias
-        assert!(!valid_admission_policy("criticl")); // the actual typo this bug was found from
-        assert!(!valid_admission_policy(""));
-        assert!(valid_admission_policy("Critical")); // Severity::parse lowercases internally
-    }
-
-    #[test]
-    fn requires_sbom_only_for_the_require_sbom_policy() {
-        // `require-sbom` is the only policy that turns "nothing to scan" into a
-        // rejection; every other accepted value leaves that outcome benign.
-        assert!(requires_sbom("require-sbom"));
-        assert!(!requires_sbom("warn"));
-        assert!(!requires_sbom("high"));
-        assert!(!requires_sbom(""));
-        // It is a presence gate, not a severity gate: it never rejects on a
-        // found vulnerability (Severity::parse fails → admission_rejects=false).
-        assert!(!admission_rejects(Some(Severity::Critical), "require-sbom"));
-    }
-
-    #[test]
-    fn base_embebida_parseia() {
-        // If the embedded placeholder doesn't parse, the whole scan fails silently.
-        assert!(AdvisoryDb::load(EMBEDDED_ADVISORIES).is_ok());
-    }
-
-    #[test]
-    fn is_nothing_to_scan_only_matches_empty_sbom() {
-        // BUG regression guard: `admission_scan_on_pull` used to treat EVERY
-        // scan failure — not just "this image has no package manager" — as
-        // "nothing to scan, allow it". A corrupted advisories.json or an
-        // unreadable layer blob is an infrastructure fault, and must NOT take
-        // this branch: that would silently disable a "fail-closed GATE" the
-        // moment its own database broke.
-        assert!(is_nothing_to_scan(
-            &delonix_scanner::Error::EmptySbom.into()
-        ));
-        let bad_json = || serde_json::from_str::<serde_json::Value>("{").unwrap_err();
-        assert!(!is_nothing_to_scan(
-            &delonix_scanner::Error::AdvisoryDb(bad_json()).into()
-        ));
-        assert!(!is_nothing_to_scan(
-            &delonix_scanner::Error::OsvShape.into()
-        ));
-        assert!(!is_nothing_to_scan(&Error::NotFound("image x".into())));
-    }
 
     #[test]
     fn a_refused_trust_check_takes_the_pulled_image_back_out() {
@@ -2380,15 +2008,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let images = ImageStore::open(dir.path().join("store")).unwrap();
         let reference = "registry.invalid/app:1";
-        images
-            .save(&Image {
-                id: "sha256:01".into(),
-                repo_tags: vec![reference.into()],
-                layers: vec!["sha256:aa".into()],
-                config: Default::default(),
-                created_unix: 1,
-            })
-            .unwrap();
+        let save = || {
+            images
+                .save(&Image {
+                    id: "sha256:01".into(),
+                    repo_tags: vec![reference.into()],
+                    layers: vec!["sha256:aa".into()],
+                    config: Default::default(),
+                    created_unix: 1,
+                })
+                .unwrap()
+        };
+        save();
         let key = dir.path().join("key.pem");
         std::fs::write(&key, "not a key").unwrap();
         let policy = dir.path().join("trust.json");
@@ -2403,82 +2034,14 @@ mod tests {
             images.resolve(reference).is_err(),
             "the untrusted image stayed in the store"
         );
-    }
-
-    #[test]
-    fn a_severity_gate_does_not_pass_an_image_it_has_no_data_for() {
-        // The hole this closes: "0 vulnerabilities" against a database with
-        // nothing for the image's release passed `high`. Nobody accepted it
-        // and nobody can be asked: refused.
-        assert_eq!(
-            uncovered_verdict("high", "ubuntu:24.04", None, false),
-            Uncovered::Refuse
-        );
-        // Someone at a terminal is asked instead of refused outright.
-        assert_eq!(
-            uncovered_verdict("high", "ubuntu:24.04", None, true),
-            Uncovered::Ask
-        );
-        // Every threshold is a gate, `low` as much as `critical`.
-        for p in ["low", "medium", "critical"] {
-            assert_eq!(
-                uncovered_verdict(p, "ubuntu:24.04", None, false),
-                Uncovered::Refuse,
-                "{p}"
-            );
-        }
-    }
-
-    #[test]
-    fn policies_that_do_not_judge_vulnerabilities_leave_missing_data_alone() {
-        // `warn` only reports; `require-sbom` asks for an inventory, which this
-        // image has. Neither turns missing CVE data into a refusal.
-        for p in ["warn", "require-sbom"] {
-            assert_eq!(
-                uncovered_verdict(p, "ubuntu:24.04", None, false),
-                Uncovered::NotJudged,
-                "{p}"
-            );
-        }
-    }
-
-    #[test]
-    fn accepting_the_risk_names_the_image_it_covers_and_no_other() {
-        let v = |accepted: &str, reference: &str| {
-            uncovered_verdict("high", reference, Some(accepted), false)
-        };
-        // A repo accepts every tag of it, the way a trust rule matches.
-        assert_eq!(
-            v("ubuntu", "ubuntu:24.04"),
-            Uncovered::Accepted("ubuntu".into())
-        );
-        // A tag accepts that tag only.
-        assert_eq!(
-            v("ubuntu:24.04", "ubuntu:24.04"),
-            Uncovered::Accepted("ubuntu:24.04".into())
-        );
-        assert_eq!(v("ubuntu:22.04", "ubuntu:24.04"), Uncovered::Refuse);
-        // A prefix wildcard, and a list in either separator.
-        assert_eq!(
-            v("ghcr.io/org/*", "ghcr.io/org/app:1"),
-            Uncovered::Accepted("ghcr.io/org/*".into())
-        );
-        assert_eq!(
-            v("alpine, ubuntu", "ubuntu:24.04"),
-            Uncovered::Accepted("ubuntu".into())
-        );
-        assert_eq!(
-            v("alpine ubuntu", "ubuntu:24.04"),
-            Uncovered::Accepted("ubuntu".into())
-        );
-        // `*` accepts everything: a choice, so it has to be written.
-        assert_eq!(v("*", "ubuntu:24.04"), Uncovered::Accepted("*".into()));
-        // Another image, an empty value, or only separators accept nothing.
-        assert_eq!(v("alpine", "ubuntu:24.04"), Uncovered::Refuse);
-        assert_eq!(v("", "ubuntu:24.04"), Uncovered::Refuse);
-        assert_eq!(v(" , ", "ubuntu:24.04"), Uncovered::Refuse);
-        // A repo name is not a prefix: `ubuntu` does not accept `ubuntu-dev`.
-        assert_eq!(v("ubuntu", "ubuntu-dev:1"), Uncovered::Refuse);
+        // A policy that cannot be applied refuses too, and takes the image back:
+        // it used to leave it stored, runnable with no pull and no check.
+        save();
+        std::fs::write(&policy, "{").unwrap();
+        let e = admission_trust_at(&images, reference, &policy).unwrap_err();
+        assert!(e.to_string().contains("not valid JSON"), "{e}");
+        assert!(e.to_string().contains("Image removed"), "{e}");
+        assert!(images.resolve(reference).is_err(), "the image stayed");
     }
 
     #[test]
@@ -2493,62 +2056,97 @@ mod tests {
     }
 
     #[test]
-    fn the_refusal_names_the_repo_to_accept_without_its_tag() {
-        assert_eq!(repo_of("ubuntu:24.04"), "ubuntu");
-        assert_eq!(repo_of("ghcr.io/org/app@sha256:ab"), "ghcr.io/org/app");
-        assert_eq!(repo_of("127.0.0.1:5000/alpine:3"), "127.0.0.1:5000/alpine");
+    fn removed_note_reflects_whether_the_undo_actually_worked() {
+        // BUG regression guard: the rejection/failure messages used to say
+        // "Image removed" unconditionally, even when the removal's result was
+        // discarded and may have failed.
+        assert!(removed_note(true).contains("Image removed"));
+        assert!(!removed_note(true).contains("NOT"));
+        assert!(removed_note(false).contains("NOT"));
+        assert!(!removed_note(false).contains("Image removed."));
+    }
+    #[test]
+    fn an_image_without_provenance_is_not_found_not_an_invalid_argument() {
+        // Measured on 2026-12-08: DX-1000 «invalid argument», exit 1.
+        let e = no_provenance("local/app:1");
+        super::super::util::assert_reads_as_a_noun(&e);
+        assert!(e.to_string().contains("local/app:1"), "{e}");
     }
 
-    /// A store holding one image under `tags`, as a pull leaves it.
-    fn store_with(tags: &[&str]) -> (tempfile::TempDir, ImageStore, String) {
+    /// A store holding one image under `tags`.
+    fn store_with(tags: &[&str]) -> (tempfile::TempDir, ImageStore) {
         let dir = tempfile::tempdir().unwrap();
         let images = ImageStore::open(dir.path()).unwrap();
-        let id = format!("sha256:{}", "c8".repeat(32));
         images
             .save(&Image {
-                id: id.clone(),
+                id: format!("sha256:{}", "c8".repeat(32)),
                 repo_tags: tags.iter().map(|t| t.to_string()).collect(),
                 layers: vec![],
                 config: Default::default(),
                 created_unix: 0,
             })
             .unwrap();
-        (dir, images, id)
+        (dir, images)
+    }
+
+    /// The registry's two not-found answers, as the oci crate converts them.
+    fn registry_not_found() -> [Error; 2] {
+        [
+            delonix_oci::Error::NotVisible(
+                "image local/app — it does not exist, or it is private".into(),
+            )
+            .into(),
+            delonix_oci::Error::NoSuchImage("local/app:1".into()).into(),
+        ]
     }
 
     #[test]
-    fn a_refused_image_is_gone_and_not_left_runnable_by_its_digest() {
-        // What a pull of `ubuntu:24.04` records. The old removal only took the
-        // tag, and `run ubuntu@sha256:…` then started the refused image.
-        let pin = format!("ubuntu@sha256:{}", "16".repeat(32));
-        let (_dir, images, id) = store_with(&["ubuntu:24.04", &pin]);
-        assert!(remove_rejected(&images, "ubuntu:24.04"));
-        assert!(images.resolve(&pin).is_err(), "the digest pin survived");
-        assert!(images.resolve(&id).is_err(), "the record survived");
-        assert!(images.list().unwrap().is_empty());
+    fn a_local_only_image_is_told_to_push_not_that_it_does_not_exist() {
+        let (_dir, images) = store_with(&["local/app:1"]);
+        for e in registry_not_found() {
+            let number = e.number();
+            let said = only_local(&images, "local/app:1", e);
+            super::super::util::assert_reads_as_a_noun(&said);
+            assert_eq!(said.number(), number, "the dictionary number moved");
+            let text = said.to_string();
+            assert!(!text.contains("no such image"), "{text}");
+            assert!(text.contains("only in the local store"), "{text}");
+            assert!(text.contains("delonix image push local/app:1"), "{text}");
+        }
     }
 
     #[test]
-    fn a_refusal_leaves_a_name_the_pull_did_not_write() {
-        // `ubuntu:latest` was there before this pull: its name stays, and with
-        // it the image, which the refusal did not admit in the first place.
-        let pin = format!("ubuntu@sha256:{}", "16".repeat(32));
-        let (_dir, images, _id) = store_with(&["ubuntu:latest", "ubuntu:24.04", &pin]);
-        assert!(remove_rejected(&images, "ubuntu:24.04"));
-        assert!(images.resolve("ubuntu:24.04").is_err());
-        assert!(images.resolve("ubuntu:latest").is_ok());
-        // Nothing to take back reports so, and the message then says it.
-        assert!(!remove_rejected(&images, "redis:7"));
+    fn the_registry_answer_stands_when_the_store_lacks_the_image_or_it_is_not_a_not_found() {
+        let (_dir, images) = store_with(&["local/app:1"]);
+        // Not here either: the registry's sentence is the right one.
+        for e in registry_not_found() {
+            let before = e.to_string();
+            assert_eq!(only_local(&images, "other/app:1", e).to_string(), before);
+        }
+        // Here, but the registry failed for another reason: not rewritten.
+        let e: Error = delonix_oci::Error::Registry("HTTP 500 at u".into()).into();
+        let said = only_local(&images, "local/app:1", e);
+        assert_eq!(super::super::exitcode::for_error(&said), 1);
+        assert!(said.to_string().contains("HTTP 500"), "{said}");
     }
 
     #[test]
-    fn removed_note_reflects_whether_the_undo_actually_worked() {
-        // BUG regression guard: the rejection/failure messages used to say
-        // "Image removed" unconditionally, even when `images.remove`'s
-        // result was discarded with `let _ =` and may have failed.
-        assert!(removed_note(true).contains("Image removed"));
-        assert!(!removed_note(true).contains("NOT"));
-        assert!(removed_note(false).contains("NOT"));
-        assert!(!removed_note(false).contains("Image removed."));
+    fn every_gap_reads_as_a_reason() {
+        // The CLI renders the crate's gaps; each must say something, and the
+        // release or date it carries.
+        let texts = [
+            gap_text(&Gap::NoAdvisories {
+                release: "Ubuntu:24.04".into(),
+            }),
+            gap_text(&Gap::UnknownRelease),
+            gap_text(&Gap::FrozenFeed {
+                release: "Debian:12".into(),
+                newest: "2024-10-01".into(),
+            }),
+            gap_text(&Gap::FrozenExport),
+        ];
+        assert!(texts[0].contains("Ubuntu:24.04"));
+        assert!(texts[2].contains("2024-10-01"));
+        assert!(texts.iter().all(|t| !t.is_empty()));
     }
 }

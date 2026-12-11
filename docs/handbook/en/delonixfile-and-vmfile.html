@@ -1018,7 +1018,10 @@ INSTALL samba
 - <code>openssh-server</code>, <code>sudo</code>, <code>cloud-init</code>;
 - <code>e2fsprogs</code>, <code>cloud-guest-utils</code>;
 - <code>initramfs-tools</code>, <code>zstd</code>;
-- <code>apparmor</code>, <code>vim-tiny</code>.</p>
+- <code>apparmor</code>, <code>vim-tiny</code>;
+- <code>lsb-release</code>: cloud-init's apt module reads the release codename from <code>lsb_release</code>, and
+  without it writes <code>Suites: UNAVAILABLE</code> into the apt sources (<code>SLIM --recommends=off</code> is why a
+  floor did not get it the way a cloud image does).</p>
 <p>After mmdebstrap, the step enables <code>systemd-networkd</code> (Ubuntu 26.04's <code>netplan-configure.service</code>
 no longer does), and sets <code>LANG=C.UTF-8</code> in <code>/etc/default/locale</code> and <code>locale: C.UTF-8</code> for
 cloud-init, whose <code>locale</code> module otherwise failed the first boot of bookworm and Ubuntu 26.04.</p>

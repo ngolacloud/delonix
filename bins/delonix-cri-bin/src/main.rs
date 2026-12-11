@@ -45,13 +45,35 @@ impl delonix_cri::ImageOps for EnginePorts {
         reference: &str,
         creds: Option<(String, String)>,
     ) -> Result<String, EngineError> {
-        self.0.images().pull(reference, creds)
+        let id = self.0.images().pull(reference, creds)?;
+        admit_pulled(self.0.root(), reference, &id)?;
+        Ok(id)
     }
     fn remove_image(&self, reference: &str) -> Result<(), EngineError> {
         self.0.images().remove(reference).map(|_| ())
     }
     fn image_fs_used_bytes(&self) -> u64 {
         self.0.images().image_fs_used_bytes()
+    }
+}
+
+/// The admission every image fetched from a registry goes through (trust
+/// policy, then the CVE scan on pull), as the CLI applies it, without asking:
+/// the kubelet is not a terminal. A refusal fails the `PullImage`, so the pod
+/// reports `ErrImagePull` with the reason, and takes the image back out of the
+/// store: left there, the kubelet's next start would find it local and never
+/// pull again.
+fn admit_pulled(root: &std::path::Path, reference: &str, id: &str) -> Result<(), EngineError> {
+    let images = delonix_oci::ImageStore::open(root)?;
+    let img = images.resolve(id)?;
+    match delonix_scanner::admission::admit_unattended(&images, reference, &img, root) {
+        Ok(notes) => {
+            for note in notes {
+                tracing::warn!(%reference, "{note}");
+            }
+            Ok(())
+        }
+        Err(refused) => Err(EngineError::Invalid(refused.to_string())),
     }
 }
 

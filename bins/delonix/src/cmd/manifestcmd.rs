@@ -45,9 +45,11 @@ pub enum ManifestCmd {
     /// `v1beta1` (`security`→`policy`, `artifact`/`gitops`→`core`,
     /// `gateway`→`networking`, `infrastructure`→`cluster`). The Kinds ADR-0123
     /// retires become their successors: an `Application` a `Pod`, a `Workload`
-    /// the `Pod` or `VirtualMachine` the load makes of it, and a `Container`
-    /// written as a Pod (`spec.containers`) a `Pod`; each rewrite is listed with
-    /// what it changes. Every other document keeps every comment and byte of
+    /// the `Pod` or `VirtualMachine` the load makes of it, and a `Container` a
+    /// `Pod` of one member (one with a field no Pod key carries is left as
+    /// written, and the field named), and an `App` the `Image` whose
+    /// `build.buildpack` builds it; each rewrite is listed with what it
+    /// changes. Every other document keeps every comment and byte of
     /// layout. The old spellings still load with a warning; this is how the
     /// warning is made to stop. Prints the result by default; `--write` rewrites
     /// the file in place.
@@ -93,16 +95,19 @@ fn convert(file: Option<PathBuf>, write: bool) -> Result<()> {
     // that leaves — a rewritten document carries its new Kind's group already.
     let (kinds_done, kinds) = super::kind_convert::convert_kinds_text(&text)?;
     for c in &kinds {
-        eprintln!(
-            "{}",
-            super::po::tf("  {from} -> {to}", &[("from", &c.from), ("to", &c.to)])
-        );
+        match &c.to {
+            Some(to) => eprintln!(
+                "{}",
+                super::po::tf("  {from} -> {to}", &[("from", &c.from), ("to", to)])
+            ),
+            None => eprintln!("  {}", c.from),
+        }
         if let Some(note) = &c.note {
             eprintln!("{}", super::po::tf("    {note}", &[("note", note)]));
         }
     }
     let (converted, changes) = super::manifest::convert_manifest_text(&kinds_done);
-    if changes.is_empty() && !kinds.is_empty() {
+    if changes.is_empty() && kinds.iter().any(|c| c.to.is_some()) {
         return finish(&path, &converted, write);
     }
     if changes.is_empty() {

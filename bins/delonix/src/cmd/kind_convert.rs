@@ -6,23 +6,26 @@
 //! |---|---|---|
 //! | `Application` | `Pod` (same spec, `replicas` included) | the `kind:` line |
 //! | `Container` with `spec.containers[]` | `Pod` | the `kind:` line |
+//! | `Container` in its flat form (`spec.image`) | `Pod` with one member | [`flat_to_pod_shape`](super::container::flat_to_pod_shape), field by field |
 //! | `Workload` | `Pod`, `VirtualMachine` or `Container` | the load's own lowering |
+//! | `App` | `Image` with `build.buildpack` | `source` → `context`, `image` → `tag` |
 //!
-//! A `Container` in its flat form (`spec.image`) is not rewritten here: it
-//! needs the field-by-field map of the flat form onto a Pod, which is its own
-//! step. `App` waits for `kind: Image` to own the buildpack build.
+//! A flat Container with a field no Pod key carries (a user NAME, `envFile`,
+//! `detect`…) is left as written and reported with those fields: it still
+//! loads.
 
 use super::kinds as k;
 use super::manifest::{canonical_kind, ManifestDoc};
 use delonix_model::{Error, Result};
 
-/// One document this conversion rewrote.
+/// One document of a retired Kind: rewritten, or kept and why.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct KindChange {
     /// `<OldKind>/<name>` as written.
     pub from: String,
-    /// `<NewKind>/<name>`.
-    pub to: String,
+    /// `<NewKind>/<name>`; `None` when the document was left as written, the
+    /// note then naming the fields that kept it.
+    pub to: Option<String>,
     /// What the rewrite changes besides the spelling, when it changes anything.
     pub note: Option<String>,
 }
@@ -75,7 +78,7 @@ fn convert_chunk(chunk: &str) -> Result<Option<(String, KindChange)>> {
         .to_string();
     let change = |to: &str, note: Option<String>| KindChange {
         from: format!("{kind}/{name}"),
-        to: format!("{to}/{name}"),
+        to: Some(format!("{to}/{name}")),
         note,
     };
     if kind == k::APPLICATION {
@@ -112,6 +115,12 @@ fn convert_chunk(chunk: &str) -> Result<Option<(String, KindChange)>> {
         }
         return Ok(Some((text, change(k::POD, Some(note)))));
     }
+    if kind == k::CONTAINER {
+        return flat_container(chunk, value, &name);
+    }
+    if kind == k::APP {
+        return app(chunk, value, &name);
+    }
     if kind == k::WORKLOAD {
         let doc: ManifestDoc = serde_yaml::from_value(value)
             .map_err(|e| Error::Invalid(format!("Workload/{name}: {e}")))?;
@@ -136,6 +145,7 @@ fn convert_chunk(chunk: &str) -> Result<Option<(String, KindChange)>> {
         let body = serde_yaml::to_string(&new)
             .map_err(|e| Error::Invalid(format!("Workload/{name}: {e}")))?;
         let (head, rest) = leading_comments(chunk);
+        let (rest, tail) = trailing_comments(rest);
         let mut note = None;
         if rest.lines().any(|l| l.contains('#')) {
             note = Some(super::po::t("the comments inside the document were not kept").to_string());
@@ -148,9 +158,140 @@ fn convert_chunk(chunk: &str) -> Result<Option<(String, KindChange)>> {
                 None => flat.to_string(),
             });
         }
-        return Ok(Some((format!("{head}{body}"), change(&to, note))));
+        return Ok(Some((format!("{head}{body}{tail}"), change(&to, note))));
     }
     Ok(None)
+}
+
+/// A flat `kind: Container` as the one-member Pod it runs as, or left as
+/// written with the fields that keep it.
+fn flat_container(
+    chunk: &str,
+    value: serde_yaml::Value,
+    name: &str,
+) -> Result<Option<(String, KindChange)>> {
+    use super::container::{flat_to_pod_shape, FlatToPod};
+    use serde_yaml::{Mapping, Value};
+    let from = format!("{}/{name}", k::CONTAINER);
+    let mut metadata = value.get("metadata").cloned().unwrap_or_default();
+    let doc: ManifestDoc =
+        serde_yaml::from_value(value).map_err(|e| Error::Invalid(format!("{from}: {e}")))?;
+    let (spec, labels) = match flat_to_pod_shape(&doc)? {
+        FlatToPod::Kept(fields) => {
+            let note = super::po::tf(
+                "left as a Container — no Pod key carries {fields}",
+                &[("fields", &fields.join("; "))],
+            );
+            return Ok(Some((
+                chunk.to_string(),
+                KindChange {
+                    from,
+                    to: None,
+                    note: Some(note),
+                },
+            )));
+        }
+        FlatToPod::Pod { spec, labels } => (spec, labels),
+    };
+    if !labels.is_empty() {
+        if let Value::Mapping(meta) = &mut metadata {
+            let entry = meta
+                .entry("labels".into())
+                .or_insert_with(|| Value::Mapping(Mapping::new()));
+            if let Value::Mapping(l) = entry {
+                for (k, v) in labels {
+                    l.insert(k.into(), v.into());
+                }
+            }
+        }
+    }
+    let api_version = k::facts(k::POD)
+        .map(|f| f.api_version.to_string())
+        .unwrap_or_else(|| "compute.delonix.io/v1beta1".to_string());
+    let mut out = Mapping::new();
+    out.insert("apiVersion".into(), api_version.into());
+    out.insert("kind".into(), k::POD.into());
+    out.insert("metadata".into(), metadata);
+    out.insert("spec".into(), Value::Mapping(spec));
+    let body = serde_yaml::to_string(&Value::Mapping(out))
+        .map_err(|e| Error::Invalid(format!("{from}: {e}")))?;
+    let (head, rest) = leading_comments(chunk);
+    let (rest, tail) = trailing_comments(rest);
+    let mut note = super::po::tf(
+        "the container '{name}' becomes a member of the Pod '{name}', with its own network namespace, and is recreated under the member's name ({name}-<member>)",
+        &[("name", name)],
+    );
+    if rest.lines().any(|l| l.contains('#')) {
+        note.push_str("; ");
+        note.push_str(super::po::t(
+            "the comments inside the document were not kept",
+        ));
+    }
+    Ok(Some((
+        format!("{head}{body}{tail}"),
+        KindChange {
+            from,
+            to: Some(format!("{}/{name}", k::POD)),
+            note: Some(note),
+        },
+    )))
+}
+
+/// An App as the `kind: Image` that builds the same image the same way: the
+/// source is the build's `context` (both relative to where the command runs),
+/// the image its `tag`, and the builder and run image its `buildpack`. Under
+/// the same name the Image keeps the App's build record, so it is not rebuilt.
+fn app(chunk: &str, value: serde_yaml::Value, name: &str) -> Result<Option<(String, KindChange)>> {
+    use serde_yaml::{Mapping, Value};
+    let from = format!("{}/{name}", k::APP);
+    let spec = value.get("spec").cloned().unwrap_or_default();
+    let field = |k: &str| spec.get(k).cloned();
+    let Some(image) = field("image") else {
+        return Err(Error::Invalid(format!("{from}: spec.image is required")));
+    };
+    let mut buildpack = Mapping::new();
+    if let Some(b) = field("builder") {
+        buildpack.insert("builder".into(), b);
+    }
+    if let Some(r) = field("runImage") {
+        buildpack.insert("runImage".into(), r);
+    }
+    let mut build = Mapping::new();
+    build.insert("tag".into(), image);
+    build.insert(
+        "context".into(),
+        field("source").unwrap_or_else(|| ".".into()),
+    );
+    build.insert("buildpack".into(), Value::Mapping(buildpack));
+    let mut new_spec = Mapping::new();
+    new_spec.insert("build".into(), Value::Mapping(build));
+    let api_version = k::facts(k::IMAGE)
+        .map(|f| f.api_version.to_string())
+        .unwrap_or_else(|| "core.delonix.io/v1beta1".to_string());
+    let mut out = Mapping::new();
+    out.insert("apiVersion".into(), api_version.into());
+    out.insert("kind".into(), k::IMAGE.into());
+    out.insert(
+        "metadata".into(),
+        value.get("metadata").cloned().unwrap_or_default(),
+    );
+    out.insert("spec".into(), Value::Mapping(new_spec));
+    let body = serde_yaml::to_string(&Value::Mapping(out))
+        .map_err(|e| Error::Invalid(format!("{from}: {e}")))?;
+    let (head, rest) = leading_comments(chunk);
+    let (rest, tail) = trailing_comments(rest);
+    let note = rest
+        .lines()
+        .any(|l| l.contains('#'))
+        .then(|| super::po::t("the comments inside the document were not kept").to_string());
+    Ok(Some((
+        format!("{head}{body}{tail}"),
+        KindChange {
+            from,
+            to: Some(format!("{}/{name}", k::IMAGE)),
+            note,
+        },
+    )))
 }
 
 fn has_restart_policy(doc: &serde_yaml::Value) -> bool {
@@ -204,6 +345,21 @@ fn rename_kind(chunk: &str, to: &str) -> Option<String> {
     done.then_some(out)
 }
 
+/// `rest` and the blank and comment lines that close it — a heading the file
+/// wrote for the NEXT document sits there, before its `---`.
+fn trailing_comments(rest: &str) -> (&str, &str) {
+    let mut at = rest.len();
+    for line in rest.split_inclusive('\n').rev() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            at -= line.len();
+        } else {
+            break;
+        }
+    }
+    rest.split_at(at)
+}
+
 /// The separator, blank and comment lines that open `chunk`, and the rest.
 fn leading_comments(chunk: &str) -> (&str, &str) {
     let mut at = 0;
@@ -231,7 +387,7 @@ mod tests {
         assert_eq!(out, text.replace("kind: Application   #", "kind: Pod   #"));
         assert_eq!(ch.len(), 1);
         assert_eq!(
-            (ch[0].from.as_str(), ch[0].to.as_str()),
+            (ch[0].from.as_str(), ch[0].to.as_deref().unwrap()),
             ("Application/web", "Pod/web")
         );
         assert!(ch[0].note.is_none());
@@ -266,13 +422,124 @@ mod tests {
         assert_eq!(out.matches("restartPolicy").count(), 1, "{out}");
     }
 
-    /// A flat Container is left as written: its map onto a Pod is another step.
+    /// The heading the file wrote for the next document, between this one's
+    /// last line and the `---`, is kept where it was.
     #[test]
-    fn a_flat_container_is_left_as_written() {
-        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: api }\nspec: { image: api:1 }\n";
+    fn the_heading_of_the_next_document_survives_a_rewrite() {
+        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: a }\nspec: { image: x }\n\n# ── 2. the next one ──\n---\napiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: b }\nspec: { image: y }\n";
         let (out, ch) = convert_kinds_text(text).unwrap();
-        assert_eq!(out, text);
-        assert!(ch.is_empty());
+        assert!(
+            out.contains("restartPolicy: Never\n\n# ── 2. the next one ──\n---\n"),
+            "{out}"
+        );
+        assert_eq!(ch.len(), 2);
+        // Only a comment INSIDE the document is reported lost.
+        assert!(
+            !ch[0].note.as_deref().unwrap().contains("comments"),
+            "{ch:?}"
+        );
+    }
+
+    /// An App becomes the Image that builds it: `source` is the `context`,
+    /// `image` the `tag`, the builder and run image the `buildpack`; the
+    /// defaults stay unwritten.
+    #[test]
+    fn an_app_becomes_an_image_with_a_buildpack() {
+        let text = "apiVersion: core.delonix.io/v1beta1\nkind: App\nmetadata: { name: shop, labels: { app: shop } }\nspec: { source: ./svc, builder: my/builder:1, runImage: my/run:1, image: shop:1 }\n---\napiVersion: core.delonix.io/v1beta1\nkind: App\nmetadata: { name: d }\nspec: { image: d:latest }\n";
+        let (out, ch) = convert_kinds_text(text).unwrap();
+        let docs: Vec<ManifestDoc> = serde_yaml::Deserializer::from_str(&out)
+            .map(|d| serde::Deserialize::deserialize(d).unwrap())
+            .collect();
+        assert_eq!(docs[0].kind, "Image");
+        assert_eq!(
+            docs[0].metadata.labels.get("app").map(String::as_str),
+            Some("shop")
+        );
+        let b = &docs[0].spec["build"];
+        assert_eq!(b["tag"], "shop:1");
+        assert_eq!(b["context"], "./svc");
+        assert_eq!(b["buildpack"]["builder"], "my/builder:1");
+        assert_eq!(b["buildpack"]["runImage"], "my/run:1");
+        let d = &docs[1].spec["build"];
+        assert_eq!(d["context"], ".");
+        assert!(d["buildpack"].get("builder").is_none(), "{out}");
+        assert_eq!(ch[1].to.as_deref(), Some("Image/d"));
+    }
+
+    /// The Image an App converts to plans what the App planned — the same
+    /// image and the same inputs, converging — so an apply after `convert
+    /// --write` finds it built and leaves it.
+    #[test]
+    fn the_converted_image_plans_what_the_app_planned() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("go.mod"), "module x\n").unwrap();
+        let text = format!(
+            "apiVersion: core.delonix.io/v1beta1\nkind: App\nmetadata: {{ name: shop }}\nspec: {{ source: '{}', builder: heroku, image: shop:1 }}\n",
+            tmp.path().display()
+        );
+        let app: ManifestDoc = serde_yaml::from_str(&text).unwrap();
+        let (out, _) = convert_kinds_text(&text).unwrap();
+        let img: ManifestDoc = serde_yaml::from_str(&out).unwrap();
+        let a = super::super::app::desired(&app).unwrap();
+        let i = super::super::image::desired(&img).unwrap();
+        assert_eq!(a.fields, i.fields);
+        assert!(i.converges);
+    }
+
+    /// A Dockerfile field beside `build.buildpack` is refused, named.
+    #[test]
+    fn a_dockerfile_field_beside_a_buildpack_is_refused() {
+        let doc: ManifestDoc = serde_yaml::from_str(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Image\nmetadata: { name: x }\nspec: { build: { tag: 'x:1', file: Dockerfile, noCache: true, buildpack: {} } }\n",
+        )
+        .unwrap();
+        let e = super::super::image::desired(&doc).unwrap_err().to_string();
+        assert!(
+            e.contains("file, noCache belong to a Dockerfile build"),
+            "{e}"
+        );
+    }
+
+    /// A flat Container becomes a one-member Pod: its spec-level labels join
+    /// `metadata.labels`, it keeps not restarting, and the leading comment
+    /// stays. One with a field no Pod key carries is left byte for byte, and
+    /// the report names the field.
+    #[test]
+    fn a_flat_container_becomes_a_pod_or_says_why_not() {
+        let text = "# api\napiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: api, labels: { a: b } }\nspec: { image: api:1, labels: [tier=web], ports: ['8080:80'] }\n";
+        let (out, ch) = convert_kinds_text(text).unwrap();
+        assert!(
+            out.starts_with("# api\napiVersion: compute.delonix.io/v1beta1\nkind: Pod\n"),
+            "{out}"
+        );
+        let doc: ManifestDoc = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(
+            doc.metadata.labels.get("tier").map(String::as_str),
+            Some("web")
+        );
+        assert_eq!(doc.metadata.labels.get("a").map(String::as_str), Some("b"));
+        assert_eq!(doc.spec["restartPolicy"], "Never");
+        // `private` is a Pod's own default: the default bridge.
+        assert!(doc.spec.get("network").is_none(), "{out}");
+        assert_eq!(doc.spec["containers"][0]["ports"][0]["hostPort"], 8080);
+        assert_eq!(ch[0].to.as_deref(), Some("Pod/api"));
+        assert!(
+            ch[0].note.as_deref().unwrap().contains("api-<member>"),
+            "{ch:?}"
+        );
+
+        let named = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: api }\nspec: { image: api:1, user: app }\n";
+        let (out, ch) = convert_kinds_text(named).unwrap();
+        assert_eq!(out, named);
+        assert_eq!(ch[0].to, None);
+        assert!(
+            ch[0]
+                .note
+                .as_deref()
+                .unwrap()
+                .contains("user: `app` is a name"),
+            "{ch:?}"
+        );
     }
 
     /// A Workload becomes what the load lowers it to, with the target Kind's
@@ -286,7 +553,7 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("---\n# the pod\n"), "{out}");
-        let to: Vec<&str> = ch.iter().map(|c| c.to.as_str()).collect();
+        let to: Vec<&str> = ch.iter().filter_map(|c| c.to.as_deref()).collect();
         assert_eq!(to, ["Pod/wp", "VirtualMachine/wv"]);
         assert!(
             ch[0].note.as_deref().unwrap().contains("comments"),

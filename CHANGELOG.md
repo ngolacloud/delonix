@@ -84,6 +84,37 @@ release commit, which is why this section carries none of them yet.
   write layer down to 3 files. `system df` shows it as `image owners`, and `system prune`
   removes it with the image's layers. `delonix-cri` and `delonix-node-api` keep the old pass.
 
+- **`image provenance` of an image with no provenance exits 4, and
+  `image attestations`/`image sign` of a local-only image say so.** The
+  first answered DX-1000 «invalid argument» (exit 1) about a perfectly valid
+  argument; it is now «no such provenance cached for …» (exit 4), the class a
+  script branches on. The other two asked the registry and repeated its
+  «no such image … it does not exist, or it is private» about an image
+  `image exists` had just confirmed. When the registry does not have it and
+  the local store does, they now say that the image is only local, that
+  attestations and signatures live in a registry, and to push it first
+  (same exit 4 and DX number). Found by the e2e group battery of 2026-12-08
+  (`semantics-provenance-class`, `semantics-attestations-local`).
+
+- **`pod start` starts the stopped members of a pod that is partly up.**
+  It called `start` on every member in order, and `start` refuses a running
+  container, so with the first member up and another stopped it failed with
+  «already running» (rc 1) and never reached the stopped one. It now leaves
+  the running members alone, starts the others, and answers 0, as podman
+  does; a pod already fully up answers 0 too and names what was running. A
+  member that should start and does not still fails the command. Found by the
+  e2e group battery of 2026-12-08 (finding `semantics-pod-start-partial`).
+
+- **`plan` refuses what `apply` refuses before its first write.** `plan` did
+  not run the apply's graph check, and the graph check did not know the
+  container name rule `run` enforces, so a `kind: Container` named
+  `../../x` was listed as `+ Container/../../x` («1 to create», rc 0) and the
+  apply then failed on it. The check now refuses such a name with the run's
+  own message, and `plan`, `apply` and `stack validate` share it: the plan
+  exits 1 naming the refusal, and the apply refuses before creating anything
+  else in the stack. Found by the e2e group battery of 2026-12-08 (finding
+  `semantics-plan-vs-apply`).
+
 - **`vm image build` refuses before downloading when a tool it needs is
   missing.** Without libguestfs the golden-recipe build fetched the ~600 MB
   cloud image and only then failed with DX-1000 («could not find the root
@@ -100,9 +131,24 @@ release commit, which is why this section carries none of them yet.
   `DELONIX_TRUST_POLICY`: with `DELONIX_SCAN_ON_PULL=high`, `delonix run
   ubuntu:24.04` pulled and ran an image `image pull` refused, and an invalid
   value (`bogus`), which `image pull` refuses, was not even read. `run` now
-  admits what it pulls the way `image pull` does. The node API's run path
-  and the CRI `PullImage` still pull without admission: the gate lives in
-  the CLI crate, and those paths say so in a comment until it moves.
+  admits what it pulls the way `image pull` does.
+
+- **The node API's container run and the CRI `PullImage` go through the pull
+  admission too.** Both fetched images past `DELONIX_SCAN_ON_PULL` and
+  `DELONIX_TRUST_POLICY`, because the gate lived in the CLI binary and those
+  servers are binaries of their own: a pod's image pulled by the kubelet was
+  never scanned nor checked for its signature. The decisions moved to
+  `delonix_scanner::admission`, which the CLI, `delonix-node-api-bin` and
+  `delonix-cri-bin` now share. A server never asks: an image the scan has no
+  data for is refused unless `DELONIX_SCAN_ACCEPT_UNCOVERED` names it, and the
+  pod reports `ErrImagePull` with the reason. Each server reads the variables
+  from its own environment.
+
+- **A trust policy that cannot be applied refuses and takes the image back.**
+  A `trust.json` that is not JSON, a matching rule with no `key`, or a key
+  that cannot be read stopped the pull, but the image the pull had stored
+  stayed, and the next `run` of it started with no pull and no check. Those
+  refusals now remove it like the others.
 
 - **An image an admission gate refused is gone from the store.** A pull
   records the image under its tag and pinned by digest, and the refusal only
