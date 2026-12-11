@@ -1,6 +1,7 @@
 # ADR-0113: A `FROM scratch` Vmfile builds its root filesystem in containers, one cached layer per step, and becomes a disk only at the end
 
-- **Status:** **Accepted** (2026-12-11, by the owner) — design only, nothing built yet. Proposed
+- **Status:** **Accepted** (2026-12-11, by the owner) — P1 being built (see "P1 — result so
+  far"). Proposed
   on 2026-12-04, and Spike S2 was measured on 2026-12-06 (see "Spike S2 — result"). On 2026-12-11
   the owner gave the GO, choosing this path so that VM images are published and pulled by layer
   (ADR-0126). The same day the owner answered the three open questions; the answers are in
@@ -192,6 +193,43 @@ on both paths, so cold numbers measure the mirrors more than the method.
 - `FROM <oci-image> AS build` with `COPY --from`.
 
 The decision stays with the owner. The status remains Proposed until then.
+
+## P1 — result so far (2026-12-11/12)
+
+Engine code now, not a harness: `vm image build` sends every `FROM scratch` stage down the tree
+path (`bins/delonix/src/cmd/vmfile_tree.rs`), and the in-guest path for those stages is gone.
+- `BOOTSTRAP` runs in a chroot of the release's OCI image (the builder), which gets one prepared
+  layer (`mmdebstrap`, or `systemd` for dnf). The tree is bind-mounted at the target.
+- Every other line is one cached overlay layer, run in the build's user namespace: a chroot with
+  its own pid namespace, a fresh `/dev`, `proc`, `sys`, and the host's `resolv.conf` for the run.
+- The key chains the builder image, the prepared layer, the `BOOTSTRAP` script and each line. A
+  `COPY` is keyed by its content, never by its host path. A password line is never cached, and
+  nothing after it is.
+- The three unprivileged fixes S2 left unproven are in:
+  - `debugfs` writes the root directory's mode and the 8 static `/dev` nodes into the filesystem;
+  - a cpio with dracut's 5 nodes is put in front of the rpm initramfs;
+  - the appliance's last step puts `/etc/machine-id` back the way the tree left it. P1 met S2's
+    finding again on Rocky: the two VMs booted with one id until this step landed.
+- The appliance (`virt-customize`) runs only for grub (`BOOT firmware`) and the SELinux relabel.
+  A Debian or Ubuntu image with `BOOT direct` never boots it.
+
+Measured on this host, shared with other sessions at load 20 to 70:
+
+| | cold | warm, no change | boots (Cloud Hypervisor / libvirt) |
+|---|---|---|---|
+| `images/samba` (Debian, `BOOT direct`) | bootstrap 22 m, `KERNEL` 8 m, `INSTALL` 2.5 m (network-bound) | **123 s**: every line from the cache, tree → disk 61 s | 85 s / 206 s: cloud-init `done`, `running`, 0 failed, smbd active, `smb.conf` 0:0, `/dev/null` a character device |
+| `images/rocky/vm.yaml` (`BOOT firmware`, rpm) | 2399 s: builder 3 m, bootstrap 6 m, `KERNEL` 4.7 m, appliance 22 m | **148 s**: every line from the cache, tree → disk 23 s, appliance 1 m 49 s | 40 s UEFI / 26 s BIOS: as above, SELinux Enforcing, one machine-id per VM |
+
+The same phase took 1 to 8 minutes from one run to the next with nothing changed. `mkfs.ext4 -d`
+spent minutes waiting on the disk (state `D`, 2 % CPU) while other sessions wrote. These numbers
+measure the host as much as the path.
+
+One change is visible in the image: `COPY` now writes files owned by root. Today's path left them
+at the builder's uid (S2's samba manifest had `/etc/samba/smb.conf` at 1000:1000).
+
+Still to do before P1 is done:
+- the Debian, Ubuntu and Fedora bases (`images/{debian,ubuntu,fedora}/vm.yaml`), built and booted;
+- (1) against today's images, file by file, as S2 did.
 
 ## Phases
 
