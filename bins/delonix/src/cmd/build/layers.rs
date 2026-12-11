@@ -236,9 +236,14 @@ pub(super) fn remove_placeholders(step: &StepDir, targets: &[String]) {
 /// so a `RUN` as the image's user finds its directories its own, and the
 /// packaging carries the owners whether or not any `RUN` ran. Changing an owner
 /// through the overlay copies the entry up, so the layer holds only the entries
-/// the image gives to someone other than root. Cached by the image's identity.
-/// Best-effort, as it was on the flat tree: without it the build behaves as it
-/// did before the owners were recorded.
+/// the image gives to someone other than root.
+///
+/// It is the image store's owners layer (ADR-0125), the one every container of
+/// the image stacks: `layers` is the image's own stack here, highest first, the
+/// same lines a container's `overlay-lowers` starts from, so both find the same
+/// directory. When the store cannot give one, the build makes its own, cached
+/// by the image's identity, as before. Best-effort, as it was on the flat tree:
+/// without it the build behaves as it did before the owners were recorded.
 pub(super) fn add_owners(
     images: &ImageStore,
     img: &Image,
@@ -250,6 +255,15 @@ pub(super) fn add_owners(
         Ok(o) if !o.is_empty() => o,
         _ => return,
     };
+    let lines: Vec<String> = layers
+        .0
+        .iter()
+        .map(|d| d.to_string_lossy().into_owned())
+        .collect();
+    if let Some(dir) = delonix_oci::owners_layer::obtain(images.root(), &lines, &owners) {
+        layers.push(dir);
+        return;
+    }
     let hash = super::hash_link(&super::hash_link(&img.id, CACHE_FORMAT), "OWNERS");
     if use_cache {
         if let Some(diff) = cached(&hash) {

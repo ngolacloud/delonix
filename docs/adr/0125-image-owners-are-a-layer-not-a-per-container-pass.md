@@ -1,6 +1,9 @@
 # ADR-0125: An image's owners are a layer every container shares, not a pass each new container repeats
 
-- **Status:** Accepted (2026-12-11, by the owner). Nothing is built yet.
+- **Status:** Accepted (2026-12-11, by the owner). **BUILT** (2026-12-11): the layer is built
+  once per image (mounted `volatile`) and stacked by every rootless container of the `delonix`
+  binary. Validation steps 2, 3 (owners) and 4 were measured live; steps 1, 5, 6, 7 and 8 are open
+  (see Implementation).
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar
 - **Relates to:**
@@ -79,28 +82,38 @@ each:
   where `lchown` takes container ids. Its upper becomes the layer.
 - It is built on the first use of the image, and it is the same layer for every container of
   that image.
-- It is keyed by the merged index's content hash, not by the image id. Two images with the same
-  layers and owners share it.
+- It is keyed by a hash of the lower stack it was built on together with the merged index, not
+  by the image id. The index alone is not enough: the same index over other layers copies other
+  files. Two images with the same layers and owners share it.
 
 **D2 — a container stacks it, and the per-container pass stops.**
 - The owners layer goes on top of the image's layers in the container's `overlay-lowers`.
-- The container is created with `overlay-owners.applied` already present, so the init does no
-  `lchown` on the root filesystem.
-- `overlay-owners` is still written: ADR-0062 D3 reads it to give an empty named volume to
-  whoever the image gives its mount point to.
+- A marker beside it, `overlay-owners.layered`, tells the init to do no `lchown` on the root
+  filesystem.
+- `overlay-owners` is still written and still read: ADR-0062 D3 needs it to give an empty named
+  volume to whoever the image gives its mount point to. Pre-writing `overlay-owners.applied`
+  instead, as first proposed, would have emptied the index for that rule.
 
 **D3 — the layer belongs to the image store, not to the build cache.**
 - It lives beside the extracted layers, under the image store's root, so `system prune`'s
   seven-day expiry of build-cache entries never removes a layer a container stands on.
-- It is removed only when no image names it and no container's `overlay-lowers` names it.
-  `image rm --force` can leave a container whose image is gone; that container keeps its lower.
+- It is removed when a lower it was built on goes. Those lowers are recorded inside it, and
+  `system prune` keeps a lower that an image, a mount or a container's `overlay-lowers` names, so
+  the layer stays as long as the image does. A container already standing on it pins the same
+  lowers, so `image rm --force` with a container still there leaves it in place.
 - It is removed through the mapped user namespace, the way build-cache entries are, because its
   files belong to sub-ids. `system df` counts it as a lower bound, as it already does for those.
 - The build stops keeping its own copy as a cache entry and stacks this same layer.
 
 **D4 — the pass stays as the fallback, unchanged.** If the layer cannot be built, the container
-gets the pass, as today. Two such cases: a host with a single-id map, where no second owner
-exists, and a failed build of the layer. Root mode is not changed; it was not measured here.
+gets the pass, as today. Building one needs the `delonix` binary's mapped user namespace (a
+re-exec of itself). So the fallback covers three cases:
+
+- a failed build of the layer;
+- a host with a single-id map, where no second owner exists;
+- a container created by a process that is not that binary (`delonix-cri`, `delonix-node-api`).
+
+Root mode is not changed; it was not measured here.
 
 ## Why the objection in ADR-0062 does not apply to this layer
 
@@ -159,3 +172,70 @@ Each step is a check that fails with the change reverted:
 7. A host with a single-id map runs the container as today, through the fallback.
 8. The build's stages stack the same layer, and an all-hit rebuild is still within ADR-0122's
    numbers.
+
+## Implementation
+
+**Built on 2026-12-11.** Code:
+
+- `delonix_oci::owners_layer`:
+  - `obtain` builds or reuses `<root>/owners-layers/<key>/diff`;
+  - `orphans` and `remove` serve `system prune`.
+- `ImageStore::prepare_overlay` stacks the layer on top of `overlay-lowers` and writes
+  `overlay-owners.layered`.
+- The `delonix` binary registers the builder at start-up (`mapped::owners_layer_op`, an
+  `__ovlrun … chown` child).
+- The init's `pending_owner_work` skips the root-filesystem pass when the marker is there and
+  keeps the index for the volumes.
+- `system prune` counts the layer with the unpacked layers.
+- `system df` has a row, `image owners`.
+- The build's `layers::add_owners` stacks the same layer.
+
+**One change from the decision as written: the layer's overlay is mounted `volatile`.**
+- The first build was not, and it took 7.9 minutes for rabbitmq's 1554 files on a busy disk
+  (load ~91, PSI io `full` ~35 %).
+- overlayfs syncs every file it copies up unless the mount is `volatile`, and each `lchown` here
+  is a copy-up. The same sync is what the per-container pass pays (M1).
+- The build cache's layers are mounted the same way (ADR-0122), and an extracted image layer is
+  not synced either. A build cut short is never committed, so it is never stacked.
+
+### Measured live (one host, rootless, debug build of this branch, image `rabbitmq:4.0-management-alpine`)
+
+**Correctness.** In a container created by the new binary:
+- all **1816** entries of the index are present with the index's owner (0 wrong, 0 missing);
+- none of the other 2261 entries of the root filesystem is anything but `0:0`;
+- the sticky bit stays (`1777` on `/var/lib/rabbitmq`, `/etc/rabbitmq`), and `/etc/shadow` stays
+  `0:42 640`.
+
+The write layer of a new container holds 3 files, 20 KB. This is validation step 2.
+
+**Empty named volume (ADR-0062 D3).** With `--user 100 -v <new volume>:/var/lib/rabbitmq`, the
+volume is `100:101` and writable by uid 100. This is validation step 4.
+
+**`system df` and `system prune --dry-run`.**
+- `df` shows the layer once: `image owners ≥ 38.9 MiB`.
+- The dry run does not mark it while the image exists.
+- The orphan rule is a unit test: a layer goes when a lower it was built on is no longer kept.
+  Unfinished builds are spared for an hour.
+
+**Time, on a saturated disk.** The disk was never calm while this was built. Conditions:
+load 64–100, PSI io `full` 18–65 % from other sessions' builds. Time until the entrypoint ran
+(its first log line):
+
+| container | entrypoint after | write layer |
+|---|---|---|
+| old binary, per-container pass | 925 s | grew with the pass |
+| new binary, first container (builds the layer, `volatile`) | 67 s | 3 files, 20 KB |
+| new binary, second container (reuses it) | 7.2 s | 3 files, 20 KB |
+
+Two more old-binary containers had still not reached their entrypoint after 30 minutes. They
+were cut off when the session that ran them ended, so they say nothing more than "longer".
+
+### Not validated yet
+
+- **Step 1:** the calm-disk timing.
+- **Step 3, part:** setuid/setgid. This image has no setuid file; the mode restore is
+  `apply_owners`', which its unit tests cover. The haproxy checks of ADR-0062 were not run.
+- **Step 5:** `image rm --force` with a container on the layer.
+- **Step 6:** a real `system prune` (only `--dry-run` was run on this host).
+- **Step 7:** the single-id fallback.
+- **Step 8:** the build stacking the shared layer, measured.
