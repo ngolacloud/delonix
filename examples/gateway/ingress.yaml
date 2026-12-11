@@ -8,8 +8,8 @@
 # — the L4 firewall is now `kind: NetworkPolicy` (see
 # ../networking/networkpolicy.yaml).
 #
-# Backends MUST be `kind: Container` with an IP on a custom SDN network (not
-# --net host/none). No effect (accepted for k8s fidelity): `ingressClassName`
+# Backends MUST be a `kind: Pod` with an IP on a custom SDN network (not
+# --net host/none), named by the Pod's name. No effect (accepted for k8s fidelity): `ingressClassName`
 # (the embedded proxy is the only class), `tls[].hosts` (reported as not
 # applied), `pathType: Exact` (served as a prefix, warned), a `tls` list longer
 # than one (only the first is used) and named ports (`port.name` is refused:
@@ -28,28 +28,34 @@ spec:
   driver: bridge              # the L7 proxy only reaches backends on the SDN
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: web
 spec:
-  image: "nginx:alpine"       # nginx serves on :80
+  containers:
+  - image: nginx:alpine       # nginx serves on :80
   network: sdn-demo
+  restartPolicy: Never
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: api
 spec:
-  image: "caddy:alpine"       # caddy:alpine serves on :80
+  containers:
+  - image: caddy:alpine       # caddy:alpine serves on :80
   network: sdn-demo
+  restartPolicy: Never
 ---
 apiVersion: compute.delonix.io/v1beta1
-kind: Container
+kind: Pod
 metadata:
   name: docs
 spec:
-  image: "httpd:2.4-alpine"   # httpd serves on :80
+  containers:
+  - image: httpd:2.4-alpine   # httpd serves on :80
   network: sdn-demo
+  restartPolicy: Never
 
 # ── 2. secretRef — BYO certificate from a kind: Secret ───────────────────────
 ---
