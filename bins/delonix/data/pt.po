@@ -18475,8 +18475,8 @@ msgstr "O certificado da CA de nó (PEM) a FIXAR para a identidade de servidor d
 msgid "The one-time enrollment token, as the authority gave it (`<identity>=<secret>`)"
 msgstr "O token de inscrição de uso único, tal como a autoridade o deu (`<identidade>=<segredo>`)"
 
-msgid "The subject common name asked for. The certificate carries the identity the token is bound to, whatever this says"
-msgstr "O common name do sujeito pedido. O certificado leva a identidade a que o token está ligado, diga isto o que disser"
+msgid "The subject common name asked for. It must be the identity the token is bound to (the part before `=`): the certificate carries that identity, and a different `--cn` is refused"
+msgstr "O common name do sujeito pedido. Tem de ser a identidade a que o token está ligado (a parte antes do `=`): o certificado leva essa identidade, e um `--cn` diferente é recusado"
 
 msgid "A subject alternative name (IP or DNS) for the client certificate. Repeatable; usually unnecessary for a client identity"
 msgstr "Um subject alternative name (IP ou DNS) para o certificado de cliente. Repetível; normalmente desnecessário para uma identidade de cliente"

@@ -271,6 +271,7 @@ check "serve node-enroll recusa um token sem identidade" fail "$BIN" serve node-
 ENROLL_PID=$!; sleep 2
 enr() { "$BIN" node-enroll --server 127.0.0.1:18511 --ca "$W/ca.pem" "$@"; }
 check "node-enroll com um token errado recusa (401)" ok bash -c "out=\$('$BIN' node-enroll --server 127.0.0.1:18511 --ca $W/ca.pem --token n1=errado --cn n1 --out-key $W/x.key --out-cert $W/x.pem 2>&1); [ \$? -ne 0 ] && grep -q 401 <<<\"\$out\""
+check "node-enroll recusa um --cn que não é a identidade do token (antes ignorava-o calado)" ok bash -c "out=\$('$BIN' node-enroll --server 127.0.0.1:18511 --ca $W/ca.pem --token n1=errado --cn admin --out-key $W/x.key --out-cert $W/x.pem 2>&1); [ \$? -ne 0 ] && grep -q 'does not match the identity the token enrolls' <<<\"\$out\""
 check "node-enroll com o token certo emite cert com CN do token" ok bash -c "'$BIN' node-enroll --server 127.0.0.1:18511 --ca $W/ca.pem --token '$TOK' --cn n1 --out-key $W/n1.key --out-cert $W/n1.pem >/dev/null && openssl x509 -in $W/n1.pem -noout -subject | grep -q 'CN *= *n1' && [ \"\$(stat -c %a $W/n1.key)\" = 600 ]"
 check "node-enroll: o token é de uso único" fail enr --token "$TOK" --cn n1 --out-key "$W/n2.key" --out-cert "$W/n2.pem" --force
 SER=$(openssl x509 -in "$W/n1.pem" -noout -serial 2>/dev/null | cut -d= -f2)
@@ -378,7 +379,8 @@ quiet "$BIN" net netns down
 check "net netns down/up repõe o DNS" ok bash -c "'$BIN' net netns up >/dev/null 2>&1; '$BIN' start $T-x $T-y >/dev/null 2>&1; ns $T-y $T-x | grep -qE 'Address: [0-9]'"
 check "IPAM: sub-rede sobreposta recusada com 5" 5 bash -c "'$BIN' network create --subnet 10.250.7.0/24 $T-n3 >/dev/null; '$BIN' network create --subnet 10.250.7.128/25 $T-n4"
 check "IPAM: IP fixo dentro da sub-rede" ok bash -c "'$BIN' run --rm --network $T-n3 --ip 10.250.7.50 $IMG ip -o -4 a | grep -q 10.250.7.50"
-xfail "IPAM: a mensagem de IP fora da sub-rede escreve a sub-rede bem" net-ipam-message ok bash -c "! '$BIN' run --rm --network $T-n3 --ip 10.9.9.9 $IMG true 2>&1 | grep -q '/24\\.0\\.0/16'"
+check "IPAM: a mensagem de IP fora da sub-rede escreve a sub-rede bem" ok bash -c "out=\$('$BIN' run --rm --network $T-n3 --ip 10.9.9.9 $IMG true 2>&1); grep -qF '(10.250.7.0/24)' <<<\"\$out\" && ! grep -q '/24\\.0\\.0/16' <<<\"\$out\""
+check "IPAM: --ip com o gateway diz que é o gateway, não que não pertence" ok bash -c "out=\$('$BIN' run --rm --network $T-n3 --ip 10.250.7.1 $IMG true 2>&1); grep -q 'is the gateway of network' <<<\"\$out\" && ! grep -q 'does not belong' <<<\"\$out\""
 check "porta publicada responde em 127.0.0.1" ok bash -c "'$BIN' run -d --name $T-s1 -p 127.0.0.1:18481:8080 $IMG sh -c 'mkdir -p /w; echo ola > /w/i; httpd -f -p 8080 -h /w' >/dev/null && sleep 2 && curl -s -m5 http://127.0.0.1:18481/i | grep -qx ola"
 check "porta já publicada por outro é recusada" fail "$BIN" run -d --name "$T-s2" -p 127.0.0.1:18481:8080 "$IMG" sleep 60
 xfail "-p HOST::CTR (porta aleatória) é aceite" parity-random-port ok "$BIN" run --rm -p 127.0.0.1::80 "$IMG" true
@@ -442,7 +444,16 @@ check "predefinição: NoNewPrivs=1 e Seccomp=2" ok bash -c "s=\$('$BIN' run --r
 check "predefinição: sem CAP_MKNOD (mknod EPERM)" fail "$BIN" run --rm "$IMG" mknod /tmp/sda b 8 0
 check "predefinição: /proc/sys só de leitura" fail "$BIN" run --rm "$IMG" sh -c 'echo 1 > /proc/sys/kernel/sysrq'
 check "predefinição: o contentor não vê os processos do host" ok bash -c "[ \$('$BIN' run --rm $IMG sh -c 'ls /proc | grep -c \"^[0-9]\"') -lt 10 ]"
-xfail "/proc/sysrq-trigger é só de leitura como o inspect diz (não mascarado a /dev/null)" semantics-masked-vs-readonly fail "$BIN" run --rm "$IMG" sh -c 'echo h > /proc/sysrq-trigger'
+# O /proc/sysrq-trigger é mascarado com /dev/null em todo o contentor (mais forte do que
+# só de leitura); o inspect listava-o em readonly_paths. Agora lista-o onde se aplica.
+check "/proc/sysrq-trigger: mascarado a /dev/null, e o inspect diz mascarado (não só de leitura)" ok bash -c "
+  '$BIN' run -d --name $T-sq $IMG sleep 60 >/dev/null 2>&1 &&
+  '$BIN' exec $T-sq sh -c '[ -c /proc/sysrq-trigger ] && echo h > /proc/sysrq-trigger' &&
+  '$BIN' container inspect $T-sq | python3 -c 'import json,sys
+d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d
+p=\"/proc/sysrq-trigger\"
+sys.exit(0 if p in (d.get(\"masked_paths\") or []) and p not in (d.get(\"readonly_paths\") or []) else 1)'"
+quiet "$BIN" rm -f "$T-sq"
 check "nomes com ../ recusados: container, volume, network" ok bash -c "! '$BIN' create --name '../$T' $IMG true 2>/dev/null && ! '$BIN' volume create '../$T' 2>/dev/null && ! '$BIN' network create '../$T' 2>/dev/null"
 check "manifesto com metadata.name ../ recusado pelo apply" fail bash -c "printf 'apiVersion: delonix.io/v1\nkind: Container\nmetadata: { name: \"../../$T\" }\nspec: { image: $IMG, command: [\"true\"] }\n' > $W/mf.yaml; '$BIN' apply -f $W/mf.yaml"
 check "plan recusa o mesmo nome que o apply recusa" fail "$BIN" plan -f "$W/mf.yaml"
