@@ -21292,3 +21292,6 @@ msgstr "`false` corre-o em primeiro plano; os membros de um Pod correm sempre em
 
 msgid "Image '{name}': `build.buildpack` builds from the source with Cloud Native Buildpacks, and {fields} belong to a Dockerfile build — remove them, or the buildpack"
 msgstr "Image '{name}': o `build.buildpack` constrói a partir da fonte com Cloud Native Buildpacks, e {fields} são de um build com Dockerfile — remove-os, ou remove o buildpack"
+
+msgid "{name} is already running: nothing to start"
+msgstr "{name} já está a correr: não há nada para arrancar"
