@@ -3585,6 +3585,35 @@ pub fn can_map_id_range() -> bool {
     have_subid_helpers() && granted("/etc/subuid", uid) && granted("/etc/subgid", gid)
 }
 
+/// The id map a mapped child of this process gets ([`reexec_userns`]), as
+/// text. An owners layer built in that child holds files owned by these host
+/// ids, so the text is part of the layer's key (ADR-0125).
+///
+/// `None` when the map holds a single id. No owner other than the caller can be
+/// given there, so no layer is built and the init's pass runs as before.
+///
+/// Mirrors [`write_userns_maps`]:
+/// - real root maps from [`USERNS_UID_BASE`];
+/// - a nested user namespace maps the one id it holds;
+/// - rootless maps a range only with the helpers AND a subordinate range in
+///   both files ([`can_map_id_range`]).
+pub fn userns_map_identity() -> Option<String> {
+    let initial = delonix_node::in_initial_userns();
+    // SAFETY: geteuid/getegid have no preconditions.
+    let (euid, egid) = unsafe { (libc::geteuid(), libc::getegid()) };
+    if euid == 0 && initial {
+        return Some(format!("root {USERNS_UID_BASE} {USERNS_RANGE}"));
+    }
+    if !initial || !can_map_id_range() {
+        return None;
+    }
+    let (ubase, gbase) = rootless_subid_bases();
+    let range = USERNS_RANGE - 1;
+    Some(format!(
+        "uid 0 {euid} 1 1 {ubase} {range}; gid 0 {egid} 1 1 {gbase} {range}"
+    ))
+}
+
 /// The login name of `uid`, from `$USER` or `/etc/passwd` — for matching
 /// `/etc/subuid`/`/etc/subgid` entries keyed by name rather than number.
 fn user_name_of(uid: u32) -> Option<String> {
