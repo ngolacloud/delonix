@@ -74,6 +74,32 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **Five low-severity findings of the e2e group battery of 2026-12-08
+  (net, VM, fleet).**
+  - `run --network N --ip <address outside the subnet>` printed the subnet
+    garbled (`10.250.7.0/24.0.0/16`): the message appended `.0.0/16` to a
+    prefix that was already a CIDR. It now reads `(10.250.7.0/24)`, and an
+    address that is inside the subnet but reserved (its gateway, network or
+    broadcast address) is named for what it is instead of «does not belong».
+  - `inspect` listed `/proc/sysrq-trigger` under `readonly_paths`, but every
+    container masks it with a `/dev/null` bind and the read-only pass skips
+    masked paths. The default lists now say what is applied: it is listed as
+    masked, and the protection itself is unchanged.
+  - `vm image pull delonix-vm-base:ubuntu-24.04` — the name `vm image ls`
+    prints — was looked up as the tag `delonix-vm-base-ubuntu-24.04` and
+    refused. The last segment of an official repository now names that
+    repository, so the listed name resolves to
+    `ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04`.
+  - The SDN's Router Advertisements offered a default IPv6 route on a host
+    with none, so a VM's outbound v6 went into a black hole (`curl -6` hung).
+    The router lifetime is now 0 while the host has no usable default v6
+    route; the prefix is still announced, so SLAAC and east-west v6 are
+    unchanged.
+  - `node-enroll --cn admin` with an `n1=…` token issued CN=n1 and printed
+    `enrolled as CN=admin`. A `--cn` that differs from the token's identity
+    is now refused before a key is generated or the token spent, as
+    `serve node-enroll` refuses a `--cn` that disagrees with its CA.
+
 - **Container exit codes follow Docker/Podman in three places, and the
   no-delegation warning stops repeating itself.** Found by the e2e group
   battery of 2026-12-08 (Low table):

@@ -88,7 +88,8 @@ pub const BASELINE_MASKED_PATHS: &[&str] = &[
 ];
 
 /// The paths that stay read-only under `workloadSecurity: baseline` — the
-/// kubelet's and the engine's list, which are the same.
+/// kubelet's list. The engine's own default is the same minus
+/// `/proc/sysrq-trigger`, which it masks instead (stronger than read-only).
 pub const BASELINE_READONLY_PATHS: &[&str] = &[
     "/proc/bus",
     "/proc/fs",
