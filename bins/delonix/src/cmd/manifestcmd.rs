@@ -49,8 +49,9 @@ pub enum ManifestCmd {
     /// `Pod` of one member (one with a field no Pod key carries is left as
     /// written, and the field named), and an `App` the `Image` whose
     /// `build.buildpack` builds it; each rewrite is listed with what it
-    /// changes. Every other document keeps every comment and byte of
-    /// layout. The old spellings still load with a warning; this is how the
+    /// changes. A `StoragePool` is left as written, with the lines to move
+    /// into the administrator's allowlist. Every other document keeps every
+    /// comment and byte of layout. The old spellings still load with a warning; this is how the
     /// warning is made to stop. Prints the result by default; `--write` rewrites
     /// the file in place.
     Convert {

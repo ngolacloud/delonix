@@ -433,20 +433,29 @@ mod tests {
             "pools:\n  bulk:\n    driver: dir\n    path: /srv/b\n    overcommit:\n      \
              maxRatio: 1.5\n    alertPct: 70\n",
         );
-        assert_eq!(l.pools["bulk"].overcommit.as_ref().map(|o| o.max_ratio), Some(1.5));
+        assert_eq!(
+            l.pools["bulk"].overcommit.as_ref().map(|o| o.max_ratio),
+            Some(1.5)
+        );
         assert_eq!(l.pools["bulk"].alert_pct, Some(70));
         let plain = parse_ok("pools:\n  m:\n    driver: dir\n    path: /srv/m\n");
         assert!(plain.pools["m"].overcommit.is_none() && plain.pools["m"].alert_pct.is_none());
         let base = "pools:\n  m:\n    driver: dir\n    path: /srv/m\n";
-        assert!(parse_err(&format!("{base}    overcommit:\n      maxRatio: 0\n"))
-            .contains("overcommit.maxRatio 0 must be between 0.01 and 100"));
-        assert!(parse_err(&format!("{base}    overcommit:\n      maxRatio: 101\n"))
-            .contains("must be between 0.01 and 100"));
+        assert!(
+            parse_err(&format!("{base}    overcommit:\n      maxRatio: 0\n"))
+                .contains("overcommit.maxRatio 0 must be between 0.01 and 100")
+        );
+        assert!(
+            parse_err(&format!("{base}    overcommit:\n      maxRatio: 101\n"))
+                .contains("must be between 0.01 and 100")
+        );
         assert!(parse_err(&format!("{base}    alertPct: 0\n"))
             .contains("alertPct 0 must be between 1 and 99"));
         assert!(parse_err(&format!("{base}    alertPct: 100\n")).contains("alertPct 100"));
-        assert!(parse_err(&format!("{base}    overcommit:\n      ratio: 2\n"))
-            .contains("unknown field `ratio`"));
+        assert!(
+            parse_err(&format!("{base}    overcommit:\n      ratio: 2\n"))
+                .contains("unknown field `ratio`")
+        );
     }
 
     #[test]

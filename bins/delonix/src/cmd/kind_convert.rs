@@ -196,7 +196,11 @@ fn storage_pool(value: &serde_yaml::Value, name: &str) -> KindChange {
         super::po::tf(
             "a pool's policy belongs to the administrator — add {lines} to `pools.{name}` in \
              {file}, then remove this document",
-            &[("lines", &lines.join(", ")), ("name", name), ("file", &file)],
+            &[
+                ("lines", &lines.join(", ")),
+                ("name", name),
+                ("file", &file),
+            ],
         )
     };
     KindChange {
@@ -563,7 +567,10 @@ mod tests {
             "{bulk}"
         );
         let fast = changes[1].note.as_deref().unwrap();
-        assert!(fast.contains("a Volume with `pool: fast` uses it"), "{fast}");
+        assert!(
+            fast.contains("a Volume with `pool: fast` uses it"),
+            "{fast}"
+        );
     }
 
     #[test]

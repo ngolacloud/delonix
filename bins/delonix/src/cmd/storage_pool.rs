@@ -1020,7 +1020,11 @@ mod tests {
             overcommit: Some(allowlist::Overcommit { max_ratio: 1.5 }),
             ..bare.clone()
         };
-        assert_eq!(policy(&set, Some(&rec)), (1.5, 60), "the entry wins field by field");
+        assert_eq!(
+            policy(&set, Some(&rec)),
+            (1.5, 60),
+            "the entry wins field by field"
+        );
         let both = Entry {
             alert_pct: Some(70),
             ..set
