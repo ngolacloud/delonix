@@ -1092,7 +1092,8 @@ fn cmd_sign(
         Some(k) => k.to_path_buf(),
         None => delonix_oci::sign::default_signing_key_path(images.root()),
     };
-    let (digest, pubkey_path) = delonix_oci::sign::sign_image(images, image, &key_path, force)?;
+    let (digest, pubkey_path) = delonix_oci::sign::sign_image(images, image, &key_path, force)
+        .map_err(|e| super::scan::only_local(images, image, e.into()))?;
     println!(
         "{}",
         super::po::tf(

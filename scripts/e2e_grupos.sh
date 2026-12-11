@@ -149,8 +149,10 @@ check "image import cria uma imagem que corre" ok bash -c "'$BIN' image import $
 printf 'FROM %s\nRUN echo construida > /c\n' "$IMG" >"$W/Dockerfile"
 check "image build --tag constrói e corre" ok bash -c "'$BIN' image build --tag local/$T-b:1 $W >/dev/null && '$BIN' run --rm local/$T-b:1 cat /c | grep -qx construida"
 check "image search (rede)" ok bash -c "'$BIN' image search --limit 3 busybox | grep -qi busybox"
-xfail "image provenance sem proveniência diz 'não existe' (4), não 'argumento inválido'" semantics-provenance-class 4 "$BIN" image provenance "local/$T-b:1"
-xfail "image attestations de uma imagem SÓ local não diz 'no such image' (diz que vivem num registo)" semantics-attestations-local ok bash -c "out=\$('$BIN' image attestations local/$T-b:1 2>&1); ! grep -q 'no such image' <<<\"\$out\""
+# Era o achado semantics-provenance-class (DX-1000, rc 1); corrigido a 2026-12-11.
+check "image provenance sem proveniência diz 'não existe' (4), não 'argumento inválido'" 4 "$BIN" image provenance "local/$T-b:1"
+# Era o achado semantics-attestations-local; corrigido a 2026-12-11.
+check "image attestations de uma imagem SÓ local não diz 'no such image' (diz que vivem num registo)" ok bash -c "out=\$('$BIN' image attestations local/$T-b:1 2>&1); ! grep -q 'no such image' <<<\"\$out\""
 check "image sign sem --key recusa" fail "$BIN" image sign "local/$T-b:1"
 check "image push para um registo que não responde falha" fail "$BIN" image push "local/$T-b:1" "127.0.0.1:1/x:1"
 quiet "$BIN" rmi -f "local/$T-b:1" "local/$T-imp:1"
@@ -196,8 +198,11 @@ check "pod top" ok "$BIN" pod top "$T-pod"
 check "pod pause congela os dois" ok bash -c "'$BIN' pod pause $T-pod && [ \"\$(stof $T-pod-a)\" = paused ] && [ \"\$(stof $T-pod-b)\" = paused ]"
 check "pod unpause" ok bash -c "'$BIN' pod unpause $T-pod && [ \"\$(stof $T-pod-a)\" = running ]"
 check "pod kill -s TERM" ok "$BIN" pod kill -s TERM "$T-pod"
-# o httpd como PID 1 não tem handler de TERM e fica vivo; o sleep morre
-xfail "pod start com um membro vivo e outro parado arranca o parado (podman)" semantics-pod-start-partial ok bash -c "'$BIN' pod start $T-pod && [ \"\$(stof $T-pod-b)\" = running ]"
+# o httpd como PID 1 não tem handler de TERM e fica vivo; o sleep morre, mas a
+# política `always` dos membros volta a arrancá-lo — o `stop` deixa-o parado de
+# certeza, que é o caso que se quer medir: um membro vivo e outro parado
+quiet "$BIN" stop "$T-pod-b"
+check "pod start com um membro vivo e outro parado arranca o parado (podman)" ok bash -c "[ \"\$(stof $T-pod-b)\" != running ] && '$BIN' pod start $T-pod && [ \"\$(stof $T-pod-a)\" = running ] && [ \"\$(stof $T-pod-b)\" = running ]"
 check "pod restart" ok "$BIN" pod restart "$T-pod"
 check "pod stop" ok bash -c "'$BIN' pod stop $T-pod && [ \"\$(stof $T-pod-b)\" != running ]"
 check "pod prune tira o pod parado" ok bash -c "'$BIN' pod prune -f >/dev/null 2>&1 || '$BIN' pod prune >/dev/null; ! '$BIN' pod exists $T-pod"
@@ -440,7 +445,7 @@ check "predefinição: o contentor não vê os processos do host" ok bash -c "[ 
 xfail "/proc/sysrq-trigger é só de leitura como o inspect diz (não mascarado a /dev/null)" semantics-masked-vs-readonly fail "$BIN" run --rm "$IMG" sh -c 'echo h > /proc/sysrq-trigger'
 check "nomes com ../ recusados: container, volume, network" ok bash -c "! '$BIN' create --name '../$T' $IMG true 2>/dev/null && ! '$BIN' volume create '../$T' 2>/dev/null && ! '$BIN' network create '../$T' 2>/dev/null"
 check "manifesto com metadata.name ../ recusado pelo apply" fail bash -c "printf 'apiVersion: delonix.io/v1\nkind: Container\nmetadata: { name: \"../../$T\" }\nspec: { image: $IMG, command: [\"true\"] }\n' > $W/mf.yaml; '$BIN' apply -f $W/mf.yaml"
-xfail "plan recusa o mesmo nome que o apply recusa" semantics-plan-vs-apply fail "$BIN" plan -f "$W/mf.yaml"
+check "plan recusa o mesmo nome que o apply recusa" fail "$BIN" plan -f "$W/mf.yaml"
 check "socket da API de gestão é 0600" ok bash -c "'$BIN' serve api --addr unix://$W/api.sock >/dev/null 2>&1 & p=\$!; sleep 2; m=\$(stat -c %a $W/api.sock 2>/dev/null); kill \$p 2>/dev/null; [ \"\$m\" = 600 ]"
 
 ########################################################################
