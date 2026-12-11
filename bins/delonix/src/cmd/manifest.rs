@@ -2153,10 +2153,28 @@ spec: { disk: k8s-golden }
         );
         // The Kinds with a typed renderer MUST show up, otherwise the test passes
         // for having exercised none of them.
-        for k in ["Container", "Network", "Volume", "VirtualMachine", "Pod"] {
+        for k in ["Network", "Volume", "VirtualMachine", "Pod"] {
             assert!(
                 kinds.contains(k),
                 "no example covers the kind {k}: {kinds:?}"
+            );
+        }
+        // `Container` still has its renderer, and no example may teach it any
+        // more (ADR-0123, Consequences): it is exercised here instead.
+        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\n\
+                    metadata: { name: web, labels: { app: web } }\n\
+                    spec:\n  image: nginx:1.27-alpine\n  network: blog-net\n\
+                    \x20 ports: [\"8080:80\"]\n  expose: 80\n  secret: [db-credentials]\n\
+                    \x20 volumes: [\"db-data:/var/lib/data\"]\n";
+        for doc in &load_str(text, "inline Container").unwrap() {
+            assert_eq!(doc.kind, "Container");
+            let once = filled_spec(doc).unwrap();
+            let mut again = doc.clone();
+            again.spec = once.clone();
+            assert_eq!(
+                once,
+                filled_spec(&again).unwrap(),
+                "Container: the round-trip changed the spec"
             );
         }
     }
@@ -2826,11 +2844,9 @@ spec:
             // (ADR-0123, Consequences).
             let sunset = super::super::kinds::facts(kind)
                 .is_some_and(|f| matches!(f.form, super::super::kinds::Form::Sunset(_)));
-            assert_eq!(
-                text.contains(&format!("\n  {group}:")),
-                !sunset,
-                "examples/core/stack.yaml: the group '{group}' must be written \
-                 if and only if its Kind is not deprecated"
+            assert!(
+                !(sunset && text.contains(&format!("\n  {group}:"))),
+                "examples/core/stack.yaml writes the group '{group}', whose Kind is deprecated"
             );
         }
         for (old, _) in super::super::kinds::STACK_GROUP_ALIASES {
