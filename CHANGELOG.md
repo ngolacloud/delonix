@@ -86,6 +86,25 @@ release commit, which is why this section carries none of them yet.
   (same exit 4 and DX number). Found by the e2e group battery of 2026-12-08
   (`semantics-provenance-class`, `semantics-attestations-local`).
 
+- **`pod start` starts the stopped members of a pod that is partly up.**
+  It called `start` on every member in order, and `start` refuses a running
+  container, so with the first member up and another stopped it failed with
+  «already running» (rc 1) and never reached the stopped one. It now leaves
+  the running members alone, starts the others, and answers 0, as podman
+  does; a pod already fully up answers 0 too and names what was running. A
+  member that should start and does not still fails the command. Found by the
+  e2e group battery of 2026-12-08 (finding `semantics-pod-start-partial`).
+
+- **`plan` refuses what `apply` refuses before its first write.** `plan` did
+  not run the apply's graph check, and the graph check did not know the
+  container name rule `run` enforces, so a `kind: Container` named
+  `../../x` was listed as `+ Container/../../x` («1 to create», rc 0) and the
+  apply then failed on it. The check now refuses such a name with the run's
+  own message, and `plan`, `apply` and `stack validate` share it: the plan
+  exits 1 naming the refusal, and the apply refuses before creating anything
+  else in the stack. Found by the e2e group battery of 2026-12-08 (finding
+  `semantics-plan-vs-apply`).
+
 - **`vm image build` refuses before downloading when a tool it needs is
   missing.** Without libguestfs the golden-recipe build fetched the ~600 MB
   cloud image and only then failed with DX-1000 («could not find the root

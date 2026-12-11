@@ -1071,6 +1071,29 @@ fn valid_container_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Why `run` refuses `cname` as a container name, `None` when it does not. The
+/// ONE text: `cmd_run` (and so `apply`) answers with it, and [`name_problem`]
+/// hands it to the manifest graph check, so `stack validate` and `plan` refuse
+/// the same name with the same words before anything is written.
+fn name_refusal(cname: &str) -> Option<String> {
+    (!valid_container_name(cname)).then(|| {
+        format!(
+            "invalid container name '{cname}' — only letters, digits, '-', '_' allowed (no '.': \
+             a dotted name would be indistinguishable from an external domain to internal DNS \
+             resolution, letting a container hijack that domain node-wide)"
+        )
+    })
+}
+
+/// A `kind: Container` document whose name the apply's `run` would refuse.
+/// Both shapes of the spec run under `metadata.name` (see [`doc_run_opts`]).
+/// `plan` showed such a document as «to create» and `apply` then refused it
+/// (finding `semantics-plan-vs-apply`, 2026-12-08); the graph check now asks
+/// this, like a VM's `shape_problem`.
+pub(crate) fn name_problem(doc: &ManifestDoc) -> Option<String> {
+    name_refusal(&doc.metadata.name)
+}
+
 // The Pod-shaped `kind: Container` types and their translators live in the
 // Compute context (`delonix_compute::pod`). These wrappers keep the names the
 // rest of the CLI calls, and print the translators' warnings in the operator's
@@ -4470,12 +4493,8 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // makes the holder's node-wide DNS server answer every OTHER container's
     // lookup of that hostname with the attacker's own IP, hijacking it across
     // every namespace, silently, ahead of the real upstream forward.
-    if !valid_container_name(&cname) {
-        return Err(Error::Invalid(format!(
-            "invalid container name '{cname}' — only letters, digits, '-', '_' allowed (no '.': \
-             a dotted name would be indistinguishable from an external domain to internal DNS \
-             resolution, letting a container hijack that domain node-wide)"
-        )));
+    if let Some(why) = name_refusal(&cname) {
+        return Err(Error::Invalid(why));
     }
     // UNIQUE name WITHIN THE NAMESPACE, like k8s. Without uniqueness at all,
     // several containers with the same name got created: `find` resolves to the

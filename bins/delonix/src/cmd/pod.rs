@@ -848,11 +848,55 @@ fn pod_start(pod: &str) -> Result<()> {
             "pod: {pod} (see `delonix get pods`)"
         )));
     }
-    for c in &members {
-        container::cmd_start(&images, &store, &c.id)?;
-    }
-    println!("pod/{pod}: started {} member(s)", members.len());
+    let (started, running) = start_members(
+        &members,
+        |c| container::already_running(&store, &c.id),
+        |c| container::cmd_start(&images, &store, &c.id),
+    )?;
+    println!("{}", start_summary(pod, &started, &running));
     Ok(())
+}
+
+/// The member walk of `pod start`, in declaration order: a member that is
+/// already up is left alone, every other one is started. Returns the names it
+/// started and the names it found running.
+///
+/// `cmd_start` refuses a running container («already running»), and calling it
+/// on every member made `pod start` fail at the first live one and never reach
+/// the stopped members after it — the pod stayed half down with rc 1 (finding
+/// `semantics-pod-start-partial`, 2026-12-08). Podman starts the stopped
+/// members and answers 0; so does `cluster start` here (#807), with the same
+/// [`container::already_running`] predicate. A member that should start and
+/// does not still fails the command, at that member.
+fn start_members(
+    members: &[Container],
+    mut is_up: impl FnMut(&Container) -> Result<bool>,
+    mut start: impl FnMut(&Container) -> Result<()>,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let (mut started, mut running) = (Vec::new(), Vec::new());
+    for c in members {
+        if is_up(c)? {
+            running.push(c.name.clone());
+            continue;
+        }
+        start(c)?;
+        started.push(c.name.clone());
+    }
+    Ok((started, running))
+}
+
+/// The line `pod start` prints: how many members it started, and which ones it
+/// left running — no count line when it started none. Pure.
+fn start_summary(pod: &str, started: &[String], running: &[String]) -> String {
+    match (started.is_empty(), running.is_empty()) {
+        (_, true) => format!("pod/{pod}: started {} member(s)", started.len()),
+        (true, false) => format!("pod/{pod}: already running: {}", running.join(", ")),
+        (false, false) => format!(
+            "pod/{pod}: started {} member(s); already running: {}",
+            started.len(),
+            running.join(", ")
+        ),
+    }
 }
 
 /// `pod restart` — stop (reverse) then start (forward), so the shared-namespace
@@ -2008,6 +2052,82 @@ mod tests {
             .map(|c| c.name)
             .collect();
         assert_eq!(names, ["p-web", "p-side"]);
+    }
+
+    /// `semantics-pod-start-partial`: the head is up, the side member is
+    /// stopped. `pod start` used to call `cmd_start` on the head first, get
+    /// «already running» and stop there; the stopped member is the one that
+    /// must be started, and the running one is left alone.
+    #[test]
+    fn pod_start_starts_the_stopped_members_and_leaves_the_running_ones() {
+        let members = vec![member("p", "web", Some(0)), member("p", "side", Some(1))];
+        let mut asked = Vec::new();
+        let (started, running) = start_members(
+            &members,
+            |c| Ok(c.name == "p-web"),
+            |c| {
+                asked.push(c.name.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(asked, ["p-side"]);
+        assert_eq!(started, ["p-side"]);
+        assert_eq!(running, ["p-web"]);
+    }
+
+    /// A pod already fully up is not an error, and nothing is started.
+    #[test]
+    fn pod_start_of_a_running_pod_starts_nothing_and_succeeds() {
+        let members = vec![member("p", "web", Some(0)), member("p", "side", Some(1))];
+        let (started, running) = start_members(
+            &members,
+            |_| Ok(true),
+            |c| panic!("{} is running and must not be started", c.name),
+        )
+        .unwrap();
+        assert!(started.is_empty());
+        assert_eq!(running, ["p-web", "p-side"]);
+    }
+
+    /// A member that should start and does not still fails the command, with
+    /// its own error, and the members after it are not reached.
+    #[test]
+    fn a_member_that_fails_to_start_still_fails_pod_start() {
+        let members = vec![member("p", "web", Some(0)), member("p", "side", Some(1))];
+        let mut asked = Vec::new();
+        let e = start_members(
+            &members,
+            |_| Ok(false),
+            |c| {
+                asked.push(c.name.clone());
+                Err(Error::NotFound(format!("image of {}", c.name)))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(asked, ["p-web"]);
+        assert_eq!(
+            delonix_model::exitcode::for_error(&e),
+            delonix_model::exitcode::for_error(&Error::NotFound(String::new()))
+        );
+        assert!(e.to_string().contains("p-web"), "{e}");
+    }
+
+    #[test]
+    fn the_start_summary_names_what_was_left_running_and_never_counts_zero() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            start_summary("p", &s(&["p-web", "p-side"]), &[]),
+            "pod/p: started 2 member(s)"
+        );
+        assert_eq!(
+            start_summary("p", &s(&["p-side"]), &s(&["p-web"])),
+            "pod/p: started 1 member(s); already running: p-web"
+        );
+        assert_eq!(
+            start_summary("p", &[], &s(&["p-web", "p-side"])),
+            "pod/p: already running: p-web, p-side"
+        );
     }
 }
 
