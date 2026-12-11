@@ -1,0 +1,349 @@
+//! `delonix manifest convert` for the Kinds ADR-0123 D1 takes out of the
+//! written catalog: each document of a retired Kind is rewritten as the Kind
+//! that replaces it, the rest of the file is left byte for byte.
+//!
+//! | Written | Becomes | How |
+//! |---|---|---|
+//! | `Application` | `Pod` (same spec, `replicas` included) | the `kind:` line |
+//! | `Container` with `spec.containers[]` | `Pod` | the `kind:` line |
+//! | `Workload` | `Pod`, `VirtualMachine` or `Container` | the load's own lowering |
+//!
+//! A `Container` in its flat form (`spec.image`) is not rewritten here: it
+//! needs the field-by-field map of the flat form onto a Pod, which is its own
+//! step. `App` waits for `kind: Image` to own the buildpack build.
+
+use super::kinds as k;
+use super::manifest::{canonical_kind, ManifestDoc};
+use delonix_model::{Error, Result};
+
+/// One document this conversion rewrote.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KindChange {
+    /// `<OldKind>/<name>` as written.
+    pub from: String,
+    /// `<NewKind>/<name>`.
+    pub to: String,
+    /// What the rewrite changes besides the spelling, when it changes anything.
+    pub note: Option<String>,
+}
+
+/// Rewrites every document of a retired Kind in `text`; every other document,
+/// comment and separator is left as it was. Pure.
+pub(crate) fn convert_kinds_text(text: &str) -> Result<(String, Vec<KindChange>)> {
+    let mut out = String::with_capacity(text.len());
+    let mut changes = Vec::new();
+    for chunk in chunks(text) {
+        match convert_chunk(chunk)? {
+            Some((new, change)) => {
+                out.push_str(&new);
+                changes.push(change);
+            }
+            None => out.push_str(chunk),
+        }
+    }
+    Ok((out, changes))
+}
+
+/// The file cut at its `---` lines; each separator opens the chunk after it.
+fn chunks(text: &str) -> Vec<&str> {
+    let mut cuts = vec![0];
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if at > 0 && line.trim_end() == "---" {
+            cuts.push(at);
+        }
+        at += line.len();
+    }
+    cuts.push(text.len());
+    cuts.windows(2).map(|w| &text[w[0]..w[1]]).collect()
+}
+
+fn convert_chunk(chunk: &str) -> Result<Option<(String, KindChange)>> {
+    let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(chunk) else {
+        return Ok(None);
+    };
+    let Some(kind) = value.get("kind").and_then(serde_yaml::Value::as_str) else {
+        return Ok(None);
+    };
+    let kind = canonical_kind(kind).to_string();
+    let kind = kind.as_str();
+    let name = value
+        .get("metadata")
+        .and_then(|m| m.get("name"))
+        .and_then(serde_yaml::Value::as_str)
+        .unwrap_or("?")
+        .to_string();
+    let change = |to: &str, note: Option<String>| KindChange {
+        from: format!("{kind}/{name}"),
+        to: format!("{to}/{name}"),
+        note,
+    };
+    if kind == k::APPLICATION {
+        // Same group, same spec: a Pod takes `replicas` and names its
+        // instances `<name>-<i>` exactly as the Application did.
+        return Ok(rename_kind(chunk, k::POD).map(|t| (t, change(k::POD, None))));
+    }
+    if kind == k::CONTAINER
+        && value
+            .get("spec")
+            .and_then(|s| s.get("containers"))
+            .is_some()
+    {
+        let mut note = super::po::tf(
+            "the container '{name}' becomes a member of the Pod '{name}', with its own network namespace, and is recreated under the member's name ({name}-<member>)",
+            &[("name", &name)],
+        )
+        .to_string();
+        let Some(mut text) = rename_kind(chunk, k::POD) else {
+            return Ok(None);
+        };
+        // A Container does not restart unless told to; a written Pod restarts
+        // `Always`. Saying `Never` keeps what the file did.
+        if !has_restart_policy(&value) {
+            match insert_spec_key(&text, "restartPolicy: Never") {
+                Some(t) => text = t,
+                None => {
+                    note.push_str("; ");
+                    note.push_str(super::po::t(
+                        "write `restartPolicy: Never` to keep it from restarting, as a Pod restarts `Always` by default",
+                    ));
+                }
+            }
+        }
+        return Ok(Some((text, change(k::POD, Some(note)))));
+    }
+    if kind == k::WORKLOAD {
+        let doc: ManifestDoc = serde_yaml::from_value(value)
+            .map_err(|e| Error::Invalid(format!("Workload/{name}: {e}")))?;
+        // The load's own lowering, so the file says exactly what the load
+        // made of it — the microvm backend included.
+        let child = super::workload::lower_workload(&doc)?;
+        let api_version = k::facts(&child.kind)
+            .map(|f| f.api_version.to_string())
+            .unwrap_or(child.api_version.clone());
+        let to = child.kind.clone();
+        let mut new = ManifestDoc {
+            api_version,
+            ..child
+        };
+        // The load hands a Workload's Pod over without the `Always` default a
+        // written Pod gets; `Never` keeps what the file did.
+        if to == k::POD && !has_restart_policy_spec(&new.spec) {
+            if let Some(m) = new.spec.as_mapping_mut() {
+                m.insert("restartPolicy".into(), "Never".into());
+            }
+        }
+        let body = serde_yaml::to_string(&new)
+            .map_err(|e| Error::Invalid(format!("Workload/{name}: {e}")))?;
+        let (head, rest) = leading_comments(chunk);
+        let mut note = None;
+        if rest.lines().any(|l| l.contains('#')) {
+            note = Some(super::po::t("the comments inside the document were not kept").to_string());
+        }
+        if to == k::CONTAINER {
+            let flat =
+                super::po::t("a `kind: Container` still loads; `kind: Pod` is the way forward");
+            note = Some(match note {
+                Some(n) => format!("{n}; {flat}"),
+                None => flat.to_string(),
+            });
+        }
+        return Ok(Some((format!("{head}{body}"), change(&to, note))));
+    }
+    Ok(None)
+}
+
+fn has_restart_policy(doc: &serde_yaml::Value) -> bool {
+    doc.get("spec").is_some_and(has_restart_policy_spec)
+}
+
+fn has_restart_policy_spec(spec: &serde_yaml::Value) -> bool {
+    spec.get("restartPolicy").is_some() || spec.get("restart").is_some()
+}
+
+/// `chunk` with `line` added as the first key of a block-style top-level
+/// `spec:`, at the indentation of the keys under it. `None` when the spec is
+/// not written as a block (a flow `spec: {…}`), which is left to the author.
+fn insert_spec_key(chunk: &str, line: &str) -> Option<String> {
+    let lines: Vec<&str> = chunk.split_inclusive('\n').collect();
+    let at = lines.iter().position(|l| l.trim_end() == "spec:")?;
+    let indent = lines[at + 1..]
+        .iter()
+        .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(|l| &l[..l.len() - l.trim_start().len()])
+        .filter(|i| !i.is_empty())?;
+    let mut out = String::with_capacity(chunk.len() + line.len() + 8);
+    for (i, l) in lines.iter().enumerate() {
+        out.push_str(l);
+        if i == at {
+            out.push_str(&format!("{indent}{line}\n"));
+        }
+    }
+    Some(out)
+}
+
+/// `chunk` with its top-level `kind:` line now naming `to`, keeping any
+/// comment on that line. `None` when no such line is found.
+fn rename_kind(chunk: &str, to: &str) -> Option<String> {
+    let mut done = false;
+    let out: String = chunk
+        .split_inclusive('\n')
+        .map(|line| {
+            if done || !line.starts_with("kind:") {
+                return line.to_string();
+            }
+            done = true;
+            let rest = &line["kind:".len()..];
+            let value_end = rest.find('#').unwrap_or(rest.len());
+            let value = &rest[..value_end];
+            let lead = &value[..value.len() - value.trim_start().len()];
+            let trail = &value[value.trim_end().len()..];
+            format!("kind:{lead}{to}{trail}{}", &rest[value_end..])
+        })
+        .collect();
+    done.then_some(out)
+}
+
+/// The separator, blank and comment lines that open `chunk`, and the rest.
+fn leading_comments(chunk: &str) -> (&str, &str) {
+    let mut at = 0;
+    for line in chunk.split_inclusive('\n') {
+        let t = line.trim();
+        if t.is_empty() || t == "---" || t.starts_with('#') {
+            at += line.len();
+        } else {
+            break;
+        }
+    }
+    chunk.split_at(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An Application is a Pod by its `kind:` line alone: every other byte —
+    /// comments, layout, the `replicas` — stays.
+    #[test]
+    fn an_application_becomes_a_pod_and_keeps_every_other_byte() {
+        let text = "# shop\n---\napiVersion: compute.delonix.io/v1beta1\nkind: Application   # the service\nmetadata: { name: web }\nspec:\n  replicas: 3   # three\n  containers: [{ image: nginx }]\n";
+        let (out, ch) = convert_kinds_text(text).unwrap();
+        assert_eq!(out, text.replace("kind: Application   #", "kind: Pod   #"));
+        assert_eq!(ch.len(), 1);
+        assert_eq!(
+            (ch[0].from.as_str(), ch[0].to.as_str()),
+            ("Application/web", "Pod/web")
+        );
+        assert!(ch[0].note.is_none());
+    }
+
+    /// A Pod-shaped Container becomes a Pod, and the rewrite says that its
+    /// container is recreated under another name.
+    #[test]
+    fn a_pod_shaped_container_becomes_a_pod_and_says_what_changes() {
+        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: api }\nspec:\n  containers:\n    - image: api:1\n";
+        let (out, ch) = convert_kinds_text(text).unwrap();
+        assert!(out.contains("\nkind: Pod\nmetadata: { name: api }\nspec:\n  restartPolicy: Never\n  containers:\n"), "{out}");
+        assert!(
+            ch[0].note.as_deref().unwrap().contains("api-<member>"),
+            "{ch:?}"
+        );
+        // A flow spec cannot take the line; the note asks for it instead.
+        let flow = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: api }\nspec: { containers: [{ image: x }] }\n";
+        let (out, ch) = convert_kinds_text(flow).unwrap();
+        assert!(out.contains("kind: Pod"), "{out}");
+        assert!(
+            ch[0]
+                .note
+                .as_deref()
+                .unwrap()
+                .contains("restartPolicy: Never"),
+            "{ch:?}"
+        );
+        // Written, it is kept as written.
+        let kept = text.replace("spec:\n", "spec:\n  restartPolicy: Always\n");
+        let (out, _) = convert_kinds_text(&kept).unwrap();
+        assert_eq!(out.matches("restartPolicy").count(), 1, "{out}");
+    }
+
+    /// A flat Container is left as written: its map onto a Pod is another step.
+    #[test]
+    fn a_flat_container_is_left_as_written() {
+        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: api }\nspec: { image: api:1 }\n";
+        let (out, ch) = convert_kinds_text(text).unwrap();
+        assert_eq!(out, text);
+        assert!(ch.is_empty());
+    }
+
+    /// A Workload becomes what the load lowers it to, with the target Kind's
+    /// apiVersion, and the documents around it are untouched.
+    #[test]
+    fn a_workload_becomes_what_the_load_makes_of_it() {
+        let text = "# head\napiVersion: networking.delonix.io/v1beta1\nkind: Network\nmetadata: { name: n }\nspec: {}\n---\n# the pod\napiVersion: compute.delonix.io/v1beta1\nkind: Workload\nmetadata: { name: wp, namespace: shop }\nspec:\n  type: pod   # a pod\n  pod:\n    containers: [{ image: nginx }]\n---\napiVersion: compute.delonix.io/v1beta1\nkind: Workload\nmetadata: { name: wv }\nspec: { type: vm, vm: { disk: base, vcpus: 2 } }\n";
+        let (out, ch) = convert_kinds_text(text).unwrap();
+        assert!(
+            out.starts_with("# head\napiVersion: networking.delonix.io/v1beta1\nkind: Network\n"),
+            "{out}"
+        );
+        assert!(out.contains("---\n# the pod\n"), "{out}");
+        let to: Vec<&str> = ch.iter().map(|c| c.to.as_str()).collect();
+        assert_eq!(to, ["Pod/wp", "VirtualMachine/wv"]);
+        assert!(
+            ch[0].note.as_deref().unwrap().contains("comments"),
+            "{ch:?}"
+        );
+        assert!(ch[1].note.is_none(), "{ch:?}");
+        // The converted file loads to the same documents the original did.
+        let a = super::super::manifest::load_str(text, "a").unwrap();
+        let b = super::super::manifest::load_str(&out, "b").unwrap();
+        // `restartPolicy` compared as the engine reads it: `Never` IS the
+        // `no` a Workload's Pod gets when it says nothing.
+        let shape = |d: &[ManifestDoc]| {
+            d.iter()
+                .map(|x| {
+                    let mut spec = x.spec.clone();
+                    if x.kind == k::POD {
+                        let written = spec
+                            .get("restartPolicy")
+                            .and_then(serde_yaml::Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_else(delonix_compute::pod::default_restart);
+                        let engine =
+                            delonix_compute::pod::canonical_restart_policy(&written).to_string();
+                        spec.as_mapping_mut()
+                            .unwrap()
+                            .insert("restartPolicy".into(), engine.into());
+                    }
+                    (
+                        x.kind.clone(),
+                        x.metadata.name.clone(),
+                        x.metadata.namespace.clone(),
+                        spec,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shape(&a), shape(&b));
+    }
+
+    /// `microvm` carries the backend the load forces into the VM it writes.
+    #[test]
+    fn a_microvm_workload_keeps_its_forced_backend() {
+        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Workload\nmetadata: { name: m }\nspec: { type: microvm, microvm: { disk: base } }\n";
+        let (out, _) = convert_kinds_text(text).unwrap();
+        let a = super::super::manifest::load_str(text, "a").unwrap();
+        let b = super::super::manifest::load_str(&out, "b").unwrap();
+        assert_eq!(a[0].spec, b[0].spec, "{out}");
+        assert_eq!(b[0].kind, k::VM);
+    }
+
+    /// Nothing to convert leaves the text as it was.
+    #[test]
+    fn a_file_without_retired_kinds_is_untouched() {
+        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: p }\nspec: { containers: [{ image: x }] }\n";
+        assert_eq!(
+            convert_kinds_text(text).unwrap(),
+            (text.to_string(), vec![])
+        );
+    }
+}

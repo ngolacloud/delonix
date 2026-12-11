@@ -362,7 +362,9 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // it means a different directory and the bytes already written stay in
         // the old one — cold, which turns it into a refused `Replace` rather
         // than a silent move.
-        k::VOLUME => &["quota", "alertPct", "labels"],
+        // `reclaimPolicy` is a label too: it changes what a later `--prune`
+        // does, never the data.
+        k::VOLUME => &["quota", "alertPct", "reclaimPolicy", "labels"],
         // `objectstorage::converge_doc` re-materializes WHOLE, so the fields
         // that are bookkeeping on the record — the endpoint a consumer reads,
         // the region, the referenced Secret — and the two quota ceilings (set
@@ -940,10 +942,14 @@ pub fn plan_with_facts(
         // that NAMES why, so the plan shows the resource was kept on purpose
         // rather than quietly dropping it from the output.
         if a.protect {
-            out.push(
-                Change::new(&a.kind, &a.name, Action::NoOp)
-                    .with_reason("protected by delonix.io/protect — not pruned"),
-            );
+            // A record kept by its `reclaimPolicy: Retain` (a Volume, ADR-0123
+            // D4) says so; the data stays until someone removes it by name.
+            let reason = if a.fields.get("reclaimPolicy").map(String::as_str) == Some("Retain") {
+                "reclaimPolicy: Retain — kept with its data, not pruned"
+            } else {
+                "protected by delonix.io/protect — not pruned"
+            };
+            out.push(Change::new(&a.kind, &a.name, Action::NoOp).with_reason(reason));
             continue;
         }
         out.push(
@@ -1204,6 +1210,27 @@ mod tests {
         assert!(p[0].reason.as_deref().unwrap().contains("protect"));
         let unprotected = actual("keepme", &[("image", "nginx")], Some("s"));
         assert_eq!(plan(&[], &[unprotected], "s")[0].action, Action::Delete);
+    }
+
+    /// ADR-0123 D4: a record kept by `reclaimPolicy: Retain` is a `NoOp` that
+    /// says THAT, not «protected» — the author never wrote a protection.
+    #[test]
+    fn a_retained_volume_is_kept_and_says_why() {
+        let kept = Actual {
+            kind: "Volume".into(),
+            protect: true,
+            ..actual("data", &[("reclaimPolicy", "Retain")], Some("s"))
+        };
+        let p = plan(&[], &[kept], "s");
+        assert_eq!(p[0].action, Action::NoOp);
+        assert!(
+            p[0].reason
+                .as_deref()
+                .unwrap()
+                .starts_with("reclaimPolicy: Retain"),
+            "{:?}",
+            p[0].reason
+        );
     }
 
     /// ADR-0088 A1: `update_class` is the ONE static classifier the diff reads,
