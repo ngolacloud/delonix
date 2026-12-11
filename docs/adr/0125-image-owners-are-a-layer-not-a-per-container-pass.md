@@ -1,0 +1,161 @@
+# ADR-0125: An image's owners are a layer every container shares, not a pass each new container repeats
+
+- **Status:** Proposed (2026-12-11). Nothing is built yet.
+- **Date:** 2026-12-11
+- **Deciders:** Walter Angolar
+- **Relates to:**
+  - ADR-0062: the owners index and its per-container pass. This ADR reopens the cost that ADR named and set aside.
+  - ADR-0122 phase 2: the build already stacks an image's owners as a layer of their own, `layers::add_owners`.
+  - ADR-0056: the overlay a rootless container runs on.
+
+## Context
+
+Rootless, every layer is extracted with every entry owned by the user who runs the engine
+(ADR-0062 M5). The ownership the image recorded is kept in an **owners index**: one sidecar per
+layer, merged per image and written beside each container as `overlay-owners`. The container's
+init applies that index once, after `pivot_root` (`apply_image_owners`), with one `lchown` per
+entry. A marker, `overlay-owners.applied`, stops a later start from doing it again. Since P2 of
+ADR-0062 the index applies to root containers as well. Their entrypoints commonly drop to the
+image's user (`gosu`, `su-exec`).
+
+The container's root filesystem is an overlay of the image's layers. A `lchown` on an entry that
+lives in a lower layer copies the entry up into the container's write layer. For a file, that is
+a copy of its data. ADR-0062 named this cost and accepted it: "for an image that ships a large
+tree owned by its user (`COPY --chown`) it is that tree, once per container".
+
+### What it costs, measured
+
+All measurements: one host, Ubuntu with kernel 7.0.0-44, rootless with subuid, engine
+`a61eacbce`, image `rabbitmq:4.0-management-alpine` (77 MiB). The image declares no `USER`; its
+entrypoint drops to `rabbitmq` (uid 100). The image's owners index is 136 083 bytes.
+
+**M1 — a saturated disk (2026-12-11, about 11:30).**
+- Conditions: another session's `cargo test` was writing about 100 MB/s. `/proc/pressure/io` read
+  `full avg60=66`.
+- In gdg-lab, `compose up` recreated the containers and gave up after 434 s:
+  `'gdg-lab-rabbitmq' never became healthy after 6 attempt(s)`.
+- The rabbitmq container created at 11:33:14 had still not started its entrypoint at 11:36:39:
+  - its PID 1 was still the engine's init (`delonix netns run`);
+  - one thread was in state D on `jbd2_log_wait_commit`, in syscall 94 (`lchown`);
+  - `strace` on it showed one `lchown(…/opt/rabbitmq/plugins/…, 100, 101)` after another;
+  - `delonix logs` was empty, so the entrypoint had written nothing.
+- It became healthy on its own at 11:40:57. A second `compose up` then finished in 34 s.
+
+**M2 — a calm disk (2026-12-11, 11:52; `full avg10` about 1 %, load about 1.5).** Three runs of
+each:
+
+| | `run -d` returns | RabbitMQ reports `Server startup complete` |
+|---|---|---|
+| rabbitmq, new container | 1265, 1347, 2331 ms (and 2235, 2512 ms in a second series) | 7.6, 7.7, 8.7 s |
+| the same container, stopped and started again (the pass is skipped) | 94, 80, 85 ms | 6.2, 7.6, 6.7 s |
+| `redis:7.4-alpine`, new container (owners index of 67 bytes) | 96, 89 ms | — |
+
+- After the pass, the new container's write layer held 1554 files, 40–41 MB, every time.
+- About 2 s of a new rabbitmq container's start is the pass. The figure comes from comparing the
+  runs above, not from a trace: `strace -f` of `delonix run` returned 1 through the user
+  namespace re-exec.
+
+**M3 — the cheaper way out is refused.**
+- With overlayfs's `metacopy=on`, a chown copies only the metadata, not the data.
+- An unprivileged overlay mount refuses it on this kernel:
+  `unshare -rm` followed by `mount -t overlay … metacopy=on` returns `EINVAL`
+  ("wrong fs type, bad option").
+
+### What follows from it
+
+- The cost is paid per container, not per image. Every `run`, and every container that
+  `compose up` recreates because its definition changed, pays it again.
+- It grows with what the image gives to non-root owners. On a busy disk it grows with the disk's
+  queue: here it went from 2 s to minutes. It happens before the entrypoint, so the logs are
+  empty while it lasts, and a health gate on top of it times out (M1).
+- Docker and Podman do not pay it, because they extract each layer with its tar ownership.
+
+## Decision (proposed)
+
+**D1 — an image's owners become one more read-only layer, built once.**
+- The layer holds exactly the entries the merged owners index names, with their real owners and
+  modes. It is built the way the build already builds it (`layers::add_owners`, ADR-0122
+  phase 2): an overlay of the image's layers, mounted in the engine's mapped user namespace,
+  where `lchown` takes container ids. Its upper becomes the layer.
+- It is built on the first use of the image, and it is the same layer for every container of
+  that image.
+- It is keyed by the merged index's content hash, not by the image id. Two images with the same
+  layers and owners share it.
+
+**D2 — a container stacks it, and the per-container pass stops.**
+- The owners layer goes on top of the image's layers in the container's `overlay-lowers`.
+- The container is created with `overlay-owners.applied` already present, so the init does no
+  `lchown` on the root filesystem.
+- `overlay-owners` is still written: ADR-0062 D3 reads it to give an empty named volume to
+  whoever the image gives its mount point to.
+
+**D3 — the layer belongs to the image store, not to the build cache.**
+- It lives beside the extracted layers, under the image store's root, so `system prune`'s
+  seven-day expiry of build-cache entries never removes a layer a container stands on.
+- It is removed only when no image names it and no container's `overlay-lowers` names it.
+  `image rm --force` can leave a container whose image is gone; that container keeps its lower.
+- It is removed through the mapped user namespace, the way build-cache entries are, because its
+  files belong to sub-ids. `system df` counts it as a lower bound, as it already does for those.
+- The build stops keeping its own copy as a cache entry and stacks this same layer.
+
+**D4 — the pass stays as the fallback, unchanged.** If the layer cannot be built, the container
+gets the pass, as today. Two such cases: a host with a single-id map, where no second owner
+exists, and a failed build of the layer. Root mode is not changed; it was not measured here.
+
+## Why the objection in ADR-0062 does not apply to this layer
+
+ADR-0062 set aside "writing the real owners to disk in the layer store". Every reader of the
+store would then have to cope with files it does not own: the flat export that `build` copies
+from, the flat→overlay migration, the scanner, `system df`, and every removal.
+
+This proposal leaves the image's layers as they are. It adds one derived layer that none of
+those readers reads:
+
+- the export, the scanner and the migration read the image's layers;
+- `image save`, `push` and `commit` pack the image's layers or a container's view;
+- what remains, `system df` and removal, already handles sub-id-owned trees for the build cache
+  since ADR-0122 phase 2.
+
+## Alternatives considered
+
+- **Keep the pass.** It costs about 2 s per new container on a calm disk and minutes on a busy one (M1, M2).
+- **`metacopy=on`.** This would copy only metadata. An unprivileged mount refuses it (M3).
+- **Real owners in the image's own layers** (ADR-0062's set-aside alternative). This removes
+  the cost too, but every reader of the store changes. D1 gets the same result for containers
+  and touches none of those readers.
+- **idmapped mounts.** These would show shifted ownership without writing anything. Creating one
+  needs privilege over the filesystem the layers live on (the host's ext4), which a rootless
+  engine does not have. This is from the kernel's rules for `mount_setattr`; it was not measured
+  here.
+- **Apply the pass in the background, after the entrypoint starts.** The entrypoint would race
+  the ownership it depends on (a `gosu` drop into a directory still owned by root).
+
+## Consequences
+
+- A new container of an image with owners starts as fast as one of an image without them. The
+  pass's cost moves to the first use of the image, once, and becomes a layer of the same size
+  (41 MB for rabbitmq).
+- Disk: today every container of the image holds its own copy of the owned tree. After the
+  change, one copy serves them all. With two containers of the same image, it is already less.
+- `compose up` no longer has a hidden, I/O-bound phase between creating a container and its
+  first log line.
+- A container's write layer stops holding the owned tree. Validation step 5 of ADR-0062 ("the
+  write layer is not a copy of the image") gets a stricter bound.
+
+## Validation required before merge of an implementation
+
+Each step is a check that fails with the change reverted:
+
+1. `run -d` of `rabbitmq:4.0-management-alpine` on a calm disk returns within 300 ms of the same
+   run of `redis:7.4-alpine`, from the second container of the image on.
+2. A new container's write layer holds none of the index's entries (it was 1554 files, 41 MB).
+3. Inside the container, every entry of the index has the owner and the mode the image gave it,
+   setuid and setgid bits included. The ADR-0062 checks still pass: `/var/lib/haproxy` writable
+   by uid 99, `/etc/passwd` refused.
+4. An empty named volume is still given to the image's owner of its mount point (ADR-0062 D3).
+5. `image rm --force` with a container still on the image leaves the container startable, and
+   the layer goes when that container goes.
+6. `system prune --build-cache` and `--all` never remove an owners layer a container stands on.
+7. A host with a single-id map runs the container as today, through the fallback.
+8. The build's stages stack the same layer, and an all-hit rebuild is still within ADR-0122's
+   numbers.
