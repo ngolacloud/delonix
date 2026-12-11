@@ -752,7 +752,10 @@ mod tests {
             !c.contains("Install-Recommends"),
             "SLIM --recommends=off: {c}"
         );
-        assert!(c.contains(",lsb-release,samba "), "floor then --include: {c}");
+        assert!(
+            c.contains(",lsb-release,samba "),
+            "floor then --include: {c}"
+        );
         assert!(c.contains("'deb http://security.debian.org/debian-security trixie-security main'"));
         assert!(
             c.contains("UUID=5f0c7a1e-0000-4000-8000-000000000001 / ext4"),
