@@ -467,6 +467,9 @@ msgstr "a concluir a árvore"
 msgid "turning the tree into a disk"
 msgstr "a fazer da árvore um disco"
 
+msgid "FROM scratch builds the image's tree in a user namespace, and this user has no subordinate id range: add one to /etc/subuid and /etc/subgid (`usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`)"
+msgstr "o FROM scratch constrói a árvore da imagem num user namespace, e este utilizador não tem um intervalo de ids subordinados: acrescente um a /etc/subuid e /etc/subgid (`usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`)"
+
 msgid "Run every line of a `FROM scratch` stage again, instead of reusing the layers an earlier build left in the cache (ADR-0113) — VMfile and vm.yaml builds."
 msgstr "Volta a correr cada linha de um estágio `FROM scratch`, em vez de reutilizar as camadas que uma build anterior deixou na cache (ADR-0113) — builds de VMfile e vm.yaml."
 

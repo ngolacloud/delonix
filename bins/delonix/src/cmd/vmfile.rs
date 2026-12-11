@@ -2169,7 +2169,8 @@ mod tests {
             assert!(apt.contains(&b), "{b} missing from {apt:?}");
         }
         assert!(!apt.contains(&"virt-customize"), "{apt:?}");
-        let rpm = tools("FROM scratch\nSIZE 2G\nBOOTSTRAP rocky:9\nKERNEL kernel-core\nBOOT direct\n");
+        let rpm =
+            tools("FROM scratch\nSIZE 2G\nBOOTSTRAP rocky:9\nKERNEL kernel-core\nBOOT direct\n");
         assert!(rpm.contains(&"virt-customize"), "{rpm:?}");
         let grub = tools(
             "FROM scratch\nSIZE 2G\nBOOTSTRAP debian:trixie\nKERNEL linux-image-cloud-amd64\nBOOT firmware\n",
