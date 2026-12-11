@@ -1448,6 +1448,19 @@ fn warn_sunset_kinds(docs: &[ManifestDoc]) {
             "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} document(s) here)",
             &[("kind", kind), ("to", to), ("n", &n.to_string())],
         ));
+        // A pool has no Kind to become, so the generic line alone would send
+        // the writer looking for a `Volume` that carries `overcommit`.
+        if kind == super::kinds::STORAGE_POOL {
+            super::output::warn(&super::po::tf(
+                "a pool the administrator declared is used by a `kind: Volume` with `pool:`, \
+                 with no StoragePool; `overcommit` and `alertPct` now go in the pool's entry in \
+                 {file} (`delonix manifest convert` prints them)",
+                &[(
+                    "file",
+                    &delonix_storage::allowlist::path().display().to_string(),
+                )],
+            ));
+        }
     }
 }
 
