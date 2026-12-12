@@ -217,6 +217,20 @@ Answered on 2026-12-11: the owner accepted each recommendation as written.
    hand? **Recommended: generated, template by template.**
 6. **A build from git** (D6). Refused unless `safety.allow` names `Build`? **Recommended: yes.**
 
+## Field decisions for F2 (owner, 2026-12-11)
+
+Measured on the 13 templates before F2 began: four compose fields they use have no destination in
+the `kind: Pod`. The owner accepted the recommendation for each.
+
+| Compose field | Services using it | Destination |
+|---|---|---|
+| `healthcheck` | 41 of 53 | The Pod container gains `readinessProbe`, in Kubernetes' spelling and with its defaults (`exec`, `httpGet`, `tcpSocket`; `periodSeconds`, `timeoutSeconds`, `failureThreshold`, `initialDelaySeconds`). The engine runs it as the container's healthcheck; `manifest convert --to k8s` copies it. |
+| `env_file` | 42 | A `kind: Secret` generated when the Stack loads, the way `compose` already turns `secrets:` into one, read with `envFrom: secretRef`. The Pod keeps refusing `envFile`. |
+| `depends_on` | 22 (all `service_healthy`) | The Pod gains `dependsOn: [{pod, condition}]` (`Ready`, `Started`, `Completed`), which `stack apply` waits on; `manifest convert --to k8s` lists it as left out, like `knows`. |
+| a named `user` | 3 (laravel `app` ×2, odoo `odoo`) | Refused by the lowering, which asks for the uid; F3 writes the measured uid into those templates. |
+
+Without a profile asked for, only the services with no `profiles:` lower, as `compose up` runs them.
+
 ## Phases
 
 | # | Delivers | Needs |

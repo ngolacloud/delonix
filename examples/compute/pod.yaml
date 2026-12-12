@@ -72,6 +72,13 @@ spec:
       env:
         - name: TZ
           value: UTC
+      readinessProbe:                 # the member's healthcheck: the pod is ready when it passes
+        httpGet:                      # (also exec.command, or tcpSocket) — run by the engine
+          path: /                     # inside the pod, so no curl in the image is needed
+          port: 80
+        periodSeconds: 10             # Kubernetes' names and defaults (10 s, 1 s, 3)
+        timeoutSeconds: 2
+        failureThreshold: 3
       volumeMounts:
         - name: site
           mountPath: /usr/share/nginx/html
@@ -112,6 +119,10 @@ spec:
   restartPolicy: Always               # Always | OnFailure | Never (also always/on-failure/no);
                                       # a run-to-completion pod is a `kind: Job`
   hostname: full-pod-host             # hostname shared by every member (default: pod name)
+  dependsOn:                          # `stack apply` creates this pod only once `web` is Ready
+    - pod: web                        # (every member running, and healthy where it has a
+      condition: Ready                # readinessProbe); also Started and Completed. Kubernetes
+                                      # has no pod order: `convert --to k8s` leaves it out
   shareProcessNamespace: false        # true => members see each other's processes (see scenario 5)
   cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,
     name: full-pod-group              # with AGGREGATE ceilings — not one per member

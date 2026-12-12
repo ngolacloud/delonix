@@ -2189,10 +2189,11 @@ spec:
     matchLabels:
       app: web
   port: 80</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 26</span><span class='lang-en'><code>spec</code> fields — 26</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 27</span><span class='lang-en'><code>spec</code> fields — 27</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>cgroupParent</code></td><td>PodCgroupParent</td><td><span class="req-no">—</span></td><td>—</td><td>k8s `spec.securityContext`, the POD-level one — not to be confused with `containers[].securityContext` ([`PodSecurityContext`]), which is where `privileged`, `runAsUser` and the capabilities live here. Only `sysctls` has a destination at pod level. Every other k8s key is parsed and then REFUSED by name, because this struct is not `deny_unknown_fields` and the validator only looks at `spec` and `spec.containers[]`: a `securityContext.runAsUser` written here would be dropped by serde without a word, and a pod that asked not to be root would run as root with nothing printed. That is the same failure as the `valueFrom` one, one level deeper. The cgroup2 group every member shares, with the AGGREGATE ceilings of the pod. Pod level and not per container on purpose: a [`crate::CgroupParent`] is one directory with one `memory.max`, one cpu ceiling and one `pids.max` for everything inside it, which is what a pod is. Writing it per member would ask for N groups with N ceilings and mean something else. The grouped form of `kind: Container` names it `resources.cgroupParent`, with the same four keys.</td></tr>
 <tr><td><code>configFiles</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>The same for the Configs named in `envFrom`: files under `/run/config/`.</td></tr>
 <tr><td><code>containers</code></td><td>array&lt;PodContainer&gt;</td><td><strong class='lang-pt'>sim</strong><strong class='lang-en'>yes</strong></td><td>—</td><td>—</td></tr>
+<tr><td><code>dependsOn</code></td><td>array&lt;PodDependency&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>The Pods this one waits for before `stack apply` creates it (ADR-0127, owner decision of 2026-12-11): what a compose `depends_on:` lowers to. An apply-time order and nothing else — no running pod is changed when it changes, and Kubernetes has no equivalent, so `manifest convert --to k8s` leaves it out with a note.</td></tr>
 <tr><td><code>detach</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>true</code></td><td>—</td></tr>
 <tr><td><code>expose</code></td><td>integer</td><td><span class="req-no">—</span></td><td>—</td><td>delonix extension: auto-register an HTTP port in the L7 proxy.</td></tr>
 <tr><td><code>hostAliases</code></td><td>array&lt;HostAlias&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>k8s `hostAliases`: extra `/etc/hosts` entries, in the k8s shape (`{ip, hostnames[]}`) rather than docker&#x27;s `name:ip`. Same effect as `--add-host`; normalized below. Wired on purpose: without it, the SAME `kind: Container` gained or lost the feature depending on which shape of spec was used — flat had it, k8s silently did not.</td></tr>
@@ -2241,10 +2242,11 @@ spec:
       image: migrate/migrate:v4.17.0
       command: [&quot;migrate&quot;, &quot;-path&quot;, &quot;/migrations&quot;, &quot;-database&quot;, &quot;$DATABASE_URL&quot;, &quot;up&quot;]
   # restartPolicy: OnFailure    # the Job default (shown for clarity)</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 24</span><span class='lang-en'><code>spec</code> fields — 24</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 25</span><span class='lang-en'><code>spec</code> fields — 25</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>cgroupParent</code></td><td>PodCgroupParent</td><td><span class="req-no">—</span></td><td>—</td><td>k8s `spec.securityContext`, the POD-level one — not to be confused with `containers[].securityContext` ([`PodSecurityContext`]), which is where `privileged`, `runAsUser` and the capabilities live here. Only `sysctls` has a destination at pod level. Every other k8s key is parsed and then REFUSED by name, because this struct is not `deny_unknown_fields` and the validator only looks at `spec` and `spec.containers[]`: a `securityContext.runAsUser` written here would be dropped by serde without a word, and a pod that asked not to be root would run as root with nothing printed. That is the same failure as the `valueFrom` one, one level deeper. The cgroup2 group every member shares, with the AGGREGATE ceilings of the pod. Pod level and not per container on purpose: a [`crate::CgroupParent`] is one directory with one `memory.max`, one cpu ceiling and one `pids.max` for everything inside it, which is what a pod is. Writing it per member would ask for N groups with N ceilings and mean something else. The grouped form of `kind: Container` names it `resources.cgroupParent`, with the same four keys.</td></tr>
 <tr><td><code>configFiles</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>The same for the Configs named in `envFrom`: files under `/run/config/`.</td></tr>
 <tr><td><code>containers</code></td><td>array&lt;PodContainer&gt;</td><td><strong class='lang-pt'>sim</strong><strong class='lang-en'>yes</strong></td><td>—</td><td>—</td></tr>
+<tr><td><code>dependsOn</code></td><td>array&lt;PodDependency&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>The Pods this one waits for before `stack apply` creates it (ADR-0127, owner decision of 2026-12-11): what a compose `depends_on:` lowers to. An apply-time order and nothing else — no running pod is changed when it changes, and Kubernetes has no equivalent, so `manifest convert --to k8s` leaves it out with a note.</td></tr>
 <tr><td><code>detach</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>true</code></td><td>—</td></tr>
 <tr><td><code>expose</code></td><td>integer</td><td><span class="req-no">—</span></td><td>—</td><td>delonix extension: auto-register an HTTP port in the L7 proxy.</td></tr>
 <tr><td><code>hostAliases</code></td><td>array&lt;HostAlias&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>k8s `hostAliases`: extra `/etc/hosts` entries, in the k8s shape (`{ip, hostnames[]}`) rather than docker&#x27;s `name:ip`. Same effect as `--add-host`; normalized below. Wired on purpose: without it, the SAME `kind: Container` gained or lost the feature depending on which shape of spec was used — flat had it, k8s silently did not.</td></tr>
@@ -2342,6 +2344,13 @@ spec:
       env:
         - name: TZ
           value: UTC
+      readinessProbe:                 # the member&#x27;s healthcheck: the pod is ready when it passes
+        httpGet:                      # (also exec.command, or tcpSocket) — run by the engine
+          path: /                     # inside the pod, so no curl in the image is needed
+          port: 80
+        periodSeconds: 10             # Kubernetes&#x27; names and defaults (10 s, 1 s, 3)
+        timeoutSeconds: 2
+        failureThreshold: 3
       volumeMounts:
         - name: site
           mountPath: /usr/share/nginx/html
@@ -2382,6 +2391,10 @@ spec:
   restartPolicy: Always               # Always | OnFailure | Never (also always/on-failure/no);
                                       # a run-to-completion pod is a `kind: Job`
   hostname: full-pod-host             # hostname shared by every member (default: pod name)
+  dependsOn:                          # `stack apply` creates this pod only once `web` is Ready
+    - pod: web                        # (every member running, and healthy where it has a
+      condition: Ready                # readinessProbe); also Started and Completed. Kubernetes
+                                      # has no pod order: `convert --to k8s` leaves it out
   shareProcessNamespace: false        # true =&gt; members see each other&#x27;s processes (see scenario 5)
   cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,
     name: full-pod-group              # with AGGREGATE ceilings — not one per member
@@ -2653,6 +2666,13 @@ spec:
       env:
         - name: TZ
           value: UTC
+      readinessProbe:                 # the member&#x27;s healthcheck: the pod is ready when it passes
+        httpGet:                      # (also exec.command, or tcpSocket) — run by the engine
+          path: /                     # inside the pod, so no curl in the image is needed
+          port: 80
+        periodSeconds: 10             # Kubernetes&#x27; names and defaults (10 s, 1 s, 3)
+        timeoutSeconds: 2
+        failureThreshold: 3
       volumeMounts:
         - name: site
           mountPath: /usr/share/nginx/html
@@ -2693,6 +2713,10 @@ spec:
   restartPolicy: Always               # Always | OnFailure | Never (also always/on-failure/no);
                                       # a run-to-completion pod is a `kind: Job`
   hostname: full-pod-host             # hostname shared by every member (default: pod name)
+  dependsOn:                          # `stack apply` creates this pod only once `web` is Ready
+    - pod: web                        # (every member running, and healthy where it has a
+      condition: Ready                # readinessProbe); also Started and Completed. Kubernetes
+                                      # has no pod order: `convert --to k8s` leaves it out
   shareProcessNamespace: false        # true =&gt; members see each other&#x27;s processes (see scenario 5)
   cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,
     name: full-pod-group              # with AGGREGATE ceilings — not one per member
@@ -2835,10 +2859,11 @@ spec:
 # netns: networkAlias, knows, netBps/netBurst. Writing any of them inside `containers[]` is
 # accepted, warned and IGNORED (there is no second address or second veth for it to describe),
 # and the warning says to move it up to `spec` rather than to check the spelling.</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 26</span><span class='lang-en'><code>spec</code> fields — 26</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 27</span><span class='lang-en'><code>spec</code> fields — 27</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>cgroupParent</code></td><td>PodCgroupParent</td><td><span class="req-no">—</span></td><td>—</td><td>k8s `spec.securityContext`, the POD-level one — not to be confused with `containers[].securityContext` ([`PodSecurityContext`]), which is where `privileged`, `runAsUser` and the capabilities live here. Only `sysctls` has a destination at pod level. Every other k8s key is parsed and then REFUSED by name, because this struct is not `deny_unknown_fields` and the validator only looks at `spec` and `spec.containers[]`: a `securityContext.runAsUser` written here would be dropped by serde without a word, and a pod that asked not to be root would run as root with nothing printed. That is the same failure as the `valueFrom` one, one level deeper. The cgroup2 group every member shares, with the AGGREGATE ceilings of the pod. Pod level and not per container on purpose: a [`crate::CgroupParent`] is one directory with one `memory.max`, one cpu ceiling and one `pids.max` for everything inside it, which is what a pod is. Writing it per member would ask for N groups with N ceilings and mean something else. The grouped form of `kind: Container` names it `resources.cgroupParent`, with the same four keys.</td></tr>
 <tr><td><code>configFiles</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>The same for the Configs named in `envFrom`: files under `/run/config/`.</td></tr>
 <tr><td><code>containers</code></td><td>array&lt;PodContainer&gt;</td><td><strong class='lang-pt'>sim</strong><strong class='lang-en'>yes</strong></td><td>—</td><td>—</td></tr>
+<tr><td><code>dependsOn</code></td><td>array&lt;PodDependency&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>The Pods this one waits for before `stack apply` creates it (ADR-0127, owner decision of 2026-12-11): what a compose `depends_on:` lowers to. An apply-time order and nothing else — no running pod is changed when it changes, and Kubernetes has no equivalent, so `manifest convert --to k8s` leaves it out with a note.</td></tr>
 <tr><td><code>detach</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>true</code></td><td>—</td></tr>
 <tr><td><code>expose</code></td><td>integer</td><td><span class="req-no">—</span></td><td>—</td><td>delonix extension: auto-register an HTTP port in the L7 proxy.</td></tr>
 <tr><td><code>hostAliases</code></td><td>array&lt;HostAlias&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>k8s `hostAliases`: extra `/etc/hosts` entries, in the k8s shape (`{ip, hostnames[]}`) rather than docker&#x27;s `name:ip`. Same effect as `--add-host`; normalized below. Wired on purpose: without it, the SAME `kind: Container` gained or lost the feature depending on which shape of spec was used — flat had it, k8s silently did not.</td></tr>
@@ -4090,6 +4115,13 @@ spec:
       env:
         - name: TZ
           value: UTC
+      readinessProbe:                 # the member&#x27;s healthcheck: the pod is ready when it passes
+        httpGet:                      # (also exec.command, or tcpSocket) — run by the engine
+          path: /                     # inside the pod, so no curl in the image is needed
+          port: 80
+        periodSeconds: 10             # Kubernetes&#x27; names and defaults (10 s, 1 s, 3)
+        timeoutSeconds: 2
+        failureThreshold: 3
       volumeMounts:
         - name: site
           mountPath: /usr/share/nginx/html
@@ -4130,6 +4162,10 @@ spec:
   restartPolicy: Always               # Always | OnFailure | Never (also always/on-failure/no);
                                       # a run-to-completion pod is a `kind: Job`
   hostname: full-pod-host             # hostname shared by every member (default: pod name)
+  dependsOn:                          # `stack apply` creates this pod only once `web` is Ready
+    - pod: web                        # (every member running, and healthy where it has a
+      condition: Ready                # readinessProbe); also Started and Completed. Kubernetes
+                                      # has no pod order: `convert --to k8s` leaves it out
   shareProcessNamespace: false        # true =&gt; members see each other&#x27;s processes (see scenario 5)
   cgroupParent:                       # delonix extension: ONE cgroup2 group for the whole pod,
     name: full-pod-group              # with AGGREGATE ceilings — not one per member
