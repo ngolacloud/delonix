@@ -74,6 +74,19 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **An image's owners layer is no longer stacked under an id map it was not built in
+  (ADR-0125).** The layer's files are owned by host ids, and its key did not say which map
+  produced them.
+  - On a host with a single id, a layer was built anyway with every file root. After the user
+    got a subordinate range, containers stacked it again: `/data` of `redis:7.4-alpine` was
+    `0:0` and redis could not write to it.
+  - The other way round, a layer built with a range was stacked under a single id, where its
+    owners are nobody: `/data` was `65534` and the container's root could not write to it.
+
+  The id map is now part of the key. A single-id map builds no layer and keeps the init's pass,
+  as ADR-0125 D4 says. A finished layer no longer keeps the kernel's `work/` scratch, which
+  stopped a plain removal of the layer half-way.
+
 - **`vm image pull` and `vm image push` redraw their progress in place, one line
   per layer.** The single aggregate bar carried the whole reference in its label
   (`[vm pull] ghcr.io/ngolacloud/delonix-vm-base:debian-trixie …`, 118 columns),

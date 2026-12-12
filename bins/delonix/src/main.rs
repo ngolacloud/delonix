@@ -2423,9 +2423,13 @@ fn main() {
         install_sigpipe_handler();
     }
     // An image's owners become a layer every rootless container of it stacks
-    // (ADR-0125); building one needs this binary's mapped user namespace. A
-    // process without it (the CRI, the node API) keeps the init's pass.
-    delonix_oci::owners_layer::set_builder(cmd::mapped::owners_layer_op);
+    // (ADR-0125); building one needs this binary's mapped user namespace, and
+    // the layer's key needs the id map that namespace gets. A process without
+    // them (the CRI, the node API), or a single-id map, keeps the init's pass.
+    delonix_oci::owners_layer::set_builder(
+        cmd::mapped::owners_layer_op,
+        delonix_linux::userns_map_identity,
+    );
     // The PIN: owns the userns/netns/mountns and does nothing else, for the whole
     // life of the infra. The CONTROL runs inside it and is restartable — that
     // split is what stops a control-plane restart from destroying every wire on
