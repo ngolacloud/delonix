@@ -457,6 +457,7 @@ CLI_DESTINATION = {
     # a translation of the manifest model, so it extracts with `manifest`.
     "k8s_convert": "delonix-stack",
     "k8s_convert_gate": "delonix-stack",  # the round-trip gate of k8s_convert (tests only)
+    "compose_lower": "delonix-stack",  # compose → Pod/Volume/Network, a submodule of compose (ADR-0127)
     # `manifest convert` of the Kinds ADR-0123 D1 retires: a rewrite of the
     # manifest model, so it extracts with `manifest` too.
     "kind_convert": "delonix-stack",

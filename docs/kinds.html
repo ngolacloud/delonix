@@ -4772,9 +4772,10 @@ spec:
           url: file:///srv/git/web-infra.git
           ref: refs/heads/main
           path: environments/production</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 31</span><span class='lang-en'><code>spec</code> fields — 31</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 32</span><span class='lang-en'><code>spec</code> fields — 32</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>applications</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>apps</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>compose</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>A compose file, relative to this manifest, whose services, volumes and networks lower into this Stack&#x27;s Pods, Volumes and Networks when it loads (ADR-0127).</td></tr>
 <tr><td><code>configs</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>containers</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>dependencies</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>

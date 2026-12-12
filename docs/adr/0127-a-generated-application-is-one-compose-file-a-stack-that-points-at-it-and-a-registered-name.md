@@ -231,6 +231,65 @@ the `kind: Pod`. The owner accepted the recommendation for each.
 
 Without a profile asked for, only the services with no `profiles:` lower, as `compose up` runs them.
 
+## The lowering, field by field (F2)
+
+`spec.compose` lowers every compose key `compose up` accepts to the destination below; a test
+(`the_adr_carries_this_table`) keeps this table equal to the one in `compose_lower.rs`, and
+another (`every_compose_key_has_a_destination`) refuses a key the compose loader accepts and the
+table does not place.
+
+| Service key | Destination |
+|---|---|
+| `image` | containers[0].image |
+| `build` | a `kind: Image` with `build`; its tag is containers[0].image |
+| `extends` | resolved before the lowering, as `compose up` does |
+| `environment` | containers[0].env; a name with no value is refused |
+| `env_file` | a `kind: Secret` with `fromEnvFile` per file, read with containers[0].envFrom.secretRef |
+| `ports` | containers[0].ports (hostIP, hostPort, containerPort, protocol); a port with no host port is refused |
+| `volumes` | spec.volumes + containers[0].volumeMounts: a named or anonymous volume is a persistentVolumeClaim, a bind is a hostPath, a tmpfs mount is an emptyDir |
+| `command` | containers[0].args |
+| `entrypoint` | containers[0].command; an empty one (clear the image's) is refused |
+| `depends_on` | spec.dependsOn: service_started → Started, service_healthy → Ready, service_completed_successfully → Completed |
+| `healthcheck` | containers[0].readinessProbe.exec with the four timings written out; one without `test:` (the image's own) is refused |
+| `restart` | spec.restartPolicy (no → Never, always → Always, on-failure → OnFailure, else as written); absent is Never, as in compose |
+| `networks` | spec.network (the first); a second network and ipv4_address are refused |
+| `labels` | metadata.labels of the Pod |
+| `working_dir` | containers[0].workingDir |
+| `user` | containers[0].securityContext.runAsUser/runAsGroup; a user or group by name is refused |
+| `cap_add` | containers[0].securityContext.capabilities.add |
+| `cap_drop` | containers[0].securityContext.capabilities.drop |
+| `privileged` | containers[0].securityContext.privileged |
+| `tmpfs` | an emptyDir with medium Memory, mounted there; one with options is refused |
+| `extra_hosts` | spec.hostAliases |
+| `deploy` | deploy.replicas → spec.replicas; deploy.resources.limits → containers[0].resources.limits |
+| `container_name` | the Pod's name (else `<project>-<service>`) |
+| `hostname` | spec.hostname |
+| `read_only` | containers[0].securityContext.readOnlyRootFilesystem |
+| `profiles` | a service with a profile is not lowered: no profile is asked for |
+| `secrets` | refused: a `kind: Secret` cannot yet hold a whole file under one key |
+| `configs` | refused: a `kind: Secret` cannot yet hold a whole file under one key |
+| `shm_size` | refused: an emptyDir has no size here, and compose's /dev/shm has one |
+| `stop_grace_period` | spec.terminationGracePeriodSeconds |
+| `expose` | checked and left out, as `compose up` does: every port of a service is reachable on its network |
+| `mem_limit` | containers[0].resources.limits.memory, in binary units (512m → 512Mi) |
+| `cpus` | containers[0].resources.limits.cpu, in millicores (0.5 → 500m) |
+| `ulimits` | containers[0].ulimit |
+
+| Top-level key | Destination |
+|---|---|
+| `version` | ignored, as by `compose up` |
+| `name` | the project: the prefix of every lowered name (else the compose file's folder) |
+| `services` | one `kind: Pod` each |
+| `networks` | one `kind: Network` each, `<project>_<key>`; an external one is only referenced |
+| `volumes` | one `kind: Volume` each, `<project>_<key>`; an external one is only referenced |
+| `secrets` | refused with the service key that uses one |
+| `configs` | refused with the service key that uses one |
+
+Until F2's last slices land, `stack apply` refuses a lowered Pod by name: the services would not
+yet find each other by service name (`compose up` writes `/etc/hosts` entries), and a Secret's
+environment is applied after the container's, so `env_file:` would win over `environment:` —
+the opposite of compose, and of Kubernetes' `env` over `envFrom`.
+
 ## Phases
 
 | # | Delivers | Needs |

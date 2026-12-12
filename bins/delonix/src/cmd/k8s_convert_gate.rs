@@ -262,7 +262,7 @@ fn the_examples_survive_convert_and_kube_play() {
     let mut lost = BTreeSet::new();
     let mut compared = 0usize;
     for (file, text) in files() {
-        let docs = super::super::manifest::raw_docs(&text, &file).unwrap();
+        let docs = super::super::manifest::raw_docs(&text, &file, None).unwrap();
         let t = translate(&docs);
         for n in &t.notes {
             assert!(

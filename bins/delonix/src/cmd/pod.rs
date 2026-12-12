@@ -366,6 +366,21 @@ pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Resul
         .into_iter()
         .filter(|d| only.is_none_or(|o| o.contains(&d.metadata.name)))
         .collect();
+    // ADR-0127 F2: a Pod lowered from `spec.compose` plans and translates, and
+    // is not created yet. Two things `compose up` gives a service are still
+    // missing on this path: the other services by name (its `/etc/hosts`
+    // entries) and `environment:` winning over `env_file:` (a secret's env is
+    // applied after the container's). Created now, it would start without them.
+    if let Some(doc) = pods.iter().find(|d| {
+        d.metadata
+            .annotations
+            .contains_key(super::compose::LOWERED_SERVICE)
+    }) {
+        return Err(Error::Invalid(super::po::tf(
+            "Pod '{name}' comes from a compose file (spec.compose), and applying one is not built yet: its services would not find each other by name. `stack plan` and `manifest convert --to k8s` read it; run it with `delonix compose up` meanwhile",
+            &[("name", &doc.metadata.name)],
+        )));
+    }
     // ADR-0127: a Pod that `dependsOn` others is created after them, once each
     // meets its condition. The validate refused unknown names and cycles, so
     // the order exists; each dependency is waited for once per apply.

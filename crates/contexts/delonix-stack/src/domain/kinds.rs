@@ -1146,11 +1146,20 @@ pub fn resolve_stack_group(key: &str) -> Option<&'static str> {
         })
 }
 
-/// Every key a Stack `spec` accepts: the groups plus their old spellings.
+/// The keys of a Stack `spec` that are not a group of resources.
+///
+/// `compose` (ADR-0127 D2) names a compose file, relative to the manifest,
+/// whose services, volumes and networks are lowered into the Stack's Pods,
+/// Volumes and Networks when it loads.
+pub const STACK_SPEC_SCALARS: &[&str] = &["compose"];
+
+/// Every key a Stack `spec` accepts: the groups, their old spellings, and
+/// [`STACK_SPEC_SCALARS`].
 pub fn stack_spec_fields() -> Vec<&'static str> {
     stack_groups()
         .map(|(g, _)| g)
         .chain(STACK_GROUP_ALIASES.iter().map(|(old, _)| *old))
+        .chain(STACK_SPEC_SCALARS.iter().copied())
         .collect()
 }
 
