@@ -38,6 +38,7 @@ const NETWORK_LABEL: &str = "delonix.io/network";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Why {
     NotDesiredState,
+    NoPodOrdering,
     NoBurst,
     NamespacePolicy,
     NoDevicePlugin,
@@ -71,6 +72,9 @@ impl Why {
         match self {
             Why::NotDesiredState => super::po::t("it is how the CLI waits, not desired state"),
             Why::NoBurst => super::po::t("the Kubernetes bandwidth plugin has no burst"),
+            Why::NoPodOrdering => super::po::t(
+                "Kubernetes starts pods in no order; a pod that needs another must wait for it itself",
+            ),
             Why::NamespacePolicy => super::po::t(
                 "the closest Kubernetes notion (ResourceQuota/LimitRange) belongs to a namespace, not to a workload",
             ),
@@ -174,6 +178,7 @@ const POD_ROWS: &[(&str, Dest)] = &[
     ("terminationGracePeriodSeconds", Dest::Copy),
     ("nodeSelector", Dest::Copy),
     ("tolerations", Dest::Copy),
+    ("dependsOn", Dest::Dropped(Why::NoPodOrdering)),
 ];
 
 /// Every key of `POD_CONTAINER_FIELDS`, and where it goes.
@@ -202,6 +207,8 @@ const CONTAINER_ROWS: &[(&str, Dest)] = &[
     ("ulimit", Dest::Dropped(Why::NodeOnlyOption)),
     ("logDriver", Dest::Dropped(Why::NoLogDriver)),
     ("envFile", Dest::Refused(Why::PathOnTheNode)),
+    // ADR-0127: the field is Kubernetes' own, with its names and defaults.
+    ("readinessProbe", Dest::Copy),
 ];
 
 /// The keys under a container's `resources` that Kubernetes has.

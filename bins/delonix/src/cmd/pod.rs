@@ -362,11 +362,36 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
 pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Result<()> {
     // The pods some policy document governs are created CLOSED (ADR-0069 D6).
     let governed = super::firewall::policy_targets(docs);
-    for doc in manifest::of_kind(docs, k::POD)
+    let pods: Vec<&ManifestDoc> = manifest::of_kind(docs, k::POD)
         .into_iter()
         .filter(|d| only.is_none_or(|o| o.contains(&d.metadata.name)))
-    {
+        .collect();
+    // ADR-0127: a Pod that `dependsOn` others is created after them, once each
+    // meets its condition. The validate refused unknown names and cycles, so
+    // the order exists; each dependency is waited for once per apply.
+    let mut waited: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for doc in dependency_order(&pods) {
         let spec: PodSpec = manifest::spec_of(doc)?;
+        for dep in &spec.depends_on {
+            let key = format!("{}:{:?}", dep.pod, dep.condition);
+            if !waited.insert(key) {
+                continue;
+            }
+            super::stack::wait_pod_condition(docs, &dep.pod, dep.condition).map_err(|pending| {
+                Error::Runtime {
+                    context: "pod",
+                    message: super::po::tf(
+                        "Pod '{name}' waits for Pod/{pending} to be {cond}, and it was not after {secs} s — '{name}' was not created",
+                        &[
+                            ("name", super::stack::written_pod_name(doc)),
+                            ("pending", &pending),
+                            ("cond", &format!("{:?}", dep.condition)),
+                            ("secs", &super::stack::ROLLOUT_DEADLINE.as_secs().to_string()),
+                        ],
+                    ),
+                }
+            })?;
+        }
         let hold = governed.contains(doc.metadata.name.as_str());
         create_pod(
             &doc.metadata.name,
@@ -377,6 +402,44 @@ pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Resul
         )?;
     }
     Ok(())
+}
+
+/// The Pod documents in an order where each comes after every Pod its
+/// `dependsOn` names (by written name, so all of a Pod's instances come before
+/// a dependant), keeping the manifest's order otherwise. A cycle cannot reach
+/// here — the validate refuses it — and would only leave the rest in manifest
+/// order.
+fn dependency_order<'a>(pods: &[&'a ManifestDoc]) -> Vec<&'a ManifestDoc> {
+    let deps_of = |d: &ManifestDoc| -> Vec<String> {
+        d.spec
+            .get("dependsOn")
+            .and_then(|v| v.as_sequence())
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.get("pod").and_then(|p| p.as_str()).map(str::to_string))
+            .collect()
+    };
+    let mut out: Vec<&ManifestDoc> = Vec::with_capacity(pods.len());
+    let mut left: Vec<&ManifestDoc> = pods.to_vec();
+    while !left.is_empty() {
+        let pending_names: std::collections::BTreeSet<&str> = left
+            .iter()
+            .map(|d| super::stack::written_pod_name(d))
+            .collect();
+        let pos = left.iter().position(|d| {
+            let me = super::stack::written_pod_name(d);
+            deps_of(d)
+                .iter()
+                .all(|p| p == me || !pending_names.contains(p.as_str()))
+        });
+        match pos {
+            Some(i) => out.push(left.remove(i)),
+            None => {
+                out.append(&mut left);
+            }
+        }
+    }
+    out
 }
 
 /// Dry-run: the Pod spec with every `#[serde(default)]` materialized.
@@ -1811,6 +1874,29 @@ pub fn netnsconnect(port_str: &str) -> Result<()> {
     let _ = std::io::copy(&mut reader, &mut stdout);
     let _ = to_local.join();
     Ok(())
+}
+
+#[cfg(test)]
+mod dependency_order_tests {
+    /// ADR-0127: a Pod comes after every Pod it `dependsOn`, all instances of
+    /// a replicated one included; the manifest order is kept otherwise.
+    #[test]
+    fn a_dependant_comes_after_every_instance_of_what_it_waits_for() {
+        let docs = super::manifest::load_str(
+            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: app }\nspec:\n  containers: [{ image: alpine }]\n  dependsOn: [{ pod: db, condition: Ready }, { pod: cache, condition: Started }]\n---\n\
+             apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: other }\nspec:\n  containers: [{ image: alpine }]\n---\n\
+             apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: db }\nspec:\n  replicas: 2\n  containers: [{ image: alpine }]\n---\n\
+             apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: cache }\nspec:\n  containers: [{ image: alpine }]\n  dependsOn: [{ pod: db, condition: Ready }]\n",
+            "t",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let refs: Vec<&super::ManifestDoc> = docs.iter().collect();
+        let order: Vec<&str> = super::dependency_order(&refs)
+            .iter()
+            .map(|d| d.metadata.name.as_str())
+            .collect();
+        assert_eq!(order, vec!["other", "db-0", "db-1", "cache", "app"]);
+    }
 }
 
 #[cfg(test)]

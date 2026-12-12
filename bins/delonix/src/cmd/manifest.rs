@@ -1009,6 +1009,7 @@ fn check_container_security_context(doc: &ManifestDoc) {
 /// Unknown keys inside each `containers[]` item of a Pod-shaped spec. The
 /// top-level check never looked here, so `readinessProbe:` on a member was
 /// dropped without a word and the pod was reported ready when it was merely running.
+/// (`readinessProbe` is a field since ADR-0127; `livenessProbe` is still not.)
 fn check_pod_members(doc: &ManifestDoc) {
     if doc.kind != k::POD && doc.kind != k::CONTAINER {
         return;
@@ -2398,15 +2399,22 @@ spec: {}
         let p = tmp.path().join("m.yaml");
         std::fs::write(
             &p,
-            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: p }\nspec:\n  containers:\n    - name: a\n      image: alpine\n      readinessProbe: { httpGet: { path: /, port: 80 } }\n",
+            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: p }\nspec:\n  containers:\n    - name: a\n      image: alpine\n      livenessProbe: { httpGet: { path: /, port: 80 } }\n",
         )
         .unwrap();
         let err = load(&p).unwrap_err().to_string();
         assert!(err.contains("not understood"), "{err}");
         assert!(
-            err.contains("Pod 'p' spec.containers[0].readinessProbe"),
+            err.contains("Pod 'p' spec.containers[0].livenessProbe"),
             "{err}"
         );
+        // `readinessProbe` is a field since ADR-0127; the same file with it loads.
+        std::fs::write(
+            &p,
+            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: p }\nspec:\n  containers:\n    - name: a\n      image: alpine\n      readinessProbe: { httpGet: { path: /, port: 80 } }\n",
+        )
+        .unwrap();
+        assert!(load(&p).is_ok());
     }
 
     /// A typo INSIDE a Volume's blocks is refused by the load, like one at the
