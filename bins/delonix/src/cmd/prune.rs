@@ -890,6 +890,15 @@ pub(crate) fn layers_in_use_now(layers_dir: &std::path::Path) -> HashSet<String>
 /// `None` when `containers/` exists but cannot be listed: the caller then must
 /// not sweep any layer. Reading it as "no container names anything" would
 /// unlink the lowerdirs of every stopped container on the host.
+///
+/// Only a container's DIRECTORY holds an `overlay-lowers`. The registry keeps
+/// files beside those directories: `<id>.json`, `.<id>.lock` and
+/// `.names-NNN.lock`. Reading `<file>/overlay-lowers` fails with ENOTDIR, which
+/// is neither "absent" nor content. It used to take the `None` branch, and a
+/// store always has those files, so every prune kept every unpacked layer.
+/// Measured in a VM after the last container had gone: `system prune --all`
+/// reported nothing to remove with 28 layer entries on disk, and freed them
+/// once the two lock files were gone.
 pub(crate) fn layers_named_by_containers(layers_dir: &std::path::Path) -> Option<HashSet<String>> {
     let mut out = HashSet::new();
     let Some(root) = layers_dir.parent() else {
@@ -901,6 +910,14 @@ pub(crate) fn layers_named_by_containers(layers_dir: &std::path::Path) -> Option
         Err(_) => return None,
     };
     for e in rd.flatten() {
+        // `metadata` follows a symlink, so a container directory reached
+        // through one still counts. One that cannot be read at all is the
+        // unknown case, and nothing is swept.
+        match std::fs::metadata(e.path()) {
+            Ok(m) if !m.is_dir() => continue,
+            Ok(_) => {}
+            Err(_) => return None,
+        }
         let lowers = e.path().join(delonix_oci::ImageStore::LOWERS_FILE);
         match std::fs::read_to_string(&lowers) {
             Ok(txt) => out.extend(parse_mounted_layer_hexes(&txt, layers_dir)),
@@ -2635,6 +2652,50 @@ mod tests {
         let keep = layers_to_keep(&layers, &HashSet::new());
         assert!(keep.contains(&a) && keep.contains(&b));
         assert!(!keep.contains(&c), "an unnamed layer stays reclaimable");
+    }
+
+    /// The registry's own files beside the container directories (`<id>.json`,
+    /// `.<id>.lock`, `.names-NNN.lock`) are not containers. Reading
+    /// `<file>/overlay-lowers` fails with ENOTDIR. That used to count as "the
+    /// lists cannot be read", so every layer was kept on every store, and
+    /// `system prune` never reclaimed an unpacked layer.
+    #[test]
+    fn the_registrys_files_beside_the_containers_do_not_block_the_sweep() {
+        let (tmp, layers, [a, b, c]) = layer_root();
+        let containers = tmp.path().join("containers");
+        let cdir = containers.join("c1");
+        std::fs::create_dir(&cdir).unwrap();
+        std::fs::write(
+            cdir.join(delonix_oci::ImageStore::LOWERS_FILE),
+            format!(
+                "{}\n{}",
+                layers.join(&b).display(),
+                layers.join(&a).display()
+            ),
+        )
+        .unwrap();
+        for f in ["c1.json", ".c1.lock", ".names-001.lock"] {
+            std::fs::write(containers.join(f), b"").unwrap();
+        }
+        let named = layers_named_by_containers(&layers).expect("the lists are readable");
+        assert_eq!(named, [a.clone(), b.clone()].into_iter().collect());
+        let keep = layers_to_keep(&layers, &HashSet::new());
+        assert!(keep.contains(&a) && keep.contains(&b));
+        assert!(!keep.contains(&c), "an unnamed layer stays reclaimable");
+    }
+
+    /// With no container left, only the registry's files: nothing is named,
+    /// and every layer no image or mount holds goes.
+    #[test]
+    fn with_only_the_registrys_files_left_no_layer_is_named() {
+        let (tmp, layers, [a, ..]) = layer_root();
+        let containers = tmp.path().join("containers");
+        std::fs::create_dir_all(&containers).unwrap();
+        for f in [".names-001.lock", ".names-232.lock"] {
+            std::fs::write(containers.join(f), b"").unwrap();
+        }
+        assert_eq!(layers_named_by_containers(&layers), Some(HashSet::new()));
+        assert!(!layers_to_keep(&layers, &HashSet::new()).contains(&a));
     }
 
     /// When the containers' lists cannot be read, nothing is known to be

@@ -113,6 +113,15 @@ release commit, which is why this section carries none of them yet.
   write layer down to 3 files. `system df` shows it as `image owners`, and `system prune`
   removes it with the image's layers. `delonix-cri` and `delonix-node-api` keep the old pass.
 
+- **`system prune` reclaims unpacked layers.** To tell which layers a stopped container
+  still needs, the prune read `overlay-lowers` inside every entry of `containers/`. That includes
+  the registry's own files beside the container directories (`<id>.json`, `.<id>.lock`,
+  `.names-NNN.lock`). Reading `<file>/overlay-lowers` failed with ENOTDIR, which was taken as
+  "the lists cannot be read", so every layer was kept. A store always has those files, so no
+  prune ever removed an unpacked layer. Measured in a VM: with no image and no container left,
+  `system prune --all` reported nothing to remove with 28 layer entries on disk. Non-directory
+  entries are now skipped, and an entry that cannot be read at all still keeps every layer.
+
 - **Five low-severity findings of the e2e group battery of 2026-12-08
   (net, VM, fleet).**
   - `run --network N --ip <address outside the subnet>` printed the subnet
