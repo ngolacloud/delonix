@@ -285,11 +285,19 @@ table does not place.
 | `secrets` | refused with the service key that uses one |
 | `configs` | refused with the service key that uses one |
 
-Until F2's last slice lands, `stack apply` refuses a lowered Pod by name: the services would not
-yet find each other by service name (`compose up` writes `/etc/hosts` entries). The other gap
-this paragraph named — a Secret's environment applied after the container's, so `env_file:` won
-over `environment:` — is closed: a variable the operator wrote (`Container.env_explicit`) is never
-replaced by the vault, the order of Kubernetes' `env` over `envFrom`.
+`stack apply` creates a lowered Pod with what `compose up` gives the same service: the other
+services of the project by service name, as `hostAliases` at the address each one's pod has (what
+`compose up` writes into `/etc/hosts`; not a `networkAlias`, because the engine's DNS answers names
+node-wide), and `environment:` winning over `env_file:` (a variable the operator wrote is never
+replaced by the vault, `Container.env_explicit`).
+
+The gate of D2 is `compose_up_and_the_lowered_stack_run_the_same_containers`: over the templates, it
+serializes the run options each path produces for every service and compares them field by field.
+A field the two paths write differently by construction is listed with its reason and compared
+through a normalization (the member's name and netns, the env file read directly or through its
+Secret, `512m` against `512Mi`); every other field, including one added to the run options later,
+must be equal as it stands. It covers the 27 default-profile services of the 11 templates that
+lower; laravel and odoo join it when F3 writes their uid.
 
 ## Phases
 
