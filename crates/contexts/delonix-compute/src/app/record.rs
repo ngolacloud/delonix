@@ -408,6 +408,18 @@ pub struct Container {
     /// Environment variables (`KEY=value`) — image `ENV` + `-e`/stack `env`.
     #[serde(default)]
     pub env: Vec<String>,
+    /// The NAMES of the variables in `env` the operator wrote — `--env-file`,
+    /// `-e`, a stack's `env`, CDI — as opposed to the image's `ENV`.
+    ///
+    /// A secret or config resolved into the environment at start overrides the
+    /// image's value and never one of these: Kubernetes' `env` wins over
+    /// `envFrom`, and compose's `environment` over `env_file`. The variables are
+    /// applied in order and the last one wins, so without this list a vault
+    /// value appended after `env` silently replaced an explicit `-e` (see
+    /// [`Container::vault_env`]). Empty on a record written before it existed,
+    /// which keeps that record's old order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_explicit: Vec<String>,
     /// Referenced secrets (`--secret <name>`): resolved to env at startup
     /// from the [`crate::SecretStore`]. The NAMES are stored (not the values), to
     /// re-resolve fresh at each start (picks up secret updates). [[Secret Manager]]
@@ -911,6 +923,20 @@ impl Container {
             .is_some_and(|p| recorded_pid_is_ours(p, self.pid_starttime, self.created_unix))
     }
 
+    /// A secret's or config's `KEY=value` pairs, without the keys the operator
+    /// set explicitly ([`Container::env_explicit`]): what is appended after
+    /// `env` at start, and on top of it in an `exec`. Applied last, a pair
+    /// overrides the image's value; filtered here, it never overrides a `-e`.
+    pub fn vault_env(&self, pairs: Vec<String>) -> Vec<String> {
+        pairs
+            .into_iter()
+            .filter(|kv| {
+                let key = kv.split_once('=').map_or(kv.as_str(), |(k, _)| k).trim();
+                !self.env_explicit.iter().any(|e| e == key)
+            })
+            .collect()
+    }
+
     /// Builds a container in the [`Status::Created`] state.
     pub fn new(
         id: String,
@@ -953,6 +979,7 @@ impl Container {
             pod: None,
             ports: Vec::new(),
             env: Vec::new(),
+            env_explicit: Vec::new(),
             secrets: Vec::new(),
             secret_files: false,
             configs: Vec::new(),
@@ -1680,6 +1707,36 @@ mod tests {
             ..Default::default()
         };
         assert!(good.nft_safe());
+    }
+
+    /// The order the start applies the environment in, last wins: the
+    /// record's `env`, then the vault's pairs through `vault_env`. The image's
+    /// value loses to a secret; a `-e` wins over it (Kubernetes' `env` over
+    /// `envFrom`, compose's `environment` over `env_file`).
+    #[test]
+    fn a_secret_overrides_the_image_and_never_an_explicit_variable() {
+        let mut c = sample("a", "a");
+        c.env = vec!["PATH=/img".into(), "MODE=image".into(), "TOKEN=flag".into()];
+        c.env_explicit = vec!["TOKEN".into()];
+        let vault = vec![
+            "MODE=secret".into(),
+            "TOKEN=secret".into(),
+            "NEW=secret".into(),
+        ];
+        let mut seen = std::collections::BTreeMap::new();
+        for kv in c.env.iter().cloned().chain(c.vault_env(vault.clone())) {
+            let (k, v) = kv.split_once('=').unwrap();
+            seen.insert(k.to_string(), v.to_string());
+        }
+        assert_eq!(
+            seen["MODE"], "secret",
+            "the image's value loses to the vault"
+        );
+        assert_eq!(seen["TOKEN"], "flag", "an explicit -e wins over the vault");
+        assert_eq!(seen["NEW"], "secret");
+        // A record written before the list existed keeps its old order.
+        c.env_explicit.clear();
+        assert_eq!(c.vault_env(vault.clone()), vault);
     }
 
     fn sample(id: &str, name: &str) -> Container {
