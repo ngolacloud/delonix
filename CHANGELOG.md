@@ -83,6 +83,20 @@ release commit, which is why this section carries none of them yet.
 
 ### Changed
 
+- **`vm image build --from-scratch` runs the golden recipe on the tree path
+  (ADR-0113, phase P3, first slice).** Each operation of the recipe is one
+  more cached layer after the floor's, the disk is made once, and no
+  `virt-customize` runs the recipe. With `--offline` its commands run in a
+  network namespace with nothing in it. A warm rebuild of the Debian base
+  takes 78 s. The five official goldens built this way match the published
+  ones file by file. The files the recipe copies in are root's, where the
+  published images had the GitHub runner's uid 1001.
+- **`BOOT firmware` installs grub's packages in the tree** and only runs
+  `grub-install` in the appliance, which no longer gets a network. Every
+  `FROM scratch` image changes this way. `vm-image.yml` no longer builds passt
+  for a `--from-scratch` build. It prepares the runner for the tree instead,
+  and gains a `publish` input to build and probe without pushing.
+
 - **`vm image build` builds a `FROM scratch` stage as a tree of cached
   layers (ADR-0113, phase P1).** `BOOTSTRAP` runs in a chroot of the
   release's container image, every other line in a chroot of the tree, one
