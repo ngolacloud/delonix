@@ -17,8 +17,9 @@
   `finops.recommend` at `Read`, `finops.apply` at `Disruptive`, each carrying ADR-0128's
   `RISK`/`Cost:` description discipline even though that ADR's own branch has not reached this line
   yet — the port of #1406 into `develop` must add the three names to `RECORD_FREE`, which is where
-  they belong because they publish quantities keyed by id and name and no container record. F5
-  remains, gated on a GO/NO-GO spike and not promised by this ADR.
+  they belong because they publish quantities keyed by id and name and no container record. **F5's
+  spike has reported GO** (2026-12-13) and the owner has taken its one open design decision — the
+  workload moves to a private port — so F5 is now cut into F5a/F5b/F5c and is no longer gated.
 - **Date:** 2026-12-13
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0010 (remote management API — **Rejected**, remoteness belongs to the PaaS),
@@ -273,6 +274,11 @@ remembers the real one. So:
 
 ### D5 — Stopping an idle workload and activating it on demand is a later phase, spike-gated
 
+> **The spike has reported (2026-12-13), and the owner has decided: the workload moves to a
+> private port.** The verdict and its evidence are below, under «What the spike measured»;
+> `scripts/finops-f5-activation-spike.sh` re-runs it. F5 is no longer gated — it is cut into
+> F5a/F5b/F5c in the phase table.
+
 Soft knobs return *share*, not *capacity*. On a single node the money appears only when an idle
 workload stops holding RAM altogether — stop it, start it on the first connection. That needs a
 first-packet trigger, which is daemon-shaped, and so it gets the treatment this repo gives every
@@ -280,6 +286,54 @@ new privilege or philosophy boundary: a **GO/NO-GO spike before any code**, agai
 already exists (the holder's nftables DNAT from ADR-0066, the warm pool's parked runners from
 ADR-0095, socket activation with idle exit from ADR-0040/0041). Promised as a phase with a gate,
 never as a feature.
+
+**What the spike measured** (`scripts/finops-f5-activation-spike.sh`, on this node, 2026-12-13):
+
+1. **A published port is held by `slirp4netns`, in userspace — so ADR-0066's nftables DNAT is not
+   the lever.** The rootless path never puts that port in a table.
+2. **After a `stop` there is NOTHING listening**, and the first packet is refused in microseconds
+   (`curl rc=7` at 0.013 s). **There is no first-packet signal in the engine's publish path at
+   all**, because the thing holding the port is torn down with the workload. This is the finding
+   the whole phase turns on: the trigger cannot be *added* to the existing path, it has to be a
+   different holder.
+3. **A systemd user socket unit is that holder, and it is daemonless.** It keeps the port with
+   **zero processes**; the first connection starts the workload and `systemd-socket-proxyd` splices
+   to it, with the client's SYN waiting in the kernel backlog. Guardrail #1 names socket activation
+   explicitly, so this needs no daemon ADR. Measured cold, from a STOPPED workload:
+   **5/5 HTTP 200 at 0.45–0.58 s**, each with `backend_listeners_before=0`; and 20/20 concurrent
+   clients served on one cold activation. **That is the budget F5a has to defend**: half a second
+   of first-byte latency, paid once per idle period.
+4. **The steady state really is empty.** With `--exit-idle-time`, the proxy exits and the socket
+   re-arms: measured `service=inactive socket=active proxyd_processes=0 armed=1`.
+5. **The workload cannot keep its public port.** The engine REFUSES to publish a port something
+   else already holds — measured, with its own error message. So the socket unit owns the public
+   port and the workload moves to a private one. **Owner's decision, 2026-12-13: the workload moves
+   to the private port.** The visible cost is that the port the CLI reports for an activated
+   workload is the private one, not the one clients use, and F5b owes the operator a way to see
+   both.
+6. **A stop returns the whole resident set** — the cgroup disappears, proven by reading
+   `memory.current` immediately before the stop and the directory's absence after it (**17 MiB** in
+   the final run) — but the RESIDENT SET, never the declared ceiling, which was never held. For a
+   genuinely idle workload that set is small (10–48 MiB for the spike's own; 28 MiB for an idle
+   nginx on this node; 110 MiB for a `kind` node). **The prize is therefore smaller than this
+   decision first assumed**, and it is largest exactly where a cold start hurts most: an idle
+   workload with a big warm cache.
+
+**And one methodological finding, which cost this spike its first verdict.** The first scripted run
+reported 1/5 activations and 27–44 s, against 5/5 and 0.54–1.04 s measured by hand minutes earlier.
+Neither was wrong: **the disk had filled between them** (0 MB free), and a container start under a
+full disk takes tens of seconds — the same root cause as the «VM OOM» that was also a full disk
+(PR #1320). The script now refuses to run below 2 GB free, and its readiness wait fails LOUDLY
+instead of letting the proxy splice to a backend that never came up. A latency measured on a full
+disk is a measurement of the disk.
+
+**And one silent skip, for the same reason the engine has an `accounting_cgroup`.** Measurement 6
+resolved the cgroup through `container inspect --output json`, a flag that command does not take;
+the error went to `/dev/null` and the script printed «reading skipped» and counted it as neither a
+pass nor a fail. The record carries no cgroup path — it carries the **PID**, and the cgroup comes
+from `/proc/<pid>/cgroup`, with a trailing `/init.scope` stripped so a systemd container reports
+the leaf that actually holds the knobs (F1/F3 above). A skipped measurement must be LOUD: it is now
+a `bad`, and the final run is **7 pass, 0 fail**.
 
 ### D6 — The fleet, the market and the bill are out of scope, by name
 
@@ -341,6 +395,10 @@ share the verb.
 | F4 | D7 — `finops.*` on the MCP, classified in `TOOL_RISK` | ADR-0128's `redaction_covers_every_record_bearing_tool` and description gate |
 | F4 ✅ | **Built 2026-12-13**: three tools, two new `EngineReads` methods, `Engine::finops_usage`/`finops_recommend`, and `finops::rows` moved into the adapter so the CLI and the agent read one shape | an unmetered node says `unmetered` and serves NO zero; the tool's rows are asserted equal to `finops::rows` over the same root; `finops.apply` without `confirm` is denied and starts nothing |
 | F5 | D5 — stop an idle workload, activate on first demand | **GO/NO-GO spike first**; no code until it reports |
+| F5 ✅ | **Spike reported 2026-12-13: GO**, `scripts/finops-f5-activation-spike.sh`. Owner decided the workload moves to a private port | a cold client served from a STOPPED workload; zero resident processes in the steady state; the engine's refusal of a held port measured, not assumed |
+| F5a | the activator as a VERB — `container activate` starts and waits for readiness — plus the socket/service unit writers, reusing `install_timer_unit` | the verb is idempotent and its readiness wait FAILS LOUDLY; a unit text test, as the timer units already have |
+| F5b | the opt-in and the port swap: remember the public port, republish on a private one, and show BOTH to the operator | the public port survives a stop/start round trip; `container ls` names the private port without hiding the public one |
+| F5c | the reclaim pass stops an opted-in idle workload, and `finops.*` reports it | a workload that did not opt in is never stopped; the stop is an event, and the activation is another |
 
 ## Alternatives considered
 
