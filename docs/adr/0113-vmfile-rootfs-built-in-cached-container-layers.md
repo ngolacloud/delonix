@@ -1,9 +1,10 @@
 # ADR-0113: A `FROM scratch` Vmfile builds its root filesystem in containers, one cached layer per step, and becomes a disk only at the end
 
 - **Status:** **Accepted** (2026-12-11, by the owner) — P1 built and measured on 2026-12-13
-  (see "P1 — result"); P2 built and proven the same day (see "P2 — result"); P3's first slice,
-  the `vm-image.yml` goldens on the tree path, built and proven locally the same day (see "P3 —
-  first slice"): the run on the GitHub runner and the `images/` recipes remain.
+  (see "P1 — result"); P2 built and proven the same day (see "P2 — result"); P3 closed the same
+  day: the five `vm-image.yml` goldens build on the tree path, proven on this desktop and on the
+  GitHub runner (see "P3 — first slice"), and the `images/` recipes that are `FROM scratch` build
+  and boot on it. The appliances are not P3, by the owner's choice (see "P3 — closed").
   Proposed
   on 2026-12-04, and Spike S2 was measured on 2026-12-06 (see "Spike S2 — result"). On 2026-12-11
   the owner gave the GO, choosing this path so that VM images are published and pulled by layer
@@ -371,10 +372,76 @@ inside the guest) and `/etc/.resolv.conf.systemd-resolved.bak`. The second is th
 resolver configuration, saved by systemd-resolved's postinst: on the published Debian base it is
 the Azure runner's search domain.
 
-**Not proven yet:** the run on the GitHub runner. It is the first time the tree path runs there:
-a user namespace with a subordinate range, overlayfs in it, and AppArmor's restriction lifted.
-`vm-image.yml` with `publish` off answers that without touching a published tag. The `images/`
-recipes (`vm-appliances.yml`) are P3's second slice.
+### On the GitHub runner (2026-12-13)
+
+`vm-image.yml` ran from the branch's head (`7733a9b74`) with `publish` off, once per golden. The
+tree's prerequisites step gave the runner a subordinate range, overlayfs ran in the user
+namespace, and every golden was built by the tree path and booted by the workflow's own probe.
+The login and push steps were skipped.
+
+| golden | run | the build step | boot probe BIOS / UEFI | packages |
+|---|---|---|---|---|
+| `delonix-vm-base:debian-trixie` | 49168072755 | 70 s | kernel at ~4 s / ~4 s | 229 |
+| `delonix-vm-base:ubuntu-24.04` | 49168081826 | 109 s | ~4 s / ~4 s | 229 |
+| `delonix-vm-base:rocky-9` | 49168090688 | 159 s | ~4 s / ~4 s | 255 |
+| `delonix-vm-base:fedora-44` | 49168099503 | 103 s | ~6 s / ~4 s | 243 |
+| `delonix-vm-k8s:1.37` (`--offline`) | 49167631216 | 160 s | ~4 s / ~4 s | 251 |
+
+The package counts are the ones the desktop build gave. The runner is faster than this desktop
+because its network is: Fedora's cold build took 988 s here and 103 s there. No step ran
+`virt-customize` on the recipe; the word appears in the log only in the comments of the tools
+step. Publishing is the same workflow with `publish` on, and needs no change.
+
+## P3 — closed: the `images/` recipes, and what P3 does not cover (2026-12-13)
+
+On 2026-12-13 the owner chose to close P3 here. It does not take on the appliances, for the
+reasons below.
+
+**The `images/` recipes that are this ADR's.** The four distro recipes (`images/{debian,ubuntu,
+rocky,fedora}/vm.yaml`) and `images/samba/Vmfile` are `FROM scratch`, and P1 already put them on
+the tree path. Three of them were built again by the develop binary after P3's first slice
+(`cfc1b6f23`), with this desktop's tree cache, and booted on both backends:
+
+| recipe | build | steps from the cache | boot Cloud Hypervisor (UEFI) / libvirt (BIOS) |
+|---|---|---|---|
+| `images/debian/vm.yaml -t trixie` | 127 s | 1 of 25 (`BOOTSTRAP`) | 20 s / 27 s |
+| `images/ubuntu/vm.yaml -t 24.04` | 128 s | 1 of 25 (`BOOTSTRAP`) | 29 s / 35 s |
+| `images/rocky/vm.yaml -t 9` | 193 s | 24 of 25 | 150 s / 104 s, SELinux Enforcing |
+
+Every boot ended with cloud-init `done`, the system `running`, no failed unit, and its own
+machine-id. Rocky's boots are slower than P1's 40 s / 26 s because the desktop was at load 47
+from other builds; the build itself did not change.
+
+`images/samba/Vmfile` and `images/fedora/vm.yaml` were not built again: the disk had 10 GiB left.
+Both are proven on the tree path by P1 (see "P1 — result"). `samba` boots `BOOT direct`, so P3's
+split of `BOOT firmware` does not reach it. Fedora's floor with `BOOT firmware` and the split is
+the `delonix-vm-base:fedora-44` golden, built and booted on the runner above.
+
+**The vendor appliances (`vm-appliances.yml`): OPNsense, Proxmox (pve, pbs, pmg, pdm), TrueNAS.**
+Each image is the vendor's own artifact:
+- OPNsense publishes a pre-installed disk (the `nano` variant, FreeBSD), and the build is a
+  verified download and a `qemu-img convert`;
+- Proxmox's builder runs the vendor's automated installer from its ISO, with an answer file,
+  against an empty disk in QEMU;
+- TrueNAS's builder boots the vendor's ISO and drives its installer (`truenas_install.py`).
+
+The tree path assembles a Linux tree from a distro's archive. Putting these images in layers
+would mean replacing the vendor's artifact or installer with our own assembly, which makes a
+different product. They stay as they are.
+
+**The six software appliances: glpi, wazuh, monitoring, carbonio, freepbx, openstack.** Their
+base is `scripts/appliances/scratch-base.sh`, a `FROM scratch` Vmfile, so it has been built by
+the tree path since P1. What they install runs in the booted VM from a cloud-init seed, because
+the steps need running services:
+- GLPI starts MariaDB (`systemctl enable --now mariadb`) and imports its schema with `mysql`;
+- Carbonio starts and restarts PostgreSQL;
+- OpenStack runs `kolla-ansible bootstrap-servers` and pulls its images through Docker.
+
+A chroot has no init to run them. No workflow builds these appliances: `vm image build -f
+images/<name>/vm.yaml` runs the builder on a host that has the RAM and disk.
+Moving their install onto the tree (packages as layers, the steps that need services on first
+boot or in the guest) would change how each appliance behaves. That is a decision of its own,
+not this ADR's.
 
 ## Phases
 
