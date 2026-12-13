@@ -281,7 +281,7 @@ table does not place.
 | `name` | the project: the prefix of every lowered name (else the compose file's folder) |
 | `services` | one `kind: Pod` each |
 | `networks` | one `kind: Network` each, `<project>_<key>`; an external one is only referenced |
-| `volumes` | one `kind: Volume` each, `<project>_<key>`; an external one is only referenced |
+| `volumes` | one `kind: Volume` each, `<project>_<key>`, with `x-delonix-size` as its `quota`; an external one is only referenced |
 | `secrets` | refused with the service key that uses one |
 | `configs` | refused with the service key that uses one |
 
