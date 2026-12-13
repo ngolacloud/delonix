@@ -270,14 +270,21 @@ redis, and that gap was not traced (the image mounts 10 layers, redis 6).
 
 These steps include real prunes, so they ran in a throwaway VM: `delonix-vm-base:ubuntu-26.04`,
 with the same kernel as the host. They ran with the merged release binary (`f47f10654`) and
-`redis:7.4-alpine`. The host was not used, and the reason is measured, not caution.
+`redis:7.4-alpine`. The host was not used.
 
 **Why not the host's store under another root.** `system prune` with another `DELONIX_ROOT`
-still reaches beyond that root:
-- A fresh root has no ingress refs. In that case the ref reaper calls `teardown_locked()`, which
-  unlinks the per-UID `/tmp/delonix-net-<uid>/slirp.sock` and `control.sock` that the default
-  root's live ingress uses.
-- The cgroup sweep removes empty leaves across the whole user tree.
+still reaches one thing beyond that root. Its cgroup sweep removes the empty `dlx-<id>` and
+`delonix-<id>` leaves whose id is not in that root's registry, so it also removes another
+root's leftover empty leaves. A running container's leaf is not empty, so it is never
+removed.
+
+*Corrected on 2026-12-13.* This paragraph also said that the ref reaper's `teardown_locked()`
+unlinks the default root's ingress sockets. That was read from the code, never measured, and
+it is wrong. `delonix-sdn`'s `root_suffix()` gives every root other than the default its own
+socket directory, `/tmp/delonix-net-<uid>-<hash>/`, and the pidfiles and refs are under
+`<root>/ingress/`. Checked live with `strace` on `net netns status`: an alternative root
+connects to `/tmp/delonix-net-1000-3f1fa149/control.sock`, the default root to
+`/tmp/delonix-net-1000/control.sock`.
 
 Two VM settings differ from a stock image:
 - `kernel.apparmor_restrict_unprivileged_userns=0`, as on the host. With 1, no rootless
