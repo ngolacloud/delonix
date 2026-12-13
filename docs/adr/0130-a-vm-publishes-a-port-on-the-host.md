@@ -1,0 +1,99 @@
+# ADR-0130: A VM publishes a port on the host, the way a container does
+
+- **Status:** Proposed (2026-12-14) — written for the owner to decide; nothing built.
+- **Date:** 2026-12-14
+- **Deciders:** Walter Angolar (owner)
+- **Relates to:**
+  - ADR-0127 D5: `app deploy -e <env>` with `target: vm` boots the image the project's `vm.yaml`
+    builds and publishes it (owner decision of 2026-12-13: the native image, not the engine
+    inside the VM). This ADR is what that target needs and does not have.
+  - ADR-0046: `VirtualMachine.spec.expose`, which publishes an HTTP service of a VM by host NAME
+    through the ingress proxy.
+  - ADR-0055, ADR-0121: the VM's network modes and its MAC pin on an engine network.
+
+## Context
+
+Measured on `origin/develop` on 2026-12-14:
+
+- **`vm create` has no way to publish a port.** Its flags carry the disk, the network
+  (`--network`, `--net-mode user|nat|bridge` on libvirt, `--bridge`, `--ip`), and no
+  `--publish`. The `kind: VirtualMachine` spec has no `ports` either: its fields are `expose`,
+  `disk`, `network`, `netMode` and the rest of the machine, and nothing that maps a guest port to
+  a host one.
+- **`expose` (ADR-0046) is by host name.** It lowers to a `kind: HTTPRoute` that the ingress proxy
+  matches on the `Host` header. A tunnel to the proxy reaches it with the tunnel's own public
+  host, so a route for `app.example.pt` answers none of it.
+- **A tunnel reaches `localhost:<port>` and nothing else.** The upstream is written as
+  `localhost:{port}` for all three providers (`pinggy`'s `0:localhost:<port>`, `ngrok`'s
+  `https://localhost:<port>`, `cloudflare`'s `<scheme>://localhost:<port>`).
+- **A libvirt VM in user mode has no reachable address.** `vm create` says so itself: «user-mode
+  network: this VM will have no reachable IP». That is the mode an unprivileged user falls back
+  to.
+
+So nothing on this node can carry a request from a tunnel to a port inside a VM, and the
+`target: vm` of ADR-0127 has no way to be published.
+
+## Decision (proposed)
+
+### D1 — `vm create --publish [hostIp:]hostPort:guestPort[/tcp|udp]`, and `ports` in the Kind
+
+The same spelling as `container run -p`, repeatable, on the flag and in
+`kind: VirtualMachine` as `spec.ports: ["127.0.0.1:8080:8000"]`. The host IP defaults to
+`127.0.0.1`: a VM's service is published to this machine, and reaching it from elsewhere is a
+choice the operator writes (`0.0.0.0:…`) or a tunnel makes.
+
+### D2 — One mechanism per network mode, chosen by the engine
+
+| network mode | how the host port reaches the guest |
+|---|---|
+| an engine network (cloud-hypervisor) | the path a container's `-p` already takes to an address on the same network |
+| libvirt `nat` / `bridge` | a DNAT on the host to the VM's address |
+| libvirt `user` | the user-mode network's own host forward (QEMU `hostfwd`), set when the VM is defined |
+
+The operator writes the same `--publish` whatever the mode.
+
+### D3 — Recorded, shown, refused by name
+
+The published ports are part of the VM's record: `vm describe` and `vm ls` show them, `vm stop`
+keeps them, `vm destroy` releases them. A host port already taken is refused by name before the
+VM is created, as `container run -p` refuses it.
+
+### D4 — `app deploy` with `target: vm`
+
+With D1–D3, ADR-0127's VM target:
+
+1. builds the `vm.yaml` image when `vm image ls` does not hold it;
+2. creates (or starts) the VM `<name>` from it, with `--publish 127.0.0.1:<port>:<port>` for the
+   port the application listens on — the `containerPort` of its own Pod in `stack.yaml`, the
+   same port the native service binds;
+3. opens the tunnel to `localhost:<port>`, as the local target does.
+
+## Alternatives considered
+
+- **A tunnel to the VM's address** (`net tunnel expose --to <ip>:<port>`). It does not work in
+  the libvirt user mode, which has no reachable address, and it would give tunnels a second
+  meaning of «where» beside the one `expose`, routes and containers already share. Rejected in
+  favour of one mechanism that also serves anything else on the host.
+- **`expose` with a catch-all host.** It keeps a VM HTTP-only, behind the ingress proxy, and a
+  database or a TCP service could not be published. Rejected.
+- **The engine inside the VM, the Stack applied there** (the letter of ADR-0127 D5). The owner
+  chose the native image on 2026-12-13.
+
+## Open questions for the owner
+
+1. **The default host IP.** `127.0.0.1` (only this machine; a tunnel or an explicit `0.0.0.0`
+   for anything else), or `0.0.0.0` as `docker run -p` does? **Recommended: `127.0.0.1`.**
+2. **Changing the ports of an existing VM.** In the libvirt user mode a forward is part of the
+   domain definition, so a change needs a restart. Refuse a change on a running VM and say so,
+   or apply it for the next boot? **Recommended: for the next boot, as `vm resize` does.**
+3. **Proving it.** It cannot be proved on the shared development node without booting VMs
+   there. In a throwaway VM (`e2e-grp`, as the group battery does), or on this node with the
+   owner's go-ahead? **Recommended: the throwaway VM.**
+
+## Phases
+
+| # | Delivers | Needs |
+|---|---|---|
+| P1 | D1 and D3: the flag, the `ports` field, the record, the refusals | this ADR |
+| P2 | D2: the three mechanisms, each proved in a throwaway VM | P1 |
+| P3 | D4: `app deploy` with `target: vm` (ADR-0127 F4b) | P2, ADR-0127 F4a |
