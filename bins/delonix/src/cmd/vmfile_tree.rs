@@ -109,6 +109,14 @@ in_chroot() {
 /// `debugfs` later), with no regular file where a node belongs; and the
 /// device nodes dracut could not create put in front of each initramfs (`$5`,
 /// a cpio, or empty).
+///
+/// It also takes out the build host's resolver configuration. When the floor
+/// installs systemd-resolved, its postinst finds the `/etc/resolv.conf` the
+/// bootstrapper copied from the build host and saves it as
+/// `/etc/.resolv.conf.systemd-resolved.bak` before linking the stub. Every
+/// image built from that floor carried it: this desktop's nameserver and
+/// search domain, and the Azure runner's on the published Debian base
+/// (ADR-0113 P3, 2026-12-13). Nothing in the guest reads it.
 const FINISH_SH: &str = r#"
 set -eu
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
@@ -117,6 +125,7 @@ for d in etc dev boot etc/fstab; do
   if [ -L "$T/$d" ]; then echo "refusing: /$d is a symbolic link in the image" >&2; exit 1; fi
 done
 sed -i "s/$PH/$U/g" "$T/etc/fstab"
+rm -f "$T/etc/.resolv.conf.systemd-resolved.bak"
 mkdir -p "$T/dev"
 for n in console full null ptmx random tty urandom zero fd stdin stdout stderr; do
   if [ -L "$T/dev/$n" ] || [ -f "$T/dev/$n" ]; then rm -f "$T/dev/$n"; fi
@@ -990,6 +999,47 @@ mod tests {
         assert!(!ra.contains(&a.path().to_string_lossy().to_string()));
         std::fs::write(b.path().join("smb.conf"), "[global]\nchanged\n").unwrap();
         assert_ne!(ra, group_repr(&op(b.path())).unwrap());
+    }
+
+    /// The finish takes the build host's resolver configuration out of the
+    /// tree: the copy systemd-resolved's postinst saves of the `resolv.conf`
+    /// the bootstrapper brought in. The image's own `resolv.conf` stays.
+    #[test]
+    fn finish_sh_takes_the_build_hosts_resolver_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = tmp.path();
+        std::fs::create_dir_all(t.join("etc")).unwrap();
+        std::fs::write(
+            t.join("etc/fstab"),
+            format!("UUID={PLACEHOLDER_UUID} / ext4 defaults 0 1\n"),
+        )
+        .unwrap();
+        let bak = t.join("etc/.resolv.conf.systemd-resolved.bak");
+        std::fs::write(&bak, "nameserver 10.0.0.53\nsearch build-host.example\n").unwrap();
+        std::os::unix::fs::symlink(
+            "../run/systemd/resolve/stub-resolv.conf",
+            t.join("etc/resolv.conf"),
+        )
+        .unwrap();
+        let uuid = "5f0c7a1e-0000-4000-8000-000000000002";
+        let st = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(FINISH_SH)
+            .arg("t")
+            .args([path(t).as_str(), uuid, PLACEHOLDER_UUID, "0", ""])
+            .status()
+            .unwrap();
+        assert!(st.success());
+        assert!(
+            !bak.exists() && bak.symlink_metadata().is_err(),
+            "the build host's resolver is still in the tree"
+        );
+        assert_eq!(
+            std::fs::read_link(t.join("etc/resolv.conf")).unwrap(),
+            Path::new("../run/systemd/resolve/stub-resolv.conf")
+        );
+        let fstab = std::fs::read_to_string(t.join("etc/fstab")).unwrap();
+        assert!(fstab.starts_with(&format!("UUID={uuid} ")), "{fstab}");
     }
 
     /// The tree becomes a GPT disk whose root partition is an ext4 with the

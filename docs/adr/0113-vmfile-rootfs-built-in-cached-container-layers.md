@@ -370,7 +370,9 @@ The differences that are not the archive's:
 Found and left to their own change: both paths ship `/tmp/builder.log` (`virt-customize`'s own log
 inside the guest) and `/etc/.resolv.conf.systemd-resolved.bak`. The second is the build host's
 resolver configuration, saved by systemd-resolved's postinst: on the published Debian base it is
-the Azure runner's search domain.
+the Azure runner's search domain. Both were taken out later the same day: the tree's finish
+removes the `.bak`, and the last command inside the guest removes the log after the relabel. The
+images already published keep them until they are built again.
 
 ### On the GitHub runner (2026-12-13)
 
