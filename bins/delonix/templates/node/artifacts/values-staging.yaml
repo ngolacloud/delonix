@@ -1,0 +1,3 @@
+# Helm values for the `staging` environment (cluster.yaml), applied over
+# deploy/helm/__NAME__/values.yaml. Only what staging changes goes here.
+replicaCount: 1
