@@ -6868,6 +6868,16 @@ $3 !~ /^(vfat|msdos|exfat|ntfs|ntfs3|iso9660|udf|swap|tmpfs|none)$/ {print $2}' 
 setfiles -F /etc/selinux/${SELINUXTYPE:-targeted}/contexts/files/file_contexts $p; \
 else touch /.autorelabel; fi; fi";
 
+/// Where `virt-customize` writes the output of every `--run-command` inside the
+/// guest: each one runs under `exec >>/tmp/builder.log 2>&1` (read off
+/// libguestfs 1.52's binary), and nothing takes the file out. A recipe's own
+/// cleanup of `/tmp` runs before the last command writes to it, so every image
+/// built with an appliance step shipped it: grub's install output on the tree
+/// path, the whole recipe's output on the cloud-image path (ADR-0113 P3,
+/// 2026-12-13). The last command removes it after the relabel, which writes
+/// to it too; removing a file changes no label.
+pub(crate) const GUEST_BUILD_LOG: &str = "/tmp/builder.log";
+
 /// The `PATH` every step inside the guest runs with.
 ///
 /// Measured, not assumed: a `RUN echo "$PATH"` in a build on this engine
@@ -6913,10 +6923,11 @@ pub(crate) fn customize_args(disk: &Path, ops: &[CustomizeOp]) -> Vec<String> {
             }
         }
     }
-    // Last, and after everything the caller asked for.
+    // Last, and after everything the caller asked for. The log goes with it:
+    // see [`GUEST_BUILD_LOG`].
     args.push("--run-command".into());
     args.push(format!(
-        "export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD}"
+        "export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD} && rm -f {GUEST_BUILD_LOG}"
     ));
     // …and libguestfs's own pass is then only in the way: it would re-create
     // the `/.autorelabel` this step exists to make unnecessary, buying a slow
@@ -10767,10 +10778,20 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             args[args.len() - 3..],
             [
                 "--run-command".to_string(),
-                format!("export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD}"),
+                format!(
+                    "export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD} && rm -f {GUEST_BUILD_LOG}"
+                ),
                 "--no-selinux-relabel".to_string()
             ],
             "the SELinux relabel must close every build: {args:?}"
+        );
+        // …and virt-customize's own log of the steps goes after it, in the
+        // same command: a step of its own would write the log again.
+        assert_eq!(GUEST_BUILD_LOG, "/tmp/builder.log");
+        let last = &args[args.len() - 2];
+        assert!(
+            last.find(SELINUX_RELABEL_CMD).unwrap() < last.find("rm -f /tmp/builder.log").unwrap(),
+            "{last}"
         );
         // …and it must relabel the guest's OTHER mountpoints, not just `/`.
         // Measured: with `/` alone, Fedora's `/home` subvolume was missed and
