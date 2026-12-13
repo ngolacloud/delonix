@@ -10,13 +10,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
 | foundation | 3 | 8,700 |
-| context | 6 | 34,200 |
+| context | 6 | 34,300 |
 | adapter | 11 | 101,600 |
 | provider | 11 | 55,900 |
 | interface | 4 | 41,300 |
 | assembly | 1 | 1,200 |
 | bin | 7 | 212,800 |
-| **total** | **43** | **455,500** |
+| **total** | **43** | **455,600** |
 
 ## Lines per crate
 

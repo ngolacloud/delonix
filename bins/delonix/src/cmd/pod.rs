@@ -367,10 +367,9 @@ pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Resul
         .filter(|d| only.is_none_or(|o| o.contains(&d.metadata.name)))
         .collect();
     // ADR-0127 F2: a Pod lowered from `spec.compose` plans and translates, and
-    // is not created yet. Two things `compose up` gives a service are still
+    // is not created yet. One thing `compose up` gives a service is still
     // missing on this path: the other services by name (its `/etc/hosts`
-    // entries) and `environment:` winning over `env_file:` (a secret's env is
-    // applied after the container's). Created now, it would start without them.
+    // entries). Created now, it would start unable to reach them.
     if let Some(doc) = pods.iter().find(|d| {
         d.metadata
             .annotations
