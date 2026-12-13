@@ -2849,6 +2849,9 @@ msgstr "o build não consegue empilhar uma camada cujo caminho tem ':' ou uma qu
 msgid "the build's {op} failed in its mount namespace"
 msgstr "a operação {op} do build falhou no seu namespace de montagem"
 
+msgid "{src} names no file to copy out of the container"
+msgstr "{src} não nomeia nenhum ficheiro a copiar para fora do contentor"
+
 msgid "a rootless build needs a user namespace to mount its layers"
 msgstr "um build rootless precisa de um user namespace para montar as suas camadas"
 

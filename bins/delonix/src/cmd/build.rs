@@ -2173,7 +2173,12 @@ impl ContainerStage<'_> {
         safe_join(Path::new("/"), rel)?;
         let name = Path::new(rel)
             .file_name()
-            .ok_or_else(|| Error::Invalid(super::po::t("names no file").into()))?
+            .ok_or_else(|| {
+                Error::Invalid(super::po::tf(
+                    "{src} names no file to copy out of the container",
+                    &[("src", src)],
+                ))
+            })?
             .to_string_lossy()
             .into_owned();
         // `/<name>`: a file lands at that path, and a directory's contents go

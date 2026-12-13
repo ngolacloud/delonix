@@ -400,9 +400,10 @@ may come first. `\` continuations are joined; a `#` starts a comment only at the
 | Instruction | Scope | Effect (`stage_ops` → `virt-customize`) |
 |---|---|---|
 | `FROM <ref> [AS <name>]` | opens a stage | See *What `FROM` accepts*. `as` is case-insensitive. `FROM scratch` starts from an empty disk (see *Building from scratch*). |
+| `FROM --container <image> AS <name>` | opens a container stage | A container, built as `delonix build` builds a stage, that a later stage copies files out of with `COPY --from=<name>`. Needs `AS`, and is never the last stage. See *Container stages*. |
 | `RUN <shell>` | step | `--run-command` inside the guest; **offline** unless `--network`. |
 | `COPY <src> <dst>` | step | Copy-in from the build context; `src` confined to the context (`build::safe_join`). Exactly two arguments. |
-| `COPY --from=<stage> <src> <dst>` | step | `virt-copy-out` from that stage's disk to a host staging dir, then copy-in. The stage must be **named and declared earlier** — checked at parse time. |
+| `COPY --from=<stage> <src> <dst>` | step | From a VM stage: `virt-copy-out` from that stage's disk to a host staging dir, then copy-in. From a container stage: copied out of its tree when that stage ended, then copy-in. The stage must be **named and declared earlier** — checked at parse time. |
 | `ENV KEY=value` | step | Appends `KEY=value` to `/etc/environment` (a VM has no image config). One pair per line; the key and value are passed to a shell **unquoted**, so avoid spaces and shell metacharacters. |
 | `USER <name>` | step | `useradd -m -s /bin/bash <name>` if the account does not exist. |
 | `PASSWORD <user>:<password>` | step | Sets that account's password. It is baked into every copy of the image. |
@@ -425,6 +426,7 @@ may come first. `\` continuations are joined; a `#` starts a comment only at the
 | `BOOT firmware\|direct [--purge-bootloader] [--cmdline=<…>]` | image | `firmware` (the default) boots through the bootloader inside the disk. `direct` copies the image's kernel and initrd out of the final disk into the store, beside the qcow2 (`<name>.vmlinuz`, `<name>.initrd`, each with its sha256 in `VmImage.boot`), holds the kernel packages in the guest (a kernel upgraded inside the VM would never be booted), and records the command line: `root=UUID=<uuid> ro` read from the disk, then `--cmdline` (default `console=ttyS0`; a `root=` there is refused). `vm create` and a `VirtualMachine` manifest boot them when given neither `--kernel` nor `--firmware`, after checking both sha256; `vm push` publishes the kernel and initrd as two more layers of the same artifact (`application/vnd.delonix.vmimage.v1.kernel`/`.initrd`, after the qcow2) with the boot in the annotations, after checking both sha256; `vm pull` brings them back from that one manifest and refuses an artifact whose declared boot is partial or whose layers do not match it. An image with no initrd (`KERNEL --file=`) publishes and records only the kernel, and an initrd layer its annotations do not name is refused. grub stays in the disk unless the recipe adds `--purge-bootloader` (`direct` only): grub and shim are purged (only they: what apt or rpm would take besides them is refused by name, which is what makes it safe to remove Debian's Protected `grub-efi-amd64-signed`), `/boot/grub` goes, the ESP's `fstab` line goes, and the build zeroes and deletes the ESP and BIOS boot partitions (the root keeps its number and GUID). The image then boots only directly: a `vm create --firmware` or an older client that pulls the qcow2 alone has nothing to boot. Once per file. |
 | `BOOTSTRAP <distro>:<release> [--include=<pkg,…>]` | stage property | Only in a `FROM scratch` stage, before every step: fills the empty disk with the engine's floor plus `--include`, under the stage's `SLIM`. Releases accepted: `debian:trixie`, `ubuntu:24.04`, `debian:bookworm`, `ubuntu:26.04`, `fedora:44-1.7`, `rocky:9`, `rocky:10` (each booted with the floor). Needs `--network`. See *Building from scratch*. |
 | `BUDGET <n>K\|M\|G` | image | Fails the build when the final root filesystem uses more than that (binary units). See *Declaring a small image*. |
+| `WORKDIR <dir>` | container stage only | The working directory of the `RUN`s and `COPY`s after it, as in a Dockerfile. In a VM stage it is refused: there, `RUN cd <dir> && …`. |
 
 There is no `CMD`/`ENTRYPOINT`: a VM boots an init. `CLOUDINIT` is the closest equivalent.
 
@@ -664,6 +666,45 @@ parser treats it before `classify_base` (see *Building from scratch*).
 4. **Anything else** — a VM image already in the local store (`delonix vm image ls`). Any other
    `name:tag` is treated as a local tag, not as an unknown distro.
 
+### Container stages (`FROM --container`)
+
+[ADR-0113](../adr/0113-vmfile-rootfs-built-in-cached-container-layers.md) P2: compile in a
+container, ship only the result in the VM.
+
+```
+FROM --container docker.io/library/golang:1.23-alpine AS build
+WORKDIR /src
+COPY . .
+ENV CGO_ENABLED=0
+RUN go build -o /out/hello .
+
+FROM scratch
+SIZE 4G
+BOOTSTRAP debian:trixie
+KERNEL linux-image-cloud-amd64
+COPY --from=build /out/hello /usr/local/bin/hello
+BOOT direct
+```
+
+- `FROM ubuntu:24.04` already means a VM disk in a VMfile, so a container stage says so with
+  `--container`.
+- The stage takes `RUN`, `COPY`, `ENV`, `USER` and `WORKDIR`, with a Dockerfile's meaning. The
+  VM's lines (`INSTALL`, `KERNEL`, `SIZE`, `HOSTNAME`, `SLIM`, …) are refused in it, and so is a
+  `COPY --from` (one container stage per artefact, for now).
+- `vm image build` builds it with `delonix build`'s own stage builder (`build::with_container_stage`):
+  - the same work container and progress lines;
+  - the same layer cache (rootless) and `--no-cache`;
+  - `--network` gives its `RUN`s the default build network; without it they get loopback only.
+- When the stage ends, every `<src>` a later stage names in `COPY --from=<name>` is copied out of
+  the stage's tree onto the host (`ContainerStage::copy_out`), and the container is removed.
+- The `COPY --from` is then an ordinary copy of a host path:
+  - in a `FROM scratch` stage it is a cached layer, keyed by the bytes copied;
+  - in a stage from a cloud image it is a copy-in.
+- The parser refuses a container stage as the last stage, one without `AS`, two stages with the
+  same name, and `FROM <container stage>`: a VM stage starts from a disk.
+- In root mode the stage is an overlay mounted on the host, and the copy reads it in place. That
+  path has not been run live; the rootless one has.
+
 ### What a stage is, and where the result lands
 
 A stage is a **whole disk**, not a layer (`build`):
@@ -756,15 +797,15 @@ A full build (`virt-customize`, downloads, compression) was **not executed in th
 |---|---|---|---|
 | Output | OCI image | OCI image (pushable, pullable by Docker) | bootable qcow2 + `VmImage` metadata |
 | Unit of a stage | filesystem layers | a working container + rootfs | a whole flattened disk |
-| `FROM` | image | image or earlier stage | distro:release, URL, local VM image, or earlier stage |
+| `FROM` | image | image or earlier stage | distro:release, URL, local VM image, earlier stage, `scratch`, or `--container <image>` |
 | `RUN` executes in | build container | working container via `exec` (rootless userns) | guest, via `virt-customize` (offline by default) |
-| `COPY --from` | yes | yes (name or index) | yes (named, earlier stages only; `virt-copy-out`) |
+| `COPY --from` | yes | yes (name or index) | yes (named, earlier stages only; `virt-copy-out` from a VM stage, a tree copy from a container stage) |
 | `COPY` flags `--chown/--chmod` | yes | no | no |
 | `ADD` URL / archive extraction | yes | no (`ADD` = `COPY`) | no `ADD` |
 | `RUN --mount` | secret, ssh, cache, bind, tmpfs | `type=secret`/`type=cache` only | none |
 | `--target` | yes | yes | no |
 | `--platform` | yes | `linux/<arch>`, host binfmt required | no (images stay amd64 — [ADR-0018](../adr/0018-vm-images-stay-amd64.md)) |
-| Layer cache | yes | rootless only, per-step diffs, 7-day expiry | none |
+| Layer cache | yes | rootless only, per-step diffs, 7-day expiry | rootless only: one layer per line of a `FROM scratch` stage, and a container stage's own; none for a stage from a cloud image |
 | `CMD`/`ENTRYPOINT`/`USER`/`ENV` | image config | image config | no `CMD`; `USER` creates an account; `ENV` → `/etc/environment` |
 | Resource hints | — | `CPUS`/`MEMORY`/`SECURITY` recorded, not applied | `VCPUS`/`MEMORY`/`HYPERVISOR` applied by `vm create` as defaults |
 | Vulnerability gate | — | `SCAN` parsed, not enforced (use `image scan --fail-on`) | — |
