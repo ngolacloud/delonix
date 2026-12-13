@@ -354,12 +354,17 @@ fn ovlrun_inner(raw: &[String]) -> Result<()> {
         // operation as its arguments. Its output goes to a log, which the
         // parent reads back when it fails: this child's stderr is the terminal
         // the progress lines are drawn on.
+        //
+        // The script runs under umask 022, the one the in-guest path had: the
+        // caller's (0002 in a desktop session) gave every file a step created
+        // mode 0664 and every directory 0775 (measured against the in-guest
+        // path's samba image, 2026-12-13).
         ("sh", k) if k >= 3 => {
             let log = std::fs::File::create(a(2)?).map_err(io_err("__ovlrun sh"))?;
             let err = log.try_clone().map_err(io_err("__ovlrun sh"))?;
             let status = std::process::Command::new("/bin/sh")
                 .arg("-c")
-                .arg(a(1)?)
+                .arg(format!("umask 022\n{}", a(1)?))
                 .arg("delonix-vmtree")
                 .args(&op[3..])
                 .stdin(std::process::Stdio::null())

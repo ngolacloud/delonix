@@ -38,7 +38,7 @@ use super::vmimage::CustomizeOp;
 
 /// Linked into every chain after the image's own: a change of how a step runs
 /// here must never meet an entry the previous way made.
-const FORMAT: &str = "VMTREE:v1";
+const FORMAT: &str = "VMTREE:v2"; // v2: steps run under umask 022
 
 /// The filesystem UUID the cached bootstrap writes into `/etc/fstab`. Every
 /// build writes its own over it ([`FINISH_SH`]): one chosen before the
