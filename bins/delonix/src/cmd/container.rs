@@ -6120,7 +6120,7 @@ fn reexec_into_netns(
         context: "join_argv",
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;
@@ -6989,7 +6989,7 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
         context: "join_argv",
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;

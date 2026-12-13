@@ -3752,7 +3752,7 @@ pub fn reexec_userns(args: &[&str]) -> Option<bool> {
         return None;
     }
     // Pre-computes EVERYTHING that allocates BEFORE the fork (post-fork only async-signal-safe ops).
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let prog = std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()).ok()?;
     let cargs: Vec<std::ffi::CString> = args
         .iter()
@@ -3857,7 +3857,7 @@ pub fn reexec_mapped_hold(args: &[&str]) -> Option<HeldChild> {
     }
     // Everything that allocates happens BEFORE the fork — after it, only
     // async-signal-safe calls.
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let prog = std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()).ok()?;
     let cargs: Vec<std::ffi::CString> = args
         .iter()
@@ -4095,7 +4095,7 @@ pub fn remove_tree_mapped(path: &std::path::Path) {
     }
     // Pre-computes EVERYTHING that allocates BEFORE the fork (in the post-fork child, in a process that
     // may have threads, allocating can deadlock — only async-signal-safe ops there).
-    let exe = std::env::current_exe()
+    let exe = delonix_node::own_exe()
         .unwrap_or_else(|_| std::path::PathBuf::from("/usr/local/bin/delonix"));
     let prog = match std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()) {
         Ok(p) => p,

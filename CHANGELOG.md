@@ -111,6 +111,18 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A command still running when the binary is upgraded under it no longer
+  re-executes a path that is gone.** `install-system` replacing
+  `/usr/local/bin/delonix` during a long `delonix cluster create` left the
+  command's own path as `/usr/local/bin/delonix (deleted)`, the name the
+  kernel gives a replaced executable, and the second pass of `--net
+  <network>` handed that to `ip netns exec`: `exec of "/usr/local/bin/delonix
+  (deleted)" failed: No such file or directory`, and the kind node did not
+  start. Every re-exec of the running binary, and every path written into a
+  systemd unit (`boot`, `gitops`, `backup`, `system regulate`), now goes
+  through `delonix_node::own_exe()`, which names the installed binary again.
+  `scripts/arch_fitness.py` refuses a new raw `current_exe()` call.
+
 - **A rootless user without a subordinate range starts containers again.** When the
   `newuidmap`/`newgidmap` helpers were installed, every container asked them for a range of
   ids, whether or not `/etc/subuid` and `/etc/subgid` had a line for this account. Without

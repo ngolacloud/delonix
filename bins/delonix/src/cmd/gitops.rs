@@ -1217,7 +1217,7 @@ fn timer_live(user: bool, unit: &str) -> bool {
 
 fn install_timer(root: &Path, rec: &SourceRecord) -> Result<()> {
     let (dir, user) = unit_dir();
-    let exe = std::env::current_exe()?;
+    let exe = delonix_node::own_exe()?;
     let root_abs = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let net = std::env::var_os("DELONIX_NET_RUNTIME_DIR").map(PathBuf::from);
     let base = unit_base(&rec.namespace, &rec.name);
