@@ -3602,6 +3602,84 @@ mod tests {
         }
     }
 
+    /// ADR-0127 D1: a template that ships a Helm chart ships a `cluster.yaml`
+    /// — the cluster with its Kubernetes version pinned (a version and a node
+    /// image by digest, so `cluster apply` stops taking whatever the network
+    /// serves) and the `staging` and `production` environments, whose values
+    /// files are in `artifacts/`. A service template (no chart) ships neither:
+    /// a cluster with nothing behind it to deploy would be configuration for
+    /// show. That each file loads is checked by rendering it.
+    #[test]
+    fn a_template_with_a_chart_ships_its_cluster_and_environments() {
+        for (tpl, files) in TEMPLATES {
+            let file = |want: &str| {
+                files
+                    .iter()
+                    .find(|(rel, _, _)| *rel == want)
+                    .map(|(_, body, _)| *body)
+            };
+            let chart = files
+                .iter()
+                .any(|(rel, _, _)| rel.starts_with("deploy/helm/"));
+            let Some(cluster) = file("cluster.yaml") else {
+                assert!(!chart, "{tpl}: ships a chart and no cluster.yaml");
+                assert!(
+                    !files
+                        .iter()
+                        .any(|(rel, _, _)| rel.starts_with("artifacts/")),
+                    "{tpl}: artifacts/ with no cluster.yaml to read it"
+                );
+                continue;
+            };
+            assert!(
+                chart,
+                "{tpl}: a cluster.yaml with no chart to deploy into it"
+            );
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("cluster.yaml"),
+                cluster.replace("__NAME__", "app"),
+            )
+            .unwrap();
+            let docs = super::super::manifest::load(&dir.path().join("cluster.yaml"))
+                .unwrap_or_else(|e| panic!("{tpl}: cluster.yaml: {e}"));
+            let clusters: Vec<_> = docs
+                .iter()
+                .filter(|d| d.kind == "KubernetesCluster")
+                .collect();
+            assert_eq!(clusters.len(), 1, "{tpl}: one cluster");
+            let spec = &clusters[0].spec;
+            assert!(
+                spec["k8sVersion"].as_str().is_some(),
+                "{tpl}: k8sVersion pinned"
+            );
+            assert!(
+                spec["kind"]["image"]
+                    .as_str()
+                    .is_some_and(|i| i.contains("@sha256:")),
+                "{tpl}: the node image pinned by digest"
+            );
+            let mut envs: Vec<&str> = Vec::new();
+            for env in docs.iter().filter(|d| d.kind == "Environment") {
+                envs.push(&env.metadata.name);
+                for v in env.spec["values"].as_sequence().into_iter().flatten() {
+                    let v = v.as_str().unwrap();
+                    assert!(
+                        v.starts_with("artifacts/") && file(v).is_some(),
+                        "{tpl}: environment '{}' reads {v}, which the template does not ship in artifacts/",
+                        env.metadata.name
+                    );
+                }
+            }
+            envs.sort_unstable();
+            assert_eq!(
+                envs,
+                ["production", "staging"],
+                "{tpl}: the two environments"
+            );
+        }
+    }
+
     /// Every template declares its stack in a compose.yaml named after the
     /// project (`name: __NAME__`), so `--up`, `compose ps/logs/down` and
     /// `docker compose` all address the same stack wherever the directory is;
