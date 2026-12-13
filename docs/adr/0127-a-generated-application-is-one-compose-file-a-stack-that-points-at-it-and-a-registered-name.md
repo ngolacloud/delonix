@@ -285,10 +285,11 @@ table does not place.
 | `secrets` | refused with the service key that uses one |
 | `configs` | refused with the service key that uses one |
 
-Until F2's last slices land, `stack apply` refuses a lowered Pod by name: the services would not
-yet find each other by service name (`compose up` writes `/etc/hosts` entries), and a Secret's
-environment is applied after the container's, so `env_file:` would win over `environment:` —
-the opposite of compose, and of Kubernetes' `env` over `envFrom`.
+Until F2's last slice lands, `stack apply` refuses a lowered Pod by name: the services would not
+yet find each other by service name (`compose up` writes `/etc/hosts` entries). The other gap
+this paragraph named — a Secret's environment applied after the container's, so `env_file:` won
+over `environment:` — is closed: a variable the operator wrote (`Container.env_explicit`) is never
+replaced by the vault, the order of Kubernetes' `env` over `envFrom`.
 
 ## Phases
 

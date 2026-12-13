@@ -9405,7 +9405,7 @@ fn spawn_env(store: &Store, container: &Container) -> Vec<String> {
     let mut env = container.env.clone();
     if !container.secret_files && !container.secrets.is_empty() {
         if let Ok(ss) = delonix_state::SecretStore::open(store.base()) {
-            env.extend(ss.resolve_env(&container.secrets));
+            env.extend(container.vault_env(ss.resolve_env(&container.secrets)));
         }
     }
     // Configs: the cleartext sibling. In env mode they are resolved here too,
@@ -9415,7 +9415,7 @@ fn spawn_env(store: &Store, container: &Container) -> Vec<String> {
     // resolve fresh here rather than being pinned at create time.
     if !container.config_files && !container.configs.is_empty() {
         if let Ok(cs) = delonix_state::ConfigStore::open(store.base()) {
-            env.extend(cs.resolve_env(&container.configs));
+            env.extend(container.vault_env(cs.resolve_env(&container.configs)));
         }
     }
     env
