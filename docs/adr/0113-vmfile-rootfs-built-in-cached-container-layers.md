@@ -1,7 +1,8 @@
 # ADR-0113: A `FROM scratch` Vmfile builds its root filesystem in containers, one cached layer per step, and becomes a disk only at the end
 
 - **Status:** **Accepted** (2026-12-11, by the owner) — P1 built and measured on 2026-12-13
-  (see "P1 — result"); P2 and P3 not started. Proposed
+  (see "P1 — result"); P2 built and proven the same day (see "P2 — result"); P3 not started.
+  Proposed
   on 2026-12-04, and Spike S2 was measured on 2026-12-06 (see "Spike S2 — result"). On 2026-12-11
   the owner gave the GO, choosing this path so that VM images are published and pulled by layer
   (ADR-0126). The same day the owner answered the three open questions; the answers are in
@@ -260,6 +261,32 @@ S2's root-mode difference is gone. The differences that remain are listed with t
 Every recipe the repo has with `FROM scratch` builds through the tree path, (1) and (2) hold, and
 the in-guest path for `FROM scratch` is gone: P1 is done.
 
+## P2 — result (2026-12-13)
+
+A VMfile stage written `FROM --container <image> AS <name>` is built by `delonix build`'s own stage
+builder (`build::with_container_stage`): the same work container, network, cache and progress.
+When the stage ends, each path a later stage names in `COPY --from=<name>` is copied out of its
+tree onto the host, and the container is removed. In a `FROM scratch` stage that copy is then one
+more cached layer, keyed by its bytes, with no `virt-copy-out` and no VM.
+
+Proven with a recipe kept outside the repo:
+- a Go HTTP server compiled in `golang:1.23-alpine` (`WORKDIR`, `COPY . .`, `ENV CGO_ENABLED=0`,
+  `RUN go build`);
+- copied into a `FROM scratch` Debian trixie image as a systemd service.
+
+| | cold | warm, no change |
+|---|---|---|
+| build | 220 s: `go build` 15.7 s, `BOOTSTRAP` 1 m 32 s, `KERNEL` 39 s, `COPY --from` 0.2 s, tree → disk 13 s | **48 s**: the container stage and every line of the VM stage from the cache |
+
+It booted on Cloud Hypervisor (17 s) and libvirt (22 s). Each VM passed the ADR-0110 checks; the
+service was `active`, the binary root-owned, and `GET /` on port 8080 answered
+`hello from a binary compiled in a container (go1.23.12)`.
+
+One thing it showed that is not P2's: the binary was mode 0775. A `delonix build` `RUN` runs
+under the invoking session's umask (0002 on this desktop), where Docker's runs under 0022. That is
+a defect of `delonix build` itself, measured on its own (`RUN touch /f` gives 0664), and left to
+its own change.
+
 ## Phases
 
 | Phase | What | Done when |
@@ -305,6 +332,16 @@ The owner's answers to the three questions below:
 
 The GO also adds a fourth requirement, decided in ADR-0126: the layers built here are the layers
 published, and a pull downloads only those the client lacks.
+
+## Decided (2026-12-13), for P2
+
+The owner's answers when P2 started:
+1. **How a recipe names a container stage:** `FROM --container <image> AS <name>`. A plain
+   `FROM ubuntu:24.04` already means a VM disk, so the flag says it, as `--platform` does in a
+   Dockerfile. The alternatives were an `oci://` prefix on the reference, and inferring it from a
+   stage only read by `COPY --from`, which would give `ubuntu:24.04` two meanings.
+2. **What a container stage takes:** `RUN`, `COPY`, `ENV`, `USER`, and a new `WORKDIR` that exists
+   only there. The alternative was no `WORKDIR`, with `RUN cd <dir> && …`.
 
 ## Open questions for the owner (answered above)
 
