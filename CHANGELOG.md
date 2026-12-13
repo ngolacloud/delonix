@@ -83,6 +83,20 @@ release commit, which is why this section carries none of them yet.
 
 ### Changed
 
+- **`vm image build --from-scratch` runs the golden recipe on the tree path
+  (ADR-0113, phase P3, first slice).** Each operation of the recipe is one
+  more cached layer after the floor's, the disk is made once, and no
+  `virt-customize` runs the recipe. With `--offline` its commands run in a
+  network namespace with nothing in it. A warm rebuild of the Debian base
+  takes 78 s. The five official goldens built this way match the published
+  ones file by file. The files the recipe copies in are root's, where the
+  published images had the GitHub runner's uid 1001.
+- **`BOOT firmware` installs grub's packages in the tree** and only runs
+  `grub-install` in the appliance, which no longer gets a network. Every
+  `FROM scratch` image changes this way. `vm-image.yml` no longer builds passt
+  for a `--from-scratch` build. It prepares the runner for the tree instead,
+  and gains a `publish` input to build and probe without pushing.
+
 - **`vm image build` builds a `FROM scratch` stage as a tree of cached
   layers (ADR-0113, phase P1).** `BOOTSTRAP` runs in a chroot of the
   release's container image, every other line in a chroot of the tree, one
@@ -96,6 +110,44 @@ release commit, which is why this section carries none of them yet.
   `/dev/null` no longer ships in rpm images.
 
 ### Fixed
+
+- **A built VM image no longer carries the build host's resolver configuration or
+  `virt-customize`'s log.**
+  - `/etc/.resolv.conf.systemd-resolved.bak`: when the floor installs systemd-resolved, its
+    postinst saved the `resolv.conf` the bootstrapper had copied from the build host. Every image
+    from that floor carried that host's nameserver and search domain; the published Debian base
+    has the GitHub runner's. The tree's finish now removes it.
+  - `/tmp/builder.log`: `virt-customize` writes the output of every command it runs in the guest
+    there, and the recipe's own cleanup of `/tmp` runs before the last one. On the tree path it
+    held grub's install output; on the cloud-image path, the whole recipe's output. The last
+    command in the guest now removes it, after the SELinux relabel.
+
+  The images already published keep both files until they are built again.
+
+- **A command still running when the binary is upgraded under it no longer
+  re-executes a path that is gone.** `install-system` replacing
+  `/usr/local/bin/delonix` during a long `delonix cluster create` left the
+  command's own path as `/usr/local/bin/delonix (deleted)`, the name the
+  kernel gives a replaced executable, and the second pass of `--net
+  <network>` handed that to `ip netns exec`: `exec of "/usr/local/bin/delonix
+  (deleted)" failed: No such file or directory`, and the kind node did not
+  start. Every re-exec of the running binary, and every path written into a
+  systemd unit (`boot`, `gitops`, `backup`, `system regulate`), now goes
+  through `delonix_node::own_exe()`, which names the installed binary again.
+  `scripts/arch_fitness.py` refuses a new raw `current_exe()` call.
+
+- **A rootless user without a subordinate range starts containers again.** When the
+  `newuidmap`/`newgidmap` helpers were installed, every container asked them for a range of
+  ids, whether or not `/etc/subuid` and `/etc/subgid` had a line for this account. Without
+  one, the range came from the fallback base 100000 and `newuidmap` refused it, so no
+  container started, a plain `alpine` included:
+  `newuidmap: uid range [1-65536) -> [100000-165535) not allowed`. The range is now asked for
+  only when both files grant one, as the image `USER` check already did. Otherwise the
+  container gets the single-uid map and runs as root inside, which is what the warning for an
+  image `USER` already said. Under that map the init no longer prints
+  `setgroups([]) failed — are the gids inside the mapped range?` on every start: the kernel
+  refuses `setgroups()` there by design (`/proc/<pid>/setgroups` is `deny`). Measured in a VM
+  with a user whose lines were removed.
 
 - **An image's owners layer is no longer stacked under an id map it was not built in
   (ADR-0125).** The layer's files are owned by host ids, and its key did not say which map

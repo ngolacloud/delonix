@@ -146,7 +146,7 @@ pub(crate) const TOP_DESTINATIONS: &[(&str, &str)] = &[
     ),
     (
         "volumes",
-        "one `kind: Volume` each, `<project>_<key>`; an external one is only referenced",
+        "one `kind: Volume` each, `<project>_<key>`, with `x-delonix-size` as its `quota`; an external one is only referenced",
     ),
     ("secrets", "refused with the service key that uses one"),
     ("configs", "refused with the service key that uses one"),
@@ -234,8 +234,9 @@ pub(crate) fn lower_stack_compose(
         out.push(doc(k::NETWORK, &default_net, serde_json::json!({}))?);
     }
     for (key, vol) in &compose.volumes {
+        let spec = volume_spec(key, vol)?;
         if !vol.external {
-            out.push(doc(k::VOLUME, &volume_names[key], serde_json::json!({}))?);
+            out.push(doc(k::VOLUME, &volume_names[key], spec)?);
         }
     }
 
@@ -1161,6 +1162,48 @@ mod tests {
         assert_eq!(seen, 13, "the templates directory");
     }
 
+    /// Every template's own `stack.yaml` translates with `manifest convert --to
+    /// k8s` and no refusal — the one it had was the size every PVC needs and a
+    /// compose volume cannot say, which `x-delonix-size` now says (owner
+    /// decision of 2026-12-13).
+    #[test]
+    fn every_template_stack_translates_to_kubernetes() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let tdir = entry.unwrap().path();
+            let (Ok(compose), Ok(stack)) = (
+                std::fs::read_to_string(tdir.join("compose.yaml")),
+                std::fs::read_to_string(tdir.join("stack.yaml")),
+            ) else {
+                continue;
+            };
+            let template = tdir.file_name().unwrap().to_string_lossy().into_owned();
+            seen += 1;
+            let render = |t: &str| {
+                t.replace("__NAME__", "app")
+                    .replace("__TLS_PORT__", "8443")
+                    .replace("__PORT__", "8080")
+                    .replace("__TEMPLATE_VERSION__", "1")
+            };
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("compose.yaml"), render(&compose)).unwrap();
+            std::fs::write(dir.path().join(".env"), "A=1\n").unwrap();
+            let docs =
+                crate::cmd::manifest::raw_docs(&render(&stack), "stack.yaml", Some(dir.path()))
+                    .unwrap_or_else(|e| panic!("{template}: {e}"));
+            let out = crate::cmd::k8s_convert::translate(&docs);
+            let refused: Vec<String> = out
+                .notes
+                .iter()
+                .filter(|n| n.refused)
+                .map(|n| format!("{} `{}`: {}", n.doc, n.field, n.text))
+                .collect();
+            assert!(refused.is_empty(), "{template}:\n{}", refused.join("\n"));
+        }
+        assert_eq!(seen, 13, "the templates directory");
+    }
+
     #[test]
     fn what_a_pod_cannot_say_is_refused_by_name() {
         for (body, says) in [
@@ -1194,6 +1237,52 @@ mod tests {
             assert!(
                 err.contains("compose service 'web': ") && err.contains(says),
                 "{body}: {err}"
+            );
+        }
+    }
+
+    /// `x-delonix-size` sizes the volume the same way on both paths — the
+    /// quota of the `kind: Volume` `compose up` creates and of the one the Stack
+    /// lowers to — in the engine's spelling whatever the file wrote.
+    #[test]
+    fn x_delonix_size_sizes_the_volume_on_both_paths() {
+        let text = "name: p\nservices:\n  web: { image: x, volumes: ['data:/d', 'logs:/l', 'bare:/b'] }\n\
+                    volumes:\n  data: { x-delonix-size: 1Gi }\n  logs: { x-delonix-size: 512m }\n  bare: {}\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("compose.yaml");
+        std::fs::write(&path, text).unwrap();
+        let (compose, project, base_dir, _) = load_compose(vec![path]).unwrap();
+        let up = translate_with(&compose, &project, &base_dir, &[], HostPorts::Declared).unwrap();
+        let lowered = lower_stack_compose("s", "compose.yaml", dir.path(), None).unwrap();
+        let quotas = |docs: &[ManifestDoc]| -> Vec<(String, String)> {
+            docs.iter()
+                .filter(|d| d.kind == k::VOLUME)
+                .map(|d| (d.metadata.name.clone(), y(&d.spec).trim().to_string()))
+                .collect()
+        };
+        let want = [
+            ("p_bare".to_string(), "{}".to_string()),
+            ("p_data".to_string(), "quota: 1g".to_string()),
+            ("p_logs".to_string(), "quota: 512m".to_string()),
+        ];
+        assert_eq!(quotas(&up.volume_docs), want, "compose up");
+        assert_eq!(quotas(&lowered), want, "the Stack");
+
+        for (vol, says) in [
+            (
+                "{ external: true, x-delonix-size: 1Gi }",
+                "on an external volume",
+            ),
+            (
+                "{ x-delonix-size: lots }",
+                "`x-delonix-size: lots` is not a size",
+            ),
+        ] {
+            let text = format!("name: p\nservices:\n  web: {{ image: x }}\nvolumes:\n  v: {vol}\n");
+            let err = lower(&text).unwrap_err().to_string();
+            assert!(
+                err.contains("volume 'v'") && err.contains(says),
+                "{vol}: {err}"
             );
         }
     }

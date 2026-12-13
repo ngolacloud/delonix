@@ -286,7 +286,62 @@ EXCEPTIONS = {
 # (`ip`, `nft`, `qemu-img`, `ssh`). What this counts is the engine re-running
 # ITS OWN binary, which is the hidden cycle ADR-0040 removes — every one of these
 # becomes a call into a use case, or a typed spec handed to delonix-launcher.
-SELF_EXEC = re.compile(r"current_exe\(\)|\bcli_bin\(\)|\bdelonix_bin\(\)")
+# `own_exe()` is the same act under its safe name (`delonix_node::own_exe`), so it
+# counts the same: swapping the spelling must not read as paying the debt. Its
+# own `fn` line is the definition, not a site.
+SELF_EXEC = re.compile(
+    r"current_exe\(\)|(?<!fn )\bown_exe\(\)|\bcli_bin\(\)|\bdelonix_bin\(\)"
+)
+
+# A raw `std::env::current_exe()` is the path the kernel names for the running
+# image, and after an upgrade under a running command that is
+# `/usr/local/bin/delonix (deleted)`: a path no file has. Measured 2026-12-13, a
+# `cluster create` that was running while `install-system` replaced the binary
+# handed that path to `ip netns exec`, and the kind node never started. Every
+# re-exec, and every path written into a unit, goes through
+# `delonix_node::own_exe()`. These are the calls that do neither, each with why.
+RAW_CURRENT_EXE = re.compile(r"\bcurrent_exe\(\)")
+RAW_CURRENT_EXE_ALLOWED = {
+    "crates/contexts/delonix-node/src/app/host.rs": "the definition of `own_exe` itself",
+    "crates/adapters/delonix-host/src/dispatch.rs": (
+        "reads only the parent directory, which a replaced binary keeps; the crate "
+        "sits below delonix-node and cannot call it"
+    ),
+    "crates/adapters/delonix-telemetry/src/telemetry.rs": (
+        "reads the file name once at start-up for the service label; the crate has "
+        "no delonix dependency"
+    ),
+    "crates/adapters/delonix-vm/src/lib.rs": "a test re-running its own test binary",
+    "bins/delonix-machine/src/main.rs": (
+        "the macOS machine binary checks its own code-signing entitlement; there is "
+        "no `(deleted)` marker on that kernel"
+    ),
+}
+
+
+def raw_current_exe() -> list[str]:
+    """Hard rule: no raw `std::env::current_exe()` outside the allowed list."""
+    bad: list[str] = []
+    files = sorted((ROOT / "crates").rglob("*.rs")) + sorted((ROOT / "bins").rglob("*.rs"))
+    for f in files:
+        rel = f.relative_to(ROOT).as_posix()
+        if "/tests/" in rel or rel in RAW_CURRENT_EXE_ALLOWED:
+            continue
+        text = code_only(f.read_text(encoding="utf-8", errors="replace"))
+        for i, line in enumerate(text.splitlines(), 1):
+            if RAW_CURRENT_EXE.search(line):
+                bad.append(
+                    f"{rel}:{i}: raw `current_exe()` — use `delonix_node::own_exe()`, "
+                    "which still names a file after an upgrade replaced the binary"
+                )
+    for rel in RAW_CURRENT_EXE_ALLOWED:
+        f = ROOT / rel
+        text = code_only(f.read_text(encoding="utf-8", errors="replace")) if f.exists() else ""
+        if not RAW_CURRENT_EXE.search(text):
+            bad.append(
+                f"{rel}: in RAW_CURRENT_EXE_ALLOWED but has no raw call any more — delete the entry"
+            )
+    return bad
 # A library does not write to the terminal; it emits `tracing`, and whoever
 # prints is the interface. The number is high because two classes of print cannot
 # be paid by swapping the macro — measured 2026-11-22, when the count was 121:
@@ -1304,6 +1359,7 @@ def main() -> int:
     bad += duplicate_context_traits()
     bad += oversize_crates(crate_lines)
     bad += name_convention()
+    bad += raw_current_exe()
 
     current = {
         "self_exec_sites": self_exec,

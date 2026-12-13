@@ -341,7 +341,7 @@ fn choose(
 /// when the opt-in finds nothing, which leaves an `exec` to fail with its own
 /// message.
 fn resolve_server(name: &str, install_hint: &str) -> Result<std::path::PathBuf> {
-    let beside_dir = std::env::current_exe()
+    let beside_dir = delonix_node::own_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.to_path_buf()));
     let opted_in = std::env::var(FROM_PATH_ENV).ok().as_deref() == Some("1");
@@ -397,7 +397,7 @@ pub(crate) fn exec_server(
         .env("DELONIX_ROOT", super::util::state_root())
         // The CLI a server runs back: THIS executable, not whichever `delonix`
         // the `PATH` finds first.
-        .envs(std::env::current_exe().ok().map(|p| ("DELONIX_BIN", p)))
+        .envs(delonix_node::own_exe().ok().map(|p| ("DELONIX_BIN", p)))
         .env("DELONIX_DISPATCH_VERSION", env!("CARGO_PKG_VERSION"))
         .exec();
     if err.kind() == std::io::ErrorKind::NotFound {

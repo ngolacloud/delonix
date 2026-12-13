@@ -1329,7 +1329,7 @@ fn run_appliance(
     // (`scratch-base.sh`, ADR-0110): a `delonix` found on PATH may be an
     // older install that does not know `BOOT firmware` for a scratch disk.
     // Set before the recipe's own `env:`, which may still override it.
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = delonix_node::own_exe() {
         cmd.env("DELONIX", exe);
     }
     let status = cmd
@@ -3071,21 +3071,29 @@ pub(crate) fn cmd_build(
     std::fs::create_dir_all(&work_dir)?;
     let work_qcow2 = work_dir.join("work.qcow2");
 
+    // A scratch golden has no base to download: the tree path builds the floor
+    // AND the recipe below in one go, where `virt-customize` used to run
+    // (ADR-0113 P3).
     let base = if from_scratch {
-        build_scratch_floor(store, distro, release, &work_dir)?
+        // Except for one question. The offline k8s recipe fetches the guest
+        // agent's closure from the distro archive, and for that it reads the
+        // floor's codename and what the floor already has, out of a disk. So
+        // the floor is built on its own first, to be read; the build with the
+        // recipe below then stacks the same layers from the cache.
+        if offline && !no_k8s {
+            let floor = build_scratch_floor(store, distro, release, &work_dir, Vec::new(), false)?;
+            std::fs::rename(&floor, &work_qcow2)?;
+        }
+        None
     } else {
-        match distro {
+        Some(match distro {
             Distro::Ubuntu => download_ubuntu_base(store, ubuntu_release)?,
             Distro::Debian => download_debian_base(store, debian_release)?,
             Distro::Rocky => download_rocky_base(store, rocky_release)?,
             Distro::Fedora => download_fedora_base(store, fedora_release)?,
-        }
+        })
     };
 
-    eprintln!(
-        "{}",
-        super::po::t("preparing the working image (flattened, no backing file)...")
-    );
     // **Grow BEFORE customizing, not after.** The disk used to grow at the end,
     // which serves the first-boot `growpart` but does nothing for the BUILD:
     // during `virt-customize` the guest still had the vendor's original size.
@@ -3099,9 +3107,11 @@ pub(crate) fn cmd_build(
     // A scratch floor is ALREADY the golden's size (`SIZE` in its recipe) and
     // its partitions are numbered in order, so neither the grow nor the grub
     // reinstall below has anything to fix: the work disk is the floor itself.
-    if from_scratch {
-        std::fs::rename(&base, &work_qcow2)?;
-    } else {
+    if let Some(base) = &base {
+        eprintln!(
+            "{}",
+            super::po::t("preparing the working image (flattened, no backing file)...")
+        );
         let parts = std::process::Command::new("virt-filesystems")
             .args(["-a", &base.to_string_lossy(), "--parts", "--long", "--csv"])
             .output()
@@ -3125,7 +3135,7 @@ pub(crate) fn cmd_build(
                 "-f",
                 "qcow2",
                 &work_qcow2.to_string_lossy(),
-                &format!("{}G", work_disk_gib(base_virtual_size(&base))),
+                &format!("{}G", work_disk_gib(base_virtual_size(base))),
             ],
         )?;
         run_tool(
@@ -3345,19 +3355,18 @@ pub(crate) fn cmd_build(
     // A scratch floor has no vendor file to point at: what repeats the build
     // is the floor's recipe, named instead of a checksum nobody could match
     // (an archive moves under the same suite, so two floors never hash alike).
-    let (base_name, base_sha256) = if from_scratch {
-        (
+    let (base_name, base_sha256) = match &base {
+        None => (
             format!("scratch (BOOTSTRAP {}:{release})", distro.as_str()),
             None,
-        )
-    } else {
-        (
+        ),
+        Some(base) => (
             base.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string(),
-            hex_sha256_file(&base).ok(),
-        )
+            hex_sha256_file(base).ok(),
+        ),
     };
     let manifest = build_manifest(&[
         ("DELONIX_IMAGE", tag.to_string()),
@@ -3460,27 +3469,41 @@ pub(crate) fn cmd_build(
         with_bootloader_reinstall(ops)
     };
 
-    let mut args = customize_args(&work_qcow2, &ops);
-    if offline {
-        // Without this, libguestfs starts passt and the appliance waits for a DHCP
-        // lease that never arrives on hosts where passt is broken (see AGENTS.md).
-        args.insert(0, "--no-network".to_string());
-    }
+    if from_scratch {
+        // The floor and the recipe on the tree path: one cached layer per
+        // operation, no appliance with a network.
+        let floor = build_scratch_floor(
+            store,
+            distro,
+            release,
+            &work_dir,
+            golden_groups(ops),
+            offline,
+        )?;
+        std::fs::rename(&floor, &work_qcow2)?;
+    } else {
+        let mut args = customize_args(&work_qcow2, &ops);
+        if offline {
+            // Without this, libguestfs starts passt and the appliance waits for a DHCP
+            // lease that never arrives on hosts where passt is broken (see AGENTS.md).
+            args.insert(0, "--no-network".to_string());
+        }
 
-    eprintln!(
-        "{}",
-        super::po::tf(
-            "running virt-customize ({n} step(s){net})...",
-            &[
-                ("n", &ops.len().to_string()),
-                ("net", if offline { ", no network" } else { "" }),
-            ],
-        )
-    );
-    run_tool(
-        "virt-customize",
-        &args.iter().map(String::as_str).collect::<Vec<_>>(),
-    )?;
+        eprintln!(
+            "{}",
+            super::po::tf(
+                "running virt-customize ({n} step(s){net})...",
+                &[
+                    ("n", &ops.len().to_string()),
+                    ("net", if offline { ", no network" } else { "" }),
+                ],
+            )
+        );
+        run_tool(
+            "virt-customize",
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        )?;
+    }
 
     // Read back the kernel version the customize steps recorded (see the
     // `/etc/delonix-kernel-version` step in `common_customization_steps`) —
@@ -4070,15 +4093,18 @@ pub(crate) fn scratch_floor_vmfile(distro: Distro, release: &str) -> String {
     )
 }
 
-/// Builds the floor ([`scratch_floor_vmfile`]) with the SAME builder a Vmfile
-/// uses, then takes its disk out of the store: the floor is an intermediate,
-/// not an image anyone asked for, and leaving it registered would put a
-/// `delonix-floor` in every `vm image ls` after a golden build.
+/// Builds the floor ([`scratch_floor_vmfile`]) and the golden recipe's
+/// operations after it with the SAME builder a Vmfile uses, then takes the
+/// disk out of the store: it is the golden's work disk, not an image anyone
+/// asked for, and leaving it registered would put a `delonix-floor` in every
+/// `vm image ls` after a golden build.
 fn build_scratch_floor(
     store: &VmImageStore,
     distro: Distro,
     release: &str,
     work_dir: &Path,
+    recipe: Vec<super::vmfile::OpGroup>,
+    offline: bool,
 ) -> Result<PathBuf> {
     let vf = super::vmfile::parse(&scratch_floor_vmfile(distro, release))?;
     let tag = format!(
@@ -4087,12 +4113,14 @@ fn build_scratch_floor(
         release,
         std::process::id()
     );
-    super::vmfile::build_parsed(
+    super::vmfile::build_parsed_with(
         store,
         &vf,
         work_dir,
         &tag,
         super::vmfile::BuildOpts::new(false, true),
+        &recipe,
+        offline,
     )?;
     let floor = work_dir.join("floor.qcow2");
     let moved = std::fs::rename(store.qcow2_path(&tag), &floor);
@@ -4107,6 +4135,40 @@ fn build_scratch_floor(
     store.remove_meta(&tag)?;
     moved?;
     Ok(floor)
+}
+
+/// The golden recipe as tree layers: one per operation, so a change late in
+/// the recipe (the `delonix` binary of a new commit) rebuilds only from there.
+/// The label is what the progress line shows: the command's first line, a
+/// copy's file and where it lands, and for a password only whose it is.
+pub(crate) fn golden_groups(ops: Vec<CustomizeOp>) -> Vec<super::vmfile::OpGroup> {
+    ops.into_iter()
+        .map(|op| super::vmfile::OpGroup {
+            label: golden_label(&op),
+            ops: vec![op],
+        })
+        .collect()
+}
+
+fn golden_label(op: &CustomizeOp) -> String {
+    const MAX: usize = 60;
+    match op {
+        CustomizeOp::RunCommand(c) => {
+            let first = c.lines().next().unwrap_or("").trim();
+            let cut: String = first.chars().take(MAX).collect();
+            if cut.len() < first.len() || c.lines().nth(1).is_some() {
+                format!("RUN {cut}…")
+            } else {
+                format!("RUN {cut}")
+            }
+        }
+        CustomizeOp::CopyIn(src, dir) => format!(
+            "COPY {} {dir}",
+            src.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        CustomizeOp::Password { user, .. } => format!("PASSWORD {user}"),
+        CustomizeOp::RootPassword(_) => "PASSWORD root".to_string(),
+    }
 }
 
 fn with_bootloader_reinstall(ops: Vec<CustomizeOp>) -> Vec<CustomizeOp> {
@@ -5645,7 +5707,7 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
         return Ok((p, "--cri-bin"));
     }
     // Next to the current `delonix` (normal install, release).
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = delonix_node::own_exe() {
         if let Some(dir) = exe.parent() {
             let candidate = dir.join("delonix-cri");
             if candidate.exists() {
@@ -5809,7 +5871,7 @@ pub(crate) fn resolve_delonix_bin(explicit: Option<PathBuf>) -> Result<PathBuf> 
     if let Some(p) = explicit {
         return Ok(p);
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = delonix_node::own_exe() {
         if exe.exists() {
             return Ok(exe);
         }
@@ -6334,7 +6396,10 @@ fn install_bin_ops(src: &Path, name: &str) -> Vec<CustomizeOp> {
             super::remote::shell_quote(&format!("/usr/local/bin/{base}"))
         )));
     }
-    ops.push(CustomizeOp::RunCommand(format!("chmod +x {dst}")));
+    // 0755, not `+x`: the copy keeps the source's mode, and a binary built
+    // under a 0002 umask is 0775 — a group-writable engine in an official
+    // image (measured on a P3 golden built on a desktop, 2026-12-13).
+    ops.push(CustomizeOp::RunCommand(format!("chmod 0755 {dst}")));
     ops
 }
 
@@ -6803,6 +6868,16 @@ $3 !~ /^(vfat|msdos|exfat|ntfs|ntfs3|iso9660|udf|swap|tmpfs|none)$/ {print $2}' 
 setfiles -F /etc/selinux/${SELINUXTYPE:-targeted}/contexts/files/file_contexts $p; \
 else touch /.autorelabel; fi; fi";
 
+/// Where `virt-customize` writes the output of every `--run-command` inside the
+/// guest: each one runs under `exec >>/tmp/builder.log 2>&1` (read off
+/// libguestfs 1.52's binary), and nothing takes the file out. A recipe's own
+/// cleanup of `/tmp` runs before the last command writes to it, so every image
+/// built with an appliance step shipped it: grub's install output on the tree
+/// path, the whole recipe's output on the cloud-image path (ADR-0113 P3,
+/// 2026-12-13). The last command removes it after the relabel, which writes
+/// to it too; removing a file changes no label.
+pub(crate) const GUEST_BUILD_LOG: &str = "/tmp/builder.log";
+
 /// The `PATH` every step inside the guest runs with.
 ///
 /// Measured, not assumed: a `RUN echo "$PATH"` in a build on this engine
@@ -6848,10 +6923,11 @@ pub(crate) fn customize_args(disk: &Path, ops: &[CustomizeOp]) -> Vec<String> {
             }
         }
     }
-    // Last, and after everything the caller asked for.
+    // Last, and after everything the caller asked for. The log goes with it:
+    // see [`GUEST_BUILD_LOG`].
     args.push("--run-command".into());
     args.push(format!(
-        "export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD}"
+        "export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD} && rm -f {GUEST_BUILD_LOG}"
     ));
     // …and libguestfs's own pass is then only in the way: it would re-create
     // the `/.autorelabel` this step exists to make unnecessary, buying a slow
@@ -7696,6 +7772,43 @@ mod tests {
     }
 
     use super::*;
+
+    /// The golden recipe on the tree path (ADR-0113 P3): one layer per
+    /// operation, in order, each labelled by what it does and never by a
+    /// password.
+    #[test]
+    fn the_golden_recipe_becomes_one_tree_layer_per_operation() {
+        let long = format!("apt-get install -y {}", "pkg ".repeat(30));
+        let ops = vec![
+            CustomizeOp::RunCommand("mkdir -p /tmp/k8s-debs".into()),
+            CustomizeOp::RunCommand(long.clone()),
+            CustomizeOp::RunCommand("printf a\nprintf b".into()),
+            CustomizeOp::CopyIn(PathBuf::from("/host/x/delonix"), "/usr/local/bin".into()),
+            CustomizeOp::Password {
+                user: "delonix".into(),
+                password: "s3cret".into(),
+            },
+            CustomizeOp::RootPassword("t0p".into()),
+        ];
+        let groups = golden_groups(ops.clone());
+        let labels: Vec<&str> = groups.iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(labels[0], "RUN mkdir -p /tmp/k8s-debs");
+        assert!(labels[1].starts_with("RUN apt-get install -y pkg") && labels[1].ends_with('…'));
+        assert!(
+            labels[1].chars().count() <= "RUN ".len() + 60 + 1,
+            "{}",
+            labels[1]
+        );
+        assert_eq!(labels[2], "RUN printf a…");
+        assert_eq!(labels[3], "COPY delonix /usr/local/bin");
+        assert_eq!(labels[4], "PASSWORD delonix");
+        assert_eq!(labels[5], "PASSWORD root");
+        for l in &labels {
+            assert!(!l.contains("s3cret") && !l.contains("t0p"), "{l}");
+        }
+        let back: Vec<CustomizeOp> = groups.into_iter().flat_map(|g| g.ops).collect();
+        assert_eq!(back, ops);
+    }
 
     /// Finding 8: a tool is looked for in the PATH it is given; a directory
     /// entry that is not an executable file does not count.
@@ -9433,7 +9546,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             .expect("the copied binary is renamed to delonix");
         let chmod = cmds
             .iter()
-            .position(|c| *c == "chmod +x /usr/local/bin/delonix")
+            .position(|c| *c == "chmod 0755 /usr/local/bin/delonix")
             .expect("and made executable");
         assert!(mv < chmod, "renamed before the chmod: {cmds:?}");
         // The CRI pair takes the same path.
@@ -10498,9 +10611,9 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             .collect();
         assert!(cmds
             .iter()
-            .any(|c| c.contains("chmod +x /usr/local/bin/delonix-cri")));
+            .any(|c| c.contains("chmod 0755 /usr/local/bin/delonix-cri")));
         assert!(
-            cmds.contains(&"chmod +x /usr/local/bin/delonix"),
+            cmds.contains(&"chmod 0755 /usr/local/bin/delonix"),
             "without the execute bit the binary is there and still does not run"
         );
     }
@@ -10665,10 +10778,20 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             args[args.len() - 3..],
             [
                 "--run-command".to_string(),
-                format!("export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD}"),
+                format!(
+                    "export PATH={GUEST_RUN_PATH}; {SELINUX_RELABEL_CMD} && rm -f {GUEST_BUILD_LOG}"
+                ),
                 "--no-selinux-relabel".to_string()
             ],
             "the SELinux relabel must close every build: {args:?}"
+        );
+        // …and virt-customize's own log of the steps goes after it, in the
+        // same command: a step of its own would write the log again.
+        assert_eq!(GUEST_BUILD_LOG, "/tmp/builder.log");
+        let last = &args[args.len() - 2];
+        assert!(
+            last.find(SELINUX_RELABEL_CMD).unwrap() < last.find("rm -f /tmp/builder.log").unwrap(),
+            "{last}"
         );
         // …and it must relabel the guest's OTHER mountpoints, not just `/`.
         // Measured: with `/` alone, Fedora's `/home` subvolume was missed and

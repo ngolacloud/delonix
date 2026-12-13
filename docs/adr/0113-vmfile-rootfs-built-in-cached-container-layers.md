@@ -1,7 +1,10 @@
 # ADR-0113: A `FROM scratch` Vmfile builds its root filesystem in containers, one cached layer per step, and becomes a disk only at the end
 
 - **Status:** **Accepted** (2026-12-11, by the owner) — P1 built and measured on 2026-12-13
-  (see "P1 — result"); P2 built and proven the same day (see "P2 — result"); P3 not started.
+  (see "P1 — result"); P2 built and proven the same day (see "P2 — result"); P3 closed the same
+  day: the five `vm-image.yml` goldens build on the tree path, proven on this desktop and on the
+  GitHub runner (see "P3 — first slice"), and the `images/` recipes that are `FROM scratch` build
+  and boot on it. The appliances are not P3, by the owner's choice (see "P3 — closed").
   Proposed
   on 2026-12-04, and Spike S2 was measured on 2026-12-06 (see "Spike S2 — result"). On 2026-12-11
   the owner gave the GO, choosing this path so that VM images are published and pulled by layer
@@ -286,6 +289,161 @@ One thing it showed that is not P2's: the binary was mode 0775. A `delonix build
 under the invoking session's umask (0002 on this desktop), where Docker's runs under 0022. That is
 a defect of `delonix build` itself, measured on its own (`RUN touch /f` gives 0664), and left to
 its own change.
+
+## P3 — first slice: the `vm-image.yml` goldens (2026-12-13)
+
+Until P3 a `--from-scratch` golden was half on the tree path. The floor (`BOOTSTRAP`, `KERNEL`,
+`INITRD`, `BOOT firmware`) was built by P1, and then the golden recipe ran on the finished disk
+in `virt-customize`, with passt as the appliance's network. That is why the workflow built passt
+from source: the runner's own refuses libguestfs.
+
+Now the recipe is handed to the same builder as more lines of the floor's last stage
+(`vmfile::build_parsed_with`):
+- `golden_groups` makes each recipe operation one cached layer of the tree, keyed like a Vmfile
+  line;
+- they run in a chroot, after the floor's lines and after grub's packages;
+- the disk is made once, at the end;
+- no `virt-customize` runs the recipe;
+- the appliance that remains runs without a network. It writes grub to the disk and, on rpm,
+  relabels SELinux.
+
+What changed to get there:
+- **`BOOT firmware` split in two.** grub's packages are a tree layer
+  (`vmfile_kernel::bootloader_packages_op`, cached like any other line). Only `grub-install` and
+  `grub-mkconfig` stay in the appliance, which now always gets `--no-network`. This applies to
+  every `FROM scratch` Vmfile, not only the goldens. On rpm, the copy of the kernel into `/boot`
+  moved into the same tree layer: the recipe records the kernel version from `/boot`, and with
+  the copy in the appliance rocky:9 recorded an empty `/etc/delonix-kernel-version`.
+- **grub's packages before the recipe.** The recipe writes the image's package inventory, and
+  grub belongs in it. With grub's packages after the recipe, Debian listed 215 packages of 229.
+- **`--offline` holds on the tree.** The recipe's commands run in a network namespace with nothing
+  in it (`CHROOT_SH`, 4th argument `off`). A cache entry made with the network is never reused by
+  an offline build.
+- **The offline k8s recipe still reads a disk.** It fetches the guest agent's closure from the
+  archive with the floor's codename and installed packages, so it builds the floor on its own
+  first. The build with the recipe then stacks the floor's layers from the cache.
+- **One line of progress on a terminal.** The k8s golden has 77 operations. On a live terminal
+  they are one line, renamed as it goes, as `delonix build` shows a stage:
+  `golden recipe (19 steps, 19 from the cache)`. Off a terminal (a CI log), each operation keeps
+  its own line.
+- **`chmod 0755` instead of `chmod +x`** for the binaries the golden installs. The copy keeps the
+  source's mode, and a binary built under a 0002 umask came out 0775.
+- **`vm-image.yml`:**
+  - passt is only built for a `--no-k8s` build from the cloud image;
+  - a step prepares the runner for the tree: a subordinate id range, `uidmap`, `fdisk`, and
+    `kernel.apparmor_restrict_unprivileged_userns=0`;
+  - a `publish` input (default true) can turn the push off, to build and probe only.
+
+### The five goldens, built and booted (on this desktop)
+
+Each was built with `vm image build --from-scratch` by the branch's binary, booted by BIOS on
+libvirt and by UEFI on Cloud Hypervisor, and compared file by file with the image published
+under the same tag (the P1 comparator, `guestfish tar-out` with owners, xattrs and labels).
+
+| golden | build | boot BIOS / UEFI | packages (published → new) | file by file |
+|---|---|---|---|---|
+| `delonix-vm-base:debian-trixie` | 118 s (floor cached); **78 s warm** | 26 s / 20 s | 229 → 229, same versions | 0 type, mode, link, device, capability, label differences |
+| `delonix-vm-base:ubuntu-24.04` | 249 s (`BOOTSTRAP` 1 m 12 s) | 24 s / 20 s | 229 → 229, 3 newer versions | as above |
+| `delonix-vm-base:rocky-9` | 236 s (floor cached) | 22 s / 42 s, SELinux Enforcing | 255 → 255, 19 newer versions | as above; the 19 newer versions (the kernel, openssl, glibc…) account for every content, link and path difference |
+| `delonix-vm-base:fedora-44` | 988 s cold (builder 2 m 23 s, `BOOTSTRAP` 4 m 39 s, `KERNEL` 3 m 49 s) | 27 s / 45 s, SELinux Enforcing | 243 → 243, 15 newer versions | as above, and one label: `/etc/resolv.conf` is now `net_conf_t`, the policy's own, where the published one had `etc_t` |
+| `delonix-vm-k8s:1.37` (`--offline`) | 505 s, the floor probe included | 36 s / 33 s | 250 → 251 | `kubeadm init --cri-socket=unix:///run/delonix-cri.sock` rc 0 in 24 s, node registered with `delonix://0.2.1` |
+
+A rootless `delonix run --rm alpine echo` inside the VM:
+- printed `rootless-ok` on the Debian, Ubuntu and Fedora bases;
+- on Rocky 9 could not start, because the desktop's binary asks for `GLIBC_2.39`. `vm-image.yml`
+  builds it on ubuntu-22.04 for exactly that reason;
+- on the k8s golden has no `slirp4netns`, like the published one: that image runs containers
+  through `delonix-cri`, as root.
+
+The differences that are not the archive's:
+- **Owners.** On the published images, everything `virt-customize --copy-in` put in belongs to
+  uid 1001, the GitHub runner's account: the binaries, the `delonix-cri` unit and the k8s
+  golden's pre-seeded image store. On the tree they are root's, as P1 found for `COPY`.
+- **The k8s golden's extra package.** `lsb-release` is part of the apt floor since ADR-0110's
+  finding 9 (cloud-init's apt module reads the codename from it). The published k8s golden
+  predates that, and the published base already has it.
+- **Modes.** On the k8s golden, the files copied from this desktop (the pre-seeded blobs, the
+  `delonix-cri` unit) are 0664/0775, because the copy keeps the source's mode and this desktop's
+  umask is 0002. The published images and a runner build have 0644/0755. The old path kept modes
+  the same way.
+
+Found and left to their own change: both paths ship `/tmp/builder.log` (`virt-customize`'s own log
+inside the guest) and `/etc/.resolv.conf.systemd-resolved.bak`. The second is the build host's
+resolver configuration, saved by systemd-resolved's postinst: on the published Debian base it is
+the Azure runner's search domain. Both were taken out later the same day: the tree's finish
+removes the `.bak`, and the last command inside the guest removes the log after the relabel. The
+images already published keep them until they are built again.
+
+### On the GitHub runner (2026-12-13)
+
+`vm-image.yml` ran from the branch's head (`7733a9b74`) with `publish` off, once per golden. The
+tree's prerequisites step gave the runner a subordinate range, overlayfs ran in the user
+namespace, and every golden was built by the tree path and booted by the workflow's own probe.
+The login and push steps were skipped.
+
+| golden | run | the build step | boot probe BIOS / UEFI | packages |
+|---|---|---|---|---|
+| `delonix-vm-base:debian-trixie` | 49168072755 | 70 s | kernel at ~4 s / ~4 s | 229 |
+| `delonix-vm-base:ubuntu-24.04` | 49168081826 | 109 s | ~4 s / ~4 s | 229 |
+| `delonix-vm-base:rocky-9` | 49168090688 | 159 s | ~4 s / ~4 s | 255 |
+| `delonix-vm-base:fedora-44` | 49168099503 | 103 s | ~6 s / ~4 s | 243 |
+| `delonix-vm-k8s:1.37` (`--offline`) | 49167631216 | 160 s | ~4 s / ~4 s | 251 |
+
+The package counts are the ones the desktop build gave. The runner is faster than this desktop
+because its network is: Fedora's cold build took 988 s here and 103 s there. No step ran
+`virt-customize` on the recipe; the word appears in the log only in the comments of the tools
+step. Publishing is the same workflow with `publish` on, and needs no change.
+
+## P3 — closed: the `images/` recipes, and what P3 does not cover (2026-12-13)
+
+On 2026-12-13 the owner chose to close P3 here. It does not take on the appliances, for the
+reasons below.
+
+**The `images/` recipes that are this ADR's.** The four distro recipes (`images/{debian,ubuntu,
+rocky,fedora}/vm.yaml`) and `images/samba/Vmfile` are `FROM scratch`, and P1 already put them on
+the tree path. Three of them were built again by the develop binary after P3's first slice
+(`cfc1b6f23`), with this desktop's tree cache, and booted on both backends:
+
+| recipe | build | steps from the cache | boot Cloud Hypervisor (UEFI) / libvirt (BIOS) |
+|---|---|---|---|
+| `images/debian/vm.yaml -t trixie` | 127 s | 1 of 25 (`BOOTSTRAP`) | 20 s / 27 s |
+| `images/ubuntu/vm.yaml -t 24.04` | 128 s | 1 of 25 (`BOOTSTRAP`) | 29 s / 35 s |
+| `images/rocky/vm.yaml -t 9` | 193 s | 24 of 25 | 150 s / 104 s, SELinux Enforcing |
+
+Every boot ended with cloud-init `done`, the system `running`, no failed unit, and its own
+machine-id. Rocky's boots are slower than P1's 40 s / 26 s because the desktop was at load 47
+from other builds; the build itself did not change.
+
+`images/samba/Vmfile` and `images/fedora/vm.yaml` were not built again: the disk had 10 GiB left.
+Both are proven on the tree path by P1 (see "P1 — result"). `samba` boots `BOOT direct`, so P3's
+split of `BOOT firmware` does not reach it. Fedora's floor with `BOOT firmware` and the split is
+the `delonix-vm-base:fedora-44` golden, built and booted on the runner above.
+
+**The vendor appliances (`vm-appliances.yml`): OPNsense, Proxmox (pve, pbs, pmg, pdm), TrueNAS.**
+Each image is the vendor's own artifact:
+- OPNsense publishes a pre-installed disk (the `nano` variant, FreeBSD), and the build is a
+  verified download and a `qemu-img convert`;
+- Proxmox's builder runs the vendor's automated installer from its ISO, with an answer file,
+  against an empty disk in QEMU;
+- TrueNAS's builder boots the vendor's ISO and drives its installer (`truenas_install.py`).
+
+The tree path assembles a Linux tree from a distro's archive. Putting these images in layers
+would mean replacing the vendor's artifact or installer with our own assembly, which makes a
+different product. They stay as they are.
+
+**The six software appliances: glpi, wazuh, monitoring, carbonio, freepbx, openstack.** Their
+base is `scripts/appliances/scratch-base.sh`, a `FROM scratch` Vmfile, so it has been built by
+the tree path since P1. What they install runs in the booted VM from a cloud-init seed, because
+the steps need running services:
+- GLPI starts MariaDB (`systemctl enable --now mariadb`) and imports its schema with `mysql`;
+- Carbonio starts and restarts PostgreSQL;
+- OpenStack runs `kolla-ansible bootstrap-servers` and pulls its images through Docker.
+
+A chroot has no init to run them. No workflow builds these appliances: `vm image build -f
+images/<name>/vm.yaml` runs the builder on a host that has the RAM and disk.
+Moving their install onto the tree (packages as layers, the steps that need services on first
+boot or in the guest) would change how each appliance behaves. That is a decision of its own,
+not this ADR's.
 
 ## Phases
 
