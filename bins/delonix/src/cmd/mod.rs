@@ -124,6 +124,7 @@ pub mod vmfile;
 pub mod vmfile_bootstrap;
 pub mod vmfile_kernel;
 pub mod vmfile_slim;
+pub mod vmfile_tree;
 pub mod vmimage;
 pub mod vmspec;
 pub mod vmspec_small;
