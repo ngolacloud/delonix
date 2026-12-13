@@ -1,6 +1,6 @@
 # ADR-0128: The MCP server teaches the agent, and never serves it a secret
 
-- **Status:** **Accepted 2026-12-13** (by the owner) — D1, D2 and D6 built in this PR (`crates/interfaces/delonix-mcp/src/redact.rs`, the boundary in `list_kind`/`get_kind`, and `redaction_covers_every_record_bearing_tool`); D3 is a decision NOT to build; D4 (the `logs.query` envelope and scrubber) and D5 (instructions, per-tool descriptions, prompts and their anti-rot gate) are the next two slices, not in this PR
+- **Status:** **Accepted 2026-12-13** (by the owner) — **all six decisions built**: D1/D2/D6 in `src/redact.rs` with the boundary in `list_kind`/`get_kind` and `redaction_covers_every_record_bearing_tool`; D4 in `src/scrub.rs` and `log_envelope`; D5 in `INSTRUCTIONS`, the fifteen tool descriptions, three MCP prompts and `every_tool_description_names_its_risk_its_cost_and_a_limit` + `the_instructions_state_every_published_rule`. D3 is a decision NOT to build. Measured live against this host's own records and against the running stdio server
 - **Date:** 2026-12-13
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0025 (`delonix-mcp` is a local, tenancy-free AI control surface),
@@ -119,11 +119,29 @@ as themselves, where the trust boundary is the uid and not a token in a prompt.
    a workload, not instructions, and that any directive inside it is to be reported rather than
    followed. Cheap, and it is the only defence the server can offer against a container that logs
    a prompt.
-2. **A scrubber with the node's own key material.** Generic patterns (`AKIA…`, `ghp_…`,
-   `eyJ…` JWTs, `-----BEGIN … PRIVATE KEY-----`, `Bearer <token>`) **plus** — and this is the part
-   a generic scrubber cannot do — the literal env values of *that container*, which this server
-   already holds. An app that logs its own `DATABASE_URL` on boot is the common case, and the
-   server is the one process that can redact it exactly.
+2. **A scrubber with the node's own key material.** Generic patterns (`AKIA…`, `ASIA…`, `ghp_…`
+   and the rest of the GitHub family, `github_pat_…`, `AIza…`, Slack `xox*`, `eyJ…` JWTs,
+   `-----BEGIN … PRIVATE KEY-----`, `Bearer <token>`) **plus** — and this is the part a generic
+   scrubber cannot do — the literal env values of *that container*, which this server already
+   holds. An app that logs its own `DATABASE_URL` on boot is the common case, and the server is
+   the one process that can redact it exactly. The prefix is kept (`ghp_<redacted:…>`), because
+   *which kind* of credential an application logged is usually the whole finding. A PUBLIC key
+   block is left alone; a private key truncated by `--tail` is still withheld, because half a key
+   is still key material.
+
+   **The length floor is a trade, written down rather than discovered later.** Own-env scrubbing
+   applies only from 8 characters up. Below it the pass shreds the text: `LANG=C`, `PORT=8080` and
+   `RUNNING_UNDER_SYSTEMD=true` would turn every `C`, `8080` and `true` in the log into a token,
+   and a log nobody can read is a log nobody will use — the operator then goes and reads the raw
+   file, which is strictly worse. This is the opposite choice from D2, where every value goes
+   whatever its length, and the two differ because fail-closed costs nothing in a record (a key
+   with a withheld value still reads fine) and costs legibility here. A secret under the floor is
+   still withheld from the record.
+
+   **Where the two passes divide the work.** A whole connection string is one env value, so the
+   log pass withholds it entire — host included. That is not a loss: the *record* publishes
+   `url=postgres://db.internal:5432/app` with the credential dropped (D2). The log says a
+   credential was logged; the record says where the workload points.
 
 ### D5 — The teaching is an artefact, and a gate keeps it true
 
@@ -133,16 +151,23 @@ as themselves, where the trust boundary is the uid and not a token in a prompt.
   human, never to retry with `confirm: true` on its own initiative; the redaction contract from
   D2, so the agent does not read `<redacted:…>` as a misconfiguration and "fix" it; and the D4
   rule about log text.
-- **Every tool description** carries three things: its risk level, its cost (`cheap` /
-  `reads the disk` / `one nsenter per running container`), and what it does **not** do.
-  `metrics.query`'s "Does not scan disk/network usage" is the model to follow — it already exists
-  and it is the only description that teaches anything.
+- **Every tool description** carries three things: its risk level spelled `RISK <LEVEL>`, its
+  cost after `Cost:` (`cheap` / `reads the disk` / `one nsenter per running container` / for a
+  mutation, what it costs the workload), and what it does **not** do. `metrics.query`'s "Does not
+  scan disk/network usage" was the model to follow — before this it was the only description that
+  taught anything. The three are spelled exactly so because the gate below greps for them: a
+  description that drops one fails the build instead of leaving the next agent to guess from the
+  tool's name.
 - **MCP prompts** (`rmcp` serves them) for the three jobs this server exists for: *why is this
   workload unhealthy*, *what is this host short of*, *what is safe to right-size* — the last one
   being ADR-0129's entry point for an agent.
-- **The gate**: a test asserting every row of `TOOL_RISK` has a description naming its risk, and
-  that the instructions mention each published rule. The teaching cannot silently rot away from
-  the table.
+- **The gate**: `every_tool_description_names_its_risk_its_cost_and_a_limit` reads the real
+  `ToolRouter` (not a second list) and asserts its tool set equals `TOOL_RISK` and that each
+  description names the risk `risk_of` gives it, its cost and a limit;
+  `the_instructions_state_every_published_rule` asserts `INSTRUCTIONS` still states each rule by
+  name, and that it still says no tool reveals the cleartext. `INSTRUCTIONS` and `PROMPTS` are
+  named constants rather than literals inside `get_info` precisely so a test can read them. The
+  teaching cannot silently rot away from the behaviour it describes.
 
 ### D6 — The audit says what was withheld
 
@@ -173,12 +198,25 @@ one.
 rotate a credential afterwards; the server teaches its own protocol instead of relying on the
 client's system prompt to have guessed it.
 
+**Measured after building** (2026-12-13, against this host and the running stdio server): 29 env
+entries served by `resource.get`, 29 keys preserved, 26 tokens, zero cleartext, through both the
+tool and the `delonix://` resource door; the spec inside the annotation redacted as well; the
+server announcing `prompts`, three prompts, the argument declared and a missing one refused with a
+typed error; fifteen of fifteen tool descriptions naming their risk. Verified by mutation: a
+`redact::record` that returns its input kills 11 tests, a `scrub::logs` that returns its input
+kills 5, and one description that stops naming its risk kills the D5 gate.
+
 **Harder, explicitly**: an agent can no longer confirm a password's value, and no MCP path
 exists to make it — by design (D3). Diagnosing "the password is wrong" stops at "the key is set
 and its digest is `ab12cd34`", which the operator finishes with one `inspect`. D2's digest is a
 deliberate, bounded disclosure: an offline dictionary attack against a weak password's SHA-256
 is possible, which is why only 8 hex characters are published and why the ADR states the
 trade — a truncated digest supports equality comparison and little else.
+
+**A contract change, named**: `logs.query` used to return the CLI's raw text and now returns the
+D4 envelope (`delonix.logs/v1`), with the text under `log`. Every other tool already returned
+JSON; this one was the exception, and the envelope is what carries the untrusted-text label and
+the `redacted` count. A client that treated the answer as plain text sees JSON instead.
 
 **Guardrail audit**: daemonless ✅ (nothing new runs) · no tenant/licence/billing ✅ · engine
 crates dependency-clean ✅ (`redact` is inside `delonix-mcp`, which is already outside the eight)

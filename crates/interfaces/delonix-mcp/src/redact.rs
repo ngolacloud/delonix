@@ -70,7 +70,7 @@ const SENSITIVE_FLAG_STEMS: &[&str] = &[
 /// equality comparison D2 exists for and little else. The trade is written down
 /// in the ADR — a truncated digest of a weak password is attackable offline, and
 /// that is the reason the published prefix is short rather than the whole digest.
-fn digest8(value: &str) -> String {
+pub(crate) fn digest8(value: &str) -> String {
     let mut h = Sha256::new();
     h.update(value.as_bytes());
     format!("{:x}", h.finalize())[..8].to_string()

@@ -10921,3 +10921,26 @@ secrets with values.
 - **There is no reveal tool, and that is the decision.** A `Privileged`-risk `secret.reveal` would
   be one `confirm: true` away from the cleartext, and that `confirm` is produced by the model, not
   by a human — ADR-0025's confirm gate guards an accidental mutation, not a persuaded agent.
+- **Scrubbing a LOG is the opposite trade from redacting a RECORD.** The second pass over
+  `logs.query` replaces the container's own env values by literal match — the part no generic
+  scrubber can do, since the server is the one process that holds them. But it applies only from
+  8 characters up: scrubbing every value turns every `C`, `8080` and `true` in the text into a
+  token, and a log nobody can read sends the operator to the raw file, which is strictly worse.
+  Fail-closed costs nothing in a record (a key with a withheld value still reads fine) and costs
+  legibility here. Write the floor down as a decision; it looks like a gap otherwise.
+- **The two passes divide the work, and neither is complete alone.** A whole connection string is
+  ONE env value, so the log pass withholds it entire, host included. That is not a loss: the
+  record publishes `url=postgres://db.internal:5432/app` with the credential dropped. The log says
+  a credential was logged; the record says where the workload points. A test that expected the
+  host to survive in the log was the test being wrong, not the code.
+- **Teaching an agent only counts if a test can read it.** `INSTRUCTIONS` and `PROMPTS` are named
+  constants, not literals inside `get_info`, so `the_instructions_state_every_published_rule` and
+  `every_tool_description_names_its_risk_its_cost_and_a_limit` can assert on them — the latter
+  reading the real `ToolRouter`, never a second list. Each description spells `RISK <LEVEL>`,
+  `Cost:` and a limit in exactly those words BECAUSE the gate greps for them. Before this, the
+  code knew every tool's risk (`TOOL_RISK`), cost (doc comments) and danger (`logs_query`'s own
+  comment about attacker-controlled text) and none of it reached the agent.
+- **`logs.query` changed its contract and the ADR says so.** It returned the CLI's raw text and
+  now returns a `delonix.logs/v1` envelope with the text under `log`. Every other tool already
+  returned JSON; this was the exception, and the envelope is what carries the untrusted-text label
+  and the `redacted` count.
