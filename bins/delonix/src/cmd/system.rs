@@ -1457,7 +1457,7 @@ fn cmd_finops(
             delonix_linux::finops::retain_since(&root, horizon)?;
         }
 
-        let rows = finops_rows(&root, &all);
+        let rows = delonix_linux::finops::rows(&root, &all);
         // The findings come from the SAME ledger the rows print, and from a
         // pure function over it (ADR-0129 D3): the evidence and the verdict
         // reach the operator together, because a recommendation whose numbers
@@ -1711,58 +1711,6 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
     Ok(())
 }
 
-/// One row per workload: what the ledger holds for it, and the quantities its
-/// oldest and newest samples bound.
-///
-/// A workload with fewer than two samples reports its count and NO quantity —
-/// one sample bounds nothing, and publishing a zero there would read as "used
-/// nothing", which is the `unmeasured`-not-zero promise this engine already
-/// makes elsewhere.
-fn finops_rows(
-    root: &std::path::Path,
-    all: &[delonix_compute::Container],
-) -> Vec<serde_json::Value> {
-    all.iter()
-        .map(|c| {
-            let samples = delonix_linux::finops::read(root, &c.id);
-            let mut row = serde_json::json!({
-                "name": c.name,
-                "id": c.id,
-                "samples": samples.len(),
-                "cpus": c.cpus,
-                "memory_max": c.memory_max,
-            });
-            match (samples.first(), samples.last()) {
-                (Some(first), Some(last)) if samples.len() >= 2 => {
-                    row["window_seconds"] = serde_json::json!(last.at_unix - first.at_unix);
-                    match last.core_seconds_since(first) {
-                        Some(cs) => row["core_seconds"] = serde_json::json!(cs),
-                        None => {
-                            row["unmeasured"] = serde_json::json!(
-                                "the workload restarted inside the window; its counters reset"
-                            )
-                        }
-                    }
-                    if let Some(bs) = last.byte_seconds_since(first) {
-                        row["byte_seconds"] = serde_json::json!(bs);
-                    }
-                }
-                _ if c.pid.is_none() => {
-                    // A stopped workload is not a gap in the metering. Saying
-                    // «needs a second sample» about it asks the operator for
-                    // something nobody can give until it runs again.
-                    row["unmeasured"] = serde_json::json!("not running: nothing to meter")
-                }
-                _ => {
-                    row["unmeasured"] =
-                        serde_json::json!("fewer than two samples: one sample bounds no quantity")
-                }
-            }
-            row
-        })
-        .collect()
-}
-
 /// The table a human reads.
 ///
 /// No `(s)`, no bare zeros and no sentence dumped into a column: the elegance of
@@ -1831,6 +1779,9 @@ fn print_finops_table(
                 super::po::t("restarted in window")
             }
             Some(text) if text.starts_with("not running") => super::po::t("not running"),
+            // Zero samples and one sample are different facts: «needs a second
+            // sample» about a workload with none says a first one exists.
+            Some(text) if text.starts_with("never metered") => super::po::t("never metered"),
             Some(_) => super::po::t("needs a second sample"),
             None => "",
         };

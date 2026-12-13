@@ -432,6 +432,9 @@ mgmt-api	/v1/volumes	C	so componente via Router::oneshot com bin=/bin/false — 
 mgmt-api	/v1/volumes/:name	C	so componente via Router::oneshot com bin=/bin/false — nenhum caminho de sucesso de shell-out testado
 mcp	audit.query	C	so unidade/componente in-process; nunca pelo protocolo (nao existe tools/call no repo)
 mcp	container.restart	C	so unidade/componente in-process; nunca pelo protocolo (nao existe tools/call no repo)
+mcp	finops.apply	C	in-process unit tests over a real store and a real ledger; the stdio protocol path was driven by hand against a live node (2026-12-13), not by a committed test
+mcp	finops.recommend	C	in-process unit tests over a real store and a real ledger; the stdio protocol path was driven by hand against a live node (2026-12-13), not by a committed test
+mcp	finops.usage	C	in-process unit tests over a real store and a real ledger; the stdio protocol path was driven by hand against a live node (2026-12-13), not by a committed test
 mcp	logs.query	C	so unidade/componente in-process; nunca pelo protocolo (nao existe tools/call no repo)
 mcp	metrics.query	B	nenhum teste de especie alguma; 0 invocacoes pelo protocolo (nao existe tools/call no repo)
 mcp	network.inspect	B	nenhum teste de especie alguma; 0 invocacoes pelo protocolo (nao existe tools/call no repo)
