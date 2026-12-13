@@ -525,6 +525,7 @@ Inspect Commands:
   support-bundle  One redacted, offline file an operator can hand to whoever has to help
 
 Configure Commands:
+  finops          Meter what this node&#x27;s workloads actually consume (ADR-0129)
   regulate        Give the contended CPU back to the workloads that are waiting for it
   setup           Diagnose — and, with `--delegate`, fix — cgroup delegation
   snapshot        Point-in-time capture of this node&#x27;s whole state — `create` saves it into one archive, `restore` puts it back
@@ -539,9 +540,6 @@ Dashboards Commands:
 
 Advanced Commands:
   boot            Boot persistence: systemd units so containers come back up after a reboot
-
-Commands:
-  finops          Meter what this node&#x27;s workloads actually consume, so a ceiling can be set from evidence instead of from a guess (ADR-0129)
 
 Options:
   -h, --help
