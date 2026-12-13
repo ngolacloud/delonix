@@ -21359,3 +21359,78 @@ msgstr "Stack '{name}': o spec.compose lê-se da pasta do manifesto, e este não
 
 msgid "Pod '{name}' comes from a compose file (spec.compose), and applying one is not built yet: its services would not find each other by name. `stack plan` and `manifest convert --to k8s` read it; run it with `delonix compose up` meanwhile"
 msgstr "O Pod '{name}' vem de um ficheiro compose (spec.compose), e aplicá-lo ainda não está construído: os serviços não se encontrariam pelo nome. O `stack plan` e o `manifest convert --to k8s` lêem-no; entretanto, corre-o com `delonix compose up`"
+
+# ---- system finops: o contador de uso (ADR-0129) ---------------------------
+msgid "no workloads on this node to meter"
+msgstr "não há cargas de trabalho neste nó para contar"
+
+msgid "WORKLOAD"
+msgstr "CARGA"
+
+msgid "SAMPLES"
+msgstr "AMOSTRAS"
+
+msgid "WINDOW"
+msgstr "JANELA"
+
+msgid "CORE-SECONDS"
+msgstr "NÚCLEO-SEGUNDOS"
+
+msgid "WHY NOT"
+msgstr "PORQUE NÃO"
+
+msgid "restarted in window"
+msgstr "reiniciou na janela"
+
+msgid "needs a second sample"
+msgstr "falta uma segunda amostra"
+
+msgid "sampled one running workload"
+msgstr "amostrada uma carga de trabalho a correr"
+
+msgid "sampled {n} running workloads"
+msgstr "amostradas {n} cargas de trabalho a correr"
+
+msgid "ledger: {max} samples per workload, {days} days"
+msgstr "registo: {max} amostras por carga de trabalho, {days} dias"
+
+msgid "{key} must be a whole number, got '{value}'"
+msgstr "o {key} tem de ser um número inteiro, e veio '{value}'"
+
+msgid "{key} must be a whole number of days, got '{value}'"
+msgstr "o {key} tem de ser um número inteiro de dias, e veio '{value}'"
+
+# ---- help: system finops (ADR-0129) ----------------------------------------
+
+msgid "Meter what this node's workloads actually consume (ADR-0129)"
+msgstr "Mede o que as cargas deste nó realmente consomem (ADR-0129)"
+
+msgid "Meter what this node's workloads actually consume (ADR-0129).\n\nA ceiling can then be set from evidence instead of from a guess.\n\nWrites one line per workload per pass into a bounded usage ledger under the state root: CUMULATIVE counters, never rates, so the reader differences two lines and a missed pass costs resolution and never correctness. The engine keeps no history otherwise — `system regulate` decides from the last sixty seconds on purpose, and sixty seconds right-sizes a nightly batch job to its 03:00 footprint.\n\nQuantities only: core-seconds and byte-seconds leave here, a price never enters. What that costs is for whatever runs above this engine.\n\nPrints the ledger's state and writes nothing unless `--sample` is given."
+msgstr "Mede o que as cargas deste nó realmente consomem (ADR-0129).\n\nAssim um tecto deduz-se de prova em vez de se adivinhar.\n\nEscreve uma linha por carga e por passagem num livro de consumo limitado, debaixo da raiz de estado: contadores CUMULATIVOS, nunca taxas, de modo que o leitor diferencia duas linhas e uma passagem falhada custa resolução e nunca correcção. O motor não guarda história de outra maneira — o `system regulate` decide dos últimos sessenta segundos de propósito, e sessenta segundos dimensionam um batch nocturno pela pegada das 03:00.\n\nSó quantidades: core-segundos e byte-segundos saem daqui, um preço nunca entra. Quanto isso custa é de quem corre acima deste motor.\n\nRelata o estado do livro e não escreve nada sem `--sample`."
+
+msgid "Sample every running workload and append what it has consumed"
+msgstr "Amostra cada carga a correr e acrescenta o que ela consumiu"
+
+msgid "Sample every running workload and append what it has consumed.\n\nWithout it this command reports what the ledger already holds and writes nothing. With it and WITHOUT `--once` it keeps sampling every `--interval` seconds until interrupted, the way `system regulate --apply` does; `--sample --once` is the single pass a timer fires."
+msgstr "Amostra cada carga a correr e acrescenta o que ela consumiu.\n\nSem isto, este comando relata o que o livro já tem e não escreve nada. Com isto e SEM `--once`, continua a amostrar de `--interval` em `--interval` segundos até ser interrompido, como o `system regulate --apply` faz; `--sample --once` é a passagem única que um timer dispara."
+
+msgid "One pass and exit, for a systemd timer or a cron"
+msgstr "Uma passagem e sai, para um timer do systemd ou um cron"
+
+msgid "Seconds between passes when looping"
+msgstr "Segundos entre passagens quando fica em laço"
+
+msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit"
+msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai"
+
+msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit.\n\nA timer and not a daemon, for the reason `system regulate` gives: this engine is daemonless by design. What the timer fixes is that a meter nobody starts meters nothing."
+msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai.\n\nUm timer e não um daemon, pela razão que o `system regulate` dá: este motor é sem daemon por desenho. O que o timer resolve é que um medidor que ninguém arranca não mede nada."
+
+msgid "what the ledger already holds, writing nothing"
+msgstr "o que o livro já tem, sem escrever nada"
+
+msgid "one metering pass and exit, for a systemd timer"
+msgstr "uma passagem de medição e sai, para um timer do systemd"
+
+msgid "meter every minute from now on, without a daemon"
+msgstr "medir de minuto a minuto daqui em diante, sem daemon"

@@ -3306,6 +3306,16 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["system setup", "system df", "system virt", "dashboard"],
     },
     Entry {
+        path: "system finops",
+        group: "Configure",
+        examples: &[
+            ("what the ledger already holds, writing nothing", "delonix system finops"),
+            ("one metering pass and exit, for a systemd timer", "delonix system finops --sample --once"),
+            ("meter every minute from now on, without a daemon", "delonix system finops --install-timer"),
+        ],
+        see_also: &["system regulate", "system resources", "system df"],
+    },
+    Entry {
         path: "system regulate",
         group: "Configure",
         examples: &[

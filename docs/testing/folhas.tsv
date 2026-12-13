@@ -242,6 +242,7 @@ cli	system df	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL
 cli	system doctor	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system events	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system features	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	system finops	B	runs live on this machine (2026-12-13, 6 workloads measured: two `--sample --once` passes gave 7.9 core-seconds to gdg-control-plane and 0.0 to an idle nginx over 30 s, and the report returns in 0.04 s), but the portable battery does not exercise it yet — it is not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace, not declarable here
 cli	system info	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system metrics	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system monitor	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)

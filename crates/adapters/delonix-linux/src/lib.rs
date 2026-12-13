@@ -15,6 +15,7 @@ use std::time::Duration;
 pub mod capabilities;
 pub mod cdi;
 mod error;
+pub mod finops;
 pub mod launch_spec;
 pub mod pressure;
 pub mod provider_report;
@@ -13576,11 +13577,55 @@ pub struct ContainerUsage {
     pub io_write_bytes: Option<u64>,
 }
 
+/// The cgroup a container's CONSUMPTION is read from, which is not always the
+/// cgroup its init process sits in.
+///
+/// [`live_cgroup`] answers «where is the init», and that is the right question
+/// for a WRITE: a knob, a freeze, an exec all have to land on the process. It
+/// is the wrong question for accounting as soon as the container runs a cgroup
+/// manager of its own. systemd moves its init into `init.scope` and puts every
+/// unit in sibling cgroups, so `cpu.stat` read at the init's own cgroup counts
+/// pid 1 and nothing else — and `kind` nodes, and this engine's own
+/// `SystemContainer`, are exactly that shape.
+///
+/// BUG FIXED HERE (measured 2026-12-13, this node's `kindest/node:v1.37.0`):
+/// `…/dlx-<id>/init.scope/cpu.stat` said 6 s of CPU and 18 MiB of memory where
+/// the container's own leaf `…/dlx-<id>` said 2 474 s and 920 MiB — **0,25 %
+/// of the CPU and 2 % of the memory**. A meter that wrong is worse than no
+/// meter, because a ceiling would be set from it. cgroup v2 aggregates a whole
+/// subtree into its root, so reading the container's OWN leaf is both correct
+/// and recursive: it is the init's cgroup for a plain container (nothing to
+/// walk) and the parent of `init.scope` for a systemd one.
+pub fn accounting_cgroup(container: &Container) -> String {
+    accounting_cgroup_path(&live_cgroup(container), &container.id)
+}
+
+/// The path half of [`accounting_cgroup`], pure so it can be tested without a
+/// kernel: walks up from `live` to the nearest ancestor that is this
+/// container's own leaf, and returns `live` unchanged when there is none (a
+/// container that never got a leaf is measured where it actually runs, which
+/// is the honest reading and the one [`limits_enforced`] reports as `false`).
+fn accounting_cgroup_path(live: &str, id: &str) -> String {
+    let mut path = live;
+    // Bounded: a delegated leaf is one or two levels above the init at most,
+    // and an unbounded walk would climb out to `/sys/fs/cgroup` itself.
+    for _ in 0..8 {
+        if is_own_leaf(path, id) {
+            return path.to_string();
+        }
+        match path.rsplit_once('/') {
+            Some((parent, _)) if !parent.is_empty() => path = parent,
+            _ => break,
+        }
+    }
+    live.to_string()
+}
+
 /// Collects [`ContainerUsage`] for one container from its live cgroup.
 /// Best-effort per field: a stopped container (dead/missing cgroup) simply
 /// reads back all-`None`, never a fabricated zero.
 pub fn container_usage(container: &Container) -> ContainerUsage {
-    let base = live_cgroup(container);
+    let base = accounting_cgroup(container);
     let mem_bytes = std::fs::read_to_string(format!("{base}/memory.current"))
         .ok()
         .and_then(|s| s.trim().parse().ok());
@@ -13629,6 +13674,57 @@ fn parse_io_stat_totals(s: &str) -> (u64, u64) {
 #[cfg(test)]
 mod container_usage_tests {
     use super::*;
+
+    /// The measured defect: a systemd container's init sits in `init.scope`,
+    /// whose `cpu.stat` counts pid 1 alone. Accounting has to climb to the
+    /// container's own leaf, which cgroup v2 reports for the whole subtree.
+    #[test]
+    fn accounting_climbs_out_of_the_init_scope_of_a_systemd_container() {
+        let id = "0df0ec3f035cbc58";
+        let live = format!("/sys/fs/cgroup/user.slice/app.slice/dlx-{id}/init.scope");
+        assert_eq!(
+            accounting_cgroup_path(&live, id),
+            format!("/sys/fs/cgroup/user.slice/app.slice/dlx-{id}")
+        );
+    }
+
+    /// And deeper nesting than one level, because a unit of that systemd is
+    /// one more level down again.
+    #[test]
+    fn accounting_climbs_out_of_a_nested_unit_too() {
+        let id = "0df0ec3f035cbc58";
+        let live = format!("/sys/fs/cgroup/app.slice/dlx-{id}/kubelet.slice/kubelet.service");
+        assert_eq!(
+            accounting_cgroup_path(&live, id),
+            format!("/sys/fs/cgroup/app.slice/dlx-{id}")
+        );
+    }
+
+    /// A plain container's init IS in the leaf: the walk must be a no-op, or
+    /// the fix would start measuring the whole `dlx-containers` slice — every
+    /// container on the node — as if it were this one.
+    #[test]
+    fn accounting_leaves_a_plain_container_where_it_is() {
+        let id = "2475904bff219b82";
+        let live = format!("/sys/fs/cgroup/user.slice/dlx-containers/dlx-{id}");
+        assert_eq!(accounting_cgroup_path(&live, id), live);
+    }
+
+    /// The CRI transient scope is a leaf of its own, under a kubelet parent.
+    #[test]
+    fn accounting_accepts_the_cri_transient_scope_as_the_leaf() {
+        let id = "abc123";
+        let live = format!("/sys/fs/cgroup/kubepods.slice/delonix-{id}-4242.scope");
+        assert_eq!(accounting_cgroup_path(&live, id), live);
+    }
+
+    /// No leaf anywhere above: the container stayed in the caller's cgroup and
+    /// is measured there. Climbing on would bill it for the whole session.
+    #[test]
+    fn accounting_without_a_leaf_measures_where_the_process_actually_is() {
+        let live = "/sys/fs/cgroup/user.slice/user-1000.slice/session-3.scope";
+        assert_eq!(accounting_cgroup_path(live, "deadbeef"), live);
+    }
 
     #[test]
     fn parse_cpu_stat_usage_usec_reads_the_right_field() {
