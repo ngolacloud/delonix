@@ -311,14 +311,23 @@ empty disk instead of the distro's cloud image. `scratch_floor_vmfile` writes th
   disks Proxmox and OpenStack attach;
 - `BOOT firmware`: grub for BIOS and UEFI.
 
-The golden recipe then runs on that disk as on a cloud image. Two steps are skipped, because the
-floor already has the golden's size and its partitions in order:
-- the `virt-resize` grow;
-- the grub reinstall after it.
+The golden recipe does not run on a disk: it is handed to the same builder as more lines of the
+floor's last stage (`vmfile::build_parsed_with`, ADR-0113 P3). `golden_groups` makes each of its
+operations one cached layer of the tree, run in a chroot after grub's packages, and the disk is
+made once, at the end. No `virt-customize` runs the recipe; the only appliance left writes grub to
+the disk and, on the rpm family, relabels SELinux, and it runs without a network. Two steps of the
+cloud-image path have nothing to do:
+- the `virt-resize` grow, because the floor already has the golden's size;
+- the grub reinstall after it, because the partitions are already in order.
 
-The floor needs network even with `--offline`, which keeps only the recipe off it. The manifest
-records `DELONIX_BASE_IMAGE=scratch (BOOTSTRAP <distro>:<release>)` and no base checksum.
-`vm-image.yml` passes the flag unless `from_scratch` is unticked.
+The floor needs network even with `--offline`. `--offline` keeps the recipe off it: its commands
+run in a network namespace with nothing in it. The offline k8s recipe reads the floor's codename
+and installed packages to fetch the guest agent's closure, so it builds the floor on its own first
+and reads that disk; the build with the recipe then stacks the floor's layers from the cache. The
+manifest records `DELONIX_BASE_IMAGE=scratch (BOOTSTRAP <distro>:<release>)` and no base
+checksum. `vm-image.yml` passes the flag unless `from_scratch` is unticked, and prepares the runner
+for the tree: a subordinate id range, `uidmap`, `fdisk`, and unprivileged user namespaces, which
+Ubuntu 24.04 restricts through AppArmor.
 
 A floor carries nothing the recipe does not name, so the k8s recipe names what a node calls on the
 host (`K8S_NODE_PACKAGES`: `iptables`, `nftables`, `open-iscsi`, `multipath-tools`, `xfsprogs`).
