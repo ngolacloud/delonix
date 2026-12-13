@@ -3204,7 +3204,15 @@ fn resolve_vm_disk(
             output::announced(
                 &super::po::tf("building {tag}", &[("tag", &tag)]),
                 "🔨",
-                || super::vmfile::build(store, &file, &context, &tag, b.compress, b.network, false),
+                || {
+                    super::vmfile::build(
+                        store,
+                        &file,
+                        &context,
+                        &tag,
+                        super::vmfile::BuildOpts::new(b.compress, b.network),
+                    )
+                },
             )?;
             // The tag, resolved: the engine canonicalizes `cfg.disk` on this
             // filesystem, so handing it `myvm:latest` answered «image not
