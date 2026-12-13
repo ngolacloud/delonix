@@ -486,6 +486,7 @@ CLI_DESTINATION = {
     # and the tunnel (`tunnel`) — by shelling out to this very binary. That is
     # the same shape as `init`/`scaffold`: CLI glue, so it extracts with them.
     "appdeploy": "delonix-cli",
+    "apps": "delonix-cli",  # app new|ls|get|rm and the application record's I/O (ADR-0127 D4)
     # `support_bundle` is `delonix system support-bundle`, and it is the same
     # shape as `appdeploy`: it owns no node substance of its own, it collects
     # read-only reports that already have a home by re-execing this very binary.

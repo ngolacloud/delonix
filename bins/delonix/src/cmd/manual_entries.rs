@@ -393,7 +393,35 @@ pub static ENTRIES: &[Entry] = &[
             ("into a cluster you name, instead of the first healthy one", "delonix app deploy --cluster lab"),
             ("deploy without publishing it — no tunnel, no public URL", "delonix app deploy --no-tunnel"),
         ],
-        see_also: &["app deploy", "init", "cluster create", "net tunnel expose"],
+        see_also: &["app new", "app deploy", "app ls", "init", "net tunnel expose"],
+    },
+    Entry {
+        path: "app new",
+        group: "Lifecycle",
+        examples: &[
+            ("a Go service in ./loja, registered on this node as `loja`", "delonix app new -t go --name loja"),
+            ("into a directory you choose", "delonix app new -t django --name api -d ~/src/api"),
+            ("and bring its services up right away", "delonix app new -t node --name web --up"),
+        ],
+        see_also: &["app ls", "app deploy", "init", "stack apply"],
+    },
+    Entry {
+        path: "app ls",
+        group: "Interact",
+        examples: &[("every application registered on this node", "delonix app ls")],
+        see_also: &["app get", "app new", "app rm"],
+    },
+    Entry {
+        path: "app get",
+        group: "Interact",
+        examples: &[("where `loja` lives, its template and its stack", "delonix app get --name loja")],
+        see_also: &["app ls", "app deploy"],
+    },
+    Entry {
+        path: "app rm",
+        group: "Lifecycle",
+        examples: &[("forget `loja` — its directory stays as it is", "delonix app rm --name loja")],
+        see_also: &["app ls", "app new"],
     },
     Entry {
         path: "app deploy",
