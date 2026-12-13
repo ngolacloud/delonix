@@ -2,10 +2,10 @@
 
 - **Status:** Accepted (2026-12-11, by the owner). **BUILT** (2026-12-11): the layer is built
   once per image (mounted `volatile`) and stacked by every rootless container of the `delonix`
-  binary. Validation steps 1, 2, 3 (owners), 4, 5, 6 and 7 were measured live. Step 7 passed
+  binary. Validation steps 1, 2, 3 (owners), 4, 5, 6, 7 and 8 were measured live. Step 7 passed
   only after the id map entered the layer's key (2026-12-11). Step 5's second half passed once
-  a prune fix reached `develop` (2026-12-13). Step 8's time waits for a calm host (see
-  Implementation).
+  a prune fix reached `develop`, and step 8's time on a calm host (both 2026-12-13). Step 3's
+  setuid and haproxy checks are still open (see Implementation).
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar
 - **Relates to:**
@@ -341,8 +341,24 @@ at `e2312e210`, which holds both fixes, in a fresh root. `containers/` held the 
 Step 5 passes: the layer outlives its image while a container stands on it, and goes with the
 last one.
 
+**Step 8's time, re-run (2026-12-13).** The same script and VM as the first run, with the host
+at load 3.8 to 4.0 instead of 62 to 84. The binary is a release build of `develop` at
+`a3e5c8e46`, run in a fresh root. The Dockerfile has two stages on `redis:7.4-alpine`, and the
+second takes a file from the first with `COPY --from`.
+
+| | first run (host load 62–84) | re-run (host load ~4) | ADR-0122 |
+|---|---|---|---|
+| rebuild, every step a hit (6 runs) | 3.6 to 12.0 s | **0.24 to 0.49 s** | 0.4 to 1.8 s |
+| "Packaging the image" | 3.4 to 11.8 s | 0.1 to 0.3 s | |
+| each step | 0.0 s | 0.0 s | |
+
+- The cold build took 1.3 s, and it built the layer.
+- Both stages stacked that one layer, and saw `/data` and `/home/redis` as `999:1000`.
+- The rebuilds added no layer, and a later `run` of the image stacked the same one.
+
+Step 8 passes. The first run's seconds came from the host's load, not from the layer.
+
 ### Not validated yet
 
 - **Step 3, part:** setuid/setgid. This image has no setuid file; the mode restore is
   `apply_owners`', which its unit tests cover. The haproxy checks of ADR-0062 were not run.
-- **Step 8, time:** the all-hit rebuild against ADR-0122's figure, on a calm host.
