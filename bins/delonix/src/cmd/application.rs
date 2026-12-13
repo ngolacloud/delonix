@@ -212,6 +212,7 @@ pub const REPLICATED_POD_SPEC_FIELDS: &[&str] = &[
     "terminationGracePeriodSeconds",
     "nodeSelector",
     "tolerations",
+    "dependsOn",
 ];
 
 /// Lowers a written `kind: Pod`: `restartPolicy` defaults to `Always` (a Pod

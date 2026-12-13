@@ -2,8 +2,9 @@
 
 - **Status:** Accepted (2026-12-11, by the owner). **BUILT** (2026-12-11): the layer is built
   once per image (mounted `volatile`) and stacked by every rootless container of the `delonix`
-  binary. Validation steps 2, 3 (owners) and 4 were measured live; steps 1, 5, 6, 7 and 8 are open
-  (see Implementation).
+  binary. Validation steps 1, 2, 3 (owners), 4, 6 and 7 were measured live. Step 7 passed only
+  after the id map entered the layer's key (2026-12-11). Step 5 waits for a prune fix from
+  `main`, and step 8's time for a calm host (see Implementation).
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar
 - **Relates to:**
@@ -230,12 +231,105 @@ load 64–100, PSI io `full` 18–65 % from other sessions' builds. Time until t
 Two more old-binary containers had still not reached their entrypoint after 30 minutes. They
 were cut off when the session that ran them ended, so they say nothing more than "longer".
 
+### Measured with the merged release binary (`f47f10654`, installed, 2026-12-11)
+
+Same host, rootless, the installed release build of `develop` after #1390. Each run is
+`run -d <image> sh -c 'echo up; exec sleep 900'`. Two times are taken per run: when `run -d`
+returns, and when `logs` first shows `up`. Runs alternate between rabbitmq and redis, so both
+images see the same disk.
+
+Every rabbitmq container stacked the same owners layer, built earlier in the day (the key
+depends only on the image's layers and its index). Each one carried `overlay-owners.layered`
+and wrote 3 files. redis built its own layer, with a 67-byte index, on its first run.
+
+**Calm disk** (PSI io `full` avg10 1.2–1.4 %), 5 runs of each:
+
+| image | `run -d` returns (median, range) | entrypoint (median) |
+|---|---|---|
+| `rabbitmq:4.0-management-alpine` | 180 ms (167–198) | 209 ms |
+| `redis:7.4-alpine` | 151 ms (131–172) | 177 ms |
+
+**This is validation step 1.**
+- Within each pair, rabbitmq's `run -d` took 11–67 ms longer than redis's. The step allows 300 ms.
+- With the change reverted, the gap fails the step. The per-container pass ran 1.3–2.5 s
+  against redis's ~90 ms (M2), and that pass had not even finished when `run -d` returned.
+
+**Saturated disk** (PSI io `full` avg10 61–75 %), 6 alternating runs of each:
+
+| image | `run -d` returns (median, range) | entrypoint (median) |
+|---|---|---|
+| `rabbitmq:4.0-management-alpine` | 0.58 s (0.17–2.6) | 0.59 s |
+| `redis:7.4-alpine` | 0.25 s (0.14–0.49) | 0.26 s |
+
+The 925 s of the per-container pass is gone. What is left moves with the disk and hits redis
+too; the slowest runs of both images came in the same minute. rabbitmq stays slower than
+redis, and that gap was not traced (the image mounts 10 layers, redis 6).
+
+### Steps 5 to 8, in a VM (2026-12-11)
+
+These steps include real prunes, so they ran in a throwaway VM: `delonix-vm-base:ubuntu-26.04`,
+with the same kernel as the host. They ran with the merged release binary (`f47f10654`) and
+`redis:7.4-alpine`. The host was not used, and the reason is measured, not caution.
+
+**Why not the host's store under another root.** `system prune` with another `DELONIX_ROOT`
+still reaches beyond that root:
+- A fresh root has no ingress refs. In that case the ref reaper calls `teardown_locked()`, which
+  unlinks the per-UID `/tmp/delonix-net-<uid>/slirp.sock` and `control.sock` that the default
+  root's live ingress uses.
+- The cgroup sweep removes empty leaves across the whole user tree.
+
+Two VM settings differ from a stock image:
+- `kernel.apparmor_restrict_unprivileged_userns=0`, as on the host. With 1, no rootless
+  container starts at all.
+- One user without a subordinate range, `solo`, for step 7.
+
+| step | result with `f47f10654` |
+|---|---|
+| 5 | **Half.** After `image rm --force`, both containers restart, and `/data` is `999:1000`. The layer did not go after the last container and a `system prune`. The cause is a separate defect (below). With it worked around, the same prune removed the layer. |
+| 6 | **Passes.** `--build-cache` and `--all`, with one container running on the layer: the layer stays and the container restarts. |
+| 7 | **Failed** (below). |
+| 8 | **The layer passes, the time is open.** Both stages of a two-stage build stack one owners layer, the same key a later `run` of the image stacks. Every step of an all-hit rebuild took 0.0 s. The whole rebuild took 3.6 to 12.0 s, almost all of it "Packaging the image", with the host at load 62 to 84. ADR-0122's figure was taken at load 4 to 15, so this does not compare. |
+
+**Step 7 failed: the key did not hold the id map.**
+- On a single-id map, the layer was built anyway, with every file root, instead of falling back
+  (D4).
+- Under user `solo`, a container then reused that layer after the user got helpers and a range:
+  `/data` was `0:0` and redis could not write to it.
+- The other way round, user `ubuntu` had built the layer with a range. With the helpers removed,
+  its containers stacked that layer under a single id: `/data` was `65534` and the container's
+  root could not write to it.
+- Control: with the single-id layer out of the way, the same container got `999:1000` and redis
+  wrote.
+
+Fixed by putting the map in the key, format `v2`:
+- The binary registers `delonix_linux::userns_map_identity` beside the builder.
+- A single-id map returns `None`: no layer, and the init's pass (D4).
+- A `v1` layer is never stacked again, and goes with its image's layers.
+
+Re-checked in the same VM with this branch's debug build, as `solo` and as `ubuntu`, in three
+phases:
+
+| phase | layer stacked | `/data` | who writes it |
+|---|---|---|---|
+| helpers and a range | a `v2` layer per user (`01070e1f`, `111e1747`), without `work/` | `999:1000` | root and redis |
+| helpers removed (single id) | none, and no build attempted | `0:0` | root, as the init's pass gives it |
+| helpers back | the same `v2` layer again | `999:1000` | root and redis |
+
+Neither user stacked the `v1` layers left on disk. In the second phase redis cannot write: a
+single-id map cannot give it uid 999, with this layer or without it.
+
+**Two more defects found on the way.**
+- A committed layer kept the kernel's `work/` scratch: closed directories at more than one depth,
+  `work/work/incompat` among them. A plain `rm -r` of the layer stopped half-way. The seal now
+  opens every directory below `work/` first, and falls back to the mapped removal.
+- The defect behind step 5's second half predates this ADR. `system prune` read `overlay-lowers`
+  inside every entry of `containers/`, including the registry's `.json` and `.lock` files. The
+  ENOTDIR this returns made it keep every unpacked layer, on every store. It exists on `main`
+  too, so it is fixed on its own branch from `main`.
+
 ### Not validated yet
 
-- **Step 1:** the calm-disk timing.
 - **Step 3, part:** setuid/setgid. This image has no setuid file; the mode restore is
   `apply_owners`', which its unit tests cover. The haproxy checks of ADR-0062 were not run.
-- **Step 5:** `image rm --force` with a container on the layer.
-- **Step 6:** a real `system prune` (only `--dry-run` was run on this host).
-- **Step 7:** the single-id fallback.
-- **Step 8:** the build stacking the shared layer, measured.
+- **Step 5, second half:** waits for the prune fix from `main` to reach `develop`.
+- **Step 8, time:** the all-hit rebuild against ADR-0122's figure, on a calm host.
