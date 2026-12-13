@@ -1329,7 +1329,7 @@ fn run_appliance(
     // (`scratch-base.sh`, ADR-0110): a `delonix` found on PATH may be an
     // older install that does not know `BOOT firmware` for a scratch disk.
     // Set before the recipe's own `env:`, which may still override it.
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = delonix_node::own_exe() {
         cmd.env("DELONIX", exe);
     }
     let status = cmd
@@ -5707,7 +5707,7 @@ fn locate_cri_bin(explicit: Option<PathBuf>) -> Result<(PathBuf, &'static str)> 
         return Ok((p, "--cri-bin"));
     }
     // Next to the current `delonix` (normal install, release).
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = delonix_node::own_exe() {
         if let Some(dir) = exe.parent() {
             let candidate = dir.join("delonix-cri");
             if candidate.exists() {
@@ -5871,7 +5871,7 @@ pub(crate) fn resolve_delonix_bin(explicit: Option<PathBuf>) -> Result<PathBuf> 
     if let Some(p) = explicit {
         return Ok(p);
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = delonix_node::own_exe() {
         if exe.exists() {
             return Ok(exe);
         }

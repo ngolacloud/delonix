@@ -360,7 +360,7 @@ pub fn cmd_support_bundle(
     no_redact: bool,
     root: &Path,
 ) -> Result<()> {
-    let exe = std::env::current_exe().map_err(Error::Io)?;
+    let exe = delonix_node::own_exe().map_err(Error::Io)?;
     let host = hostname();
     let created = now();
     let path = PathBuf::from(out.unwrap_or_else(|| default_name(&host, created)));

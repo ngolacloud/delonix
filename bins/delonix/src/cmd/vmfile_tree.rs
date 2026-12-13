@@ -788,7 +788,7 @@ fn ovl(dirs: &[&Path], op: &[&str]) -> Result<()> {
         "delonix-ovlrun-{}.err",
         delonix_node::generate_id()
     ));
-    let exe = std::env::current_exe()?;
+    let exe = delonix_node::own_exe()?;
     let status = std::process::Command::new(exe)
         .arg("__ovlrun")
         .arg(&err)
