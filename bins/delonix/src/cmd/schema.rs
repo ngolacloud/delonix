@@ -440,6 +440,13 @@ fn stack_spec_schema(
             props.insert((*old).to_string(), v);
         }
     }
+    props.insert(
+        "compose".to_string(),
+        serde_json::json!({
+            "type": "string",
+            "description": "A compose file, relative to this manifest, whose services, volumes and networks lower into this Stack's Pods, Volumes and Networks when it loads (ADR-0127).",
+        }),
+    );
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,

@@ -116,6 +116,13 @@ use super::util::{find, open_stores, state_root};
 pub(crate) const COMPOSE_PROJECT_LABEL: &str = "delonix.io/compose-project";
 pub(crate) const COMPOSE_SERVICE_LABEL: &str = "delonix.io/compose-service";
 
+/// ADR-0127 D2: the same file lowered to `kind: Pod`/`Volume`/`Network`, for a
+/// `kind: Stack` that names it in `spec.compose`. A submodule so it reads the
+/// compose types and helpers this file keeps private.
+#[path = "compose_lower.rs"]
+mod lower;
+pub(crate) use lower::{lower_stack_compose, LOWERED_SERVICE};
+
 /// (top-level or per-service key, human-readable reason) — checked explicitly
 /// against the RAW parsed YAML (not the typed struct, which would just drop
 /// an unrecognized key silently), so the user gets an ACTIONABLE message

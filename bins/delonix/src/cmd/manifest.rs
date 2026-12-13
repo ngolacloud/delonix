@@ -406,7 +406,7 @@ pub fn stack_spec_fields() -> &'static [&'static str] {
 /// Expands a `kind: Stack` doc into its constituent resource docs, in the order
 /// of the Kind table (which is the apply order). Each child inherits the Stack's
 /// namespace by default.
-fn expand_stack(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
+fn expand_stack(doc: &ManifestDoc, base: Option<&Path>) -> Result<Vec<ManifestDoc>> {
     let ns = &doc.metadata.namespace;
     // ADR-0011 §4: deliberately NOT derived from the stack name. Doing that
     // would make the reconciler find nothing of its own in the new namespace
@@ -419,13 +419,16 @@ fn expand_stack(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
             "this stack declares no namespace, so its resources land in the shared 'default' — everything else in 'default' can reach them. Set metadata.namespace to isolate it",
         ));
     }
-    stack_children(doc)
+    stack_children(doc, base)
 }
 
 /// [`expand_stack`] without its warning: the children of a `kind: Stack`.
 /// [`raw_docs`] reads a file that [`load`] has already read and warned about,
 /// and saying the same thing twice is noise.
-fn stack_children(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
+///
+/// `base` is the folder of the manifest, which `spec.compose` is read from
+/// (ADR-0127 D2); `None` when the text did not come from a file.
+fn stack_children(doc: &ManifestDoc, base: Option<&Path>) -> Result<Vec<ManifestDoc>> {
     let ns = &doc.metadata.namespace;
     let mut groups: Vec<(&str, Vec<StackItem>)> = Vec::new();
     for (group, kind) in super::kinds::stack_groups() {
@@ -483,6 +486,27 @@ fn stack_children(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
                 spec: it.spec,
             });
         }
+    }
+    if let Some(compose) = doc.spec.get("compose").filter(|v| !v.is_null()) {
+        let name = &doc.metadata.name;
+        let Some(rel) = compose.as_str() else {
+            return Err(Error::Invalid(super::po::tf(
+                "Stack '{name}': spec.compose is the path of a compose file, relative to the manifest",
+                &[("name", name)],
+            )));
+        };
+        let Some(base) = base else {
+            return Err(Error::Invalid(super::po::tf(
+                "Stack '{name}': spec.compose is read from the folder of the manifest, and this one was not read from a file — a `stack rollback` replays the recorded manifest, which does not hold '{file}'",
+                &[("name", name), ("file", rel)],
+            )));
+        };
+        out.extend(super::compose::lower_stack_compose(
+            name,
+            rel,
+            base,
+            doc.metadata.namespace.as_deref(),
+        )?);
     }
     Ok(out)
 }
@@ -1115,7 +1139,7 @@ thread_local! {
 /// with a restart policy, which is right for an apply and loses exactly what
 /// `manifest convert --to k8s` translates (`replicas`; that it is a Job). This
 /// does not validate: call [`load`] on the same file first.
-pub(crate) fn raw_docs(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
+pub(crate) fn raw_docs(text: &str, label: &str, base: Option<&Path>) -> Result<Vec<ManifestDoc>> {
     let mut docs = Vec::new();
     for de in serde_yaml::Deserializer::from_str(text) {
         let mut doc = ManifestDoc::deserialize(de).map_err(|e| {
@@ -1130,7 +1154,7 @@ pub(crate) fn raw_docs(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
         }
         lower_legacy_kind(&mut doc)?;
         if doc.kind == k::STACK {
-            for mut child in stack_children(&doc)? {
+            for mut child in stack_children(&doc, base)? {
                 lower_legacy_kind(&mut child)?;
                 docs.push(child);
             }
@@ -1155,7 +1179,14 @@ pub fn load_lenient(path: &Path) -> Result<Vec<ManifestDoc>> {
             path.display()
         ))
     })?;
-    load_str(&text, &path.display().to_string())
+    let base = path.parent().map(|p| {
+        if p.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            p
+        }
+    });
+    load_str_in(&text, &path.display().to_string(), base)
 }
 
 /// The same load, from text already in hand.
@@ -1166,6 +1197,16 @@ pub fn load_lenient(path: &Path) -> Result<Vec<ManifestDoc>> {
 /// temporary file first would work, and would then resolve every relative path
 /// in it against the WRONG directory.
 pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
+    load_str_in(text, label, None)
+}
+
+/// [`load_str`] for text read from a file in `base`: a `kind: Stack` there
+/// may name a compose file next to it (`spec.compose`, ADR-0127 D2).
+pub(crate) fn load_str_in(
+    text: &str,
+    label: &str,
+    base: Option<&Path>,
+) -> Result<Vec<ManifestDoc>> {
     if text.trim().is_empty() {
         return Err(Error::Invalid(super::po::tf(
             "{path} is empty (no YAML documents)",
@@ -1291,7 +1332,7 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
             // loop's own lowering. Lower each child on its way out. (The groups
             // that fed the removed Kinds — `storage:`, `shareVolumes:`, `egress:` —
             // are gone from `StackSpec`, so no child carries a removed Kind.)
-            for mut child in expand_stack(&doc)? {
+            for mut child in expand_stack(&doc, base)? {
                 lower_legacy_kind(&mut child)?;
                 // The child's spec is the user's own text, moved from inside the
                 // Stack — a typo there is as invisible as anywhere else. Checked

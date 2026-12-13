@@ -4863,6 +4863,10 @@
           },
           "type": "array"
         },
+        "compose": {
+          "description": "A compose file, relative to this manifest, whose services, volumes and networks lower into this Stack's Pods, Volumes and Networks when it loads (ADR-0127).",
+          "type": "string"
+        },
         "configs": {
           "items": {
             "additionalProperties": false,

@@ -290,7 +290,7 @@ pub(crate) fn run(path: &Path) -> Result<()> {
     super::manifest::load(path)?;
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
-    let docs = super::manifest::raw_docs(&text, &path.display().to_string())?;
+    let docs = super::manifest::raw_docs(&text, &path.display().to_string(), path.parent())?;
     let out = translate(&docs);
     for n in out.notes.iter().filter(|n| !n.refused) {
         super::output::warn(&super::po::tf(
@@ -1051,7 +1051,7 @@ mod tests {
     use delonix_compute::pod::{POD_CONTAINER_FIELDS, POD_SPEC_FIELDS};
 
     fn docs(yaml: &str) -> Vec<ManifestDoc> {
-        super::super::manifest::raw_docs(yaml, "test").unwrap()
+        super::super::manifest::raw_docs(yaml, "test", None).unwrap()
     }
 
     fn find<'a>(t: &'a Translation, kind: &str, name: &str) -> &'a Value {

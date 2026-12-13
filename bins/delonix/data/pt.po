@@ -21326,3 +21326,12 @@ msgstr "O Pod '{name}' espera que o Pod/{pending} fique {cond}, e ao fim de {sec
 
 msgid "Kubernetes starts pods in no order; a pod that needs another must wait for it itself"
 msgstr "o Kubernetes arranca os pods sem ordem; um pod que precisa de outro tem de esperar por ele sozinho"
+
+msgid "Stack '{name}': spec.compose is the path of a compose file, relative to the manifest"
+msgstr "Stack '{name}': o spec.compose é o caminho de um ficheiro compose, relativo ao manifesto"
+
+msgid "Stack '{name}': spec.compose is read from the folder of the manifest, and this one was not read from a file — a `stack rollback` replays the recorded manifest, which does not hold '{file}'"
+msgstr "Stack '{name}': o spec.compose lê-se da pasta do manifesto, e este não foi lido de um ficheiro — um `stack rollback` repete o manifesto registado, que não guarda o '{file}'"
+
+msgid "Pod '{name}' comes from a compose file (spec.compose), and applying one is not built yet: its services would not find each other by name. `stack plan` and `manifest convert --to k8s` read it; run it with `delonix compose up` meanwhile"
+msgstr "O Pod '{name}' vem de um ficheiro compose (spec.compose), e aplicá-lo ainda não está construído: os serviços não se encontrariam pelo nome. O `stack plan` e o `manifest convert --to k8s` lêem-no; entretanto, corre-o com `delonix compose up`"
