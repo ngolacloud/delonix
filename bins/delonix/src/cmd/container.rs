@@ -6650,6 +6650,13 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
     });
     c.stopped_by_user = false;
 
+    // A FinOps claim from the PREVIOUS incarnation describes a cgroup that no
+    // longer exists (ADR-0129 D4). Dropped here, before the launch and whatever
+    // its outcome: the new cgroup carries the kernel's defaults, so there is
+    // nothing to restore, and a claim left behind would make the next reclaim
+    // pass believe this workload is already held.
+    delonix_linux::finops_reclaim::forget_one(&super::util::state_root(), &c.id);
+
     // Custom network: the SAME two-pass re-exec as `cmd_run` (see
     // `reexec_into_netns`). It was forgotten on the old `join_netns` path — which
     // never worked in rootless — and a `start` of a container with a network blew
@@ -7581,6 +7588,46 @@ fn destroy_container(
     Ok(())
 }
 
+/// Gives every knob FinOps holds on a live workload straight back, and records
+/// why in the event log (ADR-0129 D4).
+///
+/// Reads the knobs exactly as the reclaim pass does, through
+/// `regulate::sample` with a ZERO window — nothing here ranks workloads, so
+/// there is no share to measure and no second to wait.
+///
+/// Silent on failure on purpose: this is an OPTIMISATION of the timer's own
+/// release, not a replacement for it. A container whose cgroup has just gone
+/// away must not make an `exec` print an error about a knob.
+fn finops_release_now(c: &delonix_compute::Container, why: &str) {
+    let root = super::util::state_root();
+    if !delonix_linux::finops_reclaim::holds(&root, &c.id, delonix_linux::regulate::Knob::CpuWeight)
+        && !delonix_linux::finops_reclaim::holds(
+            &root,
+            &c.id,
+            delonix_linux::regulate::Knob::MemoryHigh,
+        )
+    {
+        return; // The common case: nothing is held, so nothing is read.
+    }
+    let sampled =
+        delonix_linux::regulate::sample(std::slice::from_ref(c), std::time::Duration::ZERO);
+    let Some(w) = sampled.first() else {
+        return;
+    };
+    for a in delonix_linux::finops_reclaim::release_all(&root, w, why) {
+        if delonix_linux::finops_reclaim::apply(&root, w, &a).is_ok() {
+            delonix_node::events::emit(
+                &root,
+                "finops",
+                &format!("release {}", a.knob().as_str()),
+                &w.id,
+                &w.name,
+                Some(a.reason()),
+            );
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_exec(
     images: &ImageStore,
@@ -7597,6 +7644,12 @@ pub(crate) fn cmd_exec(
     command: &[String],
 ) -> Result<()> {
     let c = find(store, id)?;
+    // THE FAST OUT (ADR-0129 D4). Somebody is about to do work in this
+    // container; whatever share FinOps took from it while it looked idle goes
+    // back NOW, not at the next timer pass, which could be a minute away.
+    // Best effort by design: if the restore fails, the reclaim pass sees the
+    // work in the ledger and releases the knob itself.
+    finops_release_now(&c, "exec: the workload is being used");
     // No command: the interactive-shell fallback. `container ssh` used to be a
     // separate verb for exactly this substitution — removed, folded in here
     // (docs/discovery/51_CLI_INVENTARIO.md §10.4: the name promised SSH and

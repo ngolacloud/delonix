@@ -17,6 +17,7 @@ pub mod cdi;
 mod error;
 pub mod finops;
 pub mod finops_advice;
+pub mod finops_reclaim;
 pub mod launch_spec;
 pub mod pressure;
 pub mod provider_report;
@@ -13582,9 +13583,11 @@ pub struct ContainerUsage {
 /// cgroup its init process sits in.
 ///
 /// [`live_cgroup`] answers «where is the init», and that is the right question
-/// for a WRITE: a knob, a freeze, an exec all have to land on the process. It
-/// is the wrong question for accounting as soon as the container runs a cgroup
-/// manager of its own. systemd moves its init into `init.scope` and puts every
+/// whenever something has to reach the PROCESS: a freeze, a signal, an exec.
+/// It is the wrong question for accounting as soon as the container runs a
+/// cgroup manager of its own — and, for the same reason, the wrong question
+/// for a hierarchical cgroup KNOB, which governs the subtree it is written on
+/// and therefore belongs on the container's own leaf (see `regulate::sample`). systemd moves its init into `init.scope` and puts every
 /// unit in sibling cgroups, so `cpu.stat` read at the init's own cgroup counts
 /// pid 1 and nothing else — and `kind` nodes, and this engine's own
 /// `SystemContainer`, are exactly that shape.

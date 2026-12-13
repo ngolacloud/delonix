@@ -21363,6 +21363,46 @@ msgstr "Stack '{name}': o spec.compose lê-se da pasta do manifesto, e este não
 msgid "Pod '{name}' comes from a compose file (spec.compose), and applying one is not built yet: its services would not find each other by name. `stack plan` and `manifest convert --to k8s` read it; run it with `delonix compose up` meanwhile"
 msgstr "O Pod '{name}' vem de um ficheiro compose (spec.compose), e aplicá-lo ainda não está construído: os serviços não se encontrariam pelo nome. O `stack plan` e o `manifest convert --to k8s` lêem-no; entretanto, corre-o com `delonix compose up`"
 
+# ---- system finops --reclaim: devolver e voltar a dar (ADR-0129 D4) --------
+msgid "Hand an idle workload's share back to the pool, and give it back the moment it works again (ADR-0129 D4)"
+msgstr "Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a dar-lha assim que ela trabalhar (ADR-0129 D4)"
+
+msgid ""
+"Hand an idle workload's share back to the pool, and give it back the moment it works again (ADR-0129 D4).\n"
+"\n"
+"Only the two SOFT knobs the regulator uses: `cpu.weight`, which is a share and not a ceiling, and `memory.high`, which slows and never kills. The memory ceiling, the CPU ceiling and the process itself are never touched.\n"
+"\n"
+"Slow in, fast out: a squeeze needs an hour of ledger, a release needs one interval of work. Shows the plan; `--apply` carries it out."
+msgstr ""
+"Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a dar-lha assim que ela trabalhar (ADR-0129 D4).\n"
+"\n"
+"Só os dois botões SUAVES que o regulador usa: o `cpu.weight`, que é uma quota e não um tecto, e o `memory.high`, que abranda e nunca mata. O tecto de memória, o tecto de CPU e o próprio processo nunca são tocados.\n"
+"\n"
+"Devagar a entrar, depressa a sair: apertar exige uma hora de registo, devolver exige um intervalo de trabalho. Mostra o plano; o `--apply` leva-o a cabo."
+
+msgid "Carry the reclaim plan out instead of only showing it"
+msgstr "Levar a cabo o plano de devolução em vez de apenas o mostrar"
+
+# «apertar» e «devolver», não «limitar»: nenhum dos dois botões é um tecto, e
+# dizer «limitar» prometeria uma garantia que o cpu.weight não dá.
+msgid "finops handed {knob} of {name} back before this decision"
+msgstr "o finops devolveu o {knob} de {name} antes desta decisão"
+
+msgid "squeeze"
+msgstr "apertar"
+
+msgid "release"
+msgstr "devolver"
+
+msgid "working"
+msgstr "a trabalhar"
+
+msgid "idle over the window"
+msgstr "ocioso durante a janela"
+
+msgid "no verdict yet"
+msgstr "ainda sem veredicto"
+
 # ---- system finops: o contador de uso (ADR-0129) ---------------------------
 msgid "no workloads on this node to meter"
 msgstr "não há cargas de trabalho neste nó para contar"
@@ -21437,6 +21477,12 @@ msgstr "uma passagem de medição e sai, para um timer do systemd"
 
 msgid "meter every minute from now on, without a daemon"
 msgstr "medir de minuto a minuto daqui em diante, sem daemon"
+
+msgid "what an idle workload would give back, changing nothing"
+msgstr "o que uma carga de trabalho ociosa devolveria, sem mudar nada"
+
+msgid "give it back — it returns the moment the workload works again"
+msgstr "devolver — volta a ser dada assim que a carga de trabalho trabalhar"
 
 # ---- achados DLX-FIN do dimensionamento (ADR-0129 D3) ----------------------
 
