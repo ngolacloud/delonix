@@ -2,10 +2,10 @@
 
 - **Status:** Accepted (2026-12-11, by the owner). **BUILT** (2026-12-11): the layer is built
   once per image (mounted `volatile`) and stacked by every rootless container of the `delonix`
-  binary. Validation steps 1, 2, 3 (owners), 4, 5, 6, 7 and 8 were measured live. Step 7 passed
-  only after the id map entered the layer's key (2026-12-11). Step 5's second half passed once
-  a prune fix reached `develop`, and step 8's time on a calm host (both 2026-12-13). Step 3's
-  setuid and haproxy checks are still open (see Implementation).
+  binary. All eight validation steps were measured live and pass. Step 7 passed only after the
+  id map entered the layer's key (2026-12-11). Step 5's second half passed once a prune fix
+  reached `develop`; step 8's time was taken on a calm host, and step 3's setuid and haproxy
+  checks were run (all 2026-12-13; see Implementation).
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar
 - **Relates to:**
@@ -358,7 +358,32 @@ second takes a file from the first with `COPY --from`.
 
 Step 8 passes. The first run's seconds came from the host's load, not from the layer.
 
-### Not validated yet
+**Step 3's setuid and haproxy checks (2026-12-13).** The same VM and release binary as step 8's
+re-run, in a fresh root.
 
-- **Step 3, part:** setuid/setgid. This image has no setuid file; the mode restore is
-  `apply_owners`', which its unit tests cover. The haproxy checks of ADR-0062 were not run.
+For each index entry, the owner and mode in the image's topmost layer holding it were compared
+with the same entry seen from inside the container:
+
+| image | index entries | equal | different |
+|---|---|---|---|
+| `haproxy:3.4-alpine` | 3 | 3 | 0 |
+| `debian:bookworm-slim` | 10 | 10 | 0 |
+| an image built with non-root owners and special bits | 15 | 15 | 0 |
+
+The special bits that reach the container intact:
+- `4755 1234:1234`, setuid with a non-root owner;
+- `6750 1234:2345`, setuid and setgid together;
+- `2755 0:2345` on a file and `2775 1234:2345` on a directory, setgid;
+- `1777 1234:1234`, the sticky bit;
+- `debian:bookworm-slim`'s own: `2755 0:42` on `chage`, `expiry` and `unix_chkpwd`, and `2775`
+  on `/var/mail` and `/var/local`.
+
+The ADR-0062 checks, on `haproxy:3.4-alpine`, whose `USER` is `haproxy`:
+- the container runs as `uid=99(haproxy)`;
+- as uid 99 it writes to `/var/lib/haproxy`;
+- as uid 99 it is refused on `/etc/passwd`, and when it replaces `/usr/local/sbin/haproxy`.
+
+No container's write layer held an index entry. There were only the runtime files
+(`hostname`, `hosts`, `resolv.conf`), plus `ldconfig`'s cache on the Debian image.
+
+Step 3 passes.
