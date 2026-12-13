@@ -111,6 +111,19 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A rootless user without a subordinate range starts containers again.** When the
+  `newuidmap`/`newgidmap` helpers were installed, every container asked them for a range of
+  ids, whether or not `/etc/subuid` and `/etc/subgid` had a line for this account. Without
+  one, the range came from the fallback base 100000 and `newuidmap` refused it, so no
+  container started, a plain `alpine` included:
+  `newuidmap: uid range [1-65536) -> [100000-165535) not allowed`. The range is now asked for
+  only when both files grant one, as the image `USER` check already did. Otherwise the
+  container gets the single-uid map and runs as root inside, which is what the warning for an
+  image `USER` already said. Under that map the init no longer prints
+  `setgroups([]) failed — are the gids inside the mapped range?` on every start: the kernel
+  refuses `setgroups()` there by design (`/proc/<pid>/setgroups` is `deny`). Measured in a VM
+  with a user whose lines were removed.
+
 - **An image's owners layer is no longer stacked under an id map it was not built in
   (ADR-0125).** The layer's files are owned by host ids, and its key did not say which map
   produced them.
