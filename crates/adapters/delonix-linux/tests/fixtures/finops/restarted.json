@@ -1,0 +1,53 @@
+{
+  "input": {
+    "declared_cpus": 4.0,
+    "declared_memory": 4294967296,
+    "first_at": 1700000000,
+    "last_at": 1700004800,
+    "running": true,
+    "samples": 81
+  },
+  "name": "restarted",
+  "truth": {
+    "derived": {
+      "cores_max": 0.1,
+      "cores_p95": 0.1,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 209715200,
+      "memory_p95": 209715200,
+      "resets": 1,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": [
+      {
+        "action": null,
+        "class": "load",
+        "finding": "restarted restarted 1 time(s) inside the ledger: the counters reset, so every claim below is made over its longest clean stretch of 1.0h and not over the whole file",
+        "gates": false,
+        "id": "DLX-FIN-009",
+        "severity": "info",
+        "subject": "ledger"
+      },
+      {
+        "action": "delonix container update --cpus 0.13 restarted — the peak plus headroom, measured, not guessed",
+        "class": "config",
+        "finding": "restarted was given 4.00 CPU(s) and its p95 over 1.0h is 0.10 (peak 0.10)",
+        "gates": true,
+        "id": "DLX-FIN-001",
+        "severity": "info",
+        "subject": "cpu"
+      },
+      {
+        "action": "delonix container update --memory 260M restarted",
+        "class": "config",
+        "finding": "restarted was given 4096M of memory and its p95 over 1.0h is 200M (peak 200M)",
+        "gates": true,
+        "id": "DLX-FIN-002",
+        "severity": "info",
+        "subject": "memory"
+      }
+    ]
+  }
+}

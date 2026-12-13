@@ -21437,3 +21437,47 @@ msgstr "uma passagem de medição e sai, para um timer do systemd"
 
 msgid "meter every minute from now on, without a daemon"
 msgstr "medir de minuto a minuto daqui em diante, sem daemon"
+
+# ---- achados DLX-FIN do dimensionamento (ADR-0129 D3) ----------------------
+
+msgid "{name} is running and the ledger has no two samples to difference: nothing about its consumption can be said"
+msgstr "o {name} está a correr e o livro não tem duas amostras para diferenciar: nada se pode dizer do seu consumo"
+
+msgid "delonix system finops --install-timer (a meter nobody starts meters nothing)"
+msgstr "delonix system finops --install-timer (um medidor que ninguém arranca não mede nada)"
+
+msgid "{name} restarted {n} time(s) inside the ledger: the counters reset, so every claim below is made over its longest clean stretch of {window} and not over the whole file"
+msgstr "o {name} reiniciou {n} vez(es) dentro do livro: os contadores foram a zero, logo tudo o que se diz abaixo é medido no seu trecho limpo mais longo, de {window}, e não no ficheiro inteiro"
+
+msgid "{name} has {window} of history over {n} interval(s): a right-sizing verdict needs at least {need}, so none is published for it yet"
+msgstr "o {name} tem {window} de história em {n} intervalo(s): um veredicto de dimensionamento precisa de pelo menos {need}, logo ainda não se publica nenhum"
+
+msgid "{name} used at most {max} of a core over {window}: it is idle, not small"
+msgstr "o {name} usou no máximo {max} de um núcleo em {window}: está ocioso, não é pequeno"
+
+msgid "decide whether it should be running at all; stopping it and starting it on demand is ADR-0129 F5 and is not built"
+msgstr "decidir se deve sequer estar a correr; pará-lo e activá-lo à chamada é a F5 do ADR-0129 e não está construído"
+
+msgid "{name} was given {declared} CPU(s) and its p95 over {window} is {p95} (peak {max})"
+msgstr "ao {name} foram dados {declared} CPU(s) e o seu p95 em {window} é {p95} (pico {max})"
+
+msgid "delonix container update --cpus {want} {name} — the peak plus headroom, measured, not guessed"
+msgstr "delonix container update --cpus {want} {name} — o pico mais folga, medido e não adivinhado"
+
+msgid "{name} spent {window} with its peak at {max} of the {declared} CPU(s) it was given: it is running into its own ceiling"
+msgstr "o {name} passou {window} com o pico em {max} dos {declared} CPU(s) que lhe foram dados: está a bater no seu próprio tecto"
+
+msgid "{name} runs with no CPU ceiling and its p95 over {window} is {p95} (peak {max}): the evidence supports one"
+msgstr "o {name} corre sem tecto de CPU e o seu p95 em {window} é {p95} (pico {max}): a prova sustenta um"
+
+msgid "{name} was given {declared} of memory and its p95 over {window} is {p95} (peak {max})"
+msgstr "ao {name} foi dada {declared} de memória e o seu p95 em {window} é {p95} (pico {max})"
+
+msgid "{name} peaked at {max} of the {declared} it was given over {window}: the next burst is an OOM kill, not a slowdown"
+msgstr "o {name} chegou a {max} da {declared} que lhe foi dada, em {window}: a próxima rajada é um OOM kill, não um abrandamento"
+
+msgid "{name} runs with no memory ceiling and its peak over {window} is {max}: the evidence supports one"
+msgstr "o {name} corre sem tecto de memória e o seu pico em {window} é {max}: a prova sustenta um"
+
+msgid "not running"
+msgstr "não está a correr"

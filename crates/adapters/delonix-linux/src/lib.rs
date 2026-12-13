@@ -16,6 +16,7 @@ pub mod capabilities;
 pub mod cdi;
 mod error;
 pub mod finops;
+pub mod finops_advice;
 pub mod launch_spec;
 pub mod pressure;
 pub mod provider_report;
