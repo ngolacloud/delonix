@@ -59,18 +59,23 @@ const PLACEHOLDER_UUID: &str = "00000000-0000-4000-8000-0000000d1e00";
 ///   and a tmpfs on `/run`, which is one at boot too;
 /// - the host's `resolv.conf` swapped in and the image's put back after, as
 ///   libguestfs does.
+/// - with a 4th argument `off`, a network namespace of its own with nothing
+///   in it: the golden recipe under `--offline` (ADR-0113 P3), whose packages
+///   were fetched and verified on the host, runs where it cannot reach for
+///   more.
 ///
 /// A tree whose `/dev`, `/proc`, `/sys`, `/run` or `/etc` is a symbolic link is
 /// refused: mounting on it would mount on whatever it points at.
 const CHROOT_SH: &str = r#"
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
 in_chroot() {
-  T="$1"; CMD="$2"; P="$3"
+  T="$1"; CMD="$2"; P="$3"; NET="${4:-}"
   for d in dev proc sys run etc; do
     if [ -L "$T/$d" ]; then echo "refusing: /$d is a symbolic link in the image" >&2; return 90; fi
     mkdir -p "$T/$d" || return 90
   done
-  unshare --pid --fork --kill-child -- /bin/sh -c '
+  set --; if [ "$NET" = off ]; then set -- --net; fi
+  unshare "$@" --pid --fork --kill-child -- /bin/sh -c '
     T="$1"; CMD="$2"; P="$3"
     mount -t tmpfs -o mode=0755,nosuid tmpfs "$T/dev" || exit 90
     for n in null zero full random urandom tty; do
@@ -192,13 +197,17 @@ pub(super) struct TreeStage<'a> {
     pub(super) bootstrap: &'a Bootstrap,
     /// The recipe's last stage: it gets the tail ([`super::vmfile::final_stage_tail`]).
     pub(super) last: bool,
+    /// Run after the stage's own lines, one cached layer each
+    /// ([`super::vmfile::build_parsed_with`]): the official images' recipe.
+    pub(super) extra: &'a [super::vmfile::OpGroup],
+    /// `extra` runs without a network (`vm image build --offline`).
+    pub(super) extra_offline: bool,
     pub(super) context: &'a Path,
     pub(super) built: &'a super::vmfile::Built,
     pub(super) work_dir: &'a Path,
     pub(super) label: &'a str,
     /// Where the stage's qcow2 goes.
     pub(super) disk: &'a Path,
-    pub(super) network: bool,
     pub(super) use_cache: bool,
     /// The version of a `KERNEL --file=` kernel, for the measurement.
     pub(super) file_kernel: Option<&'a str>,
@@ -325,35 +334,101 @@ impl Run<'_> {
         // every time, and so does every line after it.
         let groups =
             super::vmfile::stage_op_groups(t.stage, t.context, t.built, t.work_dir, t.label)?;
+        let firmware = t.last && super::vmfile::scratch_firmware(t.vf);
+        // grub's packages are a layer of the tree like any other line, so the
+        // appliance that writes grub to the disk needs no network (P3). They go
+        // after the recipe's own lines (its `REMOVE` included) and before the
+        // operations handed in: the golden recipe writes the image's package
+        // inventory, and grub belongs in it (measured: 215 listed of 229).
+        let grub = firmware.then(|| super::vmfile::OpGroup {
+            label: super::po::t("BOOT firmware: grub's packages").to_string(),
+            ops: vec![super::vmfile_kernel::bootloader_packages_op()],
+        });
         let mut cacheable = true;
-        for (n, g) in groups.iter().enumerate() {
+        let own = groups.len() + usize::from(grub.is_some());
+        let ours = groups.iter().chain(grub.as_ref()).chain(t.extra);
+        // The operations handed in are one layer each but ONE line on a live
+        // terminal, renamed as it goes, as `delonix build` shows a stage: the
+        // k8s golden has 77 of them. Off a terminal (a CI log) each keeps its
+        // own line, so the log still says which one ran and how long it took.
+        let fold = prog.live() && !t.extra.is_empty();
+        let mut from_cache = 0usize;
+        for (n, g) in ours.enumerate() {
+            let handed_in = n >= own;
+            // Only the recipe handed in from outside runs offline, and an entry
+            // made with the network is never one made without it.
+            let offline = t.extra_offline && handed_in;
             if g.ops.iter().any(is_secret) {
                 cacheable = false;
             }
             let key = if cacheable {
-                chain = hash_link(&chain, &group_repr(&g.ops)?);
+                let repr = group_repr(&g.ops)?;
+                let repr = if offline {
+                    format!("OFFLINE\n{repr}")
+                } else {
+                    repr
+                };
+                chain = hash_link(&chain, &repr);
                 Some(chain.clone())
             } else {
                 None
             };
-            if let Some(k) = &key {
+            let folded = fold && handed_in;
+            if folded {
+                let title = super::po::tf(
+                    "golden recipe [{i}/{n}] {step}",
+                    &[
+                        ("i", &(n - own + 1).to_string()),
+                        ("n", &t.extra.len().to_string()),
+                        ("step", &g.label),
+                    ],
+                );
+                if n == own {
+                    prog.step(&title, "🔧");
+                } else {
+                    prog.retitle(&title);
+                }
+                if key
+                    .as_deref()
+                    .is_some_and(|k| self.stack_cached_quiet(&mut tree, k))
+                {
+                    from_cache += 1;
+                    continue;
+                }
+            } else if let Some(k) = &key {
                 if self.stack_cached(&mut tree, k, &g.label, prog) {
                     continue;
                 }
             }
-            prog.step(&g.label, "🔧");
+            if !folded {
+                prog.step(&g.label, "🔧");
+            }
             let log = self.log(&format!("step-{n}"));
             self.layer(&mut tree, key.as_deref(), |run, step| {
                 for op in &g.ops {
-                    run.op(step, op, &log)?;
+                    run.op(step, op, offline, &log)?;
                 }
                 Ok(())
             })?;
+            if !folded {
+                prog.ok();
+            }
+        }
+        if fold {
+            let total = t.extra.len().to_string();
+            let title = if from_cache == 0 {
+                super::po::tf("golden recipe ({n} steps)", &[("n", &total)])
+            } else {
+                super::po::tf(
+                    "golden recipe ({n} steps, {c} from the cache)",
+                    &[("n", &total), ("c", &from_cache.to_string())],
+                )
+            };
+            prog.retitle(&title);
             prog.ok();
         }
 
         // The tail: never cached, it is cheap and per build.
-        let firmware = t.last && super::vmfile::scratch_firmware(t.vf);
         let mut tail = Vec::new();
         let measure = t.last && super::vmfile::final_stage_tail(t.vf, &mut tail);
         // SELinux needs the relabel, and grub a disk: both are the appliance's.
@@ -370,7 +445,7 @@ impl Run<'_> {
         self.layer(&mut tree, None, |run, step| {
             if !appliance {
                 for op in &tail {
-                    run.op(step, op, &log)?;
+                    run.op(step, op, false, &log)?;
                 }
             }
             run.sh(
@@ -427,10 +502,11 @@ impl Run<'_> {
             // (measured on rocky:9, 2026-12-11). The tree's state goes back
             // last.
             tail.extend(machine_id_back(&tree));
+            // Never the network: grub's packages are already in the tree, and
+            // the relabel reads only the disk. An appliance with a network is
+            // passt, which the GitHub runner's own build refuses (P3).
             let mut args = super::vmimage::customize_args(t.disk, &tail);
-            if !t.network {
-                args.push("--no-network".into());
-            }
+            args.push("--no-network".into());
             let argv: Vec<&str> = args.iter().map(String::as_str).collect();
             prog.step(
                 &super::po::tf(
@@ -457,10 +533,18 @@ impl Run<'_> {
         label: &str,
         prog: &mut super::output::Progress,
     ) -> bool {
+        if !self.stack_cached_quiet(stack, key) {
+            return false;
+        }
+        prog.step(&super::po::tf("{step} (cached)", &[("step", label)]), "♻");
+        prog.ok();
+        true
+    }
+
+    /// [`Self::stack_cached`] without its line of progress.
+    fn stack_cached_quiet(&self, stack: &mut Layers, key: &str) -> bool {
         match self.use_cache.then(|| layers::cached(key)).flatten() {
             Some(diff) => {
-                prog.step(&super::po::tf("{step} (cached)", &[("step", label)]), "♻");
-                prog.ok();
                 stack.push(diff);
                 true
             }
@@ -492,13 +576,16 @@ impl Run<'_> {
     }
 
     /// One operation of the recipe, on the step's tree.
-    fn op(&mut self, step: &StepDir, op: &CustomizeOp, log: &Path) -> Result<()> {
+    /// One operation on the step's tree. `offline`: commands run in a network
+    /// namespace with nothing in it ([`CHROOT_SH`]).
+    fn op(&mut self, step: &StepDir, op: &CustomizeOp, offline: bool, log: &Path) -> Result<()> {
         let tree = path(&step.merged());
+        let net = if offline { "off" } else { "" };
         match op {
             CustomizeOp::RunCommand(cmd) => self.sh(
                 &[&step.dir],
                 &chroot_cmd(),
-                &[&tree, cmd, super::vmimage::GUEST_RUN_PATH],
+                &[&tree, cmd, super::vmimage::GUEST_RUN_PATH, net],
                 log,
             ),
             CustomizeOp::CopyIn(src, dir) => {
@@ -530,6 +617,7 @@ impl Run<'_> {
                     &tree,
                     &chpasswd(user, password),
                     super::vmimage::GUEST_RUN_PATH,
+                    net,
                 ],
                 log,
             ),
@@ -540,6 +628,7 @@ impl Run<'_> {
                     &tree,
                     &chpasswd("root", password),
                     super::vmimage::GUEST_RUN_PATH,
+                    net,
                 ],
                 log,
             ),
@@ -579,7 +668,7 @@ const PATH_IN_BUILDER: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 
 /// [`CHROOT_SH`], called with the script's own arguments.
 fn chroot_cmd() -> String {
-    format!("{CHROOT_SH}\nin_chroot \"$1\" \"$2\" \"$3\"")
+    format!("{CHROOT_SH}\nin_chroot \"$1\" \"$2\" \"$3\" \"$4\"")
 }
 
 /// `chpasswd` for one account, as `virt-customize --password USER:password:P`.
