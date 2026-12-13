@@ -366,20 +366,6 @@ pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Resul
         .into_iter()
         .filter(|d| only.is_none_or(|o| o.contains(&d.metadata.name)))
         .collect();
-    // ADR-0127 F2: a Pod lowered from `spec.compose` plans and translates, and
-    // is not created yet. One thing `compose up` gives a service is still
-    // missing on this path: the other services by name (its `/etc/hosts`
-    // entries). Created now, it would start unable to reach them.
-    if let Some(doc) = pods.iter().find(|d| {
-        d.metadata
-            .annotations
-            .contains_key(super::compose::LOWERED_SERVICE)
-    }) {
-        return Err(Error::Invalid(super::po::tf(
-            "Pod '{name}' comes from a compose file (spec.compose), and applying one is not built yet: its services would not find each other by name. `stack plan` and `manifest convert --to k8s` read it; run it with `delonix compose up` meanwhile",
-            &[("name", &doc.metadata.name)],
-        )));
-    }
     // ADR-0127: a Pod that `dependsOn` others is created after them, once each
     // meets its condition. The validate refused unknown names and cycles, so
     // the order exists; each dependency is waited for once per apply.
@@ -407,6 +393,17 @@ pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Resul
             })?;
         }
         let hold = governed.contains(doc.metadata.name.as_str());
+        let mut spec = spec;
+        if doc
+            .metadata
+            .annotations
+            .contains_key(super::compose::LOWERED_SERVICE)
+        {
+            // After the author's own `hostAliases` (the lowered `extra_hosts:`):
+            // in `/etc/hosts` the first line naming a host wins.
+            spec.host_aliases
+                .extend(lowered_service_aliases(docs, doc, &spec.network)?);
+        }
         create_pod(
             &doc.metadata.name,
             doc.metadata.namespace.clone(),
@@ -571,6 +568,74 @@ fn stamp_member_labels(
         opts.labels.push(format!("{POD_NETWORK_LABEL}={network}"));
         opts.labels.extend(declared.iter().cloned());
     }
+}
+
+/// ADR-0127 F2: the other services of the compose project a lowered Pod came
+/// from, by SERVICE name — `db`, not the pod name `shop-db` — at the address
+/// each one's pod already has.
+///
+/// What `compose up` writes into a service's `/etc/hosts`
+/// (`compose::service_host_entries`), and for the same reason: the engine's DNS
+/// answers names node-wide, so a `networkAlias: db` would let two stacks that
+/// both have a `db` resolve each other's. A Pod's `hostAliases` are per pod.
+/// Only peers on the same network are listed, and only the ones that exist when
+/// this pod is created — its `dependsOn` are, which is what every template's
+/// `depends_on` names. The peers are this apply's own documents, so another
+/// stack's pods never appear.
+fn lowered_service_aliases(
+    docs: &[ManifestDoc],
+    doc: &ManifestDoc,
+    network: &str,
+) -> Result<Vec<delonix_compute::pod::HostAlias>> {
+    use super::compose::{LOWERED_PROJECT, LOWERED_SERVICE};
+    let annotation = |d: &ManifestDoc, key: &str| d.metadata.annotations.get(key).cloned();
+    let project = annotation(doc, LOWERED_PROJECT);
+    let (_, store) = open_stores()?;
+    let mut peers: Vec<(String, String, Option<String>)> = Vec::new();
+    for other in manifest::of_kind(docs, k::POD) {
+        if other.metadata.name == doc.metadata.name || annotation(other, LOWERED_PROJECT) != project
+        {
+            continue;
+        }
+        let Some(service) = annotation(other, LOWERED_SERVICE) else {
+            continue;
+        };
+        let net = other
+            .spec
+            .get("network")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let ip = members_of(&store, &other.metadata.name)?
+            .iter()
+            .find_map(|c| c.labels.get(POD_IP_LABEL).cloned());
+        peers.push((service, net, ip));
+    }
+    let me = annotation(doc, LOWERED_SERVICE).unwrap_or_default();
+    Ok(service_aliases(&me, network, &peers))
+}
+
+/// The pure part of [`lowered_service_aliases`]: one alias per peer SERVICE on
+/// `network` that has an address, the first instance of a replicated one.
+fn service_aliases(
+    me: &str,
+    network: &str,
+    peers: &[(String, String, Option<String>)],
+) -> Vec<delonix_compute::pod::HostAlias> {
+    let mut out: Vec<delonix_compute::pod::HostAlias> = Vec::new();
+    for (service, net, ip) in peers {
+        let Some(ip) = ip else { continue };
+        if service == me || net != network || out.iter().any(|a| a.hostnames[0] == *service) {
+            continue;
+        }
+        // An address recorded with its prefix length is the host part only.
+        let ip = ip.split('/').next().unwrap_or(ip).to_string();
+        out.push(delonix_compute::pod::HostAlias {
+            ip,
+            hostnames: vec![service.clone()],
+        });
+    }
+    out
 }
 
 /// `metadata.labels` of a Pod document, as the `k=v` list [`delonix_compute::RunOpts`]
@@ -2349,5 +2414,42 @@ mod member_label_tests {
     fn an_empty_value_is_kept() {
         let pairs = user_label_pairs("web", &map(&[("canary", "")]));
         assert_eq!(pairs, vec!["canary=".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod service_alias_tests {
+    use super::service_aliases;
+
+    fn peer(service: &str, net: &str, ip: Option<&str>) -> (String, String, Option<String>) {
+        (service.into(), net.into(), ip.map(str::to_string))
+    }
+
+    /// The peers `compose up` would put in a service's `/etc/hosts`: by service
+    /// name, on the same network, the first instance of a replicated one, and
+    /// only those that already have an address.
+    #[test]
+    fn a_lowered_pod_reaches_its_peers_by_service_name() {
+        let got = service_aliases(
+            "web",
+            "shop_default",
+            &[
+                peer("db", "shop_default", Some("10.88.0.5/24")),
+                peer("redis", "shop_default", Some("10.88.0.6")),
+                peer("redis", "shop_default", Some("10.88.0.7")),
+                peer("web", "shop_default", Some("10.88.0.8")),
+                peer("queue", "shop_back", Some("10.89.0.2")),
+                peer("worker", "shop_default", None),
+            ],
+        );
+        let pairs: Vec<(String, Vec<String>)> =
+            got.into_iter().map(|a| (a.ip, a.hostnames)).collect();
+        assert_eq!(
+            pairs,
+            [
+                ("10.88.0.5".to_string(), vec!["db".to_string()]),
+                ("10.88.0.6".to_string(), vec!["redis".to_string()]),
+            ]
+        );
     }
 }
