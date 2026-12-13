@@ -458,6 +458,18 @@ msgstr "a limpar a cache de pacotes"
 msgid "preparing the builder ({image})"
 msgstr "a preparar o construtor ({image})"
 
+msgid "BOOT firmware: grub's packages"
+msgstr "BOOT firmware: os pacotes do grub"
+
+msgid "golden recipe [{i}/{n}] {step}"
+msgstr "receita dourada [{i}/{n}] {step}"
+
+msgid "golden recipe ({n} steps)"
+msgstr "receita dourada ({n} passos)"
+
+msgid "golden recipe ({n} steps, {c} from the cache)"
+msgstr "receita dourada ({n} passos, {c} da cache)"
+
 msgid "{step} (cached)"
 msgstr "{step} (da cache)"
 
