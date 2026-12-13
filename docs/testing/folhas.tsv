@@ -70,6 +70,7 @@ cli	container cp	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 F
 cli	container describe	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	container diff	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	container exec	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	container activate	B	driven live on this machine (2026-12-14): idempotent on a running workload in 0.06s, and on a stopped one it starts and waits 3.26s before answering, serving http=200 the instant it returns; 3/3 cold activations through an installed socket unit, with zero listeners on the backend before each; both refusals (the workload's own published port, and a workload with no health probe) measured. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
 cli	container healthcheck	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	container init	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	container inspect	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)

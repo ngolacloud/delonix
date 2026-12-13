@@ -2051,6 +2051,32 @@ pub enum ContainerCmd {
         #[arg(add = ArgValueCandidates::new(super::complete::containers))]
         id: String,
     },
+    /// Start it and wait until it serves, idempotently.
+    ///
+    /// The verb a systemd socket unit calls on the first packet, so an idle
+    /// workload can be STOPPED and its memory given back while the port it
+    /// serves on stays up (ADR-0129 F5). It answers 0 only once the health
+    /// probe passes, because whatever called it splices a client's connection
+    /// the moment it returns.
+    Activate {
+        #[arg(add = ArgValueCandidates::new(super::complete::containers))]
+        id: String,
+        /// Seconds to wait for the health probe to pass before giving up LOUDLY.
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+        /// Write the socket + proxy units that call this verb on the first packet, and enable them.
+        #[arg(long = "install-units", requires = "listen")]
+        install_units: bool,
+        /// Remove the units written by `--install-units`.
+        #[arg(long = "uninstall-units", conflicts_with = "install_units")]
+        uninstall_units: bool,
+        /// Address:port the socket unit holds while the workload is stopped (e.g. `127.0.0.1:8080`).
+        #[arg(long)]
+        listen: Option<String>,
+        /// Seconds the proxy stays after the last connection closes, before the socket re-arms alone.
+        #[arg(long = "exit-idle", default_value_t = 300)]
+        exit_idle: u64,
+    },
     /// Processes running inside a container (read from `cgroup.procs`).
     Top {
         #[arg(add = ArgValueCandidates::new(super::complete::containers))]
@@ -2809,6 +2835,23 @@ pub fn run(action: ContainerCmd) -> Result<()> {
         ContainerCmd::Unpause { ids } => for_each_id(&ids, |id| cmd_freeze(&store, id, false)),
         ContainerCmd::Commit { id, tag } => cmd_commit(&images, &store, &id, &tag),
         ContainerCmd::Healthcheck { id } => cmd_healthcheck(&images, &store, &id),
+        ContainerCmd::Activate {
+            id,
+            timeout,
+            install_units,
+            uninstall_units,
+            listen,
+            exit_idle,
+        } => cmd_activate(
+            &images,
+            &store,
+            &id,
+            timeout,
+            install_units,
+            uninstall_units,
+            listen.as_deref(),
+            exit_idle,
+        ),
         ContainerCmd::Top { id } => cmd_top(&store, &id),
         ContainerCmd::Diff { id } => cmd_diff(&images, &store, &id),
         ContainerCmd::Export { id, output } => cmd_export(&images, &store, &id, output.as_deref()),
@@ -6657,6 +6700,21 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
     // pass believe this workload is already held.
     delonix_linux::finops_reclaim::forget_one(&super::util::state_root(), &c.id);
 
+    // And so does a HEALTH reading from that incarnation, for the same reason:
+    // it describes a process that no longer exists. Measured (ADR-0129 F5a):
+    // `container activate` on a stopped workload returned 0 in 0.09s with
+    // nothing listening, because `wait_until_healthy` read the `healthy` the
+    // monitor had written BEFORE the stop — the one thing that verb exists to
+    // prevent, since whatever called it splices a client onto the backend the
+    // moment it returns. Cleared here rather than in the wait so that
+    // `container ps` stops saying `(healthy)` about a service that has not come
+    // up either; the monitor rewrites it at its first probe after the launch.
+    let _ = store.update(&c.id, |cur| {
+        cur.health_state = None;
+        true
+    });
+    c.health_state = None;
+
     // Custom network: the SAME two-pass re-exec as `cmd_run` (see
     // `reexec_into_netns`). It was forgotten on the old `join_netns` path — which
     // never worked in rootless — and a `start` of a container with a network blew
@@ -7859,6 +7917,303 @@ fn cmd_commit(images: &ImageStore, store: &Store, id: &str, tag: &str) -> Result
         images.commit_container(&base, layer, c.command.clone(), c.env.clone(), tag)?
     };
     println!("{}  {}", img.short_id(), img.repo_tags.join(", "));
+    Ok(())
+}
+
+/// The unit stem for a workload's activation units, `delonix-activate-<name>`.
+///
+/// PURE, and sanitising: a systemd unit name takes `A-Za-z0-9:_.\` and `-`,
+/// while a container name may carry an `@` (which would make the file a
+/// TEMPLATE instance systemd never starts as written). Every other byte
+/// becomes `-`.
+fn activation_stem(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("delonix-activate-{safe}")
+}
+
+/// The one other container whose stem would be the SAME file, if there is one.
+///
+/// PURE, over the names the store holds. A container name is unique on the node
+/// (see the `already exists` refusal above), but two DIFFERENT names can
+/// sanitise onto one stem (`a@b` and `a-b`), and the second `--install-units`
+/// would then silently overwrite the first one's units and leave its port held
+/// by a socket pointing at the wrong backend. Refused instead.
+fn activation_stem_collision<'a>(
+    name: &str,
+    others: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let stem = activation_stem(name);
+    others
+        .filter(|o| *o != name)
+        .find(|o| activation_stem(o) == stem)
+        .map(|o| o.to_string())
+}
+
+/// PURE, so the socket can be asserted on without writing anything — the same
+/// reason `service_unit_text` is pure for the timers.
+fn activation_socket_unit_text(name: &str, listen: &str) -> String {
+    format!(
+        "# Written by `delonix container activate {name} --install-units`.\n\
+         # Revert: delonix container activate {name} --uninstall-units\n\
+         [Unit]\n\
+         Description=Delonix activation socket for {name}\n\
+         \n\
+         [Socket]\n\
+         ListenStream={listen}\n\
+         Accept=no\n\
+         \n\
+         [Install]\n\
+         WantedBy=sockets.target\n"
+    )
+}
+
+/// PURE, for the same reason. `{stem}` names its own socket so the pair cannot
+/// be mixed up, and `ExecStartPre` is THE VERB: the spike's first version put a
+/// generated shell loop here, which budgeted 20s, returned 0 regardless, and
+/// let the proxy splice to a backend that had not come up — the client then saw
+/// an unexplained `http=000` and the measurement blamed activation.
+fn activation_proxy_unit_text(
+    stem: &str,
+    name: &str,
+    exe: &str,
+    proxyd: &str,
+    backend: &str,
+    timeout: u64,
+    exit_idle: u64,
+) -> String {
+    format!(
+        "# Written by `delonix container activate {name} --install-units`.\n\
+         # Revert: delonix container activate {name} --uninstall-units\n\
+         [Unit]\n\
+         Description=Delonix activation of {name}: start it on the first packet, then proxy\n\
+         Requires={stem}.socket\n\
+         After={stem}.socket\n\
+         \n\
+         [Service]\n\
+         # The activator is a VERB, not a generated shell loop: it is idempotent\n\
+         # and its readiness wait fails LOUDLY, so the proxy below never splices\n\
+         # to a backend that has not come up.\n\
+         ExecStartPre={exe} container activate {name} --timeout {timeout}\n\
+         ExecStart={proxyd} --exit-idle-time={exit_idle}s {backend}\n\
+         # systemd's own default would kill the wait at 90s no matter what\n\
+         # --timeout says; +30s leaves the LOUD failure to the verb.\n\
+         TimeoutStartSec={start_budget}s\n",
+        start_budget = timeout + 30
+    )
+}
+
+/// The one host endpoint the activation proxy forwards to, read from the
+/// record's own publish specs.
+///
+/// Refuses anything but EXACTLY ONE tcp mapping: with none there is nothing to
+/// proxy to, and with two the socket unit holds one port while the operator
+/// believes it fronts both — which is the kind of half-true the port swap of
+/// F5b would then build on.
+fn activation_backend(name: &str, ports: &[String]) -> Result<String> {
+    let mut tcp = Vec::new();
+    for spec in ports {
+        let (addr, host_port, _cont, proto) = delonix_sdn::parse_publish_addr(spec)?;
+        if proto == "tcp" {
+            tcp.push(format!(
+                "{}:{host_port}",
+                addr.unwrap_or_else(|| "127.0.0.1".into())
+            ));
+        }
+    }
+    match tcp.len() {
+        1 => Ok(tcp.remove(0)),
+        0 => Err(Error::Invalid(super::po::tf(
+            "'{name}' publishes no tcp port: there is nothing for an activation proxy to forward to",
+            &[("name", name)],
+        ))),
+        n => Err(Error::Invalid(super::po::tf(
+            "'{name}' publishes {count} tcp ports: an activation socket fronts exactly one",
+            &[("name", name), ("count", &n.to_string())],
+        ))),
+    }
+}
+
+/// `systemd-socket-proxyd`, or a refusal that names what is missing.
+fn socket_proxyd() -> Result<String> {
+    for p in [
+        "/usr/lib/systemd/systemd-socket-proxyd",
+        "/lib/systemd/systemd-socket-proxyd",
+    ] {
+        if std::path::Path::new(p).exists() {
+            return Ok(p.to_string());
+        }
+    }
+    Err(Error::Invalid(
+        super::po::t(
+            "systemd-socket-proxyd was not found under /usr/lib/systemd: install the systemd package that ships it, or activate this workload from your own front end",
+        )
+        .to_string(),
+    ))
+}
+
+/// `container activate` — the VERB (ADR-0129 F5a).
+///
+/// Idempotent by design, because a socket unit calls it on EVERY first packet
+/// and may well race its own previous call: an already-running workload is a
+/// success, and the readiness wait then returns as soon as the probe passes.
+/// What it must never do is return 0 for something that does not serve — the
+/// proxy splices the client's connection the moment this returns.
+#[allow(clippy::too_many_arguments)]
+fn cmd_activate(
+    images: &ImageStore,
+    store: &Store,
+    id: &str,
+    timeout: u64,
+    install_units: bool,
+    uninstall_units: bool,
+    listen: Option<&str>,
+    exit_idle: u64,
+) -> Result<()> {
+    if install_units || uninstall_units {
+        return activation_units(images, store, id, listen, timeout, exit_idle, install_units);
+    }
+    let c = find(store, id)?;
+    // `start_verb` and not `cmd_start`: it is ALREADY idempotent (an
+    // already-running container is a success there, and a PAUSED one is still
+    // refused with a reason), and it prints the id exactly once in both cases.
+    // Asking its status here first and printing the id again afterwards made
+    // the verb print the same id twice, measured.
+    start_verb(images, store, &c.id)?;
+    // ALWAYS, even when it was already running: the caller's whole contract is
+    // "it serves when this returns", and a container can be `Running` with its
+    // service still coming up — which is exactly the window a socket unit opens
+    // on, since the first packet arrives while the workload is at its coldest.
+    wait_until_healthy(images, store, &c.id, timeout)?;
+    Ok(())
+}
+
+/// `--install-units` / `--uninstall-units`: the socket that holds the port and
+/// the proxy that splices it, written next to the engine's timers and enabled
+/// in the same scope (`system::systemd_unit_dir`).
+fn activation_units(
+    images: &ImageStore,
+    store: &Store,
+    id: &str,
+    listen: Option<&str>,
+    timeout: u64,
+    exit_idle: u64,
+    install: bool,
+) -> Result<()> {
+    let c = find(store, id)?;
+    let stem = activation_stem(&c.name);
+    let (dir, user_mode) = super::system::systemd_unit_dir();
+    let socket_name = format!("{stem}.socket");
+    let service_name = format!("{stem}.service");
+    let socket = dir.join(&socket_name);
+    let service = dir.join(&service_name);
+
+    if !install {
+        super::system::systemctl(user_mode, &["disable", "--now", &socket_name]);
+        super::system::systemctl(user_mode, &["stop", &service_name]);
+        let gone = std::fs::remove_file(&socket).is_ok() | std::fs::remove_file(&service).is_ok();
+        super::system::systemctl(user_mode, &["daemon-reload"]);
+        println!(
+            "{}",
+            if gone {
+                super::po::tf("activation units removed for {name}", &[("name", &c.name)])
+            } else {
+                super::po::tf(
+                    "no activation units were installed for {name}",
+                    &[("name", &c.name)],
+                )
+            }
+        );
+        return Ok(());
+    }
+
+    // Everything that makes the units a lie is refused BEFORE a byte is written.
+    if let Some(other) =
+        activation_stem_collision(&c.name, store.list()?.iter().map(|o| o.name.as_str()))
+    {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' and '{other}' would share the unit file {stem}.socket: rename one of them",
+            &[("name", &c.name), ("other", &other), ("stem", &stem)],
+        )));
+    }
+    if health_probe(images, &c).is_none() {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' has no health probe, so activation cannot know when it serves: give it --health-cmd, --health-http or --health-tcp",
+            &[("name", &c.name)],
+        )));
+    }
+    let backend = activation_backend(&c.name, &c.ports)?;
+    let listen = listen.unwrap_or_default();
+    // Validated here and not by `parse_publish_addr`: that one reads a PUBLISH
+    // spec (`[addr:]hostPort:contPort`), and feeding it a two-part listen
+    // address would silently read the address as the port.
+    let bad_listen = || {
+        Error::Invalid(super::po::tf(
+            "--listen '{listen}': expected an address and a port, as in 127.0.0.1:8080",
+            &[("listen", listen)],
+        ))
+    };
+    let (listen_addr, listen_port) = listen.rsplit_once(':').ok_or_else(bad_listen)?;
+    listen_addr
+        .parse::<std::net::Ipv4Addr>()
+        .map_err(|_| bad_listen())?;
+    listen_port.parse::<u16>().map_err(|_| bad_listen())?;
+    // The conflict the F5 spike measured: the engine REFUSES to publish a port
+    // something else already holds, so a socket unit on the workload's own
+    // published port would take it away at the next start. The swap is F5b's;
+    // until then the two ports have to differ.
+    if backend.ends_with(&format!(":{listen_port}")) {
+        return Err(Error::Invalid(super::po::tf(
+            "--listen holds {backend}, the port '{name}' publishes itself: the socket would take it at the next start — hold a different port",
+            &[("backend", &backend), ("name", &c.name)],
+        )));
+    }
+    let proxyd = socket_proxyd()?;
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "delonix".into());
+
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Runtime {
+        context: "container activate --install-units",
+        message: format!("{}: {e}", dir.display()),
+    })?;
+    std::fs::write(&socket, activation_socket_unit_text(&c.name, listen)).map_err(|e| {
+        Error::Runtime {
+            context: "container activate --install-units",
+            message: format!("{}: {e}", socket.display()),
+        }
+    })?;
+    std::fs::write(
+        &service,
+        activation_proxy_unit_text(&stem, &c.name, &exe, &proxyd, &backend, timeout, exit_idle),
+    )
+    .map_err(|e| Error::Runtime {
+        context: "container activate --install-units",
+        message: format!("{}: {e}", service.display()),
+    })?;
+    super::system::systemctl(user_mode, &["daemon-reload"]);
+    let armed = super::system::systemctl(user_mode, &["enable", "--now", &socket_name]);
+    println!(
+        "{}",
+        super::po::tf(
+            "activation armed at {listen}, forwarding to {backend}",
+            &[("listen", listen), ("backend", &backend)]
+        )
+    );
+    if !armed {
+        eprintln!(
+            "delonix: {}",
+            super::po::t("units written but `systemctl enable --now` failed — enable it by hand")
+        );
+    }
     Ok(())
 }
 
@@ -13137,5 +13492,133 @@ spec: { image: busybox:latest, apparmor: unconfined, restartPolicy: on-failure }
                 "{net}"
             );
         }
+    }
+}
+
+/// The text of the units `container activate --install-units` writes, and the
+/// refusals that run before a byte of it is written (ADR-0129 F5a).
+///
+/// Pinned, like the timer units in `system.rs`, because the units ARE the
+/// contract: the socket holds the port while the workload is stopped and the
+/// service's `ExecStartPre` is the only thing standing between a client's
+/// connection and a backend that has not come up.
+#[cfg(test)]
+mod activation_unit_tests {
+    use super::*;
+
+    #[test]
+    fn the_socket_holds_the_port_and_accepts_nothing_itself() {
+        assert_eq!(
+            activation_socket_unit_text("web", "127.0.0.1:8080"),
+            "# Written by `delonix container activate web --install-units`.\n\
+             # Revert: delonix container activate web --uninstall-units\n\
+             [Unit]\n\
+             Description=Delonix activation socket for web\n\
+             \n\
+             [Socket]\n\
+             ListenStream=127.0.0.1:8080\n\
+             Accept=no\n\
+             \n\
+             [Install]\n\
+             WantedBy=sockets.target\n"
+        );
+    }
+
+    /// `Accept=no` is not a detail: with `Accept=yes` systemd would hand the
+    /// service one ACCEPTED connection per instance, and `systemd-socket-proxyd`
+    /// needs the LISTENING descriptor — the spike measured this pair working,
+    /// and it is the pair that serves a client whose SYN is already queued.
+    #[test]
+    fn the_service_calls_the_verb_and_only_then_proxies() {
+        let text = activation_proxy_unit_text(
+            "delonix-activate-web",
+            "web",
+            "/usr/local/bin/delonix",
+            "/usr/lib/systemd/systemd-socket-proxyd",
+            "127.0.0.1:19880",
+            60,
+            300,
+        );
+        let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "[Unit]",
+                "Description=Delonix activation of web: start it on the first packet, then proxy",
+                "Requires=delonix-activate-web.socket",
+                "After=delonix-activate-web.socket",
+                "",
+                "[Service]",
+                "ExecStartPre=/usr/local/bin/delonix container activate web --timeout 60",
+                "ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=300s 127.0.0.1:19880",
+                "TimeoutStartSec=90s",
+            ]
+        );
+    }
+
+    /// systemd's own `TimeoutStartSec` would otherwise kill the readiness wait
+    /// at its default 90s whatever `--timeout` says — a workload given 300s to
+    /// come up would be cut off at 90 and the client would see the proxy fail
+    /// for a reason that is nowhere in the verb's output.
+    #[test]
+    fn the_start_budget_follows_the_timeout_instead_of_systemds_default() {
+        let text = activation_proxy_unit_text("s", "n", "d", "p", "127.0.0.1:1", 300, 10);
+        assert!(
+            text.contains("--timeout 300\n") && text.contains("TimeoutStartSec=330s\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_not_unit_safe_cannot_name_a_template() {
+        assert_eq!(activation_stem("web"), "delonix-activate-web");
+        assert_eq!(activation_stem("api.v2_1"), "delonix-activate-api.v2_1");
+        // `@` would make `delonix-activate-kk@default.socket` a TEMPLATE
+        // instance, which systemd resolves against a `delonix-activate-kk@.socket`
+        // that does not exist — the unit would simply never start.
+        assert_eq!(activation_stem("kk@default"), "delonix-activate-kk-default");
+        assert!(!activation_stem("a/b c").contains(['/', ' ']));
+    }
+
+    /// Sanitising is what makes the collision possible, so the refusal is
+    /// asserted on the very pair sanitising merges.
+    #[test]
+    fn two_names_that_sanitise_onto_one_unit_are_refused() {
+        let names = ["kk@default", "kk-default", "web"];
+        assert_eq!(
+            activation_stem_collision("kk@default", names.iter().copied()),
+            Some("kk-default".to_string())
+        );
+        assert_eq!(
+            activation_stem_collision("web", names.iter().copied()),
+            None,
+            "a name that collides with nothing but itself is not a collision"
+        );
+    }
+
+    /// One tcp port, or a refusal that says which of the two reasons it is.
+    #[test]
+    fn the_proxy_forwards_to_exactly_one_published_port() {
+        assert_eq!(
+            activation_backend("web", &["127.0.0.1:19880:80".to_string()]).unwrap(),
+            "127.0.0.1:19880"
+        );
+        // No address in the spec: the engine's own default, and NOT 0.0.0.0 —
+        // the proxy must reach the same endpoint the publish created.
+        assert_eq!(
+            activation_backend("web", &["19880:80".to_string()]).unwrap(),
+            "127.0.0.1:19880"
+        );
+        // A udp publish is not a backend a socket proxy can splice.
+        let none = activation_backend("web", &["19880:80/udp".to_string()]);
+        assert!(
+            format!("{}", none.unwrap_err()).contains("no tcp port"),
+            "a udp-only publish leaves nothing to forward to"
+        );
+        let two = activation_backend("web", &["19880:80".to_string(), "19881:443".to_string()]);
+        assert!(
+            format!("{}", two.unwrap_err()).contains("exactly one"),
+            "two published ports must not silently become one"
+        );
     }
 }
