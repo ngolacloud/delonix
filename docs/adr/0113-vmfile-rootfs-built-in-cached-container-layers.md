@@ -1,7 +1,7 @@
 # ADR-0113: A `FROM scratch` Vmfile builds its root filesystem in containers, one cached layer per step, and becomes a disk only at the end
 
-- **Status:** **Accepted** (2026-12-11, by the owner) — P1 being built (see "P1 — result so
-  far"). Proposed
+- **Status:** **Accepted** (2026-12-11, by the owner) — P1 built and measured on 2026-12-13
+  (see "P1 — result"); P2 and P3 not started. Proposed
   on 2026-12-04, and Spike S2 was measured on 2026-12-06 (see "Spike S2 — result"). On 2026-12-11
   the owner gave the GO, choosing this path so that VM images are published and pulled by layer
   (ADR-0126). The same day the owner answered the three open questions; the answers are in
@@ -194,7 +194,7 @@ on both paths, so cold numbers measure the mirrors more than the method.
 
 The decision stays with the owner. The status remains Proposed until then.
 
-## P1 — result so far (2026-12-11/12)
+## P1 — result (2026-12-11 to 2026-12-13)
 
 Engine code now, not a harness: `vm image build` sends every `FROM scratch` stage down the tree
 path (`bins/delonix/src/cmd/vmfile_tree.rs`), and the in-guest path for those stages is gone.
@@ -210,6 +210,8 @@ path (`bins/delonix/src/cmd/vmfile_tree.rs`), and the in-guest path for those st
   - a cpio with dracut's 5 nodes is put in front of the rpm initramfs;
   - the appliance's last step puts `/etc/machine-id` back the way the tree left it. P1 met S2's
     finding again on Rocky: the two VMs booted with one id until this step landed.
+- Every script runs under umask 022, the in-guest path's. The comparison below found the first
+  build inheriting the caller's 0002: 9 files at 0664 and directories at 0775.
 - The appliance (`virt-customize`) runs only for grub (`BOOT firmware`) and the SELinux relabel.
   A Debian or Ubuntu image with `BOOT direct` never boots it.
 
@@ -219,17 +221,44 @@ Measured on this host, shared with other sessions at load 20 to 70:
 |---|---|---|---|
 | `images/samba` (Debian, `BOOT direct`) | bootstrap 22 m, `KERNEL` 8 m, `INSTALL` 2.5 m (network-bound) | **123 s**: every line from the cache, tree → disk 61 s | 85 s / 206 s: cloud-init `done`, `running`, 0 failed, smbd active, `smb.conf` 0:0, `/dev/null` a character device |
 | `images/rocky/vm.yaml` (`BOOT firmware`, rpm) | 2399 s: builder 3 m, bootstrap 6 m, `KERNEL` 4.7 m, appliance 22 m | **148 s**: every line from the cache, tree → disk 23 s, appliance 1 m 49 s | 40 s UEFI / 26 s BIOS: as above, SELinux Enforcing, one machine-id per VM |
+| `images/debian/vm.yaml` (bookworm, `BOOT firmware`) | 282 s | — | 43 s UEFI / 19 s BIOS |
+| `images/ubuntu/vm.yaml` (26.04, `BOOT firmware`) | 614 s | — | 16 s UEFI / 17 s BIOS |
+| `images/fedora/vm.yaml` (44, `BOOT firmware`, rpm) | 2705 s | — | 38 s UEFI / 28 s BIOS, SELinux Enforcing |
+
+Every booted VM passed the ADR-0110 checks: cloud-init `done`, `running` with 0 failed units, an
+address, the root grown, its own machine-id, and `/dev/null` a character device. Every image left
+the build with `/etc/machine-id` empty.
 
 The same phase took 1 to 8 minutes from one run to the next with nothing changed. `mkfs.ext4 -d`
-spent minutes waiting on the disk (state `D`, 2 % CPU) while other sessions wrote. These numbers
+spent minutes waiting on the disk (state `D`, 2 % CPU) while other sessions wrote. On an idle
+host (2026-12-13) the whole samba build, cold, took 131 s, tree → disk 9.7 s. These numbers
 measure the host as much as the path.
 
-One change is visible in the image: `COPY` now writes files owned by root. Today's path left them
-at the builder's uid (S2's samba manifest had `/etc/samba/smb.conf` at 1000:1000).
+**(1) The same image.** Samba and Rocky 9 were built again on 2026-12-12/13 with the in-guest
+path (the installed binary) and compared file by file with the tree path's, as in S2
+(`guestfish tar-out` with numeric owners, xattrs and labels; hard links take their target's):
 
-Still to do before P1 is done:
-- the Debian, Ubuntu and Fedora bases (`images/{debian,ubuntu,fedora}/vm.yaml`), built and booted;
-- (1) against today's images, file by file, as S2 did.
+| | Rocky 9 | samba (Debian trixie) |
+|---|---|---|
+| entries in common | 20 899 | 12 361 |
+| type, mode, link, device numbers | 0 differ | 0 differ |
+| capability | 0 differ (the same 4 files) | 0 differ (none in either) |
+| SELinux label | 0 differ | — |
+| owner differs | 2: `/etc/motd`, `/etc/cloud/cloud.cfg.d/user-data.cfg` (1000 → 0) | 1: `/etc/samba/smb.conf` (1000 → 0) |
+| content differs, outside per-build files | `/tmp/builder.log` (virt-customize's own log, on both paths) | `/etc/.resolv.conf.systemd-resolved.bak` |
+| only on one side | the in-guest path's stray `/dev/null`, an 18-byte regular file | 101 entries of `/var/cache/apparmor` only on the tree path; `/tmp/builder.log` only on the in-guest path |
+
+S2's root-mode difference is gone. The differences that remain are listed with their causes:
+- The owner changes are `COPY`'s. Today's path left a copied file at the builder's uid; the tree
+  path writes it as root.
+- `.resolv.conf.systemd-resolved.bak` is the resolver of the place the image was built in, saved
+  by systemd-resolved's install script. It held the builder VM's resolver before; it holds the
+  host's systemd-resolved stub now. Neither is the VM's.
+- The AppArmor cache is compiled at install time when the kernel has AppArmor. A VM compiles it
+  again on boot if its kernel's features differ.
+
+Every recipe the repo has with `FROM scratch` builds through the tree path, (1) and (2) hold, and
+the in-guest path for `FROM scratch` is gone: P1 is done.
 
 ## Phases
 
