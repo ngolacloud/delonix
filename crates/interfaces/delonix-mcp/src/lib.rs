@@ -13,8 +13,14 @@
 //! `schemars::JsonSchema` (only the CLI's manifest spec structs do, per
 //! ADR-0007), and duplicating them into a second schema would violate "one
 //! canonical domain schema." Tool *inputs* are fully typed and schema-validated
-//! (`Parameters<T: JsonSchema>`), which is the half that matters for keeping an
-//! LLM from sending a malformed or injected call.
+//! (`Parameters<T: JsonSchema>`), which is what keeps an LLM from sending a
+//! malformed or injected call.
+//!
+//! The results are the other half, and they were the unguarded one until
+//! ADR-0128: every record this server serves goes through [`redact`] first, so
+//! an agent reads which keys a workload has without ever reading their values.
+//! See that module for why the walk is structural rather than a named field, and
+//! why there is no path here to the cleartext at all.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,10 +40,12 @@ use serde::Deserialize;
 use serde_json::json;
 
 pub mod audit;
+pub mod redact;
 pub mod risk;
 pub mod tasks;
 
 use audit::{hash_args, now_unix, AuditEvent, AuditLog};
+use redact::Redacted;
 use risk::{risk_of, TOOL_RISK};
 use tasks::TaskRegistry;
 
@@ -209,27 +217,35 @@ fn volume_name(v: &serde_json::Value) -> Option<&str> {
     v.get("name").and_then(serde_json::Value::as_str)
 }
 
+/// Every record listing an agent can read, with its secrets withheld.
+///
+/// This and [`get_kind`] are THE redaction boundary (ADR-0128 D1): every tool
+/// and every `delonix://` resource that serves a record goes through one of the
+/// two, so a new tool inherits the redaction instead of having to remember it.
+/// [`redaction_covers_every_record_bearing_tool`] is what keeps that true.
 fn list_kind(
     reads: &dyn EngineReads,
     vms: &dyn VmView,
     kind: ResourceKind,
-) -> Result<serde_json::Value, ErrorData> {
-    Ok(match kind {
+) -> Result<Redacted, ErrorData> {
+    let raw = match kind {
         ResourceKind::Container => {
             serde_json::to_value(list_containers(reads)?).unwrap_or(serde_json::Value::Null)
         }
         ResourceKind::Vm => serde_json::to_value(list_vms(vms)?).unwrap_or(serde_json::Value::Null),
         ResourceKind::Volume => serde_json::Value::Array(list_volumes(reads)?),
-    })
+    };
+    Ok(redact::record(raw))
 }
 
+/// One record, with its secrets withheld. See [`list_kind`] on the boundary.
 fn get_kind(
     reads: &dyn EngineReads,
     vms: &dyn VmView,
     kind: ResourceKind,
     name: &str,
-) -> Result<serde_json::Value, ErrorData> {
-    match kind {
+) -> Result<Redacted, ErrorData> {
+    let raw = match kind {
         ResourceKind::Container => reads
             .load_container(name)
             .map(|c| serde_json::to_value(c).unwrap_or(serde_json::Value::Null))
@@ -242,7 +258,8 @@ fn get_kind(
             .into_iter()
             .find(|v| volume_name(v) == Some(name))
             .ok_or_else(|| typed_err("NOT_FOUND", format!("no such volume: {name}"))),
-    }
+    }?;
+    Ok(redact::record(raw))
 }
 
 // ---------------------------------------------------------------------------
@@ -348,17 +365,8 @@ impl DelonixMcp {
 
     /// `outcome` is one of `"ok"`, `"error"`, or `"denied"` — the policy decision
     /// and result are both derived from it, since every call site's pair is one
-    /// of exactly those three combinations (this is what keeps the parameter
-    /// count under clippy's `too_many_arguments`, not just working around it).
-    fn log(
-        &self,
-        tool: &str,
-        outcome: &str,
-        args: &serde_json::Value,
-        resource: Option<String>,
-        task_id: Option<String>,
-        message: Option<String>,
-    ) {
+    /// of exactly those three combinations.
+    fn log(&self, tool: &str, outcome: &str, args: &serde_json::Value, detail: LogDetail) {
         let (decision, result) = if outcome == "denied" {
             ("denied", "error")
         } else {
@@ -372,10 +380,61 @@ impl DelonixMcp {
             policy_decision: decision,
             result,
             arguments_hash: hash_args(args),
-            resource,
-            task_id,
-            message,
+            resource: detail.resource,
+            task_id: detail.task_id,
+            message: detail.message,
+            redacted: detail.redacted,
         });
+    }
+}
+
+/// The optional half of an audit event.
+///
+/// A struct rather than four more parameters on [`DelonixMcp::log`]: the
+/// previous shape was already at clippy's `too_many_arguments` limit and said so
+/// in its own doc comment, so ADR-0128 D6's `redacted` count had nowhere to go.
+/// Named constructors keep the common call sites to one line.
+#[derive(Debug, Default)]
+struct LogDetail {
+    resource: Option<String>,
+    task_id: Option<String>,
+    message: Option<String>,
+    redacted: Option<usize>,
+}
+
+impl LogDetail {
+    /// A call about one named resource.
+    fn on(resource: impl Into<String>) -> Self {
+        Self {
+            resource: Some(resource.into()),
+            ..Self::default()
+        }
+    }
+
+    /// A call about a resource the caller may or may not have named.
+    fn maybe_on(resource: Option<String>) -> Self {
+        Self {
+            resource,
+            ..Self::default()
+        }
+    }
+
+    /// Why the call ended the way it did — an error or a denial's reason.
+    fn why(mut self, message: impl Into<String>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
+    /// The task a mutating tool started.
+    fn task(mut self, task_id: impl Into<String>) -> Self {
+        self.task_id = Some(task_id.into());
+        self
+    }
+
+    /// How many secret values the result withheld (ADR-0128 D6).
+    fn withheld(mut self, n: usize) -> Self {
+        self.redacted = Some(n);
+        self
     }
 }
 
@@ -388,7 +447,7 @@ impl DelonixMcp {
     )]
     fn runtime_info(&self) -> String {
         let summary = self.reads.dash_summary();
-        self.log("runtime.info", "ok", &json!({}), None, None, None);
+        self.log("runtime.info", "ok", &json!({}), LogDetail::default());
         pretty(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "state_root": self.base.display().to_string(),
@@ -406,7 +465,7 @@ impl DelonixMcp {
         let containers_ok = self.reads.container_store_reachable().is_ok();
         let volumes_ok = self.reads.volume_store_reachable().is_ok();
         let ok = containers_ok && volumes_ok;
-        self.log("runtime.health", "ok", &json!({}), None, None, None);
+        self.log("runtime.health", "ok", &json!({}), LogDetail::default());
         pretty(json!({
             "ok": ok,
             "checks": {
@@ -430,7 +489,7 @@ impl DelonixMcp {
         // the CLI about the same host would be worse than no agent — whoever read
         // the two would have no way to tell which one was lying.
         let body = self.reads.host_resources();
-        self.log("resources.get", "ok", &json!({}), None, None, None);
+        self.log("resources.get", "ok", &json!({}), LogDetail::default());
         pretty(body)
     }
 
@@ -446,25 +505,21 @@ impl DelonixMcp {
         let k = ResourceKind::parse(&kind)?;
         let args = json!({ "kind": kind });
         match list_kind(self.reads.as_ref(), self.vms.as_ref(), k) {
-            Ok(v) => {
+            Ok(records) => {
                 self.log(
                     "resource.list",
                     "ok",
                     &args,
-                    Some(k.as_str().to_string()),
-                    None,
-                    None,
+                    LogDetail::on(k.as_str()).withheld(records.withheld),
                 );
-                Ok(pretty(v))
+                Ok(pretty(records.value))
             }
             Err(e) => {
                 self.log(
                     "resource.list",
                     "error",
                     &args,
-                    Some(k.as_str().to_string()),
-                    None,
-                    Some(e.message.to_string()),
+                    LogDetail::on(k.as_str()).why(e.message.to_string()),
                 );
                 Err(e)
             }
@@ -483,18 +538,21 @@ impl DelonixMcp {
         let k = ResourceKind::parse(&kind)?;
         let args = json!({ "kind": kind, "name": name });
         match get_kind(self.reads.as_ref(), self.vms.as_ref(), k, &name) {
-            Ok(v) => {
-                self.log("resource.get", "ok", &args, Some(name.clone()), None, None);
-                Ok(pretty(v))
+            Ok(record) => {
+                self.log(
+                    "resource.get",
+                    "ok",
+                    &args,
+                    LogDetail::on(name.as_str()).withheld(record.withheld),
+                );
+                Ok(pretty(record.value))
             }
             Err(e) => {
                 self.log(
                     "resource.get",
                     "error",
                     &args,
-                    Some(name.clone()),
-                    None,
-                    Some(e.message.to_string()),
+                    LogDetail::on(name.as_str()).why(e.message.to_string()),
                 );
                 Err(e)
             }
@@ -513,6 +571,7 @@ impl DelonixMcp {
         let k = ResourceKind::parse(&kind)?;
         let record = get_kind(self.reads.as_ref(), self.vms.as_ref(), k, &name)?;
         let status = record
+            .value
             .get("status")
             .cloned()
             .unwrap_or(serde_json::Value::Null);
@@ -520,15 +579,13 @@ impl DelonixMcp {
             "resource.describe",
             "ok",
             &json!({ "kind": kind, "name": name }),
-            Some(name.clone()),
-            None,
-            None,
+            LogDetail::on(name.as_str()).withheld(record.withheld),
         );
         Ok(pretty(json!({
             "kind": k.as_str(),
             "name": name,
             "status": status,
-            "record": record,
+            "record": record.value,
         })))
     }
 
@@ -539,7 +596,7 @@ impl DelonixMcp {
     )]
     fn metrics_query(&self) -> String {
         let summary = self.reads.dash_summary();
-        self.log("metrics.query", "ok", &json!({}), None, None, None);
+        self.log("metrics.query", "ok", &json!({}), LogDetail::default());
         pretty(summary)
     }
 
@@ -597,17 +654,10 @@ impl DelonixMcp {
             }
         }
         if let (Some(n), true) = (&name, rows.is_empty()) {
-            self.log(
-                "workload.usage",
-                "error",
-                &args,
-                Some(n.clone()),
-                None,
-                None,
-            );
+            self.log("workload.usage", "error", &args, LogDetail::on(n.as_str()));
             return Err(typed_err("NOT_FOUND", format!("no such workload: {n}")));
         }
-        self.log("workload.usage", "ok", &args, name, None, None);
+        self.log("workload.usage", "ok", &args, LogDetail::maybe_on(name));
         Ok(pretty(json!({
             "schema": "delonix.workload.usage/v1",
             "sampled_at_unix_ms": now_unix_ms(),
@@ -630,9 +680,7 @@ impl DelonixMcp {
                 "logs.query",
                 "error",
                 &json!({ "name": name, "tail": tail }),
-                Some(name.clone()),
-                None,
-                Some("invalid name".to_string()),
+                LogDetail::on(name.as_str()).why("invalid name"),
             );
             return Err(typed_err(
                 "VALIDATION_FAILED",
@@ -656,9 +704,7 @@ impl DelonixMcp {
                     "logs.query",
                     if ok { "ok" } else { "error" },
                     &call_args,
-                    Some(name),
-                    None,
-                    None,
+                    LogDetail::on(name),
                 );
                 Ok(output)
             }
@@ -667,9 +713,7 @@ impl DelonixMcp {
                     "logs.query",
                     "error",
                     &call_args,
-                    Some(name),
-                    None,
-                    Some(e.message.to_string()),
+                    LogDetail::on(name).why(e.message.to_string()),
                 );
                 Err(e)
             }
@@ -683,7 +727,7 @@ impl DelonixMcp {
     )]
     fn network_inspect(&self) -> String {
         let status = self.reads.network_status();
-        self.log("network.inspect", "ok", &json!({}), None, None, None);
+        self.log("network.inspect", "ok", &json!({}), LogDetail::default());
         pretty(status)
     }
 
@@ -696,17 +740,23 @@ impl DelonixMcp {
         &self,
         Parameters(StorageInspectParams { name }): Parameters<StorageInspectParams>,
     ) -> Result<String, ErrorData> {
-        let volumes = list_volumes(self.reads.as_ref())?;
         let args = json!({ "name": name });
+        // Through the same boundary `resource.{list,get}` use (ADR-0128 D1)
+        // rather than its own lookup: a volume carries labels and annotations,
+        // and an annotation can hold a serialized spec with an `env` in it.
+        let reads = self.reads.as_ref();
+        let vms = self.vms.as_ref();
         let result = match &name {
-            Some(n) => volumes
-                .into_iter()
-                .find(|v| volume_name(v) == Some(n.as_str()))
-                .ok_or_else(|| typed_err("NOT_FOUND", format!("no such volume: {n}")))?,
-            None => serde_json::Value::Array(volumes),
+            Some(n) => get_kind(reads, vms, ResourceKind::Volume, n)?,
+            None => list_kind(reads, vms, ResourceKind::Volume)?,
         };
-        self.log("storage.inspect", "ok", &args, name, None, None);
-        Ok(pretty(result))
+        self.log(
+            "storage.inspect",
+            "ok",
+            &args,
+            LogDetail::maybe_on(name).withheld(result.withheld),
+        );
+        Ok(pretty(result.value))
     }
 
     #[tool(
@@ -725,9 +775,7 @@ impl DelonixMcp {
                 "container.restart",
                 "denied",
                 &args,
-                Some(name.clone()),
-                None,
-                Some("invalid name".to_string()),
+                LogDetail::on(name.as_str()).why("invalid name"),
             );
             return Err(typed_err(
                 "VALIDATION_FAILED",
@@ -739,9 +787,7 @@ impl DelonixMcp {
                 "container.restart",
                 "denied",
                 &args,
-                Some(name.clone()),
-                None,
-                Some("confirm:true required for a DISRUPTIVE tool".to_string()),
+                LogDetail::on(name.as_str()).why("confirm:true required for a DISRUPTIVE tool"),
             );
             return Err(typed_err(
                 "POLICY_DENIED",
@@ -772,9 +818,7 @@ impl DelonixMcp {
             "container.restart",
             "ok",
             &args,
-            Some(name),
-            Some(task_id.clone()),
-            None,
+            LogDetail::on(name).task(task_id.clone()),
         );
         Ok(pretty(json!({ "task_id": task_id })))
     }
@@ -823,9 +867,7 @@ impl DelonixMcp {
             "audit.query",
             "ok",
             &json!({ "limit": limit }),
-            None,
-            None,
-            None,
+            LogDetail::default(),
         );
         pretty(events)
     }
@@ -892,22 +934,21 @@ impl DelonixMcp {
         match segments.as_slice() {
             ["runtime", "info"] => Ok(self.runtime_info()),
             ["runtime", "capabilities"] => Ok(pretty(capabilities_table())),
+            // Redacted by the boundary the two helpers are (ADR-0128 D1): an
+            // agent that reads the record as a RESOURCE instead of through a
+            // tool gets the same withheld values, which is the point of putting
+            // the boundary in `list_kind`/`get_kind` and not in each tool.
             ["resources", kind] => {
                 let k = ResourceKind::parse(kind)?;
-                Ok(pretty(list_kind(
-                    self.reads.as_ref(),
-                    self.vms.as_ref(),
-                    k,
-                )?))
+                Ok(pretty(
+                    list_kind(self.reads.as_ref(), self.vms.as_ref(), k)?.value,
+                ))
             }
             ["resources", kind, name] => {
                 let k = ResourceKind::parse(kind)?;
-                Ok(pretty(get_kind(
-                    self.reads.as_ref(),
-                    self.vms.as_ref(),
-                    k,
-                    name,
-                )?))
+                Ok(pretty(
+                    get_kind(self.reads.as_ref(), self.vms.as_ref(), k, name)?.value,
+                ))
             }
             ["schema", _kind] => Err(typed_err(
                 "NOT_IMPLEMENTED",
@@ -1464,6 +1505,226 @@ mod tests {
     #[test]
     fn capabilities_table_matches_the_risk_table_length() {
         assert_eq!(capabilities_table().len(), risk::TOOL_RISK.len());
+    }
+
+    // ---------------------------------------------------------------------
+    // ADR-0128 — the redaction boundary
+    // ---------------------------------------------------------------------
+
+    /// A value no legitimate output of this server may ever contain.
+    const SECRET: &str = "hunter2-do-not-leak";
+
+    /// Tools whose result can carry a record, and which therefore MUST pass
+    /// through the boundary in `list_kind`/`get_kind`.
+    const RECORD_BEARING: &[&str] = &[
+        "resource.list",
+        "resource.get",
+        "resource.describe",
+        "storage.inspect",
+    ];
+
+    /// Tools whose result carries no record: a count, a health verdict, a host
+    /// snapshot, an explicit usage projection, a task receipt, the audit tail,
+    /// or the CLI's own log output (which ADR-0128 D4 scrubs separately — a
+    /// different mechanism, not this boundary).
+    const RECORD_FREE: &[&str] = &[
+        "runtime.info",
+        "runtime.health",
+        "resources.get",
+        "metrics.query",
+        "workload.usage",
+        "logs.query",
+        "network.inspect",
+        "container.restart",
+        "task.get",
+        "task.cancel",
+        "audit.query",
+    ];
+
+    /// A server over a store holding one container whose env carries [`SECRET`],
+    /// in both of the places a record keeps one: the `env` field, and a
+    /// serialized spec inside an annotation (measured on this repo's own state
+    /// root — two of six records had the second copy).
+    fn server_with_a_secret(base: PathBuf) -> DelonixMcp {
+        let mut c = Container::new(
+            "abc0123456789def".into(),
+            "web".into(),
+            "alpine".into(),
+            vec!["sh".into(), format!("--token={SECRET}")],
+            "64M".into(),
+        );
+        c.env = vec![
+            format!("DB_PASSWORD={SECRET}"),
+            format!("DATABASE_URL=postgres://app:{SECRET}@db.internal:5432/app"),
+            "LANG=C.UTF-8".into(),
+        ];
+        c.annotations.insert(
+            "delonix.io/created-spec".into(),
+            json!({ "image": "alpine", "env": format!("DB_PASSWORD={SECRET}") }).to_string(),
+        );
+        delonix_state::Store::open(base.join("containers"))
+            .expect("open container store")
+            .save(&c)
+            .expect("save container");
+        server_at(base)
+    }
+
+    /// Every output of every record-bearing tool, against a store that holds a
+    /// secret in every place a record can hold one.
+    fn record_bearing_outputs(server: &DelonixMcp) -> Vec<(&'static str, String)> {
+        let mut out = Vec::new();
+        for kind in ["container", "volume"] {
+            out.push((
+                "resource.list",
+                server
+                    .resource_list(Parameters(ResourceListParams { kind: kind.into() }))
+                    .unwrap_or_default(),
+            ));
+        }
+        out.push((
+            "resource.get",
+            server
+                .resource_get(Parameters(ResourceGetParams {
+                    kind: "container".into(),
+                    name: "web".into(),
+                }))
+                .expect("get web"),
+        ));
+        out.push((
+            "resource.describe",
+            server
+                .resource_describe(Parameters(ResourceGetParams {
+                    kind: "container".into(),
+                    name: "web".into(),
+                }))
+                .expect("describe web"),
+        ));
+        out.push((
+            "storage.inspect",
+            server
+                .storage_inspect(Parameters(StorageInspectParams { name: None }))
+                .expect("inspect volumes"),
+        ));
+        out
+    }
+
+    #[test]
+    fn redaction_covers_every_record_bearing_tool() {
+        // 1. Every published tool is classified. A tool added without being put
+        //    in one list or the other fails HERE, which is the whole point: the
+        //    next tool cannot inherit a leak by omission (ADR-0128 D1).
+        let mut classified: Vec<&str> = RECORD_BEARING
+            .iter()
+            .chain(RECORD_FREE.iter())
+            .copied()
+            .collect();
+        classified.sort_unstable();
+        let mut published: Vec<&str> = risk::TOOL_RISK.iter().map(|(name, _)| *name).collect();
+        published.sort_unstable();
+        assert_eq!(
+            classified, published,
+            "a tool is missing from RECORD_BEARING/RECORD_FREE, or named in one \
+             of them and not published in TOOL_RISK"
+        );
+
+        // 2. And the classification is not a comment: every record-bearing tool
+        //    is driven against a record that holds the secret in all three
+        //    places, and none of them says it.
+        let dir = tempfile::tempdir().unwrap();
+        let server = server_with_a_secret(dir.path().to_path_buf());
+        for (tool, output) in record_bearing_outputs(&server) {
+            assert!(
+                !output.contains(SECRET),
+                "{tool} served the cleartext secret:\n{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_keys_survive_what_the_values_lose() {
+        // Withholding everything would be easy and useless: an agent asked why
+        // an app cannot reach its database must still see WHICH keys are set.
+        let dir = tempfile::tempdir().unwrap();
+        let server = server_with_a_secret(dir.path().to_path_buf());
+        let got = server
+            .resource_get(Parameters(ResourceGetParams {
+                kind: "container".into(),
+                name: "web".into(),
+            }))
+            .expect("get web");
+        assert!(!got.contains(SECRET));
+        for key in ["DB_PASSWORD", "DATABASE_URL", "LANG"] {
+            assert!(got.contains(key), "the key {key} was lost:\n{got}");
+        }
+        // And a URL still says where it points, without its credential.
+        assert!(
+            got.contains("url=postgres://db.internal:5432/app"),
+            "the URL shape was lost:\n{got}"
+        );
+        // Including the copy inside the annotation's serialized spec.
+        assert!(got.contains("created-spec"), "{got}");
+    }
+
+    #[test]
+    fn the_audit_event_says_how_many_values_were_withheld() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = server_with_a_secret(dir.path().to_path_buf());
+        let _ = server
+            .resource_get(Parameters(ResourceGetParams {
+                kind: "container".into(),
+                name: "web".into(),
+            }))
+            .expect("get web");
+        let events = server.audit.tail(1);
+        assert_eq!(events[0]["tool"], "resource.get");
+        // 3 env values + 1 inside the annotated spec + 1 `--token=` argument.
+        assert_eq!(events[0]["redacted"], 5, "{:?}", events[0]);
+        // The trail still never carries the value itself (ADR-0025 §8).
+        assert!(!events[0].to_string().contains(SECRET));
+    }
+
+    #[test]
+    fn a_record_with_no_secret_reports_zero_rather_than_nothing() {
+        // A zero means the boundary ran and found nothing; an ABSENT field means
+        // the tool serves no record. A redactor that silently stopped working
+        // would otherwise be indistinguishable from a clean record.
+        let dir = tempfile::tempdir().unwrap();
+        let server = server_at(dir.path().to_path_buf());
+        let _ = server
+            .resource_list(Parameters(ResourceListParams {
+                kind: "container".into(),
+            }))
+            .expect("list containers");
+        let events = server.audit.tail(1);
+        assert_eq!(events[0]["redacted"], 0, "{:?}", events[0]);
+
+        let _ = server.runtime_health();
+        let events = server.audit.tail(1);
+        assert!(
+            events[0].get("redacted").is_none(),
+            "a record-free tool must not claim to have redacted anything: {:?}",
+            events[0]
+        );
+    }
+
+    #[test]
+    fn the_resource_uri_withholds_what_the_tool_withholds() {
+        // The `delonix://` resource path is a second door onto the same records
+        // (`read_delonix_uri`), and ADR-0128 D1 puts the boundary where both
+        // doors pass rather than in each tool.
+        let dir = tempfile::tempdir().unwrap();
+        let server = server_with_a_secret(dir.path().to_path_buf());
+        for uri in [
+            "delonix://resources/container",
+            "delonix://resources/container/web",
+        ] {
+            let body = server.read_delonix_uri(uri).expect(uri);
+            assert!(
+                !body.contains(SECRET),
+                "{uri} served the cleartext:\n{body}"
+            );
+            assert!(body.contains("DB_PASSWORD"), "{uri} lost the key:\n{body}");
+        }
     }
 
     #[test]

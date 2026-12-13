@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (125 sections)
+## Index (126 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -138,6 +138,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [`kind: Service type VirtualIP` — the L4 VIP with readiness (ADR-0066, 2026-10-12)](#kind-service-type-virtualip--the-l4-vip-with-readiness-adr-0066-2026-10-12)
 - [The cgroup group also holds as root, and the Cloud Hypervisor VMM is born in a leaf (ADR-0079, proposed)](#the-cgroup-group-also-holds-as-root-and-the-cloud-hypervisor-vmm-is-born-in-a-leaf-adr-0079-proposed)
 - [The CDI path measured on a real GPU host (RTX 4060, 2026-11-21)](#the-cdi-path-measured-on-a-real-gpu-host-rtx-4060-2026-11-21)
+- [The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)](#the-mcp-withholds-a-records-values-and-a-record-keeps-more-than-one-copy-adr-0128-2026-12-13)
 
 <!-- agents-toc:end -->
 
@@ -10878,3 +10879,45 @@ ending in `grep -c` returns 1 when the count is zero, which reads as the engine 
 (it had not — the container was fine); and `DELONIX_ROOT=` **empty** is accepted as a state root of
 `""` instead of falling back to the default, so a sloppy "measure without the isolated root" check
 measures nothing. Use `env -u`.
+
+## The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)
+
+ADR-0025 hardened the MCP server's tool *inputs* — typed, schema-validated, and `audit::hash_args`
+even keeps a secret passed as an argument out of the audit log. It never reached the *results*:
+`get_kind` serialized the whole `Container`, and `Container.env` is a `Vec<String>` of `KEY=value`,
+so `resource.{get,list,describe}` and `delonix://resources/container` handed the model every
+environment variable on the node. Measured on this repo's own state root, six records, one of them
+carrying `POSTGRES_PASSWORD`, `RABBITMQ_DEFAULT_PASS`, `SONAR_JDBC_PASSWORD` and two webhook
+secrets with values.
+
+- **The asymmetry is the whole reason it is a defect here and not in `inspect`.** The operator
+  running `delonix container inspect` already knows the password — it is theirs. The model does not,
+  it did not need the value to answer the question it was asked, and what it reads leaves this host
+  in the next request to its provider. ADR-0025 itself called this consumer one that "must not be
+  trusted with the same blast radius as the operator invoking `delonix` directly".
+- **A record keeps the same secret more than once, and the second copy is the one you miss.** Two
+  of the six records carry a `delonix.io/created-spec` annotation holding a serialized spec with its
+  own `env` inside — a JSON document inside a string inside the record. A redactor that reaches for
+  `Container.env` by name leaves that copy in place **and reports success**. The walk has to be
+  structural and has to recurse into annotation strings that parse as JSON. Checked with
+  `jq`/`python` over `$DELONIX_ROOT/containers/*.json` before trusting any field-name redactor.
+- **Keys stay, values go, and the digest is deliberate.** Withholding everything is easy and
+  useless: an agent asked why an app cannot reach its database must still see which keys are set. A
+  truncated SHA-256 (8 hex) is published instead of `***` so "do these two containers share the
+  same value?" stays answerable without reading either, and a URL publishes
+  `scheme://host:port/path` with the `userinfo` dropped — the half that diagnoses, not the half
+  that authenticates. Splitting the authority on the **last** `@`, never the first: a password may
+  contain one, and the first-`@` split publishes `pass@word` as the host.
+- **One boundary, and a test that is not a comment.** The redaction lives in `list_kind`/`get_kind`,
+  which both the tools and the `delonix://` resource path read through; `storage.inspect` was moved
+  onto them because a volume carries annotations too. `redaction_covers_every_record_bearing_tool`
+  asserts every row of `TOOL_RISK` is classified as record-bearing or record-free — a new tool that
+  is in neither list fails the build instead of inheriting a leak — and then drives every
+  record-bearing tool against a record holding the secret in all three places. Verified by mutation:
+  making `redact::record` return its input kills 11 tests, 3 of them the end-to-end ones.
+- **The audit says what was withheld, and `0` is not the same as absent.** `redacted: 0` means the
+  boundary ran and found nothing; no field at all means the tool serves no record. Without that
+  distinction a redactor that silently stopped working leaves no trace in the trail.
+- **There is no reveal tool, and that is the decision.** A `Privileged`-risk `secret.reveal` would
+  be one `confirm: true` away from the cleartext, and that `confirm` is produced by the model, not
+  by a human — ADR-0025's confirm gate guards an accidental mutation, not a persuaded agent.
