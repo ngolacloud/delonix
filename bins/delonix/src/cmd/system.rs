@@ -1180,7 +1180,7 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
         return Ok(());
     }
 
-    let exe = std::env::current_exe()
+    let exe = delonix_node::own_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "delonix".into());
     std::fs::create_dir_all(&dir).map_err(|e| delonix_model::Error::Runtime {

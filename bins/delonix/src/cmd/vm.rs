@@ -5316,7 +5316,7 @@ fn probe_ports_in_holder(
     timeout: std::time::Duration,
 ) -> Option<Vec<u16>> {
     let join = delonix_sdn::infra::infra_join_argv()?;
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let mut argv: Vec<String> = join;
     argv.push(exe.to_string_lossy().into_owned());
     argv.push("probe-ports".into());
