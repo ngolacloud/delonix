@@ -309,7 +309,7 @@ fn resolve_project(o: &DeployOpts) -> Result<Project> {
 /// `delonix` happens to be first on `PATH` (an installed 0.2.0 next to a
 /// freshly built tree is exactly the mismatch the CLI inventory gate exists for).
 fn own_exe() -> PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("delonix"))
+    delonix_node::own_exe().unwrap_or_else(|_| PathBuf::from("delonix"))
 }
 
 /// Runs a command, streaming its output, and fails with the command line in the

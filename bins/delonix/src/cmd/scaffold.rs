@@ -1825,7 +1825,7 @@ fn build_and_up(
     let health = template_meta(tname).health;
     let port = plan.port.as_str();
     refuse_unusable_ports(plan, name)?;
-    let exe = std::env::current_exe().map_err(|e| Error::Invalid(e.to_string()))?;
+    let exe = delonix_node::own_exe().map_err(|e| Error::Invalid(e.to_string()))?;
     eprintln!(
         "\n{}",
         super::po::tf("Bringing up {name} (compose.yaml) 🚀", &[("name", name)])

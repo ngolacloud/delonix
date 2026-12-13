@@ -3314,7 +3314,7 @@ fn apply_ssh(
     // delonix-cri, for the reason `install_cli`'s doc comment states: a node
     // provisioned from a golden image otherwise keeps running whatever
     // `delonix` was baked into it, no matter how new the CRI next to it is.
-    let cli_bin = std::env::current_exe()
+    let cli_bin = delonix_node::own_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|e| Error::Invalid(format!("resolving this CLI's own binary path: {e}")))?;
     // The node preflight, for a host whose golden predates it. Best-effort on

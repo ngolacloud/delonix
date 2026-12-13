@@ -240,36 +240,72 @@ pub fn generate_id() -> String {
     format!("{mixed:016x}")
 }
 
-/// Path of the `delonix` binary to relaunch to delegate operations (exec, run,
-/// API mutations…). Prefers the executable itself, but is **robust to
-/// binary replacement** while the server runs (install/upgrade): in that
-/// case `/proc/self/exe` is marked `" (deleted)"` and `current_exe()` returns
-/// a nonexistent path — which made spawns fail with `os error 2`. Tries,
-/// in order: current exe if it exists → path without the `(deleted)` suffix → `delonix`
-/// on the `PATH` → the plain name.
-pub fn self_bin() -> std::path::PathBuf {
+/// This program's own executable, as a path another process can run or a unit
+/// file can name. **Every re-exec of the running binary goes through here, not
+/// through `std::env::current_exe()`** (`arch_fitness.py` refuses a new raw
+/// call).
+///
+/// The reason is an upgrade under a running command. `install-system` replaces
+/// `/usr/local/bin/delonix` while a long `delonix cluster create` is still
+/// going; from then on the kernel reads that process's `/proc/self/exe` as
+/// `/usr/local/bin/delonix (deleted)`, and `current_exe()` returns exactly
+/// that, a path no file has. Measured 2026-12-13: the 2nd pass of `--net
+/// <network>` handed it to `ip netns exec`, which answered `exec of
+/// "/usr/local/bin/delonix (deleted)" failed: No such file or directory`, and
+/// the kind node never started. A unit file written in that window would have
+/// kept the dead path for good.
+///
+/// The marker is dropped, so the path is the one the binary was started from.
+/// After an upgrade that is the NEW build, which is the build the operator
+/// asked for: the old inode cannot be reached by path from another namespace
+/// (`nsenter`, `ip netns exec`), and the caller of an `own_exe` already reads
+/// the result as "the installed `delonix`".
+pub fn own_exe() -> std::io::Result<std::path::PathBuf> {
+    std::env::current_exe().map(|p| on_disk(p, |q| q.exists()))
+}
+
+/// [`own_exe`]'s rule. PURE but for `exists`: a path that is there is kept as
+/// it is; a path that is not, and ends in the kernel's ` (deleted)` marker,
+/// loses the marker. Anything else is returned untouched, so the caller's
+/// own `exec` reports the real error.
+fn on_disk(p: std::path::PathBuf, exists: impl Fn(&std::path::Path) -> bool) -> std::path::PathBuf {
+    if exists(&p) {
+        return p;
+    }
+    match p.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(real) => std::path::PathBuf::from(real),
+        None => p,
+    }
+}
+
+#[cfg(test)]
+mod own_exe_tests {
+    use super::on_disk;
     use std::path::{Path, PathBuf};
-    if let Ok(p) = std::env::current_exe() {
-        if p.exists() {
-            return p;
-        }
-        let s = p.to_string_lossy();
-        if let Some(real) = s.strip_suffix(" (deleted)") {
-            let pb = PathBuf::from(real);
-            if pb.exists() {
-                return pb;
-            }
-        }
+
+    #[test]
+    fn a_replaced_binary_is_named_by_the_path_it_was_installed_at() {
+        let marked = PathBuf::from("/usr/local/bin/delonix (deleted)");
+        assert_eq!(
+            on_disk(marked, |_| false),
+            PathBuf::from("/usr/local/bin/delonix")
+        );
     }
-    if let Ok(path) = std::env::var("PATH") {
-        for dir in path.split(':') {
-            let cand = Path::new(dir).join("delonix");
-            if cand.exists() {
-                return cand;
-            }
-        }
+
+    #[test]
+    fn a_binary_still_on_disk_is_kept_even_with_a_strange_name() {
+        // A file that really is called `x (deleted)` exists, so it is the answer.
+        let odd = PathBuf::from("/opt/x (deleted)");
+        assert_eq!(on_disk(odd.clone(), |q: &Path| q == odd), odd);
+        let plain = PathBuf::from("/usr/local/bin/delonix");
+        assert_eq!(on_disk(plain.clone(), |_| true), plain);
     }
-    PathBuf::from("delonix")
+
+    #[test]
+    fn a_missing_path_without_the_marker_is_left_for_exec_to_report() {
+        let gone = PathBuf::from("/tmp/gone/delonix");
+        assert_eq!(on_disk(gone.clone(), |_| false), gone);
+    }
 }
 
 /// The local host's capacity to run workloads: CPU, memory, swap and the disk
