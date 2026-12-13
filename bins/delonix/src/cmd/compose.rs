@@ -1063,6 +1063,58 @@ struct ComposeVolume {
     name: Option<String>,
     /// Only `local` is served — see `SUPPORTED_VOLUME` and `check_drivers`.
     driver: Option<String>,
+    /// `x-delonix-size`: see [`volume_spec`].
+    #[serde(default, rename = "x-delonix-size")]
+    size: Option<StringOrNum>,
+}
+
+/// The `kind: Volume` spec a top-level compose volume becomes, on both paths —
+/// `compose up` and a Stack's `spec.compose` (ADR-0127) — so the two make the
+/// same volume.
+///
+/// `x-delonix-size` is the one thing compose cannot say about a volume and the
+/// engine needs: its size. Here it is the volume's quota (a hard cap as root,
+/// a watched one rootless); `manifest convert --to k8s` turns it into the
+/// PersistentVolumeClaim's `resources.requests.storage`, which Kubernetes
+/// cannot do without. An `x-` key, so `docker compose` reads the file
+/// unchanged. Written in either spelling (`1Gi`, `1g`, bytes), it lands in the
+/// engine's.
+fn volume_spec(key: &str, vol: &ComposeVolume) -> Result<serde_json::Value> {
+    let Some(size) = &vol.size else {
+        return Ok(serde_json::json!({}));
+    };
+    let written = size.as_string();
+    if vol.external {
+        return Err(Error::Invalid(format!(
+            "compose: volume '{key}': `x-delonix-size` on an external volume — it is not \
+             created here, so there is nothing to size"
+        )));
+    }
+    let bytes = delonix_linux::try_mem_bytes(&written)
+        .filter(|b| *b > 0)
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "compose: volume '{key}': `x-delonix-size: {written}` is not a size (e.g. 1Gi, \
+                 512m)"
+            ))
+        })?;
+    Ok(serde_json::json!({ "quota": engine_size(bytes) }))
+}
+
+/// Bytes in the engine's size spelling: the largest binary unit that divides
+/// them (`1g`, `512m`), else bytes.
+fn engine_size(bytes: u64) -> String {
+    for (unit, size) in [
+        ("t", 1u64 << 40),
+        ("g", 1 << 30),
+        ("m", 1 << 20),
+        ("k", 1 << 10),
+    ] {
+        if bytes.is_multiple_of(size) {
+            return format!("{}{unit}", bytes / size);
+        }
+    }
+    bytes.to_string()
 }
 
 // ============================================================================
@@ -2479,10 +2531,14 @@ fn translate_with(
 
     let mut volume_docs: Vec<ManifestDoc> = Vec::new();
     for (key, vol) in &compose.volumes {
+        let spec = volume_spec(key, vol)?;
         if vol.external {
             continue;
         }
-        volume_docs.push(simple_doc(k::VOLUME, &volume_names[key]));
+        let mut doc = simple_doc(k::VOLUME, &volume_names[key]);
+        doc.spec = serde_yaml::to_value(spec)
+            .map_err(|e| Error::Invalid(format!("compose: volume '{key}': {e}")))?;
+        volume_docs.push(doc);
     }
 
     let (pending_secret_docs, secret_names, config_names) =
