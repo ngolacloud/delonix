@@ -164,11 +164,6 @@ fn compose_up_and_the_lowered_stack_run_the_same_containers() {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        // laravel and odoo name their user; the lowering refuses them until F3
-        // writes the uid (`the_templates_lower_through_a_stack`).
-        if matches!(template.as_str(), "laravel" | "odoo") {
-            continue;
-        }
         let text = text
             .replace("__NAME__", "app")
             .replace("__TLS_PORT__", "8443")
@@ -271,11 +266,12 @@ fn compose_up_and_the_lowered_stack_run_the_same_containers() {
         "`compose up` and the lowered Pod differ:\n{}",
         diffs.into_iter().collect::<Vec<_>>().join("\n")
     );
-    // The default-profile services of the 11 templates that lower (django 4,
-    // fastapi/go/nestjs/nextjs/node/rust 3 each, wordpress 2, haproxy/httpd/
-    // nginx 1 each). A template that gains or loses a service updates this; a
-    // gate that silently compared fewer would prove less than it says.
-    assert_eq!(compared, 27, "services compared");
+    // The default-profile services of the 13 templates (django and laravel
+    // 4 each, fastapi/go/nestjs/nextjs/node/rust 3 each, odoo and wordpress 2,
+    // haproxy/httpd/nginx 1 each). A template that gains or loses a service
+    // updates this; a gate that silently compared fewer would prove less than
+    // it says.
+    assert_eq!(compared, 33, "services compared");
 }
 
 /// Every shaped field is a real `RunOpts` field: a rename there must not

@@ -1100,10 +1100,10 @@ mod tests {
         );
     }
 
-    /// The 13 templates `init -t` ships, each as a `stack.yaml` beside its own
-    /// `compose.yaml`: every service of the default profile becomes a Pod that
-    /// passes the whole load (unknown fields refused), and the only refusals
-    /// are the three services that name their user (ADR-0127, F3 numbers them).
+    /// The 13 templates `init -t` ships, each loaded through the `stack.yaml`
+    /// it ships beside its `compose.yaml` (ADR-0127 F3): every service of the
+    /// default profile becomes a Pod that passes the whole load (unknown fields
+    /// refused), in the namespace the Stack names.
     #[test]
     fn the_templates_lower_through_a_stack() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
@@ -1130,21 +1130,17 @@ mod tests {
             std::fs::write(dir.path().join("compose.yaml"), &text).unwrap();
             std::fs::write(dir.path().join(".env"), "A=1\n").unwrap();
             let stack = dir.path().join("stack.yaml");
-            std::fs::write(
-                &stack,
-                "apiVersion: core.delonix.io/v1alpha1\nkind: Stack\nmetadata: { name: app, namespace: app }\nspec:\n  compose: compose.yaml\n",
-            )
-            .unwrap();
-            let got = crate::cmd::manifest::load(&stack);
-            if matches!(template.as_str(), "laravel" | "odoo") {
-                let err = got.expect_err(&template).to_string();
-                assert!(
-                    err.contains("names a user or group by name"),
-                    "{template}: {err}"
-                );
-                continue;
-            }
-            let docs = got.unwrap_or_else(|e| panic!("{template}: {e}"));
+            let shipped = std::fs::read_to_string(src.with_file_name("stack.yaml"))
+                .unwrap_or_else(|e| panic!("{template}: no stack.yaml: {e}"))
+                .replace("__NAME__", "app");
+            std::fs::write(&stack, shipped).unwrap();
+            let docs =
+                crate::cmd::manifest::load(&stack).unwrap_or_else(|e| panic!("{template}: {e}"));
+            assert!(
+                docs.iter()
+                    .all(|d| d.metadata.namespace.as_deref() == Some("app")),
+                "{template}: every document in the Stack's namespace"
+            );
             let raw: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
             let want: BTreeSet<String> = raw["services"]
                 .as_mapping()

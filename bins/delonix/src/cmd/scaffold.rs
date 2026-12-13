@@ -3543,12 +3543,20 @@ mod tests {
         assert!(adopt_ci_skip_reason(&dir, "").is_some());
     }
 
-    /// The stack comes up from compose.yaml alone (owner decision of
-    /// 2026-12-02): no template ships the Delonix-only glue any more — the
-    /// Delonixfile, the stack manifest or the opt-in tunnel — and nothing a
-    /// template writes points at them.
+    /// ADR-0127 D2's gate, which replaces the #1116 test. The owner's
+    /// objection of 2026-12-02 was a second description of the same project;
+    /// a template ships a `stack.yaml` again, and the gate is what keeps it from
+    /// being one: a `kind: Stack` that points at `compose.yaml` and declares
+    /// none of what compose already says — no Pod, Volume or Network, nor the
+    /// shapes that lower into a Pod. What `compose.yaml` cannot say is allowed
+    /// in. That it loads, every service a Pod, is
+    /// `compose::lower::tests::the_templates_lower_through_a_stack`.
+    ///
+    /// The rest of the old glue stays gone: no Delonixfile, no
+    /// `delonix-manifest*`, no opt-in tunnel file, and nothing that tells a
+    /// reader to build with `delonix build -t`.
     #[test]
-    fn no_template_ships_the_delonix_glue() {
+    fn every_template_ships_a_stack_that_points_at_its_compose_and_repeats_none_of_it() {
         for (tpl, files) in TEMPLATES {
             for (rel, body, _) in *files {
                 let file = rel.rsplit('/').next().unwrap_or(rel);
@@ -3557,14 +3565,39 @@ mod tests {
                         && !file.starts_with("delonix-manifest"),
                     "{tpl}: ships {rel}"
                 );
-                for gone in [
-                    "delonix-manifest",
-                    "delonix-tunnel",
-                    "stack apply",
-                    "delonix build -t",
-                ] {
+                for gone in ["delonix-manifest", "delonix-tunnel", "delonix build -t"] {
                     assert!(!body.contains(gone), "{tpl}/{rel} still says `{gone}`");
                 }
+            }
+            let stack = files
+                .iter()
+                .find(|(rel, _, _)| *rel == "stack.yaml")
+                .map(|(_, body, _)| *body)
+                .unwrap_or_else(|| panic!("{tpl}: no stack.yaml"));
+            let doc: serde_yaml::Value = serde_yaml::from_str(stack).unwrap();
+            assert_eq!(
+                doc["kind"].as_str(),
+                Some("Stack"),
+                "{tpl}: stack.yaml is a Stack"
+            );
+            assert_eq!(
+                doc["spec"]["compose"].as_str(),
+                Some("compose.yaml"),
+                "{tpl}: the Stack points at compose.yaml"
+            );
+            for repeated in [
+                "pods",
+                "volumes",
+                "networks",
+                "containers",
+                "applications",
+                "workloads",
+                "jobs",
+            ] {
+                assert!(
+                    doc["spec"].get(repeated).is_none(),
+                    "{tpl}: stack.yaml declares `{repeated}:`, which compose.yaml already describes"
+                );
             }
         }
     }

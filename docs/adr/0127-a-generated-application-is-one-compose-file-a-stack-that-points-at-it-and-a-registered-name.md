@@ -296,8 +296,9 @@ serializes the run options each path produces for every service and compares the
 A field the two paths write differently by construction is listed with its reason and compared
 through a normalization (the member's name and netns, the env file read directly or through its
 Secret, `512m` against `512Mi`); every other field, including one added to the run options later,
-must be equal as it stands. It covers the 27 default-profile services of the 11 templates that
-lower; laravel and odoo join it when F3 writes their uid.
+must be equal as it stands. It covers the 33 default-profile services of the 13 templates: F3 wrote
+the uid laravel and odoo named by user (`10001:10001`, from `Dockerfile.prod`; `100:101`, measured
+in the odoo:20.0 image's `/etc/passwd`).
 
 ## Phases
 
