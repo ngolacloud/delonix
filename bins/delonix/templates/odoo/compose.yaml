@@ -37,8 +37,10 @@ services:
     restart: always
     # The image's own user, stated: Delonix applies an image's USER only when
     # asked (ADR-0062), and Odoo must not run as root. Docker already runs it
-    # as `odoo`, so the line changes nothing there.
-    user: odoo
+    # as `odoo`, so the line changes nothing there. By number, as a Pod takes
+    # it (ADR-0127): `odoo` is uid 100, group 101, in the odoo:20.0 image's
+    # /etc/passwd — not the 101:101 often assumed.
+    user: "100:101"
     # A memory and CPU ceiling for the server.
     mem_limit: 1g
     cpus: 2.0

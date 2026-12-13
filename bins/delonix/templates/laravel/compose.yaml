@@ -58,7 +58,9 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
-    user: "app"
+    # The `app` user Dockerfile.prod creates (`useradd --uid 10001`), by
+    # number, as a Pod takes it (ADR-0127).
+    user: "10001:10001"
     # A memory and CPU ceiling, and a read-only root filesystem: only the
     # tmpfs mounts and the volumes below are writable.
     mem_limit: 512m
@@ -97,7 +99,7 @@ services:
         condition: service_healthy
     volumes:
       - app-data:/var/lib/app
-    user: "app"
+    user: "10001:10001"
     # A memory and CPU ceiling, and a read-only root filesystem: only the
     # tmpfs mounts and the volumes below are writable.
     mem_limit: 256m

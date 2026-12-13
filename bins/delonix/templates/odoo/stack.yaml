@@ -1,0 +1,23 @@
+# stack.yaml — this application as a `kind: Stack` (ADR-0127).
+#
+# compose.yaml says what runs. This file points at it and holds only what
+# compose cannot say; when it loads, each compose service becomes a `kind: Pod`,
+# each volume a `kind: Volume`, each network a `kind: Network`:
+#
+#   delonix stack plan -f stack.yaml            # the services, as the engine sees them
+#   delonix stack apply -f stack.yaml           # run them on this node
+#   delonix manifest convert --to k8s -f stack.yaml
+#
+# `docker compose` and `delonix compose up` keep reading compose.yaml directly;
+# a gate keeps both paths running the same containers. Declare no Pod, Volume
+# or Network here: compose.yaml already does, and two descriptions drift.
+
+apiVersion: core.delonix.io/v1beta1
+kind: Stack
+metadata:
+  name: __NAME__
+  # The services land in their own namespace, isolated from everything in
+  # `default` on the node.
+  namespace: __NAME__
+spec:
+  compose: compose.yaml
