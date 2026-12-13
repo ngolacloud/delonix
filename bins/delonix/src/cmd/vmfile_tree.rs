@@ -22,7 +22,6 @@
 //! (ADR-0113, decided 2026-12-11): an entry stays until `--no-cache`. A build
 //! as root runs the same path without the cache.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use delonix_linux as runtime;
@@ -194,7 +193,7 @@ pub(super) struct TreeStage<'a> {
     /// The recipe's last stage: it gets the tail ([`super::vmfile::final_stage_tail`]).
     pub(super) last: bool,
     pub(super) context: &'a Path,
-    pub(super) built: &'a HashMap<String, PathBuf>,
+    pub(super) built: &'a super::vmfile::Built,
     pub(super) work_dir: &'a Path,
     pub(super) label: &'a str,
     /// Where the stage's qcow2 goes.

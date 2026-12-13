@@ -71,6 +71,7 @@ pub(crate) const INSTRUCTIONS: &[&str] = &[
     "INITRD",
     "BOOT",
     "BOOTSTRAP",
+    "WORKDIR",
 ];
 
 /// Finds the recipe in `dir` under either spelling.
@@ -149,6 +150,10 @@ pub(crate) enum Step {
     /// `INITRD --modules=<list>` — that kernel's initrd, with exactly those
     /// drivers. After `KERNEL` when the stage has one; at most one per stage.
     Initrd(Vec<String>),
+    /// `WORKDIR <dir>` — only in a container stage (`FROM --container`), where
+    /// it is the working directory of the `RUN`s and `COPY`s after it, as in a
+    /// Dockerfile. A VM has no such thing: there, `RUN cd <dir> && …`.
+    Workdir(String),
 }
 
 /// A stage: one base image plus the steps applied to it.
@@ -174,7 +179,20 @@ pub(crate) struct Stage {
     /// `BOOTSTRAP` — only in a `FROM scratch` stage, before every step: the
     /// stage's disk is built from packages, not copied from a base (ADR-0110).
     pub(crate) bootstrap: Option<Bootstrap>,
+    /// `FROM --container <image> AS <name>` (ADR-0113 P2): the stage is a
+    /// container, built as `delonix build` builds a Dockerfile's stage, and
+    /// what a later stage takes out of it with `COPY --from=<name>` is all it
+    /// is for. It never becomes a disk.
+    pub(crate) container: bool,
 }
+
+/// The flag that makes a `FROM` a container stage. A plain `FROM ubuntu:24.04`
+/// already means a VM disk, so the recipe has to say it.
+pub(crate) const CONTAINER_FLAG: &str = "--container";
+
+/// What a container stage takes: the lines that mean the same thing in a
+/// container as in a Dockerfile.
+const CONTAINER_INSTRUCTIONS: &[&str] = &["FROM", "RUN", "COPY", "ENV", "USER", "WORKDIR"];
 
 /// The `FROM` of a stage that starts from an empty disk (ADR-0110). A local
 /// image cannot be called this: the word means "nothing inherited".
@@ -279,6 +297,19 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
         if kw != "FROM" && cur.is_none() {
             return Err(err(ln, &format!("{kw} before any FROM")));
         }
+        let in_container = cur.as_ref().is_some_and(|s| s.container);
+        if in_container
+            && !CONTAINER_INSTRUCTIONS.contains(&kw.as_str())
+            && INSTRUCTIONS.contains(&kw.as_str())
+        {
+            return Err(err(
+                ln,
+                &format!(
+                    "{kw} has no meaning in a container stage (FROM --container) — it takes {}; the VM's lines go in the stage that becomes the disk",
+                    CONTAINER_INSTRUCTIONS[1..].join(", ")
+                ),
+            ));
+        }
         match kw.as_str() {
             "FROM" => {
                 if rest.is_empty() {
@@ -286,6 +317,18 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
                 }
                 if let Some(s) = cur.take() {
                     vf.stages.push(s);
+                }
+                let (container, rest) = match rest.strip_prefix(CONTAINER_FLAG) {
+                    Some(r) if r.is_empty() || r.starts_with(char::is_whitespace) => {
+                        (true, r.trim().to_string())
+                    }
+                    _ => (false, rest),
+                };
+                if container && rest.is_empty() {
+                    return Err(err(
+                        ln,
+                        "FROM --container needs an image, such as docker.io/library/golang:1.23",
+                    ));
                 }
                 let (from, name) = match rest.split_once(" AS ") {
                     Some((f, n)) => (f.trim().to_string(), Some(n.trim().to_string())),
@@ -302,12 +345,27 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
                         None => (rest.clone(), None),
                     },
                 };
+                if container {
+                    check_container_from(&vf, &from, name.as_deref()).map_err(|m| err(ln, &m))?;
+                } else if vf
+                    .stages
+                    .iter()
+                    .any(|s| s.container && s.name.as_deref() == Some(from.as_str()))
+                {
+                    return Err(err(
+                        ln,
+                        &format!(
+                            "FROM {from}: '{from}' is a container stage, and a VM stage starts from a disk — take files out of it with COPY --from={from}"
+                        ),
+                    ));
+                }
                 if from == SCRATCH {
                     scratch_at = Some((ln, vf.stages.len()));
                 }
                 cur = Some(Stage {
                     name,
                     from,
+                    container,
                     ..Stage::default()
                 });
             }
@@ -433,6 +491,12 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
                         // a typo that would otherwise surface as an empty copy.
                         return Err(err(ln, &format!("no earlier stage named '{stage}'")));
                     }
+                    if in_container {
+                        return Err(err(
+                            ln,
+                            "COPY --from inside a container stage is not supported yet — compile in one container stage and copy into the VM's stage",
+                        ));
+                    }
                 }
                 cur.as_mut().unwrap().steps.push(step);
             }
@@ -446,6 +510,18 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
                 });
             }
             "USER" => cur.as_mut().unwrap().steps.push(Step::User(rest)),
+            "WORKDIR" => {
+                if !in_container {
+                    return Err(err(
+                        ln,
+                        "WORKDIR is only for a container stage (FROM --container) — in a VM stage, RUN cd <dir> && …",
+                    ));
+                }
+                if rest.is_empty() {
+                    return Err(err(ln, "WORKDIR needs a directory"));
+                }
+                cur.as_mut().unwrap().steps.push(Step::Workdir(rest));
+            }
             "PASSWORD" => {
                 let (u, p) = rest
                     .split_once(':')
@@ -507,6 +583,11 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
             "VMfile has no FROM — nothing to build".to_string(),
         ));
     }
+    if vf.final_stage().container {
+        return Err(Error::Invalid(
+            "the last stage is FROM --container, and a container is not a disk — end the recipe with the stage that becomes the VM image, and COPY --from the container into it".to_string(),
+        ));
+    }
     if let Some((ln, stage)) = file_kernel_at {
         // The file is booted beside the FINAL disk; in any other stage it
         // would be read and then silently dropped.
@@ -523,6 +604,31 @@ pub(crate) fn parse(text: &str) -> Result<VmFile> {
         check_scratch(&vf, stage).map_err(|m| err(ln, &m))?;
     }
     Ok(vf)
+}
+
+/// What `FROM --container <image> AS <name>` requires, at its own line.
+fn check_container_from(
+    vf: &VmFile,
+    from: &str,
+    name: Option<&str>,
+) -> std::result::Result<(), String> {
+    if from == SCRATCH {
+        return Err("FROM --container scratch: a container stage starts from an image, such as docker.io/library/golang:1.23".into());
+    }
+    if from.starts_with("--") {
+        return Err(format!(
+            "FROM --container {from}: one flag only, then the image"
+        ));
+    }
+    let Some(name) = name.filter(|n| !n.is_empty()) else {
+        return Err(format!(
+            "FROM --container {from} needs AS <name> — a container stage is only reached by COPY --from=<name>"
+        ));
+    };
+    if vf.stages.iter().any(|s| s.name.as_deref() == Some(name)) {
+        return Err(format!("two stages are named '{name}'"));
+    }
+    Ok(())
 }
 
 /// What `FROM scratch` requires (ADR-0110). Checked once the whole recipe is
@@ -896,7 +1002,7 @@ pub(crate) fn build_parsed(
     // Every stage's disk, by name, so `COPY --from=` can reach it. Unnamed
     // stages are not addressable and so are not kept — matching the Dockerfile
     // rule, and avoiding a directory that grows with every anonymous stage.
-    let mut built: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
+    let mut built = Built::default();
     let total = vf.stages.len();
     let mut last: Option<PathBuf> = None;
     // What the final stage measured inside the image — the source of
@@ -937,6 +1043,43 @@ pub(crate) fn build_parsed(
                 ],
             )
         );
+        if stage.container {
+            // ADR-0113 P2: built as `delonix build` builds a stage, and what the
+            // stages after it copy out of it is copied onto this host now. The
+            // container goes with this call.
+            let name = stage
+                .name
+                .as_deref()
+                .expect("parse refuses a container stage without AS");
+            let wanted = copies_out_of(vf, name);
+            super::build::with_container_stage(
+                context,
+                &stage.from,
+                &container_steps(stage),
+                use_cache,
+                if network {
+                    super::build::BuildNet::Default
+                } else {
+                    super::build::BuildNet::None
+                },
+                label.clone(),
+                &mut prog,
+                |cs| {
+                    for (k, src) in wanted.iter().enumerate() {
+                        let out = work_dir.join(format!("{name}-out-{k}"));
+                        std::fs::create_dir_all(&out)?;
+                        let got = cs.copy_out(src, &out).map_err(|e| {
+                            Error::Invalid(format!("COPY --from={name} {src}: {e}"))
+                        })?;
+                        built
+                            .copied_out
+                            .insert((name.to_string(), src.clone()), got);
+                    }
+                    Ok(())
+                },
+            )?;
+            continue;
+        }
         // OUTSIDE the step below on purpose: resolving the base prints a line
         // of its own (which base was used, and whether it was already here),
         // and a spinner rewriting its line underneath another writer produces
@@ -963,7 +1106,7 @@ pub(crate) fn build_parsed(
                 measured = Some(f);
             }
             if let Some(n) = &stage.name {
-                built.insert(n.clone(), disk.clone());
+                built.disks.insert(n.clone(), disk.clone());
             }
             last = Some(disk);
             continue;
@@ -1017,7 +1160,7 @@ pub(crate) fn build_parsed(
             )?);
         }
         if let Some(n) = &stage.name {
-            built.insert(n.clone(), disk.clone());
+            built.disks.insert(n.clone(), disk.clone());
         }
         last = Some(disk);
     }
@@ -1570,14 +1713,10 @@ pub(super) fn measure_and_check(
 }
 
 /// Gets the qcow2 for a `FROM`, downloading it when needed.
-fn resolve_base(
-    store: &VmImageStore,
-    from: &str,
-    built: &std::collections::HashMap<String, PathBuf>,
-) -> Result<PathBuf> {
+fn resolve_base(store: &VmImageStore, from: &str, built: &Built) -> Result<PathBuf> {
     // A previous stage by name wins over everything: it is the one reference
     // that cannot mean anything else.
-    if let Some(p) = built.get(from) {
+    if let Some(p) = built.disks.get(from) {
         return Ok(p.clone());
     }
     match classify_base(from) {
@@ -1690,6 +1829,10 @@ fn copy_ops(src: &std::path::Path, dst: &str, step: usize) -> Result<Vec<Customi
 pub(crate) fn required_tools(vf: &VmFile) -> Vec<&'static str> {
     let mut t = std::collections::BTreeSet::from(["qemu-img"]);
     for s in &vf.stages {
+        if s.container {
+            // Built as `delonix build` builds a stage: no VM tool at all.
+            continue;
+        }
         if let Some(b) = &s.bootstrap {
             // The tree path (ADR-0113): chroots in a mount namespace, and the
             // tree made a disk with e2fsprogs. The rpm family's SELinux
@@ -1701,7 +1844,11 @@ pub(crate) fn required_tools(vf: &VmFile) -> Vec<&'static str> {
         } else if s.hostname.is_some() || s.slim.is_some() || !s.steps.is_empty() {
             t.insert("virt-customize");
         }
-        if s.steps.iter().any(|st| matches!(st, Step::CopyFrom { .. })) {
+        // Out of a VM stage's disk; a container stage's files are copied out
+        // of its tree, with no tool.
+        if s.steps.iter().any(|st| {
+            matches!(st, Step::CopyFrom { stage, .. } if !vf.stages.iter().any(|c| c.container && c.name.as_deref() == Some(stage.as_str())))
+        }) {
             t.insert("virt-copy-out");
         }
     }
@@ -1869,7 +2016,7 @@ fn warn_cloudinit_lists(vf: &VmFile, context: &std::path::Path) {
 fn stage_ops(
     stage: &Stage,
     context: &std::path::Path,
-    built: &std::collections::HashMap<String, PathBuf>,
+    built: &Built,
     work_dir: &std::path::Path,
     label: &str,
 ) -> Result<Vec<CustomizeOp>> {
@@ -1879,9 +2026,69 @@ fn stage_ops(
         .collect())
 }
 
+/// Every `src` a later stage takes out of the container stage `name` with
+/// `COPY --from=<name>`, each once, in the order the recipe names them.
+fn copies_out_of(vf: &VmFile, name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for st in &vf.stages {
+        for step in &st.steps {
+            if let Step::CopyFrom { stage, src, .. } = step {
+                if stage == name && !out.contains(src) {
+                    out.push(src.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A container stage's lines, in the words `delonix build` runs. The parser
+/// let nothing else into the stage.
+fn container_steps(stage: &Stage) -> Vec<delonix_oci::build::Step> {
+    use delonix_oci::build::{RunStep, Step as Oci};
+    stage
+        .steps
+        .iter()
+        .filter_map(|s| match s {
+            Step::Run(cmd) => Some(Oci::Run(RunStep {
+                cmdline: cmd.clone(),
+                secret_mounts: Vec::new(),
+                cache_mounts: Vec::new(),
+            })),
+            Step::Copy { src, dst } => Some(Oci::Copy {
+                src: src.clone(),
+                dst: dst.clone(),
+                from: None,
+                chmod: None,
+                chown: None,
+            }),
+            Step::Env { key, value } => Some(Oci::Env {
+                key: key.clone(),
+                val: value.clone(),
+            }),
+            Step::User(u) => Some(Oci::User(u.clone())),
+            Step::Workdir(d) => Some(Oci::Workdir(d.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the stages built so far leave for the ones after them.
+#[derive(Debug, Default)]
+pub(super) struct Built {
+    /// A VM stage's disk, by the stage's name: `FROM <stage>` and
+    /// `COPY --from=<stage>` read it.
+    pub(super) disks: std::collections::HashMap<String, PathBuf>,
+    /// What `COPY --from=<container stage> <src>` reads, by (stage, src): the
+    /// file or directory, copied out of the container's tree onto this host
+    /// when the container stage ended (ADR-0113 P2).
+    pub(super) copied_out: std::collections::HashMap<(String, String), PathBuf>,
+}
+
 /// The operations of one line of the recipe, under the words that line was
 /// written in: on the tree path (ADR-0113) each group is one cached layer and
 /// one line of progress.
+#[derive(Debug)]
 pub(super) struct OpGroup {
     pub(super) label: String,
     pub(super) ops: Vec<CustomizeOp>,
@@ -1891,7 +2098,7 @@ pub(super) struct OpGroup {
 pub(super) fn stage_op_groups(
     stage: &Stage,
     context: &std::path::Path,
-    built: &std::collections::HashMap<String, PathBuf>,
+    built: &Built,
     work_dir: &std::path::Path,
     label: &str,
 ) -> Result<Vec<OpGroup>> {
@@ -1917,6 +2124,11 @@ pub(super) fn stage_op_groups(
             Step::Remove(r) => ops.extend(slim::remove_ops(r)),
             Step::Kernel(k) => ops.extend(kernel::kernel_op(k)),
             Step::Initrd(m) => ops.push(kernel::initrd_op(m)),
+            Step::Workdir(_) => {
+                return Err(Error::Invalid(
+                    "WORKDIR is only for a container stage (FROM --container)".into(),
+                ))
+            }
             Step::Copy { src, dst } => {
                 // Confined to the context, like the container build's `COPY`.
                 // Without this a recipe could read `../../.ssh` off the machine
@@ -1930,27 +2142,36 @@ pub(super) fn stage_op_groups(
                 src,
                 dst,
             } => {
-                let disk = built.get(from).ok_or_else(|| {
-                    Error::Invalid(format!("COPY --from={from}: stage was not built"))
-                })?;
-                // Out of that disk, then into this one. There is no way to copy
-                // between two qcow2s directly, and going through the host is
-                // what makes the artefact independent of the stage afterwards.
-                let staging = work_dir.join(format!("{label}-copy-{i}"));
-                std::fs::create_dir_all(&staging)?;
-                super::vmimage::run_tool(
-                    "virt-copy-out",
-                    &[
-                        "-a",
-                        &disk.to_string_lossy(),
-                        src,
-                        &staging.to_string_lossy(),
-                    ],
-                )?;
-                let base = std::path::Path::new(src)
-                    .file_name()
-                    .ok_or_else(|| Error::Invalid(format!("COPY --from: bad source '{src}'")))?;
-                ops.extend(copy_ops(&staging.join(base), dst, i)?);
+                // Out of a container stage: copied onto this host when that
+                // stage ended (ADR-0113 P2).
+                let out = match built.copied_out.get(&(from.clone(), src.clone())) {
+                    Some(out) => out.clone(),
+                    None => {
+                        let disk = built.disks.get(from).ok_or_else(|| {
+                            Error::Invalid(format!("COPY --from={from}: stage was not built"))
+                        })?;
+                        // Out of that disk, then into this one. There is no way
+                        // to copy between two qcow2s directly, and going
+                        // through the host is what makes the artefact
+                        // independent of the stage afterwards.
+                        let staging = work_dir.join(format!("{label}-copy-{i}"));
+                        std::fs::create_dir_all(&staging)?;
+                        super::vmimage::run_tool(
+                            "virt-copy-out",
+                            &[
+                                "-a",
+                                &disk.to_string_lossy(),
+                                src,
+                                &staging.to_string_lossy(),
+                            ],
+                        )?;
+                        let base = std::path::Path::new(src).file_name().ok_or_else(|| {
+                            Error::Invalid(format!("COPY --from: bad source '{src}'"))
+                        })?;
+                        staging.join(base)
+                    }
+                };
+                ops.extend(copy_ops(&out, dst, i)?);
             }
             Step::Env { key, value } => ops.push(CustomizeOp::RunCommand(format!(
                 "printf '%s=%s\\n' {key} {value} >> /etc/environment"
@@ -2071,6 +2292,7 @@ pub(super) fn step_label(step: &Step) -> String {
             kernel::KernelSource::File(f) => format!("KERNEL --file={f}"),
         },
         Step::Initrd(m) => format!("INITRD --modules={}", m.join(",")),
+        Step::Workdir(d) => format!("WORKDIR {d}"),
     }
 }
 
@@ -3004,6 +3226,171 @@ mod tests {
         let e2 = tempfile::tempdir().unwrap();
         std::fs::create_dir(e2.path().join("Vmfile")).unwrap();
         assert!(find_vmfile(e2.path()).unwrap().is_none());
+    }
+
+    /// The recipe P2 of ADR-0113 is for: compile in a container, ship the
+    /// binary in a scratch image.
+    const CONTAINER_RECIPE: &str = "\
+FROM --container docker.io/library/golang:1.23 AS build
+WORKDIR /src
+COPY . .
+ENV CGO_ENABLED=0
+RUN go build -o /out/app .
+USER nobody
+
+FROM scratch
+SIZE 4G
+BOOTSTRAP debian:trixie
+KERNEL linux-image-cloud-amd64
+COPY --from=build /out/app /usr/local/bin/app
+COPY --from=build /out/app /usr/local/bin/app-again
+BOOT direct
+";
+
+    /// `FROM --container` makes a container stage, which keeps its lines in
+    /// order and in `delonix build`'s words; the stage after it is a VM.
+    #[test]
+    fn a_container_stage_is_parsed_and_translated_for_delonix_build() {
+        use delonix_oci::build::Step as Oci;
+        let vf = parse(CONTAINER_RECIPE).unwrap();
+        let c = &vf.stages[0];
+        assert!(c.container);
+        assert_eq!(c.from, "docker.io/library/golang:1.23");
+        assert_eq!(c.name.as_deref(), Some("build"));
+        assert!(!vf.final_stage().container);
+        assert_eq!(vf.final_stage().from, SCRATCH);
+
+        let steps = container_steps(c);
+        assert_eq!(steps.len(), 5);
+        assert!(matches!(&steps[0], Oci::Workdir(d) if d == "/src"));
+        assert!(
+            matches!(&steps[1], Oci::Copy { src, dst, from: None, chmod: None, chown: None } if src == "." && dst == ".")
+        );
+        assert!(matches!(&steps[2], Oci::Env { key, val } if key == "CGO_ENABLED" && val == "0"));
+        assert!(matches!(&steps[3], Oci::Run(r) if r.cmdline == "go build -o /out/app ."));
+        assert!(matches!(&steps[4], Oci::User(u) if u == "nobody"));
+
+        // Each source once, in the order the recipe names it.
+        assert_eq!(copies_out_of(&vf, "build"), vec!["/out/app".to_string()]);
+        assert!(copies_out_of(&vf, "other").is_empty());
+    }
+
+    /// A container stage needs no VM tool, and copying out of it needs no
+    /// `virt-copy-out`: the copy runs in its tree.
+    #[test]
+    fn a_container_stage_needs_no_vm_tool() {
+        // `BOOT firmware`: `BOOT direct` needs `virt-copy-out` for the kernel.
+        let t = required_tools(
+            &parse(&CONTAINER_RECIPE.replace("BOOT direct", "BOOT firmware")).unwrap(),
+        );
+        assert!(!t.contains(&"virt-copy-out"), "{t:?}");
+        // The same copy out of a VM stage still needs it.
+        let vm =
+            parse("FROM ubuntu:24.04 AS b\nRUN true\nFROM ubuntu:24.04\nCOPY --from=b /a /b\n")
+                .unwrap();
+        assert!(required_tools(&vm).contains(&"virt-copy-out"));
+    }
+
+    /// `COPY --from=<container stage>` reads what was copied out onto the
+    /// host, never a disk.
+    #[test]
+    fn copy_from_a_container_stage_reads_what_was_copied_out() {
+        let vf = parse(CONTAINER_RECIPE).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(out.path().join("app"), "binary").unwrap();
+        let mut built = Built::default();
+        built
+            .copied_out
+            .insert(("build".into(), "/out/app".into()), out.path().join("app"));
+        let work = tempfile::tempdir().unwrap();
+        let groups = stage_op_groups(
+            vf.final_stage(),
+            std::path::Path::new("."),
+            &built,
+            work.path(),
+            "s0",
+        )
+        .unwrap();
+        let copy = groups
+            .iter()
+            .find(|g| g.label == "COPY --from=build /out/app /usr/local/bin/app")
+            .expect("the COPY --from line has its group");
+        let app = out.path().join("app");
+        assert!(
+            copy.ops
+                .iter()
+                .any(|o| matches!(o, CustomizeOp::CopyIn(p, _) if *p == app)),
+            "{:?}",
+            copy.ops
+        );
+        // Nothing copied out under that name: the disk lookup answers, and
+        // there is no disk either.
+        let e = stage_op_groups(
+            vf.final_stage(),
+            std::path::Path::new("."),
+            &Built::default(),
+            work.path(),
+            "s0",
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("stage was not built"), "{e}");
+    }
+
+    /// What a container stage cannot be, each refused at its own line.
+    #[test]
+    fn a_container_stage_refuses_what_it_cannot_be() {
+        let refused = |text: &str, needle: &str| {
+            let e = parse(text).unwrap_err().to_string();
+            assert!(e.contains(needle), "{text:?}: {e}");
+        };
+        // The last stage is the image, and a container is not a disk.
+        refused(
+            "FROM --container golang:1.23 AS build\nRUN true\n",
+            "a container is not a disk",
+        );
+        // Unreachable without a name.
+        refused(
+            "FROM --container golang:1.23\nRUN true\nFROM ubuntu:24.04\n",
+            "needs AS <name>",
+        );
+        refused(
+            "FROM --container scratch AS b\nFROM ubuntu:24.04\n",
+            "starts from an image",
+        );
+        refused("FROM --container\nFROM ubuntu:24.04\n", "needs an image");
+        // A VM's lines have no meaning in a container.
+        for line in [
+            "INSTALL curl",
+            "SIZE 4G",
+            "KERNEL linux-image-amd64",
+            "HOSTNAME x",
+        ] {
+            refused(
+                &format!("FROM --container golang:1.23 AS b\n{line}\nFROM ubuntu:24.04\n"),
+                "has no meaning in a container stage",
+            );
+        }
+        // WORKDIR is a container's.
+        refused(
+            "FROM ubuntu:24.04\nWORKDIR /src\n",
+            "only for a container stage",
+        );
+        // A VM stage starts from a disk, not from a container.
+        refused(
+            "FROM --container golang:1.23 AS b\nRUN true\nFROM b\n",
+            "is a container stage",
+        );
+        refused(
+            "FROM --container golang:1.23 AS b\nRUN true\nFROM --container golang:1.23 AS c\nCOPY --from=b /x /x\nFROM ubuntu:24.04\n",
+            "not supported yet",
+        );
+        refused(
+            "FROM --container golang:1.23 AS b\nFROM --container golang:1.23 AS b\nFROM ubuntu:24.04\n",
+            "two stages are named 'b'",
+        );
+        // The flag's word alone, glued to something else, is not the flag.
+        let vf = parse("FROM --containerx AS b\nFROM ubuntu:24.04\n");
+        assert!(vf.map_or(true, |v| !v.stages[0].container));
     }
 
     /// The editor grammars highlight exactly what the parser accepts: the

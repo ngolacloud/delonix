@@ -1031,6 +1031,7 @@ pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Re
         slim: slim_rules,
         autostart,
         bootstrap,
+        container: false,
     };
     let run = |st: &mut Stage, s: String| st.steps.push(Step::Run(s));
 

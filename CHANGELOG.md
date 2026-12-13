@@ -72,6 +72,15 @@ release commit, which is why this section carries none of them yet.
   --update`), or list the images you accept in
   `DELONIX_SCAN_ACCEPT_UNCOVERED`.
 
+### Added
+
+- **A VMfile stage can be a container: `FROM --container <image> AS <name>`
+  (ADR-0113, phase P2).** It is built as `delonix build` builds a stage, with
+  `RUN`, `COPY`, `ENV`, `USER` and the new `WORKDIR`, and a later stage takes
+  what it made with `COPY --from=<name>`: compile in a container, ship only the
+  binary in the VM. The container is removed when the stage ends. The VM's own
+  lines are refused inside it, and it cannot be the last stage.
+
 ### Changed
 
 - **`vm image build` builds a `FROM scratch` stage as a tree of cached

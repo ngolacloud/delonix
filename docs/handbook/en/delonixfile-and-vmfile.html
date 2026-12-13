@@ -747,6 +747,11 @@ may come first. <code>\</code> continuations are joined; a <code>#</code> starts
 <td>See <em>What <code>FROM</code> accepts</em>. <code>as</code> is case-insensitive. <code>FROM scratch</code> starts from an empty disk (see <em>Building from scratch</em>).</td>
 </tr>
 <tr>
+<td><code>FROM --container &lt;image&gt; AS &lt;name&gt;</code></td>
+<td>opens a container stage</td>
+<td>A container, built as <code>delonix build</code> builds a stage, that a later stage copies files out of with <code>COPY --from=&lt;name&gt;</code>. Needs <code>AS</code>, and is never the last stage. See <em>Container stages</em>.</td>
+</tr>
+<tr>
 <td><code>RUN &lt;shell&gt;</code></td>
 <td>step</td>
 <td><code>--run-command</code> inside the guest; <strong>offline</strong> unless <code>--network</code>.</td>
@@ -759,7 +764,7 @@ may come first. <code>\</code> continuations are joined; a <code>#</code> starts
 <tr>
 <td><code>COPY --from=&lt;stage&gt; &lt;src&gt; &lt;dst&gt;</code></td>
 <td>step</td>
-<td><code>virt-copy-out</code> from that stage's disk to a host staging dir, then copy-in. The stage must be <strong>named and declared earlier</strong> — checked at parse time.</td>
+<td>From a VM stage: <code>virt-copy-out</code> from that stage's disk to a host staging dir, then copy-in. From a container stage: copied out of its tree when that stage ended, then copy-in. The stage must be <strong>named and declared earlier</strong> — checked at parse time.</td>
 </tr>
 <tr>
 <td><code>ENV KEY=value</code></td>
@@ -870,6 +875,11 @@ may come first. <code>\</code> continuations are joined; a <code>#</code> starts
 <td><code>BUDGET &lt;n&gt;K|M\|G</code></td>
 <td>image</td>
 <td>Fails the build when the final root filesystem uses more than that (binary units). See <em>Declaring a small image</em>.</td>
+</tr>
+<tr>
+<td><code>WORKDIR &lt;dir&gt;</code></td>
+<td>container stage only</td>
+<td>The working directory of the <code>RUN</code>s and <code>COPY</code>s after it, as in a Dockerfile. In a VM stage it is refused: there, <code>RUN cd &lt;dir&gt; &amp;&amp; …</code>.</td>
 </tr>
 </tbody>
 </table></div>
@@ -1089,6 +1099,42 @@ parser treats it before <code>classify_base</code> (see <em>Building from scratc
 <li><strong>Anything else</strong> — a VM image already in the local store (<code>delonix vm image ls</code>). Any other
    <code>name:tag</code> is treated as a local tag, not as an unknown distro.</li>
 </ol>
+<h3 id="container-stages-from-container">Container stages (<code>FROM --container</code>)<a class="hanchor" href="#container-stages-from-container" aria-label="#">#</a></h3>
+<p><a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0113-vmfile-rootfs-built-in-cached-container-layers.md" target="_blank" rel="noopener">ADR-0113</a> P2: compile in a
+container, ship only the result in the VM.</p>
+<div class="code"><div class="code-head"><span class="lang">text</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="nohighlight">FROM --container docker.io/library/golang:1.23-alpine AS build
+WORKDIR /src
+COPY . .
+ENV CGO_ENABLED=0
+RUN go build -o /out/hello .
+
+FROM scratch
+SIZE 4G
+BOOTSTRAP debian:trixie
+KERNEL linux-image-cloud-amd64
+COPY --from=build /out/hello /usr/local/bin/hello
+BOOT direct
+</code></pre></div>
+<ul>
+<li><code>FROM ubuntu:24.04</code> already means a VM disk in a VMfile, so a container stage says so with
+  <code>--container</code>.</li>
+<li>The stage takes <code>RUN</code>, <code>COPY</code>, <code>ENV</code>, <code>USER</code> and <code>WORKDIR</code>, with a Dockerfile's meaning. The
+  VM's lines (<code>INSTALL</code>, <code>KERNEL</code>, <code>SIZE</code>, <code>HOSTNAME</code>, <code>SLIM</code>, …) are refused in it, and so is a
+  <code>COPY --from</code> (one container stage per artefact, for now).</li>
+<li><code>vm image build</code> builds it with <code>delonix build</code>'s own stage builder (<code>build::with_container_stage</code>):</li>
+<li>the same work container and progress lines;</li>
+<li>the same layer cache (rootless) and <code>--no-cache</code>;</li>
+<li><code>--network</code> gives its <code>RUN</code>s the default build network; without it they get loopback only.</li>
+<li>When the stage ends, every <code>&lt;src&gt;</code> a later stage names in <code>COPY --from=&lt;name&gt;</code> is copied out of
+  the stage's tree onto the host (<code>ContainerStage::copy_out</code>), and the container is removed.</li>
+<li>The <code>COPY --from</code> is then an ordinary copy of a host path:</li>
+<li>in a <code>FROM scratch</code> stage it is a cached layer, keyed by the bytes copied;</li>
+<li>in a stage from a cloud image it is a copy-in.</li>
+<li>The parser refuses a container stage as the last stage, one without <code>AS</code>, two stages with the
+  same name, and <code>FROM &lt;container stage&gt;</code>: a VM stage starts from a disk.</li>
+<li>In root mode the stage is an overlay mounted on the host, and the copy reads it in place. That
+  path has not been run live; the rootless one has.</li>
+</ul>
 <h3 id="what-a-stage-is-and-where-the-result-lands">What a stage is, and where the result lands<a class="hanchor" href="#what-a-stage-is-and-where-the-result-lands" aria-label="#">#</a></h3>
 <p>A stage is a <strong>whole disk</strong>, not a layer (<code>build</code>):</p>
 <ol>
@@ -1184,7 +1230,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 <td><code>FROM</code></td>
 <td>image</td>
 <td>image or earlier stage</td>
-<td>distro:release, URL, local VM image, or earlier stage</td>
+<td>distro:release, URL, local VM image, earlier stage, <code>scratch</code>, or <code>--container &lt;image&gt;</code></td>
 </tr>
 <tr>
 <td><code>RUN</code> executes in</td>
@@ -1196,7 +1242,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 <td><code>COPY --from</code></td>
 <td>yes</td>
 <td>yes (name or index)</td>
-<td>yes (named, earlier stages only; <code>virt-copy-out</code>)</td>
+<td>yes (named, earlier stages only; <code>virt-copy-out</code> from a VM stage, a tree copy from a container stage)</td>
 </tr>
 <tr>
 <td><code>COPY</code> flags <code>--chown/--chmod</code></td>
@@ -1232,7 +1278,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 <td>Layer cache</td>
 <td>yes</td>
 <td>rootless only, per-step diffs, 7-day expiry</td>
-<td>none</td>
+<td>rootless only: one layer per line of a <code>FROM scratch</code> stage, and a container stage's own; none for a stage from a cloud image</td>
 </tr>
 <tr>
 <td><code>CMD</code>/<code>ENTRYPOINT</code>/<code>USER</code>/<code>ENV</code></td>
@@ -1325,6 +1371,7 @@ VMfile:2: invalid argument: unknown VM backend: &#x27;vmware&#x27; (use &#x27;cl
 <li><a href="#declaring-a-small-image">Declaring a small image</a></li>
 <li><a href="#building-from-scratch-from-scratch-bootstrap">Building from scratch (FROM scratch + BOOTSTRAP)</a></li>
 <li><a href="#what-from-accepts">What FROM accepts</a></li>
+<li><a href="#container-stages-from-container">Container stages (FROM --container)</a></li>
 <li><a href="#what-a-stage-is-and-where-the-result-lands">What a stage is, and where the result lands</a></li>
 <li><a href="#declarative-build">Declarative build</a></li>
 <li><a href="#worked-example-parse-checked">Worked example (parse-checked)</a></li>
