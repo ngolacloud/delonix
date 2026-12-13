@@ -111,6 +111,19 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A built VM image no longer carries the build host's resolver configuration or
+  `virt-customize`'s log.**
+  - `/etc/.resolv.conf.systemd-resolved.bak`: when the floor installs systemd-resolved, its
+    postinst saved the `resolv.conf` the bootstrapper had copied from the build host. Every image
+    from that floor carried that host's nameserver and search domain; the published Debian base
+    has the GitHub runner's. The tree's finish now removes it.
+  - `/tmp/builder.log`: `virt-customize` writes the output of every command it runs in the guest
+    there, and the recipe's own cleanup of `/tmp` runs before the last one. On the tree path it
+    held grub's install output; on the cloud-image path, the whole recipe's output. The last
+    command in the guest now removes it, after the SELinux relabel.
+
+  The images already published keep both files until they are built again.
+
 - **A command still running when the binary is upgraded under it no longer
   re-executes a path that is gone.** `install-system` replacing
   `/usr/local/bin/delonix` during a long `delonix cluster create` left the
