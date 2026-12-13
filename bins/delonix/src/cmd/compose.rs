@@ -121,7 +121,7 @@ pub(crate) const COMPOSE_SERVICE_LABEL: &str = "delonix.io/compose-service";
 /// compose types and helpers this file keeps private.
 #[path = "compose_lower.rs"]
 mod lower;
-pub(crate) use lower::{lower_stack_compose, LOWERED_SERVICE};
+pub(crate) use lower::{lower_stack_compose, LOWERED_PROJECT, LOWERED_SERVICE};
 
 /// (top-level or per-service key, human-readable reason) — checked explicitly
 /// against the RAW parsed YAML (not the typed struct, which would just drop

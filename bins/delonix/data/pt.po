@@ -21356,6 +21356,3 @@ msgstr "Stack '{name}': o spec.compose é o caminho de um ficheiro compose, rela
 
 msgid "Stack '{name}': spec.compose is read from the folder of the manifest, and this one was not read from a file — a `stack rollback` replays the recorded manifest, which does not hold '{file}'"
 msgstr "Stack '{name}': o spec.compose lê-se da pasta do manifesto, e este não foi lido de um ficheiro — um `stack rollback` repete o manifesto registado, que não guarda o '{file}'"
-
-msgid "Pod '{name}' comes from a compose file (spec.compose), and applying one is not built yet: its services would not find each other by name. `stack plan` and `manifest convert --to k8s` read it; run it with `delonix compose up` meanwhile"
-msgstr "O Pod '{name}' vem de um ficheiro compose (spec.compose), e aplicá-lo ainda não está construído: os serviços não se encontrariam pelo nome. O `stack plan` e o `manifest convert --to k8s` lêem-no; entretanto, corre-o com `delonix compose up`"
