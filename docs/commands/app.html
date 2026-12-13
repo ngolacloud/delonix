@@ -568,19 +568,18 @@ Interact Commands:
   ls      The applications registered on this node [alias: list]
 
 Clusters Commands:
-  deploy  Build, deploy to a Kubernetes cluster and publish: one command, one public URL
+  deploy  Deploy the project and publish it: on this node, or into a Kubernetes cluster
 
 Options:
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 
 EXAMPLES:
-  # the project in this directory: a cluster, the image, the chart, a public
-  # URL
+  # the project in this directory, on this node, with a public URL
   delonix app deploy
 
-  # into a cluster you name, instead of the first healthy one
-  delonix app deploy --cluster lab
+  # into the staging environment its cluster.yaml declares
+  delonix app deploy -e staging
 
   # deploy without publishing it — no tunnel, no public URL
   delonix app deploy --no-tunnel
