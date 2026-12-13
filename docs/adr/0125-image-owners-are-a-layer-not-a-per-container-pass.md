@@ -2,9 +2,10 @@
 
 - **Status:** Accepted (2026-12-11, by the owner). **BUILT** (2026-12-11): the layer is built
   once per image (mounted `volatile`) and stacked by every rootless container of the `delonix`
-  binary. Validation steps 1, 2, 3 (owners), 4, 6 and 7 were measured live. Step 7 passed only
-  after the id map entered the layer's key (2026-12-11). Step 5 waits for a prune fix from
-  `main`, and step 8's time for a calm host (see Implementation).
+  binary. Validation steps 1, 2, 3 (owners), 4, 5, 6 and 7 were measured live. Step 7 passed
+  only after the id map entered the layer's key (2026-12-11). Step 5's second half passed once
+  a prune fix reached `develop` (2026-12-13). Step 8's time waits for a calm host (see
+  Implementation).
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar
 - **Relates to:**
@@ -325,11 +326,23 @@ single-id map cannot give it uid 999, with this layer or without it.
 - The defect behind step 5's second half predates this ADR. `system prune` read `overlay-lowers`
   inside every entry of `containers/`, including the registry's `.json` and `.lock` files. The
   ENOTDIR this returns made it keep every unpacked layer, on every store. It exists on `main`
-  too, so it is fixed on its own branch from `main`.
+  too, so it was fixed from `main` (#1397) and carried into `develop` (#1400).
+
+**Step 5's second half, re-run (2026-12-13).** In the same VM, with a debug build of `develop`
+at `e2312e210`, which holds both fixes, in a fresh root. `containers/` held the registry's
+`.lock` files throughout, the case that used to stop the sweep.
+
+| moment | owners layer | unpacked layers |
+|---|---|---|
+| two `redis:7.4-alpine` containers running, `/data` `999:1000` in both | 1 | present |
+| `image rm --force`, the first container removed, `system prune --all` | **stays**, and the remaining container's redis writes | the ones it stands on stay |
+| the last container removed, `system prune --all` | **0** | **0**: 8 swept, 39.1 MiB freed |
+
+Step 5 passes: the layer outlives its image while a container stands on it, and goes with the
+last one.
 
 ### Not validated yet
 
 - **Step 3, part:** setuid/setgid. This image has no setuid file; the mode restore is
   `apply_owners`', which its unit tests cover. The haproxy checks of ADR-0062 were not run.
-- **Step 5, second half:** waits for the prune fix from `main` to reach `develop`.
 - **Step 8, time:** the all-hit rebuild against ADR-0122's figure, on a calm host.
