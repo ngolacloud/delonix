@@ -1,9 +1,12 @@
 # ADR-0141: Choosing where a resource runs is a measured recommendation, not a fleet scheduler — `kind: ComputePlacement` decides, and never creates across destinations
 
-- **Status:** **Proposed** (2026-12-14) — nothing built. **D1 is the owner's and everything else
-  depends on it**: as asked, this Kind is gap #2 and gap #4 of ADR-0114, which D1 of that ADR
-  decided do not live in this repository. D2 to D10 are answered at the recommendation below and
-  are the owner's to overturn; each is written so that the answer survives either branch of D1.
+- **Status:** **Accepted** (2026-12-14, by the owner) — nothing built; to build, in the phases F1
+  to F4 with the gates below. **D1 decided: (a), the Kind decides and never creates**, which is
+  what keeps ADR-0114 D1 and both guardrails intact with no successor needed, and what removes
+  the whole recovery protocol of the ask rather than leaving it unbuilt. F5 is **out of scope by
+  that decision** and is kept below only as the record of what (b) would have cost. D2 to D10 are
+  answered at the recommendation and confirmed by this Accept; each stays the owner's to
+  overturn. Two of them still carry a dependency, named in «What the owner still has to decide».
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0141, measured 2026-12-14 against `origin/main` (`f26d2aaf7`), `origin/develop`
@@ -120,9 +123,9 @@ the same shape ADR-0136 already landed for a different question.
 
 ## Decision
 
-### D1 — The Kind decides and never creates *(THE OWNER'S CALL; this ADR recommends (a))*
+### D1 — The Kind decides and never creates *(decided 2026-12-14: **(a)**)*
 
-**(a) RECOMMENDED — ComputePlacement is a decision, not an actuator.** `apply` of a
+**(a) DECIDED — ComputePlacement is a decision, not an actuator.** `apply` of a
 ComputePlacement evaluates the policy against the configured destinations and writes a *decision
 record*: the ranking, every value that produced it, every exclusion with its reason, the evidence
 behind each latency figure and the moment it expires. It creates nothing anywhere. The operator
@@ -138,8 +141,10 @@ already exist.
   the destination still had the headroom when the apply ran. **D4 makes that gap explicit in the
   record** rather than hiding it behind a re-validation that is a race either way.
 
-**(b) ComputePlacement creates at the chosen destination.** The engine becomes the authority for
-a remote creation and owes the full recovery protocol of the ask.
+**(b) NOT TAKEN — ComputePlacement creates at the chosen destination.** The engine becomes the
+authority for a remote creation and owes the full recovery protocol of the ask. Recorded in full
+because the measurement under it corrected this ADR's own first draft, and because the day the
+question returns it should return against what was actually weighed, not against a summary.
 
 The cost of (b) is **not** what a first reading suggests, and the split matters enough to be
 measured rather than asserted. "The engine writes to a system it does not own" is **already the
@@ -161,9 +166,12 @@ So (b) separates in two, with very different prices:
   destination registry, which is guardrail #1.
 
 - One command instead of two, and the operator cannot drift from the decision.
-- If the owner picks (b), **the choosing half** still needs its own ADR superseding ADR-0114 D1,
-  and F5 below is where it goes. The writing half does not: a provider for a named cloud is an
-  ADR of its own, about that provider's contract, not about this boundary.
+- Had (b) been taken, **the choosing half** would still have needed its own ADR superseding
+  ADR-0114 D1. The writing half would not: a provider for a named cloud is an ADR of its own,
+  about that provider's contract, not about this boundary — which is why ADR-0142 (the
+  Clouds2Africa provider) is unaffected by this decision and proceeds on its own terms. Under
+  (a) a provider is simply reached the way Proxmox already is, by an ordinary `vm apply` the
+  operator runs at the destination this Kind recommended.
 
 ### D2 — The Kind is named `ComputePlacement`, and `placement` keeps its ADR-0133 meaning
 
@@ -300,10 +308,10 @@ ignored.
   contributes *what it runs on and what the bytes land on*. A VM on its own never satisfies a
   request for high availability, and an offer that cannot evidence a demanded guarantee is
   excluded rather than discounted. `managed` and `selfHosted` are never swapped implicitly.
-- Credentials are taken by reference and never printed. **No PostgreSQL driver is added by this
-  ADR**: with D1(a) nothing is created, so there is nothing to run `SELECT 1` against. If the
-  owner picks D1(b), the readiness probe needs its own decision — a new dependency in the
-  workspace, or `psql` inside the created workload — and it is not taken here.
+- Credentials are taken by reference and never printed. **No PostgreSQL driver is added**:
+  D1(a) creates nothing, so there is nothing to run `SELECT 1` against, and the readiness probe
+  of the ask belongs to whoever performs the create — ADR-0131's `Database` Kinds when they are
+  built, not this one. Settled by the Accept, not deferred.
 
 ### D9 — `replace_loss` is `Always("the measured evidence behind a past decision")`
 
@@ -312,8 +320,8 @@ cannot — a round trip taken last Tuesday from an origin that no longer exists 
 D1(a) the Kind owns no remote resource, so the loss is the evidence and only the evidence; the
 target manifests are the operator's files and are not this Kind's to lose.
 
-If the owner picks D1(b), this answer changes and the text becomes the created resource. That is
-one more reason D1 comes first.
+This is now settled by the Accept: under (a) the Kind owns no remote resource, so the text stays
+the evidence and nothing else.
 
 ### D10 — The surface rides the generic verbs; there is no `delonix compute` group
 
@@ -448,12 +456,12 @@ see. The row above is not complete until `hot_fields` has its entry.
 
 | Phase | What lands | Gate |
 |---|---|---|
-| **F0** | This ADR, with **D1 answered by the owner**. | The README row and `adr_status_gate.py` agree; no code. **Nothing below may start before D1.** |
+| **F0** | This ADR, with D1 answered. **Closed 2026-12-14.** | The README row and `adr_status_gate.py` agree; no code. |
 | **F1** | The Kind with no evaluation: the row in the facts table, the `hot_fields` entry, the schema, the validator, the three example manifests under `examples/`, `get computeplacements`, `describe`, the ADR-0120 addendum. | A ComputePlacement applies, is read back, and decides nothing. The parity test sees it as more than create-only, and `every_kind_with_a_teardown_has_answered_what_it_destroys` passes with the D9 text. |
 | **F2** | Destinations and headroom (D3, D6): trusted contexts, per-cluster and per-namespace authorization, alias collapsing by verified identity, parallel reads with bounded timeouts, the per-node residual-fraction score, every exclusion with its reason, in a table and in versioned JSON. | The ask's A/B/C example: A excluded for fragmentation, B chosen at 50 % against C's 25 %. Insufficient RBAC, an expired inventory, a changed quota and an indeterminate constraint each exclude with a named reason and never with a guess. |
 | **F3** | Latency (D4, D5): the probe, the p95 at `ceil(0.95 × N)`, the failure ratio, the window and the expiry, the three strategies, the origin resolved from ADR-0115's vocabulary. | The 12/20/22 ms scenario under both strategies. An unavailable origin, an expired baseline, insufficient samples, a tie, and the lowest latency sitting in a forbidden country each refuse selection-by-latency rather than degrading to an estimate. |
 | **F4** | The catalogue (D7): the data file, its provenance and validity, one read adapter against a documented regional-capacity API, the operator-supplied inventory fallback, and the written procedure for adding an operator. | Captured calls show zero writes and zero private data. Suggestions appear with no eligible destination present, and a catalogue failure leaves the local decision unchanged. Where no offer is verifiable, it is stated. |
-| **F5** | **Only under D1(b).** The actuation and the whole recovery protocol of the ask — the intent, the request id, the hash and the idempotency key persisted atomically before the first write; reconciliation in the same tenant and region after an ambiguous answer, never a blind retry and never another cloud; partial resources reported and volumes with data preserved. The **automatic choosing** half needs its own ADR superseding ADR-0114 D1 first; the **writing** half does not, and a provider for a named cloud is its own ADR about that provider's contract. | Does not start before D1. A concurrent double apply, a restart and a timeout after acceptance each leave one logical instance or `UNKNOWN` until reconciliation — never two. |
+| ~~**F5**~~ | **Out of scope: D1 was decided (a).** Kept as the record of what (b) would have required, not as work. The actuation and the whole recovery protocol of the ask — the intent, the request id, the hash and the idempotency key persisted atomically before the first write; reconciliation in the same tenant and region after an ambiguous answer, never a blind retry and never another cloud; partial resources reported and volumes with data preserved. The **automatic choosing** half needs its own ADR superseding ADR-0114 D1 first; the **writing** half does not, and a provider for a named cloud is its own ADR about that provider's contract. | Does not start before D1. A concurrent double apply, a restart and a timeout after acceptance each leave one logical instance or `UNKNOWN` until reconciliation — never two. |
 
 Each new CLI leaf needs its four records in the documentation gates, and `docs/testing/folhas.tsv`
 and the architecture report are re-derived in the same commit, as the Pipeline commit did.
@@ -470,13 +478,40 @@ created anywhere, under any flag**.
 
 ## What the owner still has to decide
 
-1. **D1** — (a) decide-only, or (b) create at the destination with ADR-0114 D1 superseded. This
-   gates every phase.
-2. Whether D2 keeps the name `ComputePlacement` next to ADR-0133's `placement:` field.
-3. Whether ADR-0115 is accepted, since D5's origin vocabulary depends on it being the validated
-   one.
+**D1 is decided — (a), 2026-12-14.** Two dependencies remain, and neither blocks F1:
+
+1. Whether D2 keeps the name `ComputePlacement` next to ADR-0133's `placement:` field.
+2. Whether **ADR-0115 is accepted**, since D5's origin vocabulary depends on it being the
+   validated one. ADR-0115 is itself Proposed with the code already written, so this is a GO and
+   not a build; until it lands, an origin is expressed in an unvalidated label and D5's promise
+   that two nodes cannot be spelled `luanda` and `Luanda` is not yet kept.
 
 Two acts outside this document also stand in the way of F1 and are the owner's alone: the
 `allowedPaths` of `.reversa/reversa-config.json` open the Kind's path but not `main.rs`, which
 D10 is built around; and the work-in-progress ceiling already holds three worktrees, so
 `gitflow start` refuses a fourth.
+
+## What the Accept decided and confirmed (2026-12-14)
+
+**D1 is (a): the Kind decides and never creates.** That is the whole decision, and three things
+follow from it that a reader should not have to re-derive:
+
+- **ADR-0114 D1 is untouched**, and so are guardrails #1 and #2. No successor ADR is owed by this
+  work, and none is being written.
+- **§4 of the ask is not unbuilt — it is unnecessary.** The request id, the idempotency key, the
+  serialised concurrent requests, the `UNKNOWN` after an ambiguous timeout and the rule never to
+  re-send to another cluster all existed to make a remote creation safe. Nothing is sent, so
+  none of them has anything to protect. F5 records what they would have cost; it is not work.
+- **ADR-0142 is unaffected.** Writing at one named destination was never the part this boundary
+  governed, and under (a) a cloud provider is reached exactly as Proxmox already is: by an
+  ordinary `vm apply` the operator runs, at the destination this Kind recommended and evidenced.
+
+What the Accept confirms beyond D1 is D2 to D10 as written, with their two live dependencies
+named above. The honest cost of (a), stated once more so it is not discovered later: **the
+engine cannot promise that the destination still had the headroom when the operator's apply
+ran.** D4 is what keeps that from being hidden — a decision states the moment its figures were
+true, and expiry is reported as expiry rather than as drift.
+
+**F1 may start**, with D9 fixing what the facts row's `replace_loss` states:
+`Always("the measured evidence behind a past decision")`, and not the target manifests, which
+are the operator's files and never this Kind's to lose.
