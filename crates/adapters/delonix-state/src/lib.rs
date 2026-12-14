@@ -7,11 +7,13 @@
 pub mod config;
 pub mod cred_vault;
 mod error;
+pub mod pipeline;
 pub mod secret;
 mod store;
 
 pub use config::{Config, ConfigStore};
 pub use error::{Error, Result};
+pub use pipeline::{PipelineRecord, PipelineStore};
 pub use secret::{Secret, SecretStore};
 pub use store::{
     write_atomic, write_atomic_mode, write_private_temp, JsonStore, PathLock, Store,

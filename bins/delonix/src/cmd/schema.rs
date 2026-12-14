@@ -77,6 +77,7 @@ const TYPED_KINDS: &[&str] = &[
     k::SNAPSHOT,
     k::STORAGE_POOL,
     k::GITOPS_SOURCE,
+    k::PIPELINE,
     k::WORKLOAD,
     k::ENVIRONMENT,
     k::CLUSTER,
@@ -258,6 +259,11 @@ fn typed_spec_parts(
             generator.subschema_for::<super::config_kind::ConfigSpec>(),
             "ConfigSpec",
             super::config_kind::CONFIG_SPEC_FIELDS,
+        ),
+        k::PIPELINE => (
+            generator.subschema_for::<super::pipeline::PipelineSpec>(),
+            "PipelineSpec",
+            super::pipeline::PIPELINE_SPEC_FIELDS,
         ),
         k::IMAGE => (
             generator.subschema_for::<super::image::ImageSpec>(),

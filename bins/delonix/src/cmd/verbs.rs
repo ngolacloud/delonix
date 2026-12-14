@@ -350,6 +350,9 @@ pub(crate) fn get(
         // No imperative `config` verb (the engine owns that name): `get configs`
         // routes straight into the Kind's own listing.
         k if k == kinds::CONFIG => super::config_kind::cmd_ls(output),
+        // No imperative `pipeline` verb in F1 (ADR-0137): `get pipelines`
+        // routes straight into the Kind's own listing, as a Config does.
+        k if k == kinds::PIPELINE => super::pipeline::cmd_ls(output),
         k if k == kinds::IMAGE => {
             super::image::run(super::image::ImageCmd::Ls(super::image::LsArgs {
                 all: false,
@@ -452,6 +455,7 @@ pub(crate) fn describe(kind: &str, names: &[String]) -> Result<()> {
         // A config is cleartext, so `describe config <name>` shows keys AND values
         // (no redaction) — exactly where it differs from `secret inspect`.
         k if k == kinds::CONFIG => super::config_kind::cmd_describe(&n),
+        k if k == kinds::PIPELINE => super::pipeline::cmd_describe(&n),
         k if k == kinds::NETWORK_ROUTE => super::netroute::cmd_describe(&n),
         k if k == kinds::SERVICE => super::service::cmd_describe(&n),
         k if k == kinds::GITOPS_SOURCE => super::gitops::cmd_describe(&n),
@@ -537,6 +541,7 @@ pub(crate) fn delete(kind: &str, names: &[String], force: bool) -> Result<()> {
         // `delete config <name>` — the only way a config comes down (no owner to
         // prune, ADR-0090). Routes into the Kind's own removal.
         k if k == kinds::CONFIG => super::config_kind::cmd_rm(names),
+        k if k == kinds::PIPELINE => super::pipeline::cmd_rm(names),
         k if k == kinds::IMAGE => {
             for n in names {
                 super::image::run(super::image::ImageCmd::Remove(super::image::RemoveArgs {
