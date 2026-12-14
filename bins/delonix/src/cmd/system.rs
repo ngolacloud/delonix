@@ -1438,6 +1438,12 @@ fn cmd_finops(
         }
 
         let rows = finops_rows(&root, &all);
+        // The findings come from the SAME ledger the rows print, and from a
+        // pure function over it (ADR-0129 D3): the evidence and the verdict
+        // reach the operator together, because a recommendation whose numbers
+        // nobody can see is one they have to take on faith.
+        let windows = delonix_linux::finops_advice::collect(&root, &all);
+        let findings = delonix_linux::finops_advice::advise(&windows);
         if json {
             println!(
                 "{}",
@@ -1450,11 +1456,25 @@ fn cmd_finops(
                     "sampled_now": sampled,
                     "forgotten": swept,
                     "workloads": rows,
+                    "findings": findings.iter().map(|f| serde_json::json!({
+                        "id": f.id,
+                        "subject": f.subject,
+                        "severity": f.severity.as_str(),
+                        "class": f.class.as_str(),
+                        "gates": f.class.gates(),
+                        // English here, always, for the reason `system
+                        // resources` gives: a machine consumer that has to
+                        // guess the locale of a field breaks when somebody's
+                        // shell changes. The stable `id` is the key.
+                        "finding": f.finding.render(),
+                        "action": f.action.as_ref().map(|a| a.render()),
+                    })).collect::<Vec<_>>(),
                 }))
                 .unwrap_or_default()
             );
         } else {
             print_finops_table(&rows, sampled, max_samples, retention_days);
+            print_finops_findings(&findings);
         }
 
         if !repeat {
@@ -1500,6 +1520,12 @@ fn finops_rows(
                         row["byte_seconds"] = serde_json::json!(bs);
                     }
                 }
+                _ if c.pid.is_none() => {
+                    // A stopped workload is not a gap in the metering. Saying
+                    // «needs a second sample» about it asks the operator for
+                    // something nobody can give until it runs again.
+                    row["unmeasured"] = serde_json::json!("not running: nothing to meter")
+                }
                 _ => {
                     row["unmeasured"] =
                         serde_json::json!("fewer than two samples: one sample bounds no quantity")
@@ -1516,6 +1542,23 @@ fn finops_rows(
 /// the output is a feature of this product, not decoration. A count of nothing
 /// prints `-`, the long reason lives in the JSON, and the table carries a short
 /// word for it.
+/// The verdicts, under the evidence. Silence when there is nothing to say: a
+/// right-sized node prints its rows and stops, and an empty «findings» header
+/// is the kind of zero the house style refuses.
+fn print_finops_findings(findings: &[delonix_linux::resource_advice::Advice]) {
+    if findings.is_empty() {
+        return;
+    }
+    println!();
+    println!("{}", super::po::t("findings"));
+    for f in findings {
+        println!("  {:<14}{:<9}{}", f.id, f.subject, say(&f.finding));
+        if let Some(a) = &f.action {
+            println!("  {:<14}{:<9}→ {}", "", "", say(a));
+        }
+    }
+}
+
 fn print_finops_table(
     rows: &[serde_json::Value],
     sampled: usize,
@@ -1542,10 +1585,13 @@ fn print_finops_table(
         } else {
             samples.to_string()
         };
+        // The SAME label the findings use. Printing `3600s` here and «1.0h»
+        // six lines below, for the one window, is the kind of seam that makes
+        // a reader check whether they are even the same number.
         let window = row
             .get("window_seconds")
             .and_then(serde_json::Value::as_u64)
-            .map(|w| format!("{w}s"))
+            .map(delonix_linux::finops_advice::window_label)
             .unwrap_or_else(|| "-".to_string());
         let cores = row
             .get("core_seconds")
@@ -1557,6 +1603,7 @@ fn print_finops_table(
             Some(text) if text.starts_with("the workload restarted") => {
                 super::po::t("restarted in window")
             }
+            Some(text) if text.starts_with("not running") => super::po::t("not running"),
             Some(_) => super::po::t("needs a second sample"),
             None => "",
         };

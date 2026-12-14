@@ -1,0 +1,35 @@
+{
+  "input": {
+    "declared_cpus": 4.0,
+    "declared_memory": 2147483648,
+    "first_at": 1700000000,
+    "last_at": 1700003600,
+    "running": true,
+    "samples": 61
+  },
+  "name": "spiky",
+  "truth": {
+    "derived": {
+      "cores_max": 3.0,
+      "cores_p95": 0.05,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 314572800,
+      "memory_p95": 104857600,
+      "resets": 0,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": [
+      {
+        "action": "delonix container update --memory 300M spiky",
+        "class": "config",
+        "finding": "spiky was given 2048M of memory and its p95 over 1.0h is 100M (peak 300M)",
+        "gates": true,
+        "id": "DLX-FIN-002",
+        "severity": "info",
+        "subject": "memory"
+      }
+    ]
+  }
+}

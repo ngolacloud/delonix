@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (126 sections)
+## Index (127 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -139,6 +139,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [The cgroup group also holds as root, and the Cloud Hypervisor VMM is born in a leaf (ADR-0079, proposed)](#the-cgroup-group-also-holds-as-root-and-the-cloud-hypervisor-vmm-is-born-in-a-leaf-adr-0079-proposed)
 - [The CDI path measured on a real GPU host (RTX 4060, 2026-11-21)](#the-cdi-path-measured-on-a-real-gpu-host-rtx-4060-2026-11-21)
 - [Consumption is read at the container's own cgroup leaf, never at its init's (ADR-0129, 2026-12-13)](#consumption-is-read-at-the-containers-own-cgroup-leaf-never-at-its-inits-adr-0129-2026-12-13)
+- [`DLX-FIN-nnn`: right-sizing is a pure function over the ledger (ADR-0129 F2, 2026-12-13)](#dlx-fin-nnn-right-sizing-is-a-pure-function-over-the-ledger-adr-0129-f2-2026-12-13)
 
 <!-- agents-toc:end -->
 
@@ -10914,3 +10915,41 @@ in a 30 s window instead of 0,005 in 60 s.
   *forwards*, and `counters_reset_since` only catches a jump backwards. Nothing shipped with the
   old reading, so no operator has such a ledger — but a hand-made one on a dev box must be deleted,
   not differenced.
+
+## `DLX-FIN-nnn`: right-sizing is a pure function over the ledger (ADR-0129 F2, 2026-12-13)
+
+`crates/adapters/delonix-linux/src/finops_advice.rs` turns the usage ledger into findings in
+`resource_advice`'s shape — same `Severity`/`Class`/`Message` split, so a FinOps finding
+translates, counts and suppresses like a host finding and the fleet above needs no second
+vocabulary. Nine ids: over-allocated CPU (001) and memory (002), memory at its ceiling (003), CPU
+at its ceiling (004), running and never sampled (005), idle (006), window too short to judge (007),
+no ceiling declared at all (008), restarted inside the ledger (009).
+
+**The one rule the module is arranged around: a finding never carries a window shorter than its
+claim.** Three mechanisms enforce it, and `tests/finops_fixtures.rs` asserts them over the whole
+corpus rather than over one example:
+
+- **One place formats a window.** `window_label` is public and every rule — and the CLI table —
+  calls it, so the fixture test can assert that the `window` argument of every finding equals that
+  of the derived view. A rule that formatted its own window could label four hours onto forty
+  minutes and no test could see it.
+- **`Class::Config` only once the history earns it** (`MIN_WINDOW_SECONDS` 3600 **and**
+  `MIN_INTERVALS` 10 — both load-bearing, and the `coarse-sampling` fixture exists because an hour
+  sampled every ten minutes has six intervals, where a p95 is a maximum wearing a percentile's
+  name). Before that the finding is `DLX-FIN-007`, which is `Class::Load` and gates nothing.
+- **A reset splits the window.** Rates are computed only inside a segment with no counter reset,
+  and the claim is the longest clean segment; `DLX-FIN-009` says so.
+
+Two traps that only the building found, both now fixtures:
+
+- **The recommendation has to clear the bar, not only the p95.** `spiky` is quiet at 0,05 of a core
+  with one three-core minute: its p95 is far under half of the four it was given, and the honest
+  ceiling is still 3, because this engine has ONE ceiling and the peak governs it. "Over-allocated,
+  drop 4 to 3" is the noise that teaches operators to ignore the report.
+- **A stopped, never-metered workload earns nothing.** Caught live: it fell through to the window
+  rule and announced "0m of history over 0 interval(s)" — true and useless. A stopped workload
+  *with* a ledger still earns its findings, which is the point.
+
+Measured live on a real record (2026-12-13): an idle `nginx` given 6727M of memory was told 38M,
+and its CPU was called idle rather than over-allocated, because the question there is whether it
+should be running at all (ADR-0129 F5, not built).

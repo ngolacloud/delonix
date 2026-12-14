@@ -1,12 +1,16 @@
 # ADR-0129: Native FinOps is the idle-side twin of the regulator — a meter, not a bill
 
-- **Status:** **Accepted 2026-12-13** (by the owner) — the decisions below are taken. **F1 BUILT**
+- **Status:** **Accepted 2026-12-13** (by the owner) — the decisions below are taken. **F1 and F2
+  BUILT** (2026-12-13). **F1 BUILT**
   (2026-12-13): the bounded ledger, `delonix system finops`, the two `config.json` keys and the
   sweep, measured live on this node's six running workloads. Building it uncovered and fixed a
   defect in how consumption is read at all — the meter was reading the init's cgroup, which on a
-  `kindest/node` container reported 0,25 % of the CPU and 2 % of the memory (D2). F2–F5 remain,
-  each its own PR; F5 (stop an idle workload and activate it on demand) is gated on a GO/NO-GO
-  spike and is not promised by this ADR.
+  `kindest/node` container reported 0,25 % of the CPU and 2 % of the memory (D2). **F2 BUILT**
+  (2026-12-13): the nine `DLX-FIN-nnn` rules as a pure function over the ledger, with a corpus of
+  twelve synthetic workloads whose goldens are computed by the rules themselves, and the ADR's own
+  gate asserted over that corpus rather than over one example. F3–F5 remain, each its own PR; F5
+  (stop an idle workload and activate it on demand) is gated on a GO/NO-GO spike and is not
+  promised by this ADR.
 - **Date:** 2026-12-13
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0010 (remote management API — **Rejected**, remoteness belongs to the PaaS),
@@ -187,6 +191,16 @@ hours says four hours, and an idle verdict over one tick is not published at all
 already separates `Class::Load` ("what is happening right now", never gates) from `Config` and
 `Capacity`; a right-sizing finding is only ever `Config` once it has the history to earn it.
 
+**Two rules the building added, because measuring them is what showed they were needed.** First,
+*the recommendation* has to clear the over-allocation bar and not only the p95: a workload quiet at
+0,05 of a core with one three-core minute has a p95 far under half of the four CPUs it was given,
+and the honest ceiling is still 3 — this engine has ONE ceiling and the peak governs it, so
+"over-allocated, drop 4 to 3" would be the noise that teaches operators to ignore the report.
+Second, a workload that is **not running and was never metered earns nothing at all**; measured
+live, a stopped container fell through to the window rule and announced "0 m of history over 0
+intervals", which is true and useless. A stopped workload *with* a ledger still earns its findings
+— sizing it before it is started again is exactly when the advice is cheapest to act on.
+
 ### D4 — Reclaim uses only the regulator's soft knobs, and one arbiter owns each knob
 
 An idle workload's `cpu.weight` goes down and its `memory.high` is set below `memory_max`. Its
@@ -260,6 +274,7 @@ share the verb.
 |---|---|---|
 | F1 | D2 — the ledger, `system finops --sample --once`, the `config.json` keys, the sweep | the four records a new CLI leaf needs; a test that a missed tick loses resolution, not correctness |
 | F2 | D3 — the `DLX-FIN-nnn` findings as a pure function over the ledger, with fixtures | a fixture corpus like `tests/advisor_fixtures.rs`; no finding claims a window it does not have |
+| F2 ✅ | **Built 2026-12-13**: `finops_advice.rs`, nine ids, `tests/finops_fixtures.rs` (12 workloads, goldens derived) | both halves of the window rule asserted over the whole corpus; every id has a fixture; the right-sized workload earns nothing |
 | F3 | D4 — reclaim and restore on the soft knobs, with the shared arbiter | a test that proves the regulator never memoises a squeezed value as the original |
 | F4 | D7 — `finops.*` on the MCP, classified in `TOOL_RISK` | ADR-0128's `redaction_covers_every_record_bearing_tool` and description gate |
 | F5 | D5 — stop an idle workload, activate on first demand | **GO/NO-GO spike first**; no code until it reports |
