@@ -14,8 +14,14 @@
 //! `cpu.weight` is a SHARE: an idle workload that wakes on an uncontended host
 //! still gets the whole machine, so the worst case of a wrong idle verdict is
 //! fair scheduling. `memory.high` reclaims page cache and *slows*; it never
-//! kills. `memory.max`, the `cpus` ceiling and the process itself are not
-//! touched here, ever.
+//! kills. `memory.max` and the `cpus` ceiling are not touched here, ever.
+//!
+//! **The one act that is not soft needs the workload's own consent.** Since
+//! F5b a workload may carry an activation endpoint, and since F5c the pass may
+//! STOP one that does — which hands back the whole resident set and ends its
+//! processes. That is only acceptable because the endpoint is a promise that
+//! the first packet starts it again: a workload WITHOUT one is never stopped,
+//! however idle the ledger says it is (see [`plan_hibernation`]).
 //!
 //! **Slow in, fast out.** A squeeze needs an hour of evidence
 //! ([`crate::finops_advice`]'s `DLX-FIN-006`); a release needs ONE interval of
@@ -76,6 +82,70 @@ pub struct Candidate {
     /// ceiling declared, and then the squeeze is bounded by the resident set
     /// alone.
     pub declared_memory: Option<u64>,
+    /// The public endpoint an activation socket holds for this workload
+    /// (ADR-0129 F5b), or `None` — and `None` is the answer that matters: it
+    /// means nothing would start this workload again, so nothing may stop it.
+    pub activation_public: Option<String>,
+}
+
+/// One workload the pass would STOP, because it opted in and has been idle.
+///
+/// Deliberately NOT a [`Action`]: both of that enum's variants turn a SOFT
+/// knob, which is what makes an automatic decision acceptable at all (see
+/// `regulate::Knob`). A stop ends processes and hands back the whole resident
+/// set, so it travels in its own type, is planned by its own function, and is
+/// carried out by the CLI through the ordinary `container stop` — the one place
+/// that marks the desired state so a `--restart` supervisor does not resurrect
+/// what FinOps just put to sleep.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hibernation {
+    pub id: String,
+    pub name: String,
+    /// The public endpoint whose socket will start it again. Carried so the
+    /// report can NAME what wakes it: a stop with nothing to undo it is not a
+    /// saving, it is an outage.
+    pub public: String,
+    /// `memory.current` at the moment of the decision — what the stop gives
+    /// back. The RESIDENT SET, never the declared ceiling, which was never held
+    /// (measured in the F5 spike).
+    pub gives_back: u64,
+    pub reason: String,
+}
+
+/// Which opted-in workloads the pass would stop.
+///
+/// PURE, and it reads no claim directory, because a stop leaves nothing to
+/// remember: the socket unit is what brings the workload back, and the next
+/// pass simply does not see a workload that is no longer running. That is also
+/// why there is no «release» half here — the activation IS the release, and it
+/// is somebody else's event.
+///
+/// The opt-in is the only gate that is not about evidence: a workload with no
+/// activation endpoint is never stopped, however idle the ledger says it is.
+pub fn plan_hibernation(candidates: &[Candidate]) -> Vec<Hibernation> {
+    candidates
+        .iter()
+        .filter_map(|c| {
+            let public = c.activation_public.clone()?;
+            // The same evidence a squeeze needs, and the same fast out: an hour
+            // of ledger to go to sleep, one interval of work to be left alone.
+            // Stopping is the heavier act, so it never gets the weaker test.
+            if c.working_now || !c.idle_over_the_window {
+                return None;
+            }
+            Some(Hibernation {
+                id: c.workload.id.clone(),
+                name: c.workload.name.clone(),
+                gives_back: c.workload.memory_current,
+                reason: format!(
+                    "idle over the measured window and activated at {public}: stopping it hands \
+                     back its whole resident set, and the first packet on that endpoint starts \
+                     it again"
+                ),
+                public,
+            })
+        })
+        .collect()
 }
 
 /// Where FinOps remembers what it displaced — its own directory, never the
@@ -401,6 +471,7 @@ mod tests {
             idle_over_the_window: true,
             working_now: false,
             declared_memory: declared,
+            activation_public: None,
         }
     }
 
@@ -536,6 +607,7 @@ mod tests {
             idle_over_the_window: false,
             working_now: false,
             declared_memory: None,
+            activation_public: None,
         };
         assert!(plan(&root, &[unproven]).is_empty());
     }
@@ -558,6 +630,7 @@ mod tests {
             idle_over_the_window: true,
             working_now: true,
             declared_memory: None,
+            activation_public: None,
         };
         let actions = plan(&root, &[awake]);
         assert_eq!(actions.len(), 2);
@@ -583,6 +656,7 @@ mod tests {
             idle_over_the_window: false,
             working_now: true,
             declared_memory: None,
+            activation_public: None,
         };
         assert!(plan(&root, &[awake]).is_empty());
     }
@@ -712,5 +786,75 @@ mod tests {
         // busy node costs two `exists()` calls and no writes.
         let untouched = fake(tmp.path(), "other", 100, 0);
         assert!(release_all(&root, &untouched, "container exec").is_empty());
+    }
+
+    /// **The gate ADR-0129 F5c names.** The opt-in is the only thing standing
+    /// between an idle workload and being STOPPED, so it is asserted on a
+    /// workload the ledger condemns in every other respect: same idleness, same
+    /// absent fast out, same everything — and it is left alone, because nothing
+    /// would start it again.
+    #[test]
+    fn a_workload_that_did_not_opt_in_is_never_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = fake(tmp.path(), "api", 100, 0);
+        let not_opted_in = idle(w.clone(), None);
+        assert!(not_opted_in.activation_public.is_none());
+        assert!(
+            plan_hibernation(&[not_opted_in]).is_empty(),
+            "an idle workload with no activation endpoint has nothing to wake it"
+        );
+
+        let opted_in = Candidate {
+            activation_public: Some("127.0.0.1:19890".to_string()),
+            ..idle(w.clone(), None)
+        };
+        let plan = plan_hibernation(&[opted_in]);
+        assert_eq!(plan.len(), 1, "the SAME workload, once it has opted in");
+        assert_eq!(plan[0].public, "127.0.0.1:19890");
+        assert!(
+            plan[0].reason.contains("127.0.0.1:19890"),
+            "the report has to name what wakes it: {}",
+            plan[0].reason
+        );
+    }
+
+    /// Stopping is the heavier act, so it never gets the weaker test: the same
+    /// hour of ledger to go to sleep, and the same one interval of work to be
+    /// left alone.
+    #[test]
+    fn the_stop_needs_the_same_evidence_the_squeeze_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = fake(tmp.path(), "api", 100, 0);
+        let armed = |idle_window, working| Candidate {
+            workload: w.clone(),
+            idle_over_the_window: idle_window,
+            working_now: working,
+            declared_memory: None,
+            activation_public: Some("127.0.0.1:19890".to_string()),
+        };
+        assert!(
+            plan_hibernation(&[armed(false, false)]).is_empty(),
+            "no verdict yet is not a reason to stop anything"
+        );
+        assert!(
+            plan_hibernation(&[armed(true, true)]).is_empty(),
+            "one interval of work is the fast out here too"
+        );
+        assert_eq!(plan_hibernation(&[armed(true, false)]).len(), 1);
+    }
+
+    /// What the stop gives back is the RESIDENT SET, which is the number the F5
+    /// spike measured and the one the operator is owed — not the declared
+    /// ceiling, which was never held.
+    #[test]
+    fn the_report_promises_the_resident_set_and_not_the_ceiling() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = fake(tmp.path(), "api", 100, 0);
+        w.memory_current = 17 * 1024 * 1024;
+        let c = Candidate {
+            activation_public: Some("127.0.0.1:19890".to_string()),
+            ..idle(w, Some(4 * 1024 * 1024 * 1024))
+        };
+        assert_eq!(plan_hibernation(&[c])[0].gives_back, 17 * 1024 * 1024);
     }
 }

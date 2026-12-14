@@ -7123,6 +7123,22 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
 }
 
 pub(crate) fn cmd_stop(store: &Store, id: &str, time: u64) -> Result<()> {
+    println!("{}", stop_container(store, id, time)?);
+    Ok(())
+}
+
+/// The stop itself, and the one line `container stop` prints returned instead
+/// of printed.
+///
+/// Extracted for FinOps' hibernation (ADR-0129 F5c), which needs BOTH halves of
+/// what this does and neither of the printing. It must go through this path
+/// because this is where the desired state is marked — without it a
+/// `--restart always` supervisor resurrects what the reclaim pass just put to
+/// sleep, which is the same defect `cmd_stop`'s own comment records — and it
+/// must not print, because `system finops --reclaim --apply --output json` is
+/// what `finops.apply` reads back through the MCP, and a bare name on stdout
+/// ahead of the document makes it stop being JSON.
+pub(crate) fn stop_container(store: &Store, id: &str, time: u64) -> Result<String> {
     let mut c = find(store, id)?;
     // BEFORE stopping: mark the desired state, otherwise the `--restart always`
     // supervisor resurrects it and the user can't stop it (measured: 6
@@ -7149,8 +7165,7 @@ pub(crate) fn cmd_stop(store: &Store, id: &str, time: u64) -> Result<()> {
             // Not running, but what it published may still be held: a container
             // that exited on its own left its slirp behind (see `stop_ports`).
             stop_ports(&c, None);
-            println!("{}", c.name);
-            return Ok(());
+            return Ok(c.name);
         }
         // Gone while the stop waited: a `run -d --rm` supervisor removes the record
         // as the process exits. It did stop (was «no such container», exit 4).
@@ -7176,8 +7191,7 @@ pub(crate) fn cmd_stop(store: &Store, id: &str, time: u64) -> Result<()> {
         &c.name,
         None,
     );
-    println!("{}", c.id);
-    Ok(())
+    Ok(c.id)
 }
 
 /// Parses a `docker kill -s` style signal spec into a raw signal number: a
@@ -8252,6 +8266,22 @@ fn cmd_activate(
     // service still coming up — which is exactly the window a socket unit opens
     // on, since the first packet arrives while the workload is at its coldest.
     wait_until_healthy(images, store, &c.id, timeout)?;
+    // The stop is an event and the activation is another (ADR-0129 F5c), so an
+    // operator reading the log afterwards sees a workload sleep and wake rather
+    // than inferring it from a gap. Only for a workload that OPTED IN: this verb
+    // is usable on its own, and a FinOps event about a workload FinOps never
+    // touched would be noise in the one log that should answer «why did this
+    // stop?».
+    if c.activation_public.is_some() {
+        delonix_node::events::emit(
+            &super::util::state_root(),
+            "finops",
+            "activate",
+            &c.id,
+            &c.name,
+            Some("first packet on the activation endpoint"),
+        );
+    }
     Ok(())
 }
 

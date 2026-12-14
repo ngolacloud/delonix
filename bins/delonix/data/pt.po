@@ -21370,13 +21370,17 @@ msgstr "Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a d
 msgid ""
 "Hand an idle workload's share back to the pool, and give it back the moment it works again (ADR-0129 D4).\n"
 "\n"
-"Only the two SOFT knobs the regulator uses: `cpu.weight`, which is a share and not a ceiling, and `memory.high`, which slows and never kills. The memory ceiling, the CPU ceiling and the process itself are never touched.\n"
+"The two SOFT knobs the regulator uses: `cpu.weight`, which is a share and not a ceiling, and `memory.high`, which slows and never kills. The memory ceiling and the CPU ceiling are never touched.\n"
+"\n"
+"And it STOPS an idle workload that carries an activation endpoint, which gives back its whole resident set; one without an endpoint is never stopped, since nothing would start it again.\n"
 "\n"
 "Slow in, fast out: a squeeze needs an hour of ledger, a release needs one interval of work. Shows the plan; `--apply` carries it out."
 msgstr ""
 "Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a dar-lha assim que ela trabalhar (ADR-0129 D4).\n"
 "\n"
-"Só os dois botões SUAVES que o regulador usa: o `cpu.weight`, que é uma quota e não um tecto, e o `memory.high`, que abranda e nunca mata. O tecto de memória, o tecto de CPU e o próprio processo nunca são tocados.\n"
+"Os dois botões SUAVES que o regulador usa: o `cpu.weight`, que é uma quota e não um tecto, e o `memory.high`, que abranda e nunca mata. O tecto de memória e o tecto de CPU nunca são tocados.\n"
+"\n"
+"E PARA uma carga ociosa que carregue um ponto de activação, o que devolve o conjunto residente inteiro; uma sem esse ponto nunca é parada, porque não havia nada para a voltar a arrancar.\n"
 "\n"
 "Devagar a entrar, depressa a sair: apertar exige uma hora de registo, devolver exige um intervalo de trabalho. Mostra o plano; o `--apply` leva-o a cabo."
 
@@ -21504,8 +21508,8 @@ msgstr "o {name} tem {window} de história em {n} intervalo(s): um veredicto de 
 msgid "{name} used at most {max} of a core over {window}: it is idle, not small"
 msgstr "o {name} usou no máximo {max} de um núcleo em {window}: está ocioso, não é pequeno"
 
-msgid "decide whether it should be running at all; stopping it and starting it on demand is ADR-0129 F5 and is not built"
-msgstr "decidir se deve sequer estar a correr; pará-lo e activá-lo à chamada é a F5 do ADR-0129 e não está construído"
+msgid "decide whether it should be running at all: `container activate --install-units` holds its port while it sleeps, and the reclaim pass then stops it when it is idle"
+msgstr "decidir se deve sequer estar a correr: o `container activate --install-units` segura-lhe a porta enquanto ele dorme, e a passagem de reclaim pára-o depois quando estiver ocioso"
 
 msgid "{name} was given {declared} CPU(s) and its p95 over {window} is {p95} (peak {max})"
 msgstr "ao {name} foram dados {declared} CPU(s) e o seu p95 em {window} é {p95} (pico {max})"
@@ -21575,6 +21579,12 @@ msgstr "Endereço:porta pública que o socket segura enquanto a carga está para
 
 msgid "Seconds the proxy stays after the last connection closes, before the socket re-arms alone"
 msgstr "Segundos que o proxy fica depois de a última ligação fechar, antes de o socket voltar a armar sozinho"
+
+msgid "hibernate"
+msgstr "hibernar"
+
+msgid "{name}: stop it, {amount} back, woken by {public}"
+msgstr "{name}: pará-lo, {amount} de volta, acordado pelo {public}"
 
 msgid "activation units removed for {name}"
 msgstr "unidades de activação removidas para o {name}"
