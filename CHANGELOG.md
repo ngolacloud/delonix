@@ -72,7 +72,133 @@ release commit, which is why this section carries none of them yet.
   --update`), or list the images you accept in
   `DELONIX_SCAN_ACCEPT_UNCOVERED`.
 
+### Added
+
+- **A VMfile stage can be a container: `FROM --container <image> AS <name>`
+  (ADR-0113, phase P2).** It is built as `delonix build` builds a stage, with
+  `RUN`, `COPY`, `ENV`, `USER` and the new `WORKDIR`, and a later stage takes
+  what it made with `COPY --from=<name>`: compile in a container, ship only the
+  binary in the VM. The container is removed when the stage ends. The VM's own
+  lines are refused inside it, and it cannot be the last stage.
+
+### Changed
+
+- **`vm image build --from-scratch` runs the golden recipe on the tree path
+  (ADR-0113, phase P3, first slice).** Each operation of the recipe is one
+  more cached layer after the floor's, the disk is made once, and no
+  `virt-customize` runs the recipe. With `--offline` its commands run in a
+  network namespace with nothing in it. A warm rebuild of the Debian base
+  takes 78 s. The five official goldens built this way match the published
+  ones file by file. The files the recipe copies in are root's, where the
+  published images had the GitHub runner's uid 1001.
+- **`BOOT firmware` installs grub's packages in the tree** and only runs
+  `grub-install` in the appliance, which no longer gets a network. Every
+  `FROM scratch` image changes this way. `vm-image.yml` no longer builds passt
+  for a `--from-scratch` build. It prepares the runner for the tree instead,
+  and gains a `publish` input to build and probe without pushing.
+
+- **`vm image build` builds a `FROM scratch` stage as a tree of cached
+  layers (ADR-0113, phase P1).** `BOOTSTRAP` runs in a chroot of the
+  release's container image, every other line in a chroot of the tree, one
+  rootless `delonix build` layer per line, and the tree becomes the disk with
+  `mkfs.ext4 -d` at the end. A rebuild reuses every line that did not change,
+  and two recipes with the same `BOOTSTRAP` share it. An appliance boots only
+  for grub (`BOOT firmware`) and the rpm family's SELinux relabel. New
+  `--no-cache` runs every line again. Rootless, the user needs a subordinate
+  id range. Two differences from the old in-guest path: a `COPY` lands owned
+  by root, not by the invoking user's uid, and a stray regular file at
+  `/dev/null` no longer ships in rpm images.
+
 ### Fixed
+
+- **A built VM image no longer carries the build host's resolver configuration or
+  `virt-customize`'s log.**
+  - `/etc/.resolv.conf.systemd-resolved.bak`: when the floor installs systemd-resolved, its
+    postinst saved the `resolv.conf` the bootstrapper had copied from the build host. Every image
+    from that floor carried that host's nameserver and search domain; the published Debian base
+    has the GitHub runner's. The tree's finish now removes it.
+  - `/tmp/builder.log`: `virt-customize` writes the output of every command it runs in the guest
+    there, and the recipe's own cleanup of `/tmp` runs before the last one. On the tree path it
+    held grub's install output; on the cloud-image path, the whole recipe's output. The last
+    command in the guest now removes it, after the SELinux relabel.
+
+  The images already published keep both files until they are built again.
+
+- **A command still running when the binary is upgraded under it no longer
+  re-executes a path that is gone.** `install-system` replacing
+  `/usr/local/bin/delonix` during a long `delonix cluster create` left the
+  command's own path as `/usr/local/bin/delonix (deleted)`, the name the
+  kernel gives a replaced executable, and the second pass of `--net
+  <network>` handed that to `ip netns exec`: `exec of "/usr/local/bin/delonix
+  (deleted)" failed: No such file or directory`, and the kind node did not
+  start. Every re-exec of the running binary, and every path written into a
+  systemd unit (`boot`, `gitops`, `backup`, `system regulate`), now goes
+  through `delonix_node::own_exe()`, which names the installed binary again.
+  `scripts/arch_fitness.py` refuses a new raw `current_exe()` call.
+
+- **`cluster ls` no longer shows a dead `cluster create` as `starting` forever.**
+  A create that dies between booting its nodes and `kubeadm init` leaves a node
+  container running with no Kubernetes in it, and `cluster ls` read that as
+  `starting`, the state that means "wait": a half-created HA cluster sat there
+  for 12 hours (measured 2026-12-14). The probe inside the control-plane now
+  also reports a node without `/etc/kubernetes/admin.conf`, and `create` keeps
+  a `create.pid` in the cluster's directory while it runs. A node without
+  `admin.conf` and no live create is **`incomplete`**: `cluster ls` prints that
+  state and one line under the table with the `cluster destroy` that removes
+  it, and `cluster start` fails at once instead of waiting out its timeout.
+  `cluster destroy` also ends with `(1 node)` or `(3 nodes)` and no longer with
+  `node(s)`.
+- **A rootless user without a subordinate range starts containers again.** When the
+  `newuidmap`/`newgidmap` helpers were installed, every container asked them for a range of
+  ids, whether or not `/etc/subuid` and `/etc/subgid` had a line for this account. Without
+  one, the range came from the fallback base 100000 and `newuidmap` refused it, so no
+  container started, a plain `alpine` included:
+  `newuidmap: uid range [1-65536) -> [100000-165535) not allowed`. The range is now asked for
+  only when both files grant one, as the image `USER` check already did. Otherwise the
+  container gets the single-uid map and runs as root inside, which is what the warning for an
+  image `USER` already said. Under that map the init no longer prints
+  `setgroups([]) failed — are the gids inside the mapped range?` on every start: the kernel
+  refuses `setgroups()` there by design (`/proc/<pid>/setgroups` is `deny`). Measured in a VM
+  with a user whose lines were removed.
+
+- **An image's owners layer is no longer stacked under an id map it was not built in
+  (ADR-0125).** The layer's files are owned by host ids, and its key did not say which map
+  produced them.
+  - On a host with a single id, a layer was built anyway with every file root. After the user
+    got a subordinate range, containers stacked it again: `/data` of `redis:7.4-alpine` was
+    `0:0` and redis could not write to it.
+  - The other way round, a layer built with a range was stacked under a single id, where its
+    owners are nobody: `/data` was `65534` and the container's root could not write to it.
+
+  The id map is now part of the key. A single-id map builds no layer and keeps the init's pass,
+  as ADR-0125 D4 says. A finished layer no longer keeps the kernel's `work/` scratch, which
+  stopped a plain removal of the layer half-way.
+
+- **`vm image pull` and `vm image push` redraw their progress in place, one line
+  per layer.** The single aggregate bar carried the whole reference in its label
+  (`[vm pull] ghcr.io/ngolacloud/delonix-vm-base:debian-trixie …`, 118 columns),
+  so on an ordinary terminal it wrapped, and `\r\x1b[K` only cleared the last
+  row: every repaint left the wrapped row behind, and a 172 MiB pull stacked 88
+  lines on a 100-column terminal. Its ETA was also invented (it assumed two
+  seconds had always elapsed). Both commands, and the official base a `FROM`
+  pulls, now draw the container pull's block: one line per layer of the VM
+  artifact (the qcow2, and the kernel and initrd of a direct-boot image), cut to
+  the terminal's width, showing `already exists` for a layer the destination
+  already holds (the file on a pull, the registry on a push, which is then not
+  sent again), the resumed offset when a pull continues a partial download, and
+  `push complete` for an uploaded layer. Outside a terminal nothing is drawn, as
+  before. The container `image push` bar keeps its single line, without the ETA
+  and cut to the terminal's width.
+
+- **A new rootless container no longer copies its image's owned files before it starts
+  (ADR-0125).** The init gave each entry the image hands to a non-root owner back with one
+  `lchown`, and on the overlay each one copied the entry up into the container's write layer.
+  For `rabbitmq:4.0-management-alpine` that is 1554 files, 41 MB, per new container: about
+  2 s on a calm disk, and 925 s before the entrypoint ran on a saturated one (a `compose up`
+  gave up at 434 s). The owners are now one read-only layer per image, built once (67 s on
+  the same saturated disk) and stacked by every container of that image (7.2 s), with the
+  write layer down to 3 files. `system df` shows it as `image owners`, and `system prune`
+  removes it with the image's layers. `delonix-cri` and `delonix-node-api` keep the old pass.
 
 - **`system prune` reclaims unpacked layers.** To tell which layers a stopped container
   still needs, the prune read `overlay-lowers` inside every entry of `containers/`. That includes

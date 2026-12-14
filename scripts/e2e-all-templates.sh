@@ -149,16 +149,16 @@ for template in $TEMPLATES; do
   if [ "$class" = app ]; then
     echo -n "  [vm-build] VM build (syntax) ... "
     vm_ok=1
-    if [ -f "$proj/VMfile" ]; then
-      head -1 "$proj/VMfile" | grep -q "^FROM" || { echo "FAIL (VMfile)"; vm_ok=0; }
+    if [ -f "$proj/artifacts/VMfile" ]; then
+      head -1 "$proj/artifacts/VMfile" | grep -q "^FROM" || { echo "FAIL (VMfile)"; vm_ok=0; }
     elif [ -f "$proj/vm.yaml" ]; then
       python3 -c "import yaml; yaml.safe_load(open('$proj/vm.yaml'))" 2>/dev/null || { echo "FAIL (vm.yaml)"; vm_ok=0; }
     else
       echo "FAIL (no VM files)"; vm_ok=0
     fi
     if [ $vm_ok = 1 ]; then
-      if [ ! -f "$proj/cloud-init/user-data" ]; then echo "FAIL (cloud-init)"; vm_ok=0
-      elif ! grep -q "ExecStart=" "$proj/cloud-init/user-data"; then echo "FAIL (systemd)"; vm_ok=0
+      if [ ! -f "$proj/artifacts/cloud-init/user-data" ]; then echo "FAIL (cloud-init)"; vm_ok=0
+      elif ! grep -q "ExecStart=" "$proj/artifacts/cloud-init/user-data"; then echo "FAIL (systemd)"; vm_ok=0
       fi
     fi
     [ $vm_ok = 1 ] && echo "OK"

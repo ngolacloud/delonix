@@ -300,6 +300,38 @@ pub struct PodSpec {
     /// is checked, and they travel to the Kubernetes translation as written.
     #[serde(default)]
     pub tolerations: Vec<PodToleration>,
+    /// The Pods this one waits for before `stack apply` creates it (ADR-0127,
+    /// owner decision of 2026-12-11): what a compose `depends_on:` lowers to.
+    /// An apply-time order and nothing else — no running pod is changed when it
+    /// changes, and Kubernetes has no equivalent, so `manifest convert --to k8s`
+    /// leaves it out with a note.
+    #[serde(default, rename = "dependsOn", skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<PodDependency>,
+}
+
+/// One `dependsOn[]` entry: a Pod of the same manifest, by the name it is
+/// written under (a Pod with `replicas` is waited for in every instance), and
+/// the condition to wait for. The condition has no default: compose's own
+/// default (`service_started`) and the one a Kubernetes reader would guess
+/// (`Ready`) differ, and a guess here is an order nobody chose.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PodDependency {
+    pub pod: String,
+    pub condition: PodCondition,
+}
+
+/// What a `dependsOn` entry waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+pub enum PodCondition {
+    /// Every member is running and, where it has a `readinessProbe`, healthy
+    /// (compose `service_healthy`).
+    Ready,
+    /// Every member has started (compose `service_started`).
+    Started,
+    /// Every member has exited with code 0 (compose
+    /// `service_completed_successfully`).
+    Completed,
 }
 
 /// One k8s `tolerations[]` entry.
@@ -562,6 +594,192 @@ pub struct PodContainer {
     #[serde(default)]
     #[allow(dead_code)] // accepted; delonix decides tty by attach/detach
     pub tty: bool,
+    /// The container's health check, in Kubernetes' own spelling (ADR-0127,
+    /// owner decision of 2026-12-11): what a compose `healthcheck:` lowers to,
+    /// and what `manifest convert --to k8s` copies unchanged. The engine runs it
+    /// as the container's healthcheck ([`probe_to_health`]), so a Pod whose
+    /// member declares one is ready when the member is healthy, not merely
+    /// running.
+    #[serde(
+        default,
+        rename = "readinessProbe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub readiness_probe: Option<PodProbe>,
+}
+
+/// A Kubernetes `Probe`, as far as this engine can run one.
+///
+/// The handler is one of `exec`, `httpGet` and `tcpSocket`; the timing fields
+/// keep Kubernetes' names AND its defaults (`periodSeconds` 10, `timeoutSeconds`
+/// 1, `failureThreshold` 3), because the field is Kubernetes' and a reader who
+/// knows it expects those numbers. What the engine cannot honour — `grpc`, a
+/// `host` other than the container, `HTTPS`, request headers, a
+/// `successThreshold` other than 1, a probe-level grace — is refused by name in
+/// [`probe_to_health`], never dropped; an unknown key is refused by serde.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PodProbe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec: Option<PodExecAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_get: Option<PodHttpGetAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tcp_socket: Option<PodTcpSocketAction>,
+    /// Accepted by the parser so the refusal can name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_delay_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_threshold: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success_threshold: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination_grace_period_seconds: Option<u64>,
+}
+
+/// `readinessProbe.exec`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PodExecAction {
+    #[serde(default)]
+    pub command: Vec<String>,
+}
+
+/// `readinessProbe.httpGet`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PodHttpGetAction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// A number. Kubernetes also takes a port NAME; this engine has no named
+    /// ports to resolve it against, so a name is refused.
+    pub port: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_headers: Option<serde_json::Value>,
+}
+
+/// `readinessProbe.tcpSocket`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PodTcpSocketAction {
+    pub port: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// The engine's healthcheck for a member's `readinessProbe`.
+///
+/// `exec: {command: ["/bin/sh", "-c", X]}` becomes the shell form `X` — the
+/// engine runs a shell-form check with `/bin/sh -c` inside the container, so the
+/// two are the same process, and it is the form a compose `CMD-SHELL` test takes.
+/// Any other `command` runs as that argv with no shell (the distroless case).
+/// `httpGet`/`tcpSocket` become the engine's own network probe, which connects
+/// to the container's loopback as a kubelet probe connects to the pod's IP.
+///
+/// `initialDelaySeconds` becomes the start period. The two differ in Kubernetes
+/// (no probe runs before the delay; a failure during a start period does not
+/// count), and both mean the same thing to a reader: failures before this many
+/// seconds do not make the container unhealthy.
+pub fn probe_to_health(owner: &str, p: &PodProbe) -> Result<crate::HealthConfig> {
+    let refuse = |what: &str| {
+        Err(Error::Invalid(format!(
+            "container '{owner}': readinessProbe.{what} is not supported by this engine"
+        )))
+    };
+    if p.grpc.is_some() {
+        return refuse("grpc");
+    }
+    if p.success_threshold.is_some_and(|n| n != 1) {
+        return refuse("successThreshold (only 1)");
+    }
+    if p.termination_grace_period_seconds.is_some() {
+        return refuse("terminationGracePeriodSeconds (use the Pod's)");
+    }
+    let handlers = [
+        p.exec.is_some(),
+        p.http_get.is_some(),
+        p.tcp_socket.is_some(),
+    ];
+    if handlers.iter().filter(|h| **h).count() != 1 {
+        return Err(Error::Invalid(format!(
+            "container '{owner}': readinessProbe needs exactly one of exec, httpGet and tcpSocket"
+        )));
+    }
+    let port = |v: &serde_json::Value, at: &str| -> Result<u16> {
+        v.as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "container '{owner}': readinessProbe.{at}.port must be a port number \
+                     (a port name has nothing to resolve against here), got {v}"
+                ))
+            })
+    };
+    let mut health = crate::HealthConfig {
+        cmd: String::new(),
+        exec: Vec::new(),
+        net: None,
+        interval_secs: p.period_seconds.unwrap_or(10),
+        timeout_secs: p.timeout_seconds.unwrap_or(1),
+        retries: p.failure_threshold.unwrap_or(3),
+        start_period_secs: p.initial_delay_seconds.unwrap_or(0),
+    };
+    for (what, n) in [
+        ("periodSeconds", health.interval_secs),
+        ("timeoutSeconds", health.timeout_secs),
+        ("failureThreshold", u64::from(health.retries)),
+    ] {
+        if n == 0 {
+            return Err(Error::Invalid(format!(
+                "container '{owner}': readinessProbe.{what} must be at least 1"
+            )));
+        }
+    }
+    if let Some(e) = &p.exec {
+        match e.command.as_slice() {
+            [] => {
+                return Err(Error::Invalid(format!(
+                    "container '{owner}': readinessProbe.exec.command is empty"
+                )))
+            }
+            [sh, c, script] if sh == "/bin/sh" && c == "-c" => health.cmd = script.clone(),
+            argv => health.exec = argv.to_vec(),
+        }
+    } else if let Some(h) = &p.http_get {
+        if h.host.is_some() {
+            return refuse("httpGet.host (the probe connects to the container)");
+        }
+        if h.scheme.as_deref().is_some_and(|s| s != "HTTP") {
+            return refuse("httpGet.scheme (only HTTP)");
+        }
+        if h.http_headers.is_some() {
+            return refuse("httpGet.httpHeaders");
+        }
+        health.net = Some(crate::NetProbe {
+            port: port(&h.port, "httpGet")?,
+            http_path: Some(h.path.clone().unwrap_or_else(|| "/".to_string())),
+        });
+    } else if let Some(t) = &p.tcp_socket {
+        if t.host.is_some() {
+            return refuse("tcpSocket.host (the probe connects to the container)");
+        }
+        health.net = Some(crate::NetProbe {
+            port: port(&t.port, "tcpSocket")?,
+            http_path: None,
+        });
+    }
+    Ok(health)
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -1114,6 +1332,8 @@ pub const POD_SPEC_FIELDS: &[&str] = &[
     "terminationGracePeriodSeconds",
     "nodeSelector",
     "tolerations",
+    // ADR-0127: what a compose `depends_on:` lowers to.
+    "dependsOn",
 ];
 
 /// Keys accepted in one `spec.containers[]` entry. Anything else (`livenessProbe`,
@@ -1140,6 +1360,8 @@ pub const POD_CONTAINER_FIELDS: &[&str] = &[
     // typo: the spelling is right, the field simply has no destination here.
     "envFile",
     "tty",
+    // ADR-0127: what a compose `healthcheck:` lowers to.
+    "readinessProbe",
 ];
 
 /// What to write instead of a resource name this engine cannot enforce.
@@ -1562,6 +1784,15 @@ pub fn pod_init_run_opts(
     for (i, c) in inits.into_iter().enumerate() {
         let member = c.name.clone().unwrap_or_else(|| format!("init{i}"));
         let cname = format!("{pod_name}-init-{member}");
+        // Kubernetes refuses a probe on an init container: it runs to completion,
+        // and there is nothing to be ready for while the pod waits on it.
+        if c.readiness_probe.is_some() {
+            return Err(Error::Invalid(format!(
+                "Pod '{pod_name}': initContainers[{i}] ('{member}') declares a readinessProbe — \
+                 an init container runs to completion and is never ready; move the probe to a \
+                 member of `containers`"
+            )));
+        }
         let mut opts = container_to_run_opts(
             &cname,
             namespace.clone(),
@@ -1889,6 +2120,11 @@ pub fn container_to_run_opts(
         )));
     }
     let security_opt = merge_security_opts(name, &c.security_opt, derived_sec_opt)?;
+    let health = c
+        .readiness_probe
+        .as_ref()
+        .map(|p| probe_to_health(name, p))
+        .transpose()?;
 
     // restartPolicy: k8s → delonix (delonix values pass through).
     let restart = canonical_restart_policy(restart_policy).to_string();
@@ -1930,6 +2166,7 @@ pub fn container_to_run_opts(
         io_weight,
         devices: c.devices,
         gpus: c.gpus,
+        health,
         ..Default::default()
     })
 }
@@ -1957,6 +2194,158 @@ mod tests {
         ] {
             assert_eq!(canonical_restart_policy(p), p, "{p} should pass through");
         }
+    }
+}
+
+/// ADR-0127: a member's `readinessProbe` is its healthcheck.
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+
+    fn spec(probe: &str) -> PodSpec {
+        serde_json::from_str(&format!(
+            r#"{{"containers":[{{"name":"c","image":"nginx","readinessProbe":{probe}}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    fn health(probe: &str) -> crate::HealthConfig {
+        let mut notices = Vec::new();
+        match pod_to_run_opts("web", None, spec(probe), &mut notices) {
+            Ok(o) => o.health.expect("the probe must become the healthcheck"),
+            Err(e) => panic!("should be accepted, was refused: {e}"),
+        }
+    }
+
+    fn refused(probe: &str) -> String {
+        let mut notices = Vec::new();
+        match pod_to_run_opts("web", None, spec(probe), &mut notices) {
+            Ok(_) => panic!("{probe} should be refused, was accepted"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_shell_command_is_the_shell_form_and_kubernetes_defaults_apply() {
+        let h = health(r#"{"exec":{"command":["/bin/sh","-c","pg_isready -U app"]}}"#);
+        assert_eq!(h.cmd, "pg_isready -U app");
+        assert!(h.exec.is_empty() && h.net.is_none());
+        assert_eq!(
+            (
+                h.interval_secs,
+                h.timeout_secs,
+                h.retries,
+                h.start_period_secs
+            ),
+            (10, 1, 3, 0),
+            "Kubernetes' defaults, not Docker's"
+        );
+    }
+
+    #[test]
+    fn any_other_command_runs_without_a_shell_and_the_timing_is_read() {
+        let h = health(
+            r#"{"exec":{"command":["/app/health","--live"]},"periodSeconds":5,"timeoutSeconds":2,"failureThreshold":7,"initialDelaySeconds":30}"#,
+        );
+        assert_eq!(h.exec, vec!["/app/health", "--live"]);
+        assert!(h.cmd.is_empty());
+        assert_eq!(
+            (
+                h.interval_secs,
+                h.timeout_secs,
+                h.retries,
+                h.start_period_secs
+            ),
+            (5, 2, 7, 30)
+        );
+        // `sh -c` from a PATH lookup is not `/bin/sh`: kept as the argv written.
+        let h = health(r#"{"exec":{"command":["sh","-c","true"]}}"#);
+        assert_eq!(h.exec, vec!["sh", "-c", "true"]);
+    }
+
+    #[test]
+    fn http_and_tcp_become_the_engines_network_probe() {
+        let h = health(r#"{"httpGet":{"path":"/healthz","port":8080}}"#);
+        let net = h.net.expect("httpGet is a network probe");
+        assert_eq!(
+            (net.port, net.http_path.as_deref()),
+            (8080, Some("/healthz"))
+        );
+        let h = health(r#"{"httpGet":{"port":80,"scheme":"HTTP"}}"#);
+        assert_eq!(h.net.unwrap().http_path.as_deref(), Some("/"));
+        let h = health(r#"{"tcpSocket":{"port":5432}}"#);
+        let net = h.net.unwrap();
+        assert_eq!((net.port, net.http_path), (5432, None));
+    }
+
+    #[test]
+    fn what_the_engine_cannot_run_is_refused_by_name() {
+        for (probe, word) in [
+            (r#"{"grpc":{"port":9000}}"#, "grpc"),
+            (r#"{"httpGet":{"port":443,"scheme":"HTTPS"}}"#, "scheme"),
+            (r#"{"httpGet":{"port":80,"host":"10.0.0.1"}}"#, "host"),
+            (
+                r#"{"httpGet":{"port":80,"httpHeaders":[{"name":"a","value":"b"}]}}"#,
+                "httpHeaders",
+            ),
+            (r#"{"httpGet":{"port":"http"}}"#, "port number"),
+            (r#"{"tcpSocket":{"port":0}}"#, "port number"),
+            (
+                r#"{"tcpSocket":{"port":80},"successThreshold":2}"#,
+                "successThreshold",
+            ),
+            (
+                r#"{"tcpSocket":{"port":80},"terminationGracePeriodSeconds":5}"#,
+                "terminationGracePeriodSeconds",
+            ),
+            (
+                r#"{"tcpSocket":{"port":80},"periodSeconds":0}"#,
+                "periodSeconds",
+            ),
+            (r#"{"exec":{"command":[]}}"#, "empty"),
+            (r#"{}"#, "exactly one"),
+            (
+                r#"{"exec":{"command":["true"]},"tcpSocket":{"port":80}}"#,
+                "exactly one",
+            ),
+        ] {
+            let e = refused(probe);
+            assert!(e.contains(word), "{probe}: «{e}» does not name {word}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_inside_the_probe_is_a_parse_error() {
+        let r: std::result::Result<PodSpec, _> = serde_json::from_str(
+            r#"{"containers":[{"image":"nginx","readinessProbe":{"tcpSocket":{"port":80},"periodSecond":5}}]}"#,
+        );
+        assert!(r.unwrap_err().to_string().contains("periodSecond"));
+    }
+
+    #[test]
+    fn an_init_container_with_a_probe_is_refused() {
+        let pod: PodSpec = serde_json::from_str(
+            r#"{"containers":[{"image":"nginx"}],"initContainers":[{"name":"m","image":"alpine","readinessProbe":{"tcpSocket":{"port":80}}}]}"#,
+        )
+        .unwrap();
+        let inits: Vec<PodContainer> = serde_json::from_str(
+            r#"[{"name":"m","image":"alpine","readinessProbe":{"tcpSocket":{"port":80}}}]"#,
+        )
+        .unwrap();
+        let mut notices = Vec::new();
+        match pod_init_run_opts("web", None, inits, &pod, "netns", &mut notices) {
+            Ok(_) => panic!("an init container's probe must be refused"),
+            Err(e) => assert!(e.to_string().contains("initContainers[0]"), "{e}"),
+        }
+    }
+
+    #[test]
+    fn a_member_without_a_probe_has_no_healthcheck() {
+        let pod: PodSpec =
+            serde_json::from_str(r#"{"containers":[{"name":"c","image":"nginx"}]}"#).unwrap();
+        let mut notices = Vec::new();
+        let o = pod_to_run_opts("web", None, pod, &mut notices).unwrap_or_else(|e| panic!("{e}"));
+        assert!(o.health.is_none());
     }
 }
 

@@ -806,6 +806,10 @@ impl ImageStore {
     /// the container's user (ADR-0062).
     pub const OWNERS_FILE: &'static str = delonix_compute::owners::OWNERS_FILE;
 
+    /// Next to [`Self::OWNERS_FILE`]: the lower stack carries the owners as a
+    /// layer (ADR-0125), so the init gives none back on the root filesystem.
+    pub const LAYERED_FILE: &'static str = delonix_compute::owners::LAYERED_FILE;
+
     /// The owners of `image` as a container sees it — per path, the topmost
     /// layer holding it decides. Layers unpacked before the engine recorded
     /// owners are read from their blob's headers, once, and remembered.
@@ -963,17 +967,33 @@ impl ImageStore {
         // Highest layer first, which is what `lowerdir=` expects — the same
         // `.rev()` that `mount_rootfs` applies, done ONCE here so the reader
         // never has to know the store's layer order.
-        let body = lowers
+        let mut lines: Vec<String> = lowers
             .iter()
             .rev()
             .map(|p| p.to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("\n");
-        std::fs::write(base.join(Self::LOWERS_FILE), body)?;
-        // What the image gives to users other than root, for the init to give
-        // back (ADR-0062). Same on-disk contract as the lowers, for the same
-        // reason: it has to survive the re-exec.
-        write_owners(&base.join(Self::OWNERS_FILE), &self.image_owners(image)?)?;
+            .collect();
+        // What the image gives to users other than root (ADR-0062). Built
+        // once into a layer every container of the image stacks (ADR-0125);
+        // without one, the init gives them back on this container's own write
+        // layer, as it always did.
+        let owners = self.image_owners(image)?;
+        let layered = crate::owners_layer::obtain(self.root(), &lines, &owners);
+        if let Some(layer) = &layered {
+            lines.insert(0, layer.to_string_lossy().into_owned());
+        }
+        std::fs::write(base.join(Self::LOWERS_FILE), lines.join("\n"))?;
+        // Same on-disk contract as the lowers, for the same reason: it has to
+        // survive the re-exec. Written even with the layer: the init reads it
+        // to give an empty named volume to the image's owner of its mount point.
+        write_owners(&base.join(Self::OWNERS_FILE), &owners)?;
+        let layered_marker = base.join(Self::LAYERED_FILE);
+        if layered.is_some() {
+            std::fs::write(&layered_marker, b"")?;
+        } else if let Err(e) = std::fs::remove_file(&layered_marker) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(e.into());
+            }
+        }
         let marker = base.join(Self::VOLATILE_FILE);
         if volatile {
             std::fs::write(&marker, b"")?;

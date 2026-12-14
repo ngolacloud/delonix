@@ -1996,7 +1996,7 @@ mod tui {
         let mut extra_env: Vec<String> = Vec::new();
         if !c.secret_files && !c.secrets.is_empty() {
             if let Ok(ss) = delonix_state::SecretStore::open(root) {
-                extra_env.extend(ss.resolve_env(&c.secrets));
+                extra_env.extend(c.vault_env(ss.resolve_env(&c.secrets)));
             }
         }
         let overrides = delonix_linux::ExecOverrides {

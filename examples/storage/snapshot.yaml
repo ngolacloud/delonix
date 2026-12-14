@@ -24,6 +24,7 @@ apiVersion: storage.delonix.io/v1beta1
 kind: Volume
 metadata: { name: shop-data }
 spec:
+  quota: 5G      # hard cap on the volume's data
   alertPct: 80   # warn when it is 80% full
 
 # ── 2. the snapshot: a named point-in-time copy of the volume above ───────────

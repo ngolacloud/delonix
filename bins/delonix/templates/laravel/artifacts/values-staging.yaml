@@ -1,0 +1,6 @@
+# Helm values for the `staging` environment (cluster.yaml), applied over
+# deploy/helm/__NAME__/values.yaml. Only what staging changes goes here.
+#
+# replicaCount stays 1: the database is SQLite on one claim, so the chart is
+# one pod, not a scalable Deployment (README, "Kubernetes").
+{}

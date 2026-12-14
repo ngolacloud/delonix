@@ -406,7 +406,7 @@ pub fn stack_spec_fields() -> &'static [&'static str] {
 /// Expands a `kind: Stack` doc into its constituent resource docs, in the order
 /// of the Kind table (which is the apply order). Each child inherits the Stack's
 /// namespace by default.
-fn expand_stack(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
+fn expand_stack(doc: &ManifestDoc, base: Option<&Path>) -> Result<Vec<ManifestDoc>> {
     let ns = &doc.metadata.namespace;
     // ADR-0011 §4: deliberately NOT derived from the stack name. Doing that
     // would make the reconciler find nothing of its own in the new namespace
@@ -419,13 +419,16 @@ fn expand_stack(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
             "this stack declares no namespace, so its resources land in the shared 'default' — everything else in 'default' can reach them. Set metadata.namespace to isolate it",
         ));
     }
-    stack_children(doc)
+    stack_children(doc, base)
 }
 
 /// [`expand_stack`] without its warning: the children of a `kind: Stack`.
 /// [`raw_docs`] reads a file that [`load`] has already read and warned about,
 /// and saying the same thing twice is noise.
-fn stack_children(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
+///
+/// `base` is the folder of the manifest, which `spec.compose` is read from
+/// (ADR-0127 D2); `None` when the text did not come from a file.
+fn stack_children(doc: &ManifestDoc, base: Option<&Path>) -> Result<Vec<ManifestDoc>> {
     let ns = &doc.metadata.namespace;
     let mut groups: Vec<(&str, Vec<StackItem>)> = Vec::new();
     for (group, kind) in super::kinds::stack_groups() {
@@ -483,6 +486,27 @@ fn stack_children(doc: &ManifestDoc) -> Result<Vec<ManifestDoc>> {
                 spec: it.spec,
             });
         }
+    }
+    if let Some(compose) = doc.spec.get("compose").filter(|v| !v.is_null()) {
+        let name = &doc.metadata.name;
+        let Some(rel) = compose.as_str() else {
+            return Err(Error::Invalid(super::po::tf(
+                "Stack '{name}': spec.compose is the path of a compose file, relative to the manifest",
+                &[("name", name)],
+            )));
+        };
+        let Some(base) = base else {
+            return Err(Error::Invalid(super::po::tf(
+                "Stack '{name}': spec.compose is read from the folder of the manifest, and this one was not read from a file — a `stack rollback` replays the recorded manifest, which does not hold '{file}'",
+                &[("name", name), ("file", rel)],
+            )));
+        };
+        out.extend(super::compose::lower_stack_compose(
+            name,
+            rel,
+            base,
+            doc.metadata.namespace.as_deref(),
+        )?);
     }
     Ok(out)
 }
@@ -1009,6 +1033,7 @@ fn check_container_security_context(doc: &ManifestDoc) {
 /// Unknown keys inside each `containers[]` item of a Pod-shaped spec. The
 /// top-level check never looked here, so `readinessProbe:` on a member was
 /// dropped without a word and the pod was reported ready when it was merely running.
+/// (`readinessProbe` is a field since ADR-0127; `livenessProbe` is still not.)
 fn check_pod_members(doc: &ManifestDoc) {
     if doc.kind != k::POD && doc.kind != k::CONTAINER {
         return;
@@ -1114,7 +1139,7 @@ thread_local! {
 /// with a restart policy, which is right for an apply and loses exactly what
 /// `manifest convert --to k8s` translates (`replicas`; that it is a Job). This
 /// does not validate: call [`load`] on the same file first.
-pub(crate) fn raw_docs(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
+pub(crate) fn raw_docs(text: &str, label: &str, base: Option<&Path>) -> Result<Vec<ManifestDoc>> {
     let mut docs = Vec::new();
     for de in serde_yaml::Deserializer::from_str(text) {
         let mut doc = ManifestDoc::deserialize(de).map_err(|e| {
@@ -1129,7 +1154,7 @@ pub(crate) fn raw_docs(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
         }
         lower_legacy_kind(&mut doc)?;
         if doc.kind == k::STACK {
-            for mut child in stack_children(&doc)? {
+            for mut child in stack_children(&doc, base)? {
                 lower_legacy_kind(&mut child)?;
                 docs.push(child);
             }
@@ -1154,7 +1179,14 @@ pub fn load_lenient(path: &Path) -> Result<Vec<ManifestDoc>> {
             path.display()
         ))
     })?;
-    load_str(&text, &path.display().to_string())
+    let base = path.parent().map(|p| {
+        if p.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            p
+        }
+    });
+    load_str_in(&text, &path.display().to_string(), base)
 }
 
 /// The same load, from text already in hand.
@@ -1165,6 +1197,16 @@ pub fn load_lenient(path: &Path) -> Result<Vec<ManifestDoc>> {
 /// temporary file first would work, and would then resolve every relative path
 /// in it against the WRONG directory.
 pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
+    load_str_in(text, label, None)
+}
+
+/// [`load_str`] for text read from a file in `base`: a `kind: Stack` there
+/// may name a compose file next to it (`spec.compose`, ADR-0127 D2).
+pub(crate) fn load_str_in(
+    text: &str,
+    label: &str,
+    base: Option<&Path>,
+) -> Result<Vec<ManifestDoc>> {
     if text.trim().is_empty() {
         return Err(Error::Invalid(super::po::tf(
             "{path} is empty (no YAML documents)",
@@ -1290,7 +1332,7 @@ pub fn load_str(text: &str, label: &str) -> Result<Vec<ManifestDoc>> {
             // loop's own lowering. Lower each child on its way out. (The groups
             // that fed the removed Kinds — `storage:`, `shareVolumes:`, `egress:` —
             // are gone from `StackSpec`, so no child carries a removed Kind.)
-            for mut child in expand_stack(&doc)? {
+            for mut child in expand_stack(&doc, base)? {
                 lower_legacy_kind(&mut child)?;
                 // The child's spec is the user's own text, moved from inside the
                 // Stack — a typo there is as invisible as anywhere else. Checked
@@ -1444,10 +1486,31 @@ fn warn_sunset_kinds(docs: &[ManifestDoc]) {
         }
     }
     for (kind, (n, to)) in seen {
-        super::output::warn(&super::po::tf(
-            "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} document(s) here)",
-            &[("kind", kind), ("to", to), ("n", &n.to_string())],
-        ));
+        let line = if n == 1 {
+            super::po::tf(
+                "`kind: {kind}` still works, but `kind: {to}` is the way forward",
+                &[("kind", kind), ("to", to)],
+            )
+        } else {
+            super::po::tf(
+                "`kind: {kind}` still works, but `kind: {to}` is the way forward ({n} documents here)",
+                &[("kind", kind), ("to", to), ("n", &n.to_string())],
+            )
+        };
+        super::output::warn(&line);
+        // A pool has no Kind to become, so the generic line alone would send
+        // the writer looking for a `Volume` that carries `overcommit`.
+        if kind == super::kinds::STORAGE_POOL {
+            super::output::warn(&super::po::tf(
+                "a pool the administrator declared is used by a `kind: Volume` with `pool:`, \
+                 with no StoragePool; `overcommit` and `alertPct` now go in the pool's entry in \
+                 {file} (`delonix manifest convert` prints them)",
+                &[(
+                    "file",
+                    &delonix_storage::allowlist::path().display().to_string(),
+                )],
+            ));
+        }
     }
 }
 
@@ -2132,10 +2195,28 @@ spec: { disk: k8s-golden }
         );
         // The Kinds with a typed renderer MUST show up, otherwise the test passes
         // for having exercised none of them.
-        for k in ["Container", "Network", "Volume", "VirtualMachine", "Pod"] {
+        for k in ["Network", "Volume", "VirtualMachine", "Pod"] {
             assert!(
                 kinds.contains(k),
                 "no example covers the kind {k}: {kinds:?}"
+            );
+        }
+        // `Container` still has its renderer, and no example may teach it any
+        // more (ADR-0123, Consequences): it is exercised here instead.
+        let text = "apiVersion: compute.delonix.io/v1beta1\nkind: Container\n\
+                    metadata: { name: web, labels: { app: web } }\n\
+                    spec:\n  image: nginx:1.27-alpine\n  network: blog-net\n\
+                    \x20 ports: [\"8080:80\"]\n  expose: 80\n  secret: [db-credentials]\n\
+                    \x20 volumes: [\"db-data:/var/lib/data\"]\n";
+        for doc in &load_str(text, "inline Container").unwrap() {
+            assert_eq!(doc.kind, "Container");
+            let once = filled_spec(doc).unwrap();
+            let mut again = doc.clone();
+            again.spec = once.clone();
+            assert_eq!(
+                once,
+                filled_spec(&again).unwrap(),
+                "Container: the round-trip changed the spec"
             );
         }
     }
@@ -2359,15 +2440,22 @@ spec: {}
         let p = tmp.path().join("m.yaml");
         std::fs::write(
             &p,
-            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: p }\nspec:\n  containers:\n    - name: a\n      image: alpine\n      readinessProbe: { httpGet: { path: /, port: 80 } }\n",
+            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: p }\nspec:\n  containers:\n    - name: a\n      image: alpine\n      livenessProbe: { httpGet: { path: /, port: 80 } }\n",
         )
         .unwrap();
         let err = load(&p).unwrap_err().to_string();
         assert!(err.contains("not understood"), "{err}");
         assert!(
-            err.contains("Pod 'p' spec.containers[0].readinessProbe"),
+            err.contains("Pod 'p' spec.containers[0].livenessProbe"),
             "{err}"
         );
+        // `readinessProbe` is a field since ADR-0127; the same file with it loads.
+        std::fs::write(
+            &p,
+            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: p }\nspec:\n  containers:\n    - name: a\n      image: alpine\n      readinessProbe: { httpGet: { path: /, port: 80 } }\n",
+        )
+        .unwrap();
+        assert!(load(&p).is_ok());
     }
 
     /// A typo INSIDE a Volume's blocks is refused by the load, like one at the
@@ -2795,10 +2883,19 @@ spec:
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/core/stack.yaml");
         let text = std::fs::read_to_string(&path).unwrap();
-        for (group, _) in super::super::kinds::stack_groups() {
+        for (group, kind) in super::super::kinds::stack_groups() {
             assert!(
                 text.contains(group),
                 "examples/core/stack.yaml never mentions '{group}'"
+            );
+            // A deprecated Kind is named in the header's table and never
+            // written: the file everyone copies teaches what replaces it
+            // (ADR-0123, Consequences).
+            let sunset = super::super::kinds::facts(kind)
+                .is_some_and(|f| matches!(f.form, super::super::kinds::Form::Sunset(_)));
+            assert!(
+                !(sunset && text.contains(&format!("\n  {group}:"))),
+                "examples/core/stack.yaml writes the group '{group}', whose Kind is deprecated"
             );
         }
         for (old, _) in super::super::kinds::STACK_GROUP_ALIASES {

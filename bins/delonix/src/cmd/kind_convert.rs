@@ -121,6 +121,9 @@ fn convert_chunk(chunk: &str) -> Result<Option<(String, KindChange)>> {
     if kind == k::APP {
         return app(chunk, value, &name);
     }
+    if kind == k::STORAGE_POOL {
+        return Ok(Some((chunk.to_string(), storage_pool(&value, &name))));
+    }
     if kind == k::WORKLOAD {
         let doc: ManifestDoc = serde_yaml::from_value(value)
             .map_err(|e| Error::Invalid(format!("Workload/{name}: {e}")))?;
@@ -161,6 +164,50 @@ fn convert_chunk(chunk: &str) -> Result<Option<(String, KindChange)>> {
         return Ok(Some((format!("{head}{body}{tail}"), change(&to, note))));
     }
     Ok(None)
+}
+
+/// A `kind: StoragePool` stays as written (ADR-0123 D5): what it carries
+/// belongs in the administrator's allowlist, a file this command does not
+/// write, so the note spells out the lines to move there.
+fn storage_pool(value: &serde_yaml::Value, name: &str) -> KindChange {
+    let spec = value.get("spec");
+    let ratio = spec
+        .and_then(|s| s.get("overcommit"))
+        .and_then(|o| o.get("maxRatio"))
+        .and_then(serde_yaml::Value::as_f64);
+    let alert = spec
+        .and_then(|s| s.get("alertPct"))
+        .and_then(serde_yaml::Value::as_u64);
+    let file = delonix_storage::allowlist::path().display().to_string();
+    let mut lines = Vec::new();
+    if let Some(r) = ratio {
+        lines.push(format!("overcommit: {{maxRatio: {r}}}"));
+    }
+    if let Some(a) = alert {
+        lines.push(format!("alertPct: {a}"));
+    }
+    let note = if lines.is_empty() {
+        super::po::tf(
+            "a pool the administrator declared needs no StoragePool — a Volume with `pool: \
+             {name}` uses it; remove this document",
+            &[("name", name)],
+        )
+    } else {
+        super::po::tf(
+            "a pool's policy belongs to the administrator — add {lines} to `pools.{name}` in \
+             {file}, then remove this document",
+            &[
+                ("lines", &lines.join(", ")),
+                ("name", name),
+                ("file", &file),
+            ],
+        )
+    };
+    KindChange {
+        from: format!("{}/{name}", k::STORAGE_POOL),
+        to: None,
+        note: Some(note),
+    }
 }
 
 /// A flat `kind: Container` as the one-member Pod it runs as, or left as
@@ -504,6 +551,28 @@ mod tests {
     /// `metadata.labels`, it keeps not restarting, and the leading comment
     /// stays. One with a field no Pod key carries is left byte for byte, and
     /// the report names the field.
+    #[test]
+    fn a_storage_pool_stays_and_says_what_moves_to_the_allowlist() {
+        let text = "apiVersion: storage.delonix.io/v1beta1\nkind: StoragePool\nmetadata:\n  \
+                    name: bulk\nspec:\n  overcommit:\n    maxRatio: 1.5\n  alertPct: 70\n---\n\
+                    apiVersion: storage.delonix.io/v1beta1\nkind: StoragePool\nmetadata:\n  \
+                    name: fast\nspec: {}\n";
+        let (out, changes) = convert_kinds_text(text).unwrap();
+        assert_eq!(out, text, "the file is left as written");
+        assert_eq!(changes.len(), 2);
+        assert!(changes.iter().all(|c| c.to.is_none()));
+        let bulk = changes[0].note.as_deref().unwrap();
+        assert!(
+            bulk.contains("overcommit: {maxRatio: 1.5}, alertPct: 70 to `pools.bulk`"),
+            "{bulk}"
+        );
+        let fast = changes[1].note.as_deref().unwrap();
+        assert!(
+            fast.contains("a Volume with `pool: fast` uses it"),
+            "{fast}"
+        );
+    }
+
     #[test]
     fn a_flat_container_becomes_a_pod_or_says_why_not() {
         let text = "# api\napiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata: { name: api, labels: { a: b } }\nspec: { image: api:1, labels: [tier=web], ports: ['8080:80'] }\n";
