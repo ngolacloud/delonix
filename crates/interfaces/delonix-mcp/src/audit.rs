@@ -29,6 +29,16 @@ pub struct AuditEvent<'a> {
     pub task_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// How many secret values the RESULT withheld (ADR-0128 D6).
+    ///
+    /// `hash_args` already keeps a secret passed as an argument out of this log.
+    /// This is the other direction: without it, "read a record that held six
+    /// secrets and withheld six" and "read a record and withheld none" are the
+    /// same line, so a redactor that silently stopped working would leave no
+    /// trace here. Absent on a tool that serves no record, never `0` — a zero
+    /// means the boundary ran and found nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redacted: Option<usize>,
 }
 
 pub struct AuditLog {
@@ -113,6 +123,7 @@ mod tests {
                 resource: None,
                 task_id: None,
                 message: None,
+                redacted: None,
             });
         }
         let events = log.tail(2);
