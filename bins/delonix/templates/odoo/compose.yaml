@@ -130,15 +130,24 @@ services:
       start_period: 10s
 
 volumes:
+  # `x-delonix-size`: each volume's size — its quota on this node, and the
+  # PersistentVolumeClaim's request when `delonix manifest convert --to k8s`
+  # translates the stack. `docker compose` ignores `x-` keys.
   db-data:
     driver: local
+    x-delonix-size: 5Gi
   odoo-data:
     driver: local
+    x-delonix-size: 5Gi
   sonarqube-data:
     driver: local
+    x-delonix-size: 5Gi
   sonarqube-extensions:
     driver: local
+    x-delonix-size: 1Gi
   sonarqube-logs:
     driver: local
+    x-delonix-size: 1Gi
   sonar-db-data:
     driver: local
+    x-delonix-size: 5Gi

@@ -3,6 +3,7 @@
 
 pub use error::{redact_known, Error, ErrorContext, Result};
 
+pub mod app_record;
 pub mod codes;
 pub mod config;
 pub mod dash;

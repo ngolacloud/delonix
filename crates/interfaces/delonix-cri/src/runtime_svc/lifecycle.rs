@@ -2240,7 +2240,7 @@ fn apply_shared_pid_rootful(opts: &mut delonix_compute::RunOpts, head_pid: Optio
 /// leaving the anchor (PID 1 of the new namespace) running as a daemon until the
 /// sandbox is removed. Rootful only — the caller gates on `!rt.is_rootless()`.
 fn spawn_pid_anchor() -> Result<i32, Status> {
-    let exe = std::env::current_exe()
+    let exe = delonix_node::own_exe()
         .map_err(|e| Status::internal(format!("pid-anchor: current_exe: {e}")))?;
     let out = std::process::Command::new(exe)
         .arg("__pid-anchor")

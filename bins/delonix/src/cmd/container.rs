@@ -4512,6 +4512,25 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
                     ],
                 )));
             }
+            // A VM holds its published ports for as long as its record
+            // exists, stopped or not (ADR-0130 D3): the same refusal, by name.
+            if let Some(owner) =
+                super::vm_publish::vm_holding(&super::util::state_root(), &hp, None)?
+            {
+                let alt = hp.parse::<u32>().map(|n| n + 10000).unwrap_or(18080);
+                return Err(Error::Invalid(super::po::tf(
+                    "port {hp} is already published by VM '{owner}', which keeps it until it is destroyed\n\
+                     \n\
+                     fix it with ONE of these:\n\
+                     \x20 delonix vm destroy {owner}    # releases port {hp}\n\
+                     \x20 {retry}    # or publish on another port",
+                    &[
+                        ("hp", hp.as_str()),
+                        ("owner", owner.as_str()),
+                        ("retry", &format!("delonix container run -p {alt}:{cp} ...")),
+                    ],
+                )));
+            }
             // `port_owner` only knows about OUR containers — a host process this
             // engine never heard of (another user's server, a stray listener) is
             // invisible to it and, on top of that, sails through the privilege
@@ -6196,7 +6215,7 @@ fn reexec_into_netns(
         context: "join_argv",
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;
@@ -7087,7 +7106,7 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
         context: "join_argv",
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;
@@ -8414,7 +8433,12 @@ fn activation_units(
     let private = private_port(&published.addr, &reserved)?;
     let backend = format!("{}:{private}", published.addr);
     let proxyd = socket_proxyd()?;
-    let exe = std::env::current_exe()
+    // NOT `current_exe()`: this writes a unit file, and an upgrade under a
+    // running command makes the kernel report `/usr/local/bin/delonix
+    // (deleted)` — a unit written in that window would keep the dead path for
+    // good. `own_exe()` drops the marker. `arch_fitness.py` refuses the raw
+    // call, and this is the case the rule exists for.
+    let exe = delonix_node::own_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "delonix".into());
 

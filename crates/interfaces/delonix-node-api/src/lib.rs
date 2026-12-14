@@ -87,6 +87,7 @@ pub mod proto {
 }
 
 pub mod activation;
+pub mod apps;
 pub mod authz;
 pub mod container_exec;
 pub mod container_launch;

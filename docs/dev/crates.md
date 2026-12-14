@@ -363,7 +363,7 @@ holds no workload record.
 
 | Module | Responsibility |
 |---|---|
-| `host` (private, re-exported at the crate root) | `now_unix`, `in_initial_userns`, `initial_uid_map`, `is_rootless`, `fmt_local_ts`, `is_alive`, `proc_starttime`, `safe_to_signal`, `generate_id`, `self_bin`, `mem_available_mib` (the host's `MemAvailable`, read for the VM admission check) |
+| `host` (private, re-exported at the crate root) | `now_unix`, `in_initial_userns`, `initial_uid_map`, `is_rootless`, `fmt_local_ts`, `is_alive`, `proc_starttime`, `safe_to_signal`, `generate_id`, `own_exe` (this binary's own path, the one re-execs use), `mem_available_mib` (the host's `MemAvailable`, read for the VM admission check) |
 | `events` | append-only `events.jsonl` event log (`emit`, `read`, `read_from`, `size`) |
 | `alloc_tuning` | allocator tuning for the processes that outlive a command (the servers) |
 | `virt` | virtualization/virtio detection from `/sys` and `/proc` (`detect`, `blk_scheduler`, `set_blk_scheduler_none`) |

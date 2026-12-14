@@ -59,6 +59,7 @@ spec:
     staticIp: null              # libvirt nat mode: DHCP reservation on the libvirt network
     allowMacSpoofing: false     # a nested hypervisor's guests need it: leaves the MAC pin; the node policy must grant it (allowSourceCheckOptOut)
     allowedSources: []          # cloud-hypervisor: prefixes the nested guests send from, e.g. [10.77.0.0/24]; each inside the policy's allowedSourcePrefixes
+    ports: []                   # guest ports published on the host, e.g. ["8080:8000"] = 127.0.0.1:8080 → guest :8000; a held host port is refused (ADR-0130)
 
   # Boot mechanism: firmware (cloud images, the default) OR a direct kernel — pick one.
   boot:

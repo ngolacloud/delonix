@@ -352,17 +352,25 @@ pub fn run(
                 &[("evidence", det.evidence), ("t", t)],
             ));
         }
+        // ADR-0127 D4: `-t` hands over to `app new`, which writes the same
+        // project and registers it on the node under its name.
+        let name = super::scaffold::project_name(name, &dir);
         println!(
             "{}",
-            super::po::tf("using -t {t} → stack init --template {t}", &[("t", t)])
+            super::po::tf(
+                "using -t {t} → app new -t {t} --name {name} -d {dir}",
+                &[
+                    ("t", t),
+                    ("name", &name),
+                    ("dir", &dir.display().to_string())
+                ],
+            )
         );
-        return super::stack::init_for(
-            super::scaffold::Target::Stack,
-            dir,
+        return super::apps::new(
+            t.clone(),
             name,
-            None,
+            Some(dir),
             force,
-            template,
             template_version,
             up,
             edge.clone(),
