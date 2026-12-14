@@ -187,6 +187,12 @@ pub(crate) struct VmSpec {
         skip_serializing_if = "Vec::is_empty"
     )]
     allowed_sources: Vec<String>,
+    /// Guest ports published on the host (`vm create --publish`, ADR-0130):
+    /// `[hostIp:]hostPort:guestPort[/tcp|udp]`, the host IP `127.0.0.1` when
+    /// omitted. A host port another VM, a container or a host process holds is
+    /// refused before the VM is created. Empty = none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ports: Vec<String>,
     /// HTTP/S services listening inside the guest, published by name (ADR-0046).
     /// Lowered at load into a synthetic `kind: HTTPRoute` named `<vm>-expose`; the
     /// key never reaches the VM apply. See [`super::vm_expose`].
@@ -294,6 +300,7 @@ struct VmVolumeSpec {
 /// test `manifest::tests::examples_have_no_unknown_fields`.
 pub(crate) const VM_SPEC_FIELDS: &[&str] = &[
     "expose",
+    "ports",
     "disk",
     "build",
     "vcpus",
@@ -772,6 +779,7 @@ const VM_NETWORK_KEYS: &[&str] = &[
     "staticIp",
     "allowMacSpoofing",
     "allowedSources",
+    "ports",
 ];
 
 /// Sub-keys inside a grouped spec that the hoist does not know — and therefore
@@ -835,6 +843,7 @@ fn normalize_vm_spec(mut v: serde_yaml::Value) -> serde_yaml::Value {
         hoist(m, &net, "staticIp", "ip");
         hoist(m, &net, "allowMacSpoofing", "allowMacSpoofing");
         hoist(m, &net, "allowedSources", "allowedSources");
+        hoist(m, &net, "ports", "ports");
     }
     if let Some(Value::Mapping(p)) = m.get("provider").cloned() {
         m.remove("provider");
@@ -1056,6 +1065,9 @@ pub enum VmCmd {
         /// cloud-hypervisor only: a source prefix this VM may send from beyond its own address — the addresses a nested hypervisor's guests use (repeatable). The node policy must grant it (allowedSourcePrefixes); persisted, shown by `vm describe` (ADR-0121)
         #[arg(long = "allow-source", value_name = "PREFIX")]
         allow_source: Vec<String>,
+        /// Publish a guest port on the host: `[hostIp:]hostPort:guestPort[/tcp|udp]`, the spelling of `container run -p` (repeatable); the host IP defaults to 127.0.0.1. Recorded and shown by `vm describe`; a host port another VM, a container or a host process holds is refused (ADR-0130)
+        #[arg(long = "publish", short = 'p', value_name = "SPEC")]
+        publish: Vec<String>,
         /// VNC graphical console (libvirt backend only — Cloud Hypervisor has no display).
         #[arg(long)]
         vnc: bool,
@@ -3353,6 +3365,13 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             &spec.allowed_sources,
             spec.allow_mac_spoofing,
         )?;
+        // `ports` from a manifest is checked like `--publish` (ADR-0130 D3),
+        // before the disk is resolved.
+        let published_ports = super::vm_publish::resolve(
+            &base,
+            super::vm_publish::Asked::Manifest(name),
+            &spec.ports,
+        )?;
         let (disk, image_meta) = resolve_vm_disk(&images, name, &spec, base_dir)?;
         // The image's own `VCPUS`/`MEMORY`/`HYPERVISOR`, applied only where the
         // manifest said nothing — the same precedence, through the same
@@ -3514,6 +3533,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             allow_mac_spoofing: spec.allow_mac_spoofing,
             // ADR-0121 step 5: the manifest's field, after the flag was measured.
             allowed_source_prefixes: spec.allowed_sources,
+            published_ports,
             machine: spec.machine,
             cpu_model: spec.cpu_model,
             cpu_topology: spec.cpu_topology.map(|t| delonix_vm::CpuTopology {
@@ -3565,6 +3585,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
         let vm = delonix_vm::create(&base, &cfg)?;
         announce_source_grants(&base, &vm);
         println!("{}", super::po::tf("vm/{name}: ensured", &[("name", name)]));
+        super::vm_publish::warn_not_forwarded(&vm.boot.published_ports);
         // The document's own labels, for the path that does not stamp (`vm
         // apply` outside a stack). Additive — removal is the plan's.
         let own = super::reconcile::user_labels_field(&doc.metadata.labels);
@@ -3709,6 +3730,7 @@ pub fn run(action: VmCmd) -> Result<()> {
             ip,
             allow_mac_spoofing,
             allow_source,
+            publish,
             vnc,
             console,
             wait,
@@ -3751,6 +3773,10 @@ pub fn run(action: VmCmd) -> Result<()> {
                 &allow_source,
                 allow_mac_spoofing,
             )?;
+            // A host port another holder has is refused here, before the
+            // image is resolved or a byte is written (ADR-0130 D3).
+            let published_ports =
+                super::vm_publish::resolve(&base, super::vm_publish::Asked::Flag(&name), &publish)?;
             // No --disk: the single golden VM image (same resolution as
             // `cluster kubeadm` — 0 or several images give a clear error, never
             // a blind choice). When `--disk` names a KNOWN local image (or
@@ -4010,6 +4036,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                 static_ip: ip,
                 allow_mac_spoofing,
                 allowed_source_prefixes: allow_source,
+                published_ports: published_ports.clone(),
                 // Off by default so `vm console` stays interactive; `--capture-serial`
                 // redirects ttyS0 to a file instead, which `vm logs` and a log
                 // shipper read. One guest serial port, so it is one or the other.
@@ -4106,6 +4133,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                     "user-mode network: this VM will have no reachable IP — join the `libvirt` group (nat mode then becomes the default), or pass `--net-mode nat|bridge`",
                 ));
             }
+            super::vm_publish::warn_not_forwarded(&vm.boot.published_ports);
             // Dynamic boot: --console attaches to the serial console (watch the
             // boot live); --wait shows a spinner until the VM gets an IP.
             if console {
@@ -4287,6 +4315,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                 "NAMESPACE",
                 "ROLE",
                 "GPU",
+                "PUBLISHED",
             ];
             if ports {
                 cols.push("PORTS OPEN");
@@ -4330,6 +4359,11 @@ pub fn run(action: VmCmd) -> Result<()> {
                     },
                     vm_role(&vm.name).to_string(),
                     fmt_vm_gpu(&vm.devices),
+                    // The host ports the record holds (ADR-0130 D3); a dash
+                    // when none, so `drop_uninformative` hides the column on a
+                    // host where no VM publishes anything.
+                    super::vm_publish::shown(&vm.boot.published_ports)
+                        .unwrap_or_else(|| "-".to_string()),
                 ];
                 if let Some(cell) = ports_cell {
                     row.push(cell);
@@ -4987,6 +5021,11 @@ struct VmLsRow {
     created_unix: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     ports_open: Option<String>,
+    /// The host ports this VM's record publishes and holds (ADR-0130), each
+    /// canonical `addr:hostPort:guestPort/proto`; absent when none. Not
+    /// `ports_open`, which is a live probe of the guest's listeners.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    published: Vec<String>,
     /// What a browser can open for this VM (ADR-0048); absent when nothing is.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     services: Vec<super::svc::SvcRow>,
@@ -5015,6 +5054,7 @@ fn ls_row(vm: &delonix_compute::Vm) -> VmLsRow {
         network: delonix_compute::vm::attached_network(vm),
         created_unix: vm.created_unix,
         ports_open: None,
+        published: vm.boot.published_ports.clone(),
         services: Vec::new(),
         credentials: None,
     }
@@ -5316,7 +5356,7 @@ fn probe_ports_in_holder(
     timeout: std::time::Duration,
 ) -> Option<Vec<u16>> {
     let join = delonix_sdn::infra::infra_join_argv()?;
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let mut argv: Vec<String> = join;
     argv.push(exe.to_string_lossy().into_owned());
     argv.push("probe-ports".into());
@@ -6819,6 +6859,10 @@ fn describe_one(
     d.sub("MAC", &vm.mac);
     d.sub_opt("Antispoof", antispoof_describe(vm));
     d.sub_opt("Allowed sources", allowed_sources_describe(vm));
+    d.sub_opt(
+        "Published",
+        super::vm_publish::shown(&vm.boot.published_ports),
+    );
 
     if vm.status == delonix_model::records::Status::Running {
         d.section("Guest");
@@ -7923,6 +7967,35 @@ delonix0         UNKNOWN        10.200.0.1/16";
         assert!(VM_SPEC_FIELDS.contains(&"allowedSources"));
         let raw: serde_yaml::Value = serde_yaml::from_str(grouped_yaml).unwrap();
         assert!(super::unknown_group_keys(&raw).is_empty());
+    }
+
+    /// ADR-0130 D1: `ports` reads flat and inside `network:`, and is a known
+    /// field either way.
+    #[test]
+    fn ports_read_flat_and_grouped() {
+        let flat: VmSpec = vm_spec_of(&vm_doc("disk: d\nports: [\"8080:8000\"]\n")).unwrap();
+        assert_eq!(flat.ports, ["8080:8000"]);
+        let grouped_yaml =
+            "disk: d\nnetwork:\n  name: vm-net\n  ports: [\"127.0.0.1:8080:8000/tcp\"]\n";
+        let grouped: VmSpec = vm_spec_of(&vm_doc(grouped_yaml)).unwrap();
+        assert_eq!(grouped.ports, ["127.0.0.1:8080:8000/tcp"]);
+        assert_eq!(grouped.network, "vm-net");
+        assert!(VM_SPEC_FIELDS.contains(&"ports"));
+        let raw: serde_yaml::Value = serde_yaml::from_str(grouped_yaml).unwrap();
+        assert!(super::unknown_group_keys(&raw).is_empty());
+    }
+
+    /// P1 publishes `ports` at create only: on a VM that exists, a changed
+    /// `ports` is named as not converged, never dropped in silence (ADR-0130:
+    /// the change at the next boot is P2's).
+    #[test]
+    fn ports_changed_on_an_existing_vm_are_named() {
+        let base = "disk: d\nvcpus: 2\nmemory: 2G\nnetwork: ingress\nbackend: cloud-hypervisor\n";
+        let old = created_spec_of(&vm_doc(base));
+        assert!(!old.contains_key("ports"), "{old:?}");
+        let published = vm_doc(&format!("{base}ports: [\"8080:8000\"]\n"));
+        let c = unconverged_fields_condition(&published, Some(&old)).expect("a new port is named");
+        assert!(c.message.contains("ports"), "{}", c.message);
     }
 
     /// A VM created before the field existed carries a creation record

@@ -25,6 +25,5 @@ coverage.out
 
 # VM build artifacts (generated, not versioned)
 vm.yaml
-cloud-init
 artifacts
 dist

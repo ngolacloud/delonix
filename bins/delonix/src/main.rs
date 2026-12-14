@@ -706,11 +706,12 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::gitops::GitopsCmd,
     },
-    /// A generated project, deployed: image, chart, cluster and public URL.
+    /// Applications: generated from a template, registered on this node, deployed.
     ///
-    /// The sequence `delonix init` left to be run by hand: build the
-    /// production image, get it into a cluster whose control-plane answers,
-    /// install the project's own Helm chart and publish the result.
+    /// `app new` writes a project and records it under its name; `app ls`,
+    /// `app get` and `app rm` read and forget the record; `app deploy` builds
+    /// the production image, gets it into a cluster whose control-plane
+    /// answers, installs the project's own Helm chart and publishes the result.
     App {
         #[command(subcommand)]
         action: cmd::appdeploy::AppCmd,
