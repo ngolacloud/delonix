@@ -1,6 +1,7 @@
 pub mod app;
 pub mod appdeploy;
 pub mod application;
+pub mod apps;
 pub mod backup;
 pub mod boot;
 pub mod build;
