@@ -300,11 +300,6 @@ fn typed_spec_parts(
             "GitOpsSourceSpec",
             super::gitops::GITOPS_SOURCE_SPEC_FIELDS,
         ),
-        k::PIPELINE => (
-            generator.subschema_for::<super::pipeline::PipelineSpec>(),
-            "PipelineSpec",
-            super::pipeline::PIPELINE_SPEC_FIELDS,
-        ),
         k::IPPOOL => (
             generator.subschema_for::<super::ippool::IpPoolSpec>(),
             "IpPoolSpec",
