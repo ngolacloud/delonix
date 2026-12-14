@@ -1,6 +1,6 @@
 # vm.yaml — declarative microVM image specification
 #
-# Alternative to VMfile: `delonix vm image build --network -t __NAME__:latest .`
+# Alternative to artifacts/VMfile: `delonix vm image build --network -t __NAME__:latest .`
 # (with both files here, `vm.yaml` is the one that is built; `-f ./VMfile`
 # builds the other.) This file uses compose-style YAML instead of Dockerfile
 # syntax, and MUST say the same thing the VMfile says.
@@ -63,7 +63,7 @@ images:
     # `cloud_init:` is the only entry needed for this: it lands the file in
     # /etc/cloud/cloud.cfg.d under a `.cfg` name, which is the only name
     # cloud-init reads there. No `files:` entry for it.
-    cloud_init: cloud-init/user-data
+    cloud_init: artifacts/cloud-init/user-data
 
     # ── housekeeping (defaults; say false to keep) ────────────────
     cleanup:

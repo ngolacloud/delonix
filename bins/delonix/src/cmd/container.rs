@@ -6120,7 +6120,7 @@ fn reexec_into_netns(
         context: "join_argv",
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;
@@ -6989,7 +6989,7 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
         context: "join_argv",
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;
@@ -7652,14 +7652,14 @@ pub(crate) fn cmd_exec(
     let mut extra_env: Vec<String> = Vec::new();
     if !c.secret_files && !c.secrets.is_empty() {
         if let Ok(ss) = delonix_state::SecretStore::open(super::util::state_root()) {
-            extra_env.extend(ss.resolve_env(&c.secrets));
+            extra_env.extend(c.vault_env(ss.resolve_env(&c.secrets)));
         }
     }
     // Same for `--config` (env mode) — the cleartext sibling — so an `exec` shell
     // sees the container's own environment, configs included.
     if !c.config_files && !c.configs.is_empty() {
         if let Ok(cs) = delonix_state::ConfigStore::open(super::util::state_root()) {
-            extra_env.extend(cs.resolve_env(&c.configs));
+            extra_env.extend(c.vault_env(cs.resolve_env(&c.configs)));
         }
     }
     // `--env-file` (docker `exec --env-file`): each file's `KEY=VAL` lines, in the

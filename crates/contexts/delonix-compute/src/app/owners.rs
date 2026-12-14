@@ -10,6 +10,13 @@ use std::path::{Component, Path, PathBuf};
 /// The file, beside a container's `merged/`, that holds its image's owners.
 pub const OWNERS_FILE: &str = "overlay-owners";
 
+/// Marker beside a container's `merged/`: its lower stack already carries the
+/// image's owners as a layer of their own (ADR-0125), so its init gives none of
+/// them back on the root filesystem. [`OWNERS_FILE`] is still written beside it:
+/// the init reads it to give an empty named volume to whoever the image gives
+/// its mount point to (ADR-0062 D3).
+pub const LAYERED_FILE: &str = "overlay-owners.layered";
+
 /// One entry the image gives to a user or group other than root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owner {

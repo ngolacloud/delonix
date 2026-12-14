@@ -1190,7 +1190,7 @@ fn preflight_cgroup_controllers() -> Result<()> {
 /// without needing a real systemd user session (or root) to exercise the
 /// "wrapper missing" and "exit code propagates" branches.
 fn reexec_under_delegated_scope(runner: &str) -> Option<i32> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let status = std::process::Command::new(runner)
         .args(["--user", "--scope", "--quiet", "-p", "Delegate=yes", "--"])

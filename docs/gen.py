@@ -6413,12 +6413,12 @@ KINDS_DOC = [
      "cada extremidade. São duas perguntas em série (há caminho? → é aceite?), por isso são dois Kinds e não um "
      "campo <code>routes:</code> dentro de <code>Network</code>. Dirigida (<code>from</code> inicia, o retorno "
      "flui; <code>to</code> nunca inicia de volta); custo constante, não cresce com o número de redes."),
-    ("StoragePool", "storage/storagepool.yaml", "Usar uma storage pool que o administrador JÁ declarou no allowlist "
-     "do nó (<code>/etc/delonix/storage-pools.yaml</code>): o driver e o que a suporta (btrfs/zfs/lvm-thin/"
-     "directório/ceph) vêm de LÁ e só de lá. Este Kind diz apenas «este nó usa a pool X, com este tecto de "
-     "sobre-alocação» — device/path/comando são recusados pelo NOME. O motor nunca cria nem destrói uma pool; "
-     "tirar o Kind só deixa de a usar. Alocam-se volumes nela com um <code>kind: Volume</code> que traz "
-     "<code>pool: &lt;nome&gt;</code>."),
+    ("StoragePool", "storage/volume.yaml", "<strong>Descontinuado</strong> pelo ADR-0123: uma pool que o "
+     "administrador declarou na lista do nó (<code>/etc/delonix/storage-pools.yaml</code>) usa-se com um "
+     "<code>kind: Volume</code> que traz <code>pool: &lt;nome&gt;</code> (o cenário 8 do exemplo), sem este "
+     "Kind. O <code>overcommit.maxRatio</code> e o <code>alertPct</code> passaram para a entrada da pool nessa "
+     "lista, ao lado do driver e do que a suporta. Um <code>StoragePool</code> continua a carregar e preenche "
+     "o que a lista não diz; <code>delonix manifest convert</code> mostra as linhas a passar para lá."),
     ("Volume", "storage/volume.yaml", "Um volume local nomeado — os dados sobrevivem a <code>container rm</code>. O "
      "MESMO Kind cobre armazenamento de REDE (NFS/SMB/WebDAV, com um bloco <code>nfs:</code>/<code>cifs:</code>/"
      "<code>webdav:</code>) e "

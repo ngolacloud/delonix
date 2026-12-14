@@ -559,27 +559,34 @@ output rather than implying the traffic took a path it did not take.</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/appdeploy.rs"><code>cmd/appdeploy.rs</code></a></p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix app &lt;COMMAND&gt;
 
+Lifecycle Commands:
+  new     Generate a project from a template and register it on this node
+  rm      Forget an application. The directory is never touched [alias: remove]
+
+Interact Commands:
+  get     One registered application: its directory, template and stack
+  ls      The applications registered on this node [alias: list]
+
 Clusters Commands:
-  deploy  Build, deploy to a Kubernetes cluster and publish: one command, one public URL
+  deploy  Deploy the project and publish it: on this node, or into a Kubernetes cluster
 
 Options:
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 
 EXAMPLES:
-  # the project in this directory: a cluster, the image, the chart, a public
-  # URL
+  # the project in this directory, on this node, with a public URL
   delonix app deploy
 
-  # into a cluster you name, instead of the first healthy one
-  delonix app deploy --cluster lab
+  # into the staging environment its cluster.yaml declares
+  delonix app deploy -e staging
 
   # deploy without publishing it — no tunnel, no public URL
   delonix app deploy --no-tunnel
 
 SEE ALSO:
-  delonix app deploy · delonix init · delonix cluster create · delonix net
-  tunnel expose
+  delonix app new · delonix app deploy · delonix app ls · delonix init ·
+  delonix net tunnel expose
 
   delonix › app</code></pre></div>
 <h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class="cap">O projecto deste directório: cluster, imagem, chart e URL pública</div><pre><code>delonix app deploy</code></pre></div>

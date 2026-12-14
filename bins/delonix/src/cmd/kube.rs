@@ -108,15 +108,47 @@ fn cmd_play(file: &std::path::Path) -> Result<()> {
             ],
         ))
     })?;
-    let mut ran = 0usize;
-    for doc in serde_yaml::Deserializer::from_str(&text) {
+    // Every document is read before any pod is created: a file whose third
+    // document does not parse creates nothing, instead of two pods.
+    let pods = pods_of(&text, &file.display().to_string())?;
+    if pods.is_empty() {
+        return Err(Error::Invalid(super::po::tf(
+            "no Pod/Deployment found in {path}",
+            &[("path", &file.display().to_string())],
+        )));
+    }
+    for p in pods {
+        super::pod::create_pod(&p.name, p.namespace, p.spec, false, &p.labels)?;
+        println!(
+            "{}",
+            super::po::tf("played pod {name}", &[("name", &p.name)])
+        );
+    }
+    Ok(())
+}
+
+/// One pod `kube play` runs: what it read of one document.
+pub(crate) struct PlayedPod {
+    pub(crate) name: String,
+    pub(crate) namespace: Option<String>,
+    pub(crate) spec: PodSpec,
+    pub(crate) labels: std::collections::BTreeMap<String, String>,
+}
+
+/// The label `manifest convert --to k8s` writes a pod's `network` into: a
+/// `PodSpec` with no `network` of its own reads it back from there.
+const NETWORK_LABEL: &str = "delonix.io/network";
+
+/// What `kube play` runs of a Kubernetes YAML stream, without running it.
+/// Pure, so the round-trip gate of `manifest convert --to k8s` (ADR-0123 D6)
+/// reads the file the way this command does and not an imitation of it.
+pub(crate) fn pods_of(text: &str, path: &str) -> Result<Vec<PlayedPod>> {
+    let mut out = Vec::new();
+    for doc in serde_yaml::Deserializer::from_str(text) {
         let doc = KubeDoc::deserialize(doc).map_err(|e| {
             Error::Invalid(super::po::tf(
                 "invalid Kubernetes YAML in {path}: {err}",
-                &[
-                    ("path", &file.display().to_string()),
-                    ("err", &e.to_string()),
-                ],
+                &[("path", path), ("err", &e.to_string())],
             ))
         })?;
         // Recognised api groups (`v1` for Pod, `apps/v1` for the workload
@@ -179,23 +211,27 @@ fn cmd_play(file: &std::path::Path) -> Result<()> {
                 super::po::t("kube play: a workload has no metadata.name").into(),
             ));
         }
+        let mut spec_value = spec_value;
+        if let (Some(net), Some(m)) = (labels.get(NETWORK_LABEL), spec_value.as_mapping_mut()) {
+            let key = serde_yaml::Value::from("network");
+            if !m.contains_key(&key) {
+                m.insert(key, serde_yaml::Value::from(net.as_str()));
+            }
+        }
         let spec: PodSpec = serde_yaml::from_value(spec_value).map_err(|e| {
             Error::Invalid(super::po::tf(
                 "pod '{name}': {err} (a Kubernetes field delonix does not support yet?)",
                 &[("name", &name), ("err", &e.to_string())],
             ))
         })?;
-        super::pod::create_pod(&name, doc.metadata.namespace.clone(), spec, false, &labels)?;
-        println!("{}", super::po::tf("played pod {name}", &[("name", &name)]));
-        ran += 1;
+        out.push(PlayedPod {
+            name,
+            namespace: doc.metadata.namespace.clone(),
+            spec,
+            labels,
+        });
     }
-    if ran == 0 {
-        return Err(Error::Invalid(super::po::tf(
-            "no Pod/Deployment found in {path}",
-            &[("path", &file.display().to_string())],
-        )));
-    }
-    Ok(())
+    Ok(out)
 }
 
 fn cmd_generate(store: &Store, name: &str) -> Result<()> {
@@ -381,6 +417,22 @@ mod template_label_tests {
     }
 
     /// No template labels: empty, so the caller falls back to the workload's own.
+    /// `manifest convert --to k8s` writes a pod's `network` as a label of the
+    /// template; reading it back is what keeps the round trip (ADR-0123 D6).
+    /// A `network` the spec writes itself wins over the label.
+    #[test]
+    fn the_network_label_comes_back_as_the_network() {
+        let y = "apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: web }\n\
+                 spec:\n  template:\n    metadata: { labels: { delonix.io/network: blog-net } }\n\
+                 \x20   spec: { containers: [{ image: nginx }] }\n\
+                 ---\napiVersion: v1\nkind: Pod\n\
+                 metadata: { name: api, labels: { delonix.io/network: blog-net } }\n\
+                 spec: { network: other, containers: [{ image: api }] }\n";
+        let pods = super::pods_of(y, "test").unwrap();
+        assert_eq!(pods[0].spec.network, "blog-net");
+        assert_eq!(pods[1].spec.network, "other");
+    }
+
     #[test]
     fn a_template_without_labels_is_empty() {
         let spec: serde_yaml::Value =

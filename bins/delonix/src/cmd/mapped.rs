@@ -69,6 +69,53 @@ pub fn rmtree(path: &Path) -> Result<()> {
 /// How many removal passes a tree gets while something keeps writing into it.
 const RMTREE_PASSES: u32 = 5;
 
+/// The binary's half of `delonix_oci::owners_layer` (ADR-0125), registered at
+/// start-up.
+///
+/// - `Build`: an `__ovlrun` child mounts the overlay laid out in `dir` (its
+///   `overlay-lowers`, `upper/`, `work/`) at `merged/` and applies the index
+///   there ([`chownidx`]), root over the engine's user namespace, so every
+///   `lchown` takes a container id and copies the entry up into `upper/`.
+///   It is the image's owners layer of the build (ADR-0122), made the same way.
+/// - `Remove`: the directory, through the mapped removal, since its files
+///   belong to subordinate ids.
+pub fn owners_layer_op(
+    op: delonix_oci::owners_layer::Op,
+    dir: &Path,
+) -> std::result::Result<(), String> {
+    use delonix_oci::owners_layer::{Op, INDEX};
+    match op {
+        Op::Build => {
+            let err = std::env::temp_dir().join(format!(
+                "delonix-owners-{}.err",
+                delonix_node::generate_id()
+            ));
+            let err_s = err.to_string_lossy().into_owned();
+            let dir_s = dir.to_string_lossy().into_owned();
+            let merged = dir.join("merged").to_string_lossy().into_owned();
+            let index = dir.join(INDEX).to_string_lossy().into_owned();
+            let argv: [&str; 7] = ["__ovlrun", &err_s, "1", &dir_s, "chown", &merged, &index];
+            let ran = delonix_linux::reexec_userns(&argv);
+            let why = std::fs::read_to_string(&err).unwrap_or_default();
+            let _ = std::fs::remove_file(&err);
+            match ran {
+                Some(true) => Ok(()),
+                Some(false) if !why.trim().is_empty() => Err(why.trim().to_string()),
+                Some(false) => Err("the owners layer's build failed".to_string()),
+                None => Err("no user namespace to build the owners layer in".to_string()),
+            }
+        }
+        Op::Remove => {
+            delonix_linux::remove_tree_mapped(dir);
+            if dir.exists() {
+                Err(format!("{} is still there", dir.display()))
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Runs `remove` up to `passes` times, `pause` apart, for as long as it fails
 /// with `Directory not empty` — a concurrent writer, not a permanent condition.
 /// Any other error, and the last `Directory not empty`, are returned as they are.
@@ -302,6 +349,35 @@ fn ovlrun_inner(raw: &[String]) -> Result<()> {
         }
         ("chown", 3) => chownidx(Path::new(a(1)?), Path::new(a(2)?)),
         ("tar", 3) => buildtar(Path::new(a(1)?), Path::new(a(2)?)),
+        // The tree path of a `FROM scratch` VM image (ADR-0113): a script the
+        // engine wrote, run where the trees are mounted, with the rest of the
+        // operation as its arguments. Its output goes to a log, which the
+        // parent reads back when it fails: this child's stderr is the terminal
+        // the progress lines are drawn on.
+        //
+        // The script runs under umask 022, the one the in-guest path had: the
+        // caller's (0002 in a desktop session) gave every file a step created
+        // mode 0664 and every directory 0775 (measured against the in-guest
+        // path's samba image, 2026-12-13).
+        ("sh", k) if k >= 3 => {
+            let log = std::fs::File::create(a(2)?).map_err(io_err("__ovlrun sh"))?;
+            let err = log.try_clone().map_err(io_err("__ovlrun sh"))?;
+            let status = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!("umask 022\n{}", a(1)?))
+                .arg("delonix-vmtree")
+                .args(&op[3..])
+                .stdin(std::process::Stdio::null())
+                .stdout(log)
+                .stderr(err)
+                .status()
+                .map_err(io_err("__ovlrun sh"))?;
+            match status.code() {
+                Some(0) => Ok(()),
+                Some(c) => Err(Error::Invalid(format!("exit {c}"))),
+                None => Err(Error::Invalid("killed by a signal".to_string())),
+            }
+        }
         _ => Err(bad()),
     }
 }

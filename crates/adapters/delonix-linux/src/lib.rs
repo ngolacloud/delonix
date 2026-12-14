@@ -3601,6 +3601,35 @@ pub fn can_map_id_range() -> bool {
     have_subid_helpers() && granted("/etc/subuid", uid) && granted("/etc/subgid", gid)
 }
 
+/// The id map a mapped child of this process gets ([`reexec_userns`]), as
+/// text. An owners layer built in that child holds files owned by these host
+/// ids, so the text is part of the layer's key (ADR-0125).
+///
+/// `None` when the map holds a single id. No owner other than the caller can be
+/// given there, so no layer is built and the init's pass runs as before.
+///
+/// Mirrors [`write_userns_maps`]:
+/// - real root maps from [`USERNS_UID_BASE`];
+/// - a nested user namespace maps the one id it holds;
+/// - rootless maps a range only with the helpers AND a subordinate range in
+///   both files ([`can_map_id_range`]).
+pub fn userns_map_identity() -> Option<String> {
+    let initial = delonix_node::in_initial_userns();
+    // SAFETY: geteuid/getegid have no preconditions.
+    let (euid, egid) = unsafe { (libc::geteuid(), libc::getegid()) };
+    if euid == 0 && initial {
+        return Some(format!("root {USERNS_UID_BASE} {USERNS_RANGE}"));
+    }
+    if !initial || !can_map_id_range() {
+        return None;
+    }
+    let (ubase, gbase) = rootless_subid_bases();
+    let range = USERNS_RANGE - 1;
+    Some(format!(
+        "uid 0 {euid} 1 1 {ubase} {range}; gid 0 {egid} 1 1 {gbase} {range}"
+    ))
+}
+
 /// The login name of `uid`, from `$USER` or `/etc/passwd` — for matching
 /// `/etc/subuid`/`/etc/subgid` entries keyed by name rather than number.
 fn user_name_of(uid: u32) -> Option<String> {
@@ -3723,7 +3752,7 @@ pub fn reexec_userns(args: &[&str]) -> Option<bool> {
         return None;
     }
     // Pre-computes EVERYTHING that allocates BEFORE the fork (post-fork only async-signal-safe ops).
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let prog = std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()).ok()?;
     let cargs: Vec<std::ffi::CString> = args
         .iter()
@@ -3828,7 +3857,7 @@ pub fn reexec_mapped_hold(args: &[&str]) -> Option<HeldChild> {
     }
     // Everything that allocates happens BEFORE the fork — after it, only
     // async-signal-safe calls.
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let prog = std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()).ok()?;
     let cargs: Vec<std::ffi::CString> = args
         .iter()
@@ -4066,7 +4095,7 @@ pub fn remove_tree_mapped(path: &std::path::Path) {
     }
     // Pre-computes EVERYTHING that allocates BEFORE the fork (in the post-fork child, in a process that
     // may have threads, allocating can deadlock — only async-signal-safe ops there).
-    let exe = std::env::current_exe()
+    let exe = delonix_node::own_exe()
         .unwrap_or_else(|_| std::path::PathBuf::from("/usr/local/bin/delonix"));
     let prog = match std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()) {
         Ok(p) => p,
@@ -5278,8 +5307,11 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
     // Read NOW, while the container's own directory and the volumes' host paths
     // are still visible — after `pivot_root` neither is. Applied further down
     // (see `apply_image_owners`).
-    let (image_owners, fresh_volumes) =
-        pending_owner_work(rootfs, run_uid.filter(|u| *u != 0), mounts);
+    let OwnerWork {
+        image: image_owners,
+        on_rootfs: owners_on_rootfs,
+        fresh: fresh_volumes,
+    } = pending_owner_work(rootfs, run_uid.filter(|u| *u != 0), mounts);
     if let Err(e) = setup_rootfs(
         rootfs,
         hostname,
@@ -5450,8 +5482,11 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
     // and not the switch's — see `pending_owner_work` for the defect that
     // standing inside it caused. Here CAP_CHOWN is still held (the switch keeps
     // it, and `drop_capabilities` is further down) and `pivot_root` has already
-    // happened, so every path resolves inside the container.
-    apply_image_owners(&image_owners);
+    // happened, so every path resolves inside the container. Skipped when the
+    // lower stack carries the owners as a layer (ADR-0125).
+    if owners_on_rootfs {
+        apply_image_owners(&image_owners);
+    }
     // image `USER` (≠ root): switch to the requested uid/gid HERE, while the
     // capabilities to do it are still held — and keep them across the switch
     // (`PR_SET_KEEPCAPS`), so the confinement below narrows them exactly as it
@@ -5923,17 +5958,34 @@ pub fn lchown_tree(root: &std::path::Path, uid: u32, gid: u32) {
 /// The fresh volumes stay gated: "an empty named volume belongs to the
 /// container's user" has no meaning when that user is root, which already owns
 /// the unpacked tree (see [`own_fresh_volumes`]).
-fn pending_owner_work(
-    rootfs: &str,
-    non_root: Option<u32>,
-    mounts: &[Mount],
-) -> (Vec<delonix_compute::owners::Owner>, Vec<String>) {
-    let owners = pending_image_owners(rootfs);
+fn pending_owner_work(rootfs: &str, non_root: Option<u32>, mounts: &[Mount]) -> OwnerWork {
+    let image = pending_image_owners(rootfs);
     let fresh = match non_root {
         Some(_) => empty_named_volumes(mounts),
         None => Vec::new(),
     };
-    (owners, fresh)
+    // ADR-0125: the lower stack already carries these owners as a layer, so
+    // giving them back here would only copy each entry up again.
+    let layered = std::path::Path::new(rootfs)
+        .parent()
+        .is_some_and(|b| b.join(delonix_compute::owners::LAYERED_FILE).exists());
+    OwnerWork {
+        image,
+        on_rootfs: !layered,
+        fresh,
+    }
+}
+
+/// What [`pending_owner_work`] found for a container's init to do.
+struct OwnerWork {
+    /// The image's non-root owners, when they have not been read before.
+    image: Vec<delonix_compute::owners::Owner>,
+    /// Whether the init gives [`Self::image`] back on the root filesystem.
+    /// `false` when the stack carries them as a layer (ADR-0125); the index
+    /// still decides who gets an empty named volume.
+    on_rootfs: bool,
+    /// The targets of the empty named volumes to hand to a non-root user.
+    fresh: Vec<String>,
 }
 
 /// The image's non-root owners for this container, when they have not been
@@ -9378,7 +9430,7 @@ fn spawn_env(store: &Store, container: &Container) -> Vec<String> {
     let mut env = container.env.clone();
     if !container.secret_files && !container.secrets.is_empty() {
         if let Ok(ss) = delonix_state::SecretStore::open(store.base()) {
-            env.extend(ss.resolve_env(&container.secrets));
+            env.extend(container.vault_env(ss.resolve_env(&container.secrets)));
         }
     }
     // Configs: the cleartext sibling. In env mode they are resolved here too,
@@ -9388,7 +9440,7 @@ fn spawn_env(store: &Store, container: &Container) -> Vec<String> {
     // resolve fresh here rather than being pinned at create time.
     if !container.config_files && !container.configs.is_empty() {
         if let Ok(cs) = delonix_state::ConfigStore::open(store.base()) {
-            env.extend(cs.resolve_env(&container.configs));
+            env.extend(container.vault_env(cs.resolve_env(&container.configs)));
         }
     }
     env
@@ -15167,14 +15219,43 @@ mod tests {
 
         // The first process is root: the image's owners still arrive.
         let (_tmp, rootfs) = prepared();
-        let (got, fresh) = pending_owner_work(&rootfs, None, &[]);
-        assert_eq!(got, owners, "a root container must get the image's owners");
-        assert!(fresh.is_empty(), "no mounts, no fresh volumes");
+        let work = pending_owner_work(&rootfs, None, &[]);
+        assert_eq!(
+            work.image, owners,
+            "a root container must get the image's owners"
+        );
+        assert!(work.on_rootfs, "without the layer the init gives them back");
+        assert!(work.fresh.is_empty(), "no mounts, no fresh volumes");
 
         // A non-root first process gets exactly the same owners.
         let (_tmp, rootfs) = prepared();
-        let (got, _) = pending_owner_work(&rootfs, Some(101), &[]);
-        assert_eq!(got, owners, "the uid must not change the owners");
+        let work = pending_owner_work(&rootfs, Some(101), &[]);
+        assert_eq!(work.image, owners, "the uid must not change the owners");
+    }
+
+    /// ADR-0125: when the lower stack carries the owners as a layer, the init
+    /// gives none back on the root filesystem — each `lchown` would copy the
+    /// entry up into the container's write layer again — but it still reads
+    /// the index, which decides who an empty named volume belongs to.
+    #[test]
+    fn a_layered_stack_skips_the_pass_and_keeps_the_index() {
+        let owners = vec![delonix_compute::owners::Owner {
+            path: "var/lib/rabbitmq".into(),
+            uid: 100,
+            gid: 101,
+        }];
+        let tmp = tempfile::tempdir().unwrap();
+        let rootfs = tmp.path().join("merged");
+        std::fs::create_dir_all(&rootfs).unwrap();
+        std::fs::write(
+            tmp.path().join(delonix_compute::owners::OWNERS_FILE),
+            delonix_compute::owners::encode(&owners),
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join(delonix_compute::owners::LAYERED_FILE), b"").unwrap();
+        let work = pending_owner_work(&rootfs.to_string_lossy(), Some(100), &[]);
+        assert!(!work.on_rootfs, "the layer already holds them");
+        assert_eq!(work.image, owners, "the volumes still need the index");
     }
 
     /// Host ids as the container sees them: the invoking id is root, a subid is

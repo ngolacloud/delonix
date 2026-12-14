@@ -75,7 +75,7 @@ use sha2::{Digest, Sha256};
 
 use super::util::{open_stores, prepare_rootfs_flat, resolve_or_pull_platform};
 
-mod layers;
+pub(crate) mod layers;
 use layers::Layers;
 
 #[derive(Args)]
@@ -2134,15 +2134,132 @@ pub fn build_from_spec(
     // needs to restart), and a build's are never restarted, so each one goes
     // whole: unmounted first, so that root mode's `merged` mountpoint is clean,
     // then removed with the overlay's scratch (`layers::remove_dir`).
-    for id in &all_ids {
+    remove_build_ids(&store, &images, &all_ids);
+
+    build_result
+}
+
+/// Removes what a build made under each id: its work container, its mount,
+/// and its directory with the overlay's scratch. Best-effort, so that it never
+/// hides the build's own error.
+fn remove_build_ids(store: &Store, images: &ImageStore, ids: &[String]) {
+    for id in ids {
         if let Ok(c) = store.load(id) {
-            let _ = runtime::remove(&store, &c, true);
+            let _ = runtime::remove(store, &c, true);
         }
         let _ = images.unmount_rootfs(id);
         layers::remove_dir(&images.container_path(id));
     }
+}
 
-    build_result
+/// A container stage of a VM image's recipe (`FROM --container`, ADR-0113
+/// P2), built and still standing, for [`with_container_stage`]'s caller to
+/// copy files out of.
+pub(crate) struct ContainerStage<'a> {
+    images: &'a ImageStore,
+    fs: &'a StageFs,
+    ids: &'a mut Vec<String>,
+}
+
+impl ContainerStage<'_> {
+    /// Copies `src`, a file or a directory at an absolute path of the stage,
+    /// to `out/<its name>` on this host, and returns that path.
+    ///
+    /// The copy runs where the stage's tree is readable whoever owns its
+    /// files: rootless, in a child that mounts the stack and is root over the
+    /// build's user namespace, so what it writes belongs to the invoking user.
+    pub(crate) fn copy_out(&mut self, src: &str, out: &Path) -> Result<PathBuf> {
+        let rel = src.trim_start_matches('/').trim_end_matches('/');
+        safe_join(Path::new("/"), rel)?;
+        let name = Path::new(rel)
+            .file_name()
+            .ok_or_else(|| {
+                Error::Invalid(super::po::tf(
+                    "{src} names no file to copy out of the container",
+                    &[("src", src)],
+                ))
+            })?
+            .to_string_lossy()
+            .into_owned();
+        // `/<name>`: a file lands at that path, and a directory's contents go
+        // into it, as `COPY <dir> /<name>` does.
+        let dst = format!("/{name}");
+        let out_s = out.to_string_lossy();
+        match self.fs {
+            StageFs::Layered(stack) => {
+                let view = layers::prepare_new(self.images, stack, self.ids)?;
+                let merged = view.merged();
+                layers::run_in(
+                    &[&view.dir],
+                    &[
+                        "copy",
+                        &merged.to_string_lossy(),
+                        &out_s,
+                        rel,
+                        &dst,
+                        "/",
+                        "0",
+                        "",
+                        "",
+                    ],
+                )?;
+            }
+            StageFs::Mounted(rootfs) => copy_into_rootfs_here(
+                Path::new(rootfs),
+                &out_s,
+                rel,
+                &dst,
+                "/",
+                None,
+                CopyAttrs {
+                    chmod: None,
+                    chown: None,
+                },
+            )?,
+        }
+        Ok(out.join(name))
+    }
+}
+
+/// Builds one container stage of a VM image's recipe (`FROM --container`,
+/// ADR-0113 P2) exactly as a Dockerfile's stage is built — the same work
+/// container, network, cache and progress — then hands it to `f`, and removes
+/// it whatever `f` returned.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn with_container_stage<T>(
+    context: &Path,
+    from: &str,
+    steps: &[Step],
+    use_cache: bool,
+    net: BuildNet,
+    label: String,
+    p: &mut super::output::Progress,
+    f: impl FnOnce(&mut ContainerStage<'_>) -> Result<T>,
+) -> Result<T> {
+    let (images, store) = open_stores()?;
+    let (mut ids, built) = build_one_stage(
+        &store,
+        &images,
+        context,
+        from,
+        steps,
+        &HashMap::new(),
+        use_cache,
+        &HashMap::new(),
+        None,
+        net,
+        label,
+        p,
+    );
+    let result = built.and_then(|stage| {
+        f(&mut ContainerStage {
+            images: &images,
+            fs: &stage.fs,
+            ids: &mut ids,
+        })
+    });
+    remove_build_ids(&store, &images, &ids);
+    result
 }
 
 /// Packages and commits a **rootless** build: the whole stack, seen through
@@ -2238,13 +2355,13 @@ fn expand_env_value(cur_env: &[String], val: &str) -> Result<String> {
 
 /// `<root>/build-cache` — the layer cache root: `<hash>/diff` per entry, and
 /// `mounts/` for the `RUN --mount=type=cache` directories.
-fn build_cache_dir() -> PathBuf {
+pub(crate) fn build_cache_dir() -> PathBuf {
     super::util::state_root().join("build-cache")
 }
 
 /// One rolling-hash link: `chain` (the state so far) + `repr` (this
 /// instruction, in a stable textual form) → the new chain value.
-fn hash_link(chain: &str, repr: &str) -> String {
+pub(crate) fn hash_link(chain: &str, repr: &str) -> String {
     let mut h = Sha256::new();
     h.update(chain.as_bytes());
     h.update(b"\n");

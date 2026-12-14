@@ -706,11 +706,12 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::gitops::GitopsCmd,
     },
-    /// A generated project, deployed: image, chart, cluster and public URL.
+    /// Applications: generated from a template, registered on this node, deployed.
     ///
-    /// The sequence `delonix init` left to be run by hand: build the
-    /// production image, get it into a cluster whose control-plane answers,
-    /// install the project's own Helm chart and publish the result.
+    /// `app new` writes a project and records it under its name; `app ls`,
+    /// `app get` and `app rm` read and forget the record; `app deploy` builds
+    /// the production image, gets it into a cluster whose control-plane
+    /// answers, installs the project's own Helm chart and publishes the result.
     App {
         #[command(subcommand)]
         action: cmd::appdeploy::AppCmd,
@@ -2422,6 +2423,14 @@ fn main() {
     unsafe {
         install_sigpipe_handler();
     }
+    // An image's owners become a layer every rootless container of it stacks
+    // (ADR-0125); building one needs this binary's mapped user namespace, and
+    // the layer's key needs the id map that namespace gets. A process without
+    // them (the CRI, the node API), or a single-id map, keeps the init's pass.
+    delonix_oci::owners_layer::set_builder(
+        cmd::mapped::owners_layer_op,
+        delonix_linux::userns_map_identity,
+    );
     // The PIN: owns the userns/netns/mountns and does nothing else, for the whole
     // life of the infra. The CONTROL runs inside it and is restartable — that
     // split is what stops a control-plane restart from destroying every wire on

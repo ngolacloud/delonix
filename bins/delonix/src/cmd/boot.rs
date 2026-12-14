@@ -109,7 +109,7 @@ fn claims_unit(name: &str, path: &std::path::Path) -> bool {
 pub fn run(action: BootCmd) -> Result<()> {
     let (_images, store) = open_stores()?;
     let rootless = runtime::is_rootless();
-    let exe = std::env::current_exe()
+    let exe = delonix_node::own_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "delonix".into());
     let root = ImageStore::default_root();
