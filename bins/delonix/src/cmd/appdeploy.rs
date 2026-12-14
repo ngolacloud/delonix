@@ -72,7 +72,8 @@ pub enum AppCmd {
         // only to be refused with the `--name` one (as `cluster start` since #1264).
         #[arg(value_name = "NAME", hide = true)]
         positional: Option<String>,
-        /// Project directory (default: the current one).
+        /// Project directory. Default: the directory `--name` is registered at
+        /// (`app new`), else the current one.
         #[arg(short = 'd', long)]
         dir: Option<PathBuf>,
         /// Cluster to deploy into. Omit to use the first healthy one, or create one.
@@ -129,10 +130,65 @@ pub enum AppCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Generate a project from a template and register it on this node.
+    ///
+    /// Writes what `-t` generates — `compose.yaml`, its `stack.yaml`, the
+    /// Dockerfiles — into `--dir` (default `./<name>`), and records the
+    /// application under its name so `app deploy --name`, `app ls` and
+    /// `app get` find it from anywhere. `delonix init -t` does the same in the
+    /// current directory.
+    New {
+        /// The template (`delonix stack init --template list` lists them).
+        #[arg(short = 't', long = "template", value_name = "TEMPLATE")]
+        template: String,
+        /// The application's name: lowercase letters, digits and inner hyphens.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Where to write the project. Default: `./<name>`.
+        #[arg(short = 'd', long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Overwrite files the template writes that already exist.
+        #[arg(long)]
+        force: bool,
+        /// The framework version the template pins (`-v`).
+        #[arg(short = 'v', long = "template-version", value_name = "VERSION")]
+        template_version: Option<String>,
+        /// Bring the services up right after (`compose up`).
+        #[arg(long)]
+        up: bool,
+        #[command(flatten)]
+        edge: super::scaffold::EdgeArgs,
+    },
+    /// The applications registered on this node.
+    #[command(visible_alias = "list")]
+    Ls,
+    /// One registered application: its directory, template and stack.
+    Get {
+        #[arg(long, value_name = "NAME")]
+        name: String,
+    },
+    /// Forget an application. The directory is never touched.
+    #[command(visible_alias = "remove")]
+    Rm {
+        #[arg(long, value_name = "NAME")]
+        name: String,
+    },
 }
 
 pub fn run(action: AppCmd) -> Result<()> {
     match action {
+        AppCmd::New {
+            template,
+            name,
+            dir,
+            force,
+            template_version,
+            up,
+            edge,
+        } => super::apps::new(template, name, dir, force, template_version, up, edge),
+        AppCmd::Ls => super::apps::ls(),
+        AppCmd::Get { name } => super::apps::get(&name),
+        AppCmd::Rm { name } => super::apps::rm(&name),
         AppCmd::Deploy {
             name,
             positional,
@@ -155,9 +211,25 @@ pub fn run(action: AppCmd) -> Result<()> {
             if let Some(p) = positional {
                 return Err(refuse_positional_name(&p));
             }
+            let dir = match (dir, &name) {
+                (Some(d), _) => d,
+                // ADR-0127 D4: a registered application is deployed from its
+                // own directory, wherever the command is run.
+                (None, Some(n)) => match super::apps::load(&super::util::state_root(), n)? {
+                    Some(rec) => {
+                        super::output::info(&super::po::tf(
+                            "application '{name}' is registered at {dir} — deploying it from there",
+                            &[("name", n), ("dir", &rec.dir.display().to_string())],
+                        ));
+                        rec.dir
+                    }
+                    None => PathBuf::from("."),
+                },
+                (None, None) => PathBuf::from("."),
+            };
             deploy(DeployOpts {
                 name,
-                dir: dir.unwrap_or_else(|| PathBuf::from(".")),
+                dir,
                 cluster,
                 env,
                 env_file,
@@ -1194,7 +1266,10 @@ mod tests {
         let cli = Cli::try_parse_from(["app", "deploy", "--name", "shop"]).unwrap();
         let AppCmd::Deploy {
             name, positional, ..
-        } = cli.cmd;
+        } = cli.cmd
+        else {
+            panic!("`app deploy` parsed as another verb");
+        };
         assert_eq!(name.as_deref(), Some("shop"));
         assert!(positional.is_none());
         let mut cmd = Cli::command();
