@@ -183,6 +183,13 @@ pub(crate) fn spawn(vmdir: &Path, target: &Target, ports: &[String]) -> Result<(
     Ok(())
 }
 
+/// The relay's log, kept by [`stop`] for a look after the fact, goes with the
+/// VM (`destroy`).
+pub(crate) fn forget(vmdir: &Path, name: &str) {
+    stop(vmdir, name);
+    let _ = std::fs::remove_file(files(vmdir, name).2);
+}
+
 /// Whether `pid` is the relay started with `cfg_path` — a pid file outlives a
 /// reboot, and its number may by then be any other process.
 fn is_our_relay(pid: i32, cfg_path: &Path) -> bool {

@@ -4324,6 +4324,7 @@ impl VmBackend for LibvirtBackend {
     /// name (same derived MAC) inherited it silently.
     fn destroy(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         self.stop(vmdir, vm)?;
+        port_forward::forget(vmdir, &vm.name);
         if let Some(ip) = vm.boot.static_ip.as_deref() {
             let uri = libvirt_uri_for(Some(vm.tap.as_str()));
             // The network the reservation went to: `boot` maps a declared

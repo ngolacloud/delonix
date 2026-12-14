@@ -2258,6 +2258,12 @@ msgstr "(interno) O reverse-proxy L7 embutido que serve os `kind: HTTPRoute`. N�
 msgid "JSON file with the `ProxyConfig` (listeners + already-resolved routes)."
 msgstr "Ficheiro JSON com a `ProxyConfig` (listeners + rotas já resolvidas)."
 
+msgid "(internal) The relay that forwards a libvirt nat VM's published ports (ADR-0130 D2). NOT for manual use — the libvirt backend's `boot` starts it on the host and its `stop` ends it (see `port_forward` in that provider)."
+msgstr "(interno) O relay que encaminha as portas publicadas de uma VM libvirt em nat (ADR-0130 D2). NÃO é para uso manual — o `boot` do backend libvirt arranca-o no hospedeiro e o `stop` termina-o (ver `port_forward` nesse provider)."
+
+msgid "JSON file with the VM and its canonical published ports."
+msgstr "Ficheiro JSON com a VM e as suas portas publicadas na forma canónica."
+
 msgid "Human-readable detail of one or more VM images, `kubectl describe` style."
 msgstr "Detalhe legível de uma ou mais imagens VM, ao estilo `kubectl describe`."
 
