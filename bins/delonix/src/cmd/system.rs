@@ -136,6 +136,52 @@ pub enum SystemCmd {
         #[arg(short = 'o', long = "output", value_enum, default_value_t)]
         output: super::output::OutputFormat,
     },
+    /// Meter what this node's workloads actually consume (ADR-0129).
+    ///
+    /// A ceiling can then be set from evidence instead of from a guess.
+    ///
+    /// Writes one line per workload per pass into a bounded usage ledger under
+    /// the state root: CUMULATIVE counters, never rates, so the reader
+    /// differences two lines and a missed pass costs resolution and never
+    /// correctness. The engine keeps no history otherwise — `system regulate`
+    /// decides from the last sixty seconds on purpose, and sixty seconds
+    /// right-sizes a nightly batch job to its 03:00 footprint.
+    ///
+    /// Quantities only: core-seconds and byte-seconds leave here, a price never
+    /// enters. What that costs is for whatever runs above this engine.
+    ///
+    /// Prints the ledger's state and writes nothing unless `--sample` is given.
+    Finops {
+        /// Sample every running workload and append what it has consumed.
+        ///
+        /// Without it this command reports what the ledger already holds and
+        /// writes nothing. With it and WITHOUT `--once` it keeps sampling
+        /// every `--interval` seconds until interrupted, the way `system
+        /// regulate --apply` does; `--sample --once` is the single pass a
+        /// timer fires.
+        #[arg(long)]
+        sample: bool,
+        /// One pass and exit, for a systemd timer or a cron.
+        #[arg(long)]
+        once: bool,
+        /// Seconds between passes when looping.
+        #[arg(long, default_value_t = 60)]
+        interval: u64,
+        /// Install a systemd timer that takes one sample every `--interval`
+        /// seconds, and exit.
+        ///
+        /// A timer and not a daemon, for the reason `system regulate` gives:
+        /// this engine is daemonless by design. What the timer fixes is that a
+        /// meter nobody starts meters nothing.
+        #[arg(long = "install-timer")]
+        install_timer: bool,
+        /// Remove the timer this command installed, and exit.
+        #[arg(long = "uninstall-timer")]
+        uninstall_timer: bool,
+        /// Output format: `table` (default) or `json` (ADR-0005).
+        #[arg(short = 'o', long = "output", value_enum, default_value_t)]
+        output: super::output::OutputFormat,
+    },
     /// Disk usage by area (images, containers, volumes, VM images).
     Df,
     /// Point-in-time capture of this node's whole state — `create` saves it
@@ -428,6 +474,20 @@ pub fn run(action: SystemCmd) -> Result<()> {
                 cmd_regulate_timer(install_timer, interval, floor)
             } else {
                 cmd_regulate(apply, once, interval, floor, output)
+            }
+        }
+        SystemCmd::Finops {
+            sample,
+            once,
+            interval,
+            install_timer,
+            uninstall_timer,
+            output,
+        } => {
+            if install_timer || uninstall_timer {
+                cmd_finops_timer(install_timer, interval)
+            } else {
+                cmd_finops(sample, once, interval, output)
             }
         }
         SystemCmd::Virt { tune } => cmd_virt(tune),
@@ -1141,7 +1201,38 @@ fn human(b: u64) -> String {
 /// `Persistent=false` on purpose: a decision missed while the machine was off
 /// is not a decision worth catching up on — pressure from last week is not
 /// pressure.
-fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
+/// One timer this engine installs: a `Type=oneshot` service plus the timer that
+/// fires it. Daemonless by design (guardrail #1) — a timer leaves nothing
+/// running between fires, which is the shape ADR-0021 established and
+/// `system regulate` first shipped.
+struct TimerUnit<'a> {
+    /// Unit stem: `delonix-<stem>.service` / `.timer`.
+    stem: &'a str,
+    /// The command that wrote it, quoted back in the file's own header.
+    written_by: &'a str,
+    /// The command that undoes it.
+    revert: &'a str,
+    service_description: &'a str,
+    timer_description: &'a str,
+    /// Everything after the executable on `ExecStart`.
+    exec_args: String,
+    /// Why a fire missed while the machine was off is not caught up on. A
+    /// sentence per unit, because the reason differs: contention from last week
+    /// is not contention, while a missed SAMPLE costs resolution and not
+    /// correctness.
+    persistent_rationale: &'a str,
+    /// Error context carried on an I/O failure (ADR-0043).
+    context: &'static str,
+}
+
+/// `--install-timer` / `--uninstall-timer`, for any [`TimerUnit`].
+///
+/// Shared by `system regulate` and `system finops` rather than written twice:
+/// the second copy was eighty lines that differed only in the unit name, two
+/// descriptions and the `ExecStart`, and
+/// `the_regulate_timer_units_are_unchanged` pins the text the regulator already
+/// shipped so sharing this cannot have moved it.
+fn install_timer_unit(unit: &TimerUnit<'_>, install: bool, interval: u64) -> Result<()> {
     let rootless = runtime::is_rootless();
     let (dir, user_mode) = if rootless {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
@@ -1152,8 +1243,9 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
     } else {
         (std::path::PathBuf::from("/etc/systemd/system"), false)
     };
-    let service = dir.join("delonix-regulate.service");
-    let timer = dir.join("delonix-regulate.timer");
+    let timer_unit = format!("delonix-{}.timer", unit.stem);
+    let service = dir.join(format!("delonix-{}.service", unit.stem));
+    let timer = dir.join(&timer_unit);
     let systemctl = |args: &[&str]| -> bool {
         let mut c = std::process::Command::new("systemctl");
         if user_mode {
@@ -1166,7 +1258,7 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
     };
 
     if !install {
-        systemctl(&["disable", "--now", "delonix-regulate.timer"]);
+        systemctl(&["disable", "--now", &timer_unit]);
         let gone = std::fs::remove_file(&timer).is_ok() | std::fs::remove_file(&service).is_ok();
         systemctl(&["daemon-reload"]);
         println!(
@@ -1184,53 +1276,25 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "delonix".into());
     std::fs::create_dir_all(&dir).map_err(|e| delonix_model::Error::Runtime {
-        context: "regulate timer",
+        context: unit.context,
         message: format!("{}: {e}", dir.display()),
     })?;
     let interval = interval.max(1);
-    std::fs::write(
-        &service,
-        format!(
-            "# Written by `delonix system regulate --install-timer`.\n\
-             # Revert: delonix system regulate --uninstall-timer\n\
-             [Unit]\n\
-             Description=Delonix resource regulator (one decision)\n\
-             \n\
-             [Service]\n\
-             Type=oneshot\n\
-             ExecStart={exe} system regulate --apply --once --floor {floor}\n"
-        ),
-    )
-    .map_err(|e| delonix_model::Error::Runtime {
-        context: "regulate timer",
-        message: format!("{}: {e}", service.display()),
+    std::fs::write(&service, service_unit_text(unit, &exe)).map_err(|e| {
+        delonix_model::Error::Runtime {
+            context: unit.context,
+            message: format!("{}: {e}", service.display()),
+        }
     })?;
-    std::fs::write(
-        &timer,
-        format!(
-            "# Written by `delonix system regulate --install-timer`.\n\
-             [Unit]\n\
-             Description=Delonix resource regulator every {interval}s\n\
-             \n\
-             [Timer]\n\
-             OnBootSec={interval}s\n\
-             OnUnitActiveSec={interval}s\n\
-             AccuracySec=1s\n\
-             # A decision missed while the machine was off is not worth catching\n\
-             # up on: pressure from last week is not pressure.\n\
-             Persistent=false\n\
-             \n\
-             [Install]\n\
-             WantedBy=timers.target\n"
-        ),
-    )
-    .map_err(|e| delonix_model::Error::Runtime {
-        context: "regulate timer",
-        message: format!("{}: {e}", timer.display()),
+    std::fs::write(&timer, timer_unit_text(unit, interval)).map_err(|e| {
+        delonix_model::Error::Runtime {
+            context: unit.context,
+            message: format!("{}: {e}", timer.display()),
+        }
     })?;
 
     systemctl(&["daemon-reload"]);
-    let started = systemctl(&["enable", "--now", "delonix-regulate.timer"]);
+    let started = systemctl(&["enable", "--now", &timer_unit]);
     println!(
         "{}",
         super::po::tf(
@@ -1248,6 +1312,301 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// PURE, so the units can be asserted on without writing anything.
+fn service_unit_text(unit: &TimerUnit<'_>, exe: &str) -> String {
+    let TimerUnit {
+        written_by,
+        revert,
+        service_description,
+        exec_args,
+        ..
+    } = unit;
+    format!(
+        "# Written by `{written_by}`.\n\
+         # Revert: {revert}\n\
+         [Unit]\n\
+         Description={service_description}\n\
+         \n\
+         [Service]\n\
+         Type=oneshot\n\
+         ExecStart={exe} {exec_args}\n"
+    )
+}
+
+/// PURE, for the same reason as [`service_unit_text`].
+fn timer_unit_text(unit: &TimerUnit<'_>, interval: u64) -> String {
+    let TimerUnit {
+        written_by,
+        timer_description,
+        persistent_rationale,
+        ..
+    } = unit;
+    format!(
+        "# Written by `{written_by}`.\n\
+         [Unit]\n\
+         Description={timer_description} every {interval}s\n\
+         \n\
+         [Timer]\n\
+         OnBootSec={interval}s\n\
+         OnUnitActiveSec={interval}s\n\
+         AccuracySec=1s\n\
+         {persistent_rationale}\n\
+         Persistent=false\n\
+         \n\
+         [Install]\n\
+         WantedBy=timers.target\n"
+    )
+}
+
+fn cmd_finops_timer(install: bool, interval: u64) -> Result<()> {
+    install_timer_unit(
+        &TimerUnit {
+            stem: "finops",
+            written_by: "delonix system finops --install-timer",
+            revert: "delonix system finops --uninstall-timer",
+            service_description: "Delonix usage meter (one sample)",
+            timer_description: "Delonix usage meter",
+            exec_args: "system finops --sample --once".to_string(),
+            // Deliberately different from the regulator's: a sample missed while
+            // the machine was off is not worth catching up on either, but for
+            // the opposite reason — the counters are cumulative, so the next
+            // sample still accounts for everything that happened. Nothing is
+            // lost but resolution.
+            persistent_rationale:
+                "# A sample missed while the machine was off needs no catching up:\n\
+                 # the counters are cumulative, so the next pass still accounts\n\
+                 # for the whole gap — only the resolution inside it is lost.",
+            context: "finops timer",
+        },
+        install,
+        interval,
+    )
+}
+
+/// `system finops [--sample] [--once]`.
+///
+/// The read path and the write path in one verb on purpose: an operator asking
+/// "what has this node been using" and a timer taking a sample want the same
+/// ledger, and a separate read command would be a second place to teach about
+/// the same file.
+fn cmd_finops(
+    sample: bool,
+    once: bool,
+    interval: u64,
+    output: super::output::OutputFormat,
+) -> Result<()> {
+    let root = state_root();
+    let output = super::config::resolve_output(&root, output);
+    let json = output == super::output::OutputFormat::Json;
+    let (max_samples, retention_days) = super::config::finops_bounds(&root);
+    // Only the writing mode loops. A report has nothing to wait for: the ledger
+    // changes when a pass writes and at no other time, so repeating it would
+    // reprint identical lines every interval — measured doing exactly that
+    // while building this (2026-12-13). `--once` is how a timer asks the
+    // writing mode for the single pass it fires.
+    let repeat = sample && !once;
+
+    loop {
+        let (_, store) = open_stores()?;
+        let all = store.list()?;
+        // Sweeping is a WRITE, and it belongs to the pass that writes: a report
+        // asked for nothing to be deleted. A workload removed between two
+        // passes would otherwise leave a ledger nobody ever comes back for —
+        // the same sweep the regulator does for its memos.
+        let swept = if sample {
+            let live: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
+            delonix_linux::finops::forget_gone(&root, &live)
+        } else {
+            0
+        };
+
+        let now = delonix_node::now_unix();
+        let mut sampled = 0usize;
+        if sample {
+            for c in all.iter().filter(|c| c.pid.is_some()) {
+                let s = delonix_linux::finops::observe(c, now);
+                delonix_linux::finops::append(&root, &c.id, &s, max_samples)?;
+                sampled += 1;
+            }
+            // Retention is enforced by the pass that writes, not by a command
+            // somebody has to remember: `0` days keeps nothing, which is the off
+            // switch for an operator who wants no ledger at all.
+            let horizon = now.saturating_sub(retention_days.saturating_mul(86_400));
+            delonix_linux::finops::retain_since(&root, horizon)?;
+        }
+
+        let rows = finops_rows(&root, &all);
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "schema": "delonix.finops.ledger/v1",
+                    "at_unix": now,
+                    "counters": "cumulative; two samples give a quantity, one gives nothing",
+                    "max_samples": max_samples,
+                    "retention_days": retention_days,
+                    "sampled_now": sampled,
+                    "forgotten": swept,
+                    "workloads": rows,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            print_finops_table(&rows, sampled, max_samples, retention_days);
+        }
+
+        if !repeat {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(interval.max(1)));
+    }
+}
+
+/// One row per workload: what the ledger holds for it, and the quantities its
+/// oldest and newest samples bound.
+///
+/// A workload with fewer than two samples reports its count and NO quantity —
+/// one sample bounds nothing, and publishing a zero there would read as "used
+/// nothing", which is the `unmeasured`-not-zero promise this engine already
+/// makes elsewhere.
+fn finops_rows(
+    root: &std::path::Path,
+    all: &[delonix_compute::Container],
+) -> Vec<serde_json::Value> {
+    all.iter()
+        .map(|c| {
+            let samples = delonix_linux::finops::read(root, &c.id);
+            let mut row = serde_json::json!({
+                "name": c.name,
+                "id": c.id,
+                "samples": samples.len(),
+                "cpus": c.cpus,
+                "memory_max": c.memory_max,
+            });
+            match (samples.first(), samples.last()) {
+                (Some(first), Some(last)) if samples.len() >= 2 => {
+                    row["window_seconds"] = serde_json::json!(last.at_unix - first.at_unix);
+                    match last.core_seconds_since(first) {
+                        Some(cs) => row["core_seconds"] = serde_json::json!(cs),
+                        None => {
+                            row["unmeasured"] = serde_json::json!(
+                                "the workload restarted inside the window; its counters reset"
+                            )
+                        }
+                    }
+                    if let Some(bs) = last.byte_seconds_since(first) {
+                        row["byte_seconds"] = serde_json::json!(bs);
+                    }
+                }
+                _ => {
+                    row["unmeasured"] =
+                        serde_json::json!("fewer than two samples: one sample bounds no quantity")
+                }
+            }
+            row
+        })
+        .collect()
+}
+
+/// The table a human reads.
+///
+/// No `(s)`, no bare zeros and no sentence dumped into a column: the elegance of
+/// the output is a feature of this product, not decoration. A count of nothing
+/// prints `-`, the long reason lives in the JSON, and the table carries a short
+/// word for it.
+fn print_finops_table(
+    rows: &[serde_json::Value],
+    sampled: usize,
+    max_samples: usize,
+    retention_days: u64,
+) {
+    if rows.is_empty() {
+        println!("{}", super::po::t("no workloads on this node to meter"));
+        return;
+    }
+    println!(
+        "{:<24} {:>8} {:>10} {:>14}  {}",
+        super::po::t("WORKLOAD"),
+        super::po::t("SAMPLES"),
+        super::po::t("WINDOW"),
+        super::po::t("CORE-SECONDS"),
+        super::po::t("WHY NOT"),
+    );
+    for row in rows {
+        let name = row["name"].as_str().unwrap_or("?");
+        let samples = row["samples"].as_u64().unwrap_or(0);
+        let samples = if samples == 0 {
+            "-".to_string()
+        } else {
+            samples.to_string()
+        };
+        let window = row
+            .get("window_seconds")
+            .and_then(serde_json::Value::as_u64)
+            .map(|w| format!("{w}s"))
+            .unwrap_or_else(|| "-".to_string());
+        let cores = row
+            .get("core_seconds")
+            .and_then(serde_json::Value::as_f64)
+            .map(|c| format!("{c:.1}"))
+            .unwrap_or_else(|| "-".to_string());
+        // The short form of whatever `unmeasured` says at length in the JSON.
+        let why = match row.get("unmeasured").and_then(serde_json::Value::as_str) {
+            Some(text) if text.starts_with("the workload restarted") => {
+                super::po::t("restarted in window")
+            }
+            Some(_) => super::po::t("needs a second sample"),
+            None => "",
+        };
+        // `trim_end`: with nothing to explain the row must not carry the two
+        // spaces of an empty last column into the terminal.
+        println!(
+            "{}",
+            format!("{name:<24} {samples:>8} {window:>10} {cores:>14}  {why}").trim_end()
+        );
+    }
+    if sampled == 1 {
+        println!("{}", super::po::t("sampled one running workload"));
+    } else if sampled > 1 {
+        println!(
+            "{}",
+            super::po::tf(
+                "sampled {n} running workloads",
+                &[("n", &sampled.to_string())]
+            )
+        );
+    }
+    println!(
+        "{}",
+        super::po::tf(
+            "ledger: {max} samples per workload, {days} days",
+            &[
+                ("max", &max_samples.to_string()),
+                ("days", &retention_days.to_string())
+            ]
+        )
+    );
+}
+
+fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
+    install_timer_unit(
+        &TimerUnit {
+            stem: "regulate",
+            written_by: "delonix system regulate --install-timer",
+            revert: "delonix system regulate --uninstall-timer",
+            service_description: "Delonix resource regulator (one decision)",
+            timer_description: "Delonix resource regulator",
+            exec_args: format!("system regulate --apply --once --floor {floor}"),
+            persistent_rationale:
+                "# A decision missed while the machine was off is not worth catching\n\
+                 # up on: pressure from last week is not pressure.",
+            context: "regulate timer",
+        },
+        install,
+        interval,
+    )
 }
 
 /// `system regulate` — the deterministic half of resource management.

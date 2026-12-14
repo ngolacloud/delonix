@@ -258,6 +258,7 @@
 =	system doctor
 =	system events
 =	system features
+=	system finops
 =	system info
 ~	system metrics
 ~	system namespace describe

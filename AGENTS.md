@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (125 sections)
+## Index (126 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -138,6 +138,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [`kind: Service type VirtualIP` — the L4 VIP with readiness (ADR-0066, 2026-10-12)](#kind-service-type-virtualip--the-l4-vip-with-readiness-adr-0066-2026-10-12)
 - [The cgroup group also holds as root, and the Cloud Hypervisor VMM is born in a leaf (ADR-0079, proposed)](#the-cgroup-group-also-holds-as-root-and-the-cloud-hypervisor-vmm-is-born-in-a-leaf-adr-0079-proposed)
 - [The CDI path measured on a real GPU host (RTX 4060, 2026-11-21)](#the-cdi-path-measured-on-a-real-gpu-host-rtx-4060-2026-11-21)
+- [Consumption is read at the container's own cgroup leaf, never at its init's (ADR-0129, 2026-12-13)](#consumption-is-read-at-the-containers-own-cgroup-leaf-never-at-its-inits-adr-0129-2026-12-13)
 
 <!-- agents-toc:end -->
 
@@ -10878,3 +10879,38 @@ ending in `grep -c` returns 1 when the count is zero, which reads as the engine 
 (it had not — the container was fine); and `DELONIX_ROOT=` **empty** is accepted as a state root of
 `""` instead of falling back to the default, so a sloppy "measure without the isolated root" check
 measures nothing. Use `env -u`.
+
+## Consumption is read at the container's own cgroup leaf, never at its init's (ADR-0129, 2026-12-13)
+
+`live_cgroup` answers *where is the init process*. That is the right question for a **write** — a
+knob, a freeze, an `exec` all have to land on the process — and the wrong one for **accounting**,
+because a container that runs a cgroup manager of its own moves its init into `init.scope` and puts
+the work in sibling cgroups.
+
+Measured on this machine while building the FinOps meter, on a `kindest/node:v1.37.0` container:
+
+| read at | `cpu.stat usage_usec` | `memory.current` |
+|---|---:|---:|
+| `…/dlx-<id>/init.scope` (the init's cgroup) | 6 s | 18 MiB |
+| `…/dlx-<id>` (the container's own leaf) | 2 474 s | 920 MiB |
+
+0,25 % of the CPU and 2 % of the memory. The same container, live, after the fix: 7,9 core-seconds
+in a 30 s window instead of 0,005 in 60 s.
+
+- **`container_usage` resolves `accounting_cgroup`**: the nearest ancestor that `is_own_leaf`, which
+  is a no-op for a plain container (its init already sits in the leaf) and climbs one level for a
+  systemd one. Climbing is bounded and falls back to the live cgroup, because a container that
+  never got a leaf must be measured where it actually runs — not billed for the whole slice above
+  it. cgroup v2 aggregates a subtree into its root, so reading the leaf is both correct and
+  recursive.
+- **`live_cgroup` itself is untouched.** Every write still has to find the process.
+- **Everything reading `container_usage` was reading the same 0,25 %**: `system regulate`'s culprit
+  share, the node API's stats, `dash`. The fix is in the shared function, so all of them get the
+  real figure.
+- **Still open, same root cause, not fixed here**: `limits_enforced` asks `is_own_leaf` of the
+  *init's* cgroup, so it answers `false` for a systemd container whose leaf one level up does carry
+  the knobs. That is a separate report and a separate decision.
+- **A ledger written before this fix is not comparable with one written after.** The counter jumps
+  *forwards*, and `counters_reset_since` only catches a jump backwards. Nothing shipped with the
+  old reading, so no operator has such a ledger — but a hand-made one on a dev box must be deleted,
+  not differenced.
