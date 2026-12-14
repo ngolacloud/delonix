@@ -843,10 +843,18 @@ fn boot_on_network(
     };
     let tap = net.attach_tap(&id, &cfg.network, &mac, &ns, &grant)?;
     let lease = net.lease_ip(&cfg.network, &mac);
+    // ADR-0130 D2: the published ports before the VMM, so a port that cannot be
+    // forwarded refuses the boot instead of leaving a VM that believes its
+    // service is reachable. A DNAT needs the address, not a guest behind it.
+    if let Err(e) = publish_all(net, &cfg.name, lease.as_deref(), &cfg.published_ports) {
+        net.detach_tap(&id, lease.as_deref());
+        return Err(e);
+    }
     on(CreateStage::Start);
     let pid = match boot_ch(vmdir, cfg, overlay, &tap, &mac, leaf) {
         Ok(p) => p,
         Err(e) => {
+            unpublish_all(net, &cfg.published_ports);
             net.detach_tap(&id, lease.as_deref());
             return Err(e.into());
         }
@@ -860,6 +868,51 @@ fn boot_on_network(
         api_socket: sock.to_string_lossy().into_owned(),
         lease_floor: None,
     })
+}
+
+/// Publishes a VM's `ports` (canonical `addr:hostPort:guestPort/proto`) on the
+/// host, to `ip` on its network — all of them or none: the first that fails
+/// takes the ones before it back down and is refused by name (ADR-0130 D2).
+///
+/// No address is a refusal, not a skip: a VM on a network whose DHCP lease
+/// cannot be computed has nowhere a DNAT could send its ports.
+fn publish_all(
+    net: &dyn delonix_compute::ports::VmNetwork,
+    vm: &str,
+    ip: Option<&str>,
+    ports: &[String],
+) -> delonix_model::Result<()> {
+    if ports.is_empty() {
+        return Ok(());
+    }
+    let Some(ip) = ip else {
+        return Err(Error::Command {
+            context: "vm",
+            message: format!(
+                "VM '{vm}': its published ports need the address its network leases it, and \
+                 none is known — publish them on a VM whose network gives it one"
+            ),
+        }
+        .into());
+    };
+    for (i, spec) in ports.iter().enumerate() {
+        if let Err(e) = net.publish(ip, spec) {
+            unpublish_all(net, &ports[..i]);
+            return Err(Error::Command {
+                context: "vm",
+                message: format!("VM '{vm}': publishing {spec} on the host: {e}"),
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// Takes a VM's published ports off the host (best-effort, idempotent).
+fn unpublish_all(net: &dyn delonix_compute::ports::VmNetwork, ports: &[String]) {
+    for spec in ports {
+        net.unpublish(spec);
+    }
 }
 
 /// Historical backend: Cloud Hypervisor inside the infra netns (rootless).
@@ -1056,6 +1109,9 @@ impl VmBackend for CloudHypervisorBackend {
         // `default`) — detaching by the bare name would miss a namespaced VM's
         // tap/owner/lease and leak it (ADR-0086 D7).
         let id = delonix_compute::vm::scoped_vm_name(&vm.namespace, &vm.name);
+        // The published ports go with the wire; the record keeps them, and the
+        // next start publishes them again (ADR-0130 D3).
+        unpublish_all(net, &vm.boot.published_ports);
         net.detach_tap(&id, ip.as_deref());
         // Each hot-added NIC laid its own tap under a per-NIC owner
         // (`hotplug_add_nic`); tear exactly those down too, recomputed from the
@@ -3490,5 +3546,138 @@ mod tests_boot_confirms_the_vmm {
             1
         );
         assert_eq!(count_vcpu_threads(std::iter::empty()), 0);
+    }
+}
+
+#[cfg(test)]
+mod tests_published_ports {
+    use super::{publish_all, unpublish_all};
+    use delonix_compute::ports::{TapSourceGrant, VmNetwork};
+    use std::sync::Mutex;
+
+    /// A VM network that records what it is asked and refuses one spec.
+    struct Recording {
+        calls: Mutex<Vec<String>>,
+        refuse: Option<&'static str>,
+    }
+
+    impl Recording {
+        fn new(refuse: Option<&'static str>) -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                refuse,
+            }
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl VmNetwork for Recording {
+        fn ensure_network(&self, _: &str) -> delonix_model::Result<()> {
+            Ok(())
+        }
+        fn is_declared(&self, _: &str) -> delonix_model::Result<bool> {
+            Ok(true)
+        }
+        fn attach_tap(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &TapSourceGrant,
+        ) -> delonix_model::Result<String> {
+            Ok("vt0".into())
+        }
+        fn lease_ip(&self, _: &str, _: &str) -> Option<String> {
+            None
+        }
+        fn detach_tap(&self, _: &str, _: Option<&str>) {}
+        fn join_argv(&self) -> Option<Vec<String>> {
+            None
+        }
+        fn publish(&self, ip: &str, spec: &str) -> delonix_model::Result<()> {
+            if self.refuse == Some(spec) {
+                return Err(delonix_model::Error::Conflict(format!("{spec} is taken")));
+            }
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("publish {ip} {spec}"));
+            Ok(())
+        }
+        fn unpublish(&self, spec: &str) {
+            self.calls.lock().unwrap().push(format!("unpublish {spec}"));
+        }
+    }
+
+    const A: &str = "127.0.0.1:8080:8000/tcp";
+    const B: &str = "127.0.0.1:8443:443/tcp";
+    const C: &str = "0.0.0.0:5353:53/udp";
+
+    /// Each port is published to the address the VM's network leases it.
+    #[test]
+    fn every_port_is_published_to_the_vm_address() {
+        let net = Recording::new(None);
+        publish_all(&net, "web", Some("10.80.0.7"), &[A.into(), B.into()]).unwrap();
+        assert_eq!(
+            net.calls(),
+            [
+                format!("publish 10.80.0.7 {A}"),
+                format!("publish 10.80.0.7 {B}")
+            ]
+        );
+    }
+
+    /// All or none: the port that fails is named, and the ones published
+    /// before it are taken back down — no half-published VM is left behind.
+    #[test]
+    fn a_refused_port_takes_the_ones_before_it_back_down() {
+        let net = Recording::new(Some(C));
+        let e = publish_all(
+            &net,
+            "web",
+            Some("10.80.0.7"),
+            &[A.into(), B.into(), C.into()],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("VM 'web'") && e.contains(C) && e.contains("is taken"),
+            "{e}"
+        );
+        assert_eq!(
+            net.calls(),
+            [
+                format!("publish 10.80.0.7 {A}"),
+                format!("publish 10.80.0.7 {B}"),
+                format!("unpublish {A}"),
+                format!("unpublish {B}"),
+            ]
+        );
+    }
+
+    /// No lease, no DNAT target: refused rather than booted unpublished.
+    #[test]
+    fn ports_without_an_address_are_refused_not_skipped() {
+        let net = Recording::new(None);
+        let e = publish_all(&net, "web", None, &[A.into()])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("VM 'web'") && e.contains("address"), "{e}");
+        assert!(net.calls().is_empty());
+        // And a VM with no ports needs no address at all.
+        publish_all(&net, "web", None, &[]).unwrap();
+    }
+
+    #[test]
+    fn unpublish_takes_every_port_down() {
+        let net = Recording::new(None);
+        unpublish_all(&net, &[A.into(), C.into()]);
+        assert_eq!(
+            net.calls(),
+            [format!("unpublish {A}"), format!("unpublish {C}")]
+        );
     }
 }

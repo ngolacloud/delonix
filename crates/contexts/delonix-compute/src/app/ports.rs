@@ -170,6 +170,21 @@ pub trait VmNetwork: Send + Sync {
     fn subnet_of(&self, _name: &str) -> Option<String> {
         None
     }
+    /// Publishes one of a VM's ports on the host (ADR-0130 D2): `spec` is the
+    /// canonical `addr:hostPort:guestPort/proto` its record keeps, `ip` the
+    /// address the guest holds on its network. The same path a container's
+    /// `-p` takes to an address on an engine network.
+    ///
+    /// Default: refused, so a network that cannot forward says so instead of
+    /// a VM that boots believing its ports reach it.
+    fn publish(&self, _ip: &str, spec: &str) -> Result<()> {
+        Err(delonix_model::Error::Unavailable(format!(
+            "publishing '{spec}' on the host: this node's VM network has no port forwarding"
+        )))
+    }
+    /// Takes one published port (`spec`, as [`Self::publish`] got it) off the
+    /// host. Best-effort, idempotent. Default: nothing to take away.
+    fn unpublish(&self, _spec: &str) {}
 }
 
 /// The VM backends a node has, as the VM use cases ask for them

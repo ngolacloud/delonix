@@ -21531,5 +21531,5 @@ msgstr "a porta {hp}/{proto} já está em uso no hospedeiro por {who} — não �
 msgid "port {hp}/{proto} is published twice for VM '{vm}'"
 msgstr "a porta {hp}/{proto} está publicada duas vezes para a VM '{vm}'"
 
-msgid "published ports recorded and held: {list} — forwarding them to the guest is not built yet (ADR-0130 P2)"
-msgstr "portas publicadas registadas e reservadas: {list} — o encaminhamento para o convidado ainda não está construído (ADR-0130 P2)"
+msgid "published ports recorded and held: {list} — the {backend} backend does not forward them to the guest yet (ADR-0130 P2)"
+msgstr "portas publicadas registadas e reservadas: {list} — o backend {backend} ainda não as encaminha para o convidado (ADR-0130 P2)"

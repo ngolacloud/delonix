@@ -164,16 +164,27 @@ fn holds(ports: &[String], host_port: &str) -> bool {
         .any(|(hp, _, _)| hp == host_port)
 }
 
-/// Until ADR-0130 P2 builds the forwarding, a published port is recorded and
-/// held but does not reach the guest: say so after a create, rather than let
-/// the operator find out from a connection that never answers.
-pub(crate) fn warn_not_forwarded(ports: &[String]) {
-    if let Some(list) = shown(ports) {
+/// On a backend whose forwarding ADR-0130 P2 has not built yet, a published
+/// port is recorded and held but does not reach the guest: say so after a
+/// create, rather than let the operator find out from a connection that never
+/// answers.
+pub(crate) fn warn_not_forwarded(vm: &delonix_compute::Vm) {
+    if forwards(&vm.backend) {
+        return;
+    }
+    if let Some(list) = shown(&vm.boot.published_ports) {
         super::output::warn(&super::po::tf(
-            "published ports recorded and held: {list} — forwarding them to the guest is not built yet (ADR-0130 P2)",
-            &[("list", &list)],
+            "published ports recorded and held: {list} — the {backend} backend does not forward them to the guest yet (ADR-0130 P2)",
+            &[("list", &list), ("backend", &vm.backend)],
         ));
     }
+}
+
+/// Whether `backend` forwards a VM's published ports to the guest: the
+/// cloud-hypervisor VM, whose tap is on the engine's network, takes the path a
+/// container's `-p` takes (ADR-0130 D2).
+fn forwards(backend: &str) -> bool {
+    backend == "cloud-hypervisor"
 }
 
 /// The published ports as `vm describe` and `vm ls` print them:
@@ -200,6 +211,15 @@ pub(crate) fn shown(ports: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-0130 P2: the cloud-hypervisor VM forwards its ports, so the
+    /// «not built yet» warning is for the backends still without it.
+    #[test]
+    fn only_a_backend_without_forwarding_is_warned_about() {
+        assert!(forwards("cloud-hypervisor"));
+        assert!(!forwards("libvirt"));
+        assert!(!forwards("proxmox"));
+    }
 
     #[test]
     fn a_record_holds_the_host_port_it_publishes_and_no_other() {
