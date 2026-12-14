@@ -52,6 +52,16 @@ pub enum Error {
     #[error("invalid config name: {0:?}")]
     InvalidConfigName(String),
 
+    /// No pipeline of that name in that namespace (ADR-0137).
+    #[error("pipeline {0}")]
+    NoSuchPipeline(String),
+
+    /// A pipeline name or namespace outside `[a-z0-9-]`, or one carrying the
+    /// `.` that separates the two in the record key — which would let one
+    /// namespace name another's record.
+    #[error("invalid pipeline name: {0:?}")]
+    InvalidPipelineName(String),
+
     /// A credential name outside `[a-z0-9._:-]`.
     #[error("invalid credential name: {0}")]
     InvalidCredentialName(String),
@@ -111,6 +121,11 @@ impl Error {
             // Security-domain code of its own — it is not a credential.
             Error::NoSuchConfig(_) => 4000,
             Error::InvalidConfigName(_) => 1000,
+            // A Pipeline is a generic, non-secret resource too (ADR-0137: every
+            // credential in it is the NAME of a `kind: Secret`), so it takes the
+            // same shared class entries as a Config rather than a domain code.
+            Error::NoSuchPipeline(_) => 4000,
+            Error::InvalidPipelineName(_) => 1000,
             Error::InvalidCredentialName(_) => 1803,
             Error::CorruptMasterKey(_) => 1804,
             Error::Vault(_) => 1805,

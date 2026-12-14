@@ -1,0 +1,467 @@
+# ADR-0137: CI runs inside the engine as `kind: Pipeline`, and it never applies
+
+- **Status:** **Accepted** (2026-12-14, by the owner) — to build, in the phases F0 to F7 with
+  the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
+  answered: D1 to D6 and D10 decided by the owner as the design was written, and D7, D8, D9 and
+  D11 confirmed by this Accept.
+- **Date:** 2026-12-14
+- **Deciders:** Walter Angolar (owner)
+- **Relates to:**
+  - ADR-0021. The pull reconciler this borrows its whole shape from — the source block, the
+    `safety` policy, the timer-fired pass that runs once and exits. After D1, the
+    `GitOpsSource` is also **the only thing that applies what a pipeline produces**.
+  - ADR-0122. The build cache is already per step: a step runs on an overlay of the stage's
+    read-only layers and its upper is the cache entry. A pipeline step reuses that verbatim;
+    there is no second cache.
+  - ADR-0123 and ADR-0127. By D2 a step is a `kind: Job`, so it inherits the Kubernetes
+    translation those ADRs built rather than needing one of its own.
+  - ADR-0120 D4. A new Kind must declare what a `Replace` destroys for good (`replace_loss`).
+  - ADR-0056. The volatile overlay of ephemeral containers, which an ephemeral per-PR
+    environment stands on.
+  - ADR-0132. A pipeline that lives on one node dies with it; the failover work is where that
+    is answered, not here.
+  - ADR-0019 (stack revision history) and `docs/gitops.md`.
+
+- **Number:** 0137, measured 2026-12-14 against every local and remote ref, every worktree, and
+  the handoff drafts. The highest taken is 0136 (`adr-0136-appliances-de-software`, a handoff
+  draft) and 0135 lives on a remote `origin/docs/adr-0135-*` branch; `main` shows only
+  0125, which is the usual trap. **Remeasure before opening the PR** — neither 0135 nor
+  0136 is merged and other sessions keep taking numbers.
+
+## Context
+
+Ten problems are named over and over by the people who run GitOps inside a confined cluster with
+GitHub Actions or GitLab CI: the CI cannot reach the cluster and the cluster cannot reach the
+Internet; secrets with no KMS to hold them; a mirrored registry and signature verification that
+wants a network; two sources of truth once the CI commits back; a green pipeline that does not
+mean a deployed change; drift that is not drift; a reconciler with cluster-wide rights that any
+merge can steer; policy that only fails at runtime; a rollback that `git revert` cannot perform;
+and the cost of operating the GitOps machinery itself.
+
+Eight of the ten are not a missing tool. They are a missing **seam**. Nothing owns building,
+admitting, applying and measuring convergence at the same time, so each of those four steps is
+green in its own system and no one can answer "is this commit live".
+
+### What already exists, measured against `main b9ab31691` (2026-12-14)
+
+| Piece | Where | What it already does |
+|---|---|---|
+| `kind: GitOpsSource` | ADR-0021 | A repository, a ref and a path resolved to a commit; the commit's SSH signature verified against a `trustedKeysRef`; `safety` with `allow`, `prune`, `maximumDeletes`, `protectedResources` and `kinds`; passes fired by a `systemd` timer that run **one** pass and exit, nothing resident; `DX-1601` refuses a hand-run apply over the stack the passes own. |
+| Per-step build cache | ADR-0122 | A step runs on an overlay of the stage's read-only layers; the upper is the cache entry. Neither a base nor a hit is copied. |
+| `kind: Image` | `examples/artifact/image.yaml` | `pull` by reference or `build` from a Delonixfile, with `pullSecret` **named** as a `kind: Secret` and never carried in the manifest. |
+| Admission and scanner | `crates/adapters/delonix-scanner/src/admission.rs` | Admission on `pull`, vulnerability scanning from local feeds, and the node's ceiling as `kind: RuntimePolicy` (`<root>/policy.json`), whose teardown is refused — only `delonix policy unset` takes it down. |
+| `kind: Job` | `domain/kinds.rs` | A run-to-completion workload, lowered to one `Pod` with `restartPolicy: OnFailure`. |
+| Secret projection | the `kind: Config` row of `domain/kinds.rs` | A `Job` reads a `Secret` through `envFrom`/`secretRef`, or as **files under `/run/secrets`** with `secretFiles`; injecting one key into one variable has no mapping and is refused by name. |
+| `kind: Environment` | `domain/kinds.rs` | Where an application is deployed: a cluster, a kubeconfig and a namespace. Already the destination of a promotion. |
+| `plan` / `drift` | the engine | Compare against the **record**, with no probe of the live node. This is the oracle a pipeline needs for "it converged". |
+| The Kind table | `domain/kinds.rs` | One Kind is described in one place; adding one without answering every column does not compile. |
+
+So the engine already knows how to **receive** desired state and how to **build** images with a
+real cache. It has never known how to **produce** desired state, nor how to close the loop back
+to whoever pressed merge.
+
+### The gap in one sentence
+
+A commit becomes an artefact in one system, the artefact becomes desired state by a human
+copying a tag, and the desired state becomes reality in a third system — and no single thing can
+be asked whether all three happened.
+
+## The four objections this has to answer first
+
+**1. A CI runner is the canonical daemon, and this engine is daemonless by design.**
+GitHub's Actions Runner Controller long-polls `api.github.com` forever; the GitLab runner holds
+a connection open. Either would break guardrail #1 outright. This ADR keeps the guardrail by
+borrowing ADR-0021's shape exactly: a `systemd` timer (`delonix-pipeline-<ns>.<name>.timer`)
+fires a pass, the pass runs one pipeline to completion and exits, and nothing stays resident
+between runs. `observe:` waits **inside the run's own process**, bounded by
+`safety.timeout`, not in a watcher that outlives it. The thing that would genuinely break the
+guardrail — holding a socket open to a forge waiting to be given work — is what D3 refuses.
+
+**2. This must not become a second apply path.**
+The engine already refuses a hand-run apply over the stack the GitOps passes own (`DX-1601`). A
+pipeline that applied would be the second writer on that stack and the refusal would have to be
+relaxed — which would undo the one property that makes the arrangement safe. **D1 closes this**:
+a pipeline writes a release record and proposes; the `GitOpsSource` pass applies. A pipeline
+with nothing to propose to does not fall back to applying; it refuses to run, by name.
+
+**3. No tenancy.**
+`metadata.namespace` on a Pipeline is a name scope and the boundary for which `Secret` a step
+may name. It is not a tenant: no per-pipeline quota, no licence, no billing, no owner field. A
+pipeline's consumption reads on its `Job`'s cgroup leaf like any other workload, through the
+surface that already exists, which owns no tenant model either.
+
+**4. The forge status write is a new egress boundary, so F6 is gated on a GO/NO-GO spike.**
+Today the node's outbound paths are the `git fetch` of a `GitOpsSource` (a shell-out) and the
+registry pull. Writing a check to `api.github.com` or a commit status to a GitLab instance is a
+third one, and the first that carries **a credential able to write to the forge**. Guardrail #5
+requires a spike before a new privilege boundary. The spike answers: does the status write reuse
+the egress discipline of the git fetch (a named `Secret`, nothing in the manifest, redacted in
+logs); and what happens when it fails — it must **not** turn a green run red, because the run
+already succeeded, and it must not be silent either (guardrail #6). Until that spike is GO, F6
+does not start, and the state is read with `delonix pipeline status`.
+
+## Decision
+
+The decision numbers are the ones the owner has been answering by, kept from the design page so
+that the trail is continuous. **All eleven are answered.** D1 to D6 and D10 were decided by the
+owner as the design was written; D7, D8, D9 and D11 were answered at their recommendation and
+confirmed by the Accept of 2026-12-14, which "What the Accept confirmed" at the end records.
+
+### The Kind, in two modes
+
+`kind: Pipeline` is one Kind with two modes, because the two deployments differ only in who owns
+the trigger and whether anything is written back.
+
+**`mode: attached`** — for a project hosted on GitHub or GitLab. The forge keeps what it is good
+at: triggers in its UI, pull requests, review, approvals and the merge button. The engine
+becomes the thing that **executes**, and the forge becomes a **client of the result**. The
+direction is what closes problem 1: **the node polls the ref; the forge never enters.** No
+registered runner, no webhook, no long-poll — the same polling a `GitOpsSource` already does,
+over the same `interval`, and it works over a read-only mirror of the repository. The inverse
+problem disappears rather than being solved: nothing on the forge needs to reach the cluster API,
+because nothing on the forge applies.
+
+**`mode: native`** — for a local project and for a site with no egress at all. The engine is the
+whole CI. The trigger comes from a local repository (`file://` is already accepted by
+`GitOpsSource`) or from `delonix pipeline run`. Steps, cache, artefacts, scanning, admission and
+promotion all happen on the node. This is also the mode that runs on the machine of whoever is
+writing the code, from the same file — which is what makes the pipeline testable before it is
+pushed.
+
+### The shape
+
+```yaml
+apiVersion: core.delonix.io/v1beta1
+kind: Pipeline
+metadata:
+  name: web
+  namespace: production
+spec:
+  mode: attached                 # attached | native
+
+  source:                        # the GitOpsSource block, unchanged (ADR-0021)
+    url: ssh://git@github.com/ngolacloud/web.git
+    ref: refs/heads/main
+    interval: 60s                # polling: ZERO inbound connections
+    secretRef: web-deploy-key
+    knownHostsRef: git-known-hosts
+    signedCommitsRequired: true  # the commit is the authorisation control
+    trustedKeysRef: web-signers
+
+  forge:                         # mode: attached only; gated on the F6 spike
+    kind: github                 # github | gitlab
+    statusRef: forge-status-token
+    checkName: delonix/pipeline
+    reportSteps: true
+
+  workspace:
+    size: 8Gi                    # the run's ephemeral volume, removed at the end
+
+  steps:
+    - name: test
+      image: ghcr.io/ngolacloud/rust-ci@sha256:ab12…
+      run: cargo test --locked
+      secretFiles: [ci-cargo-token]   # D5: files under /run/secrets, never env
+      cache: [target/]                # the ADR-0122 cache, per step
+
+    - name: build
+      needs: [test]
+      image:
+        build: { tag: "web:${commit}", file: Delonixfile }
+      produces: web@${digest}
+
+    - name: scan
+      needs: [build]
+      scan: { image: web@${digest}, failOn: high }   # D6; a stale feed refuses
+
+    - name: admit                # the REAL admission, before any apply
+      needs: [scan]
+      admit: { image: web@${digest}, against: RuntimePolicy/production }
+
+    - name: publish
+      needs: [admit]
+      publish: { to: registry.internal/ngolacloud/web, by: digest }
+      release: web               # digest + commit + provenance
+
+  propose:                       # D1: the pipeline does not apply
+    to: GitOpsSource/production
+    as: release                  # D4: release by default, commit by opt-in
+
+  observe:                       # the single end-to-end state
+    gitopsSource: production
+    until: plan-empty            # green ONLY when `plan` is empty
+    timeout: 15m
+
+  safety:                        # the GitOpsSource block, unchanged
+    allow: [Create, Update]
+    prune: false
+    maximumDeletes: 0
+    protectedResources: [Volume/*]
+    timeout: 30m
+    maxConcurrentRuns: 1
+
+  retention:
+    runs: 50
+```
+
+### D1 — The pipeline never applies (decided 2026-12-14)
+
+A pipeline proposes to a `GitOpsSource` and nothing else. With no source to propose to it
+**refuses to run**, with a named code, rather than falling back to applying on its own.
+
+One writer per stack is the property that makes this "high criticality" instead of one more
+runner holding credentials. Whoever merges remains the one who authorises, and `safety` remains
+the ceiling over what a merge can cause.
+
+Two consequences for the build:
+
+- There is **no `apply` flag to implement**, anywhere. The whole surface of permissions such a
+  flag would need does not get created.
+- **`observe:` stops being optional.** If the pipeline never applies, then without `observe:` it
+  has no way to know whether what it proposed came to exist. The phase that was "the one that
+  pays for the Kind" becomes the one without which the Kind does not work, which is why F5 comes
+  before F6.
+
+### D2 — A step is a `kind: Job` (decided 2026-12-14)
+
+A step lowers to a `kind: Job`, inheriting `restartPolicy: OnFailure`, the lowering to a `Pod`,
+the namespace, and the Kubernetes translation of ADR-0123/0127 — rather than being a bare engine
+container.
+
+A step that was not a Kind would be the seventh list `domain/kinds.rs` exists in order not to
+have. What the Pipeline keeps for itself is only the **order**: `needs` belongs to the graph,
+never to the `Job`.
+
+### D3 — The trigger is polling, and only polling (decided 2026-12-14)
+
+A pass is fired by the timer. There is no webhook receiver, in either mode, and the forge is
+never given a way in.
+
+This protects guardrail #1 rather than expressing a preference: a receiver is a listening socket,
+and a listening socket waiting to be handed work is precisely the resident process this engine
+does not have. It is also what lets `mode: attached` work over a read-only mirror of the
+repository and behind a firewall with no inbound rule at all.
+
+Two costs, accepted knowingly:
+
+- **Latency is bounded by `interval`.** A check appears on the forge up to one interval after the
+  push. `GitOpsSource` already allows 15s at the low end, and `delonix pipeline run` fires a pass
+  at once for whoever does not want to wait.
+- **One ref is cheap; every branch is not.** Polling asks the remote about one ref. Watching
+  every branch of a repository is a different query with a different cost, which is D11.
+
+### D4 — A run proposes a release record, not a commit (decided 2026-12-14)
+
+`propose.as: release` is the default; `commit` is an explicit opt-in. The commit back to the
+configuration repository is where commit loops, polluted history and races between concurrent
+pipelines come from, and none of that is worth paying by default.
+
+The honest cost, which is part of the decision rather than a footnote: with `as: release`, **the
+git tree no longer fully determines what is applied**. The manifest in the repository names a
+release and the node's release record resolves it to a digest. Measured against the four
+OpenGitOps principles that ADR-0021 holds this engine to, that weakens *versioned and immutable*
+unless it is guarded. Three guards, which the decision includes:
+
+1. A release record is append-only and named by digest. Nothing is mutated in place.
+2. The pass **refuses an unpinned release reference**. There is no `latest`.
+3. The resolved digest is written into the stack revision history (ADR-0019), so "what is live,
+   and from which commit" stays answerable from the node alone.
+
+Without those three, `as: release` trades a commit loop for an unanswerable question, which is
+the worse of the two trades.
+
+### D5 — Secrets reach a step as files (decided 2026-12-14)
+
+A step names its secrets in `secretFiles` and they arrive as files under `/run/secrets`, with
+the lifetime of the step. Asking for a secret in an environment variable is **refused by name**.
+A variable leaks into logs, into `ps`, and into the environment of every child process.
+
+With D2 beside it, this **costs no new code**: a `kind: Job` already reads a `Secret` through
+`secretFiles` into exactly that path, and already refuses by name the injection of one key into
+one variable. The Pipeline step declares `secretFiles` on the `Job` it lowers to, and that is
+the whole mechanism.
+
+### D6 — `scan` and `admit` fail the run, with `failOn: high` (decided 2026-12-14)
+
+A finding at or above `high` fails the run. A gate that warns is not a gate, and a warning that
+stops nothing is the silent failure guardrail #6 forbids.
+
+**This decision is only safe if a stale feed cannot read as a clean scan**, and that is a
+measured hazard in this project, not a hypothetical one: the `Debian:12/all.zip` feed has been
+frozen since 2024-10 while the live one is `Debian/all.zip`, and a scan against the frozen feed
+reported an image clean that was not. Under `failOn: high` that false negative stops being a bad
+report and becomes **a green run that deploys**.
+
+So feed freshness is part of the step's result, not an operational detail beside it: a feed older
+than its threshold makes the `scan` step **refuse**, naming the feed and its age, rather than
+reporting zero findings. *No findings* and *nothing to find with* must never render the same.
+
+### D7 — A step's `Job` is visible, the run owns it, and the history is the Pipeline's own record
+
+Four questions in one, and D2 is what makes them sharp: if a step is a real `kind: Job`, then a
+five-step pipeline run fifty times would leave two hundred and fifty `Job` records behind.
+
+**The step's `Job` record exists and is readable.** `get jobs` lists it, `describe` works on it,
+its logs are reachable by the path that already exists. A step whose record cannot be read is a
+silent step, which guardrail #6 forbids; and hiding it would make D2's justification false — a
+`Job` that is not a `Job` is the seventh list again. It is named `<pipeline>-<run>-<step>` in
+the Pipeline's namespace.
+
+**The run removes its own `Job`s when it ends**, and a run killed in the middle leaves them for
+the next pass of the same pipeline, which removes them before it starts: they carry that
+pipeline's name and a run id that is not the current one, so the identification needs no
+bookkeeping of its own. This deliberately does **not** route through the stack's `Action::Delete`.
+`Delete` runs only with `prune: true`, and `prune` defaults to false — making step cleanup go
+through it would force every pipeline to turn prune on, and that same switch then authorises
+pruning real resources. Leftover containers from a crashed run are not worth that.
+
+**The history is the Pipeline's own record, not a pile of `Job` records**:
+`<root>/pipelines/<ns>.<name>/runs/<run-id>.json`, append-only, one file per run, each carrying
+every step's name, image digest, exit code, duration and cache hit or miss, with the log beside
+it. `retention.runs` trims the oldest, and the log is trimmed with its run — a run record whose
+log is gone is half a record.
+
+Retention counts **runs, not days**, because a count is bounded on disk and a duration is not: a
+busy pipeline and an idle one differ by orders of magnitude under the same number of days.
+
+**`replace_loss: ReplaceLoss::Always("the run history")`** — and the refusal then reads «does not
+authorise destroying the run history», which is the enum's own shape. **The step cache is not in
+that text**, correcting an earlier draft of this ADR: an ADR-0122 cache entry is content-addressed
+and shared by whatever builds the same step, so it is not this Pipeline's to lose. A `Replace`
+therefore costs the history and nothing else, and the next run is as fast as the last.
+
+### D8 — A step image must be a digest in `attached`, a tag is tolerated in `native`
+
+Reproducibility where it counts, convenience where nothing breaks. The consequence lands in F7
+and is consistent with it: importing a workflow whose steps say `uses: actions/checkout@v4`
+refuses in `mode: attached`, because a tag is not a digest, and that refusal joins the named list
+rather than being resolved silently.
+
+### D9 — Container actions in v1; JavaScript actions are not built
+
+JavaScript actions cost node in the step image and a mirror of vendored actions, and neither is
+payable in a confined site. They are built when somebody asks by name, not before.
+
+### D10 — The Kind keeps the name `Pipeline` (decided 2026-12-14)
+
+`domain/kinds.rs` refused `Deployment` as a Kind name because "Kubernetes owns that word, and
+this engine already accepts a k8s `Deployment` verbatim in `kube play`, so the same noun would
+mean two different things in the same CLI". That argument does not reach `Pipeline`: the
+collision is with other products (Tekton, GitLab, Argo), none of whose documents this CLI ever
+loads. `Workflow` collides with Argo and `Build` is too narrow.
+
+Written down deliberately, so that the next naming review does not reopen it from nothing.
+
+### D11 — A Pipeline watches one ref in v1, not a pattern
+
+Per-PR environments need `refs/pull/*/head` on GitHub or `refs/merge-requests/*/head` on GitLab:
+a different query, a different cost against the forge, and a different answer to "how many passes
+is this". One ref keeps D3's cost bounded and measured. The pattern arrives when per-PR
+environments are actually built, which keeps problem 10 honestly partial in the meantime rather
+than promised.
+
+### The row in the Kind table
+
+| Column | Value | Why |
+|---|---|---|
+| `kind` | `"Pipeline"` | D10. |
+| `plural` | `"pipelines"` | — |
+| `short` | `&[]` | The module keeps shortnames sparse, and `pl` collides with `Pod` and `NetworkPolicy`. |
+| `api_version` | `core.delonix.io/v1beta1` | The same as `GitOpsSource`, whose shape it borrows. |
+| `in_stack` | `true` | Applied **after** `Secret` and `RuntimePolicy` and **before** `GitOpsSource`: a pipeline whose token and ceiling are not yet in place applies green and fails on its first run. |
+| `stack_group` | `"pipelines"` | This column governs the expansion, the schema, the unknown-field warning and the generated docs. Without it the Kind cannot be written inside a `kind: Stack`. |
+| `converges` | `true` | Changing `steps` or `interval` re-arms the timer; it is not "ensure present". |
+| `teardown` | `true` | Removes the timer and the record. What happens to the run history is D7. |
+| `namespaced` | yes | As on `GitOpsSource`: the namespace bounds which `Secret` a step may name. |
+| `presence` | a record | `<root>/pipelines/<ns>.<name>`, read back by `get` and `describe`. |
+| `replace_loss` | `Always("the run history")` | Required by ADR-0120 D4. The step cache is deliberately NOT in the text: an ADR-0122 entry is content-addressed and shared, so it is not this Kind's to lose (D7). |
+
+A Kind that is missing from the `hot_fields` table becomes create-only **in silence** — the
+defect `kind: Node` had, which the parity test could not see. The row above is not complete
+until `hot_fields` has its entry.
+
+### Running GitHub Actions images, honestly
+
+**No compatibility with Actions is promised.** The Actions runtime is a moving target: node
+runtimes that change major version, the `@actions/toolkit`, composite actions, the expression
+language, the `GITHUB_*` context, service containers, matrices, reusable workflows, and a `uses:`
+that resolves against the marketplace — which needs the egress that a confined site does not
+have. Saying "it runs your workflow" and then breaking on `actions/cache` is worse than saying
+nothing.
+
+What is built instead is a **step type**, not a workflow engine:
+
+- **Container actions.** `uses: docker://ghcr.io/org/linter@sha256:…` with `with:` runs honouring
+  the contract those actions actually depend on: `GITHUB_WORKSPACE` mounted on the run's
+  workspace; `GITHUB_OUTPUT`, `GITHUB_ENV` and `GITHUB_STEP_SUMMARY` as files; each `with` entry
+  as `INPUT_<NAME>`; and the workflow commands on stdout parsed. None of this is emulation — it
+  is a container with the right variables, and a container action is already a plain OCI image.
+- **The runner image as the default step image** in `mode: native`, so a local pipeline resembles
+  the hosted one without pretending to be it.
+- **`delonix pipeline import .github/workflows/ci.yml`** emits a `kind: Pipeline` and **refuses,
+  naming each one**, every construct it cannot honour: JavaScript `uses:`, `strategy.matrix`,
+  `services:`, reusable workflows, expressions with functions. That refusal list is the honest
+  product: it tells someone in ten seconds whether their workflow fits. Silently dropping any of
+  them would break guardrail #6.
+
+JavaScript actions are viable later — they need node in the step image and a mirror of vendored
+actions — and that is D9, not v1.
+
+## What this does not do
+
+- **Database migrations.** A release reverts a digest; it does not revert a schema. Out of scope
+  deliberately; the most this gives is a declared `migrate` step with a guard.
+- **Public DNS and TLS** for an ephemeral per-PR environment. Those stay in the deploy repo.
+- **Parity with the Actions marketplace.** It will never be reached, and promising it is the
+  mistake.
+- **Surviving the loss of the node.** A pipeline that lives on one node dies with it. ADR-0132.
+- **Seeing a human's hand on the node.** `plan` compares against what was declared, so a change
+  made with `kubectl` or by hand stays invisible to it. Problem 6 is reduced — a non-empty `plan`
+  now fails a run instead of colouring a dashboard — not removed.
+- **Removing the first human act with a secret.** Someone still puts the first key into the
+  node's vault. What stops is having to repeat it.
+
+## Phases, each with its gate
+
+| Phase | What lands | Gate |
+|---|---|---|
+| **F0** | This ADR, with the six open decisions answered. | The README row and `adr_status_gate.py` agree; no code. |
+| **F1** | The Kind with no execution: the row in the facts table, the `hot_fields` entry, the schema, the validator, `get pipelines`, `describe`, an example under `examples/`. | A Pipeline applies, is read back, and runs not one step. The parity test sees it as more than create-only, and `every_kind_with_a_teardown_has_answered_what_it_destroys` passes with the `Always` text of D7. |
+| **F2** | The executor: the `needs` graph, the ephemeral workspace, `run:`, redacted logs, and the ADR-0122 cache reused per step. Each step lowers to a `Job` (D2) and secrets arrive by `secretFiles` (D5), so neither needs new code. | `delonix pipeline run` runs a three-step graph; a re-run with no change hits the cache on every step. |
+| **F3** | The trigger: a `delonix-pipeline-<ns>.<name>.timer` firing a pass that runs once and exits, plus `pipeline status`, `suspend`, `resume`. One ref per pipeline (D3, D11). | No resident process and no listening socket between runs, measured, not assumed. |
+| **F4** | The supply-chain steps: `image` (reusing `kind: Image`), `scan`, `admit`, `publish by digest`, and the append-only release record with its unpinned-reference refusal (D4). | A step whose image fails admission does not run and says which rule refused it; a scan against a feed past its threshold refuses instead of reporting zero (D6). |
+| **F5** | `observe:` — the single end-to-end state. | A run is green only after the pass applied and that stack's `plan` is empty; a `plan` that stays non-empty turns the run red within `timeout` and names the resource. |
+| **F6** | The forge: a check on GitHub, a commit status on GitLab, with a minimum-scope token. **Gated on the objection-4 spike.** | A failed status write does not change the run's result and is still reported. |
+| **F7** | Actions compatibility: `uses: docker://` with the container-action contract, and `pipeline import` with its refusal list. | A real workflow imports, and every construct that does not fit is named rather than dropped. |
+
+Each new CLI leaf (`pipeline run`, `status`, `suspend`, `resume`, `import`) needs its four records
+in the documentation gates.
+
+## The acceptance criterion
+
+A commit pushed to a watched ref produces, with nobody at a keyboard and **no inbound connection
+to the node**: an image admitted by the node's own policy, a release record naming its digest and
+its commit, an applied stack whose `plan` is empty, and a status on the forge that says so. If
+any one of those fails, the run is red and names which one, and the previous release is still
+serving.
+
+## What the Accept confirmed (2026-12-14)
+
+Seven decisions were already the owner's (D1 to D6 and D10) and the Accept did not revisit them.
+What it confirmed is the four that had been answered at their recommendation:
+
+- **D7** — a step's `Job` is visible and named `<pipeline>-<run>-<step>`; the run removes its own,
+  a crashed run's leftovers go to the next pass, cleanup does not borrow `Delete`/`prune`; the
+  history is `<root>/pipelines/<ns>.<name>/runs/<run-id>.json`, append-only, trimmed by a count of
+  runs; `replace_loss` is `Always("the run history")` and not the shared step cache.
+- **D8** — a digest is required in `mode: attached`, a tag tolerated in `native`.
+- **D9** — container actions in v1, JavaScript actions not built.
+- **D11** — one ref in v1, a ref pattern only when per-PR environments are built.
+
+F0 is this document and it is closed. **F1 may start**, with D7 fixing what the facts row's
+`replace_loss` states — `Always("the run history")`, and not the shared step cache.
+
+Two acts stay with the owner before any code is written, and neither is this document's to
+perform: `allowLegacyEdits` in `.reversa/reversa-config.json` is `false`, so nothing can be
+written outside the Reversa folders; and the work-in-progress ceiling already holds three
+worktrees, so `gitflow start` refuses a fourth.

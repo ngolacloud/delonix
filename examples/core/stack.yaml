@@ -349,3 +349,20 @@ spec:
           url: file:///srv/git/web-infra.git
           ref: refs/heads/main
           path: environments/production
+
+  # A stack can carry its own CI (ADR-0137). The pipeline NEVER applies: it
+  # proposes to the `gitopsSources` entry above, which is what applies.
+  pipelines:
+    - name: web-ci
+      spec:
+        mode: native
+        source:
+          url: file:///srv/git/web.git
+          ref: refs/heads/main
+          interval: 60s
+        steps:
+          - name: test
+            image: alpine:3.19
+            run: ./scripts/test.sh
+        propose:
+          to: GitOpsSource/web-infra

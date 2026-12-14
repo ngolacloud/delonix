@@ -8,6 +8,44 @@ msgstr ""
 "Language: pt_AO\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
+# ---- kind: Pipeline (ADR-0137 F1) ------------------------------------------
+
+msgid "Pipeline '{name}': source.ref is one ref, not a pattern — a ref pattern arrives with per-PR environments (ADR-0137 D11)"
+msgstr "Pipeline '{name}': source.ref é uma ref, não um padrão — o padrão de refs chega com os ambientes por PR (ADR-0137 D11)"
+
+msgid "Pipeline '{name}': forge is for mode: attached — a native pipeline writes status nowhere"
+msgstr "Pipeline '{name}': forge é para mode: attached — um pipeline nativo não escreve estado em lado nenhum"
+
+msgid "Pipeline '{name}': no steps"
+msgstr "Pipeline '{name}': sem passos"
+
+msgid "Pipeline '{name}': two steps named '{step}'"
+msgstr "Pipeline '{name}': dois passos chamados '{step}'"
+
+msgid "Pipeline '{name}', step '{step}': secretEnv is refused — a secret reaches a step as a file under /run/secrets, named in secretFiles (ADR-0137 D5)"
+msgstr "Pipeline '{name}', passo '{step}': secretEnv é recusado — um segredo chega a um passo como ficheiro em /run/secrets, nomeado em secretFiles (ADR-0137 D5)"
+
+msgid "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)"
+msgstr "Pipeline '{name}', passo '{step}': mode: attached exige um digest de imagem, '{image}' é uma tag (ADR-0137 D8)"
+
+msgid "Pipeline '{name}', step '{step}': needs '{missing}', which is not a step of this pipeline"
+msgstr "Pipeline '{name}', passo '{step}': depende de '{missing}', que não é um passo deste pipeline"
+
+msgid "Pipeline '{name}', step '{step}': needs itself"
+msgstr "Pipeline '{name}', passo '{step}': depende de si próprio"
+
+msgid "Pipeline '{name}': the steps form a cycle: {cycle}"
+msgstr "Pipeline '{name}': os passos formam um ciclo: {cycle}"
+
+msgid "pipeline/{name}: created, {steps} steps, nothing runs yet (ADR-0137 F1)"
+msgstr "pipeline/{name}: criado, {steps} passos, ainda não corre nada (ADR-0137 F1)"
+
+msgid "pipeline/{name}: updated, {steps} steps"
+msgstr "pipeline/{name}: actualizado, {steps} passos"
+
+msgid "pipeline '{name}' removed"
+msgstr "pipeline '{name}' removido"
+
 # ---- help: comandos de topo (main.rs) --------------------------------------
 
 msgid "Delonix Engine — a daemonless, rootless-first container & microVM engine (kernel-native, Rust). The open-source engine that powers Delonix."
@@ -4685,6 +4723,9 @@ msgstr "uma cópia de segurança"
 
 msgid "the data in a volume"
 msgstr "os dados de um volume"
+
+msgid "the run history"
+msgstr "o histórico das corridas"
 
 msgid "a VM's disk"
 msgstr "o disco de uma VM"
