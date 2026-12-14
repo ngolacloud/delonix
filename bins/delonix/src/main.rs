@@ -2077,6 +2077,7 @@ fn run() -> Result<()> {
     // provider may not reach the cgroup adapter, so the composition root hands
     // it over. Without it, every Cloud Hypervisor VM would be refused (DX-6515).
     delonix_vm::set_process_leaves(Box::new(delonix_linux::HostProcessLeaves));
+    delonix_compute::vm_registry::set_port_relay(Box::new(cmd::vm_publish::PortRelay));
     match cli.cmd {
         Cmd::Container { action } => cmd::container::run(action),
         // Docker/Podman root verbs — forward into the SAME group handler with
@@ -2286,7 +2287,7 @@ fn run() -> Result<()> {
             timeout_ms,
         } => cmd::vm::run_probe_ports(&ip, &ports, timeout_ms),
         Cmd::IngressProxy { config } => cmd::ingress_proxy::run(&config),
-        Cmd::VmPortForward { config } => delonix_vm::port_forward::run(&config),
+        Cmd::VmPortForward { config } => cmd::vm_publish::run_port_forward(&config),
         Cmd::Swarm { .. } => docker_api_shim("swarm"),
         Cmd::Node { .. } => docker_api_shim("node"),
         Cmd::Service { .. } => docker_api_shim("service"),

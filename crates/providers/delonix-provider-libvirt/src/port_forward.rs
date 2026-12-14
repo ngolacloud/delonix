@@ -19,13 +19,14 @@
 //! libvirt itself runs per VM in user mode.
 //!
 //! The relay is `delonix vm-port-forward --config <file>`, started by `boot`
+//! through the launcher the `delonix` binary registers (`PortRelayLauncher`)
 //! BEFORE the domain starts (so a port already taken fails the boot with
 //! nothing running) and killed by `stop`. It binds every port or none, and
 //! asks for the guest's address when a connection arrives, not when it starts:
 //! a nat guest gets its address from DHCP after it boots.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -141,32 +142,20 @@ pub(crate) fn spawn(vmdir: &Path, target: &Target, ports: &[String]) -> Result<(
     let body = serde_json::to_vec(&config_json(target, ports)).map_err(|e| fail(e.to_string()))?;
     delonix_host::write_atomic_mode(&cfg_path, &body, Some(0o600))
         .map_err(|e| fail(format!("writing {}: {e}", cfg_path.display())))?;
-    let exe = delonix_node::own_exe().map_err(|e| fail(e.to_string()))?;
+    let Some(launcher) = delonix_compute::vm_registry::port_relay() else {
+        let _ = std::fs::remove_file(&cfg_path);
+        return Err(fail(format!(
+            "this process cannot start the relay (only the `delonix` CLI runs `{SUBCOMMAND}`)"
+        )));
+    };
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)
         .map_err(|e| fail(format!("{}: {e}", log_path.display())))?;
-
-    use std::os::unix::process::CommandExt;
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.arg(SUBCOMMAND)
-        .arg("--config")
-        .arg(&cfg_path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::from(log));
-    // SAFETY: setsid only, post-fork and pre-exec: the relay leaves the CLI's
-    // session so it outlives this command, like the host `ingress-proxy`.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| fail(format!("{} {SUBCOMMAND}: {e}", exe.display())))?;
+    let mut child = launcher
+        .launch(&cfg_path, log)
+        .map_err(|e| fail(format!("{SUBCOMMAND}: {e}")))?;
     let Some(out) = child.stdout.take() else {
         let _ = child.kill();
         return Err(fail("no pipe to the relay".into()));
@@ -341,7 +330,7 @@ fn serve_tcp(l: TcpListener, guest: u16, addr: Arc<Address>) {
             let upstream = match connect(&addr, guest) {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("tcp {guest}: {e}");
+                    tracing::warn!(guest, error = %e, "tcp: no connection to the guest");
                     return;
                 }
             };
@@ -379,7 +368,7 @@ fn serve_udp(s: UdpSocket, guest: u16, addr: Arc<Address>) {
             Some(u) => u,
             None => {
                 let Some(ip) = addr.get(false) else {
-                    eprintln!("udp {guest}: the guest has no address yet");
+                    tracing::warn!(guest, "udp: the guest has no address yet");
                     continue;
                 };
                 let local: SocketAddr = if ip.is_ipv4() {
@@ -418,52 +407,46 @@ fn serve_udp(s: UdpSocket, guest: u16, addr: Arc<Address>) {
     }
 }
 
-/// The body of `delonix vm-port-forward --config <file>`: binds every port,
-/// prints `ready` (or `error: <why>`) on stdout for `boot`, then serves.
-pub fn run(config: &Path) -> delonix_model::Result<()> {
-    let fail = |m: String| -> delonix_model::Result<()> {
-        println!("error: {m}");
-        Err(Error::Command {
-            context: SUBCOMMAND,
-            message: m,
-        }
-        .into())
-    };
-    let raw = match std::fs::read(config) {
-        Ok(r) => r,
-        Err(e) => return fail(format!("{}: {e}", config.display())),
-    };
-    let Some((target, ports)) = serde_json::from_slice(&raw)
+/// A relay that holds every port of its VM and has not started serving yet.
+pub struct Relay {
+    bound: Vec<Bound>,
+    target: Target,
+    ports: Vec<String>,
+}
+
+/// The first half of `delonix vm-port-forward --config <file>`: reads the
+/// configuration `boot` wrote and binds every port, or none — the reason is
+/// what the CLI hands back to `boot` on stdout.
+pub fn prepare(config: &Path) -> Result<Relay, String> {
+    let raw = std::fs::read(config).map_err(|e| format!("{}: {e}", config.display()))?;
+    let (target, ports) = serde_json::from_slice(&raw)
         .ok()
         .and_then(|v: serde_json::Value| parse_config(&v))
-    else {
-        return fail(format!("{}: not a relay configuration", config.display()));
-    };
-    let bound = match forwards(&ports).and_then(|f| bind_all(&f)) {
-        Ok(b) => b,
-        Err(e) => return fail(e),
-    };
-    println!("ready");
-    let _ = std::io::stdout().flush();
-    // `boot` stops reading after that line: from here stdout must never be
-    // written again, or the next write would fail on a closed pipe.
-    if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
-        use std::os::unix::io::AsRawFd;
-        // SAFETY: dup2 onto fd 1 of two fds this process owns.
-        unsafe { libc::dup2(null.as_raw_fd(), 1) };
-    }
-    eprintln!("forwarding {} to VM '{}'", ports.join(", "), target.name);
-    serve(
+        .ok_or_else(|| format!("{}: not a relay configuration", config.display()))?;
+    let bound = forwards(&ports).and_then(|f| bind_all(&f))?;
+    Ok(Relay {
         bound,
-        Arc::new(Address::new(Box::new(move || resolve(&target)))),
-    );
-    Ok(())
+        target,
+        ports,
+    })
+}
+
+impl Relay {
+    /// Serves every port until the process is killed.
+    pub fn serve(self) {
+        tracing::info!(vm = %self.target.name, ports = %self.ports.join(", "), "forwarding");
+        let target = self.target;
+        serve(
+            self.bound,
+            Arc::new(Address::new(Box::new(move || resolve(&target)))),
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
+    use std::io::{Read, Write};
 
     fn echo_tcp() -> SocketAddr {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -611,6 +594,32 @@ mod tests {
         c.read_exact(&mut got).unwrap();
         assert_eq!(&got, b"pong");
         assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// A process that registered no launcher (the node API's binary, a test)
+    /// refuses the ports by name and leaves no configuration behind.
+    #[test]
+    fn without_a_registered_launcher_the_relay_is_refused_by_name() {
+        let dir = std::env::temp_dir().join(format!("dlx-pf-nl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = Target {
+            uri: "qemu:///system".into(),
+            name: "web".into(),
+            mac: "52:54:00:aa:bb:cc".into(),
+            lease_floor: None,
+            static_ip: None,
+        };
+        let e = spawn(&dir, &t, &["127.0.0.1:8080:80/tcp".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("cannot start the relay") && e.contains("127.0.0.1:8080:80/tcp"),
+            "{e}"
+        );
+        assert!(!files(&dir, "web").0.exists());
+        // Nothing to forward: nothing asked of the launcher.
+        spawn(&dir, &t, &[]).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

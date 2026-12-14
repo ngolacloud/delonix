@@ -446,6 +446,23 @@ pub fn image_defaults(
 static PROCESS_LEAVES: std::sync::OnceLock<Box<dyn crate::ports::ProcessLeaves>> =
     std::sync::OnceLock::new();
 
+/// The process that can start a published-port relay, registered once per
+/// process by the `delonix` composition root. Absent: a VM that needs a relay is
+/// refused by name, never booted with ports that reach nothing.
+static PORT_RELAY: std::sync::OnceLock<Box<dyn crate::ports::PortRelayLauncher>> =
+    std::sync::OnceLock::new();
+
+/// Registers the [`PortRelayLauncher`](crate::ports::PortRelayLauncher). First
+/// registration wins, same rule as [`set_network`].
+pub fn set_port_relay(launcher: Box<dyn crate::ports::PortRelayLauncher>) {
+    let _ = PORT_RELAY.set(launcher);
+}
+
+/// The registered relay launcher, or `None` when this process registered none.
+pub fn port_relay() -> Option<&'static dyn crate::ports::PortRelayLauncher> {
+    PORT_RELAY.get().map(|p| p.as_ref())
+}
+
 /// Registers the node's [`ProcessLeaves`](crate::ports::ProcessLeaves). First
 /// registration wins, same rule as [`set_network`].
 pub fn set_process_leaves(leaves: Box<dyn crate::ports::ProcessLeaves>) {

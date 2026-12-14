@@ -190,6 +190,59 @@ fn forwards(backend: &str) -> bool {
     matches!(backend, "cloud-hypervisor" | "libvirt")
 }
 
+/// Runs this binary as the published-port relay of a libvirt nat VM (ADR-0130
+/// D2): registered by `main`, so the provider never re-runs "its own binary"
+/// — in another process that would be another program.
+pub(crate) struct PortRelay;
+
+impl delonix_compute::ports::PortRelayLauncher for PortRelay {
+    fn launch(&self, config: &Path, log: std::fs::File) -> std::io::Result<std::process::Child> {
+        use std::os::unix::process::CommandExt;
+        let exe = delonix_node::own_exe()?;
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg(delonix_vm::port_forward::SUBCOMMAND)
+            .arg("--config")
+            .arg(config)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::from(log));
+        // SAFETY: setsid only, post-fork and pre-exec: the relay leaves the
+        // CLI's session so it outlives this command, like the host `ingress-proxy`.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        cmd.spawn()
+    }
+}
+
+/// `delonix vm-port-forward --config <file>`: the relay `PortRelay` starts.
+/// It tells `boot` on stdout whether it holds every port (`ready`, or
+/// `error: <why>`), then serves until it is killed.
+pub(crate) fn run_port_forward(config: &Path) -> Result<()> {
+    use std::io::Write;
+    let relay = match delonix_vm::port_forward::prepare(config) {
+        Ok(r) => r,
+        Err(why) => {
+            println!("error: {why}");
+            return Err(Error::Invalid(why));
+        }
+    };
+    println!("ready");
+    let _ = std::io::stdout().flush();
+    // `boot` stops reading after that line: stdout must never be written
+    // again, or the next write would fail on a closed pipe.
+    if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: dup2 onto fd 1 of two fds this process owns.
+        unsafe { libc::dup2(null.as_raw_fd(), 1) };
+    }
+    relay.serve();
+    Ok(())
+}
+
 /// The published ports as `vm describe` and `vm ls` print them:
 /// `127.0.0.1:8080→8000/tcp`, comma-separated; `None` when there are none.
 pub(crate) fn shown(ports: &[String]) -> Option<String> {
