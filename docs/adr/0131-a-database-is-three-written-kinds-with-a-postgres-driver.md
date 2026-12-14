@@ -464,8 +464,10 @@ takes the timer path for itself, putting `watch` mode out of its own scope on th
 nobody had produced that evidence. So D3 does not contradict ADR-0021 and does not supersede it;
 it triggers the clause ADR-0021 pointed at.
 
-Therefore this ADR does not grant the watchdog. It records what the watchdog's own ADR has to
-carry, which is a database's answer to the question nobody had the evidence for:
+Therefore this ADR does not grant the watchdog. That is **ADR-0132**, written the same day and
+proposed separately, which carries the evidence and answers the questions below; this section
+records what it had to carry, which is a database's answer to the question nobody had the
+evidence for:
 
 - what the timer cannot resolve: a 30-second pass cannot promote a standby inside a failover
   budget measured in seconds, and lengthening the pass is not an option for anything else;
@@ -476,8 +478,10 @@ carry, which is a database's answer to the question nobody had the evidence for:
 - what happens to every other Kind while a resident process exists on the host, which is the
   part the guardrail is really protecting.
 
-Until that ADR is accepted and built, `failover: automatic` on `backend: engine` is refused by
-name, with the refusal naming the missing ADR rather than pretending the field is unsupported.
+Until ADR-0132 is accepted and built, `failover: automatic` on `backend: engine` is refused by
+name, with the refusal naming it rather than pretending the field is unsupported. ADR-0132 also
+adds two fields to the block below, `highAvailability.witness` and `failoverBudget`, which is
+why it and not this ADR owns their shape.
 **F5 below is blocked on it**, and is the only phase that is blocked on something outside this
 ADR.
 
@@ -554,9 +558,9 @@ Answered 2026-12-14, and written into the decision above:
   everywhere would push people to create the role by hand, outside the engine, where drift
   cannot see it at all.
 - **D3 — `failover: automatic` is to work on `backend: engine` as well**, with a watchdog of
-  the engine's own. That watchdog needs its own ADR carrying the evidence `AGENTS.md` asks for;
-  until then the field is refused by name on `engine`. See «the watchdog this ADR does not grant
-  itself».
+  the engine's own. That watchdog is **ADR-0132**, which carries the evidence `AGENTS.md` asks
+  for; until it is built the field is refused by name on `engine`. See «the watchdog this ADR
+  does not grant itself».
 - **D6 — `mode: sharded` is specified here and built last** (F7), after `single` and `cluster`
   are proved. The shape is fixed now, while nobody is writing these documents yet.
 - **D11 — `restoreFrom` is in v1**, with no `anonymize` list.
@@ -571,7 +575,7 @@ Answered 2026-12-14, and written into the decision above:
 | F2 | the **three** table rows, the update classes for all three, the schema, the `pt.po` catalog, `cli_baseline.tsv` and the four records a new CLI leaf needs | the Kind-table tests; the catalog coverage gate |
 | F3 | `backend: external`: the generated Config and Secret, the two Services, `Dependency` learning both Kinds | a consumer reaches a foreign server with no credential written in its own document |
 | F4 | `backend: engine`, `mode: single`: `DatabaseServer` roles, `access`, `defaultLocale` and `parameters` with the reload/restart classifier; `Database` with its `dbName`, `owner`, `locale`, `extensions` and `grants`; `DatabasePooler` and the `via` that points at it | `plan` prints the three classes and refuses the fourth |
-| F5 | `mode: cluster`: replicas, synchronous commit, lag, `promote`/`switchover`, `maintenanceWindow` enforcement. `failover: automatic` on `engine` is **blocked on the watchdog ADR** (D3) and ships after it | a measured promotion with zero lost transactions under `synchronous: quorum` |
+| F5 | `mode: cluster`: replicas, synchronous commit, lag, `promote`/`switchover`, `maintenanceWindow` enforcement. `failover: automatic` on `engine` is **blocked on ADR-0132** (D3) and ships after it | a measured promotion with zero lost transactions under `synchronous: quorum` |
 | F6 | `backup` with its `Bucket` destination, `verify`, and `restoreFrom` with point-in-time and staging fork (D11, no `anonymize`) | a restore that is verified by the engine, not by the operator |
 | F7 | `backend: kubernetes` (operator-backed, `failover: automatic`), then `mode: sharded` | — |
 
@@ -596,8 +600,8 @@ ADR-0115 §3 says is exactly how a Kind becomes create-only without anyone notic
   what it means everywhere else, that a team can hold a database without holding the server, and
   that one pooler can front a fleet instead of one per server.
 - D3 puts a resident watchdog on the roadmap, which is the largest thing this ADR touches and
-  the one it does not decide: it belongs to an ADR of its own, with the evidence `AGENTS.md`
-  requires. This ADR's contribution is to state precisely what that evidence must answer.
+  the one it does not decide: it is ADR-0132, with the evidence `AGENTS.md` requires. This ADR's
+  contribution was to state precisely what that evidence had to answer.
 - The engine takes on an opinion about PostgreSQL versions, collation providers and parameter
   classes. That opinion is data (tables, per driver), so a second driver does not rewrite the
   Kind; but it is maintenance this repo did not have before, and it is the honest price of the
