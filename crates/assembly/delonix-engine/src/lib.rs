@@ -191,6 +191,120 @@ impl Engine {
         })
     }
 
+    /// What this node's workloads have actually CONSUMED, as the MCP's
+    /// `finops.usage` publishes it (ADR-0129 F4).
+    ///
+    /// Quantities, never a price: core-seconds and byte-seconds, which is what a
+    /// consumption bill is computed FROM and not the bill itself — pricing lives
+    /// above this repo (guardrail #2). The rows come from
+    /// `delonix_linux::finops::rows`, the same function `delonix system finops`
+    /// prints, so the agent and the operator can never read different numbers.
+    ///
+    /// Carries no timestamp: the INTERFACE stamps what it serves (the MCP adds
+    /// `sampled_at_unix_ms`, as it already does for `workload.usage`), and the
+    /// engine does not take a dependency on the clock crate to repeat it.
+    ///
+    /// Reads the ledger and nothing else: it does NOT take a sample. A ledger
+    /// nobody is writing answers honestly — every row says `unmeasured` with its
+    /// reason — because an agent that cannot tell "idle" from "unmetered" will
+    /// confidently recommend shrinking a workload nobody ever measured.
+    pub fn finops_usage(&self) -> serde_json::Value {
+        let root = self.root();
+        let all = self.containers().list().unwrap_or_default();
+        json!({
+            "schema": "delonix.finops.usage/v1",
+            "counters": "cumulative; two samples give a quantity, one gives nothing",
+            "quantities": "core-seconds and byte-seconds — quantities, never a price",
+            "metering": if root.join("finops").join("usage").is_dir() {
+                "a ledger exists on this node"
+            } else {
+                "NOTHING has been metered on this node yet: run `delonix system finops --install-timer`"
+            },
+            "workloads": delonix_linux::finops::rows(root, &all),
+        })
+    }
+
+    /// What the deterministic passes WOULD do about it, as the MCP's
+    /// `finops.recommend` publishes it (ADR-0129 F4).
+    ///
+    /// Two halves, and they answer different questions. The `findings` are the
+    /// `DLX-FIN-nnn` right-sizing verdicts — what the DECLARED ceilings should
+    /// be, which only a human or a manifest can change. The `plan` is what the
+    /// reclaim pass would turn on the two soft cgroup knobs right now, which
+    /// `finops.apply` carries out. Neither half is applied here: this call
+    /// changes nothing.
+    ///
+    /// `plan` is empty on a node with no ledger, and that is not the same as
+    /// "nothing to do" — read `metering` in `finops_usage` before believing an
+    /// empty plan.
+    pub fn finops_recommend(&self) -> serde_json::Value {
+        use delonix_linux::{finops_advice, finops_reclaim, regulate};
+        let root = self.root();
+        let all = self.containers().list().unwrap_or_default();
+        let windows = finops_advice::collect(root, &all);
+        let findings = finops_advice::advise(&windows);
+
+        let running: Vec<_> = all.iter().filter(|c| c.pid.is_some()).cloned().collect();
+        // A ZERO window: reclaim needs the live knob values and `memory.current`,
+        // not a CPU share — its idle verdict comes from the ledger, which no
+        // one-second window could see.
+        let mut workloads = regulate::sample(&running, std::time::Duration::ZERO);
+        for w in &mut workloads {
+            w.original_weight = regulate::recorded_original(root, &w.id);
+            w.memory_regulated = regulate::memory_is_regulated(root, &w.id);
+        }
+        let candidates: Vec<finops_reclaim::Candidate> = workloads
+            .iter()
+            .map(|w| {
+                let window = windows.iter().find(|x| x.id == w.id);
+                finops_reclaim::Candidate {
+                    workload: w.clone(),
+                    idle_over_the_window: window
+                        .map(|x| {
+                            finops_advice::advise_one(x)
+                                .iter()
+                                .any(|a| a.id == "DLX-FIN-006")
+                        })
+                        .unwrap_or(false),
+                    working_now: window
+                        .and_then(|x| finops_advice::latest_rate(&x.samples))
+                        .map(|cores| cores > finops_advice::IDLE_CORES)
+                        .unwrap_or(false),
+                    declared_memory: window.and_then(|x| x.declared_memory),
+                }
+            })
+            .collect();
+
+        json!({
+            "schema": "delonix.finops.recommend/v1",
+            "applied": false,
+            // Rendered in English, for the reason `host_resources` gives: the
+            // stable `id` is for machines, the sentence for humans, and only the
+            // CLI knows which language to render a template in.
+            "findings": findings.iter().map(|f| json!({
+                "id": f.id,
+                "subject": f.subject,
+                "severity": f.severity.as_str(),
+                "class": f.class.as_str(),
+                "gates": f.class.gates(),
+                "finding": f.finding.render(),
+                "action": f.action.as_ref().map(|a| a.render()),
+            })).collect::<Vec<_>>(),
+            "plan": finops_reclaim::plan(root, &candidates).iter().map(|a| match a {
+                regulate::Action::Throttle { id, name, knob, from, to, reason } => json!({
+                    "action": "squeeze", "id": id, "name": name, "knob": knob.as_str(),
+                    "from": from, "to": to, "reason": reason,
+                }),
+                regulate::Action::Restore { id, name, knob, to, reason } => json!({
+                    "action": "release", "id": id, "name": name, "knob": knob.as_str(),
+                    "to": to, "reason": reason,
+                }),
+            }).collect::<Vec<_>>(),
+            "knobs": ["cpu.weight", "memory.high"],
+            "never_touched": ["memory.max", "cpu.max", "the process itself"],
+        })
+    }
+
     /// A point-in-time [`DashSummary`] — engine-wide counts, cgroup memory, and
     /// (optionally) per-container network totals and the per-area disk walk
     /// (R3f-B). The single place that aggregates "how much is this node using",
