@@ -56,7 +56,7 @@ pending until the VM boots with it.
 |---|---|
 | an engine network (cloud-hypervisor) | the path a container's `-p` already takes to an address on the same network |
 | libvirt `nat` / `bridge` | a DNAT on the host to the VM's address |
-| libvirt `user` | the user-mode network's own host forward (QEMU `hostfwd`), set when the VM is defined |
+| libvirt `user` | the user-mode network's own host forward (libvirt's `<portForward>`, which exists only on its `passt` backend — the SLIRP backend has none), set when the VM is defined |
 
 The operator writes the same `--publish` whatever the mode.
 
