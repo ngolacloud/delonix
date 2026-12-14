@@ -1486,6 +1486,12 @@ pub enum VmCmd {
         /// Remove an extra NIC by its MAC — hot-detached on a running VM where the backend proves it, else at the next boot (ADR-0068 D10).
         #[arg(long = "nic-rm", value_name = "MAC")]
         nic_rm: Vec<String>,
+        /// Publish another guest port on the host, the spelling of `vm create --publish` (repeatable). Recorded at once; a running VM gets it at its next boot (ADR-0130 D1)
+        #[arg(long = "publish-add", value_name = "SPEC")]
+        publish_add: Vec<String>,
+        /// Stop publishing a port, named by `hostPort[/proto]`, `hostIp:hostPort` or the whole spec (repeatable). Applied before `--publish-add`; a running VM keeps it until its next boot
+        #[arg(long = "publish-rm", value_name = "PORT")]
+        publish_rm: Vec<String>,
     },
     /// Move a VM to another node of its cluster — same VM, same record.
     ///
@@ -3371,6 +3377,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             &base,
             super::vm_publish::Asked::Manifest(name),
             &spec.ports,
+            &[],
         )?;
         let (disk, image_meta) = resolve_vm_disk(&images, name, &spec, base_dir)?;
         // The image's own `VCPUS`/`MEMORY`/`HYPERVISOR`, applied only where the
@@ -3775,8 +3782,12 @@ pub fn run(action: VmCmd) -> Result<()> {
             )?;
             // A host port another holder has is refused here, before the
             // image is resolved or a byte is written (ADR-0130 D3).
-            let published_ports =
-                super::vm_publish::resolve(&base, super::vm_publish::Asked::Flag(&name), &publish)?;
+            let published_ports = super::vm_publish::resolve(
+                &base,
+                super::vm_publish::Asked::Flag(&name),
+                &publish,
+                &[],
+            )?;
             // No --disk: the single golden VM image (same resolution as
             // `cluster kubeadm` — 0 or several images give a clear error, never
             // a blind choice). When `--disk` names a KNOWN local image (or
@@ -4596,8 +4607,31 @@ pub fn run(action: VmCmd) -> Result<()> {
             nic_add,
             disk_rm,
             nic_rm,
+            publish_add,
+            publish_rm,
         } => {
             let wait = std::time::Duration::from_secs(wait_secs);
+            let ports_asked = !publish_add.is_empty() || !publish_rm.is_empty();
+            if ports_asked {
+                let (vm, pending) =
+                    super::vm_publish::update(&base, &name, &publish_add, &publish_rm)?;
+                let list = super::vm_publish::shown(vm.next_published_ports())
+                    .unwrap_or_else(|| super::po::t("none").to_string());
+                println!(
+                    "{}",
+                    if pending {
+                        super::po::tf(
+                            "{name}: published ports → {list} (from the next boot; until then it keeps what it has)",
+                            &[("name", &name), ("list", &list)],
+                        )
+                    } else {
+                        super::po::tf(
+                            "{name}: published ports → {list}",
+                            &[("name", &name), ("list", &list)],
+                        )
+                    }
+                );
+            }
             let changes = device_changes(&disk_add, &nic_add, &disk_rm, &nic_rm)?;
             // A hot-added host block device is passthrough into a RUNNING
             // guest — the same hole `vm create --device` and a manifest's
@@ -4641,6 +4675,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                     && nic_add.is_empty()
                     && disk_rm.is_empty()
                     && nic_rm.is_empty()
+                    && !ports_asked
                 {
                     // The engine's own refusal names what to give.
                     delonix_vm::update(&base, &name, None, None, wait)?;
@@ -6862,6 +6897,14 @@ fn describe_one(
     d.sub_opt(
         "Published",
         super::vm_publish::shown(&vm.boot.published_ports),
+    );
+    // A change recorded while the VM ran (ADR-0130 D1): shown as pending until
+    // the VM boots with it. `none` when the change removes every port.
+    d.sub_opt(
+        "Published (next boot)",
+        vm.pending_published_ports.as_deref().map(|p| {
+            super::vm_publish::shown(p).unwrap_or_else(|| super::po::t("none").to_string())
+        }),
     );
 
     if vm.status == delonix_model::records::Status::Running {

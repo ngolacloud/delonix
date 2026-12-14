@@ -21728,6 +21728,24 @@ msgstr "no ambiente staging que o cluster.yaml dele declara"
 msgid "into a cluster you name"
 msgstr "num cluster que nomeias"
 
+msgid "Publish another guest port on the host, the spelling of `vm create --publish` (repeatable). Recorded at once; a running VM gets it at its next boot (ADR-0130 D1)"
+msgstr "Publica mais uma porta do convidado no hospedeiro, na grafia do `vm create --publish` (repetível). Fica registada logo; uma VM a correr recebe-a no próximo arranque (ADR-0130 D1)"
+
+msgid "Stop publishing a port, named by `hostPort[/proto]`, `hostIp:hostPort` or the whole spec (repeatable). Applied before `--publish-add`; a running VM keeps it until its next boot"
+msgstr "Deixa de publicar uma porta, nomeada por `hostPort[/proto]`, `hostIp:hostPort` ou pela especificação inteira (repetível). Aplica-se antes do `--publish-add`; uma VM a correr mantém-na até ao próximo arranque"
+
+msgid "VM '{vm}' does not publish '{spec}' — `delonix vm describe {vm}` lists its ports"
+msgstr "a VM '{vm}' não publica '{spec}' — o `delonix vm describe {vm}` lista as suas portas"
+
+msgid "port {hp}/{proto} is already published by VM '{vm}' — remove it first with `--publish-rm {hp}`"
+msgstr "a porta {hp}/{proto} já é publicada pela VM '{vm}' — retire-a primeiro com `--publish-rm {hp}`"
+
+msgid "{name}: published ports → {list}"
+msgstr "{name}: portas publicadas → {list}"
+
+msgid "{name}: published ports → {list} (from the next boot; until then it keeps what it has)"
+msgstr "{name}: portas publicadas → {list} (a partir do próximo arranque; até lá mantém as que tem)"
+
 msgid "Publish a guest port on the host: `[hostIp:]hostPort:guestPort[/tcp|udp]`, the spelling of `container run -p` (repeatable); the host IP defaults to 127.0.0.1. Recorded and shown by `vm describe`; a host port another VM, a container or a host process holds is refused (ADR-0130)"
 msgstr "Publica uma porta do convidado no hospedeiro: `[hostIp:]hostPort:guestPort[/tcp|udp]`, a grafia do `container run -p` (repetível); o IP do hospedeiro é 127.0.0.1 por omissão. Fica no registo e o `vm describe` mostra-a; uma porta do hospedeiro que outra VM, um container ou um processo do hospedeiro segura é recusada (ADR-0130)"
 

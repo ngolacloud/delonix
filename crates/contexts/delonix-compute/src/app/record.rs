@@ -1413,6 +1413,14 @@ pub struct Vm {
     /// was before this field existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub template: bool,
+    /// The published ports the VM's NEXT boot starts with, when `vm update
+    /// --publish-add/--publish-rm` changed them while it ran (ADR-0130 D1: a
+    /// port change is recorded at once and takes effect at the next boot).
+    /// `boot.published_ports` stays what the running VM was booted with — what
+    /// its `stop` takes down. `None` (every older record, and any VM with no
+    /// change waiting): the next boot keeps the ports it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_published_ports: Option<Vec<String>>,
 }
 
 /// Default backend for VMs persisted before multi-backend support.
@@ -1421,6 +1429,26 @@ fn default_vm_backend() -> String {
 }
 
 impl Vm {
+    /// Every host port this record holds (ADR-0130 D3): the ones the VM was
+    /// booted with and the ones its next boot will publish. A port removed
+    /// while the VM runs is still forwarded until it stops; a port added is
+    /// held from the moment it is recorded, so nothing takes it meanwhile.
+    pub fn held_ports(&self) -> impl Iterator<Item = &String> {
+        let pending = self.pending_published_ports.iter().flatten();
+        self.boot
+            .published_ports
+            .iter()
+            .chain(pending.filter(|p| !self.boot.published_ports.contains(p)))
+    }
+
+    /// The published ports the next boot starts with: the pending change, if
+    /// any, else the ones the VM has.
+    pub fn next_published_ports(&self) -> &[String] {
+        self.pending_published_ports
+            .as_deref()
+            .unwrap_or(&self.boot.published_ports)
+    }
+
     /// `true` if the recorded VMM process is still alive and still ours — the
     /// [`Container::is_live`] of the VM side, and for the same reason.
     pub fn is_live(&self) -> bool {
@@ -1477,6 +1505,8 @@ impl Vm {
             memory_max_mib: None,
             // A VM is born runnable; only `vm template` ever sets this.
             template: false,
+            // Only `vm update --publish-add/--publish-rm` on a running VM sets it.
+            pending_published_ports: None,
         }
     }
 }
