@@ -134,7 +134,7 @@ const TEMPLATE_ALIASES: &[(&str, &str)] = &[("python", "fastapi")];
 /// The canonical template name for what the user typed (an alias resolves to
 /// its target; anything else passes through, to be refused by the caller with
 /// the list of real names).
-fn canonical_template(name: &str) -> &str {
+pub(crate) fn canonical_template(name: &str) -> &str {
     TEMPLATE_ALIASES
         .iter()
         .find(|(alias, _)| *alias == name)
