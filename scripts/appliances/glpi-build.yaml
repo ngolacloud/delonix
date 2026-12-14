@@ -4,7 +4,7 @@
 #  Agent). Consumed ONLY by build-glpi.sh, inside QEMU, never by a deployed VM.
 # ===========================================================================
 # `@GLPI_VERSION@`/`@GLPI_SHA256@`/`@GLPI_AGENT_VERSION@`/`@GLPI_AGENT_SHA256@`/
-# `@IMAGE_REV@` are substituted by the script.
+# `@GRC_VERSION@`/`@GRC_SHA256@`/`@IMAGE_REV@` are substituted by the script.
 #
 # One script, not a list of `runcmd` entries: cloud-init keeps going after a
 # failed `runcmd` element, and a half-installed GLPI still looks like a server
@@ -23,7 +23,7 @@ write_files:
       #!/bin/bash
       set -euo pipefail
       exec > >(tee -a /var/log/delonix-glpi-build.log) 2>&1
-      echo "=== delonix glpi build: GLPI @GLPI_VERSION@ + agent @GLPI_AGENT_VERSION@ ==="
+      echo "=== delonix glpi build: GLPI @GLPI_VERSION@ + agent @GLPI_AGENT_VERSION@ + GRC Manager @GRC_VERSION@ ==="
       export DEBIAN_FRONTEND=noninteractive
 
       retry() {
@@ -39,7 +39,7 @@ write_files:
       echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99delonix-retries
       retry "timeout 300 apt-get update"
       # GLPI 11 needs PHP >= 8.2 (Ubuntu 24.04 ships 8.3) and these extensions.
-      retry "timeout 900 apt-get install -y curl ca-certificates openssl cron \
+      retry "timeout 900 apt-get install -y curl ca-certificates openssl cron unzip \
         mariadb-server nginx php8.3-fpm php8.3-cli php8.3-mysql php8.3-curl php8.3-gd \
         php8.3-intl php8.3-mbstring php8.3-xml php8.3-zip php8.3-bcmath php8.3-bz2 \
         php8.3-ldap php8.3-opcache php8.3-apcu"
@@ -130,6 +130,49 @@ write_files:
       systemctl enable glpi-agent
 
       # ------------------------------------------------------------------
+      #  GRC Manager (risk and compliance), from the release ZIP, checked
+      #  against the sha256 GitHub publishes. The ZIP's top directory is
+      #  already `grcmanager`, the name GLPI derives the plugin key from, and
+      #  it bundles vendor/. Installed as the `glpi` user, so that user's
+      #  profile gets the plugin's rights. Its public pages (trust center,
+      #  supplier portal and report, whistleblowing, MCP) stay off until an
+      #  administrator turns them on in the plugin's configuration.
+      # ------------------------------------------------------------------
+      retry "curl -fsSL --max-time 900 -o /tmp/grcmanager.zip https://github.com/parime/glpi-iso27001-management/releases/download/v@GRC_VERSION@/glpi-iso27001-management-@GRC_VERSION@.zip"
+      echo "@GRC_SHA256@  /tmp/grcmanager.zip" | sha256sum -c - || { echo "!! GRC Manager ZIP checksum mismatch"; exit 1; }
+      unzip -q /tmp/grcmanager.zip -d /var/www/glpi/plugins
+      rm -f /tmp/grcmanager.zip
+      [ -f /var/www/glpi/plugins/grcmanager/setup.php ] || { echo "!! the ZIP has no grcmanager/setup.php"; exit 1; }
+      chown -R www-data:www-data /var/www/glpi/plugins/grcmanager
+      sudo -u www-data php /var/www/glpi/bin/console plugin:install --username=glpi --no-interaction grcmanager
+      sudo -u www-data php /var/www/glpi/bin/console plugin:activate --no-interaction grcmanager
+      [ "$(mysql -N glpi -e "SELECT state FROM glpi_plugins WHERE directory='grcmanager'")" = 1 ] \
+        || { echo "!! grcmanager is not active after plugin:activate"; exit 1; }
+
+      # NIS2 and its Portuguese implementation (DL 125/2025 and CNCS Regulation
+      # 756/2026) on by default. A fresh install has NIS2 on and the national
+      # registers off (they are "optional"). The plugin keeps the selection as
+      # two JSON lists in `plugin:grcmanager`: the frameworks it has shown
+      # (`frameworks_known`) and those switched off (`frameworks_disabled`).
+      # Both are computed from the plugin's own FrameworkSelection, so a later
+      # release's keys are read, not copied here. Every other optional
+      # framework stays off, as on a fresh install. Each entity's NIS2 category
+      # is left unset: that is the operator's legal classification.
+      SEL=/var/www/glpi/plugins/grcmanager/src/Services/Control/FrameworkSelection.php
+      GRC_FW=$(php -r '
+        require $argv[1];
+        $s = "GlpiPlugin\\Grcmanager\\Services\\Control\\FrameworkSelection";
+        $keys = array_keys($s::FRAMEWORKS);
+        if (!in_array($s::NIS2, $keys, true) || in_array($s::NIS2, $s::OPTIONAL, true)
+            || !in_array($s::DL125_PT, $s::OPTIONAL, true)) { exit(3); }
+        echo json_encode($keys), " ", json_encode(array_values(array_diff($s::OPTIONAL, [$s::DL125_PT])));
+      ' "$SEL") || { echo "!! GRC Manager's framework list is not what this build expects"; exit 1; }
+      GRC_KNOWN=${GRC_FW%% *}; GRC_DISABLED=${GRC_FW#* }
+      sudo -u www-data php /var/www/glpi/bin/console config:set --no-interaction --context=plugin:grcmanager frameworks_known "$GRC_KNOWN"
+      sudo -u www-data php /var/www/glpi/bin/console config:set --no-interaction --context=plugin:grcmanager frameworks_disabled "$GRC_DISABLED"
+      echo "==> GRC Manager frameworks switched off: $GRC_DISABLED"
+
+      # ------------------------------------------------------------------
       #  The record of what is in the image.
       # ------------------------------------------------------------------
       mkdir -p /etc/delonix
@@ -137,6 +180,7 @@ write_files:
         echo "{"
         echo "  \"glpi_version\": \"@GLPI_VERSION@\","
         echo "  \"glpi_agent_version\": \"@GLPI_AGENT_VERSION@\","
+        echo "  \"grc_manager_version\": \"@GRC_VERSION@\","
         echo "  \"php\": \"$(php -r 'echo PHP_VERSION;')\","
         echo "  \"database\": \"mariadb-local\","
         echo "  \"web_port\": 80,"
