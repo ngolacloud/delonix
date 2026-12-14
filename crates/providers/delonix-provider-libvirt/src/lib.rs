@@ -2338,6 +2338,24 @@ fn refuse_forwards_without_passt(cfg: &VmConfig, has_passt: bool) -> delonix_mod
     .into())
 }
 
+/// What to add to a failed start whose cause is passt's AppArmor profile.
+///
+/// Measured 2026-12-14 on Ubuntu 24.04 (the `passt` package, libvirt 10.0,
+/// session connection): passt prints `PID file open: Permission denied` and
+/// the kernel logs `apparmor="DENIED" … profile="passt"` for the socket and the
+/// pid file under `/run/user/<uid>/libvirt/qemu/run/passt/`. Libvirt's message
+/// shows only passt's line, which reads like a file-permission problem; the
+/// cause is the profile. **Pure.**
+fn passt_hint(why: &str) -> &'static str {
+    if why.contains("passt") && why.contains("Permission denied") {
+        " — passt was refused by its AppArmor profile (`sudo dmesg | grep 'profile=\"passt\"'` \
+         shows it): the distribution's profile does not allow libvirt's session directory \
+         /run/user/<uid>/libvirt. Allow that path in the profile, or use a passt without it"
+    } else {
+        ""
+    }
+}
+
 /// `addr:hostPort:guestPort/proto` → its four parts, the ports as numbers.
 fn canonical_publish(spec: &str) -> Option<(&str, u16, u16, &str)> {
     let (rest, proto) = spec.rsplit_once('/')?;
@@ -3659,7 +3677,10 @@ impl VmBackend for LibvirtBackend {
                 message: if why.is_empty() {
                     "failed to start the libvirt domain (KVM/permissions/image?)".into()
                 } else {
-                    format!("failed to start the libvirt domain: {why}")
+                    format!(
+                        "failed to start the libvirt domain: {why}{}",
+                        passt_hint(&why)
+                    )
                 },
             }
             .into());
@@ -6253,6 +6274,25 @@ mod tests {
         refuse_forwards_without_passt(&c, true).unwrap();
         c.net_mode = Some("nat".into());
         refuse_forwards_without_passt(&c, false).unwrap();
+    }
+
+    /// The start failure passt's AppArmor profile produced (ADR-0130 P2b proof,
+    /// Ubuntu 24.04) is named; any other start error is left alone.
+    #[test]
+    fn a_passt_refused_by_apparmor_is_named() {
+        // The last lines of the failed `vm create`, as the proof captured them.
+        let measured = "You can now start qemu (>= 7.2, with commit 13c6be96618c):\n    \
+            kvm ... -device virtio-net-pci,netdev=s -netdev stream,id=s,server=off,\
+            addr.type=unix,addr.path=/run/user/1000/libvirt/qemu/run/passt/1-inner-net0.socket\n\
+            or qrap, for earlier qemu versions:\n    \
+            ./qrap 5 kvm ... -net socket,fd=5 -net nic,model=virtio\n\
+            PID file open: Permission denied";
+        assert!(passt_hint(measured).contains("AppArmor"));
+        assert_eq!(
+            passt_hint("Cannot access storage file '/x.qcow2': Permission denied"),
+            ""
+        );
+        assert_eq!(passt_hint("passt: unexpected exit status 1"), "");
     }
 
     #[test]
