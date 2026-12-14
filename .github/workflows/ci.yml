@@ -279,6 +279,13 @@ jobs:
       # 1325 citations across 108 paths pointing at nothing for a month, with CI
       # green the whole time. 69 published command pages were among them, each
       # serving a 404 built from one constant in `docs/gen.py`.
+      #
+      # `docs/adr/*.md` joined its TARGETS on 2026-12-14. The ADRs sat one level
+      # below the `docs/*.md` already in scope, so no gate read them, and
+      # ADR-0134 was accepted and merged saying the per-stack lock was acquired
+      # by three call sites that do not acquire it. 128 dated citations came
+      # with them, measured first and declared with their reasons — an ADR is a
+      # record, and a path that was true when it was written is not a defect.
       - name: Every source path cited in the current docs exists
         run: python3 scripts/docs_path_gate.py
 

@@ -59,3 +59,155 @@ docs/dev/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que
 docs/dev/fr-FR/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
 docs/dev/pt-AO/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
 docs/dev/zh-CN/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
+
+# ===========================================================================
+# docs/adr/*.md — entrou no alcance do portão a 2026-12-14, por causa do
+# ADR-0134 (ver o docstring do docs_path_gate.py). Um ADR é um registo DATADO:
+# um caminho que era verdadeiro quando foi escrito não é defeito, e reescrevê-lo
+# apagava o registo. As 128 linhas abaixo foram MEDIDAS antes da mudança, uma
+# a uma, e nenhuma é licença para citar o que quer que seja: um caminho que um
+# ADR futuro invente não está nesta lista, que é todo o objectivo. Vale-lhes a
+# mesma regra que a tudo o resto — corrigida a prosa, a linha tem de sair.
+# ===========================================================================
+
+# --- caminhos de código movidos por um `git mv` (o git sabe o destino) ---------
+docs/adr/0001-workload-kind-schema.md	bins/delonix-runtime-bin	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix
+docs/adr/0011-dns-namespace-scoping.md	crates/adapters/delonix-net/src/infra.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-sdn/src/infra.rs
+docs/adr/0026-security-runtime-decision-crate.md	bins/delonix-runtime-bin/src/cmd/policy.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/policy.rs
+docs/adr/0026-security-runtime-decision-crate.md	crates/adapters/delonix-net/src/bpf.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-sdn/src/bpf.rs
+docs/adr/0030-net-ingress-egress-no-further-collapse.md	bins/delonix-runtime-bin/src/cmd/firewall.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/firewall.rs
+docs/adr/0032-service-kind-dns-round-robin.md	bins/delonix-runtime-bin/src/cmd/firewall.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/firewall.rs
+docs/adr/0035-app-kind-cnb.md	crates/adapters/delonix-image	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-oci
+docs/adr/0037-overlay-mount-new-api.md	crates/adapters/delonix-image/src/overlay.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-oci/src/overlay.rs
+docs/adr/0037-overlay-mount-new-api.md	crates/adapters/delonix-runtime/Cargo.toml	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-linux/Cargo.toml
+docs/adr/0037-overlay-mount-new-api.md	crates/adapters/delonix-runtime/src/lib.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-linux/src/lib.rs
+docs/adr/0041-node-local-contract-for-the-control-plane-agent.md	bins/delonix-runtime-bin	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix
+docs/adr/0041-node-local-contract-for-the-control-plane-agent.md	bins/delonix-runtime-bin/Cargo.toml	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/Cargo.toml
+docs/adr/0041-node-local-contract-for-the-control-plane-agent.md	crates/contexts/delonix-security-runtime/src/lib.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-security/src/lib.rs
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	bins/delonix-runtime-bin/src/cmd/vm.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/vm.rs
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	crates/adapters/delonix-vm/src/provider_spike.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-vm/src/provider.rs
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	crates/contexts/delonix-compute/src/record.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-compute/src/app/record.rs
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	crates/providers/delonix-proxmox/src/lib.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/providers/delonix-provider-proxmox/src/lib.rs
+docs/adr/0049-proxmox-api-coverage-measured-matrix-not-a-cluster-proxy.md	crates/providers/delonix-proxmox/src/lib.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/providers/delonix-provider-proxmox/src/lib.rs
+docs/adr/0050-libvirt-linux-providers-capability-catalog.md	bins/delonix-runtime-bin	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix
+docs/adr/0051-opnsense-firewall-provider.md	crates/contexts/delonix-compute/src/ports.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-compute/src/app/ports.rs
+docs/adr/0051-opnsense-firewall-provider.md	crates/providers/delonix-opnsense	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/providers/delonix-provider-opnsense
+docs/adr/0053-proxmox-vm-move-between-cluster-nodes.md	crates/providers/delonix-proxmox/src/lib.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/providers/delonix-provider-proxmox/src/lib.rs
+docs/adr/0054-provider-configuration-file.md	bins/delonix-runtime-bin/src/cmd/vmbackends.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/vmbackends.rs
+docs/adr/0059-network-providers-by-role-lifecycle-and-policy-ir.md	bins/delonix-runtime-bin/src/cmd/network_zone.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/network_zone.rs
+docs/adr/0059-network-providers-by-role-lifecycle-and-policy-ir.md	crates/adapters/delonix-sdn/src/gateway.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-networking/src/domain/gateway.rs
+docs/adr/0059-network-providers-by-role-lifecycle-and-policy-ir.md	crates/adapters/delonix-sdn/src/network_zone.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-networking/src/domain/segment.rs
+docs/adr/0059-network-providers-by-role-lifecycle-and-policy-ir.md	crates/contexts/delonix-compute/src/ports.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-compute/src/app/ports.rs
+docs/adr/0063-ipam-external-controllers-subnets-in-place-and-vm-guests.md	bins/delonix-runtime-bin/src/cmd/network_zone.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/network_zone.rs
+docs/adr/0063-ipam-external-controllers-subnets-in-place-and-vm-guests.md	crates/providers/delonix-proxmox/tests/live.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/providers/delonix-provider-proxmox/tests/live.rs
+docs/adr/0064-dns-role-zone-settings-node-written-records.md	crates/providers/delonix-powerdns	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/providers/delonix-provider-powerdns
+docs/adr/0064-dns-role-zone-settings-node-written-records.md	crates/providers/delonix-powerdns/tests/live.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/providers/delonix-provider-powerdns/tests/live.rs
+docs/adr/0065-ipv6-dataplane.md	bins/delonix-runtime-bin/src/cmd/network.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/network.rs
+docs/adr/0065-ipv6-dataplane.pt-AO.md	bins/delonix-runtime-bin/src/cmd/network.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/network.rs
+docs/adr/0066-l4-load-balancer.md	bins/delonix-runtime-bin/src/cmd/container.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/container.rs
+docs/adr/0066-l4-load-balancer.md	crates/contexts/delonix-stack/src/reconcile.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-stack/src/app/reconcile.rs
+docs/adr/0066-l4-load-balancer.pt-AO.md	bins/delonix-runtime-bin/src/cmd/container.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/container.rs
+docs/adr/0066-l4-load-balancer.pt-AO.md	crates/contexts/delonix-stack/src/reconcile.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-stack/src/app/reconcile.rs
+docs/adr/0067-storage-pools.md	crates/contexts/delonix-compute/src/capability.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-compute/src/domain/capability.rs
+docs/adr/0067-storage-pools.md	crates/contexts/delonix-compute/src/ports.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-compute/src/app/ports.rs
+docs/adr/0067-storage-pools.md	crates/contexts/delonix-stack/src/kinds.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-stack/src/domain/kinds.rs
+docs/adr/0067-storage-pools.pt-AO.md	crates/contexts/delonix-compute/src/capability.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-compute/src/domain/capability.rs
+docs/adr/0067-storage-pools.pt-AO.md	crates/contexts/delonix-compute/src/ports.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-compute/src/app/ports.rs
+docs/adr/0067-storage-pools.pt-AO.md	crates/contexts/delonix-stack/src/kinds.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-stack/src/domain/kinds.rs
+docs/adr/0068-vm-hotplug.md	crates/contexts/delonix-stack/src/reconcile.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-stack/src/app/reconcile.rs
+docs/adr/0068-vm-hotplug.pt-AO.md	crates/contexts/delonix-stack/src/reconcile.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-stack/src/app/reconcile.rs
+docs/adr/0072-perimeter-rules-stay-on-the-gateway.md	bins/delonix-runtime-bin/src/cmd/firewall.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/firewall.rs
+docs/adr/0072-perimeter-rules-stay-on-the-gateway.md	crates/contexts/delonix-networking/src/ownership.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-networking/src/domain/ownership.rs
+docs/adr/0073-system-container-stays-its-own-kind.md	crates/contexts/delonix-stack/src/kinds.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-stack/src/domain/kinds.rs
+docs/adr/0075-sibling-server-is-verified-by-the-caller.md	bins/delonix-runtime-bin/src/cmd/serve.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/serve.rs
+docs/adr/0076-operation-ledger-race-identity-and-vm-image-defaults.md	bins/delonix-runtime-bin	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix
+docs/adr/0076-operation-ledger-race-identity-and-vm-image-defaults.md	bins/delonix-runtime-bin/src/cmd/vm.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/cmd/vm.rs
+docs/adr/0076-operation-ledger-race-identity-and-vm-image-defaults.md	bins/delonix-runtime-bin/src/main.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é bins/delonix/src/main.rs
+docs/adr/0076-operation-ledger-race-identity-and-vm-image-defaults.md	crates/contexts/delonix-compute/src/vm_registry.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-compute/src/app/vm_registry.rs
+docs/adr/0076-operation-ledger-race-identity-and-vm-image-defaults.md	crates/contexts/delonix-node/src/atomic.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-host/src/atomic.rs
+docs/adr/0077-rootless-sensor-spike.md	crates/adapters/delonix-net/src/bpf.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-sdn/src/bpf.rs
+docs/adr/0077-rootless-sensor-spike.md	crates/adapters/delonix-runtime/src/lib.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-linux/src/lib.rs
+docs/adr/0077-rootless-sensor-spike.md	crates/adapters/delonix-runtime/src/seccomp_profile.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/adapters/delonix-linux/src/seccomp_profile.rs
+docs/adr/0086-kind-catalog-v1.md	crates/contexts/delonix-stack/src/kinds.rs	registo datado do ADR: o caminho era verdadeiro à data; o git diz que hoje é crates/contexts/delonix-stack/src/domain/kinds.rs
+
+# --- documentos que o ADR cita e que foram apagados da árvore ------------------
+docs/adr/0001-workload-kind-schema.md	docs/runtime/current-state.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0001-workload-kind-schema.md	docs/runtime/runtime-architecture.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0002-compute-driver-trait.md	docs/runtime/dependency-map.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0002-compute-driver-trait.md	docs/runtime/runtime-architecture.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0003-capability-model.md	docs/runtime/current-state.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0003-capability-model.md	docs/runtime/runtime-architecture.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0004-container-checkpoint-restore.md	docs/runtime/current-state.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0004-container-checkpoint-restore.md	docs/runtime/runtime-architecture.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0007-generated-manifest-schema.md	docs/discovery/47_IAC_REVISAO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0010-remote-management-api.md	docs/discovery/47_IAC_REVISAO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0011-dns-namespace-scoping.md	docs/discovery/48_REVISAO_REDE_DNS.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0012-vm-reboot-convergence.md	docs/discovery/50_VIRTUALIZACAO_FASE0.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0020-cli-restructuring.md	docs/discovery/51_CLI_INVENTARIO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0028-network-access-rule-incremental.md	docs/discovery/52_CLI_PLANO_MIGRACAO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0028-network-access-rule-incremental.md	docs/releases/archive/v0.md	registo datado do ADR: cita as notas de versão arquivadas, e docs/releases/archive/ já não existe na árvore
+docs/adr/0029-net-ingress-egress-collapse.md	docs/discovery/52_CLI_PLANO_MIGRACAO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0030-net-ingress-egress-no-further-collapse.md	docs/discovery/52_CLI_PLANO_MIGRACAO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0032-service-kind-dns-round-robin.md	docs/discovery/52_CLI_PLANO_MIGRACAO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0033-oci-runtime-hooks.md	docs/runtime/current-state.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0033-oci-runtime-hooks.md	docs/runtime/runtime-architecture.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0034-csi-daemon-conflict.md	docs/runtime/runtime-architecture.md	registo datado do ADR: cita a documentação de runtime da altura, e docs/runtime/ já não existe na árvore
+docs/adr/0038-cri-follows-kubelet-resource-model.md	docs/discovery/68_ENGINE_COMPLETION_PLAN.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0040-engine-restructuring-layers-ports-node-contract.md	docs/discovery/53_P1B_LAUNCHER_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0042-one-engine-api-maturity-and-docs.md	docs/discovery/55_API_UNICA.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	docs/discovery/53_P1B_LAUNCHER_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	docs/discovery/56_P4_D6_STATE_REPOSITORY_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	docs/discovery/57_P4_D5_LAUNCHSPEC_TRANSPORT_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	docs/discovery/58_P4_D1_D8_PROXMOX_NETWORK_NAMESPACE_LIVE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	docs/discovery/59_P4_D1_D3_SUBSTITUTION_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	docs/discovery/60_P4_D5_TWO_BINARY_LAUNCHER_HOLDER_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0044-p4-provider-ports-vmspec-and-launcher.md	docs/discovery/61_P4B_PLANO_MEDIDO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0047-authorise-container-sources-at-the-proxy.md	docs/discovery/46_GAPS_ENCONTRADOS.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0058-proxmox-lxc-is-not-a-container-provider.md	docs/discovery/63_PROXMOX_LXC_PLANO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0059-network-providers-by-role-lifecycle-and-policy-ir.md	docs/discovery/62_NAAS_FASE0_AUDITORIA.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0059-network-providers-by-role-lifecycle-and-policy-ir.md	docs/discovery/64_NET_PROVIDER_CONTRATO_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0063-ipam-external-controllers-subnets-in-place-and-vm-guests.md	docs/discovery/66_CONTINUITY_PLAN.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0064-dns-role-zone-settings-node-written-records.md	docs/discovery/66_CONTINUITY_PLAN.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0065-ipv6-dataplane.md	docs/discovery/65_PLANO_MATURIDADE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0065-ipv6-dataplane.pt-AO.md	docs/discovery/65_PLANO_MATURIDADE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0066-l4-load-balancer.md	docs/discovery/65_PLANO_MATURIDADE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0066-l4-load-balancer.pt-AO.md	docs/discovery/65_PLANO_MATURIDADE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0067-storage-pools.md	docs/discovery/65_PLANO_MATURIDADE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0067-storage-pools.pt-AO.md	docs/discovery/65_PLANO_MATURIDADE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0068-vm-hotplug.md	docs/discovery/65_PLANO_MATURIDADE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0068-vm-hotplug.pt-AO.md	docs/discovery/65_PLANO_MATURIDADE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0072-perimeter-rules-stay-on-the-gateway.md	docs/discovery/66_CONTINUITY_PLAN.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0073-system-container-stays-its-own-kind.md	docs/discovery/66_CONTINUITY_PLAN.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0078-selectable-pod-network-profiles.md	docs/discovery/kaas-matrix-2026-10-08.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0086-kind-catalog-v1.md	docs/discovery/70_ENGINE_CATALOG_V1_REMEASUREMENT.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0088-declarative-foundation.md	docs/discovery/70_ENGINE_CATALOG_V1_REMEASUREMENT.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0104-network-gateway-change-in-place.md	docs/discovery/64_NET_PROVIDER_CONTRATO_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0105-gateway-confirmed-apply-revert-and-dataplane-verification.md	docs/discovery/64_NET_PROVIDER_CONTRATO_SPIKE.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/0119-day-two-for-a-fleet.md	docs/roadmap/13-improvements-traceability.md	registo datado do ADR: cita o roadmap da altura, e docs/roadmap/ já não existe na árvore
+docs/adr/README.md	docs/discovery/51_CLI_INVENTARIO.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/README.md	docs/discovery/66_CONTINUITY_PLAN.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+docs/adr/README.md	docs/discovery/70_ENGINE_CATALOG_V1_REMEASUREMENT.md	registo datado do ADR: cita o material de descoberta que o fundamentou, e docs/discovery/ já não existe na árvore
+
+# --- exemplos que o ADR cita e que foram apagados ou mudados de sítio ----------
+docs/adr/0001-workload-kind-schema.md	examples/workload.yaml	registo datado do ADR: o exemplo foi apagado com a reorganização de examples/ em subpastas por domínio; o kind: Workload não tem exemplo hoje
+docs/adr/0006-workload-type-microvm.md	examples/workload.yaml	registo datado do ADR: o exemplo foi apagado com a reorganização de examples/ em subpastas por domínio; o kind: Workload não tem exemplo hoje
+docs/adr/0030-net-ingress-egress-no-further-collapse.md	examples/network-access-rule.yaml	registo datado do ADR: o exemplo foi apagado com a reorganização de examples/ em subpastas por domínio
+docs/adr/0045-stack-groups-come-off-the-kind-table.md	examples/stack.yaml	registo datado do ADR: a reorganização de examples/ em subpastas pôs este exemplo em examples/core/stack.yaml, sem o git registar a mudança de nome
+docs/adr/0049-proxmox-api-coverage-measured-matrix-not-a-cluster-proxy.md	examples/stack.yaml	registo datado do ADR: a reorganização de examples/ em subpastas pôs este exemplo em examples/core/stack.yaml, sem o git registar a mudança de nome
+docs/adr/0070-provider-specifics-live-inline-in-the-resource-spec.md	examples/full-virtualmachine.yaml	registo datado do ADR: o exemplo foi apagado com a reorganização de examples/ em subpastas por domínio
+docs/adr/0070-provider-specifics-live-inline-in-the-resource-spec.md	examples/full-workload.yaml	registo datado do ADR: o exemplo foi apagado com a reorganização de examples/ em subpastas por domínio
+docs/adr/0070-provider-specifics-live-inline-in-the-resource-spec.md	examples/vm.yaml	registo datado do ADR: o exemplo foi apagado com a reorganização de examples/ em subpastas por domínio
+
+# --- código que existiu e foi removido depois do ADR ---------------------------
+docs/adr/0122-build-cache-records-what-a-step-changed.md	crates/adapters/delonix-oci/src/layerdiff.rs	registo datado do ADR: o próprio título da secção diz «Phase 1 (built, then replaced by phase 2)» — a fase 1 foi construída neste ficheiro e removida quando o overlay a substituiu
+
+# --- caminhos que NUNCA existiram em commit nenhum — e a razão de cada um ------
+docs/adr/0026-security-runtime-decision-crate.md	crates/delonix-core/src/policy_store.rs	caminho do repo delonix-paas, não deste: a própria frase diz que o delonix-paas consome o delonix_runtime_core «without linking anything private back into this repo»
+docs/adr/0031-live-vm-migration-no-go.md	docs/live_migration.md	documento do cloud-hypervisor, não deste repo: a frase cita-o com «upstream» a seguir
+docs/adr/0040-engine-restructuring-layers-ports-node-contract.md	bins/delonix-cri	exemplo do próprio padrão de nomes, não um binário que exista: a linha é a regra «Binary | same name as the interface it serves»
+docs/adr/0051-opnsense-firewall-provider.md	crates/proxmox	prosa abreviada para a direcção da dependência `crates/proxmox → crates/vm`; os crates reais são crates/providers/delonix-provider-proxmox e crates/adapters/delonix-vm
+docs/adr/0051-opnsense-firewall-provider.md	crates/vm	prosa abreviada para a direcção da dependência `crates/proxmox → crates/vm`; os crates reais são crates/providers/delonix-provider-proxmox e crates/adapters/delonix-vm
+
+# --- nomes nus `nome.ext:linha` de ficheiros que não são nossos ----------------
+docs/adr/0108-node-client-cert-renewal-authenticated-by-the-current-cert.md	certificate.rs	ficheiro do rcgen, não deste repo: a frase é sobre os arcos `&[u64]` que o rcgen sabe escrever
+docs/adr/0108-node-client-cert-renewal-authenticated-by-the-current-cert.md	csr.rs	ficheiro do rcgen, não deste repo: a frase é sobre o que o rcgen analisa num CSR de renovação

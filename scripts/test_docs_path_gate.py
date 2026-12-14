@@ -168,6 +168,139 @@ class WhatIsNotACitation(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class TheADRsAreInScope(unittest.TestCase):
+    """ADR-0134 was accepted and merged with a citation that was not true.
+
+    `docs/adr/*.md` sits one level below the `docs/*.md` in TARGETS, so it was
+    out of scope and no gate read it. The owner's own reproduction — an
+    invented path in an ADR, every gate green — is the first case here.
+    """
+
+    def test_an_invented_path_in_an_adr_fails(self):
+        r = run(
+            {"docs/adr/0134-the-apply-is-parallel.md":
+             "the lock is taken in "
+             "`crates/contexts/delonix-stack/src/app/inexistente.rs`\n"},
+            tree=("crates/contexts/delonix-stack/src/app/revision.rs",),
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("crates/contexts/delonix-stack/src/app/inexistente.rs",
+                      r.stderr)
+        self.assertIn("docs/adr/0134-the-apply-is-parallel.md:1", r.stderr)
+
+    def test_a_path_an_adr_cites_that_exists_passes(self):
+        r = run(
+            {"docs/adr/0134-the-apply-is-parallel.md":
+             "the lock lives in "
+             "`crates/contexts/delonix-stack/src/app/revision.rs`\n"},
+            tree=("crates/contexts/delonix-stack/src/app/revision.rs",),
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_translated_adr_is_in_scope_too(self):
+        """`docs/adr/*.md` catches `0065-ipv6-dataplane.pt-AO.md` as well."""
+        r = run({"docs/adr/0065-ipv6-dataplane.pt-AO.md":
+                 "vive em `crates/gone/src/lib.rs`\n"})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("0065-ipv6-dataplane.pt-AO.md:1", r.stderr)
+
+    def test_a_dated_citation_declared_with_its_reason_passes(self):
+        """128 of these were measured before the ADRs came into scope.
+
+        An ADR is a dated record: the path was true when it was written, and
+        rewriting it would erase the record. The exception carries the reason
+        and obeys the same shrink-only rule as every other.
+        """
+        r = run(
+            {"docs/adr/0066-l4-load-balancer.md":
+             "measured in `crates/contexts/delonix-stack/src/reconcile.rs`\n"},
+            tree=("crates/contexts/delonix-stack/src/app/reconcile.rs",),
+            allow="docs/adr/0066-l4-load-balancer.md\t"
+                  "crates/contexts/delonix-stack/src/reconcile.rs\t"
+                  "registo datado: hoje e app/reconcile.rs\n",
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class ABareNameWithALineNumber(unittest.TestCase):
+    """The other half of the shape: a file NAME, which no path pattern reads.
+
+    Measured 2026-12-14 across every file in TARGETS: 141 citations of
+    `name.ext:line`, and exactly 2 names the tree does not bear. It does NOT
+    catch ADR-0134's own citation — `bins/delonix/src/cmd/stack.rs` exists,
+    8109 lines, and that ADR cites `stack.rs:438` itself — which is why the
+    last test here is the one that pins the limit.
+    """
+
+    def test_a_name_the_tree_does_not_bear_fails(self):
+        r = run({"docs/adr/0108-node-client-cert-renewal.md":
+                 "rcgen parses it (`csr.rs:104`, `verify_signature`)\n"},
+                tree=("crates/adapters/delonix-pki/src/renewal.rs",))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("csr.rs", r.stderr)
+        self.assertIn("cited as csr.rs:104", r.stderr)
+
+    def test_a_name_some_file_bears_passes_wherever_it_lives(self):
+        """Deliberately weak: SOME file must bear it, and the gate picks none.
+
+        34 of the 95 such citations in the ADRs name a file the tree holds
+        several of, so resolving the name to one path would be a guess.
+        """
+        r = run({"docs/adr/0134-the-apply-is-parallel.md":
+                 "two applies race at `store.rs:943`\n"},
+                tree=("crates/adapters/delonix-state/src/store.rs",
+                      "crates/adapters/delonix-pool/src/store.rs"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_bare_name_without_a_line_number_is_not_a_citation(self):
+        """101 occurrences of 31 such names are files the ENGINE writes.
+
+        `providers.yaml` (33), `config.json` (15), `policy.json` (8) — prose
+        about a node's own files, and anchoring there buys nothing.
+        """
+        r = run({"docs/adr/0119-day-two-for-a-fleet.md":
+                 "the node reads `providers.yaml` and writes `policy.json`\n"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_name_inside_a_full_path_is_not_counted_again(self):
+        r = run({"docs/adr/0134-the-apply-is-parallel.md":
+                 "`crates/adapters/delonix-state/src/store.rs:943`\n"},
+                tree=("crates/adapters/delonix-state/src/store.rs",),
+                args=("--list",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("store.rs"), 1, r.stdout)
+
+    def test_a_declared_name_is_keyed_without_its_line_number(self):
+        """A citation that moves to another line must not need a new exception."""
+        r = run({"docs/adr/0108-node-client-cert-renewal.md":
+                 "rcgen takes `&[u64]` arcs (`certificate.rs:920`)\n"},
+                allow="docs/adr/0108-node-client-cert-renewal.md\t"
+                      "certificate.rs\tficheiro do rcgen, nao deste repo\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_suggest_prints_the_name_without_the_line_number(self):
+        r = run({"docs/adr/0108-node-client-cert-renewal.md":
+                 "rcgen parses it (`csr.rs:104`)\n"},
+                args=("--suggest",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(
+            r.stdout.strip("\n"),
+            "docs/adr/0108-node-client-cert-renewal.md\tcsr.rs\t")
+
+    def test_the_citation_adr_0134_actually_made_is_not_caught(self):
+        """The limit, pinned so nobody promises what this does not do.
+
+        `stack.rs:2581` was false about what line 2581 CONTAINS, not about the
+        file: `bins/delonix/src/cmd/stack.rs` has 8109 lines. No check over
+        paths or names can see that, and a test that says so is cheaper than
+        the next person measuring it again.
+        """
+        r = run({"docs/adr/0134-the-apply-is-parallel.md":
+                 "acquired by `apply` (`stack.rs:2581`)\n"},
+                tree=("bins/delonix/src/cmd/stack.rs",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class RelativeLinks(unittest.TestCase):
     """A path goes stale when the FILE moves; a link when the DOCUMENT moves."""
 

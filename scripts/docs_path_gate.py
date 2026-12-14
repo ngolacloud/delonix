@@ -44,8 +44,21 @@ What is NOT checked, and why:
 
   * The same dated historical record `docs_cli_gate.py` leaves alone, for the
     same reason: `docs/releases/*`, `docs/RELEASES.md` and the two measurement
-    reports in `docs/` cite the paths of the version they describe. Rewriting them would erase the record. ADRs and
-    `reports/` are not in TARGETS at all, on the same grounds.
+    reports in `docs/` cite the paths of the version they describe. Rewriting them would erase the record. `reports/`
+    is not in TARGETS at all, on the same grounds.
+  * A BARE file name with no line number. Measured 2026-12-14 across the ADRs:
+    101 occurrences of 31 names that the tree does not hold, and they are prose
+    about files that are not ours to hold — `providers.yaml` (33), `config.json`
+    (15), `policy.json` (8), `plan.json`, `auth.json` are what the engine reads
+    and writes on a node. Anchoring there would buy nothing and cost a hundred
+    false positives.
+  * Whether the LINE a citation names is inside the file. Measured the same
+    day: of 118 `name.ext:line` citations whose file resolves, 0 point past the
+    end — and it would not have caught ADR-0134 either, whose 2581 sits well
+    inside an 8109-line file. So it catches nothing, and it would start failing
+    the day a file SHRINKS below a number an accepted ADR wrote down correctly
+    — manufacturing false positives in a dated record, which is the one thing
+    this gate must not do.
   * `docs/handbook/**` is generated from `docs/dev/**` by
     `scripts/dev_docs_site.py`; checking the source is enough, and checking the
     output would just report every finding twice.
@@ -64,6 +77,53 @@ What is NOT checked, and why:
     the anchor would buy one path of coverage and cost eighteen false positives,
     so the trade is made the other way and stated here.
 
+The ADRs are in TARGETS since 2026-12-14, and the reason is ADR-0134. It was
+accepted, merged, and said the per-stack lock was "acquired by `apply`
+(`stack.rs:2581`), `prune` (`:3656`) and `destroy` (`:3728`)" — the lock is
+acquired by nothing, and the row was corrected in #1456. `docs/adr/*.md` sat
+one level below the `docs/*.md` in TARGETS, so it was out of scope, and
+`docs_cli_gate.py` does not read the ADRs either.
+
+**This gate would not have caught that citation, and does not claim to.** The
+correction note in ADR-0134 says "there is no `stack.rs` in this tree"; measured
+2026-12-14, there is — `bins/delonix/src/cmd/stack.rs`, 8109 lines, cited by
+that same ADR two lines further down as `stack.rs:438`. So the name resolves,
+2581 is inside the file, and what was false is what the line was said to
+CONTAIN. No check over paths can see that. What the ADRs being in scope buys is
+the next one: a path this tree does not hold at all now fails, which was proved
+on the way in — `crates/contexts/delonix-stack/src/app/inexistente.rs` added to
+ADR-0134 left every gate green before the change and fails the gate after it.
+
+Two things were measured before widening it, because an ADR is a DATED record
+and a path that was true when it was written is not a defect:
+
+  * **128 (file, path) pairs** in 58 ADRs cite something the tree no longer
+    holds — 58 moved by a `git mv` the gate can follow, 65 removed outright,
+    and the 5 of the next bullet. Every one is in `docs_path_allow.tsv` with
+    its reason, and the
+    shrink-only rule applies to them like to any other: fix the prose and the
+    line must go. They are NOT a licence to cite anything — a path that a
+    future ADR invents is not on that list, which is the whole point.
+  * **5 pairs cite a path that never existed in any commit**, which is what a
+    fabrication looks like. All five turned out to be honest prose — a path
+    in the `delonix-paas` repo, cloud-hypervisor's own `docs/live_migration.md`
+    "upstream", a row of ADR-0134's naming table showing what a CRI binary
+    WOULD be called, and `crates/proxmox → crates/vm` written as shorthand for
+    a dependency direction. So ADR-0134 was the only fabrication, and the gate
+    now stands between the next one and `main`.
+
+A bare `name.rs:2581` is checked too, for the half of the shape the paths miss:
+the citation that caused all this is a FILE NAME, and nothing above reads one.
+It does not catch ADR-0134 — `stack.rs` exists, see above — so what it is worth
+was measured on its own terms, and it is the cheapest check here: across every
+file in TARGETS, 141 citations of that shape and exactly 2 names the tree does
+not bear, both of them `rcgen`'s own source quoted in ADR-0108. A name followed
+by `:<line>` is a claim about a line of our source, which a name alone is not;
+that distinction is what keeps 101 false positives out (see below). The check
+is deliberately weak: SOME file in the tree must bear that name. It does not
+try to guess which, because 34 of the 95 such citations in the ADRs name a file
+the tree holds several of, and a gate that guesses is a gate that argues.
+
 Deliberate citations of paths that do not exist — a placeholder like
 `docs/adr/NNNN-title.md`, a path inside a project the CLI GENERATES rather than
 inside this repo, a sentence whose subject is a file having been removed — go in
@@ -76,6 +136,7 @@ can only shrink as the prose is fixed.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -103,6 +164,12 @@ TARGETS = (
     # 404 each. Scanning the output is what catches a generator's own drift.
     "docs/commands/*.html",
     "docs/testing/*.md",
+    # The ADRs. They sit one level below `docs/*.md`, so they were out of scope
+    # until ADR-0134 was accepted and merged carrying a citation that was not
+    # true — see the docstring for what widening it cost (128 declared
+    # exceptions, measured before the change, every one a dated record and not
+    # a licence) and for what it does NOT catch.
+    "docs/adr/*.md",
     # The contributor handbook and its translations, same reasoning as the CLI
     # gate: a stale path here sends every new contributor to a 404 on day one.
     "docs/dev/*.md",
@@ -157,6 +224,20 @@ DIRC = re.compile(
 )
 
 
+# A bare file name followed by a LINE NUMBER: `stack.rs:2581`. Not a path, so
+# nothing above sees it. That is the shape ADR-0134's citation had — though not
+# that citation, which names a file the tree does hold; see the module
+# docstring. The `:<line>` is the whole discriminator: a name
+# alone is prose about a file that need not be ours (measured: `providers.yaml`,
+# `config.json`, `policy.json` and 28 more, 101 occurrences, all of them files
+# the ENGINE reads on a node), while a name with a line is an assertion about a
+# line of OUR source. The extensions are the ones where a line number means
+# something to a reader; `.json`/`.yaml` are left out for the same reason.
+BARELINE = re.compile(
+    r"(?<![\w/.\-])([A-Za-z0-9_\-]+\.(?:rs|py|sh|toml|proto)):(\d+)(?![\w.])"
+)
+
+
 # A markdown link: the target, and the optional title after it is discarded.
 # An image's source `![alt](src)` IS matched and IS checked — a missing image is
 # a 404 like any other, and today's handbook has none that is relative, so this
@@ -193,6 +274,42 @@ def citations(files: list[Path]):
                     if m.group(1) not in seen_here:
                         seen_here.add(m.group(1))
                         yield rel, i, m.group(1)
+
+
+def tree_file_names() -> set[str]:
+    """Every file name in the tree, for the bare-name check.
+
+    Walked from the filesystem, not read from `git ls-files`: the gate must
+    behave identically in its own tests, which run it in a throwaway tree that
+    is not a repository at all. The pruned directories are the ones a build or
+    a tool fills — a stale `target/` holding a name the sources dropped would
+    make the check quietly weaker, which is worse than noisy.
+    """
+    names: set[str] = set()
+    skip = {".git", "target", "node_modules", "__pycache__", ".venv", "venv"}
+    for _dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in skip]
+        names.update(filenames)
+    return names
+
+
+def bare_citations(files: list[Path]):
+    """(file, line number, bare name, the line it names) for every `name.rs:12`.
+
+    One citation per NAME per line, like `citations`: `store.rs:943`, `:954`
+    and `:967` on one line is one claim about `store.rs`, and only the first
+    carries the name at all.
+    """
+    for p in files:
+        rel = p.relative_to(ROOT).as_posix()
+        for i, line in enumerate(
+                p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            seen_here: set[str] = set()
+            for m in BARELINE.finditer(line):
+                if m.group(1) in seen_here:
+                    continue
+                seen_here.add(m.group(1))
+                yield rel, i, m.group(1), int(m.group(2))
 
 
 def links(files: list[Path]):
@@ -391,6 +508,24 @@ def main() -> int:
             continue
         orphans.append((rel, line, cited))
 
+    # The tree's file names are only walked when something asks for them, and
+    # only once: a green run with no bare citation pays nothing.
+    names: set[str] | None = None
+    bare: list[tuple[str, int, str, int]] = []
+    nbare = 0
+    for rel, line, name, cited_line in bare_citations(files):
+        nbare += 1
+        if args.list:
+            print(f"  {rel}:{line}\t{name}:{cited_line}")
+        if names is None:
+            names = tree_file_names()
+        if name in names:
+            continue
+        if (rel, name) in allow:
+            used.add((rel, name))
+            continue
+        bare.append((rel, line, name, cited_line))
+
     dead: list[tuple[str, int, str]] = []
     nlinks = 0
     for rel, line, target in links(files):
@@ -407,6 +542,12 @@ def main() -> int:
     if args.suggest:
         for rel, _line, cited in orphans + dead:
             print(f"{rel}\t{cited}\t")
+        # The bare name WITHOUT its line number, because that is the key: an
+        # accepted ADR's line numbers are not going to be renumbered, but a
+        # citation that moves to another line must not silently need a new
+        # exception.
+        for rel, _line, name, _cited_line in bare:
+            print(f"{rel}\t{name}\t")
         return 0
 
     rc = 0
@@ -438,6 +579,26 @@ def main() -> int:
                 "where each file went.)",
                 file=sys.stderr,
             )
+        rc = 1
+
+    if bare:
+        print(
+            f"FAILURE: {len(bare)} citation(s) of a file NAME with a line "
+            "number, where the tree holds no file by that name:",
+            file=sys.stderr,
+        )
+        for rel, line, name, cited_line in bare:
+            print(f"  {rel}:{line}\t{name}\t(cited as {name}:{cited_line})",
+                  file=sys.stderr)
+        print(
+            "  (a bare name with a line number is a claim about a line of OUR "
+            "source, and this says the tree\n   holds no file of that name at "
+            "all — so either it moved and was renamed, or it was never ours.\n"
+            "   Write the path from the repo root, or — if the file belongs to "
+            "another repo or an upstream\n   project — declare the NAME in "
+            "scripts/docs_path_allow.tsv with the reason)",
+            file=sys.stderr,
+        )
         rc = 1
 
     if dead:
@@ -475,8 +636,10 @@ def main() -> int:
         paths = len({c for _r, _l, c in citations(files)})
         print(
             f"ok: the {total} source paths cited in the current documentation "
-            f"({paths} distinct) exist in the tree, and its {nlinks} relative "
-            f"links resolve ({len(allow)} declared exceptions)"
+            f"({paths} distinct) exist in the tree, the {nbare} file names it "
+            f"cites with a line number are names the tree holds, and its "
+            f"{nlinks} relative links resolve ({len(allow)} declared "
+            f"exceptions)"
         )
     return rc
 
