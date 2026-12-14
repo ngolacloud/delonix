@@ -2,8 +2,12 @@
 
 - **Status:** Proposed (2026-12-14) — nothing built. Opened because ADR-0133 promises a guarantee
   (`durability: replicated` «satisfied by … a TrueNAS dataset with its own redundancy») that no
-  driver in this repo can deliver or classify: there is no NAS pool driver at all. Five decisions
-  (N1–N5) and four questions for the owner.
+  driver in this repo can deliver or classify: there is no NAS pool driver at all. Six decisions
+  (N1–N6). **Q1–Q4 all answered** on 2026-12-14, delegated by the owner to the engineering
+  judgement recorded below; each stays his to overturn. Answering them found three defects in this
+  ADR as first written — a false sentence in N1, a fence in N4 that fenced nothing, and a `release`
+  that could not tell detaching from destroying — and the third of them is now **N6**, the decision
+  this ADR most needs.
 - **Date:** 2026-12-14
 - **Number:** 0139, measured as the first free number across every ref — the branches, `main`,
   `develop` and the pull-request heads — **and** across the parked drafts in
@@ -61,12 +65,15 @@ drivers hand out, which is the whole reason to prefer it:
 - The existing port is enough. `StoragePoolDriver` (`crates/contexts/delonix-storage/src/app/pool.rs:162`)
   is probe / allocate / release / usage. A block LUN answers all four with the same meaning as an
   LV or a zvol; a file share answers `usage` and fakes the rest.
-- **`fsync` stays on this side of the network.** A database's durability is a claim about what
-  happens when `fsync` returns. On a block device the engine can measure that claim with the probe
-  ADR-0133 already requires, and P5 of that ADR already says an unmeasured pool refuses any
-  `requires`. On a file share the same claim depends on a server's write-cache and locking
-  behaviour that the client cannot interrogate — the engine would be passing on a promise it cannot
-  check, which is the one thing ADR-0133 exists to stop.
+- **The durability claim becomes testable — which is not the same as local.** An earlier draft of
+  this ADR said «`fsync` stays on this side of the network»; that is false, and it is corrected
+  here rather than quietly dropped. Over iSCSI the device *is* remote and `fsync` crosses the
+  network just the same. What changes is that block semantics can be **tested**: whether the target
+  honours a cache flush (`SYNCHRONIZE CACHE`, FUA) is a question with a measurable answer, and the
+  probe ADR-0133 already requires is where it is answered. A file share's equivalent claim depends
+  on a server's write-cache and locking behaviour the client cannot interrogate at all. The
+  consequence is stated in N6: **a target that acknowledges a write before committing it does not
+  hold a data directory**, whatever the appliance is called.
 - It does not add a mounting mechanism. ADR-0009's «no second mounting mechanism» is about shares;
   a block device is attached, not mounted, and the filesystem on it is made by the pool driver the
   same way `lvm-thin` makes one.
@@ -80,6 +87,9 @@ that is not a database's data directory.
 caught by anything today. So at plan time, for `DatabaseServer.storage.pool` only:
 
 - the driver `cephfs` is refused by name;
+- the rule reads **both** storage fields, not one: `storage.pool` and `storage.wal.pool`, which
+  ADR-0131 lets name a different pool (`wal: { pool: nvme, size: 50Gi }`, `0131:109`). A WAL on a
+  share is worse than a data directory on a share, because the WAL is where durability lives;
 - a `dir` or `btrfs` pool is refused when the filesystem type under its `path` is a network
   filesystem — read from the kernel (`statfs`'s `f_type`, cross-checked against the mount table),
   not from the pool's declaration, so a share mounted after the pool was written is still caught.
@@ -115,19 +125,39 @@ yet measured** — the provider pins the API major and polls jobs because every 
 exercised against a real 25.10.5 appliance, and the first phase below holds this driver to the
 same bar before anything ships.
 
-### N4 — One writer per LUN, refused at allocation and fenced at failover
+### N4 — One writer per LUN, and the authority on who that is belongs to the target
 
 A block LUN attached read-write from two hosts at once destroys the filesystem on it — quietly,
-and at the worst moment, because each host's cache believes it owns the metadata. So:
+and at the worst moment, because each host's cache believes it owns the metadata. This is the
+decision that keeps data from disappearing, so it is worth saying what an earlier draft of this
+ADR got wrong.
 
-- the allocation records the holder, and attaching the same volume anywhere else is refused while
-  that record stands — a refusal by name, not a lock timeout;
-- the record is per volume, not per pool: the point is one writer per LUN, not one node per NAS;
-- **failover fences by the target, not by the host.** ADR-0132's watchdog fences by the address it
-  owns; block storage offers something strictly stronger — the appliance can be told to drop the
-  old holder's session, so the old primary cannot write even if it is alive and merely unreachable.
-  The new primary attaches only after that removal is confirmed by the appliance. This is the
-  property a share cannot give at all, and it is the second reason N1 chooses block.
+That draft said «the allocation records the holder, and attaching the same volume anywhere else is
+refused while that record stands». **That fences nothing.** This engine is daemonless, and each node's
+state lives in that node's own filesystem, under its own state root: a record in node A's store
+cannot refuse anything to node B, which never reads it. A design whose safety depends on two independent stores agreeing is a design that
+loses a filesystem the first time they do not.
+
+So the authority is the one place both nodes must pass through — the appliance:
+
+- **the reservation lives at the target.** A SCSI-3 persistent reservation if the appliance honours
+  one; otherwise the target's allowed-initiator list, mutated through the API the provider already
+  speaks. Either way the refusal is enforced by the device, not by a document about the device.
+- **The engine's holder record is a cache, never the authority.** It exists to give a fast, legible
+  refusal with a name in it; when it disagrees with the target, the target is right and the record
+  is rewritten from it.
+- **Cannot fence means do not attach.** An apply that cannot reach the appliance to take the
+  reservation refuses, and says which appliance it could not reach. There is no path in which
+  unreachable becomes «attach anyway» — that path is how both hosts end up writing.
+- The reservation is per volume, not per pool: one writer per LUN, not one node per NAS.
+- **Failover fences at the target, not at the host.** ADR-0132's watchdog fences by the address it
+  owns; block storage offers something strictly stronger, because the appliance can drop the old
+  holder's session — so an old primary that is alive and merely unreachable still cannot write. The
+  new primary attaches only after the appliance confirms the removal. A share cannot give this at
+  all, and it is the second reason N1 chooses block.
+
+**Not measured:** whether TrueNAS SCALE's target honours a persistent reservation usefully. Phase 1
+measures it, and the allowed-initiator path is the fallback the design assumes until it does.
 
 ### N5 — The connection details live in the allowlist, and the secret does not live in either
 
@@ -142,6 +172,32 @@ portal, the target, the parent dataset and the name under which the CHAP credent
 credential itself is not in that file and never in a manifest; **where it is, is Q2 below**, since
 this repo already has more than one answer and picking one by hand in a driver would make a third.
 
+### N6 — `release` splits in two, and a data directory's volume is retained
+
+Measured, and the reason this decision exists: the storage port's only exit is
+`fn release(&self, pool, volume, owner)` (`pool.rs:179`), **nothing distinguishes detaching a LUN
+from destroying what is on it**, and there is no retention concept anywhere in the storage
+context — the one `retain` in it is a `Vec::retain` with no relation (`registry.rs:36`).
+
+On the four local drivers that gap is invisible, because a `Replace` has already destroyed the
+host's copy by the time anything is released. **On a NAS it is new, and it is the way data
+disappears here:** the data survives the host by design, and an undifferentiated `release` throws
+exactly that survival away — on a failed apply, a `prune`, or a `--replace` someone ran meaning
+«rebuild the server», not «empty the appliance».
+
+- `release` becomes **`detach`** (reversible, the normal exit) and **`destroy`** (not reversible).
+- A volume that holds a database's data directory or WAL defaults to **retained**: `destroy` on it
+  is refused by name, and the refusal says what to run to mean it.
+- `DatabaseServer.replace_loss` is already `Always("a database server and every database on it")`
+  (`0131:373`), so a `Replace` is already refused without an explicit `--replace`. N6 is about what
+  `--replace` then does: it rebuilds the server, and it does **not** destroy a retained volume.
+  The blast radius of a Replace stops at the host, which is where the engine's authority stops.
+- A target that acknowledges a write before committing it (N1, measured by the probe) does not hold
+  a data directory. The refusal names the measurement.
+
+**The `iscsi` driver does not ship before this.** A driver whose `release` destroys is a driver
+that has to be right every time to be safe, and nothing in this repo is right every time.
+
 ## Consequences
 
 - A database can finally be asked to put its data on the NAS and get a straight answer: either a
@@ -155,36 +211,75 @@ this repo already has more than one answer and picking one by hand in a driver w
 - `cephfs` loses a use it never worked for, and some existing `dir`-over-NFS arrangement somebody
   built by hand will start refusing at plan. That refusal is the point, and it should land in a
   phase of its own so it can be read in a plan before it is enforced.
+- **The engine stops being able to destroy everything it allocated.** N6 means a retained volume
+  outlives the stack that asked for it, so an appliance accumulates volumes whose owner is gone.
+  That is the correct trade — an orphan costs disk, a deletion costs the data — but it needs
+  `delonix storage ls` to show which volumes have no live owner, or the NAS fills up silently.
+- What this ADR does **not** make safer is loss by command. Redundancy replicates a `DROP TABLE` at
+  the speed of light, and a reservation does not care what the one writer writes. The protection
+  against that is ADR-0131's `backup` + `pitr` + `verify`
+  (`verify: { schedule, method: pg_verifybackup+amcheck }`) — which this ADR deliberately leans on
+  rather than duplicating.
 
 ## Phases
 
-1. **Measure the appliance.** Against the real TrueNAS SCALE 25.10.5 this repo builds: the
-   topology query, zvol creation, extent and target creation, attach, detach, and the removal of
-   another host's session. Record the shapes, as `delonix-provider-truenas` records its four
-   findings. Nothing else starts until this is in the tree.
-2. **`iscsi` in the allowlist** — the driver, its required keys, the refusal of a declared
+**Where this sits in the build order, which is the owner's to rule on.** Nothing in ADR-0131,
+0132, 0133 or 0136 is built; all four say «nothing built». The recommendation on record is that
+this ADR is **not** the next thing built: first the three Kinds on a *local* pool, where
+durability is already measurable and a Replace's blast radius ends at the host; then ADR-0131's
+`backup` + `pitr` + `verify` running, with a restore actually proved on a machine that is then
+thrown away; and only then the NAS as a second storage option. A NAS pool with no proved restore
+is a system where data disappears at the first network partition; a local pool with a proved
+restore is a system where it does not. A backup that has been restored is worth more than
+redundancy that has never been tested.
+
+1. **Measure the appliance**, against the real TrueNAS SCALE 25.10.5 this repo builds, recording
+   the shapes the way `delonix-provider-truenas` records its four findings. Nothing else starts
+   until this is in the tree. What has to be measured, and is **not** measured today:
+   - the pool topology query that N3 rests on;
+   - whether the target honours a **persistent reservation** usefully (N4), and what it does when
+     a reserving initiator disappears without releasing;
+   - whether the target honours a **cache flush** — `SYNCHRONIZE CACHE` and FUA — because N1's
+     whole claim is that this question has an answer, and N6 refuses a data directory when the
+     answer is no;
+   - zvol, extent and target creation, attach, detach, and the removal of another host's session.
+2. **`iscsi` in the allowlist** — the driver, its required keys, the refusal of a *declared*
    durability, and the parse tests, with the phase marker the other drivers carry.
-3. **The driver** — probe / allocate / release / usage, with the holder record of N4.
-4. **N2's refusal**, first printed in `plan` as a warning for one release, then enforced.
-5. **The fencing path of N4**, which lands with or after ADR-0132's watchdog and not before it.
+3. **`detach` and `destroy` in the storage port (N6), before any NAS driver exists.** It changes
+   the four local drivers too, and it is far easier to get right while the only callers are local
+   and a mistake costs a host's copy rather than the appliance's.
+4. **The driver** — probe / allocate / detach / destroy / usage, with the reservation of N4 taken
+   at the target and the engine's record written from it.
+5. **N2's refusal**, first printed in `plan` as a warning for one release, then enforced.
+6. **The fencing path of N4**, which lands with or after ADR-0132's watchdog and never before it.
 
-## Open questions for the owner
+## Decisions answered
 
-- **Q1 — Is iSCSI the block transport, or should this wait for NVMe-oF?** iSCSI is what the
-  appliance in `images/truenas` serves and what libvirt already enumerates
-  (`0067-storage-pools.md:58`). NVMe-oF is the better protocol and is not in the measured path.
-  The recommendation is iSCSI now, with the driver named for the transport so a second one can
-  exist without renaming this one.
-- **Q2 — Where does the CHAP secret live?** The candidates already in this repo are the node's
-  vault (`spec.safety.secrets`, ADR-0127) and a file next to `storage-pools.yaml` carrying the same
-  ownership check. The recommendation is the vault, because the allowlist's own protection is file
-  ownership and a secret deserves the mechanism that was built for secrets — and because
-  ADR-0127's own open question about where an application takes its environment should not be
-  answered twice, once here and once there.
-- **Q3 — Does N2's refusal apply to `Database` and `DatabasePooler`, or only to `DatabaseServer`?**
-  The recommendation is only `DatabaseServer`, since it is the only one of the three that owns a
-  data directory.
-- **Q4 — Multipath?** Two portals to the same LUN is how a NAS stops being a single network path,
-  and it is also a second place for the one-writer rule to go wrong. The recommendation is to
-  leave it out of v1 and to refuse a second portal by name, rather than to accept one and attach
-  through only the first.
+All four questions were answered on 2026-12-14, delegated by the owner to the engineering
+judgement recorded here; each stays his to overturn. Answering them surfaced **three defects in
+this ADR as first written** — the false `fsync` sentence in N1, a holder record in N4 that fenced
+nothing, and a `release` that could not tell detaching from destroying. The first two are
+corrected in place above, with what the draft said quoted so the round trip is legible; the third
+became **N6**, which is now the decision this ADR most needs.
+
+- **Q1 — iSCSI, now.** It is what the appliance in `images/truenas` serves, what libvirt already
+  enumerates (`0067-storage-pools.md:58`), and what the provider already speaks with its API major
+  pinned. NVMe-oF is the better protocol, is not in the measured path, and — the deciding reason —
+  its reservation model is a different one, so adopting it now would mean deciding N4's fencing
+  twice before having done it once. The driver is named for the transport, so `nvme-of` can exist
+  later without renaming this one.
+- **Q2 — the node's vault (`spec.safety.secrets`, ADR-0127), and CHAP is not the boundary.** The
+  secret goes where secrets go, because the allowlist's own protection is file ownership. But the
+  answer carries a correction to the question: CHAP authenticates the initiator, not the data path,
+  and without IPsec it crosses the wire in the clear. The boundary is a dedicated storage network
+  plus the target's allowed-initiator list — and since N4 makes that same list the *fence*, it is a
+  correctness mechanism as much as a security one, and is to be treated with that weight.
+- **Q3 — only `DatabaseServer`, and it must read two fields, not one.** It is the only one of the
+  three Kinds that owns a data directory. But ADR-0131 lets the WAL name its own pool
+  (`wal: { pool: nvme, size: 50Gi }`, `0131:109`), and a WAL on a share is worse than a data
+  directory on a share, because the WAL is where durability lives. N2 now reads `storage.pool` and
+  `storage.wal.pool`.
+- **Q4 — out of v1, and a second portal is refused by name.** Accepting two portals and attaching
+  through one is a claim about availability that the engine does not keep. The reason is now
+  stronger than when the question was written: two paths are two sessions, so N4's fence has to
+  drop both, and multipath therefore belongs after the fence is proved — not before.
