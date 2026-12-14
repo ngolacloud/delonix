@@ -12,11 +12,11 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | foundation | 3 | 8,800 |
 | context | 6 | 34,300 |
 | adapter | 11 | 104,200 |
-| provider | 11 | 55,900 |
+| provider | 11 | 56,100 |
 | interface | 4 | 41,600 |
 | assembly | 1 | 1,200 |
-| bin | 7 | 216,700 |
-| **total** | **43** | **462,600** |
+| bin | 7 | 216,800 |
+| **total** | **43** | **462,900** |
 
 ## Lines per crate
 
@@ -62,7 +62,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-provider-proxmox ⚠️ >20k | 31,800 |
 | delonix-provider-libvirt | 7,100 |
 | delonix-provider-opnsense | 5,200 |
-| delonix-provider-cloud-hypervisor | 3,700 |
+| delonix-provider-cloud-hypervisor | 3,900 |
 | delonix-provider-ceph | 2,100 |
 | delonix-provider-lvm | 1,300 |
 | delonix-provider-truenas | 1,200 |
