@@ -70,9 +70,18 @@ done
 
 cat > "$TMP/user-data" <<'EOF'
 #cloud-config
+# The first boot holds multi-user.target, and runcmd waits for it: if the first
+# boot hangs, nothing below ever runs. bootcmd runs early, so the first boot's
+# log reaches the console whatever happens to it. --no-block and no default
+# dependencies: bootcmd runs inside cloud-init.service, which sysinit.target waits
+# for, and a transient unit with default dependencies waits for sysinit.target.
+bootcmd:
+  - [systemd-run, --no-block, -p, DefaultDependencies=no, --unit=delonix-verify-first-boot-tail, sh, -c, "touch /var/log/delonix-wazuh-first-boot.log; tail -n +1 -F /var/log/delonix-wazuh-first-boot.log | sed -u 's/^/first-boot: /' > /dev/console"]
 runcmd:
   - |
-    say() { echo "$1" > /dev/console; }
+    # Each result goes to the console AND to a file on the disk: a system libvirt
+    # writes the console as root, so the disk is what every backend can read back.
+    say() { echo "$1" > /dev/console; echo "$1" >> /var/log/delonix-wazuh-verify.log; }
     ok()  { say "WAZUH-VERIFY OK   $1"; }
     bad() { say "WAZUH-VERIFY FAIL $1"; }
     chk() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
@@ -138,12 +147,18 @@ if [ -n "$BACKEND" ]; then
   "$DELONIX" vm create "$VM" --disk "$DISK" --backend "$BACKEND" --vcpus 4 --memory "${MEM:-8192}M" \
     --user-data "$TMP/ud.yaml" --capture-serial || { echo "!! vm create failed"; exit 1; }
   T0=$(date +%s)
-  until "$DELONIX" vm logs "$VM" 2>/dev/null | grep -aq "WAZUH-VERIFY DONE"; do
-    [ $(( $(date +%s) - T0 )) -ge 2700 ] && break
-    sleep 15
-  done
-  "$DELONIX" vm logs "$VM" > "$LOG" 2>&1
-  echo "==> the checks took $(( $(date +%s) - T0 ))s from vm create"
+  # The guest powers off after its last check. Read back from the disk, not the
+  # console: it works on both backends, and when the first boot hangs its own log
+  # is the only account of why.
+  state() { "$DELONIX" vm ls 2>/dev/null | awk -v n="$VM" '$1==n{print $6}'; }
+  while [ "$(state)" = Running ] && [ $(( $(date +%s) - T0 )) -lt 2700 ]; do sleep 15; done
+  echo "==> the guest ran $(( $(date +%s) - T0 ))s from vm create (state: $(state))"
+  "$DELONIX" vm stop "$VM" >/dev/null 2>&1
+  for _ in $(seq 1 24); do [ "$(state)" = Running ] || break; sleep 5; done
+  DISKVM="$ROOT/vms/$VM.qcow2"
+  { printf 'cat /var/log/delonix-wazuh-verify.log\n' | guestfish --ro -a "$DISKVM" -i 2>/dev/null
+    printf 'cat /var/log/delonix-wazuh-first-boot.log\n' | guestfish --ro -a "$DISKVM" -i 2>/dev/null | sed 's/^/first-boot: /'
+  } > "$LOG"
 else
   if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); else ACCEL=(-cpu max); fi
   echo "==> booting $IMG"
@@ -153,7 +168,11 @@ else
     -display none -serial "file:$LOG" -no-reboot || true
 fi
 
-grep -a "WAZUH-VERIFY\|first-boot:" "$LOG" | tr -d '\r' | sed 's/^.*\(WAZUH-VERIFY\|first-boot:\)/\1/'
+grep -a "WAZUH-VERIFY" "$LOG" | tr -d '\r' | sed 's/^.*\(WAZUH-VERIFY\)/\1/'
+if ! grep -aq "WAZUH-VERIFY DONE" "$LOG" || grep -aq "WAZUH-VERIFY FAIL" "$LOG"; then
+  echo "==> the first boot's own log, last lines:"
+  grep -a "first-boot:" "$LOG" | tr -d '\r' | sed 's/^.*\(first-boot:\)/\1/' | tail -30
+fi
 grep -aq "WAZUH-VERIFY DONE" "$LOG" || { echo "!! the guest never finished its checks (last lines of $LOG):"; tail -15 "$LOG" | tr -d '\r'; exit 1; }
 FAILS=$(( $(grep -ac "WAZUH-VERIFY FAIL" "$LOG") + PRE_FAILS )); OKS=$(grep -ac "WAZUH-VERIFY OK" "$LOG")
 echo "==== wazuh verification: $OKS ok, $FAILS failed ($DISK${BACKEND:+ on $BACKEND})"
