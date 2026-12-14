@@ -11,7 +11,12 @@
 #
 #       delonix stack apply -f database.yaml      # the server and the database
 #       delonix describe databaseservers __NAME__-pg
-#       delonix database upgrade __NAME__-pg      # a major version is a procedure
+#
+#     A major version change is deliberately not among them. Changing `version`
+#     from 16 to 17 is refused in place, because it is neither an edit nor a
+#     recreate but a procedure (`pg_upgrade`, or logical replication and a
+#     switchover); the engine will carry a separate command for it, and the
+#     refusal you get names that command when the day comes.
 #
 # What this replaces: the `db:` service in compose.yaml (`postgres:16`, the
 # `db-data` volume, `pg_isready -U odoo -d postgres`). Compose stays the way to
@@ -46,7 +51,8 @@ metadata:
     data.delonix.io/criticality: tier-1
 spec:
   driver: postgres
-  version: "16"                             # Odoo 20 refuses anything older
+  version: "16"                             # Odoo 20 refuses anything older;
+                                            # a major bump is a procedure, not an edit
   backend: engine
   mode: single                              # single | cluster | sharded
 
