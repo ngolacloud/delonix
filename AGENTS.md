@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (127 sections)
+## Index (128 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -140,6 +140,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [The CDI path measured on a real GPU host (RTX 4060, 2026-11-21)](#the-cdi-path-measured-on-a-real-gpu-host-rtx-4060-2026-11-21)
 - [Consumption is read at the container's own cgroup leaf, never at its init's (ADR-0129, 2026-12-13)](#consumption-is-read-at-the-containers-own-cgroup-leaf-never-at-its-inits-adr-0129-2026-12-13)
 - [`DLX-FIN-nnn`: right-sizing is a pure function over the ledger (ADR-0129 F2, 2026-12-13)](#dlx-fin-nnn-right-sizing-is-a-pure-function-over-the-ledger-adr-0129-f2-2026-12-13)
+- [Two passes, two knobs, one arbiter (ADR-0129 F3, 2026-12-13)](#two-passes-two-knobs-one-arbiter-adr-0129-f3-2026-12-13)
 
 <!-- agents-toc:end -->
 
@@ -10883,10 +10884,11 @@ measures nothing. Use `env -u`.
 
 ## Consumption is read at the container's own cgroup leaf, never at its init's (ADR-0129, 2026-12-13)
 
-`live_cgroup` answers *where is the init process*. That is the right question for a **write** — a
-knob, a freeze, an `exec` all have to land on the process — and the wrong one for **accounting**,
+`live_cgroup` answers *where is the init process*. That is the right question whenever something
+has to reach the **process** — a freeze, a signal, an `exec` — and the wrong one for **accounting**,
 because a container that runs a cgroup manager of its own moves its init into `init.scope` and puts
-the work in sibling cgroups.
+the work in sibling cgroups. It is also the wrong question for a cgroup **knob**, which governs the
+subtree it is written on: see the `regulate::sample` bullet below.
 
 Measured on this machine while building the FinOps meter, on a `kindest/node:v1.37.0` container:
 
@@ -10904,11 +10906,20 @@ in a 30 s window instead of 0,005 in 60 s.
   never got a leaf must be measured where it actually runs — not billed for the whole slice above
   it. cgroup v2 aggregates a subtree into its root, so reading the leaf is both correct and
   recursive.
-- **`live_cgroup` itself is untouched.** Every write still has to find the process.
+- **`live_cgroup` itself is untouched.** Anything that has to reach the process still uses it.
+- **`regulate::sample` resolves it too, since ADR-0129 F3** — and that was a second, larger instance
+  of the same defect, not a tidy-up. `Workload.cgroup` is both what the regulator READS its figures
+  from and where `apply` WRITES `cpu.weight` and `memory.high`, and both knobs are hierarchical. On
+  `delonix-control-plane` the init's cgroup reported `memory.current` **41 484 288** against the
+  leaf's **116 109 312** (36 %), and a throttle written there would have squeezed systemd while
+  leaving `kubelet.slice` — all of the actual work — untouched. After the change the regulator and
+  the kernel agree to the byte (114 548 736 both), and a non-systemd container on the same host
+  (`delonix-labs`, 109 514 752) did not move at all, which is the check that the fix is a no-op
+  where it should be.
 - **Everything reading `container_usage` was reading the same 0,25 %**: `system regulate`'s culprit
   share, the node API's stats, `dash`. The fix is in the shared function, so all of them get the
   real figure.
-- **Still open, same root cause, not fixed here**: `limits_enforced` asks `is_own_leaf` of the
+- **Still open, same root cause, not fixed in either phase**: `limits_enforced` asks `is_own_leaf` of the
   *init's* cgroup, so it answers `false` for a systemd container whose leaf one level up does carry
   the knobs. That is a separate report and a separate decision.
 - **A ledger written before this fix is not comparable with one written after.** The counter jumps
@@ -10953,3 +10964,47 @@ Two traps that only the building found, both now fixtures:
 Measured live on a real record (2026-12-13): an idle `nginx` given 6727M of memory was told 38M,
 and its CPU was called idle rather than over-allocated, because the question there is whether it
 should be running at all (ADR-0129 F5, not built).
+
+## Two passes, two knobs, one arbiter (ADR-0129 F3, 2026-12-13)
+
+`system regulate` and `system finops --reclaim` write the SAME two cgroup files for opposite
+reasons — one because the host is contended, the other because a workload is idle — and the cost of
+leaving that uncoordinated is a nameable defect, not a vague risk.
+
+**The defect.** `regulate::apply` memoises *the value it finds* as the original. If a FinOps squeeze
+got there first, the regulator banks the **squeezed** weight; its own restore then pins the workload
+to it forever, because the FinOps claim is gone by then and nothing remembers the real value.
+`finops_reclaim::tests::regulator_never_memoises_a_squeezed_value` reproduces that first and then
+shows the arbiter closing it, and it is mutation-proven: stub `yield_to_regulator` to return nothing
+and exactly that test fails.
+
+**The four rules**, in `crates/adapters/delonix-linux/src/finops_reclaim.rs`:
+
+1. FinOps claims live in `<root>/finops/claims/<id>[.memory]`, never in `<root>/regulate/`. One file
+   per (workload, knob), because a workload can be held on both and one file would make the second
+   claim erase the first.
+2. FinOps refuses a knob the regulator already holds — **per knob**, not per workload.
+3. When the regulator wants a knob FinOps holds, FinOps gives it back BEFORE anything is read for a
+   throttle, and only at the high-water mark, which is the only moment a throttle is written.
+   `cmd_regulate` then mutates the in-memory workloads in **both** modes, so a dry run previews the
+   decision the real pass would take and not one computed from squeezed values.
+4. A claim whose workload is gone is swept, by whichever of the two passes runs on a timer.
+
+**Slow in, fast out.** A squeeze needs an hour of ledger and ten intervals of it (`DLX-FIN-006`); a
+release needs ONE clean interval of work (`finops_advice::latest_rate`, the newest pair of samples
+alone). Three events short-circuit the timer:
+
+| event | what runs | why not the other one |
+|---|---|---|
+| `container exec` | `release_all` + `apply` | the cgroup is live, so the knob can be written now |
+| `container start` | `forget_one` | the cgroup is NEW and carries the kernel's defaults: there is nothing to restore, and the old claim names a directory that is gone |
+| backend ready | not built | F4/F5 |
+
+`finops_release_now` returns early unless a claim exists, so the common `exec` reads nothing, and it
+is silent on failure by design: it is an optimisation of the timer's own release, not a replacement
+for it.
+
+**`cpu.weight` is a share, so squeezing it does not change consumption.** The ledger keeps reading
+the same core-seconds while a workload is squeezed on an uncontended host, which is exactly why the
+next pass can still see it wake. A reader who expects the meter to drop after a squeeze has the
+model backwards.

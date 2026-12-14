@@ -185,6 +185,28 @@ pub fn derive(samples: &[Sample]) -> Derived {
     }
 }
 
+/// The rate of the MOST RECENT clean interval, in cores.
+///
+/// The counterpart of [`derive`]'s hour-long view, and the asymmetry is the
+/// point (ADR-0129 D4): a squeeze needs an hour of evidence, a release needs one
+/// interval of work. Being wrong about idleness must cost a moment of fair
+/// scheduling, never a slow workload nobody notices for an hour.
+///
+/// `None` when the last two samples cannot be differenced — a reset between
+/// them, or a sample without a CPU counter. A release decision reads `None` as
+/// "no evidence of work", because the alternative is releasing every claim on
+/// every pass that happens to straddle a restart.
+pub fn latest_rate(samples: &[Sample]) -> Option<f64> {
+    let [.., before, after] = samples else {
+        return None;
+    };
+    let dt = after.at_unix.saturating_sub(before.at_unix);
+    if dt == 0 || after.counters_reset_since(before) {
+        return None;
+    }
+    after.core_seconds_since(before).map(|cs| cs / dt as f64)
+}
+
 fn msg(template: &'static str, args: &[(&'static str, String)]) -> Message {
     Message {
         template,
@@ -724,6 +746,32 @@ mod tests {
 
     /// p95 is nearest-rank: with 20 rates the 95th percentile is the 19th, and
     /// a single spike does not become the recommendation.
+    /// The release signal reads the LAST interval, not the hour.
+    #[test]
+    fn the_latest_rate_is_the_last_clean_interval_alone() {
+        // An hour of idleness followed by one busy minute: the p95 still says
+        // idle, and the latest rate says awake. Both are true, and the
+        // asymmetry between them is what makes "slow in, fast out" work.
+        let mut samples = ledger(61, 0.0, 1 << 20);
+        let last = samples.last().unwrap();
+        samples.push(s(
+            last.at_unix + 60,
+            1_000_000,
+            last.cpu_usage_usec.unwrap() + 45_000_000,
+            1 << 20,
+        ));
+        assert_eq!(derive(&samples).cores_p95, Some(0.0));
+        assert_eq!(latest_rate(&samples), Some(0.75));
+
+        // Fewer than two samples, and a reset between the last two, are both
+        // "no evidence of work" rather than a fabricated rate.
+        assert_eq!(latest_rate(&samples[..1]), None);
+        let mut restarted = ledger(3, 0.1, 1 << 20);
+        let tail = restarted.last().unwrap().at_unix;
+        restarted.push(s(tail + 60, tail + 30, 1_000, 1 << 20));
+        assert_eq!(latest_rate(&restarted), None);
+    }
+
     #[test]
     fn p95_is_nearest_rank_and_one_spike_does_not_set_the_ceiling() {
         let mut values: Vec<f64> = (0..19).map(|_| 0.1).collect();
