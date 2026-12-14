@@ -3608,9 +3608,6 @@ msgstr "pronto. Projecto '{name}' ({tname}) em {dir}."
 msgid "  {cd}delonix compose up                # builds and starts the stack (compose.yaml)\n  {cd}docker compose up -d --build      # …or the same file with Docker/Podman\n  {cd}curl {url}"
 msgstr "  {cd}delonix compose up                # constrói e arranca a stack (compose.yaml)\n  {cd}docker compose up -d --build      # …ou o mesmo ficheiro com Docker/Podman\n  {cd}curl {url}"
 
-msgid "  {cd}delonix app deploy --name {name}   # …or into a Kubernetes cluster, with a public URL"
-msgstr "  {cd}delonix app deploy --name {name}   # …ou num cluster Kubernetes, com uma URL pública"
-
 msgid "  already exists, skipped: {path}  (use --force to overwrite)"
 msgstr "  já existe, saltado: {path}  (usa --force para substituir)"
 
@@ -16331,8 +16328,8 @@ msgstr "{path} é uma ligação simbólica — recuso escrever através dela"
 msgid "found {evidence}, but -t {t} was given: generating the {t} template anyway — the project now has two descriptions to keep in step"
 msgstr "encontrei {evidence}, mas foi dado -t {t}: gero o template {t} na mesma — o projecto passa a ter duas descrições para manter alinhadas"
 
-msgid "using -t {t} → stack init --template {t}"
-msgstr "a usar -t {t} → stack init --template {t}"
+msgid "using -t {t} → app new -t {t} --name {name} -d {dir}"
+msgstr "a usar -t {t} → app new -t {t} --name {name} -d {dir}"
 
 msgid "found {evidence} — no template exists for this project's framework; writing the generic scaffold (pass -t <template> to choose one)"
 msgstr "encontrei {evidence} — não há template para o framework deste projecto; escrevo o scaffold genérico (passa -t <template> para escolher um)"
@@ -17584,9 +17581,6 @@ msgstr "secretRef/knownHostsRef só se lêem numa fonte ssh:// (uma credencial h
 msgid "signedCommitsRequired and trustedKeysRef go together: one without the other would read as a protection that is not there"
 msgstr "signedCommitsRequired e trustedKeysRef vão juntos: um sem o outro leria-se como uma protecção que não existe"
 
-msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never)"
-msgstr "spec.safety.allow '{value}': as acções que uma passagem pode tomar são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca)"
-
 msgid "spec.safety.kinds '{kind}': a pull source never applies RuntimePolicy, Secret or App"
 msgstr "spec.safety.kinds '{kind}': uma fonte pull nunca aplica RuntimePolicy, Secret nem App"
 
@@ -17682,9 +17676,6 @@ msgstr "{n} documentos — aplicam-se no máximo {max} de um commit"
 
 msgid "{id}: names the source's own credential — a workload never consumes the key that fetches its manifest"
 msgstr "{id}: nomeia a credencial da própria fonte — uma carga nunca consome a chave que obtém o seu manifesto"
-
-msgid "{id}: an Image with build: runs the repository's code on the node — pull a built image instead"
-msgstr "{id}: uma Image com build: corre o código do repositório no nó — puxa antes uma imagem já construída"
 
 msgid "{id}: spec.{key} reaches beyond a plain local volume"
 msgstr "{id}: spec.{key} vai além de um volume local simples"
@@ -18867,23 +18858,11 @@ msgstr "aviso: não foi possível reiniciar o plano de controlo desatualizado: {
 
 # ---- help: delonix app (appdeploy.rs) --------------------------------------
 
-msgid "A generated project, deployed: image, chart, cluster and public URL."
-msgstr "Um projecto gerado, em deploy: imagem, chart, cluster e URL pública."
+msgid "Applications: generated from a template, registered on this node, deployed."
+msgstr "Aplicações: geradas a partir de um template, registadas neste nó, em deploy."
 
-msgid "A generated project, deployed: image, chart, cluster and public URL.\n\nThe sequence `delonix init` left to be run by hand: build the production image, get it into a cluster whose control-plane answers, install the project's own Helm chart and publish the result."
-msgstr "Um projecto gerado, em deploy: imagem, chart, cluster e URL pública.\n\nA sequência que o `delonix init` deixava para correr à mão: construir a imagem de produção, metê-la num cluster cujo control-plane responde, instalar o chart Helm do próprio projecto e publicar o resultado."
-
-msgid "Build, deploy to a Kubernetes cluster and publish: one command, one public URL."
-msgstr "Constrói, faz deploy num cluster Kubernetes e publica: um comando, uma URL pública."
-
-msgid "Build, deploy to a Kubernetes cluster and publish: one command, one public URL.\n\nTakes a project `delonix init` generated (one with `deploy/helm/` and a `Dockerfile.prod`), finds a cluster whose control-plane answers — or creates one — builds the production image into the nodes without a registry, installs the chart, and holds a tunnel open on the public URL it prints. Ctrl-C tears the tunnel down and leaves the deploy running."
-msgstr "Pega num projecto gerado pelo `delonix init` (com `deploy/helm/` e um `Dockerfile.prod`), encontra um cluster cujo control-plane responde — ou cria um —, constrói a imagem de produção para dentro dos nós sem registry pelo meio, instala o chart, e mantém um túnel aberto na URL pública que imprime. Ctrl-C fecha o túnel e deixa o deploy a correr."
-
-msgid "Application name. Omit to read it from `deploy/helm/` in the project"
-msgstr "Nome da aplicação. Omite para o ler de `deploy/helm/` no projecto"
-
-msgid "Cluster to deploy into. Omit to use the first healthy one, or create one"
-msgstr "Cluster onde fazer o deploy. Omite para usar o primeiro saudável, ou criar um"
+msgid "Applications: generated from a template, registered on this node, deployed.\n\n`app new` writes a project and records it under its name; `app ls`, `app get` and `app rm` read and forget the record; `app deploy` builds the production image, gets it into a cluster whose control-plane answers, installs the project's own Helm chart and publishes the result."
+msgstr "Aplicações: geradas a partir de um template, registadas neste nó, em deploy.\n\nO `app new` escreve um projecto e regista-o pelo nome; o `app ls`, o `app get` e o `app rm` lêem e esquecem o registo; o `app deploy` constrói a imagem de produção, mete-a num cluster cujo control-plane responde, instala o chart Helm do próprio projecto e publica o resultado."
 
 msgid "Store a WHOLE FILE as one value: `--from-file kubeconfig=~/.kube/prod.yaml`. Repeatable. The content never touches argv, and `-` reads it from stdin"
 msgstr "Guarda um FICHEIRO INTEIRO como um valor: `--from-file kubeconfig=~/.kube/prod.yaml`. Repetível. O conteúdo nunca passa pelo argv, e `-` lê-o do stdin"
@@ -18917,9 +18896,6 @@ msgstr "Faz o deploy sem publicar: sem túnel, sem URL pública"
 
 msgid "Tunnel provider"
 msgstr "Provedor do túnel"
-
-msgid "Refuse to create a cluster: fail instead when none is healthy"
-msgstr "Recusa criar um cluster: falha quando nenhum está saudável"
 
 msgid "A `--set` passed straight to Helm (repeatable)"
 msgstr "Um `--set` passado directamente ao Helm (repetível)"
@@ -20354,9 +20330,6 @@ msgstr "o container '{name}' não está a correr ({status}) — desligar uma red
 msgid "Environment '{name}': `cluster` and `kubeconfigSecretRef` both given — a cluster this engine made already HAS a kubeconfig, so the two cannot both be the source. Keep `cluster` for a local cluster, or `kubeconfigSecretRef` for one somewhere else"
 msgstr "Environment '{name}': `cluster` e `kubeconfigSecretRef` dados ao mesmo tempo — um cluster feito por este motor já TEM um kubeconfig, por isso os dois não podem ser ambos a origem. Fica com `cluster` para um cluster local, ou com `kubeconfigSecretRef` para um noutro sítio"
 
-msgid "Environment '{name}': no target — give `cluster: <name>` for a cluster this engine made, or `kubeconfigSecretRef.name: <secret>` for one somewhere else (`delonix secret set <secret> --from-file kubeconfig=<file>`)"
-msgstr "Environment '{name}': sem alvo — indica `cluster: <name>` para um cluster feito por este motor, ou `kubeconfigSecretRef.name: <secret>` para um noutro sítio (`delonix secret set <secret> --from-file kubeconfig=<file>`)"
-
 msgid "Environment '{name}': `cluster` is empty"
 msgstr "Environment '{name}': `cluster` está vazio"
 
@@ -21371,3 +21344,156 @@ msgstr "Stack '{name}': o spec.compose é o caminho de um ficheiro compose, rela
 
 msgid "Stack '{name}': spec.compose is read from the folder of the manifest, and this one was not read from a file — a `stack rollback` replays the recorded manifest, which does not hold '{file}'"
 msgstr "Stack '{name}': o spec.compose lê-se da pasta do manifesto, e este não foi lido de um ficheiro — um `stack rollback` repete o manifesto registado, que não guarda o '{file}'"
+
+msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never), and Build lets it build an Image"
+msgstr "spec.safety.allow '{value}': as acções que uma passagem pode fazer são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca), e Build deixa-a construir uma Image"
+
+msgid "{id}: an Image with build: runs the repository's code on the node — name Build in spec.safety.allow to let a pass build it, or pull a built image"
+msgstr "{id}: uma Image com build: corre o código do repositório no nó — nomeia Build no spec.safety.allow para uma passagem a construir, ou puxa uma imagem já construída"
+
+msgid "renamed for Kubernetes, where a name takes no `_` or uppercase — the pods that mount it follow"
+msgstr "renomeado para o Kubernetes, onde um nome não leva `_` nem maiúsculas — os pods que o montam acompanham"
+
+msgid "two volumes become the same Kubernetes name once `_` and uppercase are replaced — rename one"
+msgstr "dois volumes ficam com o mesmo nome Kubernetes depois de trocados o `_` e as maiúsculas — renomeia um"
+
+msgid "application '{name}' is already registered at {dir} — `delonix app rm --name {name}` forgets it (the directory stays), or choose another --name"
+msgstr "a aplicação '{name}' já está registada em {dir} — o `delonix app rm --name {name}` esquece-a (a pasta fica), ou escolhe outro --name"
+
+msgid "application '{name}' was registered at {dir}, which no longer exists — registering it here instead"
+msgstr "a aplicação '{name}' estava registada em {dir}, que já não existe — fica registada aqui"
+
+msgid "application '{name}' registered on this node → {dir}"
+msgstr "aplicação '{name}' registada neste nó → {dir}"
+
+msgid "{dir} (gone)"
+msgstr "{dir} (já não existe)"
+
+msgid "no application is registered on this node — `delonix app new -t <template> --name <name>` creates one"
+msgstr "nenhuma aplicação está registada neste nó — o `delonix app new -t <template> --name <nome>` cria uma"
+
+msgid "application '{name}' (`delonix app ls` lists them)"
+msgstr "aplicação '{name}' (o `delonix app ls` lista-as)"
+
+msgid "application '{name}' forgotten — {dir} is untouched"
+msgstr "aplicação '{name}' esquecida — {dir} fica intacta"
+
+msgid "application '{name}' is registered at {dir} — deploying it from there"
+msgstr "a aplicação '{name}' está registada em {dir} — a fazer o deploy a partir de lá"
+
+msgid "Generate a project from a template and register it on this node"
+msgstr "Gera um projecto a partir de um template e regista-o neste nó"
+
+msgid "Generate a project from a template and register it on this node.\n\nWrites what `-t` generates — `compose.yaml`, its `stack.yaml`, the Dockerfiles — into `--dir` (default `./<name>`), and records the application under its name so `app deploy --name`, `app ls` and `app get` find it from anywhere. `delonix init -t` does the same in the current directory."
+msgstr "Gera um projecto a partir de um template e regista-o neste nó.\n\nEscreve o que o `-t` gera — o `compose.yaml`, o `stack.yaml` dele, os Dockerfiles — em `--dir` (por omissão `./<nome>`), e regista a aplicação pelo nome, para que o `app deploy --name`, o `app ls` e o `app get` a encontrem de qualquer lado. O `delonix init -t` faz o mesmo na pasta actual."
+
+msgid "The applications registered on this node"
+msgstr "As aplicações registadas neste nó"
+
+msgid "One registered application: its directory, template and stack"
+msgstr "Uma aplicação registada: a pasta, o template e o stack"
+
+msgid "Forget an application. The directory is never touched"
+msgstr "Esquece uma aplicação. A pasta nunca é tocada"
+
+msgid "Project directory. Default: the directory `--name` is registered at (`app new`), else the current one"
+msgstr "Pasta do projecto. Por omissão: a pasta em que o `--name` está registado (`app new`), senão a actual"
+
+msgid "The template (`delonix stack init --template list` lists them)"
+msgstr "O template (o `delonix stack init --template list` lista-os)"
+
+msgid "The application's name: lowercase letters, digits and inner hyphens"
+msgstr "O nome da aplicação: minúsculas, dígitos e hífenes no meio"
+
+msgid "Where to write the project. Default: `./<name>`"
+msgstr "Onde escrever o projecto. Por omissão: `./<nome>`"
+
+msgid "Overwrite files the template writes that already exist"
+msgstr "Reescreve os ficheiros do template que já existam"
+
+msgid "The framework version the template pins (`-v`)"
+msgstr "A versão da framework que o template fixa (`-v`)"
+
+msgid "Bring the services up right after (`compose up`)"
+msgstr "Levanta os serviços logo a seguir (`compose up`)"
+
+msgid "a Go service in ./loja, registered on this node as `loja`"
+msgstr "um serviço Go em ./loja, registado neste nó como `loja`"
+
+msgid "into a directory you choose"
+msgstr "numa pasta à tua escolha"
+
+msgid "and bring its services up right away"
+msgstr "e levanta logo os serviços"
+
+msgid "every application registered on this node"
+msgstr "todas as aplicações registadas neste nó"
+
+msgid "where `loja` lives, its template and its stack"
+msgstr "onde está a `loja`, o template e o stack dela"
+
+msgid "forget `loja` — its directory stays as it is"
+msgstr "esquece a `loja` — a pasta fica como está"
+
+msgid "Deploy the project and publish it: on this node, or into a Kubernetes cluster."
+msgstr "Faz o deploy do projecto e publica-o: neste nó, ou num cluster Kubernetes."
+
+msgid "Deploy the project and publish it: on this node, or into a Kubernetes cluster.\n\nWith no `-e`, applies the project's `stack.yaml` on this node and opens a tunnel to the port its service publishes. With `-e <environment>` from `cluster.yaml` (or `--cluster`), builds the production image into a cluster whose control-plane answers, installs the project's chart and holds a tunnel open on the public URL it prints. `--no-tunnel` deploys without publishing."
+msgstr "Faz o deploy do projecto e publica-o: neste nó, ou num cluster Kubernetes.\n\nSem `-e`, aplica o `stack.yaml` do projecto neste nó e abre um túnel para a porta que o serviço dele publica. Com `-e <ambiente>` do `cluster.yaml` (ou `--cluster`), constrói a imagem de produção para dentro de um cluster cujo control-plane responde, instala o chart do projecto e mantém um túnel aberto na URL pública que imprime. O `--no-tunnel` faz o deploy sem publicar."
+
+msgid "Application name. Omit to read it from the project: its `stack.yaml`, or `deploy/helm/` for a cluster"
+msgstr "Nome da aplicação. Omite para o ler do projecto: o `stack.yaml`, ou `deploy/helm/` para um cluster"
+
+msgid "A cluster to deploy into, instead of this node"
+msgstr "Um cluster onde fazer o deploy, em vez deste nó"
+
+msgid "Environment to deploy into: a `kind: Environment` document, by name.\n\nIts `target` says where: `compose` (this node), `cluster` (the default — with the cluster or kubeconfig, the namespace and the Helm values, so `-e staging` and `-e production` differ by the manifest rather than by eight remembered flags) or `vm`."
+msgstr "Ambiente onde fazer o deploy: um documento `kind: Environment`, pelo nome.\n\nO `target` diz onde: `compose` (este nó), `cluster` (o default — com o cluster ou a kubeconfig, o namespace e os values do Helm, para que `-e staging` e `-e production` difiram pelo manifesto e não por oito flags de memória) ou `vm`."
+
+msgid "With an Environment that says `target: cluster` alone: fail instead of creating a cluster when none is healthy"
+msgstr "Com um Environment que diz só `target: cluster`: falha em vez de criar um cluster quando nenhum está saudável"
+
+msgid "  target: this node (stack.yaml)"
+msgstr "  alvo: este nó (stack.yaml)"
+
+msgid "  {cd}delonix app deploy --name {name}   # on this node, with a public URL"
+msgstr "  {cd}delonix app deploy --name {name}   # neste nó, com uma URL pública"
+
+msgid "  {cd}delonix app deploy --name {name} -e staging   # …or into Kubernetes (cluster.yaml)"
+msgstr "  {cd}delonix app deploy --name {name} -e staging   # …ou no Kubernetes (cluster.yaml)"
+
+msgid "Environment '{name}' picks its cluster at the deploy, so it has no kubeconfig of its own to read"
+msgstr "O Environment '{name}' escolhe o cluster no deploy, por isso não tem kubeconfig própria para ler"
+
+msgid "Environment '{name}': `{key}` is a cluster target's field, and this one is `target: {target}` — a local deploy applies the project's stack.yaml, in the namespace it names. Drop `{key}`, or make it `target: cluster`"
+msgstr "Environment '{name}': `{key}` é um campo de um alvo cluster, e este é `target: {target}` — um deploy local aplica o stack.yaml do projecto, no namespace que ele nomeia. Tira o `{key}`, ou passa a `target: cluster`"
+
+msgid "Environment '{name}': no target — give `cluster: <name>` for a cluster this engine made, `kubeconfigSecretRef.name: <secret>` for one somewhere else (`delonix secret set <secret> --from-file kubeconfig=<file>`), or `target: cluster` alone for the first healthy one"
+msgstr "Environment '{name}': sem alvo — dá `cluster: <nome>` para um cluster que este motor fez, `kubeconfigSecretRef.name: <secret>` para um noutro lado (`delonix secret set <secret> --from-file kubeconfig=<ficheiro>`), ou só `target: cluster` para o primeiro saudável"
+
+msgid "app deploy: Environment '{env}' is `target: vm`, which is not built yet — deploy locally (no `-e`) or into a cluster (`target: cluster`)"
+msgstr "app deploy: o Environment '{env}' é `target: vm`, que ainda não está construído — faz o deploy localmente (sem `-e`) ou num cluster (`target: cluster`)"
+
+msgid "app deploy: {dir} has no stack.yaml — the local deploy applies the project's Stack (ADR-0127). `delonix app new` writes one; to deploy into a cluster instead, `-e <environment>` or `--cluster <name>`"
+msgstr "app deploy: {dir} não tem stack.yaml — o deploy local aplica o Stack do projecto (ADR-0127). O `delonix app new` escreve um; para fazer o deploy num cluster, `-e <ambiente>` ou `--cluster <nome>`"
+
+msgid "app deploy: only a cluster deploy reads {flags}, and this one is local (no `-e`, or an Environment with `target: compose`) — deploy into a cluster with `-e <environment>` from cluster.yaml, or `--cluster <name>`"
+msgstr "app deploy: só um deploy num cluster lê {flags}, e este é local (sem `-e`, ou um Environment com `target: compose`) — faz o deploy num cluster com `-e <ambiente>` do cluster.yaml, ou `--cluster <nome>`"
+
+msgid "applying the stack"
+msgstr "a aplicar o stack"
+
+msgid "not published (--no-tunnel)."
+msgstr "não publicado (--no-tunnel)."
+
+msgid "not published: no service of '{name}' publishes a host port for a tunnel to reach"
+msgstr "não publicado: nenhum serviço de '{name}' publica uma porta do hospedeiro para um túnel alcançar"
+
+msgid "the project in this directory, on this node, with a public URL"
+msgstr "o projecto desta pasta, neste nó, com uma URL pública"
+
+msgid "into the staging environment its cluster.yaml declares"
+msgstr "no ambiente staging que o cluster.yaml dele declara"
+
+msgid "into a cluster you name"
+msgstr "num cluster que nomeias"
