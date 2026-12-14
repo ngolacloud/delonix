@@ -1,6 +1,6 @@
 # GLPI (asset inventory and ITSM) — build a qcow2 image
 
-This folder builds GLPI 11 with the GLPI Agent, MariaDB and nginx/php-fpm. It is a cloud image with the software installed.
+This folder builds GLPI 11 with the GLPI Agent, the GRC Manager plugin (risk and compliance), MariaDB and nginx/php-fpm. It is a cloud image with the software installed.
 
 It is **a cloud image with software installed**: it still runs cloud-init, so `vm create --ssh-key/--hostname/--user-data` work.
 
@@ -36,7 +36,7 @@ delonix vm image build -f images/glpi/vm.yaml
 
 Expect under half an hour (the build allows 30 minutes).
 
-**Note.** The GLPI and agent downloads are checked against pinned SHA-256 values.
+**Note.** The GLPI, agent and GRC Manager downloads are checked against pinned SHA-256 values.
 
 This image's versions are read from environment variables (see `appliance.env` in `vm.yaml`), so `-t` is free to be the image name, e.g. `-t mystack`.
 
@@ -60,7 +60,7 @@ the top of `scripts/appliances/build-glpi.sh`.
 
 ```bash
 delonix vm image ls
-delonix vm image describe glpi-11.0.9-r1
+delonix vm image describe glpi-11.0.9-r3
 ```
 
 ## 4. Prove it serves something
@@ -74,7 +74,7 @@ Booting is not serving. The repository ships a check for this image:
 ## 5. Boot a VM from it
 
 ```bash
-delonix vm create demo --disk glpi-11.0.9-r1 --wait
+delonix vm create demo --disk glpi-11.0.9-r3 --wait
 ```
 
 The VM takes the image's recorded vCPU and memory unless you pass `--vcpus` or
@@ -86,7 +86,7 @@ once, next to the scripts that set them.
 ## 6. Publish it
 
 ```bash
-delonix vm image push glpi-11.0.9-r1 ghcr.io/angolardevops/delonix-vm-appliances:<tag>
+delonix vm image push glpi-11.0.9-r3 ghcr.io/angolardevops/delonix-vm-appliances:<tag>
 ```
 
 ## Troubleshooting

@@ -4,6 +4,13 @@
   2026-12-14. The owner delegated them to the engineering judgement recorded below, and accepted
   it; each stays his to overturn.
 - **Date:** 2026-12-14
+- **Corrected:** 2026-12-14, after acceptance — the row below about two applies racing the stores
+  cited `apply` at `stack.rs:2581`, `prune` at `:3656` and `destroy` at `:3728`. **There is no
+  `stack.rs` in this tree, and those line numbers belong to no file.** The citation was wrong and
+  so was what it concluded: the per-stack apply lock is written but acquired by nothing, and
+  `PathLock` itself is `pub struct PathLock(#[allow(dead_code)] FileLock)`, acquired only at
+  `store.rs:943`, `:954` and `:967` — all after the `#[cfg(test)]` at `:914`. The per-record lock
+  is real and wired; the per-stack one is not. A phase (O-F0) now comes first to wire it.
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0088 A5 (the per-stack apply lock, which already exists), ADR-0021 (a pull
   pass is short-lived, never a resident process — self-healing by repetition), ADR-0132 (the
@@ -22,7 +29,7 @@ solved**, which changes what this ADR should contain.
 
 | concern | what is already there, measured |
 |---|---|
-| two applies racing the stores | **a per-stack apply lock**: `revision::apply_lock_path`, acquired by `apply` (`stack.rs:2581`), `prune` (`:3656`) and `destroy` (`:3728`) through `PathLock::acquire`. Its own comment states the purpose: «so two of them cannot race the per-resource stores and lose an update» (ADR-0088 A5) |
+| two applies racing the stores | **nothing, today** — see the correction note. A per-stack apply lock is *written* (`revision::apply_lock_path`, `crates/contexts/delonix-stack/src/app/revision.rs:111`) and acquired by nothing: one occurrence in the whole workspace, its own definition. What *is* wired is a **per-record** lock, the private `FileLock` of `crates/adapters/delonix-state/src/store.rs`, acquired by `ContainerStore::update` (`:512`), `remove_unless` (`:656`), `claim_name` (`:429`) and `JsonStore::update` (`:781`). Its comment names the hazard: «two readers read the same state, both modify, both write — one of the changes disappears silently» |
 | a record torn by two writers | **per-record read-modify-write under an exclusive `flock`** (R3h): «re-reads the record ALREADY under the lock, applies `f`, writes — one critical section between processes» (`delonix-engine`) |
 | per-resource shared files | `flock` around the IP pool, the hosts file, the firewall, the node record, the event log and backups |
 | recovery after a failure | the timer re-applies: a short-lived pass that converges again, with nothing resident between fires (ADR-0021) |
@@ -165,11 +172,16 @@ Answered 2026-12-14 on the owner's instruction, and written into the decision ab
 
 | phase | content | gate |
 |---|---|---|
+| O-F0 | **wire the per-stack apply lock that already exists**: `apply`, `prune` and `destroy` acquire `revision::apply_lock_path`, and the `#[allow(dead_code)]` on `PathLock` goes away | two applies on one stack, started together, are serialised — measured, and the second one's own writes survive |
 | O-F1 | this ADR accepted with O1–O6 answered | — |
 | O-F2 | the `parallel_within_kind` fact, default false, and the gate pairing it with idempotency | a Kind declared parallel without idempotency fails the gate by name |
 | O-F3 | the barrier and the row-completes-then-stops rule, still sequential inside the row | a failing document leaves its row attempted and the next Kind untouched, with the unattempted named |
 | O-F4 | parallel execution inside a row, bounded by the host budget, for the Kinds of O4 | the same documents applied twice produce the same state, measured, with the width above 1 |
 | O-F5 | output in document order under parallel execution | the plan of a fixed stack is byte-identical across runs at width 1 and width 8 |
+
+O-F0 comes first because the rest of this ADR assumed it was already done. Parallel work
+inside a row touches different records, which the per-record lock does cover; two applies
+on one stack is the case nothing covers today.
 
 O-F3 before O-F4 is the point of the sequence: the failure semantics must be decided and tested
 while the apply is still sequential, because a semantic bug found at width 8 is a semantic bug
