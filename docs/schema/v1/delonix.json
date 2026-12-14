@@ -1009,6 +1009,34 @@
       ],
       "type": "object"
     },
+    "ForgeSpec": {
+      "properties": {
+        "checkName": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`github` or `gitlab`.",
+          "type": "string"
+        },
+        "reportSteps": {
+          "default": false,
+          "type": "boolean"
+        },
+        "statusRef": {
+          "description": "A `kind: Secret` holding a token whose only scope writes status.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "statusRef"
+      ],
+      "type": "object"
+    },
     "FromEnv": {
       "anyOf": [
         {
@@ -2061,6 +2089,21 @@
       ],
       "type": "object"
     },
+    "Mode": {
+      "description": "Which half of ADR-0137 this Pipeline is.",
+      "oneOf": [
+        {
+          "const": "attached",
+          "description": "Hosted on GitHub or GitLab: the forge keeps the pull request and the\nmerge button, the node polls the ref and executes.",
+          "type": "string"
+        },
+        {
+          "const": "native",
+          "description": "A local project, or a site with no egress: the engine is the whole CI.",
+          "type": "string"
+        }
+      ]
+    },
     "NetShareSpec": {
       "additionalProperties": false,
       "description": "A network share, as declared inside a `kind: Volume` (`spec.nfs`,\n`spec.cifs`, `spec.webdav`).\n\nThis is `StorageSpec` minus the `type` field — the type is now the BLOCK's\nname, the same shape `kind: Workload` uses (`spec.container`/`spec.vm`), and\nfor the same reason: a type that names its own block cannot contradict it.\n\n`kind: Volume` and `kind: Storage` used to describe the SAME mount two ways\nand land in the SAME store, with nothing to say which to use — `volumes ls`\nshowed both (one store) while `storage ls` showed only some, so the same\nquestion got different answers depending on the command.",
@@ -2528,6 +2571,28 @@
       ],
       "type": "object"
     },
+    "ObserveSpec": {
+      "properties": {
+        "gitopsSource": {
+          "type": "string"
+        },
+        "timeout": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "default": "plan-empty",
+          "type": "string"
+        }
+      },
+      "required": [
+        "gitopsSource"
+      ],
+      "type": "object"
+    },
     "Overcommit": {
       "description": "`spec.overcommit`.",
       "properties": {
@@ -2601,6 +2666,93 @@
       },
       "required": [
         "backend"
+      ],
+      "type": "object"
+    },
+    "PipelineSpec": {
+      "additionalProperties": false,
+      "description": "`spec` of `kind: Pipeline`.\n\n`source` is **the GitOpsSource block itself** (`super::gitops::SourceSpec`),\nnot a copy of it: the ADR's claim is that a Pipeline borrows that shape, and\na second struct with the same field names would be a second thing to keep in\nagreement — the defect `domain/kinds.rs` exists to have removed.",
+      "properties": {
+        "forge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForgeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only meaningful in `mode: attached`, and gated on the egress spike of the\nADR's objection 4 — F1 stores it and nothing reads it yet."
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode",
+          "x-delonix-update": "live"
+        },
+        "observe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObserveSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "propose": {
+          "$ref": "#/$defs/ProposeSpec",
+          "description": "D1: required. A Pipeline never applies, so it must say what it proposes to."
+        },
+        "retention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetentionSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "safety": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SafetySpec2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "$ref": "#/$defs/SourceSpec"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/StepSpec"
+          },
+          "type": "array",
+          "x-delonix-update": "live"
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "mode",
+        "source",
+        "steps",
+        "propose"
       ],
       "type": "object"
     },
@@ -3863,6 +4015,23 @@
       ],
       "type": "object"
     },
+    "ProposeSpec": {
+      "properties": {
+        "as": {
+          "default": "release",
+          "description": "D4: `release` by default, `commit` by explicit opt-in.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The `GitOpsSource` that applies what this pipeline produces.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "to"
+      ],
+      "type": "object"
+    },
     "ProvisionSpec": {
       "additionalProperties": false,
       "properties": {
@@ -4164,6 +4333,20 @@
       ],
       "type": "object"
     },
+    "RetentionSpec": {
+      "properties": {
+        "runs": {
+          "description": "D7: a COUNT of runs, never a number of days — a count is bounded on disk\nand a duration is not.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "type": "object"
+    },
     "RollingUpdate": {
       "additionalProperties": false,
       "description": "k8s `rollingUpdate`.",
@@ -4386,6 +4569,55 @@
             "type": "string"
           },
           "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SafetySpec2": {
+      "description": "The same shape as a `GitOpsSource`'s `safety`, and deliberately NOT a\n`#[serde(flatten)]` of it: the two diverge at `timeout` and\n`maxConcurrentRuns`, and a flatten would leave a reader unable to tell which\nKind owns which field.",
+      "properties": {
+        "allow": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxConcurrentRuns": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maximumDeletes": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "protectedResources": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prune": {
+          "default": false,
+          "type": "boolean"
+        },
+        "timeout": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -5472,6 +5704,39 @@
           },
           "type": "array"
         },
+        "pipelines": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "annotations": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "labels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "spec": {
+                "$ref": "#/$defs/PipelineSpec"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "pods": {
           "items": {
             "additionalProperties": false,
@@ -5836,6 +6101,56 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "StepSpec": {
+      "additionalProperties": false,
+      "description": "`deny_unknown_fields` on purpose: the richer step types of the ADR —\n`scan`, `admit`, `publish`, `release` and `uses` — arrive with F4 and F7, and\nan F1 binary that silently ignored one would run a pipeline whose author\nbelieved it was scanning. Refused by name, like everything else here.",
+      "properties": {
+        "cache": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "image": {
+          "default": null,
+          "description": "The image the step runs. D8: a digest in `attached`, a tag tolerated in\n`native`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "needs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "run": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secretFiles": {
+          "default": [],
+          "description": "D5: secrets arrive as FILES under `/run/secrets`, by the `secretFiles`\nthe `kind: Job` this step lowers to (D2) already understands.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
       "type": "object"
     },
     "StoragePoolSpec": {
@@ -7060,6 +7375,18 @@
         }
       },
       "type": "object"
+    },
+    "WorkspaceSpec": {
+      "properties": {
+        "size": {
+          "description": "The run's ephemeral volume, removed when the run ends.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "size"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -7825,6 +8152,31 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "Pipeline"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "apiVersion": {
+            "enum": [
+              "core.delonix.io/v1beta1",
+              "delonix.io/v1"
+            ]
+          },
+          "spec": {
+            "$ref": "#/$defs/PipelineSpec"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "Workload"
           }
         },
@@ -7964,6 +8316,7 @@
         "NetworkZone",
         "Node",
         "ObjectStorage",
+        "Pipeline",
         "Pod",
         "Router",
         "RuntimePolicy",
