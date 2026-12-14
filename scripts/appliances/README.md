@@ -545,7 +545,7 @@ mail flows, or that the web client and admin panel work.** Those need a real
 deployment with an FQDN and 16 GiB, and the verifier prints that instead of a
 bare "passed".
 
-## GLPI 11 + GLPI Agent — asset inventory and ITSM, also not an appliance
+## GLPI 11 + GLPI Agent + GRC Manager — asset inventory, ITSM and risk/compliance, also not an appliance
 
 `build-glpi.sh` → `verify-glpi.sh`, same shape as the monitoring image: a cloud
 image, one provisioning script run once inside QEMU, a guest-reported verdict.
@@ -554,12 +554,50 @@ image, one provisioning script run once inside QEMU, a guest-reported verdict.
 |---|---|---|
 | GLPI (release tarball, sha256 checked against GitHub's digest) | 11.0.9 | `:80` (nginx, document root `public/`) |
 | GLPI Agent (`.deb`, sha256 checked, on hold) | 1.19 | status page on `127.0.0.1:62354` only |
+| GRC Manager plugin (release ZIP, sha256 checked against GitHub's digest; installed and active) | 2.110.0 | inside GLPI, menu *GRC & Conformité*; NIS2 Portugal (DL 125/2025) and Angola's Lei n.º 9/26 on; its public pages answer 404 until enabled |
 | MariaDB, PHP-FPM 8.3, cron | Ubuntu 24.04 | MariaDB on loopback only |
 
 GLPI's scheduled tasks run from `/etc/cron.d/glpi`. The agent is pointed at the
 local GLPI and native inventory is switched on, so a fresh VM appears in
 *Assets → Computers* by itself. To inventory other machines, install the agent
 there with `server = http://<this-vm>/front/inventory.php`.
+
+**GRC Manager** ([parime/glpi-iso27001-management](https://github.com/parime/glpi-iso27001-management),
+GPL-3.0) adds a risk register with a probability × impact matrix linked to GLPI's
+assets, the ISO/IEC 27001:2022 Statement of Applicability, audits and corrective
+actions, and the regulatory registers (NIS2, GDPR and others). It is installed
+by the `glpi` user, so that account has the plugin's rights. What the image
+switches on, and what it leaves to the operator:
+- **NIS2 and its Portuguese implementation (DL 125/2025, CNCS Regulation
+  756/2026) are on**, next to the frameworks a fresh install has on (ISO/IEC
+  27001 among them). The other optional frameworks (DORA, ISO 27701, PCI DSS
+  and the rest) stay off, as on a fresh install; the *Frameworks* tab of the
+  plugin's configuration changes any of them;
+- **Angola's Lei n.º 9/26 (Lei da Cibersegurança) is on**, as a custom framework
+  named *Angola – Lei n.º 9/26*. There is no NIS2 in Angola and the plugin has no
+  Angolan framework, so the image brings its own:
+  [`glpi-grc-ao-lei-9-26.csv`](glpi-grc-ao-lei-9-26.csv), one requirement per
+  obligation, grouped by the kind of entity the law names (critical
+  infrastructure, essential, digital, data centre, cloud, cybersecurity and
+  electronic communications providers), with the article as the code. Each
+  description is the law's own text, cut out of the published text by
+  article, number and alínea, not retyped; the short titles and the Annex A
+  mapping are ours and indicative. Requirements that do not apply to an
+  organisation's kind are marked *not applicable* in the register. Only the
+  text in the Diário da República is authentic. The build validates the CSV
+  with the plugin's own reader (an unknown Annex A code or a duplicate code
+  fails the build) and imports it as the plugin's import screen does;
+- each entity's NIS2 category (essential, important, or public entity of group
+  A or B) is **not** set: it is the operator's legal classification. The
+  entity's DL 125/2025 register is created when its category is saved; the
+  plugin's own guide is `plugins/grcmanager/docs/tutorial/en/0720-nis2-portugal.md`;
+- the session-less public pages (trust center, supplier portal and report,
+  whistleblowing, MCP endpoint) answer 404 until an administrator enables them.
+
+Third-party content: the plugin ships the titles of the CIS Critical Security
+Controls v8 under CC BY-NC-ND 4.0, which its README says is not covered by its
+GPL and may not be reused for commercial purposes. It also ships only the
+references and short titles of ISO/IEC 27001 Annex A, not the standard's text.
 
 Two things a deployer should know. The database password and GLPI's encryption
 key (`config/glpicrypt.key`) are generated at **build** time, so every clone of
@@ -568,11 +606,15 @@ secrets in GLPI (LDAP or mail-collector passwords) rebuild the image or re-key
 it first. And the installer's four sample accounts use the vendor's well-known
 passwords; here `glpi` is `delonix-admin` and the other three are inactive.
 
-`verify-glpi.sh` (18 checks) boots the image and proves: the schema is 11.0.9;
+`verify-glpi.sh` (33 checks) boots the image and proves: the schema is 11.0.9;
 the login page answers; `config/config_db.php` is **not** served; the database is
 loopback-only; GLPI's own `system:check_requirements` passes; `glpi/delonix-admin`
-verifies and `glpi/glpi` does not; the agent is 1.19 and held; and — the point of
-shipping the agent — the machine inventoried itself into its own GLPI (1 computer).
+verifies and `glpi/glpi` does not; the agent is 1.19 and held; GRC Manager's files
+and its row in GLPI are 2.110.0 and active, its risk register redirects to the
+login (302), NIS2 and DL 125/2025 are on while DORA stays off, the Lei n.º 9/26
+framework is there with every row of the CSV and is on, and its five public
+pages answer 404; and — the point of shipping the agent — the machine inventoried
+itself into its own GLPI (1 computer).
 It also caught two defects in the first build that a green run would have hidden:
 the inventory switch was set under the wrong name (`enable_inventory`; the real
 one is `enabled_inventory`), which made GLPI answer the agent with 403, and the

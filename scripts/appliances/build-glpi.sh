@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the GLPI (ITSM / asset inventory) image: GLPI 11 with its own database,
-# web server and cron, plus the GLPI Agent that inventories the machine itself,
+# web server and cron, the GLPI Agent that inventories the machine itself, and
+# the GRC Manager plugin (risk and compliance) installed and active,
 # on top of an Ubuntu 24.04 base built from an empty disk (scratch-base.sh).
 #
 #   build-glpi.sh
@@ -24,8 +25,20 @@ GLPI_VERSION=${GLPI_VERSION:-11.0.9}
 GLPI_SHA256=${GLPI_SHA256:-5f0b52fee2661d14ff9ed6e106d98c6f28c2fc91c4aa89c852e4400c219775b9}
 GLPI_AGENT_VERSION=${GLPI_AGENT_VERSION:-1.19}
 GLPI_AGENT_SHA256=${GLPI_AGENT_SHA256:-86e3ff59d27af43849601e8eba86d79324e452d011a5d25954eca322b5e73d36}
-# Bumped when the image changes without any pinned version changing.
-IMAGE_REV=${IMAGE_REV:-1}
+# GLPI GRC Manager (risk, ISO/IEC 27001 SoA, audits, NIS2 incl. the Portuguese
+# DL 125/2025 register), github.com/parime/glpi-iso27001-management, GPL-3.0.
+# Read off the vendor on 2026-12-14: v2.110.0 is the newest release; its
+# setup.php accepts GLPI 11.0.0 to 12.99.99. The sha256 is the `digest` GitHub
+# reports for the release ZIP, which bundles vendor/ (no composer here).
+GRC_VERSION=${GRC_VERSION:-2.110.0}
+GRC_SHA256=${GRC_SHA256:-8af0d4603c07a8c4fbede95f8e73cf830b2c704e40c9cc190bf2e4a035e40b86}
+# Angola's Lei n.º 9/26 (Lei da Cibersegurança) as a GRC Manager custom
+# framework: one row per obligation, the description cut verbatim out of the
+# law's text, imported and switched on at build (see glpi-grc-ao-lei-9-26.csv).
+GRC_AO_CSV="$HERE/glpi-grc-ao-lei-9-26.csv"
+# Bumped when the image changes without any pinned version changing. r2: the
+# GRC Manager plugin was added. r3: Angola's Lei n.º 9/26 framework was added.
+IMAGE_REV=${IMAGE_REV:-3}
 
 BASE_DISTRO=ubuntu
 UBUNTU_SERIES=noble
@@ -38,14 +51,14 @@ MEM=${MEM:-4096}
 SMP=${SMP:-2}
 BUILD_TIMEOUT=${BUILD_TIMEOUT:-1800}
 
-SLUG="glpi$GLPI_VERSION-agent$GLPI_AGENT_VERSION-r$IMAGE_REV"
+SLUG="glpi$GLPI_VERSION-agent$GLPI_AGENT_VERSION-grc$GRC_VERSION-r$IMAGE_REV"
 RAW="$OUT/$SLUG.raw.qcow2"
 FINAL="$OUT/$SLUG.qcow2"
 LOG="$OUT/$SLUG-build.log"
 SEED="$HERE/.$SLUG-seed.iso"
 BASE_IMG="scratch-ubuntu-$UBUNTU_VER.qcow2"
 
-echo "############ GLPI $GLPI_VERSION + agent $GLPI_AGENT_VERSION on $BASE_DISTRO $UBUNTU_VER"
+echo "############ GLPI $GLPI_VERSION + agent $GLPI_AGENT_VERSION + GRC Manager $GRC_VERSION on $BASE_DISTRO $UBUNTU_VER"
 
 # --------------------------------------------------------------------------
 #  The base image: built from an empty disk (ADR-0110), not downloaded
@@ -61,10 +74,16 @@ echo "############ GLPI $GLPI_VERSION + agent $GLPI_AGENT_VERSION on $BASE_DISTR
 # --------------------------------------------------------------------------
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+[ -s "$GRC_AO_CSV" ] || { echo "!! $GRC_AO_CSV is missing" >&2; exit 1; }
+GRC_AO_SHA256=$(sha256sum "$GRC_AO_CSV" | cut -d' ' -f1)
 sed -e "s/@GLPI_VERSION@/$GLPI_VERSION/g" \
     -e "s/@GLPI_SHA256@/$GLPI_SHA256/g" \
     -e "s/@GLPI_AGENT_VERSION@/$GLPI_AGENT_VERSION/g" \
     -e "s/@GLPI_AGENT_SHA256@/$GLPI_AGENT_SHA256/g" \
+    -e "s/@GRC_VERSION@/$GRC_VERSION/g" \
+    -e "s/@GRC_SHA256@/$GRC_SHA256/g" \
+    -e "s/@GRC_AO_SHA256@/$GRC_AO_SHA256/g" \
+    -e "s|@GRC_AO_CSV_B64@|$(base64 -w0 "$GRC_AO_CSV")|" \
     -e "s/@IMAGE_REV@/$IMAGE_REV/g" \
     "$HERE/glpi-build.yaml" > "$TMP/user-data"
 cat > "$TMP/meta-data" <<META
@@ -156,7 +175,7 @@ echo "Publish it with:"
 echo "  delonix vm image push glpi:$GLPI_VERSION-r$IMAGE_REV \\"
 echo "      ghcr.io/ngolacloud/delonix-vm-appliances:glpi-$GLPI_VERSION-r$IMAGE_REV"
 echo
-echo "PROVEN by this script: the versions are pinned, both downloads matched the"
+echo "PROVEN by this script: the versions are pinned, all three downloads matched the"
 echo "  sha256 GitHub publishes, the base was bootstrapped from the archive, the"
 echo "  guest's own script ran to the end, and /etc/delonix/glpi-image.json was"
 echo "  read back out of the finished disk."
