@@ -4,6 +4,9 @@
   generation driven by request rate and automatic scaling driven by the simultaneous-connection
   limit, asked for an honest answer, and **agreed with the refusal** of the first on 2026-12-14.
   What this ADR grants is the second, pointed at the resource that can actually absorb it.
+  **Q1–Q3 all answered** on 2026-12-14, delegated by the owner to the engineering judgement
+  recorded below; each stays his to overturn. Answering Q1 surfaced a defect in D2 as first
+  written, which **D4** now closes.
 - **Date:** 2026-12-14
 - **Number:** 0136, measured as the first free number across every ref — the branches, `main`,
   `develop` and the pull-request heads — because 0135 is taken by an open PR and 0130 was taken
@@ -137,6 +140,58 @@ plan  shop/shop-pg  DatabaseServer
 An advisory never changes the exit code. A plan that fails because a measurement moved is a plan
 nobody trusts.
 
+### D4 — The ceiling is checked against the server's `max_connections`
+
+Scaling the pooler out **multiplies server connections**. Each replica keeps its own pool, so
+`maxReplicas` replicas hold `maxReplicas × defaultPoolSize` server connections per (user, database)
+pair. With the `defaultPoolSize: 25` and `maxReplicas: 6` written above, that is 150 per pair
+against a server whose ADR-0131 example declares `max_connections: "300"` — two pairs and the
+autoscale exhausts the server it exists to protect.
+
+So the manifest is refused at parse time unless
+
+```
+maxReplicas × defaultPoolSize × pairs  ≤  max_connections − reserved
+```
+
+where `pairs` is counted from `upstreams` and `reserved` keeps room for
+`superuser_reserved_connections` and for the standbys. The refusal names both numbers and the two
+ways out: a smaller `defaultPoolSize`, or a larger `max_connections` — which is restart-class, so
+it lands inside `maintenanceWindow`.
+
+This was not one of the three questions. It came out of answering Q1, and it is the reason D2 as
+first written was unsafe: an autoscale with a declared ceiling, and no relation between that
+ceiling and the server's own limit, is a bounded mechanism pointed at an unbounded consequence.
+
+## Decisions answered
+
+Answered 2026-12-14 on the owner's instruction, and written into the decision above.
+
+- **Q1 — `clientConnUtilization` stays the only scaling target; the queue wait is published and
+  gates scale-*down*.** Two autoscaling targets means acting on the maximum of two signals, so the
+  noisier one decides and the quieter one only ever adds surprise. Utilization is bounded in
+  `[0,1]`, monotonic in the thing being changed, and caused by it. The queue wait is not: a slow
+  query on the server raises it just as readily, and adding a pooler replica then makes the server
+  worse, not better — the wait time as a scale-up trigger would scale the wrong resource at exactly
+  the moment the server is the problem. But it is what a client feels, so it is published (D3) and
+  it **blocks scale-down**: removing a replica while clients are waiting is wrong whatever the
+  utilization says. Answering this is what surfaced D4.
+- **Q2 — yes, `scaling` is refused by name on `mode: session`.** In session mode a client holds its
+  server connection for the whole life of the session, so the relief per replica is the smallest of
+  the three modes while the multiplication of server connections (D4) is the largest. A client
+  arriving at a saturated replica waits for a session to end, which is unbounded. A mechanism that
+  works worst where it costs most should not be offered and then explained; the refusal names the
+  fix, `mode: transaction`, in the house pattern of refusing rather than silently doing the wrong
+  safe thing.
+- **Q3 — the advisory lives in `plan`, and there is no new verb.** The plan is already the
+  deliverable and is already read before every change; a second surface is a second place to drift,
+  and `AGENTS.md` §2 asks for evidence that the existing one did not solve the problem — there is
+  none. The usual argument for a separate verb is that a plan is expensive, and here it is measured
+  not to be: nothing in the apply path acquires a lock today (see the correction note on ADR-0134),
+  so a plan neither blocks nor is blocked. The deciding reason is the one after that: an `advise`
+  verb invites `advise --fix`, and `--fix` is the automatic reshard of D1 coming back through the
+  door this ADR closed.
+
 ## Consequences
 
 - A DBA grows a shardable database by editing one number and reading a plan, inside a window
@@ -153,18 +208,9 @@ nobody trusts.
 
 | | |
 | --- | --- |
-| G1 | `scaling` on `DatabasePooler`: parsed, validated, refused by name where D2 says so, and printed in the plan. No scaling yet |
+| G1 | `scaling` on `DatabasePooler`: parsed, validated, refused by name where **D2** and **D4** say so — including the ceiling checked against the server's `max_connections` — and printed in the plan. No scaling yet |
 | G2 | the four signals of D3 published through ADR-0124 |
 | G3 | the advisory block in the plan, from G2's signals |
 | G4 | the pooler actually scales, inside the ADR-0129 budget |
 
 G1 and G2 are independent; G3 needs G2; G4 needs G1 and the budget.
-
-## Open questions for the owner
-
-- **Q1** — `clientConnUtilization` as the only target, or also a p99 of *wait* time in the
-  queue? The wait time is what a client feels; the utilization is what the engine can act on.
-- **Q2** — should `scaling` be refused outright on `mode: session`? In session mode a client
-  holds a server connection for its whole life, so a new replica relieves almost nothing.
-- **Q3** — does the advisory belong in `plan` only, or also in `delonix database advise` as a
-  verb of its own? This ADR takes the narrower road until there is evidence for the verb.
