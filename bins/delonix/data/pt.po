@@ -19311,6 +19311,15 @@ msgstr "nenhum nó está a correr"
 msgid "nodes running, apiserver not answering yet"
 msgstr "nós a correr, o apiserver ainda não responde"
 
+msgid "its create stopped before kubeadm ran — nothing will bring it up"
+msgstr "o create parou antes de o kubeadm correr — nada o vai pôr de pé"
+
+msgid "cluster '{name}' was never bootstrapped: its create stopped before kubeadm ran, and starting its nodes again does not run it. Remove it with `delonix cluster destroy {name}` and create it again"
+msgstr "o cluster '{name}' nunca foi inicializado: o create parou antes de o kubeadm correr, e arrancar os nós outra vez não o corre. Remove-o com `delonix cluster destroy {name}` e cria-o de novo"
+
+msgid "{name}: its create stopped before kubeadm ran — `delonix cluster destroy {name}` removes it"
+msgstr "{name}: o create parou antes de o kubeadm correr — `delonix cluster destroy {name}` remove-o"
+
 msgid "see `delonix cluster --help`"
 msgstr "vê `delonix cluster --help`"
 
@@ -19692,8 +19701,11 @@ msgstr "usa: kubectl --kubeconfig {path} get nodes"
 msgid "released the ingress forward for port {p}, which cluster '{name}' published"
 msgstr "libertado o encaminhamento do ingress da porta {p}, que o cluster '{name}' publicou"
 
-msgid "cluster '{name}' removed ({n} node(s))"
-msgstr "cluster '{name}' removido ({n} nó(s))"
+msgid "cluster '{name}' removed (1 node)"
+msgstr "cluster '{name}' removido (1 nó)"
+
+msgid "cluster '{name}' removed ({n} nodes)"
+msgstr "cluster '{name}' removido ({n} nós)"
 
 msgid "`cluster destroy` removes cluster '{name}' — pass --force to confirm when not on a terminal"
 msgstr "o `cluster destroy` remove o cluster '{name}' — passa --force para confirmar quando não estás num terminal"
