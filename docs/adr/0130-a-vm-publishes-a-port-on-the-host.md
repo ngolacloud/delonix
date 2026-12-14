@@ -1,6 +1,7 @@
 # ADR-0130: A VM publishes a port on the host, the way a container does
 
-- **Status:** Proposed (2026-12-14) — written for the owner to decide; nothing built.
+- **Status:** Accepted (2026-12-14, by the owner) — the three open questions answered with the
+  recommendation. Nothing built: the phases at the end are the order of the work.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -33,7 +34,7 @@ Measured on `origin/develop` on 2026-12-14:
 So nothing on this node can carry a request from a tunnel to a port inside a VM, and the
 `target: vm` of ADR-0127 has no way to be published.
 
-## Decision (proposed)
+## Decision
 
 ### D1 — `vm create --publish [hostIp:]hostPort:guestPort[/tcp|udp]`, and `ports` in the Kind
 
@@ -41,6 +42,13 @@ The same spelling as `container run -p`, repeatable, on the flag and in
 `kind: VirtualMachine` as `spec.ports: ["127.0.0.1:8080:8000"]`. The host IP defaults to
 `127.0.0.1`: a VM's service is published to this machine, and reaching it from elsewhere is a
 choice the operator writes (`0.0.0.0:…`) or a tunnel makes.
+
+A change to the ports of an existing VM — `vm update --publish-add`/`--publish-rm`, the spelling
+its `--nic-add`/`--nic-rm` already use, or a new `spec.ports` applied —
+is recorded at once and takes effect at the VM's next boot, as `vm resize` does: in the libvirt
+user mode a forward is part of the domain definition, and the same rule holds for every mode so
+the operator does not have to know which one the VM runs. `vm describe` shows a pending change as
+pending until the VM boots with it.
 
 ### D2 — One mechanism per network mode, chosen by the engine
 
@@ -79,21 +87,18 @@ With D1–D3, ADR-0127's VM target:
 - **The engine inside the VM, the Stack applied there** (the letter of ADR-0127 D5). The owner
   chose the native image on 2026-12-13.
 
-## Open questions for the owner
+## The owner's answers (2026-12-14)
 
-1. **The default host IP.** `127.0.0.1` (only this machine; a tunnel or an explicit `0.0.0.0`
-   for anything else), or `0.0.0.0` as `docker run -p` does? **Recommended: `127.0.0.1`.**
-2. **Changing the ports of an existing VM.** In the libvirt user mode a forward is part of the
-   domain definition, so a change needs a restart. Refuse a change on a running VM and say so,
-   or apply it for the next boot? **Recommended: for the next boot, as `vm resize` does.**
-3. **Proving it.** It cannot be proved on the shared development node without booting VMs
-   there. In a throwaway VM (`e2e-grp`, as the group battery does), or on this node with the
-   owner's go-ahead? **Recommended: the throwaway VM.**
+1. **The default host IP is `127.0.0.1`.** Anything wider is written (`0.0.0.0:…`) or made by a
+   tunnel.
+2. **A port change on an existing VM takes effect at the next boot** (D1, last paragraph).
+3. **Each mechanism is proved in a throwaway VM**, never by booting VMs on the shared
+   development node. The proof boots, measures and destroys its own VM.
 
 ## Phases
 
 | # | Delivers | Needs |
 |---|---|---|
 | P1 | D1 and D3: the flag, the `ports` field, the record, the refusals | this ADR |
-| P2 | D2: the three mechanisms, each proved in a throwaway VM | P1 |
+| P2 | D2: the three mechanisms, each proved in a throwaway VM (answer 3) | P1 |
 | P3 | D4: `app deploy` with `target: vm` (ADR-0127 F4b) | P2, ADR-0127 F4a |
