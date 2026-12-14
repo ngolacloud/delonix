@@ -5,11 +5,11 @@ FROM ubuntu:26.04
 # TWO steps, and NEITHER of them is the default:
 #
 #   pnpm vmdist
-#   delonix vm image build --network -t __NAME__:latest .
+#   delonix vm image build --network -f artifacts/VMfile -t __NAME__:latest .
 #
 # `pnpm vmdist` writes `vmdist/`: the compiled `dist/`, `package.json`, the
 # lockfile and the pnpm settings. It is a directory of its own because `dist/`
-# here already means the TypeScript output, and the image needs the manifest
+# here already means the `nest build` output, and the image needs the manifest
 # beside it. `vm image build` has NO context filter — `.delonixignore` is not
 # read by it — so a `COPY .` here would carry `.git`, `node_modules` and every
 # secret in the directory into the disk image. Naming `vmdist/` is what
@@ -29,13 +29,12 @@ FROM ubuntu:26.04
 # the production dependencies. A build is OFFLINE unless you ask, so that the
 # same VMfile cannot produce two different images depending on when it ran.
 #
-# 26.04, not 24.04: `package.json` requires Node >= 22 and 24.04 ships 18.19.
-# The 26.04 archive carries Node 22, so the runtime comes from apt and no
-# third-party repository is piped into a shell.
+# 26.04, not 24.04: 24.04 ships Node 18.19, and the 26.04 archive carries
+# Node 22 — the same major the Dockerfile builds and runs on, which matters
+# because a native addon is pinned to the ABI it was built against.
 #
 # `node_modules` is resolved INSIDE the guest and not copied in: the tree on
-# this machine holds the dev dependencies too, and any native addon in it is
-# built against THIS machine's Node ABI.
+# this machine holds the dev dependencies too.
 
 SIZE 10G
 HOSTNAME __NAME__
@@ -61,7 +60,7 @@ RUN cd /srv/__NAME__ \
 USER app
 RUN chown -R app:app /srv/__NAME__ && install -d -o app -g app /var/lib/__NAME__
 
-COPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
+COPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
 
 ENV APP_ENV=production
 ENV NODE_ENV=production

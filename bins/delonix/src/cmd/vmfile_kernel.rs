@@ -502,10 +502,50 @@ pub(crate) fn purge_bootloader_op() -> CustomizeOp {
     ))
 }
 
-/// `FROM scratch` + `BOOT firmware`: grub, for BIOS and UEFI, on a disk the
-/// build laid out for it (ADR-0110, "a bootloader in a scratch image"). The
-/// official images carry one so they still boot by firmware where they are
-/// imported, Proxmox and OpenStack included.
+/// `FROM scratch` + `BOOT firmware`, first half: grub's packages, installed
+/// in the TREE as one more cached layer (ADR-0113 P3), so the appliance that
+/// writes grub to the disk afterwards ([`bootloader_op`]) needs no network.
+/// Until P3 the whole step ran in the appliance, and the appliance's network
+/// is passt: the official images' CI needed a passt built from source because
+/// the runner's own refuses libguestfs (see `vm-image.yml`'s history).
+///
+/// 1. install the packages (apt: `grub-pc-bin`, `grub-efi-amd64-bin`; rpm:
+///    `grub2-pc`, `grub2-efi-x64-modules`), and on rpm put the kernel in
+///    `/boot`, where `grub2-mkconfig` looks for it and where the golden
+///    recipe, which runs next, records its version (an rpm `kernel-core`
+///    leaves it in `/lib/modules/<v>/vmlinuz`: measured on rocky:9, whose
+///    `/etc/delonix-kernel-version` came out empty while the copy was the
+///    appliance's);
+/// 2. drop the package lists and metadata this step fetched: it runs after
+///    the stage's own package-cache cleanup, and the first spike left
+///    hundreds of MiB of them in the image;
+/// 3. leave `/usr/share/man` and `/usr/share/info` as it found them: absent
+///    stays absent. The step runs after the recipe's `REMOVE`, and dpkg
+///    recreated the directories the recipe had removed (empty, under
+///    `SLIM --docs=off`) — measured on `images/ubuntu` built from scratch.
+pub(crate) fn bootloader_packages_op() -> CustomizeOp {
+    let apt = "export DEBIAN_FRONTEND=noninteractive; \
+               apt-get update -q && apt-get install -y -q --no-install-recommends grub-pc-bin grub-efi-amd64-bin grub2-common \
+               || { echo 'BOOT firmware: cannot install grub' >&2; exit 1; }; \
+               apt-get clean; rm -rf /var/lib/apt/lists/*";
+    let dnf = "dnf -y -q install grub2-pc grub2-pc-modules grub2-efi-x64-modules grub2-tools \
+               || { echo 'BOOT firmware: cannot install grub' >&2; exit 1; }; \
+               for v in $(ls /lib/modules); do [ -e \"/boot/vmlinuz-$v\" ] || cp \"/lib/modules/$v/vmlinuz\" \"/boot/vmlinuz-$v\"; done; \
+               dnf clean all >/dev/null; rm -rf /var/cache/dnf/* /var/cache/libdnf5/*";
+    CustomizeOp::RunCommand(format!(
+        "gone=; for d in /usr/share/man /usr/share/info; do [ -e \"$d\" ] || gone=\"$gone $d\"; done; \
+         {pm}; \
+         for d in $gone; do rm -rf -- \"$d\"; done",
+        pm = super::vmfile_slim::pm_switch("BOOT firmware", apt, dnf),
+    ))
+}
+
+/// `FROM scratch` + `BOOT firmware`, second half: grub, for BIOS and UEFI, on
+/// a disk the build laid out for it (ADR-0110, "a bootloader in a scratch
+/// image"). The official images carry one so they still boot by firmware
+/// where they are imported, Proxmox and OpenStack included. The packages are
+/// already in the image ([`bootloader_packages_op`]); this runs in the
+/// appliance because it needs the disk, and nothing in it needs the network.
 ///
 /// The disk has three partitions (see `vmfile::bootstrap_disk`): a 1 MiB BIOS
 /// boot partition for grub's core image, an ESP labelled `esp`, and the root.
@@ -517,50 +557,31 @@ pub(crate) fn purge_bootloader_op() -> CustomizeOp {
 /// 2. write `/etc/default/grub`: a serial and a VGA console, one second of
 ///    menu, no os-prober, and on rpm no BLS, so grub's menu does not depend on
 ///    `kernel-install` having written loader entries;
-/// 3. install grub's packages (apt: `grub-pc-bin`, `grub-efi-amd64-bin`; rpm:
-///    `grub2-pc`, `grub2-efi-x64-modules`), then `grub-install` twice: BIOS
-///    on the disk, and UEFI `--removable` (`EFI/BOOT/BOOTX64.EFI`, found by
-///    any firmware with no NVRAM entry);
-/// 4. generate `grub.cfg`, which finds the root by UUID itself;
-/// 5. drop the package lists and metadata this step fetched: it runs after
-///    the stage's own package-cache cleanup, and the first spike left
-///    hundreds of MiB of them in the image.
-/// 6. leave `/usr/share/man` and `/usr/share/info` as it found them: absent
-///    stays absent. The step runs after the recipe's `REMOVE`, and dpkg
-///    recreated the directories the recipe had removed (empty, under
-///    `SLIM --docs=off`) — measured on `images/ubuntu` built from scratch.
+/// 3. `grub-install` twice: BIOS on the disk, and UEFI `--removable`
+///    (`EFI/BOOT/BOOTX64.EFI`, found by any firmware with no NVRAM entry);
+/// 4. generate `grub.cfg`, which finds the root by UUID itself.
 pub(crate) fn bootloader_op(cmdline: Option<&str>) -> CustomizeOp {
     let extra = cmdline.unwrap_or("");
     let grub_default = format!(
         "printf '%s\\n' 'GRUB_DEFAULT=0' 'GRUB_TIMEOUT=1' 'GRUB_TIMEOUT_STYLE=menu'          'GRUB_DISTRIBUTOR=\"$(. /etc/os-release; echo $NAME)\"'          'GRUB_CMDLINE_LINUX_DEFAULT=\"\"'          'GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200n8 {extra}\"'          'GRUB_TERMINAL=\"console serial\"' 'GRUB_SERIAL_COMMAND=\"serial --speed=115200\"'          'GRUB_DISABLE_OS_PROBER=true' 'GRUB_ENABLE_BLSCFG=false' > /etc/default/grub"
     );
-    let apt = "export DEBIAN_FRONTEND=noninteractive; \
-               apt-get update -q && apt-get install -y -q --no-install-recommends grub-pc-bin grub-efi-amd64-bin grub2-common \
-               || { echo 'BOOT firmware: cannot install grub' >&2; exit 1; }; \
-               grub-install --target=i386-pc \"$disk\" \
+    let apt = "grub-install --target=i386-pc \"$disk\" \
                && grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram \
                && grub-mkconfig -o /boot/grub/grub.cfg \
-               || { echo 'BOOT firmware: grub-install failed' >&2; exit 1; }; \
-               apt-get clean; rm -rf /var/lib/apt/lists/*";
-    let dnf = "dnf -y -q install grub2-pc grub2-pc-modules grub2-efi-x64-modules grub2-tools \
-               || { echo 'BOOT firmware: cannot install grub' >&2; exit 1; }; \
-               for v in $(ls /lib/modules); do [ -e \"/boot/vmlinuz-$v\" ] || cp \"/lib/modules/$v/vmlinuz\" \"/boot/vmlinuz-$v\"; done; \
-               grub2-install --target=i386-pc \"$disk\" \
+               || { echo 'BOOT firmware: grub-install failed' >&2; exit 1; }";
+    let dnf = "grub2-install --target=i386-pc \"$disk\" \
                && grub2-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram --force \
                && grub2-mkconfig -o /boot/grub2/grub.cfg \
-               || { echo 'BOOT firmware: grub2-install failed' >&2; exit 1; }; \
-               dnf clean all >/dev/null; rm -rf /var/cache/dnf/* /var/cache/libdnf5/*";
+               || { echo 'BOOT firmware: grub2-install failed' >&2; exit 1; }";
     CustomizeOp::RunCommand(format!(
         "esp=$(blkid -t PARTLABEL=esp -o device | head -n1); \
          if [ -z \"$esp\" ]; then echo 'BOOT firmware: the disk has no ESP (PARTLABEL=esp)' >&2; exit 1; fi; \
          disk=\"/dev/$(lsblk -no pkname \"$esp\" | head -n1)\"; \
          if [ ! -b \"$disk\" ]; then echo \"BOOT firmware: cannot find the disk of $esp\" >&2; exit 1; fi; \
-         gone=; for d in /usr/share/man /usr/share/info; do [ -e \"$d\" ] || gone=\"$gone $d\"; done; \
          mkdir -p /boot/efi && mount \"$esp\" /boot/efi || exit 1; \
          grep -q '^PARTLABEL=esp ' /etc/fstab || printf '%s\\n' 'PARTLABEL=esp /boot/efi vfat umask=0077,nofail 0 2' >> /etc/fstab; \
          {grub_default}; \
          {pm}; \
-         for d in $gone; do rm -rf -- \"$d\"; done; \
          umount /boot/efi",
         pm = super::vmfile_slim::pm_switch("BOOT firmware", apt, dnf),
     ))
@@ -704,8 +725,6 @@ mod tests {
         };
         for needle in [
             "blkid -t PARTLABEL=esp -o device",
-            // The step before it (the package cache) leaves no apt lists.
-            "apt-get update -q && apt-get install -y -q --no-install-recommends grub-pc-bin",
             "PARTLABEL=esp /boot/efi vfat umask=0077,nofail 0 2",
             "grub-install --target=i386-pc \"$disk\"",
             "grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram",
@@ -716,19 +735,50 @@ mod tests {
             "GRUB_ENABLE_BLSCFG=false",
             "console=tty0 console=ttyS0,115200n8 quiet",
             "umount /boot/efi",
-            "rm -rf /var/lib/apt/lists/*",
-            "rm -rf /var/cache/dnf/* /var/cache/libdnf5/*",
         ] {
             assert!(c.contains(needle), "{needle}: {c}");
         }
+        // The appliance half has no network (ADR-0113 P3): no package
+        // manager may reach for it (`command -v` only tells the family).
+        for net in ["apt-get update", "apt-get install", "dnf -y", "dnf install"] {
+            assert!(!c.contains(net), "{net} in the appliance half: {c}");
+        }
+        let at = |n: &str| c.find(n).unwrap_or_else(|| panic!("{n}: {c}"));
+        assert!(at("grub2-mkconfig") < at("umount /boot/efi"));
+        valid_shell(&c);
+    }
+
+    /// The tree half: the packages, the caches they leave dropped, and the doc
+    /// directories left as found.
+    #[test]
+    fn the_bootloader_packages_go_into_the_tree() {
+        let c = match bootloader_packages_op() {
+            CustomizeOp::RunCommand(c) => c,
+            other => panic!("{other:?}"),
+        };
+        for needle in [
+            // The step before it (the package cache) leaves no apt lists.
+            "apt-get update -q && apt-get install -y -q --no-install-recommends grub-pc-bin",
+            "grub-efi-amd64-bin grub2-common",
+            "dnf -y -q install grub2-pc grub2-pc-modules grub2-efi-x64-modules grub2-tools",
+            "rm -rf /var/lib/apt/lists/*",
+            "rm -rf /var/cache/dnf/* /var/cache/libdnf5/*",
+            "cp \"/lib/modules/$v/vmlinuz\" \"/boot/vmlinuz-$v\"",
+        ] {
+            assert!(c.contains(needle), "{needle}: {c}");
+        }
+        assert!(!c.contains("grub-install"), "{c}");
         // Absent doc directories stay absent: noted BEFORE the install, removed
-        // AFTER it (and after grub2's too), before the ESP is unmounted.
+        // AFTER it (and after grub2's too).
         let at = |n: &str| c.find(n).unwrap_or_else(|| panic!("{n}: {c}"));
         assert!(at("|| gone=") < at("apt-get update -q"));
-        assert!(at("grub2-mkconfig") < at("for d in $gone; do rm -rf"));
-        assert!(at("for d in $gone; do rm -rf") < at("umount /boot/efi"));
+        assert!(at("dnf clean all") < at("for d in $gone; do rm -rf"));
+        valid_shell(&c);
+    }
+
+    fn valid_shell(c: &str) {
         let out = std::process::Command::new("sh")
-            .args(["-n", "-c", &c])
+            .args(["-n", "-c", c])
             .output()
             .expect("sh");
         assert!(

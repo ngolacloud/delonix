@@ -1108,6 +1108,9 @@ Options:
       --allow-source &lt;PREFIX&gt;
           cloud-hypervisor only: a source prefix this VM may send from beyond its own address — the addresses a nested hypervisor&#x27;s guests use (repeatable). The node policy must grant it (allowedSourcePrefixes); persisted, shown by `vm describe` (ADR-0121)
 
+  -p, --publish &lt;SPEC&gt;
+          Publish a guest port on the host: `[hostIp:]hostPort:guestPort[/tcp|udp]`, the spelling of `container run -p` (repeatable); the host IP defaults to 127.0.0.1. Recorded and shown by `vm describe`; a host port another VM, a container or a host process holds is refused (ADR-0130)
+
       --vnc
           VNC graphical console (libvirt backend only — Cloud Hypervisor has no display)
 

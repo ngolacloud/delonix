@@ -45,7 +45,7 @@ audit:       ## known vulnerabilities in the locked runtime dependencies (networ
 	uvx pip-audit@2.10.1 --disable-pip --require-hashes -r .audit-requirements.txt
 build:       ## sdist and wheel in dist/
 	uv build
-vmdist:      ## the tree the VM image is built from: vmdist/ (see VMfile)
+vmdist:      ## the tree the VM image is built from: vmdist/ (see artifacts/VMfile)
 	@rm -rf vmdist && mkdir -p vmdist
 	cp -R pyproject.toml src vmdist/
 	@if [ -f uv.lock ]; then cp uv.lock vmdist/; \

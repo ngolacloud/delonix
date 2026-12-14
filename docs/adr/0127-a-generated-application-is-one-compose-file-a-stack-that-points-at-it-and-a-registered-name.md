@@ -281,7 +281,7 @@ table does not place.
 | `name` | the project: the prefix of every lowered name (else the compose file's folder) |
 | `services` | one `kind: Pod` each |
 | `networks` | one `kind: Network` each, `<project>_<key>`; an external one is only referenced |
-| `volumes` | one `kind: Volume` each, `<project>_<key>`; an external one is only referenced |
+| `volumes` | one `kind: Volume` each, `<project>_<key>`, with `x-delonix-size` as its `quota`; an external one is only referenced |
 | `secrets` | refused with the service key that uses one |
 | `configs` | refused with the service key that uses one |
 
@@ -299,6 +299,75 @@ Secret, `512m` against `512Mi`); every other field, including one added to the r
 must be equal as it stands. It covers the 33 default-profile services of the 13 templates: F3 wrote
 the uid laravel and odoo named by user (`10001:10001`, from `Dockerfile.prod`; `100:101`, measured
 in the odoo:20.0 image's `/etc/passwd`).
+
+## Decisions for F4 (owner, 2026-12-13)
+
+Two questions D5 left open, answered with the recommendation:
+
+1. **On the local target, `app deploy` publishes, never the Stack.** `app deploy` applies the
+   project's `stack.yaml` and then opens the tunnel itself, to the host port the application's own
+   service publishes (`--no-tunnel` skips it). A `stack apply` — and so a `GitOpsSource` pass —
+   runs the application and never puts it on the internet. This departs from the letter of D1,
+   which puts the Gateway in `stack.yaml`: there, every `stack apply` would open an anonymous
+   public URL. `gateway.yaml` stays the cluster target's file.
+2. **An Environment with no `target:` is `cluster`**, so every Environment written before the field
+   keeps its meaning. `target: compose` (and `vm`) refuses the cluster fields — `cluster`,
+   `kubeconfigSecretRef`, `namespace`, `registry`, `values`, `set` — by name.
+
+Following from D5's «today's default becomes `-e` with `target: cluster`»: an Environment that says
+`target: cluster` and names neither a cluster nor a kubeconfig deploys into the first healthy
+cluster this engine made, or creates one (`--no-create-cluster` refuses that). Without `-e`,
+`--cluster <name>` still deploys into that cluster; every other cluster flag on a local deploy is
+refused by name. `target: vm` is refused until F4b builds it.
+
+## F5, first part (2026-12-14)
+
+D6's guard is built: a pass applies an `Image` with `build:` only when the source's
+`spec.safety.allow` names `Build`, and refuses it by name otherwise.
+
+What D6 assumed and does not hold yet — «nothing new in the reconciler» for a `stack.yaml` in a
+repository: every template's compose reads an `env_file`, which lowers to a `kind: Secret` with
+`fromEnvFile`, and a pass never applies a `Secret` (a credential does not come from the repository
+it unlocks). The `.env` is not in the repository either. Open for the owner: where an
+application deployed from git takes its environment — the node's vault (`spec.safety.secrets`,
+named by the source), or the lowering skipping `env_file` under GitOps.
+
+## F6, first part (2026-12-14)
+
+`AppService` in `proto/delonix/node/v1/apps.proto`, preview: `ListApps` (`GET /v1/apps`, paged),
+`GetApp` (`GET /v1/apps/{name}`, with whether the project's directory still exists) and
+`DeleteApp` (`DELETE /v1/apps/{name}`, which forgets the record, never the directory, and replays
+by `request_id`). They read the record `app new` writes through `delonix_model::app_record`, the
+same module the CLI uses.
+
+What `DeployApp` needs that D7 did not say: `ApplyStack` writes the manifest it receives to a
+temporary file and re-runs `stack apply -f` on it, so a `Stack` with `spec.compose` sent through
+the API looks for `compose.yaml` beside the temporary file. `DeployApp` therefore deploys from
+the application's registered directory (`app deploy --name`), not through `ApplyStack`'s
+manifest. `CreateApp`, `DeployApp` and `StreamAppLogs` are the next part.
+
+## F7: the chart/translation gate (2026-12-14)
+
+`scripts/chart_parity.py` is D3's gate. Per template with a chart, it generates the project
+(isolated `DELONIX_ROOT`), runs `helm template` and `manifest convert --to k8s -f stack.yaml`,
+and records each difference as a sentence in `scripts/chart_parity_baseline.json`. It fails when
+a difference appears (drift) or disappears unrecorded (a gain to write down); a template with
+none is green, and its chart goes in the PR that switches `app deploy` to the translated YAML.
+The CI has no `helm`, so it is a local gate, like the ones that need the binary.
+
+The first measurement: 140 differences over the 8 templates, of five kinds —
+
+* objects only the chart renders: the `Service`, `Ingress`, `ConfigMap`, `PodDisruptionBudget`
+  and `ServiceAccount` of the application, and the chart's own database (django, laravel);
+* workloads only the translation renders: the compose services the chart leaves to the
+  cluster (redis, rabbitmq, the consumer/worker), and a `PersistentVolumeClaim` for every
+  top-level volume, the quality profile's included;
+* the readiness probe: an HTTP probe on `/api/v1/health/ready` in the chart, the compose
+  healthcheck's `exec` in the translation; and the liveness probe, which only the chart has;
+* the limits: the chart sets memory only, compose sets CPU too, and the go and rust charts ask
+  for twice the memory;
+* the claim names: `<project>_<key>` keeps parity with `compose up`, and `_` is not valid in a
+  Kubernetes name — the translation has to make it one.
 
 ## Phases
 

@@ -195,13 +195,14 @@ the same grammar, and the stack comes up from `compose.yaml` with either engine.
 
 ```bash
 $ delonix init -t httpd web
-using -t httpd → stack init --template httpd
+using -t httpd → app new -t httpd --name web -d web
   created: web/.dockerignore
   ...
   created: web/Dockerfile
   ...
   created: web/compose.yaml
   ...
+application 'web' registered on this node → /…/web
 ```
 
 ```dockerfile

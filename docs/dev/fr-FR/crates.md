@@ -343,7 +343,7 @@ configure pas le réseau, et ne porte aucun enregistrement de workload.
 
 | Module | Responsabilité |
 |---|---|
-| `host` (privé, ré-exporté à la racine du crate) | `now_unix`, `in_initial_userns`, `initial_uid_map`, `is_rootless`, `fmt_local_ts`, `is_alive`, `proc_starttime`, `safe_to_signal`, `generate_id`, `self_bin`, `mem_available_mib` (le `MemAvailable` de l’hôte, lu pour la vérification d’admission des VM) |
+| `host` (privé, ré-exporté à la racine du crate) | `now_unix`, `in_initial_userns`, `initial_uid_map`, `is_rootless`, `fmt_local_ts`, `is_alive`, `proc_starttime`, `safe_to_signal`, `generate_id`, `own_exe` (le chemin du binaire lui-même, celui des ré-exécutions), `mem_available_mib` (le `MemAvailable` de l’hôte, lu pour la vérification d’admission des VM) |
 | `events` | journal d’événements ajout-seul `events.jsonl` (`emit`, `read`, `read_from`, `size`) |
 | `dispatch` | vérification de version et résolution de CLI pour les binaires serveur exécutés par `delonix` (`DELONIX_DISPATCH_VERSION`, `DELONIX_BIN`) |
 | `peer_cred` | `peer_uid` depuis `SO_PEERCRED` |

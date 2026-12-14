@@ -389,6 +389,13 @@ fn publish_diff(namespace: &str, name: &str, old: &[u16], new: &[u16], addr: &st
                 other.namespace, other.name
             )));
         }
+        if let Some(vm) =
+            super::vm_publish::vm_holding(&super::util::state_root(), &p.to_string(), None)?
+        {
+            return Err(Error::Conflict(format!(
+                "spec.publish: host port {p} is already published by VM {vm}"
+            )));
+        }
         let (_images, store) = open_stores()?;
         if let Some(c) = super::container::port_owner(&store, &p.to_string())? {
             return Err(Error::Conflict(format!(

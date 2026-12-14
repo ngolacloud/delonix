@@ -528,13 +528,14 @@ base 镜像，并把这个架构戳进构建结果里。<strong>运行</strong>�
 用的是同一套语法，整个栈用任一引擎从 <code>compose.yaml</code> 启动。下面是用 <code>httpd</code> 在一个临时目录里
 生成出来的（<em>已运行</em>）：</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-bash">$ delonix init -t httpd web
-using -t httpd → stack init --template httpd
+using -t httpd → app new -t httpd --name web -d web
   created: web/.dockerignore
   ...
   created: web/Dockerfile
   ...
   created: web/compose.yaml
   ...
+application &#x27;web&#x27; registered on this node → /…/web
 </code></pre></div>
 <div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制</span></button></div><pre><code class="language-dockerfile"># Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
 # The image compose.yaml builds — `delonix compose up` and `docker compose up

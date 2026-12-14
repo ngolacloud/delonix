@@ -8,13 +8,18 @@ FROM ubuntu:24.04
 # before the cloud image is downloaded:
 #
 #   make dist
-#   delonix vm image build --network -t __NAME__:latest .
+#   delonix vm image build --network -f artifacts/VMfile -t __NAME__:latest .
 #
 # `--network` is required by the RUN below, which installs the runtime's CA
 # roots: a build is OFFLINE unless you ask, so that the same VMfile cannot
 # produce two different images depending on when it ran. Drop that RUN and the
 # `--network`, and this becomes a fully offline build — which is the point of
 # shipping a binary rather than a toolchain.
+#
+# `cargo build --release` links against THIS machine's glibc, so build on the
+# same Ubuntu release as the FROM above — a binary built on a newer glibc is
+# refused by the guest's loader with "version `GLIBC_2.xx' not found". For a
+# binary that does not care, add the musl target and build for it.
 
 SIZE 10G
 HOSTNAME __NAME__
@@ -24,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 # Copy the built binary and cloud-init configuration
 COPY ./dist/__NAME__ /usr/local/bin/__NAME__
-COPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
+COPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
 
 ENV APP_ENV=production
 
