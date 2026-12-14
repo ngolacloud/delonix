@@ -32,9 +32,13 @@ GLPI_AGENT_SHA256=${GLPI_AGENT_SHA256:-86e3ff59d27af43849601e8eba86d79324e452d01
 # reports for the release ZIP, which bundles vendor/ (no composer here).
 GRC_VERSION=${GRC_VERSION:-2.110.0}
 GRC_SHA256=${GRC_SHA256:-8af0d4603c07a8c4fbede95f8e73cf830b2c704e40c9cc190bf2e4a035e40b86}
+# Angola's Lei n.º 9/26 (Lei da Cibersegurança) as a GRC Manager custom
+# framework: one row per obligation, the description cut verbatim out of the
+# law's text, imported and switched on at build (see glpi-grc-ao-lei-9-26.csv).
+GRC_AO_CSV="$HERE/glpi-grc-ao-lei-9-26.csv"
 # Bumped when the image changes without any pinned version changing. r2: the
-# GRC Manager plugin was added to the image.
-IMAGE_REV=${IMAGE_REV:-2}
+# GRC Manager plugin was added. r3: Angola's Lei n.º 9/26 framework was added.
+IMAGE_REV=${IMAGE_REV:-3}
 
 BASE_DISTRO=ubuntu
 UBUNTU_SERIES=noble
@@ -70,12 +74,16 @@ echo "############ GLPI $GLPI_VERSION + agent $GLPI_AGENT_VERSION + GRC Manager 
 # --------------------------------------------------------------------------
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+[ -s "$GRC_AO_CSV" ] || { echo "!! $GRC_AO_CSV is missing" >&2; exit 1; }
+GRC_AO_SHA256=$(sha256sum "$GRC_AO_CSV" | cut -d' ' -f1)
 sed -e "s/@GLPI_VERSION@/$GLPI_VERSION/g" \
     -e "s/@GLPI_SHA256@/$GLPI_SHA256/g" \
     -e "s/@GLPI_AGENT_VERSION@/$GLPI_AGENT_VERSION/g" \
     -e "s/@GLPI_AGENT_SHA256@/$GLPI_AGENT_SHA256/g" \
     -e "s/@GRC_VERSION@/$GRC_VERSION/g" \
     -e "s/@GRC_SHA256@/$GRC_SHA256/g" \
+    -e "s/@GRC_AO_SHA256@/$GRC_AO_SHA256/g" \
+    -e "s|@GRC_AO_CSV_B64@|$(base64 -w0 "$GRC_AO_CSV")|" \
     -e "s/@IMAGE_REV@/$IMAGE_REV/g" \
     "$HERE/glpi-build.yaml" > "$TMP/user-data"
 cat > "$TMP/meta-data" <<META

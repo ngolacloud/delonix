@@ -554,7 +554,7 @@ image, one provisioning script run once inside QEMU, a guest-reported verdict.
 |---|---|---|
 | GLPI (release tarball, sha256 checked against GitHub's digest) | 11.0.9 | `:80` (nginx, document root `public/`) |
 | GLPI Agent (`.deb`, sha256 checked, on hold) | 1.19 | status page on `127.0.0.1:62354` only |
-| GRC Manager plugin (release ZIP, sha256 checked against GitHub's digest; installed and active) | 2.110.0 | inside GLPI, menu *GRC & Conformité*; NIS2 Portugal (DL 125/2025) on; its public pages answer 404 until enabled |
+| GRC Manager plugin (release ZIP, sha256 checked against GitHub's digest; installed and active) | 2.110.0 | inside GLPI, menu *GRC & Conformité*; NIS2 Portugal (DL 125/2025) and Angola's Lei n.º 9/26 on; its public pages answer 404 until enabled |
 | MariaDB, PHP-FPM 8.3, cron | Ubuntu 24.04 | MariaDB on loopback only |
 
 GLPI's scheduled tasks run from `/etc/cron.d/glpi`. The agent is pointed at the
@@ -573,6 +573,20 @@ switches on, and what it leaves to the operator:
   27001 among them). The other optional frameworks (DORA, ISO 27701, PCI DSS
   and the rest) stay off, as on a fresh install; the *Frameworks* tab of the
   plugin's configuration changes any of them;
+- **Angola's Lei n.º 9/26 (Lei da Cibersegurança) is on**, as a custom framework
+  named *Angola – Lei n.º 9/26*. There is no NIS2 in Angola and the plugin has no
+  Angolan framework, so the image brings its own:
+  [`glpi-grc-ao-lei-9-26.csv`](glpi-grc-ao-lei-9-26.csv), one requirement per
+  obligation, grouped by the kind of entity the law names (critical
+  infrastructure, essential, digital, data centre, cloud, cybersecurity and
+  electronic communications providers), with the article as the code. Each
+  description is the law's own text, cut out of the published text by
+  article, number and alínea, not retyped; the short titles and the Annex A
+  mapping are ours and indicative. Requirements that do not apply to an
+  organisation's kind are marked *not applicable* in the register. Only the
+  text in the Diário da República is authentic. The build validates the CSV
+  with the plugin's own reader (an unknown Annex A code or a duplicate code
+  fails the build) and imports it as the plugin's import screen does;
 - each entity's NIS2 category (essential, important, or public entity of group
   A or B) is **not** set: it is the operator's legal classification. The
   entity's DL 125/2025 register is created when its category is saved; the
@@ -592,12 +606,13 @@ secrets in GLPI (LDAP or mail-collector passwords) rebuild the image or re-key
 it first. And the installer's four sample accounts use the vendor's well-known
 passwords; here `glpi` is `delonix-admin` and the other three are inactive.
 
-`verify-glpi.sh` (29 checks) boots the image and proves: the schema is 11.0.9;
+`verify-glpi.sh` (33 checks) boots the image and proves: the schema is 11.0.9;
 the login page answers; `config/config_db.php` is **not** served; the database is
 loopback-only; GLPI's own `system:check_requirements` passes; `glpi/delonix-admin`
 verifies and `glpi/glpi` does not; the agent is 1.19 and held; GRC Manager's files
 and its row in GLPI are 2.110.0 and active, its risk register redirects to the
-login (302), NIS2 and DL 125/2025 are on while DORA stays off, and its five public
+login (302), NIS2 and DL 125/2025 are on while DORA stays off, the Lei n.º 9/26
+framework is there with every row of the CSV and is on, and its five public
 pages answer 404; and — the point of shipping the agent — the machine inventoried
 itself into its own GLPI (1 computer).
 It also caught two defects in the first build that a green run would have hidden:
