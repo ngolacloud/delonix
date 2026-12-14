@@ -52,6 +52,10 @@ on:
         description: "Start from an empty disk (FROM scratch + BOOTSTRAP + BOOT firmware, ADR-0110) instead of the distro's cloud image"
         type: boolean
         default: true
+      publish:
+        description: "Push the image to ghcr after the boot probe (false: build and probe only)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -162,10 +166,32 @@ jobs:
             echo "dest_tag=${{ inputs.k8s_version }}" >> "$GITHUB_OUTPUT"
             echo "dest_repo=${{ inputs.image }}" >> "$GITHUB_OUTPUT"
           fi
-      # A `--no-k8s` build INSTALLS packages in the appliance and really does
-      # need network, and so does a `--from-scratch` floor (BOOTSTRAP downloads
-      # the distro's packages) even under `--offline`, which only keeps the
-      # golden RECIPE off the network.
+      # A `--from-scratch` golden is built on the tree path (ADR-0113 P3): the
+      # floor and the recipe run in chroots of a directory tree inside the
+      # runner's user namespace, with the runner's own network, and the only
+      # appliance left (grub, the SELinux relabel) runs without one. What that
+      # needs from the runner, and the stock ubuntu-24.04 image lacks:
+      #   - a subordinate id range for the runner's account: the package
+      #     managers hand their downloads to an account of the image (apt's
+      #     `_apt`), so one mapped uid is not enough;
+      #   - `newuidmap`/`newgidmap` (`uidmap`) to map it, and `sfdisk` (`fdisk`)
+      #     to lay the disk out;
+      #   - unprivileged user namespaces with their capabilities: Ubuntu 24.04
+      #     restricts them through AppArmor by default.
+      - name: The tree path's prerequisites (--from-scratch)
+        if: ${{ inputs.from_scratch }}
+        run: |
+          sudo apt-get install -y uidmap fdisk
+          if ! grep -q "^$(id -un):" /etc/subuid; then
+            sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
+          fi
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          grep "^$(id -un):" /etc/subuid /etc/subgid
+      # A `--no-k8s` build from the distro's cloud image INSTALLS packages in
+      # the appliance and really does need network there (a `--from-scratch`
+      # one no longer does: see the step above).
       # What provides it is passt, and Ubuntu 24.04's — the runner's — is the one
       # that fails in both already-measured modes: it either refuses libguestfs's
       # `$XDG_RUNTIME_DIR` via AppArmor, or it starts, never hands out a lease,
@@ -174,8 +200,8 @@ jobs:
       # two halves: a runtime dir the profile allows, and a current passt FIRST
       # on PATH (libguestfs looks for it with `passt --help`, so building it
       # without putting it on PATH changes nothing).
-      - name: current passt (--no-k8s and --from-scratch need network in the appliance)
-        if: ${{ inputs.no_k8s || inputs.from_scratch }}
+      - name: current passt (a --no-k8s build from the cloud image needs network in the appliance)
+        if: ${{ inputs.no_k8s && !inputs.from_scratch }}
         run: |
           git clone --depth 1 https://passt.top/passt /tmp/passt-src
           make -C /tmp/passt-src -j"$(nproc)"
@@ -188,7 +214,7 @@ jobs:
           XDG_RUNTIME_DIR: /tmp/delonix-run
           SCRATCH: ${{ inputs.from_scratch && '--from-scratch' || '' }}
         run: |
-          # The passt step makes this dir only when it runs (from_scratch).
+          # The passt step makes this dir only when it runs.
           mkdir -p /tmp/delonix-run && chmod 700 /tmp/delonix-run
           ./target/release/delonix vm image build \
             --tag "${{ steps.vars.outputs.tag }}" \
@@ -205,6 +231,8 @@ jobs:
           XDG_RUNTIME_DIR: /tmp/delonix-run
           SCRATCH: ${{ inputs.from_scratch && '--from-scratch' || '' }}
         run: |
+          # The passt step makes this dir only when it runs.
+          mkdir -p /tmp/delonix-run && chmod 700 /tmp/delonix-run
           if [ "${{ inputs.distro }}" = "debian" ]; then
             ./target/release/delonix vm image build \
               --tag "${{ steps.vars.outputs.tag }}" \
@@ -243,6 +271,7 @@ jobs:
           img="${DELONIX_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/delonix}/vm-images/$(echo '${{ steps.vars.outputs.tag }}' | tr ':' '_').qcow2"
           scripts/vm_boot_probe.sh "$img" both
       - name: Login to ghcr and push
+        if: ${{ inputs.publish }}
         env:
           # A PAT with `write:packages` (GHCR_TOKEN secret) takes precedence;
           # without it, the GITHUB_TOKEN — which only publishes when the repo's
@@ -257,6 +286,7 @@ jobs:
             "${{ steps.vars.outputs.tag }}" \
             "${{ steps.vars.outputs.dest_repo }}:${{ steps.vars.outputs.dest_tag }}"
       - name: Summary
+        if: ${{ inputs.publish }}
         run: |
           echo "### Golden VM image published" >> "$GITHUB_STEP_SUMMARY"
           echo "\`${{ steps.vars.outputs.dest_repo }}:${{ steps.vars.outputs.dest_tag }}\` — test with \`delonix vm pull\`." >> "$GITHUB_STEP_SUMMARY"

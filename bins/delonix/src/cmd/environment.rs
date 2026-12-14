@@ -65,9 +65,39 @@ pub(crate) const DEFAULT_KUBECONFIG_KEY: &str = "kubeconfig";
 /// `app deploy -n` has always had.
 pub(crate) const DEFAULT_NAMESPACE: &str = "default";
 
+/// Where an Environment deploys (ADR-0127 D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Target {
+    /// This node: `app deploy` applies the project's `stack.yaml` and opens a
+    /// tunnel to it. Takes none of the cluster fields.
+    Compose,
+    /// A Kubernetes cluster: the image, the chart, the tunnel. The default, so
+    /// an Environment written before `target` existed keeps its meaning.
+    #[default]
+    Cluster,
+    /// A VM booted from the project's `vm.yaml`, the Stack applied inside it.
+    /// Not built yet: `app deploy` refuses it by name.
+    Vm,
+}
+
+impl Target {
+    fn as_str(self) -> &'static str {
+        match self {
+            Target::Compose => "compose",
+            Target::Cluster => "cluster",
+            Target::Vm => "vm",
+        }
+    }
+}
+
 /// `spec` of `kind: Environment`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(crate) struct EnvironmentSpec {
+    /// `compose` (this node), `cluster` (a Kubernetes cluster, the default) or
+    /// `vm`. Every other field is a cluster target's.
+    #[serde(default)]
+    pub target: Target,
     /// A cluster THIS engine made, by name — its kubeconfig is the one
     /// `cluster create` wrote. Mutually exclusive with `kubeconfigSecretRef`.
     #[serde(default)]
@@ -109,6 +139,7 @@ pub(crate) struct KubeconfigSecretRef {
 /// Names accepted in the `kind: Environment` `spec`, for the unknown-field
 /// warning.
 pub(crate) const ENVIRONMENT_SPEC_FIELDS: &[&str] = &[
+    "target",
     "cluster",
     "kubeconfigSecretRef",
     "namespace",
@@ -134,6 +165,10 @@ pub(crate) enum Kubeconfig {
     EngineCluster(String),
     /// A kubeconfig in the vault, to be written to a 0600 temp file at use.
     FromSecret { secret: String, key: String },
+    /// `target: cluster` naming neither: the first healthy cluster this engine
+    /// made, or one created when none is (ADR-0127 D5 — what `app deploy` with
+    /// no `-e` used to do).
+    Auto,
 }
 
 /// One `kind: Environment` document, resolved and checked.
@@ -153,14 +188,22 @@ impl Environment {
     /// Is this a cluster this engine owns — so `cluster health` and
     /// `cluster load` are the right tools?
     pub fn is_engine_cluster(&self) -> bool {
-        matches!(self.kubeconfig, Kubeconfig::EngineCluster(_))
+        matches!(
+            self.kubeconfig,
+            Kubeconfig::EngineCluster(_) | Kubeconfig::Auto
+        )
+    }
+
+    /// Does the deploy pick (or create) the cluster?
+    pub fn is_auto(&self) -> bool {
+        self.kubeconfig == Kubeconfig::Auto
     }
 
     /// The engine cluster this environment names, if that is what it names.
     pub fn engine_cluster(&self) -> Option<&String> {
         match &self.kubeconfig {
             Kubeconfig::EngineCluster(c) => Some(c),
-            Kubeconfig::FromSecret { .. } => None,
+            Kubeconfig::FromSecret { .. } | Kubeconfig::Auto => None,
         }
     }
 }
@@ -182,11 +225,13 @@ pub(crate) fn resolve(doc: &ManifestDoc, base: &Path) -> Result<Environment> {
                 &[("name", &name)],
             )))
         }
+        // Written out, `target: cluster` is the request for any cluster: the
+        // first healthy one, else a new one. Left implicit, an Environment
+        // with no fields is far more likely half-written than a request.
+        (None, None) if spec_says_target(&doc.spec) => Kubeconfig::Auto,
         (None, None) => {
             return Err(Error::Invalid(super::po::tf(
-                "Environment '{name}': no target — give `cluster: <name>` for a cluster this \
-                 engine made, or `kubeconfigSecretRef.name: <secret>` for one somewhere \
-                 else (`delonix secret set <secret> --from-file kubeconfig=<file>`)",
+                "Environment '{name}': no target — give `cluster: <name>` for a cluster this engine made, `kubeconfigSecretRef.name: <secret>` for one somewhere else (`delonix secret set <secret> --from-file kubeconfig=<file>`), or `target: cluster` alone for the first healthy one",
                 &[("name", &name)],
             )))
         }
@@ -258,6 +303,10 @@ pub(crate) fn resolve(doc: &ManifestDoc, base: &Path) -> Result<Environment> {
     })
 }
 
+fn spec_says_target(spec: &serde_yaml::Value) -> bool {
+    spec.get("target").is_some()
+}
+
 /// Errors when the spec carries one of [`REFUSED_PATH_SPELLINGS`].
 fn refuse_path_spellings(name: &str, spec: &serde_yaml::Value) -> Result<()> {
     let Some(map) = spec.as_mapping() else {
@@ -279,19 +328,57 @@ fn refuse_path_spellings(name: &str, spec: &serde_yaml::Value) -> Result<()> {
     Ok(())
 }
 
+/// The fields only a cluster target reads.
+const CLUSTER_ONLY_FIELDS: &[&str] = &[
+    "cluster",
+    "kubeconfigSecretRef",
+    "namespace",
+    "registry",
+    "values",
+    "set",
+];
+
+/// The target of the Environment named `want` in the manifest at `path`.
+///
+/// A target other than `cluster` refuses the cluster fields by name: a
+/// `namespace` or `values` on a `target: compose` would be read by nothing,
+/// and a field that reads as honoured and is not is the failure this Kind
+/// refuses everywhere else.
+pub(crate) fn target_in(path: &Path, want: &str) -> Result<Target> {
+    let docs = manifest::load(path)?;
+    let doc = named(&docs, path, want)?;
+    let spec: EnvironmentSpec = manifest::spec_of(doc)?;
+    if spec.target != Target::Cluster {
+        if let Some(map) = doc.spec.as_mapping() {
+            for key in CLUSTER_ONLY_FIELDS {
+                if map.contains_key(serde_yaml::Value::String((*key).to_string())) {
+                    return Err(Error::Invalid(super::po::tf(
+                        "Environment '{name}': `{key}` is a cluster target's field, and this one is `target: {target}` — a local deploy applies the project's stack.yaml, in the namespace it names. Drop `{key}`, or make it `target: cluster`",
+                        &[("name", &doc.metadata.name), ("key", key), ("target", spec.target.as_str())],
+                    )));
+                }
+            }
+        }
+    }
+    Ok(spec.target)
+}
+
 /// Reads the Environment named `want` out of the manifest at `path`.
+pub(crate) fn from_manifest(path: &Path, want: &str) -> Result<Environment> {
+    let docs = manifest::load(path)?;
+    let base = path.parent().unwrap_or(Path::new("."));
+    resolve(named(&docs, path, want)?, base)
+}
+
+/// The Environment document named `want`.
 ///
 /// The not-found message LISTS the names the manifest does declare: the two
 /// ways to get here are a typo and the wrong file, and the list separates them
 /// in one line.
-pub(crate) fn from_manifest(path: &Path, want: &str) -> Result<Environment> {
-    let docs = manifest::load(path)?;
-    let envs = manifest::of_kind(&docs, k::ENVIRONMENT);
-    let base = path.parent().unwrap_or(Path::new("."));
-    for doc in &envs {
-        if doc.metadata.name == want {
-            return resolve(doc, base);
-        }
+fn named<'a>(docs: &'a [ManifestDoc], path: &Path, want: &str) -> Result<&'a ManifestDoc> {
+    let envs = manifest::of_kind(docs, k::ENVIRONMENT);
+    if let Some(doc) = envs.iter().find(|d| d.metadata.name == want) {
+        return Ok(*doc);
     }
     let names: Vec<&str> = envs.iter().map(|d| d.metadata.name.as_str()).collect();
     Err(Error::Invalid(if names.is_empty() {
@@ -359,6 +446,11 @@ pub(crate) fn materialize_in(env: &Environment, root: &Path) -> Result<Kubeconfi
         Kubeconfig::EngineCluster(cluster) => Ok(KubeconfigFile::borrowed(
             super::kindmode::kubeconfig_path(cluster),
         )),
+        // The deploy picks the cluster first and reads its kubeconfig itself.
+        Kubeconfig::Auto => Err(Error::Invalid(super::po::tf(
+            "Environment '{name}' picks its cluster at the deploy, so it has no kubeconfig of its own to read",
+            &[("name", &env.name)],
+        ))),
         Kubeconfig::FromSecret { secret, key } => {
             let store = delonix_state::SecretStore::open(root)?;
             let record = store.load(secret).map_err(|e| {
@@ -721,5 +813,67 @@ mod tests {
             };
         }
         assert!(!path.exists(), "an owned kubeconfig was left behind");
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    fn file(body: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cluster.yaml");
+        std::fs::write(
+            &path,
+            format!("apiVersion: cluster.delonix.io/v1beta1\nkind: Environment\nmetadata: {{ name: e }}\nspec:\n{body}"),
+        )
+        .unwrap();
+        (dir, path)
+    }
+
+    /// No `target:` is `cluster`, as every Environment written before the
+    /// field meant; a local or VM target refuses the cluster fields by name.
+    #[test]
+    fn the_target_defaults_to_cluster_and_a_local_one_takes_no_cluster_field() {
+        let (_d, p) = file("  cluster: lab\n");
+        assert_eq!(target_in(&p, "e").unwrap(), Target::Cluster);
+        let (_d, p) = file("  target: compose\n");
+        assert_eq!(target_in(&p, "e").unwrap(), Target::Compose);
+        let (_d, p) = file("  target: vm\n");
+        assert_eq!(target_in(&p, "e").unwrap(), Target::Vm);
+        for field in [
+            "cluster: lab",
+            "namespace: x",
+            "registry: r",
+            "values: [v.yaml]",
+            "set: [a=b]",
+        ] {
+            let (_d, p) = file(&format!("  target: compose\n  {field}\n"));
+            let key = field.split(':').next().unwrap();
+            let err = target_in(&p, "e").unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("`{key}` is a cluster target's field")),
+                "{field}: {err}"
+            );
+        }
+        let (_d, p) = file("  target: ship\n");
+        assert!(target_in(&p, "e").is_err(), "an unknown target is refused");
+    }
+
+    /// ADR-0127 D5: what `app deploy` with no `-e` used to do — the first
+    /// healthy cluster, else a new one — is an Environment that says
+    /// `target: cluster` and names none. Left implicit it stays refused.
+    #[test]
+    fn target_cluster_alone_picks_the_cluster_at_the_deploy() {
+        let (_d, p) = file("  target: cluster\n");
+        let env = from_manifest(&p, "e").unwrap();
+        assert!(env.is_auto() && env.is_engine_cluster());
+        assert_eq!(env.engine_cluster(), None);
+        let (_d, p) = file("  namespace: x\n");
+        let err = from_manifest(&p, "e").unwrap_err().to_string();
+        assert!(
+            err.contains("or `target: cluster` alone for the first healthy one"),
+            "{err}"
+        );
     }
 }

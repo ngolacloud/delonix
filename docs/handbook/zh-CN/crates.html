@@ -1107,7 +1107,7 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 <tbody>
 <tr>
 <td><code>host</code>（私有，在 crate 根重新导出）</td>
-<td><code>now_unix</code>、<code>in_initial_userns</code>、<code>initial_uid_map</code>、<code>is_rootless</code>、<code>fmt_local_ts</code>、<code>is_alive</code>、<code>proc_starttime</code>、<code>safe_to_signal</code>、<code>generate_id</code>、<code>self_bin</code>、<code>mem_available_mib</code>（宿主机的 <code>MemAvailable</code>，为虚拟机准入检查而读取）</td>
+<td><code>now_unix</code>、<code>in_initial_userns</code>、<code>initial_uid_map</code>、<code>is_rootless</code>、<code>fmt_local_ts</code>、<code>is_alive</code>、<code>proc_starttime</code>、<code>safe_to_signal</code>、<code>generate_id</code>、<code>own_exe</code>（本二进制自身的路径，供重新执行使用）、<code>mem_available_mib</code>（宿主机的 <code>MemAvailable</code>，为虚拟机准入检查而读取）</td>
 </tr>
 <tr>
 <td><code>events</code></td>

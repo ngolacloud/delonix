@@ -1,6 +1,6 @@
 # vm.yaml — declarative microVM image specification
 #
-# Alternative to VMfile: `delonix vm image build -f vm.yaml -t __NAME__:latest .`
+# Alternative to artifacts/VMfile: `delonix vm image build -f vm.yaml -t __NAME__:latest .`
 # This file uses compose-style YAML instead of Dockerfile syntax.
 #
 # `make dist` first: the `files:` entry below copies the binary this machine
@@ -39,7 +39,7 @@ images:
       - src: dist/__NAME__
         dst: /usr/local/bin/__NAME__
         mode: "0755"
-      - src: cloud-init/user-data
+      - src: artifacts/cloud-init/user-data
         dst: /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
         mode: "0644"
 
@@ -47,7 +47,7 @@ images:
       APP_ENV: production
 
     # ── first boot ────────────────────────────────────────────────
-    cloud_init: cloud-init/user-data
+    cloud_init: artifacts/cloud-init/user-data
 
     # ── housekeeping (defaults; say false to keep) ────────────────
     cleanup:

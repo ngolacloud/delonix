@@ -967,6 +967,25 @@ pub(crate) fn build_parsed(
     tag: &str,
     opts: BuildOpts,
 ) -> Result<()> {
+    build_parsed_with(store, vf, context, tag, opts, &[], false)
+}
+
+/// [`build_parsed`], with `extra` run after the last stage's own lines, one
+/// cached layer per group, as if the recipe had more lines. The official
+/// images' recipe (`vm image build --from-scratch`) is a list of operations,
+/// not of Vmfile lines; this is how it rides the tree path (ADR-0113 P3)
+/// instead of a `virt-customize` over the finished disk. Only a `FROM
+/// scratch` last stage takes them. `extra_offline`: they run in a network
+/// namespace with nothing in it.
+pub(crate) fn build_parsed_with(
+    store: &VmImageStore,
+    vf: &VmFile,
+    context: &std::path::Path,
+    tag: &str,
+    opts: BuildOpts,
+    extra: &[OpGroup],
+    extra_offline: bool,
+) -> Result<()> {
     let BuildOpts {
         compress,
         network,
@@ -975,6 +994,11 @@ pub(crate) fn build_parsed(
     } = opts;
     // Refused before any disk work: finding out after a multi-GiB flatten
     // that the recipe could never run as asked is a slow way to read an error.
+    if !extra.is_empty() && vf.stages.last().is_none_or(|s| s.bootstrap.is_none()) {
+        return Err(Error::Invalid(
+            "operations after the recipe run only on a FROM scratch last stage".into(),
+        ));
+    }
     if !network && vf.stages.iter().any(|s| s.bootstrap.is_some()) {
         return Err(Error::Invalid(
             super::po::t(
@@ -1093,12 +1117,13 @@ pub(crate) fn build_parsed(
                 stage,
                 bootstrap: b,
                 last: i + 1 == total,
+                extra: if i + 1 == total { extra } else { &[] },
+                extra_offline,
                 context,
                 built: &built,
                 work_dir: &work_dir,
                 label: &label,
                 disk: &disk,
-                network,
                 use_cache,
                 file_kernel: file_kernel.as_ref().map(|k| k.version.as_str()),
             };
@@ -2089,9 +2114,9 @@ pub(super) struct Built {
 /// written in: on the tree path (ADR-0113) each group is one cached layer and
 /// one line of progress.
 #[derive(Debug)]
-pub(super) struct OpGroup {
-    pub(super) label: String,
-    pub(super) ops: Vec<CustomizeOp>,
+pub(crate) struct OpGroup {
+    pub(crate) label: String,
+    pub(crate) ops: Vec<CustomizeOp>,
 }
 
 /// [`stage_ops`], grouped by the line each operation comes from.
@@ -2875,6 +2900,31 @@ mod tests {
         assert!(parse("FROM debian:trixie\nINITRD --modules=a\nINITRD --modules=b\n").is_err());
         // Each stage has its own.
         assert!(parse("FROM debian:trixie AS a\nKERNEL k\nFROM a\nKERNEL k\n").is_ok());
+    }
+
+    /// Operations after the recipe ride the tree path, so a recipe whose last
+    /// stage is not `FROM scratch` cannot take them: refused before any work.
+    #[test]
+    fn operations_after_the_recipe_need_a_scratch_last_stage() {
+        let vf = parse("FROM debian:trixie\nRUN true\n").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        let extra = [OpGroup {
+            label: "RUN true".into(),
+            ops: vec![CustomizeOp::RunCommand("true".into())],
+        }];
+        let e = build_parsed_with(
+            &store,
+            &vf,
+            root.path(),
+            "t:1",
+            BuildOpts::new(false, true),
+            &extra,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("only on a FROM scratch last stage"), "{e}");
     }
 
     /// KERNEL installs, so it needs the network like INSTALL, and leaves no

@@ -344,6 +344,10 @@
 ~	untag
 ~	hosts sync
 ~	app deploy
+~	app get
+~	app ls
+~	app new
+~	app rm
 ~	wait
 =	compatibility compose
 =	compatibility docker

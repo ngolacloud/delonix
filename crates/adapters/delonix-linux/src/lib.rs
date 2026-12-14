@@ -3501,7 +3501,17 @@ fn write_userns_maps(pid: i32, want_range: bool) -> Result<()> {
     // REAL uid, so inside a nested user namespace it refuses whatever we ask —
     // skip it there rather than burn a failed exec on every container start.
     let nested = !delonix_node::in_initial_userns();
-    if want_range && euid != 0 && !nested && have_subid_helpers() {
+    // `can_map_id_range` and not `have_subid_helpers`: the helpers being
+    // installed says nothing about THIS account. A user with no line in
+    // `/etc/subuid`/`/etc/subgid` got a range asked of `newuidmap` anyway, from
+    // the fallback base 100000, and `newuidmap` refused it ("uid range
+    // [1-65536) -> [100000-165535) not allowed"). Every container start failed,
+    // a plain `alpine` included, and the mapped re-execs (`reexec_mapped`,
+    // `remove_tree_mapped`), which ignore this function's error, ran with no
+    // map at all. Measured in a VM on 2026-12-13 with a user whose lines were
+    // removed. Such a user now gets the single-uid map, as the comment above
+    // always said.
+    if want_range && euid != 0 && !nested && can_map_id_range() {
         // Do NOT write `setgroups=deny` here. It is only MANDATORY when a non-root
         // writes the `gid_map` BY HAND (see the branch below) — the kernel requires it to
         // prevent a restrictive group from being dropped. With `newgidmap` (setuid
@@ -3564,6 +3574,12 @@ fn have_subid_helpers() -> bool {
         && ["/usr/bin/newgidmap", "/bin/newgidmap"]
             .iter()
             .any(|p| std::path::Path::new(p).exists())
+}
+
+/// **PURE** — does a `/proc/<pid>/setgroups` body say `setgroups()` is refused?
+/// The kernel writes `allow` or `deny`, with a newline.
+fn setgroups_denied(body: &str) -> bool {
+    body.trim() == "deny"
 }
 
 /// Can a container on this host hold a user other than uid 0?
@@ -3738,7 +3754,7 @@ pub fn reexec_userns(args: &[&str]) -> Option<bool> {
         return None;
     }
     // Pre-computes EVERYTHING that allocates BEFORE the fork (post-fork only async-signal-safe ops).
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let prog = std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()).ok()?;
     let cargs: Vec<std::ffi::CString> = args
         .iter()
@@ -3843,7 +3859,7 @@ pub fn reexec_mapped_hold(args: &[&str]) -> Option<HeldChild> {
     }
     // Everything that allocates happens BEFORE the fork — after it, only
     // async-signal-safe calls.
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let prog = std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()).ok()?;
     let cargs: Vec<std::ffi::CString> = args
         .iter()
@@ -4081,7 +4097,7 @@ pub fn remove_tree_mapped(path: &std::path::Path) {
     }
     // Pre-computes EVERYTHING that allocates BEFORE the fork (in the post-fork child, in a process that
     // may have threads, allocating can deadlock — only async-signal-safe ops there).
-    let exe = std::env::current_exe()
+    let exe = delonix_node::own_exe()
         .unwrap_or_else(|_| std::path::PathBuf::from("/usr/local/bin/delonix"));
     let prog = match std::ffi::CString::new(exe.as_os_str().as_encoded_bytes()) {
         Ok(p) => p,
@@ -5525,7 +5541,16 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
         groups.dedup();
         // SAFETY: we are root in the user ns → setgroups succeeds for mapped gids.
         // A zero-length list with a dangling-but-valid ptr clears groups.
-        if unsafe { libc::setgroups(groups.len(), groups.as_ptr()) } != 0 {
+        // Under a single-uid map `write_userns_maps` has written `deny` to
+        // `/proc/<pid>/setgroups`, as the kernel requires before an unprivileged
+        // `gid_map`, so this call fails every time and there is nothing to warn
+        // about. A rootless user without a subordinate range saw the warning on
+        // every container start.
+        if unsafe { libc::setgroups(groups.len(), groups.as_ptr()) } != 0
+            && !setgroups_denied(
+                &std::fs::read_to_string("/proc/self/setgroups").unwrap_or_default(),
+            )
+        {
             eprintln!(
                 "delonix: setgroups({groups:?}) failed — are the gids inside the mapped range?"
             );
@@ -15371,6 +15396,18 @@ mod tests {
 
     /// `subid_range_for` returns the real `(start, count)` the file delegates —
     /// the START the fixed-base code used to drop on the floor.
+    /// The init stays quiet about a refused `setgroups()` only when the kernel
+    /// refuses it by design (the single-uid map writes `deny`); `allow`, an
+    /// empty body (unreadable file) or anything else still warns.
+    #[test]
+    fn only_a_denied_setgroups_is_expected_to_fail() {
+        assert!(setgroups_denied("deny\n"));
+        assert!(setgroups_denied("deny"));
+        assert!(!setgroups_denied("allow\n"));
+        assert!(!setgroups_denied(""));
+        assert!(!setgroups_denied("denied\n"));
+    }
+
     #[test]
     fn subid_range_reads_start_and_count() {
         let body = "alice:100000:65536\nbob:165536:65536\n";

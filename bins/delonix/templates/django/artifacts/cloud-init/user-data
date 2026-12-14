@@ -1,7 +1,7 @@
 #cloud-config
 # First-boot configuration for __NAME__ — the Django service VM.
 #
-# The application and its virtualenv are already in the image (see VMfile); the
+# The application and its virtualenv are already in the image (see artifacts/VMfile); the
 # `app` account too. What is left for first boot is the unit that runs it and
 # the directory it writes to.
 

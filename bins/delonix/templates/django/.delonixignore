@@ -26,9 +26,8 @@ coverage.out
 # VM build artifacts. None of these belongs in a CONTAINER image, which is the
 # only thing this file governs: the container builds its own code from source,
 # so a host-built `dist/` here would only be stale weight. The VM build reads
-# `dist/` and `cloud-init/` directly from the working tree, not through any
+# `dist/` and `artifacts/` directly from the working tree, not through any
 # filter, so excluding them here takes nothing away from it.
 vm.yaml
-cloud-init
 artifacts
 dist

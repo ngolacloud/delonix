@@ -448,7 +448,17 @@ fn a_pod_mounting_a_host_path_is_refused() {
 #[test]
 fn an_image_build_and_a_network_volume_are_refused() {
     let build = "apiVersion: delonix.io/v1\nkind: Image\nmetadata: {name: i}\nspec:\n  build: {context: .}\n";
-    assert!(!guard(&[build], &base_spec()).is_empty());
+    let refused = guard(&[build], &base_spec());
+    assert!(
+        refused
+            .iter()
+            .any(|r| r.contains("name Build in spec.safety.allow")),
+        "{refused:?}"
+    );
+    // ADR-0127 D6: a registration that names Build lets the pass build it.
+    let with_build =
+        spec("source:\n  url: file:///srv/repo.git\nsafety:\n  allow: [Create, Update, Build]\n");
+    assert!(guard(&[build], &with_build).is_empty(), "Build allowed");
     let pull = "apiVersion: delonix.io/v1\nkind: Image\nmetadata: {name: alpine:3.20}\nspec:\n  pull: alpine:3.20\n";
     assert!(guard(&[pull], &base_spec()).is_empty());
     let nfs = "apiVersion: delonix.io/v1\nkind: Volume\nmetadata: {name: v}\nspec:\n  nfs: {server: 10.0.0.1, share: /x}\n";
