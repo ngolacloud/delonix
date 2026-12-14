@@ -37,7 +37,7 @@ dev:               ## development server with autoreload (no graceful shutdown)
 dev-web:           ## ...the same, with DEBUG on: tracebacks, and the admin's CSS served
 	DEBUG=true uv run python manage.py runserver $(PORT)
 
-dist:              ## the tree the VM image is built from: dist/ (see VMfile)
+dist:              ## the tree the VM image is built from: dist/ (see artifacts/VMfile)
 	@rm -rf dist && mkdir -p dist
 	cp -r manage.py gunicorn.conf.py pyproject.toml config core notes webhooks messaging docker dist/
 	@if [ -f uv.lock ]; then cp uv.lock dist/; \
