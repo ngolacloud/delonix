@@ -2711,6 +2711,13 @@ spec: { image: nginx }
             "networkZones" => ("{ vnets: [{ name: prod }] }", "NetworkZone"),
             "storagePools" => ("{ alertPct: 85 }", "StoragePool"),
             "volumes" => ("{}", "Volume"),
+            // `run: echo ok` and not `run: true`: in YAML the bare `true` is
+            // the BOOLEAN, and the step would fail to parse as a command.
+            "pipelines" => (
+                "{ mode: native, source: { url: 'file:///srv/x', ref: refs/heads/main }, \
+steps: [{ name: t, run: echo ok }], propose: { to: GitOpsSource/local } }",
+                "Pipeline",
+            ),
             // Renamed to `Bucket` by the catalog v1 (ADR-0086 D3); the group key
             // stays `objectStorages` but the Kind that survives the load is the
             // new canonical spelling.

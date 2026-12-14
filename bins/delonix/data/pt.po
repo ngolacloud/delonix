@@ -4724,6 +4724,9 @@ msgstr "uma cópia de segurança"
 msgid "the data in a volume"
 msgstr "os dados de um volume"
 
+msgid "the run history"
+msgstr "o histórico das corridas"
+
 msgid "a VM's disk"
 msgstr "o disco de uma VM"
 

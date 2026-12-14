@@ -5921,7 +5921,7 @@ mod tests {
         }
         // Asserted so the loop cannot pass by iterating nothing: a `filter` that
         // stopped matching would make every assertion above vacuous.
-        assert_eq!(seen, 4, "the table stopped declaring the measured losses");
+        assert_eq!(seen, 5, "the table stopped declaring the measured losses");
 
         // And the sentence that carries them. The `\` continuation in the literal
         // collapses to a single space, which is what the msgid has to spell.

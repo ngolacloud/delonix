@@ -64,7 +64,7 @@ pub(crate) enum Mode {
 // The `dead_code` allow is scoped to the struct for that reason, and the phase
 // that reads it is the phase that removes the allow.
 #[allow(dead_code)]
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct PipelineSpec {
     pub(crate) mode: Mode,
     pub(crate) source: super::gitops::SourceSpec,
@@ -89,7 +89,7 @@ pub(crate) struct PipelineSpec {
 // The `dead_code` allow is scoped to the struct for that reason, and the phase
 // that reads it is the phase that removes the allow.
 #[allow(dead_code)]
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct ForgeSpec {
     /// `github` or `gitlab`.
     pub(crate) kind: String,
@@ -106,7 +106,7 @@ pub(crate) struct ForgeSpec {
 // The `dead_code` allow is scoped to the struct for that reason, and the phase
 // that reads it is the phase that removes the allow.
 #[allow(dead_code)]
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct WorkspaceSpec {
     /// The run's ephemeral volume, removed when the run ends.
     pub(crate) size: String,
@@ -120,7 +120,7 @@ pub(crate) struct WorkspaceSpec {
 // The `dead_code` allow is scoped to the struct for that reason, and the phase
 // that reads it is the phase that removes the allow.
 #[allow(dead_code)]
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StepSpec {
     pub(crate) name: String,
@@ -152,7 +152,7 @@ pub(crate) struct StepSpec {
     pub(crate) cache: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct ProposeSpec {
     /// The `GitOpsSource` that applies what this pipeline produces.
     pub(crate) to: String,
@@ -169,7 +169,7 @@ fn propose_as_release() -> String {
 // The `dead_code` allow is scoped to the struct for that reason, and the phase
 // that reads it is the phase that removes the allow.
 #[allow(dead_code)]
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct ObserveSpec {
     #[serde(rename = "gitopsSource")]
     pub(crate) gitops_source: String,
@@ -191,7 +191,7 @@ fn observe_until_plan_empty() -> String {
 // The `dead_code` allow is scoped to the struct for that reason, and the phase
 // that reads it is the phase that removes the allow.
 #[allow(dead_code)]
-#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct SafetySpec {
     #[serde(default)]
     pub(crate) allow: Vec<String>,
@@ -211,7 +211,7 @@ pub(crate) struct SafetySpec {
 // The `dead_code` allow is scoped to the struct for that reason, and the phase
 // that reads it is the phase that removes the allow.
 #[allow(dead_code)]
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct RetentionSpec {
     /// D7: a COUNT of runs, never a number of days — a count is bounded on disk
     /// and a duration is not.
@@ -464,36 +464,21 @@ fn fields_of(mode: &str, propose_to: &str, steps: &[String]) -> BTreeMap<String,
 /// `observe` block fill in made visible.
 pub(crate) fn spec_with_defaults(doc: &ManifestDoc) -> Result<serde_yaml::Value> {
     let spec: PipelineSpec = manifest::spec_of(doc)?;
-    let mut out = serde_yaml::Mapping::new();
-    out.insert(
-        serde_yaml::Value::from("mode"),
-        serde_yaml::Value::from(format!("{:?}", spec.mode).to_lowercase()),
-    );
-    out.insert(
-        serde_yaml::Value::from("steps"),
-        serde_yaml::Value::Sequence(
-            spec.steps
-                .iter()
-                .map(|s| serde_yaml::Value::from(s.name.clone()))
-                .collect(),
-        ),
-    );
-    out.insert(
-        serde_yaml::Value::from("proposeTo"),
-        serde_yaml::Value::from(spec.propose.to.clone()),
-    );
-    out.insert(
-        serde_yaml::Value::from("proposeAs"),
-        serde_yaml::Value::from(spec.propose.r#as.clone()),
-    );
-    out.insert(
-        serde_yaml::Value::from("observeUntil"),
-        match &spec.observe {
-            Some(o) => serde_yaml::Value::from(o.until.clone()),
-            None => serde_yaml::Value::Null,
-        },
-    );
-    Ok(serde_yaml::Value::Mapping(out))
+    // The filled spec has to RE-PARSE as the same spec: `--dry-run` claims to
+    // describe what will be applied, so a hand-built summary (step NAMES in
+    // place of the steps, invented `proposeTo`/`proposeAs` keys) would describe
+    // something the parser then refuses. Serializing the parsed struct is what
+    // `kind: GitOpsSource` does, and it keeps the two directions in agreement
+    // by construction.
+    serde_yaml::to_value(spec).map_err(|e| Error::Invalid(format!("dry-run: {e}")))
+}
+
+/// The namespaces pipelines live in — for completion.
+pub(crate) fn namespaces(root: &std::path::Path) -> Vec<String> {
+    match PipelineStore::open_existing(root.to_path_buf()) {
+        Ok(Some(store)) => store.list().into_iter().map(|r| r.namespace).collect(),
+        _ => Vec::new(),
+    }
 }
 
 // ---- generic-verb surface (get/describe/delete route here) ----

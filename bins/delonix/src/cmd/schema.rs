@@ -77,6 +77,7 @@ const TYPED_KINDS: &[&str] = &[
     k::SNAPSHOT,
     k::STORAGE_POOL,
     k::GITOPS_SOURCE,
+    k::PIPELINE,
     k::WORKLOAD,
     k::ENVIRONMENT,
     k::CLUSTER,
@@ -298,6 +299,11 @@ fn typed_spec_parts(
             generator.subschema_for::<super::gitops::GitOpsSourceSpec>(),
             "GitOpsSourceSpec",
             super::gitops::GITOPS_SOURCE_SPEC_FIELDS,
+        ),
+        k::PIPELINE => (
+            generator.subschema_for::<super::pipeline::PipelineSpec>(),
+            "PipelineSpec",
+            super::pipeline::PIPELINE_SPEC_FIELDS,
         ),
         k::IPPOOL => (
             generator.subschema_for::<super::ippool::IpPoolSpec>(),
