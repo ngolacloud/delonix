@@ -136,6 +136,18 @@ release commit, which is why this section carries none of them yet.
   through `delonix_node::own_exe()`, which names the installed binary again.
   `scripts/arch_fitness.py` refuses a new raw `current_exe()` call.
 
+- **`cluster ls` no longer shows a dead `cluster create` as `starting` forever.**
+  A create that dies between booting its nodes and `kubeadm init` leaves a node
+  container running with no Kubernetes in it, and `cluster ls` read that as
+  `starting`, the state that means "wait": a half-created HA cluster sat there
+  for 12 hours (measured 2026-12-14). The probe inside the control-plane now
+  also reports a node without `/etc/kubernetes/admin.conf`, and `create` keeps
+  a `create.pid` in the cluster's directory while it runs. A node without
+  `admin.conf` and no live create is **`incomplete`**: `cluster ls` prints that
+  state and one line under the table with the `cluster destroy` that removes
+  it, and `cluster start` fails at once instead of waiting out its timeout.
+  `cluster destroy` also ends with `(1 node)` or `(3 nodes)` and no longer with
+  `node(s)`.
 - **A rootless user without a subordinate range starts containers again.** When the
   `newuidmap`/`newgidmap` helpers were installed, every container asked them for a range of
   ids, whether or not `/etc/subuid` and `/etc/subgid` had a line for this account. Without
