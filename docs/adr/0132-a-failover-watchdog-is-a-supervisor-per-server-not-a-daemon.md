@@ -1,6 +1,7 @@
 # ADR-0132: A failover watchdog is a supervisor per server, not a daemon — and it fences by the address it owns
 
-- **Status:** Proposed (2026-12-14) — written for the owner to decide; nothing built.
+- **Status:** Proposed (2026-12-14) — nothing built; **W1–W6 all answered** by the owner on
+  2026-12-14 and written into the decision below.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0021 (the pull reconciler — opt-in and daemonless; of a resident `watch`
@@ -107,8 +108,52 @@ own network blinks. Two mechanisms, and the ADR takes both:
 
 Where there is no majority — a two-node server, which is what most people will write first — the
 watchdog **refuses to promote and says so**, loudly, in an event and in `delonix get`. It does
-not guess. This is **W2** for the owner: refusing is a promise that `failover: automatic` on two
-nodes does nothing, and someone will be surprised.
+not guess (**W2**).
+
+Refusing alone would mean paying for a third full server to get automatic failover, so **W3**
+adds the cheap third vote: a **witness**, an observer that holds no data.
+
+```yaml
+  highAvailability:
+    replicas: 1
+    synchronous: quorum
+    failover: automatic
+    witness: { node: edge-02 }     # observes and votes; holds no member, runs no PostgreSQL
+```
+
+A witness runs the same `delonix-dbwatch-<ns>.<name>` unit as a data node and takes part in the
+majority; it is never a promotion candidate, because the candidate list is the synchronous set
+and a witness is not in it. Two data nodes plus a witness make a majority of three, which is the
+smallest honest automatic failover this engine can offer.
+
+The witness is a new concept here, and the ADR keeps it as narrow as it can be: one field, no
+Kind of its own, and nothing it can do beyond observing and voting. It is deliberately not a
+quorum device, an arbitrator or a lock service.
+
+### D-core: a watchdog that is unsure leaves the quorum
+
+**W5**: a watchdog whose own node is degraded, or whose clock jumped, **stops voting and emits an
+event**. It does not keep voting while marked suspect, and it does not restart itself.
+
+A vote marked «suspect» that still counts is a vote that counts, and the participant most likely
+to be wrong about the primary is the one that is wrong about itself. If enough observers leave,
+there is no majority and the promotion is refused — which is the correct outcome, not a
+degradation of it: a cluster that cannot establish who is alive should not be electing anybody.
+Restarting instead would make a sick node oscillate in and out of the quorum, which is worse
+than being plainly outside it.
+
+### D-core: what it reports (W6)
+
+The liveness view is in this ADR rather than after it, because the first promotion is the one
+people most need to see and it happens before any later slice would land. ADR-0124 already
+defines origin → destination, so this is a new origin and no new mechanism: per server, the
+observers' view of the primary, replication lag per standby, the quorum size and who is in it,
+every vote, and every refusal with its reason (no majority, under the floor, candidate outside
+the synchronous set).
+
+Two of those are the ones that answer «why did it not fail over», which is the question a
+watchdog is judged by: the refusals and the votes. They are emitted whether or not a destination
+is configured, so they are in the event log of a node with no telemetry at all.
 
 ### D-core: it is not a second writer of the record
 
@@ -122,17 +167,35 @@ next ordinary pass observes the new topology and records it, which is the same p
 the old primary and the event does not — and that window is honest, because it is the window in
 which a human should be looking.
 
+### D-core: the failover budget
+
+**W4**: how long an unreachable primary is tolerated is a **fixed default with an enforced
+floor**, not a free field — `15s` by default, and a value under `10s` is refused by name.
+
+The reason is the fencing above. With a fence, every promotion costs the old primary a
+`pg_rewind` or a fresh basebackup, so a budget short enough to fire on an ordinary network
+hiccup does not buy availability, it spends it: each hiccup becomes a promotion and a node
+rebuild. A free field invites `2s` on a busy network, and the wrong value produces no error at
+all — it produces a system that fails over by itself now and then, which is discovered late.
+
+The floor is enforced in the loader, with the refusal naming the floor, in the house pattern:
+the engine refuses rather than quietly clamping. The default and the floor are numbers, so a
+measurement that contradicts them changes them in a later slice; what this ADR fixes is that
+there *is* a floor and that the number is not the author's to lower.
+
 ### D-core: what it looks like in the document
 
-Nothing new in `DatabaseServer` beyond what ADR-0131 already specifies, which is the point:
+Two fields are new here; everything else is what ADR-0131 already specifies:
 
 ```yaml
   highAvailability:
-    replicas: 2
+    replicas: 1
     synchronous: quorum
     minSyncReplicas: 1
-    failover: automatic          # ADR-0131 D3; refused until this ADR is built
+    failover: automatic          # ADR-0131 D3, and refused until this ADR is built
     maxLagBytes: 16Mi
+    witness: { node: edge-02 }   # W3 — the third vote, holding no data
+    failoverBudget: 15s          # W4 — default 15s, refused under 10s
 ```
 
 `delonix plan` gains one line when the field turns on, because turning it on creates a process:
@@ -143,34 +206,32 @@ DatabaseServer/shop-pg
     + supervisor delonix-dbwatch-shop.shop-pg on 3 node(s) (majority: 2)
 ```
 
-And on a server that cannot reach a majority:
+And on a server that cannot reach a majority, the refusal names the way out rather than only
+the problem:
 
 ```
 DatabaseServer/pair-pg
   highAvailability.failover  manual → automatic   REFUSED
-    2 observer(s) cannot form a majority; see ADR-0132 W2
+    2 observer(s) cannot form a majority — declare highAvailability.witness (ADR-0132 W3)
 ```
 
-## Open decisions — the owner's
+## Decisions the owner has answered
 
-- **W1 — is the watchdog in the product at all, or only in `delonix-paas`?** `AGENTS.md` already
-  says continuous reconciliation with resident controllers «is the work of an orchestrator (the
-  private equivalent, `delonix-orchestrator`, stays only in `delonix-paas`)». A failover
-  watchdog is narrower than that, but it is the first resident process the open engine would
-  own. Recommended: in the product, because a database that cannot fail over is not a managed
-  database, and the boundary that keeps it honest is the one above — one server, one action.
-- **W2 — a server with no majority** (two nodes): refuse `failover: automatic`, or allow it with
-  a named risk? Recommended: refuse. Two-node automatic failover is how clusters lose data, and
-  a refusal that names the reason is better than a feature that works until it matters.
-- **W3 — a third, witness-only observer**, so that two data nodes plus a witness form a
-  majority. It is the cheap answer to W2 and it is a new concept in this engine.
-- **W4 — the failover budget.** How long an unreachable primary is tolerated before promotion:
-  a fixed default, or a field? A field invites someone to set 2s on a busy network.
-- **W5 — what the watchdog may do when it is the one that is unhealthy** (its own node is
-  degraded, its clock jumped): stop and emit, or keep observing? Recommended: stop, because a
-  watchdog that is unsure is the most dangerous participant.
-- **W6 — telemetry.** ADR-0124 gives origin → destination; the watchdog's liveness view is the
-  first thing anybody will ask to graph. In this ADR, or after?
+Answered 2026-12-14, and written into the decision above:
+
+- **W1 — the watchdog is in the product**, not only in `delonix-paas`. A database that cannot
+  fail over is not a managed database. What keeps it honest is the boundary above: one server,
+  one action, and no unit at all on a host that declares no such server.
+- **W2 — a server with no majority refuses `failover: automatic`**, and the refusal names the
+  reason.
+- **W3 — a witness observer** makes two data nodes plus a witness a majority of three. One
+  field, no Kind of its own, never a promotion candidate.
+- **W4 — a fixed default (`15s`) with an enforced floor (`10s`)**, refused below it rather than
+  clamped.
+- **W5 — an unsure watchdog leaves the quorum** and emits; it does not vote as «suspect» and
+  does not restart itself.
+- **W6 — the liveness view ships with this ADR**, as a new origin for ADR-0124, with refusals
+  and votes emitted even where no destination is configured.
 
 ## Phases
 
@@ -178,7 +239,8 @@ DatabaseServer/pair-pg
 |---|---|---|
 | W-F1 | this ADR accepted with W1–W6 answered | — |
 | W-F2 | the unit: created and removed with `failover: automatic`, `Type=notify`, nothing running on a host with no such server | a host with no `DatabaseServer` has no `delonix-dbwatch-*` unit, proved by `systemctl list-units` |
-| W-F3 | observation and the majority rule, with no promotion yet: the event, the `get` column, the plan lines above | an observer that loses its own uplink reports the minority and does not act |
+| W-F3 | observation and the majority rule, with no promotion yet: the witness field, the budget and its floor, the event, the `get` column, the plan lines above | an observer that loses its own uplink reports the minority and does not act; a `failoverBudget` under the floor is refused by name |
+| W-F3b | the liveness view as an ADR-0124 origin: lag, quorum membership, votes, refusals | a refusal («no majority») is readable on a node with no telemetry destination configured |
 | W-F4 | fencing: the `-rw` endpoint leaves the old primary before anything else happens | a promotion with the old primary still running, measured, where the old primary accepts no writes afterwards |
 | W-F5 | promotion from the synchronous set, `needs-rewind` on the old primary | a measured failover with zero lost transactions under `synchronous: quorum`, and a refusal to readmit the old primary |
 
@@ -191,8 +253,11 @@ cannot be tested safely, and the test for W-F5 is written in terms of W-F4 holdi
   above — one per server, one action — and by the unit disappearing with the field.
 - A database that fails over is the difference between «we can run your Postgres» and «we can be
   responsible for your Postgres». ADR-0131 is what a DBA reads; this is what a DBA trusts.
-- The refusal in W2 means `failover: automatic` does nothing useful on the smallest cluster
-  anyone will try first. That is a product decision, not an implementation detail, and it is why
-  W2 and W3 are the owner's.
+- W2 and W3 together mean the smallest automatic failover this engine offers is three
+  observers, one of which may hold no data. Two nodes are refused, by name, with the witness
+  named as the way out — a refusal that teaches rather than one that merely blocks.
+- The witness is a new idea in this engine and will be asked to grow — into an arbitrator, a
+  lock service, a quorum device for things that are not databases. This ADR deliberately gives
+  it no room to: one field, two verbs, no Kind.
 - `AGENTS.md` §2 needs a sentence pointing at this ADR, the way it already points at ADR-0021
   for the timer. Changing a guardrail's text is the owner's, not a side effect of this document.
