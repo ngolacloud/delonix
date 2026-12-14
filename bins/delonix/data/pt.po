@@ -21351,6 +21351,12 @@ msgstr "spec.safety.allow '{value}': as acções que uma passagem pode fazer sã
 msgid "{id}: an Image with build: runs the repository's code on the node — name Build in spec.safety.allow to let a pass build it, or pull a built image"
 msgstr "{id}: uma Image com build: corre o código do repositório no nó — nomeia Build no spec.safety.allow para uma passagem a construir, ou puxa uma imagem já construída"
 
+msgid "renamed for Kubernetes, where a name takes no `_` or uppercase — the pods that mount it follow"
+msgstr "renomeado para o Kubernetes, onde um nome não leva `_` nem maiúsculas — os pods que o montam acompanham"
+
+msgid "two volumes become the same Kubernetes name once `_` and uppercase are replaced — rename one"
+msgstr "dois volumes ficam com o mesmo nome Kubernetes depois de trocados o `_` e as maiúsculas — renomeia um"
+
 msgid "application '{name}' is already registered at {dir} — `delonix app rm --name {name}` forgets it (the directory stays), or choose another --name"
 msgstr "a aplicação '{name}' já está registada em {dir} — o `delonix app rm --name {name}` esquece-a (a pasta fica), ou escolhe outro --name"
 
