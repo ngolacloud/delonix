@@ -298,6 +298,23 @@ pub trait ProcessLeaves: Send + Sync {
     ) -> Result<Option<crate::cgroup_leaf::ProcessLeaf>>;
 }
 
+/// Starts the relay that forwards a VM's published ports on the host (ADR-0130
+/// D2, libvirt `nat`). It is the engine's own binary run as `delonix
+/// vm-port-forward`, so only the process that IS that binary can start it: the
+/// `delonix` composition root implements this and registers it
+/// (`vm_registry::set_port_relay`). A provider re-running "its own binary"
+/// would, in any other process, run that process's binary instead.
+pub trait PortRelayLauncher: Send + Sync {
+    /// Spawns the relay for the configuration file `config`, detached from the
+    /// caller's session, stderr to `log`, stdout piped: the relay says `ready`
+    /// (or `error: …`) there once it holds every port.
+    fn launch(
+        &self,
+        config: &std::path::Path,
+        log: std::fs::File,
+    ) -> std::io::Result<std::process::Child>;
+}
+
 /// The cloud-init seed a local VM boots with: the realized form of `cfg`'s
 /// hostname, user, keys and volumes, as a file under `root`.
 pub trait SeedBuilder {
