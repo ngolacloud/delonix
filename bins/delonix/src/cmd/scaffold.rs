@@ -1128,10 +1128,17 @@ fn template_next_steps(tname: &str, plan: &Plan, cd: &str, name: &str) -> String
          {cd}curl {url}",
         &[("cd", cd), ("url", &health_url(tname, plan, "-k "))],
     );
+    // ADR-0127 D5: every template deploys on this node; one with a chart
+    // also into Kubernetes, through the environments of its cluster.yaml.
+    out.push('\n');
+    out.push_str(&super::po::tf(
+        "  {cd}delonix app deploy --name {name}   # on this node, with a public URL",
+        &[("cd", cd), ("name", name)],
+    ));
     if template_ships_a_chart(tname) {
         out.push('\n');
         out.push_str(&super::po::tf(
-            "  {cd}delonix app deploy --name {name}   # …or into a Kubernetes cluster, with a public URL",
+            "  {cd}delonix app deploy --name {name} -e staging   # …or into Kubernetes (cluster.yaml)",
             &[("cd", cd), ("name", name)],
         ));
     }
@@ -4053,20 +4060,28 @@ mod tests {
         assert!(api.contains("curl -k https://localhost:8443/"), "{api}");
     }
 
-    /// The fourth line, and only where there is something to deploy: an
-    /// application template points at `app deploy` with the project's own
-    /// name, and an edge template — which ships no chart — must not, because
-    /// the command would refuse the directory it just generated.
+    /// Every template deploys on this node (ADR-0127 D5), so every one points
+    /// at `app deploy`; only one with a chart also points at a Kubernetes
+    /// environment — an edge template ships no chart, and `-e staging` would
+    /// refuse the directory it just generated.
     #[test]
-    fn the_next_steps_point_at_app_deploy_only_with_a_chart() {
+    fn the_next_steps_point_at_app_deploy_and_at_kubernetes_only_with_a_chart() {
         let app = template_next_steps("django", &Plan::defaults("django"), "cd shop && ", "shop");
         assert!(
-            app.contains("cd shop && delonix app deploy --name shop"),
+            app.contains("cd shop && delonix app deploy --name shop   #"),
+            "{app}"
+        );
+        assert!(
+            app.contains("cd shop && delonix app deploy --name shop -e staging"),
             "{app}"
         );
         for tpl in ["nginx", "haproxy", "httpd", "odoo", "wordpress"] {
             let edge = template_next_steps(tpl, &Plan::defaults(tpl), "", "edge");
-            assert!(!edge.contains("app deploy"), "{tpl}: {edge}");
+            assert!(
+                edge.contains("delonix app deploy --name edge   #"),
+                "{tpl}: {edge}"
+            );
+            assert!(!edge.contains("-e staging"), "{tpl}: {edge}");
         }
     }
 
