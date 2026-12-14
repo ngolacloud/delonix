@@ -55,10 +55,20 @@ pending until the VM boots with it.
 | network mode | how the host port reaches the guest |
 |---|---|
 | an engine network (cloud-hypervisor) | the path a container's `-p` already takes to an address on the same network |
-| libvirt `nat` / `bridge` | a DNAT on the host to the VM's address |
+| libvirt `nat` | a relay of the engine's own on the host (`delonix vm-port-forward`, one process per VM) that listens on the published address and connects to the VM's address, read from libvirt's leases when a connection arrives; started before the domain, ended by `vm stop` |
+| libvirt `bridge` | refused: the engine never learns a bridged guest's address (the bridge's DHCP is the LAN's, and `--ip` exists only in `nat`) |
 | libvirt `user` | the user-mode network's own host forward (libvirt's `<portForward>`, which exists only on its `passt` backend — the SLIRP backend has none), set when the VM is defined |
 
 The operator writes the same `--publish` whatever the mode.
+
+The `nat` row first read «a DNAT on the host to the VM's address». Measured on the reference host
+(2026-12-14) before building it: a rootless engine cannot write the host's nftables (`nft` →
+`Operation not permitted (you must be root)`); the VM's `virbr0` is in the host network namespace,
+not the holder's where the cloud-hypervisor path puts its DNAT; and even as root a DNAT that
+serves `127.0.0.1` (answer 1) needs `net.ipv4.conf.*.route_localnet=1`, a host-wide sysctl the
+engine has no business turning on. The host does route to `virbr0`, so a process on it reaches
+the guest — the shape of the `ingress-proxy` the engine already runs on the host, and of the
+`passt` libvirt runs per VM in user mode.
 
 ### D3 — Recorded, shown, refused by name
 

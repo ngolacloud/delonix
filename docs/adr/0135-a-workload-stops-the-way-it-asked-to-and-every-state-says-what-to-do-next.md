@@ -1,6 +1,10 @@
 # ADR-0135: A workload stops the way it asked to, and every lifecycle state says what to do next
 
-- **Status:** Proposed (2026-12-14) — written for the owner to decide; nothing built.
+- **Status:** Accepted (2026-12-14, by the owner) — nothing built. **Q1–Q4 all answered** on
+  2026-12-14: the owner delegated them to the recommendations this ADR made, and each stays the
+  owner's to overturn. Answering Q1 and Q3 closed two gaps the questions had left open: what a
+  `postStart` that is still running means for routing, and what "stop" means for a command that
+  finds an interrupted operation. Both are recorded with the answers below.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -76,7 +80,7 @@ all still reads `starting`, which is a guess and not an observation.
   newest first, each given its grace, then the shared netns once after all of them. So the
   idea exists in one place, but not as a general mechanism.
 
-## Decision (proposed)
+## Decision
 
 ### D1 — The stop signal reaches every way of declaring a workload
 
@@ -97,8 +101,8 @@ all still reads `starting`, which is a guess and not an observation.
 - **`lifecycle.preStop`** takes `exec.command` or `sleep.seconds`, as in Kubernetes. It runs
   before the stop signal and **inside** the grace period: when the grace ends, `SIGKILL`
   follows whether or not the hook finished.
-- **`lifecycle.postStart`** takes `exec.command`. It runs after the container starts; see Q1
-  for what a failure does.
+- **`lifecycle.postStart`** takes `exec.command`. It runs after the container starts. Until it returns the
+  container is not ready and receives no traffic; if it fails, the container is killed (Q1).
 - **Compose** `pre_stop` and `post_start` lower to these.
 - **The drain.** Before `preStop` runs, the engine takes the workload out of what it routes
   to it: `HTTPRoute` backends, the service LB, ingress forwards. In Kubernetes that is the
@@ -125,8 +129,8 @@ all still reads `starting`, which is a guess and not an observation.
 - **`Unknown` is an observation.** It is reported whenever the look could not be taken: the
   exec into the node failed, or the probe could not run. The `starting` that #1439 still uses
   for that case becomes `Unknown`.
-- **Where it appears.** `-o json` carries `phase` and `reason` for every surface. What a table
-  shows is Q2.
+- **Where it appears.** `-o json` carries `phase` and `reason` for every surface. Tables keep
+  today's words until v0.3, when they move to `PHASE` and `REASON` (Q2).
 
 ### D5 — A multi-step operation writes its plan before it acts
 
@@ -155,21 +159,36 @@ all still reads `starting`, which is a guess and not an observation.
   Writing the journal before acting gives the property that matters (an interruption is named
   and recoverable) without a resident process.
 
-## Open questions for the owner
+## Questions answered
 
-- **Q1 (D2).** Does a failing `postStart` kill the container, as Kubernetes does, or only mark
-  it `Failed` and leave it running? *Recommendation:* kill it, as Kubernetes does. A
-  workload whose start hook failed is not in the state its author declared.
-- **Q2 (D4).** Does the STATE column of the tables change to the phase, or keep today's words
-  with the phase only in `-o json`? Changing it breaks scripts that read `cluster ls`.
-  *Recommendation:* `phase`/`reason` in JSON now, and the tables move to `PHASE` plus `REASON`
-  in v0.3 with a BREAKING entry.
-- **Q3 (D5).** When an interrupted operation is found, should the command offer to resume it,
-  or only report it? *Recommendation:* report it and stop. `--resume` is explicit, and nothing
-  continues a half-done `cluster create` without being asked to.
-- **Q4 (D3).** Should compose get a liveness spelling of its own (`x-delonix-liveness`), or
-  should liveness be a `Pod`/`Stack` feature only? *Recommendation:* `Pod`/`Stack` only;
-  compose stays what docker reads.
+All four were answered on 2026-12-14 by delegation: the owner accepted the recommendation each
+question carried.
+
+- **Q1 (D2). A failing `postStart` kills the container, as Kubernetes does.** A workload whose
+  start hook failed is not in the state its author declared, and leaving it running would serve
+  traffic from it. What happens next is the container's `restartPolicy`, with the failure as the
+  reason (`PostStartHookFailed`). The answer also fixes what the question left open: **while
+  `postStart` runs, the container is not ready.** It receives no traffic until the hook returns,
+  so a hook that warms a cache or runs a migration finishes before the first request.
+- **Q2 (D4). `phase` and `reason` go into `-o json` now; the tables keep today's words until
+  v0.3.** In v0.3 the STATE column becomes `PHASE` plus `REASON`, with an entry under
+  `### BREAKING` in the CHANGELOG, because scripts that read `cluster ls` break. The JSON fields
+  are additive and land with F4.
+- **Q3 (D5). An interrupted operation is reported, never resumed on its own.** `--resume` is the
+  only way to continue it. "Report and stop" means two things depending on the command:
+  - A command that only reads (`ls`, `inspect`, `status`) names the interrupted operation and the
+    steps it finished, then does its own job.
+  - A command that would change the **same object** (a second `cluster create` of that name, a
+    `stack apply` of that stack) refuses. It names the journal and offers the two ways out:
+    `--resume`, or the existing `destroy` / `rm`.
+
+  As in #1439, a journal counts as interrupted only when its pid is dead **or** belongs to a
+  process that is not `delonix`, so a reused pid is not mistaken for a live operation.
+- **Q4 (D3). Liveness belongs to the `Pod`, not to compose.** `livenessProbe` and
+  `startupProbe` go on a `Pod` container (`PodContainer` in the schema, where `readinessProbe`
+  already lives). Every Kind that lowers to Pods inherits them: a `Pod` in a Stack, the
+  instances of a `Deployment`, a `Job`. Compose stays what docker reads. A compose user who
+  wants liveness runs `manifest convert` to a Pod and adds the probe there.
 
 ## Phases
 
@@ -186,6 +205,6 @@ Each phase is its own PR and needs nothing from the ones after it.
   - *Proof:* a process that hangs while staying alive is restarted, and a slow starter is
     not killed by its own liveness probe.
 - **F4 — D4.** `phase` and `reason` in JSON for every surface, with the `Unknown`
-  observation; the table change follows Q2.
+  observation. The tables move to `PHASE` and `REASON` in v0.3, with a BREAKING entry (Q2).
 - **F5 — D5.** The operations journal, starting with `cluster create`, the case that
   produced the 12-hour orphan, then `stack apply` and `app deploy`.
