@@ -60,7 +60,7 @@ the top of `scripts/appliances/build-glpi.sh`.
 
 ```bash
 delonix vm image ls
-delonix vm image describe glpi-11.0.9-r2
+delonix vm image describe glpi-11.0.9-r3
 ```
 
 ## 4. Prove it serves something
@@ -74,7 +74,7 @@ Booting is not serving. The repository ships a check for this image:
 ## 5. Boot a VM from it
 
 ```bash
-delonix vm create demo --disk glpi-11.0.9-r2 --wait
+delonix vm create demo --disk glpi-11.0.9-r3 --wait
 ```
 
 The VM takes the image's recorded vCPU and memory unless you pass `--vcpus` or
@@ -86,7 +86,7 @@ once, next to the scripts that set them.
 ## 6. Publish it
 
 ```bash
-delonix vm image push glpi-11.0.9-r2 ghcr.io/angolardevops/delonix-vm-appliances:<tag>
+delonix vm image push glpi-11.0.9-r3 ghcr.io/angolardevops/delonix-vm-appliances:<tag>
 ```
 
 ## Troubleshooting

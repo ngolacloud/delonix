@@ -4,7 +4,8 @@
 #  Agent). Consumed ONLY by build-glpi.sh, inside QEMU, never by a deployed VM.
 # ===========================================================================
 # `@GLPI_VERSION@`/`@GLPI_SHA256@`/`@GLPI_AGENT_VERSION@`/`@GLPI_AGENT_SHA256@`/
-# `@GRC_VERSION@`/`@GRC_SHA256@`/`@IMAGE_REV@` are substituted by the script.
+# `@GRC_VERSION@`/`@GRC_SHA256@`/`@GRC_AO_SHA256@`/`@GRC_AO_CSV_B64@`/
+# `@IMAGE_REV@` are substituted by the script.
 #
 # One script, not a list of `runcmd` entries: cloud-init keeps going after a
 # failed `runcmd` element, and a half-installed GLPI still looks like a server
@@ -17,6 +18,12 @@ write_files:
     permissions: "0440"
     content: |
       delonix ALL=(ALL) NOPASSWD:ALL
+  # Angola's Lei n.º 9/26 as a GRC Manager custom framework (the CSV in
+  # scripts/appliances/, base64 here so its quotes and accents pass untouched).
+  - path: /root/grc-ao-lei-9-26.csv
+    permissions: "0600"
+    encoding: b64
+    content: "@GRC_AO_CSV_B64@"
   - path: /root/build.sh
     permissions: "0700"
     content: |
@@ -149,24 +156,64 @@ write_files:
       [ "$(mysql -N glpi -e "SELECT state FROM glpi_plugins WHERE directory='grcmanager'")" = 1 ] \
         || { echo "!! grcmanager is not active after plugin:activate"; exit 1; }
 
+      # Angola's Lei n.º 9/26 (Lei da Cibersegurança, which revoked Lei n.º 7/17),
+      # imported as a custom framework the way the plugin's own import screen
+      # does it: the plugin's CSV reader validates every row (an unknown
+      # Annex A code or a duplicate code fails the build, never skips a row),
+      # its sync plan gives the fields and their order, and they are written to
+      # its two tables. Its activation key is custom_<id>, switched on below.
+      echo "@GRC_AO_SHA256@  /root/grc-ao-lei-9-26.csv" | sha256sum -c - || { echo "!! the Lei 9/26 CSV changed on the way"; exit 1; }
+      GRC_SRC=/var/www/glpi/plugins/grcmanager/src/Services/Control
+      GRC_AO_ID=$(php -r '
+        foreach (["ControlCatalogDefaults", "CustomFrameworkCsv", "CustomFrameworkSync"] as $c) { require $argv[1] . "/" . $c . ".php"; }
+        $ns = "GlpiPlugin\\Grcmanager\\Services\\Control\\";
+        $parsed = ($ns . "CustomFrameworkCsv")::parse(file_get_contents($argv[2]), array_keys(($ns . "ControlCatalogDefaults")::CONTROLS));
+        if ($parsed["errors"] !== [] || $parsed["rows"] === []) { fwrite(STDERR, json_encode($parsed["errors"], JSON_UNESCAPED_UNICODE) . "\n"); exit(3); }
+        $plan = ($ns . "CustomFrameworkSync")::plan([], $parsed["rows"]);
+        $db = new mysqli("localhost", "root", "", "glpi");
+        $db->set_charset("utf8mb4");
+        $db->begin_transaction();
+        $now = date("Y-m-d H:i:s");
+        $name = "Angola – Lei n.º 9/26 (Lei da Cibersegurança)";
+        $version = "Lei n.º 9/26, aprovada a 12-08-2026, promulgada a 08-09-2026";
+        $source = "Texto em angolex.com, lido a 2026-12-14. Só o Diário da República é autêntico.";
+        $comment = "Catálogo do delonix: cada descrição é o texto da lei; os títulos e a correspondência ao Anexo A são indicativos. Revogou a Lei n.º 7/17.";
+        $f = $db->prepare("INSERT INTO glpi_plugin_grcmanager_customframeworks (name, version, source, comment, date_import, date_creation, date_mod) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        $f->bind_param("sssssss", $name, $version, $source, $comment, $now, $now, $now);
+        $f->execute();
+        $id = $db->insert_id;
+        $r = $db->prepare("INSERT INTO glpi_plugin_grcmanager_customrequirements (plugin_grcmanager_customframeworks_id, code, theme, title, description, annex_a, `rank`, is_removed, status, date_creation, date_mod) VALUES (?, ?, ?, ?, ?, ?, ?, 0, \"\", ?, ?)");
+        foreach ($plan as $step) {
+            $x = $step["fields"];
+            if ($step["action"] !== "create" || array_diff(array_keys($x), ["code", "theme", "title", "description", "annex_a", "rank"]) !== []) { exit(4); }
+            $r->bind_param("isssssiss", $id, $x["code"], $x["theme"], $x["title"], $x["description"], $x["annex_a"], $x["rank"], $now, $now);
+            $r->execute();
+        }
+        $db->commit();
+        echo $id;
+      ' "$GRC_SRC" /root/grc-ao-lei-9-26.csv) || { echo "!! the Lei 9/26 framework did not import"; exit 1; }
+      rm -f /root/grc-ao-lei-9-26.csv
+      echo "==> Lei n.º 9/26 imported as custom framework $GRC_AO_ID"
+
       # NIS2 and its Portuguese implementation (DL 125/2025 and CNCS Regulation
       # 756/2026) on by default. A fresh install has NIS2 on and the national
       # registers off (they are "optional"). The plugin keeps the selection as
       # two JSON lists in `plugin:grcmanager`: the frameworks it has shown
       # (`frameworks_known`) and those switched off (`frameworks_disabled`).
       # Both are computed from the plugin's own FrameworkSelection, so a later
-      # release's keys are read, not copied here. Every other optional
-      # framework stays off, as on a fresh install. Each entity's NIS2 category
-      # is left unset: that is the operator's legal classification.
+      # release's keys are read, not copied here. The Lei 9/26 framework is
+      # switched on by listing its key as known and not as disabled. Every other
+      # optional framework stays off, as on a fresh install. Each entity's NIS2
+      # category is left unset: that is the operator's legal classification.
       SEL=/var/www/glpi/plugins/grcmanager/src/Services/Control/FrameworkSelection.php
       GRC_FW=$(php -r '
         require $argv[1];
         $s = "GlpiPlugin\\Grcmanager\\Services\\Control\\FrameworkSelection";
-        $keys = array_keys($s::FRAMEWORKS);
+        $keys = array_merge(array_keys($s::FRAMEWORKS), ["custom_" . (int) $argv[2]]);
         if (!in_array($s::NIS2, $keys, true) || in_array($s::NIS2, $s::OPTIONAL, true)
             || !in_array($s::DL125_PT, $s::OPTIONAL, true)) { exit(3); }
         echo json_encode($keys), " ", json_encode(array_values(array_diff($s::OPTIONAL, [$s::DL125_PT])));
-      ' "$SEL") || { echo "!! GRC Manager's framework list is not what this build expects"; exit 1; }
+      ' "$SEL" "$GRC_AO_ID") || { echo "!! GRC Manager's framework list is not what this build expects"; exit 1; }
       GRC_KNOWN=${GRC_FW%% *}; GRC_DISABLED=${GRC_FW#* }
       sudo -u www-data php /var/www/glpi/bin/console config:set --no-interaction --context=plugin:grcmanager frameworks_known "$GRC_KNOWN"
       sudo -u www-data php /var/www/glpi/bin/console config:set --no-interaction --context=plugin:grcmanager frameworks_disabled "$GRC_DISABLED"
@@ -181,6 +228,8 @@ write_files:
         echo "  \"glpi_version\": \"@GLPI_VERSION@\","
         echo "  \"glpi_agent_version\": \"@GLPI_AGENT_VERSION@\","
         echo "  \"grc_manager_version\": \"@GRC_VERSION@\","
+        echo "  \"grc_frameworks_on\": [\"nis2\", \"dl125_pt\", \"custom_$GRC_AO_ID (Angola, Lei n.º 9/26)\"],"
+        echo "  \"grc_ao_lei_9_26_csv_sha256\": \"@GRC_AO_SHA256@\","
         echo "  \"php\": \"$(php -r 'echo PHP_VERSION;')\","
         echo "  \"database\": \"mariadb-local\","
         echo "  \"web_port\": 80,"
