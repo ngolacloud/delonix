@@ -13,10 +13,14 @@
 - **Relates to:**
   - **ADR-0141 D7.** The catalogue of African clouds is advisory data and never a write target;
     an entry is not a contract, and `PROVIDER_API_UNVERIFIED` is the answer when the contract
-    cannot be read. This ADR is what turns one catalogue entry into a provider — and it is a
-    *separate* ADR precisely because ADR-0141's own D1(b) says so: writing at one named
-    destination is ordinary provider work and does not touch the ADR-0114 boundary; only the
-    automatic choosing does.
+    cannot be read. This ADR is what turns one catalogue entry into a provider, and
+    it is a *separate* ADR because writing at one named destination is ordinary provider work
+    that does not touch the ADR-0114 boundary; only the automatic choosing does.
+    **ADR-0141's D1 was decided (a) on 2026-12-14 — that Kind decides and never creates — which
+    leaves this ADR untouched and makes the division plainer than when it was written:** a
+    ComputePlacement recommends a destination and evidences it, and a cloud is then reached the
+    way Proxmox already is, by an ordinary `vm apply` the operator runs there. Nothing in this
+    ADR is reached automatically by a placement decision.
   - **ADR-0054.** `providers.yaml` and the `ProviderEntry` enum this registers into.
   - **ADR-0008** (Proxmox) and **ADR-0009** (TrueNAS). The two precedents: a remote API, a
     credential the operator configured, an endpoint outside the manifest, registered from the
