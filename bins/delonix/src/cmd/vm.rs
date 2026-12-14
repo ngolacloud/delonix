@@ -3585,7 +3585,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
         let vm = delonix_vm::create(&base, &cfg)?;
         announce_source_grants(&base, &vm);
         println!("{}", super::po::tf("vm/{name}: ensured", &[("name", name)]));
-        super::vm_publish::warn_not_forwarded(&vm.boot.published_ports);
+        super::vm_publish::warn_not_forwarded(&vm);
         // The document's own labels, for the path that does not stamp (`vm
         // apply` outside a stack). Additive — removal is the plan's.
         let own = super::reconcile::user_labels_field(&doc.metadata.labels);
@@ -4133,7 +4133,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                     "user-mode network: this VM will have no reachable IP — join the `libvirt` group (nat mode then becomes the default), or pass `--net-mode nat|bridge`",
                 ));
             }
-            super::vm_publish::warn_not_forwarded(&vm.boot.published_ports);
+            super::vm_publish::warn_not_forwarded(&vm);
             // Dynamic boot: --console attaches to the serial console (watch the
             // boot live); --wait shows a spinner until the VM gets an IP.
             if console {
