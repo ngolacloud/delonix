@@ -1,7 +1,7 @@
 # ADR-0138: A software appliance is built as tree layers, and what needs a running service runs on its first boot
 
-- **Status:** Proposed (2026-12-14). Nothing is built. The owner has three questions to answer
-  (A1–A3, below).
+- **Status:** Proposed (2026-12-14). Nothing is built. **A1–A3 are answered**: the owner chose
+  every recommendation on 2026-12-14 (see "Decided (2026-12-14)").
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -68,9 +68,26 @@ builder.** This is the line ADR-0113 drew for OPNsense, Proxmox and TrueNAS: rep
 installer with our own assembly makes a different product.
 
 Which appliance falls on which side, where glpi's and monitoring's service steps run, and what CI
-does with the result are A1–A3.
+does with the result were A1–A3. They are answered below.
 
-## Open questions for the owner
+## Decided (2026-12-14)
+
+The owner's answers to the three questions below, each the recommended option:
+
+1. **A1 — which appliances move:** wazuh, carbonio, glpi and monitoring, one PR each, in that
+   order. freepbx and openstack keep today's builder.
+2. **A2 — where glpi's and monitoring's service steps run:** on first boot, in a oneshot unit
+   that follows `wazuh-first-boot`. Each VM gets its own database passwords. The admin password
+   is taken from cloud-init `write_files` when it is given, as `delonix-freepbx-first-boot` does,
+   or generated and saved 0600 under `/root`. For these two appliances this replaces the rule of
+   one documented `delonix-admin` login. `verify-glpi.sh` and `verify-monitoring.sh` prove the
+   first boot, as `verify-wazuh.sh` already does.
+3. **A3 — what CI does:** a workflow builds each moved appliance on the GitHub runner with
+   `publish=false` and runs its `verify-<name>.sh`. Publishing to ghcr is a later decision of its
+   own. The same PR corrects the out-of-date README sentence about a publishing workflow.
+   Carbonio joins only after its 50 GiB disk ceiling is measured against the runner's free disk.
+
+## Open questions for the owner (answered above)
 
 ### A1. Which appliances move to the tree path
 
@@ -139,7 +156,7 @@ does with the result are A1–A3.
 | M0 | the measurements above, on wazuh | the chroot install has rc 0, and the packages and enabled units match today's image |
 | M1 | wazuh on the tree path | builds from `scratch-base` + layers, `verify-wazuh.sh` passes on both backends, and a warm rebuild that changes the last line is timed |
 | M2 | carbonio on the tree path | as M1, plus `carbonio-prepare-db` and `carbonio-finish-install` complete on a booted VM |
-| M3 | glpi (if A2 is first boot) | its first-boot unit makes the database and the login; `verify-glpi.sh` proves two VMs from one image have different database passwords |
+| M3 | glpi | its first-boot unit makes the database and the login, then installs and activates GRC Manager, switches on NIS2 and DL 125/2025, and imports and switches on the Lei n.º 9/26 framework; `verify-glpi.sh` proves two VMs from one image have different database passwords |
 | M4 | monitoring | as M3, for Zabbix, `grafana_ro` and Grafana |
 | M5 | CI (A3) | the workflow builds and verifies M1–M4 on the runner |
 
@@ -155,8 +172,10 @@ does with the result are A1–A3.
   identical prefix, so an appliance shares its floor with another image only if both have the
   same `BOOTSTRAP` line.
 - A plugin in an appliance follows the same split. Its files are a layer. Its tables, and any
-  login it needs, are made by the first-boot unit. PR #1454 adds one to the glpi image (r2): the
-  GRC Manager plugin (`grcmanager`, pinned release ZIP). There it is installed with
-  `bin/console plugin:install` / `plugin:activate` at build. On the tree path, the unzip would
-  be a layer and those two commands would move into glpi's first-boot unit, after the schema.
+  login it needs, are made by the first-boot unit. The glpi image has carried one since r2
+  (#1454): the GRC Manager plugin (`grcmanager`, pinned release ZIP). Since r3 (#1458) it also
+  imports Angola's Lei n.º 9/26 as a custom framework. Today all of it runs at build:
+  `plugin:install` / `plugin:activate`, the framework selection through `config:set`, and the
+  CSV import into the plugin's tables. On the tree path, the unzip and the CSV are a layer. The
+  rest writes to the database, so it moves into glpi's first-boot unit, after the schema (M3).
 - freepbx and openstack keep a build that needs KVM, a VM with their RAM, and no cache.
