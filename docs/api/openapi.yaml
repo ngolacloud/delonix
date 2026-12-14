@@ -28,6 +28,86 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
+    /v1/apps:
+        get:
+            tags:
+                - AppService
+            operationId: AppService_ListApps
+            parameters:
+                - name: page.page_size
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: page.page_token
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/delonix.node.v1.ListAppsResponse'
+                default:
+                    description: An error, as an RFC 9457 problem document (ADR-0042 D2).
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+    /v1/apps/{name}:
+        get:
+            tags:
+                - AppService
+            operationId: AppService_GetApp
+            parameters:
+                - name: name
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/delonix.node.v1.App'
+                default:
+                    description: An error, as an RFC 9457 problem document (ADR-0042 D2).
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+        delete:
+            tags:
+                - AppService
+            description: Forgets the record. The project's directory is never touched.
+            operationId: AppService_DeleteApp
+            parameters:
+                - name: name
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: request_id
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/delonix.node.v1.Operation'
+                default:
+                    description: An error, as an RFC 9457 problem document (ADR-0042 D2).
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
     /v1/events:watch:
         get:
             tags:
@@ -2185,6 +2265,31 @@ components:
                     description: |-
                         Only what this engine serves: a link to an operation it would answer 501 is
                          not offered.
+        delonix.node.v1.App:
+            type: object
+            properties:
+                meta:
+                    allOf:
+                        - $ref: '#/components/schemas/delonix.node.v1.ResourceMeta'
+                    description: name and create_time; an application has no namespace.
+                spec:
+                    $ref: '#/components/schemas/delonix.node.v1.AppSpec'
+                links:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/delonix.node.v1.Link'
+        delonix.node.v1.AppSpec:
+            type: object
+            properties:
+                directory:
+                    type: string
+                    description: The project's directory on this node, absolute.
+                template:
+                    type: string
+                    description: The template it was generated from; empty when it was not.
+                directory_exists:
+                    type: boolean
+                    description: 'False when the directory no longer exists: the record outlived the project.'
         delonix.node.v1.ApplyStackRequest:
             type: object
             properties:
@@ -2831,6 +2936,20 @@ components:
                  resource without building a URI by hand. In the contract, not invented by the REST
                  side — an extra JSON key the OpenAPI did not declare would make the published schema
                  lie. The REST encoding also mirrors each link in an RFC 8288 `Link` header.
+        delonix.node.v1.ListAppsResponse:
+            type: object
+            properties:
+                apps:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/delonix.node.v1.App'
+                page:
+                    $ref: '#/components/schemas/delonix.node.v1.PageResponse'
+                links:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/delonix.node.v1.Link'
+                    description: '"self", and "next" while there is another page.'
         delonix.node.v1.ListCephfsSubvolumesResponse:
             type: object
             properties:
@@ -3727,6 +3846,7 @@ components:
             additionalProperties: true
             description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
 tags:
+    - name: AppService
     - name: ContainerService
     - name: ImageService
     - name: NetworkService

@@ -332,6 +332,20 @@ it unlocks). The `.env` is not in the repository either. Open for the owner: whe
 application deployed from git takes its environment — the node's vault (`spec.safety.secrets`,
 named by the source), or the lowering skipping `env_file` under GitOps.
 
+## F6, first part (2026-12-14)
+
+`AppService` in `proto/delonix/node/v1/apps.proto`, preview: `ListApps` (`GET /v1/apps`, paged),
+`GetApp` (`GET /v1/apps/{name}`, with whether the project's directory still exists) and
+`DeleteApp` (`DELETE /v1/apps/{name}`, which forgets the record, never the directory, and replays
+by `request_id`). They read the record `app new` writes through `delonix_model::app_record`, the
+same module the CLI uses.
+
+What `DeployApp` needs that D7 did not say: `ApplyStack` writes the manifest it receives to a
+temporary file and re-runs `stack apply -f` on it, so a `Stack` with `spec.compose` sent through
+the API looks for `compose.yaml` beside the temporary file. `DeployApp` therefore deploys from
+the application's registered directory (`app deploy --name`), not through `ApplyStack`'s
+manifest. `CreateApp`, `DeployApp` and `StreamAppLogs` are the next part.
+
 ## Phases
 
 | # | Delivers | Needs |
