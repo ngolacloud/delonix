@@ -1,10 +1,10 @@
 # ADR-0130: A database is three written Kinds — `DatabaseServer`, `Database` and `DatabasePooler`, `driver: postgres`, credentials handed over as a generated Config and Secret
 
 - **Status:** Proposed (2026-12-14) — nothing built. Of the twelve decisions that are the owner's,
-  ten are answered (**D1**, **D2**, **D4**, **D5** with **D5a**/**D5b**, **D7**–**D10**, **D12**)
-  and written into the decision below; three remain open (**D3**, **D6**, **D11**). **D5** and
-  **D8** split the resource into three Kinds, so the shape here is not the shape this ADR was
-  first proposed with.
+  **all twelve are answered** (2026-12-14) and written into the decision below. **D5** and **D8**
+  split the resource into three Kinds, so the shape here is not the shape this ADR was first
+  proposed with. **D3** depends on an ADR that is not written yet: see «the watchdog this ADR
+  does not grant itself».
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0086 (the Kind catalog and its groups — this adds a group), ADR-0088
@@ -150,7 +150,17 @@ spec:
     destination: { bucketRef: { name: backups } } # kind: Bucket
     pitr: true
     verify: { schedule: "0 4 * * 0", method: pg_verifybackup+amcheck }
+
+  restoreFrom:                                    # D11 — in v1; no `anonymize` field
+    source: { serverRef: { name: shop-pg } }      # or a bucketRef, to restore in place
+    pointInTime: "2026-12-13T22:11:35Z"
 ```
+
+`restoreFrom` is how a point-in-time restore and a staging fork are declared rather than
+performed by hand. It carries **no `anonymize` list** (**D11**): that would be the one field in
+this ADR that names columns, and naming columns is the boundary the rest of it refuses — even
+in a copy. Cloning production into a less protected environment stays a decision a person makes
+with the data they hold, not a field that makes it look handled.
 
 `mode: sharded` adds one block and no third Kind:
 
@@ -438,6 +448,36 @@ nobody reads twice). Everything else under `labels`/`annotations`
 stays uninterpreted, like the rest of the engine's metadata, with the existing named exceptions
 (`delonix.io/ignore-fields`, and the reconcile annotations the engine writes itself).
 
+### D-core: the watchdog this ADR does not grant itself
+
+**D3** decides that `failover: automatic` is to work on `backend: engine`, not only under a
+Kubernetes operator. Electing a leader means noticing a primary has gone within seconds, and
+this engine reconciles with short-lived passes that leave nothing running between fires
+(ADR-0021).
+
+Read exactly, ADR-0021 does not forbid that. It quotes the guardrail in `AGENTS.md` — «a
+resident process needs its own ADR with the evidence of what the timer did not resolve» — and
+takes the timer path for itself, putting `watch` mode out of its own scope on the grounds that
+nobody had produced that evidence. So D3 does not contradict ADR-0021 and does not supersede it;
+it triggers the clause ADR-0021 pointed at.
+
+Therefore this ADR does not grant the watchdog. It records what the watchdog's own ADR has to
+carry, which is a database's answer to the question nobody had the evidence for:
+
+- what the timer cannot resolve: a 30-second pass cannot promote a standby inside a failover
+  budget measured in seconds, and lengthening the pass is not an option for anything else;
+- fencing: how the old primary is kept from accepting writes after promotion, which is the
+  failure that loses data rather than availability;
+- quorum: a single watchdog deciding a primary is dead is a watchdog that splits the brain the
+  first time its own network blinks;
+- what happens to every other Kind while a resident process exists on the host, which is the
+  part the guardrail is really protecting.
+
+Until that ADR is accepted and built, `failover: automatic` on `backend: engine` is refused by
+name, with the refusal naming the missing ADR rather than pretending the field is unsupported.
+**F5 below is blocked on it**, and is the only phase that is blocked on something outside this
+ADR.
+
 ### D-core: what these Kinds never do
 
 - **Schema DDL — tables, columns, indexes, migrations.** That belongs to the application and
@@ -448,12 +488,12 @@ stays uninterpreted, like the rest of the engine's metadata, with the existing n
   `Schema`: the word would promise what it never does.
 - **Per-table tuning** (`ALTER TABLE … SET (autovacuum_*)`) — same boundary. Instance-level
   autovacuum defaults are in `parameters`; per-table settings are the application's.
-- **Automatic failover inside the engine.** Electing a leader requires a resident watchdog, and
-  this engine reconciles with short-lived passes and no resident process (ADR-0021). So
-  `failover: automatic` is accepted **only** on `backend: kubernetes`, where an operator holds
-  the watchdog, and is refused by name on `backend: engine`, which offers synchronous replicas
-  and an explicit `delonix database promote`. Accepting a flag that never fires would be the
-  silent failure the guardrails forbid.
+- **Elect a leader with no watchdog.** `failover: automatic` is accepted on `backend:
+  kubernetes`, where an operator holds the watchdog, and — by **D3** — on `backend: engine` too,
+  once the engine has a watchdog of its own. Until that exists it is refused by name on
+  `engine`, which offers synchronous replicas and an explicit `delonix database promote`:
+  accepting a flag that never fires would be the silent failure the guardrails forbid. What this
+  Kind never does is *imply* the watchdog; see the next section.
 
 ### D-core: documentation names only the successor
 
@@ -510,18 +550,15 @@ Answered 2026-12-14, and written into the decision above:
 - **D10 — `roles[].superuser: true` is refused only under `classification: pii`.** Refusing it
   everywhere would push people to create the role by hand, outside the engine, where drift
   cannot see it at all.
+- **D3 — `failover: automatic` is to work on `backend: engine` as well**, with a watchdog of
+  the engine's own. That watchdog needs its own ADR carrying the evidence `AGENTS.md` asks for;
+  until then the field is refused by name on `engine`. See «the watchdog this ADR does not grant
+  itself».
+- **D6 — `mode: sharded` is specified here and built last** (F7), after `single` and `cluster`
+  are proved. The shape is fixed now, while nobody is writing these documents yet.
+- **D11 — `restoreFrom` is in v1**, with no `anonymize` list.
 - **D12 — two generated objects**, a `Config` for the coordinates and a `Secret` for the
   credentials.
-
-## Open decisions — the owner's
-
-- **D3 — failover.** Recommended as written above: manual on `engine`, `automatic` accepted only
-  on `kubernetes`, refused by name elsewhere.
-- **D6 — `mode: sharded` in v1, or after `single` and `cluster` are proved?** Recommended: the
-  field is specified here, built last.
-- **D11 — `restoreFrom`** (restore to a point in time, and forking production into staging) in
-  v1, and if so, whether its `anonymize` list is in scope at all — it is the one field that
-  touches columns, and it touches them only in the copy.
 
 ## Phases
 
@@ -531,8 +568,8 @@ Answered 2026-12-14, and written into the decision above:
 | F2 | the **three** table rows, the update classes for all three, the schema, the `pt.po` catalog, `cli_baseline.tsv` and the four records a new CLI leaf needs | the Kind-table tests; the catalog coverage gate |
 | F3 | `backend: external`: the generated Config and Secret, the two Services, `Dependency` learning both Kinds | a consumer reaches a foreign server with no credential written in its own document |
 | F4 | `backend: engine`, `mode: single`: `DatabaseServer` roles, `access`, `defaultLocale` and `parameters` with the reload/restart classifier; `Database` with its `dbName`, `owner`, `locale`, `extensions` and `grants`; `DatabasePooler` and the `via` that points at it | `plan` prints the three classes and refuses the fourth |
-| F5 | `mode: cluster`: replicas, synchronous commit, lag, `promote`/`switchover`, `maintenanceWindow` enforcement | a measured promotion with zero lost transactions under `synchronous: quorum` |
-| F6 | `backup` with its `Bucket` destination, `verify`, `restoreFrom` | a restore that is verified by the engine, not by the operator |
+| F5 | `mode: cluster`: replicas, synchronous commit, lag, `promote`/`switchover`, `maintenanceWindow` enforcement. `failover: automatic` on `engine` is **blocked on the watchdog ADR** (D3) and ships after it | a measured promotion with zero lost transactions under `synchronous: quorum` |
+| F6 | `backup` with its `Bucket` destination, `verify`, and `restoreFrom` with point-in-time and staging fork (D11, no `anonymize`) | a restore that is verified by the engine, not by the operator |
 | F7 | `backend: kubernetes` (operator-backed, `failover: automatic`), then `mode: sharded` | — |
 
 `access`, `defaultLocale` and the pooler are in F4 and not later on purpose: each one changes
@@ -555,6 +592,9 @@ ADR-0115 §3 says is exactly how a Kind becomes create-only without anyone notic
   three rows, three hot-field entries and three schemas. What they buy is that `Database` means
   what it means everywhere else, that a team can hold a database without holding the server, and
   that one pooler can front a fleet instead of one per server.
+- D3 puts a resident watchdog on the roadmap, which is the largest thing this ADR touches and
+  the one it does not decide: it belongs to an ADR of its own, with the evidence `AGENTS.md`
+  requires. This ADR's contribution is to state precisely what that evidence must answer.
 - The engine takes on an opinion about PostgreSQL versions, collation providers and parameter
   classes. That opinion is data (tables, per driver), so a second driver does not rewrite the
   Kind; but it is maintenance this repo did not have before, and it is the honest price of the
