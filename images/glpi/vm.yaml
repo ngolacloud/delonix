@@ -11,7 +11,7 @@ version: 1
 
 images:
   glpi:
-    tag: "glpi-${GLPI_VERSION:-11.0.9}-r${IMAGE_REV:-1}"
+    tag: "glpi-${GLPI_VERSION:-11.0.9}-r${IMAGE_REV:-2}"
     distro: ubuntu
     release: "24.04"
     vcpus: 2
@@ -20,6 +20,7 @@ images:
       builder: glpi
       env:
         GLPI_VERSION: "${GLPI_VERSION:-11.0.9}"
-        IMAGE_REV: "${IMAGE_REV:-1}"
+        GRC_VERSION: "${GRC_VERSION:-2.110.0}"
+        IMAGE_REV: "${IMAGE_REV:-2}"
       # false: a true appliance, no cloud-init. true: a cloud image with software installed.
       cloud_init: true
