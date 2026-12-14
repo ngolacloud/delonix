@@ -17584,9 +17584,6 @@ msgstr "secretRef/knownHostsRef só se lêem numa fonte ssh:// (uma credencial h
 msgid "signedCommitsRequired and trustedKeysRef go together: one without the other would read as a protection that is not there"
 msgstr "signedCommitsRequired e trustedKeysRef vão juntos: um sem o outro leria-se como uma protecção que não existe"
 
-msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never)"
-msgstr "spec.safety.allow '{value}': as acções que uma passagem pode tomar são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca)"
-
 msgid "spec.safety.kinds '{kind}': a pull source never applies RuntimePolicy, Secret or App"
 msgstr "spec.safety.kinds '{kind}': uma fonte pull nunca aplica RuntimePolicy, Secret nem App"
 
@@ -17682,9 +17679,6 @@ msgstr "{n} documentos — aplicam-se no máximo {max} de um commit"
 
 msgid "{id}: names the source's own credential — a workload never consumes the key that fetches its manifest"
 msgstr "{id}: nomeia a credencial da própria fonte — uma carga nunca consome a chave que obtém o seu manifesto"
-
-msgid "{id}: an Image with build: runs the repository's code on the node — pull a built image instead"
-msgstr "{id}: uma Image com build: corre o código do repositório no nó — puxa antes uma imagem já construída"
 
 msgid "{id}: spec.{key} reaches beyond a plain local volume"
 msgstr "{id}: spec.{key} vai além de um volume local simples"
@@ -21371,3 +21365,9 @@ msgstr "Stack '{name}': o spec.compose é o caminho de um ficheiro compose, rela
 
 msgid "Stack '{name}': spec.compose is read from the folder of the manifest, and this one was not read from a file — a `stack rollback` replays the recorded manifest, which does not hold '{file}'"
 msgstr "Stack '{name}': o spec.compose lê-se da pasta do manifesto, e este não foi lido de um ficheiro — um `stack rollback` repete o manifesto registado, que não guarda o '{file}'"
+
+msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never), and Build lets it build an Image"
+msgstr "spec.safety.allow '{value}': as acções que uma passagem pode fazer são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca), e Build deixa-a construir uma Image"
+
+msgid "{id}: an Image with build: runs the repository's code on the node — name Build in spec.safety.allow to let a pass build it, or pull a built image"
+msgstr "{id}: uma Image com build: corre o código do repositório no nó — nomeia Build no spec.safety.allow para uma passagem a construir, ou puxa uma imagem já construída"
