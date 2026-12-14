@@ -100,6 +100,8 @@ fn filled_spec(doc: &ManifestDoc) -> Result<serde_yaml::Value> {
         k::SECRET => cmd::secret::spec_with_defaults(doc),
         // A Config round-trips too, and its values ARE shown (cleartext).
         k::CONFIG => cmd::config_kind::spec_with_defaults(doc),
+        // A Pipeline shows its step order and the `propose.as` default (D4).
+        k::PIPELINE => cmd::pipeline::spec_with_defaults(doc),
         k::IMAGE => cmd::image::spec_with_defaults(doc),
         k::APP => cmd::app::spec_with_defaults(doc),
         k::VM => cmd::vm::spec_with_defaults(doc),
@@ -540,6 +542,7 @@ pub(crate) fn spec_fields_for(kind: &str) -> Option<&'static [&'static str]> {
         k::IMAGE => Some(crate::cmd::image::IMAGE_SPEC_FIELDS),
         k::SECRET => Some(crate::cmd::secret::SECRET_SPEC_FIELDS),
         k::CONFIG => Some(crate::cmd::config_kind::CONFIG_SPEC_FIELDS),
+        k::PIPELINE => Some(crate::cmd::pipeline::PIPELINE_SPEC_FIELDS),
         k::APP => Some(crate::cmd::app::APP_SPEC_FIELDS),
         k::INGRESS => Some(crate::cmd::httproute::INGRESS_SPEC_FIELDS),
         k::FIREWALL_POLICY => Some(crate::cmd::firewall::FW_SPEC_FIELDS),

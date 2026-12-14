@@ -259,6 +259,11 @@ fn typed_spec_parts(
             "ConfigSpec",
             super::config_kind::CONFIG_SPEC_FIELDS,
         ),
+        k::PIPELINE => (
+            generator.subschema_for::<super::pipeline::PipelineSpec>(),
+            "PipelineSpec",
+            super::pipeline::PIPELINE_SPEC_FIELDS,
+        ),
         k::IMAGE => (
             generator.subschema_for::<super::image::ImageSpec>(),
             "ImageSpec",
