@@ -364,6 +364,12 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // than a silent move.
         // `reclaimPolicy` is a label too: it changes what a later `--prune`
         // does, never the data.
+        // ADR-0137: every reconciled field of a Pipeline is bookkeeping on the
+        // record — there is no live process to reconfigure, because a run is
+        // short-lived by design (the daemonless guardrail, objection 1). Without
+        // this arm the Kind would be create-only in SILENCE, which is the defect
+        // `kind: Node` had and the parity test could not see.
+        k::PIPELINE => &["mode", "proposeTo", "steps"],
         k::VOLUME => &["quota", "alertPct", "reclaimPolicy", "labels"],
         // `objectstorage::converge_doc` re-materializes WHOLE, so the fields
         // that are bookkeeping on the record — the endpoint a consumer reads,

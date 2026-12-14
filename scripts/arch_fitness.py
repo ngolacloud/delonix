@@ -522,6 +522,10 @@ CLI_DESTINATION = {
     "schema": "delonix-stack", "diff": "delonix-stack", "drift": "delonix-stack",
     "resource": "delonix-stack", "verbs": "delonix-stack", "conditions": "delonix-stack",
     "gitops": "delonix-stack",
+    # `pipeline` is the `kind: Pipeline` surface (ADR-0137): it proposes to a
+    # GitOpsSource and never applies, so it extracts to the same context as
+    # `gitops`.
+    "pipeline": "delonix-stack",
     # delonix-security (renamed from delonix-security in R1)
     "secret": "delonix-security", "policy": "delonix-security", "credentials": "delonix-security",
     # `config_kind` is the `kind: Config` surface — the cleartext sibling of

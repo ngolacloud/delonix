@@ -446,6 +446,7 @@ pub(crate) fn desired_of(
                 k::NETWORK_ROUTE => super::netroute::desired(doc)?,
                 k::SECRET => super::secret::desired(doc)?,
                 k::CONFIG => super::config_kind::desired(doc)?,
+                k::PIPELINE => super::pipeline::desired(doc)?,
                 k::SERVICE => super::service::desired(doc)?,
                 k::IPPOOL => super::ippool::desired(doc)?,
                 k::IP_ADDRESS => super::ipaddress::desired(doc)?,
@@ -511,6 +512,7 @@ pub(crate) fn actual_of(docs: &[manifest::ManifestDoc]) -> Result<Vec<reconcile:
     out.extend(super::netroute::actual()?);
     out.extend(super::secret::actual()?);
     out.extend(super::config_kind::actual()?);
+    out.extend(super::pipeline::actual()?);
     out.extend(super::service::actual()?);
     out.extend(super::ippool::actual()?);
     out.extend(super::ipaddress::actual()?);
@@ -993,6 +995,7 @@ pub(crate) fn compared_fields_table() -> Vec<(&'static str, &'static [&'static s
         (k::NETWORK_ROUTE, super::netroute::RECONCILED_ROUTE_FIELDS),
         (k::SECRET, super::secret::RECONCILED_SECRET_FIELDS),
         (k::CONFIG, super::config_kind::RECONCILED_CONFIG_FIELDS),
+        (k::PIPELINE, super::pipeline::RECONCILED_PIPELINE_FIELDS),
         (k::SERVICE, super::service::RECONCILED_SERVICE_FIELDS),
         (k::IPPOOL, super::ippool::RECONCILED_IPPOOL_FIELDS),
         (
@@ -3229,6 +3232,7 @@ fn apply_layer(kind: &str, docs: &[manifest::ManifestDoc], base: &std::path::Pat
         k::RUNTIME_POLICY => super::policy::apply(docs),
         k::SECRET => super::secret::apply(docs, base),
         k::CONFIG => super::config_kind::apply(docs, base),
+        k::PIPELINE => super::pipeline::apply(docs, base),
         k::NETWORK => super::network::apply(docs),
         k::NETWORK_ROUTE => super::netroute::apply(docs),
         k::NETWORK_ZONE => super::network_zone::apply(docs),
@@ -5917,7 +5921,7 @@ mod tests {
         }
         // Asserted so the loop cannot pass by iterating nothing: a `filter` that
         // stopped matching would make every assertion above vacuous.
-        assert_eq!(seen, 4, "the table stopped declaring the measured losses");
+        assert_eq!(seen, 5, "the table stopped declaring the measured losses");
 
         // And the sentence that carries them. The `\` continuation in the literal
         // collapses to a single space, which is what the msgid has to spell.

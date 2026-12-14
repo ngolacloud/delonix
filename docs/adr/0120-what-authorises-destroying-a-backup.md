@@ -254,6 +254,29 @@ What D4 is, as built:
 Cost, stated plainly: an operator's `--replace all` script that recreates a volume starts failing.
 That is a second intended break on top of D2's, in the same release.
 
+## Addendum (2026-12-14): `kind: Pipeline` joins the set
+
+D4's scope paragraph above names `kind: Volume`, `kind: SystemContainer` and three fields of
+`kind: VirtualMachine`, beside the `kind: Snapshot` of the title. **A fifth Kind now belongs to
+that set: `kind: Pipeline`** (ADR-0137 D7).
+
+Written as an addendum and not as an edit of the paragraph: this ADR is accepted, and an accepted
+decision is not rewritten. Nothing about D1-D4 changes — the set they govern simply has one more
+member, and `every_kind_with_a_teardown_has_answered_what_it_destroys` is the test that refuses to
+let it grow in silence.
+
+What a `Replace` of a Pipeline destroys is **its run history**:
+`<root>/pipelines/<ns>.<name>/runs/<run-id>.json`, append-only, which nothing rebuilds from the
+document. Hence `ReplaceLoss::Always("the run history")`, and a refusal that reads «does not
+authorise destroying the run history».
+
+What it does **not** destroy, deliberately, is the step cache. An ADR-0122 entry is
+content-addressed and shared by whatever builds the same step, so it is not this Kind's to lose:
+the run after a `Replace` is as fast as the one before it. Unlike measurements 7-10 above, this
+member is declared BEFORE the loss can happen rather than after it was measured — ADR-0137 F1
+stores the Kind and runs nothing, so there is no history to destroy yet, and the row is written now
+so that F2 cannot introduce one without the refusal already standing.
+
 ## Alternatives considered
 
 - **Refuse outright, no escape (ADR-0117's shape).** Rejected in D1 for the reason above, and for a
