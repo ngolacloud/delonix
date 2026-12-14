@@ -310,7 +310,7 @@ crate 都需要、否则就得各自复制一份的东西——只追加写入�
 
 | 模块 | 职责 |
 |---|---|
-| `host`（私有，在 crate 根重新导出） | `now_unix`、`in_initial_userns`、`initial_uid_map`、`is_rootless`、`fmt_local_ts`、`is_alive`、`proc_starttime`、`safe_to_signal`、`generate_id`、`self_bin`、`mem_available_mib`（宿主机的 `MemAvailable`，为虚拟机准入检查而读取） |
+| `host`（私有，在 crate 根重新导出） | `now_unix`、`in_initial_userns`、`initial_uid_map`、`is_rootless`、`fmt_local_ts`、`is_alive`、`proc_starttime`、`safe_to_signal`、`generate_id`、`own_exe`（本二进制自身的路径，供重新执行使用）、`mem_available_mib`（宿主机的 `MemAvailable`，为虚拟机准入检查而读取） |
 | `events` | 只追加写入的 `events.jsonl` 事件日志（`emit`、`read`、`read_from`、`size`） |
 | `dispatch` | `delonix` 启动的服务端二进制程序的版本检查与 CLI 定位（`DELONIX_DISPATCH_VERSION`、`DELONIX_BIN`） |
 | `peer_cred` | 从 `SO_PEERCRED` 取得 `peer_uid` |

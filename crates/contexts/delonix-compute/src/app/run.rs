@@ -472,6 +472,7 @@ pub fn build_record(o: &RunOpts, r: ResolvedRun) -> Result<Container> {
     // Environment: the image's, then each `--env-file` (before `-e`, so an explicit
     // `-e` overrides a value from a file), then `-e`, then what CDI injects.
     c.env = r.image_env;
+    let image_env_len = c.env.len();
     for content in &r.env_files {
         for (k, v) in delonix_model::secret::parse_env_file(content) {
             c.env.push(format!("{k}={v}"));
@@ -479,6 +480,16 @@ pub fn build_record(o: &RunOpts, r: ResolvedRun) -> Result<Container> {
     }
     c.env.extend(o.env.iter().cloned());
     c.env.extend(r.cdi_env);
+    // Everything after the image's was written by the operator; a secret's
+    // value must not replace it at start (`Container::env_explicit`).
+    let mut explicit: Vec<String> = Vec::new();
+    for kv in c.env.iter().skip(image_env_len) {
+        let key = kv.split_once('=').map_or(kv.as_str(), |(k, _)| k).trim();
+        if !key.is_empty() && !explicit.iter().any(|e| e == key) {
+            explicit.push(key.to_string());
+        }
+    }
+    c.env_explicit = explicit;
 
     if !r.image_workdir.is_empty() {
         c.workdir = Some(r.image_workdir);
@@ -768,6 +779,19 @@ mod tests {
         r.cdi_env = vec!["C=cdi".into()];
         let c = build_record(&o, r).unwrap();
         assert_eq!(c.env, ["A=image", "B=file", "B=flag", "C=cdi"]);
+        // The operator wrote B and C; A is the image's, which a secret may
+        // override at start.
+        assert_eq!(c.env_explicit, ["B", "C"]);
+    }
+
+    #[test]
+    fn an_image_variable_set_again_with_dash_e_is_explicit() {
+        let mut o = opts();
+        o.env = vec!["A=flag".into()];
+        let mut r = resolved();
+        r.image_env = vec!["A=image".into(), "P=image".into()];
+        let c = build_record(&o, r).unwrap();
+        assert_eq!(c.env_explicit, ["A"]);
     }
 
     #[test]

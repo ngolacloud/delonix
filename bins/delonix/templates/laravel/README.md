@@ -281,7 +281,8 @@ volume that holds the SQLite file. Both have a read-only root filesystem
 (`mem_limit`/`cpus`: 512m and 1.0 for the web, 256m and 0.5 for the worker).
 The image runs as the unprivileged user `app` (uid 10001), which owns nothing
 in the image except `/var/lib/app`, the mount point of the database volume.
-`compose.yaml` names it (`user: "app"`) as well as `Dockerfile.prod`'s `USER` —
+`compose.yaml` names it by number (`user: "10001:10001"`, so a Pod can take it)
+as well as `Dockerfile.prod`'s `USER` —
 see [docs/adr/0003](docs/adr/0003-container-image.md).
 
 ## Kubernetes
@@ -312,8 +313,8 @@ composer chart-template               # the YAML that would be applied
 ...and deploy it, image and cluster included, with one command:
 
 ```bash
-delonix app deploy --name __NAME__           # builds, loads, installs, prints a public URL
-delonix app deploy --name __NAME__ --dry-run # every command it would run, and none of them run
+delonix app deploy --name __NAME__ -e staging           # builds, loads, installs, prints a public URL
+delonix app deploy --name __NAME__ -e staging --dry-run # every command it would run, and none of them run
 ```
 
 ### What is deliberately missing

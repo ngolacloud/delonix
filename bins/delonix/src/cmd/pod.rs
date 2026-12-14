@@ -362,12 +362,48 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
 pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Result<()> {
     // The pods some policy document governs are created CLOSED (ADR-0069 D6).
     let governed = super::firewall::policy_targets(docs);
-    for doc in manifest::of_kind(docs, k::POD)
+    let pods: Vec<&ManifestDoc> = manifest::of_kind(docs, k::POD)
         .into_iter()
         .filter(|d| only.is_none_or(|o| o.contains(&d.metadata.name)))
-    {
+        .collect();
+    // ADR-0127: a Pod that `dependsOn` others is created after them, once each
+    // meets its condition. The validate refused unknown names and cycles, so
+    // the order exists; each dependency is waited for once per apply.
+    let mut waited: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for doc in dependency_order(&pods) {
         let spec: PodSpec = manifest::spec_of(doc)?;
+        for dep in &spec.depends_on {
+            let key = format!("{}:{:?}", dep.pod, dep.condition);
+            if !waited.insert(key) {
+                continue;
+            }
+            super::stack::wait_pod_condition(docs, &dep.pod, dep.condition).map_err(|pending| {
+                Error::Runtime {
+                    context: "pod",
+                    message: super::po::tf(
+                        "Pod '{name}' waits for Pod/{pending} to be {cond}, and it was not after {secs} s — '{name}' was not created",
+                        &[
+                            ("name", super::stack::written_pod_name(doc)),
+                            ("pending", &pending),
+                            ("cond", &format!("{:?}", dep.condition)),
+                            ("secs", &super::stack::ROLLOUT_DEADLINE.as_secs().to_string()),
+                        ],
+                    ),
+                }
+            })?;
+        }
         let hold = governed.contains(doc.metadata.name.as_str());
+        let mut spec = spec;
+        if doc
+            .metadata
+            .annotations
+            .contains_key(super::compose::LOWERED_SERVICE)
+        {
+            // After the author's own `hostAliases` (the lowered `extra_hosts:`):
+            // in `/etc/hosts` the first line naming a host wins.
+            spec.host_aliases
+                .extend(lowered_service_aliases(docs, doc, &spec.network)?);
+        }
         create_pod(
             &doc.metadata.name,
             doc.metadata.namespace.clone(),
@@ -377,6 +413,44 @@ pub(crate) fn apply_only(docs: &[ManifestDoc], only: Option<&[String]>) -> Resul
         )?;
     }
     Ok(())
+}
+
+/// The Pod documents in an order where each comes after every Pod its
+/// `dependsOn` names (by written name, so all of a Pod's instances come before
+/// a dependant), keeping the manifest's order otherwise. A cycle cannot reach
+/// here — the validate refuses it — and would only leave the rest in manifest
+/// order.
+fn dependency_order<'a>(pods: &[&'a ManifestDoc]) -> Vec<&'a ManifestDoc> {
+    let deps_of = |d: &ManifestDoc| -> Vec<String> {
+        d.spec
+            .get("dependsOn")
+            .and_then(|v| v.as_sequence())
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.get("pod").and_then(|p| p.as_str()).map(str::to_string))
+            .collect()
+    };
+    let mut out: Vec<&ManifestDoc> = Vec::with_capacity(pods.len());
+    let mut left: Vec<&ManifestDoc> = pods.to_vec();
+    while !left.is_empty() {
+        let pending_names: std::collections::BTreeSet<&str> = left
+            .iter()
+            .map(|d| super::stack::written_pod_name(d))
+            .collect();
+        let pos = left.iter().position(|d| {
+            let me = super::stack::written_pod_name(d);
+            deps_of(d)
+                .iter()
+                .all(|p| p == me || !pending_names.contains(p.as_str()))
+        });
+        match pos {
+            Some(i) => out.push(left.remove(i)),
+            None => {
+                out.append(&mut left);
+            }
+        }
+    }
+    out
 }
 
 /// Dry-run: the Pod spec with every `#[serde(default)]` materialized.
@@ -494,6 +568,74 @@ fn stamp_member_labels(
         opts.labels.push(format!("{POD_NETWORK_LABEL}={network}"));
         opts.labels.extend(declared.iter().cloned());
     }
+}
+
+/// ADR-0127 F2: the other services of the compose project a lowered Pod came
+/// from, by SERVICE name — `db`, not the pod name `shop-db` — at the address
+/// each one's pod already has.
+///
+/// What `compose up` writes into a service's `/etc/hosts`
+/// (`compose::service_host_entries`), and for the same reason: the engine's DNS
+/// answers names node-wide, so a `networkAlias: db` would let two stacks that
+/// both have a `db` resolve each other's. A Pod's `hostAliases` are per pod.
+/// Only peers on the same network are listed, and only the ones that exist when
+/// this pod is created — its `dependsOn` are, which is what every template's
+/// `depends_on` names. The peers are this apply's own documents, so another
+/// stack's pods never appear.
+fn lowered_service_aliases(
+    docs: &[ManifestDoc],
+    doc: &ManifestDoc,
+    network: &str,
+) -> Result<Vec<delonix_compute::pod::HostAlias>> {
+    use super::compose::{LOWERED_PROJECT, LOWERED_SERVICE};
+    let annotation = |d: &ManifestDoc, key: &str| d.metadata.annotations.get(key).cloned();
+    let project = annotation(doc, LOWERED_PROJECT);
+    let (_, store) = open_stores()?;
+    let mut peers: Vec<(String, String, Option<String>)> = Vec::new();
+    for other in manifest::of_kind(docs, k::POD) {
+        if other.metadata.name == doc.metadata.name || annotation(other, LOWERED_PROJECT) != project
+        {
+            continue;
+        }
+        let Some(service) = annotation(other, LOWERED_SERVICE) else {
+            continue;
+        };
+        let net = other
+            .spec
+            .get("network")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let ip = members_of(&store, &other.metadata.name)?
+            .iter()
+            .find_map(|c| c.labels.get(POD_IP_LABEL).cloned());
+        peers.push((service, net, ip));
+    }
+    let me = annotation(doc, LOWERED_SERVICE).unwrap_or_default();
+    Ok(service_aliases(&me, network, &peers))
+}
+
+/// The pure part of [`lowered_service_aliases`]: one alias per peer SERVICE on
+/// `network` that has an address, the first instance of a replicated one.
+fn service_aliases(
+    me: &str,
+    network: &str,
+    peers: &[(String, String, Option<String>)],
+) -> Vec<delonix_compute::pod::HostAlias> {
+    let mut out: Vec<delonix_compute::pod::HostAlias> = Vec::new();
+    for (service, net, ip) in peers {
+        let Some(ip) = ip else { continue };
+        if service == me || net != network || out.iter().any(|a| a.hostnames[0] == *service) {
+            continue;
+        }
+        // An address recorded with its prefix length is the host part only.
+        let ip = ip.split('/').next().unwrap_or(ip).to_string();
+        out.push(delonix_compute::pod::HostAlias {
+            ip,
+            hostnames: vec![service.clone()],
+        });
+    }
+    out
 }
 
 /// `metadata.labels` of a Pod document, as the `k=v` list [`delonix_compute::RunOpts`]
@@ -1689,7 +1831,7 @@ fn port_forward(pod: &str, ports: &[String]) -> Result<()> {
         .map(|s| parse_port_forward_spec(s))
         .collect::<Result<_>>()?;
 
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;
@@ -1811,6 +1953,29 @@ pub fn netnsconnect(port_str: &str) -> Result<()> {
     let _ = std::io::copy(&mut reader, &mut stdout);
     let _ = to_local.join();
     Ok(())
+}
+
+#[cfg(test)]
+mod dependency_order_tests {
+    /// ADR-0127: a Pod comes after every Pod it `dependsOn`, all instances of
+    /// a replicated one included; the manifest order is kept otherwise.
+    #[test]
+    fn a_dependant_comes_after_every_instance_of_what_it_waits_for() {
+        let docs = super::manifest::load_str(
+            "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: app }\nspec:\n  containers: [{ image: alpine }]\n  dependsOn: [{ pod: db, condition: Ready }, { pod: cache, condition: Started }]\n---\n\
+             apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: other }\nspec:\n  containers: [{ image: alpine }]\n---\n\
+             apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: db }\nspec:\n  replicas: 2\n  containers: [{ image: alpine }]\n---\n\
+             apiVersion: delonix.io/v1\nkind: Pod\nmetadata: { name: cache }\nspec:\n  containers: [{ image: alpine }]\n  dependsOn: [{ pod: db, condition: Ready }]\n",
+            "t",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let refs: Vec<&super::ManifestDoc> = docs.iter().collect();
+        let order: Vec<&str> = super::dependency_order(&refs)
+            .iter()
+            .map(|d| d.metadata.name.as_str())
+            .collect();
+        assert_eq!(order, vec!["other", "db-0", "db-1", "cache", "app"]);
+    }
 }
 
 #[cfg(test)]
@@ -2249,5 +2414,42 @@ mod member_label_tests {
     fn an_empty_value_is_kept() {
         let pairs = user_label_pairs("web", &map(&[("canary", "")]));
         assert_eq!(pairs, vec!["canary=".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod service_alias_tests {
+    use super::service_aliases;
+
+    fn peer(service: &str, net: &str, ip: Option<&str>) -> (String, String, Option<String>) {
+        (service.into(), net.into(), ip.map(str::to_string))
+    }
+
+    /// The peers `compose up` would put in a service's `/etc/hosts`: by service
+    /// name, on the same network, the first instance of a replicated one, and
+    /// only those that already have an address.
+    #[test]
+    fn a_lowered_pod_reaches_its_peers_by_service_name() {
+        let got = service_aliases(
+            "web",
+            "shop_default",
+            &[
+                peer("db", "shop_default", Some("10.88.0.5/24")),
+                peer("redis", "shop_default", Some("10.88.0.6")),
+                peer("redis", "shop_default", Some("10.88.0.7")),
+                peer("web", "shop_default", Some("10.88.0.8")),
+                peer("queue", "shop_back", Some("10.89.0.2")),
+                peer("worker", "shop_default", None),
+            ],
+        );
+        let pairs: Vec<(String, Vec<String>)> =
+            got.into_iter().map(|a| (a.ip, a.hostnames)).collect();
+        assert_eq!(
+            pairs,
+            [
+                ("10.88.0.5".to_string(), vec!["db".to_string()]),
+                ("10.88.0.6".to_string(), vec!["redis".to_string()]),
+            ]
+        );
     }
 }

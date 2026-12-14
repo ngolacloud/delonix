@@ -16,6 +16,7 @@ pub mod internal_registry;
 pub mod load;
 pub mod overlay;
 pub mod owners;
+pub mod owners_layer;
 pub mod registry;
 pub mod rootfs_user;
 pub mod run_images;

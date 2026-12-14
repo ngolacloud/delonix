@@ -3204,7 +3204,15 @@ fn resolve_vm_disk(
             output::announced(
                 &super::po::tf("building {tag}", &[("tag", &tag)]),
                 "🔨",
-                || super::vmfile::build(store, &file, &context, &tag, b.compress, b.network, false),
+                || {
+                    super::vmfile::build(
+                        store,
+                        &file,
+                        &context,
+                        &tag,
+                        super::vmfile::BuildOpts::new(b.compress, b.network),
+                    )
+                },
             )?;
             // The tag, resolved: the engine canonicalizes `cfg.disk` on this
             // filesystem, so handing it `myvm:latest` answered «image not
@@ -5308,7 +5316,7 @@ fn probe_ports_in_holder(
     timeout: std::time::Duration,
 ) -> Option<Vec<u16>> {
     let join = delonix_sdn::infra::infra_join_argv()?;
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let mut argv: Vec<String> = join;
     argv.push(exe.to_string_lossy().into_owned());
     argv.push("probe-ports".into());

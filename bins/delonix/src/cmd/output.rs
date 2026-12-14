@@ -511,8 +511,16 @@ impl Describe {
 /// (response without Content-Length) shows only the bytes already read.
 ///
 /// Cheap to call for each chunk: the actual drawing is done by the caller,
-/// which should throttle the frequency (see `cmd::vmimage`); here we only
-/// format.
+/// which should throttle the frequency (see `image::push_progress_bar`);
+/// here we only format.
+///
+/// The line is cut to the terminal's width ([`fit_width`]): `\r\x1b[K` only
+/// clears the LAST visual row, so a line that wrapped left its first row
+/// behind on every repaint — a long label (`[vm pull] ghcr.io/…:tag`)
+/// stacked one new line per update instead of redrawing in place. And no
+/// ETA: this is a free function with no clock, and the one it printed
+/// assumed two seconds had always elapsed (`remaining / (done / 2)`), a
+/// number that was never true.
 pub fn progress_bar(label: &str, done: u64, total: Option<u64>) {
     if !color_enabled() {
         return;
@@ -528,29 +536,133 @@ pub fn progress_bar(label: &str, done: u64, total: Option<u64>) {
             let frac = (done as f64 / t as f64).clamp(0.0, 1.0);
             let filled = (frac * WIDTH as f64).round() as usize;
             let bar: String = "█".repeat(filled) + &"░".repeat(WIDTH - filled);
-
-            // Calculate remaining time (rough estimate based on done bytes)
-            let remaining = t.saturating_sub(done);
-            let eta = if done > 0 {
-                format!("~{:>3}s", (remaining as f64 / (done as f64 / 2.0)) as u32)
-            } else {
-                "  --s".to_string()
-            };
-
-            eprint!(
-                "\r\x1b[K{spinner} {label}  {bar}  {:>3}%  {} / {}  {eta}",
+            let line = format!(
+                "{spinner} {label}  {bar}  {:>3}%  {} / {}",
                 (frac * 100.0) as u32,
                 fmt_size(done),
                 fmt_size(t)
             );
+            eprint!("\r\x1b[K{}", fit_width(&line, line_budget()));
         }
         _ => {
-            let spinner = SPINNERS[((done / (1024 * 1024)) as usize) % SPINNERS.len()];
-            eprint!("\r\x1b[K{spinner} {label}  {} downloaded", fmt_size(done));
+            let line = format!("{spinner} {label}  {} downloaded", fmt_size(done));
+            eprint!("\r\x1b[K{}", fit_width(&line, line_budget()));
         }
     }
     use std::io::Write;
     let _ = std::io::stderr().flush();
+}
+
+/// The terminal's width in columns: stderr's window size (where progress is
+/// drawn), else `$COLUMNS`, else 80. Asked on every redraw, so a resized
+/// window is honoured from the next frame.
+fn term_cols() -> usize {
+    // SAFETY: `ws` is a zeroed `winsize` (all-integer C struct) that
+    // `TIOCGWINSZ` fills; fd 2 is stderr, and a failed ioctl leaves it zeroed.
+    let cols = unsafe {
+        let mut ws: libc::winsize = std::mem::zeroed();
+        if libc::ioctl(2, libc::TIOCGWINSZ, &mut ws) == 0 {
+            ws.ws_col as usize
+        } else {
+            0
+        }
+    };
+    if cols > 0 {
+        return cols;
+    }
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|c| c.trim().parse().ok())
+        .filter(|&c: &usize| c > 0)
+        .unwrap_or(80)
+}
+
+/// The widest a redrawn progress line may be: one column short of the
+/// terminal, so the line never lands on the last column (where some
+/// terminals wrap at once instead of deferring) and a repaint always
+/// covers exactly the rows it drew.
+fn line_budget() -> usize {
+    term_cols().saturating_sub(1).max(1)
+}
+
+/// `line` cut to at most `cols` VISIBLE columns, the cut marked with `…`.
+/// ANSI escape sequences (`\x1b[…m`) pass through without counting, and a
+/// cut line ends with a reset so a colour opened before the cut does not
+/// bleed into the next one. One column per char: the bar and status glyphs
+/// (`█░⠋✔✗`) are single-width, and so are digests and sizes.
+pub fn fit_width(line: &str, cols: usize) -> String {
+    let mut visible = 0usize;
+    let mut chars = line.chars().peekable();
+    let mut out = String::with_capacity(line.len());
+    let mut styled = false;
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            // CSI: ESC '[' params… final byte in '@'..='~'.
+            out.push(c);
+            if chars.peek() == Some(&'[') {
+                out.push(chars.next().unwrap_or('['));
+                for d in chars.by_ref() {
+                    out.push(d);
+                    if ('@'..='~').contains(&d) {
+                        break;
+                    }
+                }
+            }
+            styled = true;
+            continue;
+        }
+        // Does what remains (this char included) still fit?
+        if visible + 1 > cols || (visible + 1 == cols && has_visible(chars.clone())) {
+            if cols > 0 {
+                out.push('…');
+            }
+            if styled {
+                out.push_str("\x1b[0m");
+            }
+            return out;
+        }
+        out.push(c);
+        visible += 1;
+    }
+    out
+}
+
+/// Whether `rest` still holds a printable char (escape sequences skipped).
+fn has_visible(mut rest: std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    while let Some(c) = rest.next() {
+        if c != '\x1b' {
+            return true;
+        }
+        if rest.peek() == Some(&'[') {
+            rest.next();
+            for d in rest.by_ref() {
+                if ('@'..='~').contains(&d) {
+                    break;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The visible width of `line`: chars outside ANSI escape sequences.
+#[cfg(test)]
+fn visible_width(line: &str) -> usize {
+    let mut n = 0;
+    let mut it = line.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\x1b' {
+            n += 1;
+        } else if it.peek() == Some(&'[') {
+            it.next();
+            for d in it.by_ref() {
+                if ('@'..='~').contains(&d) {
+                    break;
+                }
+            }
+        }
+    }
+    n
 }
 
 /// Closes the [`progress_bar`] line (clears it and emits the `\n`), on a tty.
@@ -570,6 +682,13 @@ pub fn progress_done() {
 /// Same tty contract as [`progress_bar`]: outside a terminal (pipes/CI) it
 /// draws NOTHING — the engine's tracing lines are the log story there.
 ///
+/// Also the block of `vm image pull` (one line per layer of the VM artifact:
+/// the qcow2, the kernel, the initrd) and of `vm image push`, whose
+/// [`PullEvent::Uploading`](delonix_oci::registry::PullEvent::Uploading)
+/// ticks draw the same bar and settle on «push complete». Every line is cut
+/// to the terminal's width ([`fit_width`]): the cursor-up repaint counts one
+/// row per line, and a line that wrapped would leave its extra row behind.
+///
 /// Interior `Mutex` because the pull downloads layers in parallel and every
 /// worker reports through the same `Sync` callback (see
 /// `delonix_oci::registry::PullEventCb`); the lock is per progress tick, and
@@ -588,6 +707,8 @@ struct PullState {
     /// Lines currently on screen (0 before the first draw).
     drawn: usize,
     last_draw: Option<std::time::Instant>,
+    /// A change the screen does not show yet (a throttled byte tick).
+    dirty: bool,
 }
 
 struct PullRow {
@@ -600,6 +721,9 @@ struct PullRow {
     /// "slow but alive" without a single word of text.
     last_done: u64,
     last_advance: std::time::Instant,
+    /// Bytes went UP for this layer (a push): it settles on «push complete»,
+    /// not «download complete».
+    upload: bool,
 }
 
 enum RowState {
@@ -646,6 +770,7 @@ impl PullRenderer {
             index: std::collections::HashMap::new(),
             drawn: 0,
             last_draw: None,
+            dirty: false,
         }));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // The stall ticker. Every redraw so far was EVENT-driven — but the
@@ -707,12 +832,22 @@ impl PullRenderer {
                 st.set(digest, RowState::Done);
                 st.redraw();
             }
-            PullEvent::Downloading {
-                digest,
-                done,
-                total,
-            } => {
+            PullEvent::Downloading { .. } | PullEvent::Uploading { .. } => {
+                let (digest, done, total, upload) = match ev {
+                    PullEvent::Uploading {
+                        digest,
+                        done,
+                        total,
+                    } => (digest, done, Some(total), true),
+                    PullEvent::Downloading {
+                        digest,
+                        done,
+                        total,
+                    } => (digest, done, total, false),
+                    _ => return,
+                };
                 st.set(digest, RowState::Downloading { done, total });
+                st.mark_upload(digest, upload);
                 let due = st
                     .last_draw
                     .map(|t| t.elapsed() >= PULL_REDRAW_EVERY)
@@ -724,11 +859,18 @@ impl PullRenderer {
         }
     }
 
-    /// Final forced redraw — every line settles on its terminal state and the
-    /// block stays on screen, exactly like `docker pull`'s summary.
+    /// Final redraw — every line settles on its terminal state and the block
+    /// stays on screen, exactly like `docker pull`'s summary. Skipped when the
+    /// screen already shows the final state (every `Done` draws at once): a
+    /// line the engine logged under the finished block (`vm image push`'s
+    /// «pushed: …») must not be climbed over by a repaint that would then
+    /// leave the block's first row behind.
     pub fn finish(&self) {
         self.stop_ticker();
-        self.state.lock().unwrap().redraw();
+        let mut st = self.state.lock().unwrap();
+        if st.dirty || st.drawn != st.rows.len() {
+            st.redraw();
+        }
     }
 
     /// The pull failed mid-flight: every layer not yet in a terminal state
@@ -763,7 +905,15 @@ impl PullState {
             state,
             last_done: 0,
             last_advance: std::time::Instant::now(),
+            upload: false,
         });
+        self.dirty = true;
+    }
+
+    fn mark_upload(&mut self, digest: &str, upload: bool) {
+        if let Some(&i) = self.index.get(digest) {
+            self.rows[i].upload |= upload;
+        }
     }
 
     fn set(&mut self, digest: &str, state: RowState) {
@@ -776,6 +926,7 @@ impl PullState {
                 }
             }
             row.state = state;
+            self.dirty = true;
         }
     }
 
@@ -790,9 +941,10 @@ impl PullState {
         if self.drawn > 0 {
             out.push_str(&format!("\x1b[{}A", self.drawn));
         }
+        let budget = line_budget();
         for row in &self.rows {
             out.push_str("\r\x1b[K");
-            out.push_str(&row.render());
+            out.push_str(&fit_width(&row.render(), budget));
             out.push('\n');
         }
         eprint!("{out}");
@@ -800,6 +952,7 @@ impl PullState {
         let _ = std::io::stderr().flush();
         self.drawn = self.rows.len();
         self.last_draw = Some(std::time::Instant::now());
+        self.dirty = false;
     }
 }
 
@@ -827,7 +980,11 @@ impl PullRow {
             RowState::Done => format!(
                 "\x1b[2m{short}\x1b[0m  {}✔\x1b[0m \x1b[2m{}\x1b[0m",
                 color::GREEN,
-                super::po::t("download complete")
+                super::po::t(if self.upload {
+                    "push complete"
+                } else {
+                    "download complete"
+                })
             ),
             RowState::Failed => {
                 format!("{short}  {}✗ {}\x1b[0m", color::RED, super::po::t("failed"))
@@ -1932,6 +2089,7 @@ mod tests {
             state,
             last_done: 0,
             last_advance: now,
+            upload: false,
         };
 
         let out = row(RowState::Done).render();
@@ -1959,6 +2117,7 @@ mod tests {
                 },
                 last_done: 5,
                 last_advance: past,
+                upload: false,
             };
             let out = stalled.render();
             assert!(out.contains(color::ORANGE), "stalled must be orange: {out}");
@@ -1993,5 +2152,142 @@ mod tests {
         let st = r.state.lock().unwrap();
         assert!(matches!(st.rows[0].state, RowState::Done));
         assert!(matches!(st.rows[1].state, RowState::Failed));
+    }
+
+    /// No line of the block is ever wider than the columns it is given, in
+    /// any state — the defect was a `vm image pull` line wider than the
+    /// terminal, whose wrapped row every repaint left behind. A line that
+    /// fits comes back unchanged; a cut one ends in `…` and a colour reset.
+    #[test]
+    fn a_pull_line_never_exceeds_the_given_columns() {
+        let now = std::time::Instant::now();
+        let states = || {
+            vec![
+                RowState::Queued { size: 180_355_072 },
+                RowState::Exists,
+                RowState::Done,
+                RowState::Failed,
+                RowState::Downloading {
+                    done: 123_456_789,
+                    total: Some(180_355_072),
+                },
+                RowState::Downloading {
+                    done: 123_456_789,
+                    total: None,
+                },
+            ]
+        };
+        for upload in [false, true] {
+            for state in states() {
+                let line = PullRow {
+                    short: "0123456789ab".into(),
+                    state,
+                    last_done: 0,
+                    last_advance: now,
+                    upload,
+                }
+                .render();
+                let full = visible_width(&line);
+                for cols in 1..=120 {
+                    let fit = fit_width(&line, cols);
+                    let w = visible_width(&fit);
+                    assert!(w <= cols, "{w} > {cols}: {fit:?}");
+                    if full <= cols {
+                        assert_eq!(fit, line, "a line that fits is left alone");
+                    } else {
+                        assert_eq!(w, cols, "a cut line uses the whole width");
+                        assert!(fit.contains('…'), "{fit:?}");
+                        // A colour opened before the cut is closed.
+                        if fit.contains('\x1b') {
+                            assert!(fit.ends_with("\x1b[0m"), "{fit:?}");
+                        }
+                    }
+                }
+            }
+        }
+        // The aggregate bar's label is the long part: a reference wider than
+        // any terminal still fits after the cut.
+        let long = format!("⠋ [vm pull] ghcr.io/{}:tag  ████  42%", "x".repeat(200));
+        assert_eq!(visible_width(&fit_width(&long, 80)), 80);
+        assert_eq!(fit_width("abc", 3), "abc");
+        assert_eq!(fit_width("abcd", 3), "ab…");
+        assert_eq!(fit_width("\x1b[2mabcd\x1b[0m", 3), "\x1b[2mab…\x1b[0m");
+    }
+
+    /// A layer the destination already holds is laid out as such — the green
+    /// ✔ and «already exists», the line a container pull shows for a layer
+    /// already in the CAS — and never turns into a bar.
+    #[test]
+    fn an_already_present_layer_renders_as_already_exists() {
+        use delonix_oci::registry::PullEvent;
+        let r = PullRenderer::new();
+        r.handle(PullEvent::AlreadyExists {
+            digest: "sha256:0123456789abcdef",
+        });
+        r.handle(PullEvent::Queued {
+            digest: "sha256:fedcba9876543210",
+            size: 10,
+        });
+        r.finish();
+        let st = r.state.lock().unwrap();
+        assert_eq!(st.rows.len(), 2, "one line per layer");
+        assert!(matches!(st.rows[0].state, RowState::Exists));
+        let out = st.rows[0].render();
+        assert!(out.starts_with("\x1b[2m0123456789ab"), "{out}");
+        assert!(out.contains('✔') && out.contains(color::GREEN), "{out}");
+        assert!(out.contains(super::super::po::t("already exists")), "{out}");
+        assert!(!out.contains('█') && !out.contains('░'), "{out}");
+    }
+
+    /// A push draws through the same block: its `Uploading` ticks move the
+    /// layer's bar, and the layer settles on «push complete» — while a
+    /// pulled layer still says «download complete».
+    #[test]
+    fn an_uploaded_layer_settles_on_push_complete() {
+        use delonix_oci::registry::PullEvent;
+        let r = PullRenderer::new();
+        r.handle(PullEvent::Queued {
+            digest: "sha256:up",
+            size: 10,
+        });
+        r.handle(PullEvent::Queued {
+            digest: "sha256:down",
+            size: 10,
+        });
+        r.handle(PullEvent::Uploading {
+            digest: "sha256:up",
+            done: 4,
+            total: 10,
+        });
+        {
+            let st = r.state.lock().unwrap();
+            assert!(matches!(
+                st.rows[0].state,
+                RowState::Downloading {
+                    done: 4,
+                    total: Some(10)
+                }
+            ));
+            assert!(st.rows[0].render().contains(" 40%"));
+        }
+        r.handle(PullEvent::Downloading {
+            digest: "sha256:down",
+            done: 10,
+            total: Some(10),
+        });
+        r.handle(PullEvent::Done {
+            digest: "sha256:up",
+        });
+        r.handle(PullEvent::Done {
+            digest: "sha256:down",
+        });
+        r.finish();
+        let st = r.state.lock().unwrap();
+        let (up, down) = (st.rows[0].render(), st.rows[1].render());
+        assert!(up.contains(super::super::po::t("push complete")), "{up}");
+        assert!(
+            down.contains(super::super::po::t("download complete")),
+            "{down}"
+        );
     }
 }

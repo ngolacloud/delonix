@@ -1,0 +1,3 @@
+# Helm values for the `production` environment (cluster.yaml), applied over
+# deploy/helm/__NAME__/values.yaml. Only what production changes goes here.
+replicaCount: 3

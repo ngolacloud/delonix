@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assembles `vmdist/`: what the VM image is built from (see VMfile).
+# Assembles `vmdist/`: what the VM image is built from (see artifacts/VMfile).
 #
 # The image needs the application and the lock, and nothing else: `vendor/` is
 # resolved inside the guest (composer's autoloader records absolute paths), and

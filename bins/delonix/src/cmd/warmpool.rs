@@ -134,7 +134,7 @@ pub fn poolbench(image: &str, runs: usize, size: usize, net: &str) -> ! {
 
 fn run_poolbench(image: &str, runs: usize, size: usize, net: &str) -> Result<()> {
     let root = state_root();
-    let self_exe = std::env::current_exe()?;
+    let self_exe = delonix_node::own_exe()?;
     let specdir = root.join("warmbench");
     std::fs::create_dir_all(&specdir)?;
 

@@ -4,19 +4,19 @@ FROM ubuntu:24.04
 #
 # TWO steps, and NEITHER of them is the default:
 #
-#   make vmdist
-#   delonix vm image build --network -t __NAME__:latest .
+#   make dist
+#   delonix vm image build --network -f artifacts/VMfile -t __NAME__:latest .
 #
-# `make vmdist` writes `vmdist/`: `pyproject.toml`, `src/` and the lock, and
-# nothing else. It is a directory of its own because `dist/` here already means
-# the sdist and wheel `make build` writes. `vm image build` has NO context
-# filter — `.delonixignore` is not read by it — so a `COPY .` here would carry
-# `.git`, `.venv` and every secret in the directory into the disk image. Naming
-# `vmdist/` is what prevents that.
+# `make dist` writes `dist/`, the only thing this file copies: the application
+# tree the guest needs and nothing else. `vm image build` has NO context filter
+# — `.delonixignore` is not read by it — so a `COPY .` here would carry `.git`,
+# `.venv` and every secret in the directory into the image. Naming `dist/` is
+# what keeps that from happening.
 #
-# `--network` is required: the RUN steps below install the runtime and resolve
-# the dependencies. A build is OFFLINE unless you ask, so that the same VMfile
-# cannot produce two different images depending on when it ran.
+# `--network` is required because the RUN below installs the runtime. A build
+# is OFFLINE unless you ask (see the file `delonix vm image init` writes), so
+# that the same VMfile cannot produce two different images depending on when it
+# ran.
 #
 # The DEPENDENCIES are resolved INSIDE the guest, not copied in: a virtualenv
 # built on this machine carries this machine's absolute paths in `pyvenv.cfg`
@@ -31,7 +31,7 @@ HOSTNAME __NAME__
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl python3 python3-venv
 
-COPY ./vmdist /srv/__NAME__
+COPY ./dist /srv/__NAME__
 
 # `uv` in a venv of its own, NOT `pip install uv` into the system Python:
 # Ubuntu 24.04 marks the system interpreter PEP-668 externally-managed and
@@ -42,7 +42,7 @@ RUN python3 -m venv /opt/uv && /opt/uv/bin/pip install --no-cache-dir --disable-
 # reads `.python-version` (3.11) and, with downloads refused, fails on a guest
 # whose Python is 3.12 — while `requires-python = ">=3.11"` is satisfied.
 #
-# From the lock when `make vmdist` found one (reproducible); without it uv
+# From the lock when `make dist` found one (reproducible); without it uv
 # resolves here and the image records whatever was current. Same choice the
 # Dockerfile makes, and it says so there too.
 RUN cd /srv/__NAME__ \
@@ -54,7 +54,7 @@ RUN cd /srv/__NAME__ \
 USER app
 RUN chown -R app:app /srv/__NAME__ && install -d -o app -g app /var/lib/__NAME__
 
-COPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
+COPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
 
 ENV APP_ENV=production
 ENV PYTHONUNBUFFERED=1

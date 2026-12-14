@@ -111,7 +111,30 @@ pub struct Entry {
     /// The largest volume a caller may ask of this pool (`50G`).
     #[serde(default)]
     pub max_volume_bytes: Option<String>,
+    /// How far the sizes allocated in the pool may exceed its capacity
+    /// (ADR-0123 D5: the administrator's policy, which `kind: StoragePool`
+    /// used to carry). Absent = no over-allocation.
+    #[serde(default)]
+    pub overcommit: Option<Overcommit>,
+    /// Pool usage, in percent, above which an allocation warns (ADR-0123 D5).
+    /// Absent = 80.
+    #[serde(default)]
+    pub alert_pct: Option<u8>,
 }
+
+/// The `overcommit:` block of an entry.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Overcommit {
+    /// Allocated sizes over capacity: `1.0` allows no over-allocation.
+    pub max_ratio: f64,
+}
+
+/// The bounds of [`Overcommit::max_ratio`], one definition for the allowlist
+/// and for the `kind: StoragePool` that still loads.
+pub const MAX_RATIO_RANGE: std::ops::RangeInclusive<f64> = 0.01..=100.0;
+/// The bounds of [`Entry::alert_pct`].
+pub const ALERT_PCT_RANGE: std::ops::RangeInclusive<u8> = 1..=99;
 
 /// The `create:` block of an entry.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -331,6 +354,20 @@ impl Entry {
                 ));
             }
         }
+        if let Some(o) = &self.overcommit {
+            if !o.max_ratio.is_finite() || !MAX_RATIO_RANGE.contains(&o.max_ratio) {
+                return Err(format!(
+                    "overcommit.maxRatio {} must be between 0.01 and 100 (1.0 allows no \
+                     over-allocation)",
+                    o.max_ratio
+                ));
+            }
+        }
+        if let Some(a) = self.alert_pct {
+            if !ALERT_PCT_RANGE.contains(&a) {
+                return Err(format!("alertPct {a} must be between 1 and 99"));
+            }
+        }
         if let Some(c) = &self.create {
             for d in &c.devices {
                 if !d.starts_with("/dev/disk/by-id") && !d.starts_with("/dev/disk/by-path") {
@@ -388,6 +425,37 @@ mod tests {
         parse(text, Path::new("test.yaml"), yaml)
             .unwrap_err()
             .to_string()
+    }
+
+    #[test]
+    fn the_pool_policy_lives_in_the_entry_and_its_bounds_are_checked() {
+        let l = parse_ok(
+            "pools:\n  bulk:\n    driver: dir\n    path: /srv/b\n    overcommit:\n      \
+             maxRatio: 1.5\n    alertPct: 70\n",
+        );
+        assert_eq!(
+            l.pools["bulk"].overcommit.as_ref().map(|o| o.max_ratio),
+            Some(1.5)
+        );
+        assert_eq!(l.pools["bulk"].alert_pct, Some(70));
+        let plain = parse_ok("pools:\n  m:\n    driver: dir\n    path: /srv/m\n");
+        assert!(plain.pools["m"].overcommit.is_none() && plain.pools["m"].alert_pct.is_none());
+        let base = "pools:\n  m:\n    driver: dir\n    path: /srv/m\n";
+        assert!(
+            parse_err(&format!("{base}    overcommit:\n      maxRatio: 0\n"))
+                .contains("overcommit.maxRatio 0 must be between 0.01 and 100")
+        );
+        assert!(
+            parse_err(&format!("{base}    overcommit:\n      maxRatio: 101\n"))
+                .contains("must be between 0.01 and 100")
+        );
+        assert!(parse_err(&format!("{base}    alertPct: 0\n"))
+            .contains("alertPct 0 must be between 1 and 99"));
+        assert!(parse_err(&format!("{base}    alertPct: 100\n")).contains("alertPct 100"));
+        assert!(
+            parse_err(&format!("{base}    overcommit:\n      ratio: 2\n"))
+                .contains("unknown field `ratio`")
+        );
     }
 
     #[test]

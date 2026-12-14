@@ -1545,7 +1545,7 @@ fn timer_argv(exe: &Path, kind: Kind, name: &str, to: &str, keep: usize) -> Resu
 /// Installs (or replaces) the systemd user timer for this resource.
 fn install_timer(kind: Kind, name: &str, calendar: &str, to: &str, keep: usize) -> Result<()> {
     let unit = unit_name(kind, name);
-    let exe = std::env::current_exe()
+    let exe = delonix_node::own_exe()
         .map_err(|e| Error::Invalid(format!("backup: cannot find my own path: {e}")))?;
     let argv = timer_argv(&exe, kind, name, to, keep)?;
 
