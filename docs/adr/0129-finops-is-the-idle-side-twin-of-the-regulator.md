@@ -25,7 +25,12 @@
   verb exists to prevent — it answered 0 in 0.09 s for a workload that did not serve, because the
   readiness wait believed a `healthy` written BEFORE the stop — and measured the price of doing it
   honestly: readiness is no finer than `--health-interval` (3.26 s cold at a 2 s interval,
-  2.16 s at 1 s), where the spike's own 0.1 s loop reported 0.5 s.
+  2.16 s at 1 s), where the spike's own 0.1 s loop reported 0.5 s. **F5b BUILT** (2026-12-14): the
+  PORT SWAP and the opt-in it records — `--install-units` now takes the port the workload already
+  publishes, moves the workload to a private one chosen against the engine's own ledger, and writes
+  `activation_public` into the record, which is the opt-in and the only thing F5c will read. Both
+  ports are shown (`ACTIVATION` beside `PORTS`, a second line in `container port`), and
+  `--uninstall-units` gives the public port back.
 - **Date:** 2026-12-13
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0010 (remote management API — **Rejected**, remoteness belongs to the PaaS),
@@ -366,6 +371,54 @@ shell's own command line and answered **2** with no proxy running, while `pgrep 
 over 15 characters and answers **0** — which reads exactly like the guardrail holding. Counted by
 `comm` instead, in the spike script too.
 
+**What building F5b then measured** (on this node, 2026-12-14):
+
+1. **The criterion holds, and the record is what makes it hold.** After `container stop` +
+   `container start` the record still carries `activation_public: 127.0.0.1:19890`, the workload is
+   back on `127.0.0.1:32767`, the socket still holds the public port (one listener on it, one on
+   the private one), and a client on the public port gets **200**. Nothing re-derives the swap at
+   start: the publish spec in `ports` IS the private port now, and the public one survives because
+   it is written down.
+2. **A live bind check would have handed two sleeping workloads the same private port.** This is
+   the whole reason the choice goes through the engine's ledger first: an activated workload is
+   STOPPED most of the time, so its private port binds freely right now. Measured with two armed
+   workloads — `f5b-a` got 32767 and `f5b-b` 32766, with both public ports answering cold (2.26 s
+   and 2.29 s) — where a bind probe alone would have given both 32767 and they would have collided
+   only once both happened to be awake.
+3. **The private port is chosen from BELOW the ephemeral range**, and not by `bind(addr, 0)`, which
+   is the obvious way to ask the kernel what is free and the wrong question: it answers from the
+   range it also hands out as outbound source ports, and nothing holds that port between the
+   command and a next start that may be days away.
+4. **The install has to stop the workload, and the cost is the workload's own grace period.**
+   Measured at **11 s and 20 s** for a `python3 -m http.server` as pid 1 — an init that ignores
+   SIGTERM, so the stop waits out the whole grace and then kills. It uses the record's
+   `--stop-timeout` rather than a number invented in the verb, and it says what it is doing on
+   stderr first: a command that sits silent for twenty seconds looks hung, not careful. The
+   uninstall has no such side effect and that asymmetry is the reason — the install has a port to
+   free, the uninstall has none.
+5. **A publish with no address is refused rather than guessed**, for the reason `fmt_ports` already
+   refuses to print `0.0.0.0` for one: the swap writes that address into both the socket's
+   `ListenStream` and the proxy's target, and inventing it would move the workload's exposure —
+   narrowing a published service to loopback, or widening a loopback one — in the course of a
+   command about idle memory.
+6. **Three refusals measured, with nothing written by any of them**: a `--listen` on the port a
+   SIBLING holds (answered by the ledger, which can name the conflict, rather than by a failing
+   `systemctl enable`), a `--listen` that is not an address and a port, and a PAUSED workload —
+   which still holds its port and cannot be asked to let go, since a SIGTERM to a frozen cgroup is
+   delivered only once something thaws it. After all three, no unit file existed and the record
+   still published `127.0.0.1:19890:8000`.
+7. **The no-op uninstall was LOUD before it was quiet.** A second `--uninstall-units` printed two of
+   systemd's own failures (`Failed to disable unit…`, `Failed to stop…`) immediately before the
+   verb's own «no activation units were installed», which reads like a broken uninstall rather than
+   the no-op it is. systemd is now asked only when the engine has reason to think something is
+   armed — the unit files, OR the record, because an operator who deletes the files by hand can
+   leave a socket loaded and still holding the port.
+
+And the column that earns its place by disappearing: `ACTIVATION` sits next to `PORTS` and
+`Table::drop_uninformative` removes it on a host where nothing has opted in — measured in the same
+listing before and after arming. Its emptiness is the information: a dash means this workload will
+NOT be stopped when it goes idle.
+
 ### D6 — The fleet, the market and the bill are out of scope, by name
 
 Bin-packing across nodes, deciding to power a node down, spot/on-demand arbitrage, commitment
@@ -428,7 +481,7 @@ share the verb.
 | F5 | D5 — stop an idle workload, activate on first demand | **GO/NO-GO spike first**; no code until it reports |
 | F5 ✅ | **Spike reported 2026-12-13: GO**, `scripts/finops-f5-activation-spike.sh`. Owner decided the workload moves to a private port | a cold client served from a STOPPED workload; zero resident processes in the steady state; the engine's refusal of a held port measured, not assumed |
 | F5a ✅ | the activator as a VERB — `container activate` starts and waits for readiness — plus the socket/service unit writers, sharing `install_timer_unit`'s systemd plumbing | **BUILT 2026-12-14.** Idempotent through `start_verb`; the wait fails loudly; the socket and proxy texts are pinned by tests, and so are the timer units they share a writer with |
-| F5b | the opt-in and the port swap: remember the public port, republish on a private one, and show BOTH to the operator | the public port survives a stop/start round trip; `container ls` names the private port without hiding the public one |
+| F5b ✅ | the opt-in and the port swap: remember the public port, republish on a private one, and show BOTH to the operator | **BUILT 2026-12-14.** The round trip measured: the record keeps `activation_public`, the workload comes back on the private port, the socket still answers on the public one. `ACTIVATION` sits beside `PORTS` and vanishes where nothing has opted in; `container port` prints both. The private port is chosen against the ledger, because a bind probe gave two SLEEPING workloads the same one |
 | F5c | the reclaim pass stops an opted-in idle workload, and `finops.*` reports it | a workload that did not opt in is never stopped; the stop is an event, and the activation is another |
 
 ## Alternatives considered
