@@ -21734,8 +21734,8 @@ msgstr "Publica mais uma porta do convidado no hospedeiro, na grafia do `vm crea
 msgid "Stop publishing a port, named by `hostPort[/proto]`, `hostIp:hostPort` or the whole spec (repeatable). Applied before `--publish-add`; a running VM keeps it until its next boot"
 msgstr "Deixa de publicar uma porta, nomeada por `hostPort[/proto]`, `hostIp:hostPort` ou pela especificação inteira (repetível). Aplica-se antes do `--publish-add`; uma VM a correr mantém-na até ao próximo arranque"
 
-msgid "VM '{vm}' does not publish '{spec}' — `delonix vm describe {vm}` lists its ports"
-msgstr "a VM '{vm}' não publica '{spec}' — o `delonix vm describe {vm}` lista as suas portas"
+msgid "VM '{vm}' does not publish '{spec}' — `delonix describe vm {vm}` lists its ports"
+msgstr "a VM '{vm}' não publica '{spec}' — o `delonix describe vm {vm}` lista as suas portas"
 
 msgid "port {hp}/{proto} is already published by VM '{vm}' — remove it first with `--publish-rm {hp}`"
 msgstr "a porta {hp}/{proto} já é publicada pela VM '{vm}' — retire-a primeiro com `--publish-rm {hp}`"

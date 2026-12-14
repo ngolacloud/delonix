@@ -187,7 +187,7 @@ pub(crate) fn update(
         next.retain(|p| !removes(r, p));
         if next.len() == before {
             return Err(Error::Invalid(super::po::tf(
-                "VM '{vm}' does not publish '{spec}' — `delonix vm describe {vm}` lists its ports",
+                "VM '{vm}' does not publish '{spec}' — `delonix describe vm {vm}` lists its ports",
                 &[("vm", name), ("spec", r)],
             )));
         }
