@@ -1047,6 +1047,31 @@ where
         }
         Ok((vm, outcomes))
     }
+    /// `vm update --publish-add/--publish-rm` (ADR-0130 D1): records `ports`
+    /// (canonical, already checked against every other holder) as the VM's
+    /// published ports. A stopped VM has nothing forwarded, so they become its
+    /// ports now; a running or paused one keeps what it was booted with and
+    /// gets them at its next boot (the pending mark, cleared when the change
+    /// undoes itself). Returns the record and whether the change waits for a boot.
+    pub fn set_published_ports(&self, name: &str, ports: Vec<String>) -> Result<(Vm, bool)> {
+        let mut vm = self.load_vm(name)?;
+        // A crashed or failed VM may still have the forwards of its last boot in place
+        // until it is stopped or started again, so it waits like a running one.
+        let pending = match vm.status {
+            Status::Running | Status::Paused | Status::Crashed | Status::Failed(_) => {
+                let waits = ports != vm.boot.published_ports;
+                vm.pending_published_ports = waits.then_some(ports);
+                waits
+            }
+            Status::Created | Status::Stopped => {
+                vm.boot.published_ports = ports;
+                vm.pending_published_ports = None;
+                false
+            }
+        };
+        self.repo.set(name, &vm).map_err(Error::from)?;
+        Ok((vm, pending))
+    }
     /// `vm update --disk-add/--nic-add/--disk-rm/--nic-rm` (ADR-0068 D7/D10):
     /// one device change. On a RUNNING VM an ADD is hot-plugged — hypervisor
     /// first, read back, record last (D6), with the target/MAC the hypervisor
@@ -2119,7 +2144,9 @@ pub fn config_from(vm: &Vm) -> VmConfig {
         static_ip: b.static_ip.clone(),
         allow_mac_spoofing: b.allow_mac_spoofing,
         allowed_source_prefixes: b.allowed_source_prefixes.clone(),
-        published_ports: b.published_ports.clone(),
+        // A change `vm update` recorded while the VM ran is what the next
+        // boot publishes (ADR-0130 D1); the new record drops the pending mark.
+        published_ports: vm.next_published_ports().to_vec(),
         machine: b.machine.clone(),
         cpu_model: b.cpu_model.clone(),
         cpu_topology: b.cpu_topology.clone(),
@@ -3366,6 +3393,60 @@ mod tests {
     }
 
     // ---- ceilings and restarts (ADR-0068 Q2, ADR-0012) -----------------------
+
+    /// ADR-0130 D1: a port change on a running VM is recorded at once, held
+    /// with the ports it was booted with, and becomes its ports at its next
+    /// boot; undoing the change before then clears the pending mark.
+    #[test]
+    fn a_port_change_on_a_running_vm_waits_for_its_next_boot() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        let e = engine(root.path(), seen.clone());
+        e.create(&cfg("app")).expect("create");
+        let old = vec!["127.0.0.1:8080:80/tcp".to_string()];
+        let new = vec![
+            "127.0.0.1:8080:80/tcp".to_string(),
+            "127.0.0.1:9090:90/tcp".to_string(),
+        ];
+        e.repo
+            .update("app", |vm| {
+                vm.boot.published_ports = old.clone();
+                true
+            })
+            .unwrap();
+        let (vm, pending) = e.set_published_ports("app", new.clone()).unwrap();
+        assert!(pending);
+        assert_eq!(
+            vm.boot.published_ports, old,
+            "the running VM keeps its ports"
+        );
+        assert_eq!(vm.pending_published_ports.as_ref(), Some(&new));
+        assert_eq!(vm.held_ports().cloned().collect::<Vec<_>>(), new);
+        let (vm, pending) = e.set_published_ports("app", old.clone()).unwrap();
+        assert!(!pending && vm.pending_published_ports.is_none());
+        e.set_published_ports("app", new.clone()).unwrap();
+        e.stop("app").expect("stop");
+        e.start("app").expect("start");
+        let rec = e.repo.get("app").unwrap();
+        assert_eq!(rec.boot.published_ports, new, "the boot adopted the change");
+        assert!(rec.pending_published_ports.is_none());
+    }
+
+    /// A stopped VM forwards nothing, so a port change is its ports at once.
+    #[test]
+    fn a_port_change_on_a_stopped_vm_is_its_ports_at_once() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        let e = engine(root.path(), seen.clone());
+        e.create(&cfg("app")).expect("create");
+        e.stop("app").expect("stop");
+        let new = vec!["127.0.0.1:9090:90/tcp".to_string()];
+        let (vm, pending) = e.set_published_ports("app", new.clone()).unwrap();
+        assert!(!pending);
+        assert_eq!(vm.boot.published_ports, new);
+        assert!(vm.pending_published_ports.is_none());
+        assert_eq!(e.repo.get("app").unwrap().boot.published_ports, new);
+    }
 
     /// A restart rebuilds the record from the boot shape — and used to drop
     /// the labels and annotations with it, so a stack's VM came back unowned.

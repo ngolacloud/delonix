@@ -794,7 +794,7 @@ fn live_host_ports<'a>(
     vms: &'a [delonix_compute::Vm],
 ) -> HashSet<u32> {
     container_specs
-        .chain(vms.iter().flat_map(|vm| vm.boot.published_ports.iter()))
+        .chain(vms.iter().flat_map(|vm| vm.held_ports()))
         .filter_map(|p| {
             delonix_sdn::parse_publish(p)
                 .ok()
