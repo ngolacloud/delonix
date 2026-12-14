@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (132 sections)
+## Index (133 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -145,6 +145,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
 - [A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)](#a-ledger-beats-a-probe-for-anything-that-is-absent-most-of-the-time-adr-0129-f5b-2026-12-14)
 - [When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)](#when-a-promise-stops-being-true-every-copy-of-it-is-a-defect-adr-0129-f5c-2026-12-14)
+- [The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)](#the-mcp-withholds-a-records-values-and-a-record-keeps-more-than-one-copy-adr-0128-2026-12-13)
 
 <!-- agents-toc:end -->
 
@@ -11167,3 +11168,67 @@ of idleness — where one was stopped and the other only squeezed.
   samples over 3720 s exactly as `--sample` writes them. A forged INPUT is a measurement; a forged
   output is a lie. Give the same input to the workload that should be acted on and to the one that
   should not, and the difference you are claiming is the only thing left.
+## The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)
+
+ADR-0025 hardened the MCP server's tool *inputs* — typed, schema-validated, and `audit::hash_args`
+even keeps a secret passed as an argument out of the audit log. It never reached the *results*:
+`get_kind` serialized the whole `Container`, and `Container.env` is a `Vec<String>` of `KEY=value`,
+so `resource.{get,list,describe}` and `delonix://resources/container` handed the model every
+environment variable on the node. Measured on this repo's own state root, six records, one of them
+carrying `POSTGRES_PASSWORD`, `RABBITMQ_DEFAULT_PASS`, `SONAR_JDBC_PASSWORD` and two webhook
+secrets with values.
+
+- **The asymmetry is the whole reason it is a defect here and not in `inspect`.** The operator
+  running `delonix container inspect` already knows the password — it is theirs. The model does not,
+  it did not need the value to answer the question it was asked, and what it reads leaves this host
+  in the next request to its provider. ADR-0025 itself called this consumer one that "must not be
+  trusted with the same blast radius as the operator invoking `delonix` directly".
+- **A record keeps the same secret more than once, and the second copy is the one you miss.** Two
+  of the six records carry a `delonix.io/created-spec` annotation holding a serialized spec with its
+  own `env` inside — a JSON document inside a string inside the record. A redactor that reaches for
+  `Container.env` by name leaves that copy in place **and reports success**. The walk has to be
+  structural and has to recurse into annotation strings that parse as JSON. Checked with
+  `jq`/`python` over `$DELONIX_ROOT/containers/*.json` before trusting any field-name redactor.
+- **Keys stay, values go, and the digest is deliberate.** Withholding everything is easy and
+  useless: an agent asked why an app cannot reach its database must still see which keys are set. A
+  truncated SHA-256 (8 hex) is published instead of `***` so "do these two containers share the
+  same value?" stays answerable without reading either, and a URL publishes
+  `scheme://host:port/path` with the `userinfo` dropped — the half that diagnoses, not the half
+  that authenticates. Splitting the authority on the **last** `@`, never the first: a password may
+  contain one, and the first-`@` split publishes `pass@word` as the host.
+- **One boundary, and a test that is not a comment.** The redaction lives in `list_kind`/`get_kind`,
+  which both the tools and the `delonix://` resource path read through; `storage.inspect` was moved
+  onto them because a volume carries annotations too. `redaction_covers_every_record_bearing_tool`
+  asserts every row of `TOOL_RISK` is classified as record-bearing or record-free — a new tool that
+  is in neither list fails the build instead of inheriting a leak — and then drives every
+  record-bearing tool against a record holding the secret in all three places. Verified by mutation:
+  making `redact::record` return its input kills 11 tests, 3 of them the end-to-end ones.
+- **The audit says what was withheld, and `0` is not the same as absent.** `redacted: 0` means the
+  boundary ran and found nothing; no field at all means the tool serves no record. Without that
+  distinction a redactor that silently stopped working leaves no trace in the trail.
+- **There is no reveal tool, and that is the decision.** A `Privileged`-risk `secret.reveal` would
+  be one `confirm: true` away from the cleartext, and that `confirm` is produced by the model, not
+  by a human — ADR-0025's confirm gate guards an accidental mutation, not a persuaded agent.
+- **Scrubbing a LOG is the opposite trade from redacting a RECORD.** The second pass over
+  `logs.query` replaces the container's own env values by literal match — the part no generic
+  scrubber can do, since the server is the one process that holds them. But it applies only from
+  8 characters up: scrubbing every value turns every `C`, `8080` and `true` in the text into a
+  token, and a log nobody can read sends the operator to the raw file, which is strictly worse.
+  Fail-closed costs nothing in a record (a key with a withheld value still reads fine) and costs
+  legibility here. Write the floor down as a decision; it looks like a gap otherwise.
+- **The two passes divide the work, and neither is complete alone.** A whole connection string is
+  ONE env value, so the log pass withholds it entire, host included. That is not a loss: the
+  record publishes `url=postgres://db.internal:5432/app` with the credential dropped. The log says
+  a credential was logged; the record says where the workload points. A test that expected the
+  host to survive in the log was the test being wrong, not the code.
+- **Teaching an agent only counts if a test can read it.** `INSTRUCTIONS` and `PROMPTS` are named
+  constants, not literals inside `get_info`, so `the_instructions_state_every_published_rule` and
+  `every_tool_description_names_its_risk_its_cost_and_a_limit` can assert on them — the latter
+  reading the real `ToolRouter`, never a second list. Each description spells `RISK <LEVEL>`,
+  `Cost:` and a limit in exactly those words BECAUSE the gate greps for them. Before this, the
+  code knew every tool's risk (`TOOL_RISK`), cost (doc comments) and danger (`logs_query`'s own
+  comment about attacker-controlled text) and none of it reached the agent.
+- **`logs.query` changed its contract and the ADR says so.** It returned the CLI's raw text and
+  now returns a `delonix.logs/v1` envelope with the text under `log`. Every other tool already
+  returned JSON; this was the exception, and the envelope is what carries the untrusted-text label
+  and the `redacted` count.
