@@ -1,0 +1,427 @@
+# ADR-0141: Choosing where a resource runs is a measured recommendation, not a fleet scheduler — `kind: ComputePlacement` decides, and never creates across destinations
+
+- **Status:** **Proposed** (2026-12-14) — nothing built. **D1 is the owner's and everything else
+  depends on it**: as asked, this Kind is gap #2 and gap #4 of ADR-0114, which D1 of that ADR
+  decided do not live in this repository. D2 to D10 are answered at the recommendation below and
+  are the owner's to overturn; each is written so that the answer survives either branch of D1.
+- **Date:** 2026-12-14
+- **Deciders:** Walter Angolar (owner)
+- **Number:** 0141, measured 2026-12-14 against `origin/main` (`f26d2aaf7`), `origin/develop`
+  (`1fdf9d304`), every local branch and every worktree. The highest taken is 0140
+  (`origin/docs/adr-0140-camada-de-firewall`, open); `develop` carries up to 0139 and `main`
+  shows far less, which is the usual trap. **Remeasure before opening the PR** — 0130 was taken
+  twice this month in parallel branches.
+- **Relates to:**
+  - **ADR-0114 D1.** The decision this one stands or falls on. The fleet lives one layer above
+    the engine; the engine got the *vocabulary* of topology (ADR-0115) and the ability to be a
+    *client* of the contract it serves (ADR-0116), and nothing else. Gap #2 ("no topology-aware
+    placement — the labels exist; nothing reads them") and gap #4 ("no proximity measurement")
+    were named there and left outside on purpose.
+  - **ADR-0137 D1.** The shape this ADR copies: a Kind that produces a decision and hands it to
+    something else to apply, rather than becoming a second writer. A Pipeline never applies; a
+    ComputePlacement never creates.
+  - **ADR-0136.** The precedent in one sentence — *"the engine recommends the step it will not
+    take"*. The owner asked for an automatic mechanism there, asked for an honest answer, and
+    agreed with the refusal. This ADR asks the same question about a different axis.
+  - **ADR-0133.** Already owns the word `placement` for a database, and owns a *different axis*:
+    `placement.runtime` (container, VM) and `placement.node` decide where a `DatabaseServer` runs
+    **within one node's reach**. This ADR is about which *destination* — cluster, region,
+    provider — the resource goes to at all. D2 is about not letting those two words collide.
+  - **ADR-0131.** `DatabaseServer`, `Database` and `DatabasePooler`, Accepted and **not built**.
+    The `Database` target here references those Kinds; it does not define a database.
+  - **ADR-0123 / ADR-0127.** `Pod` and `Volume` are the written Kinds and translate to
+    Kubernetes. The `Pod` target references that translation rather than carrying its own.
+  - **ADR-0115.** `topology.delonix.io/region` and `/zone`: the reserved, validated vocabulary a
+    stated origin has to be expressed in. Still **Proposed**; D5 depends on it being accepted.
+  - **ADR-0101 A6.** The node record — labels, taints, cordon that enforces, enriched capacity —
+    and `GetCapacity` on `delonix.node.v1`.
+  - **ADR-0120 D4.** A new Kind must declare what a `Replace` destroys for good. D9 answers it.
+  - **ADR-0129.** The FinOps regulator and its budgets: where a price, a currency and a budget
+    already live, so that this Kind does not grow a second cost model.
+  - `AGENTS.md` guardrail #1 (daemonless) and guardrail #2 (no tenant, no fleet).
+
+## Context
+
+The ask (2026-12-14), translated from the owner's words: a declarative Kind that answers *"where
+can I run this resource with enough capacity and the lowest latency from my own zone?"* for three
+targets — a Pod, a VM and a database — plus an independent consultation of local African clouds.
+
+Read against `origin/develop` @`1fdf9d304`, the answer splits in two, and the honest ADR is the
+one that says which half is a build and which half is a boundary.
+
+### What already exists, measured
+
+| Piece | Where | What it already does |
+|---|---|---|
+| The Kind table | `crates/contexts/delonix-stack/src/domain/kinds.rs` | 35 Kinds, one row each, thirteen columns. Adding one without answering every column does not compile. |
+| `kind: KubernetesCluster` | the `CLUSTER` row, `kinds.rs:1099` | A cluster keyed by name, state under `<root>/clusters/<name>`. `in_stack: false`, `presence: NotObservable`, with the reason written in the row: *"a remote procedure over SSH against hosts that already exist, not a resource of this node"*. |
+| `kind: Environment` | the `ENVIRONMENT` row, `kinds.rs:1084` | Where an application is deployed: a cluster, a kubeconfig and a namespace. Already the named destination of a promotion. |
+| Node placement metadata | ADR-0101 A6; `crates/foundation/delonix-model/src/node_meta.rs` | Labels, taints, a cordon that enforces, enriched capacity — on both writers over one record. |
+| `GetCapacity` | `crates/interfaces/delonix-node-api/src/node.rs:396`, `service.rs:135` | Capacity served over `delonix.node.v1`, computed at call time, never from a second copy. |
+| The region vocabulary | ADR-0115 (**Proposed**; code written, gates run) | `topology.delonix.io/region` and `/zone` as a reserved, validated vocabulary; a zone without its region is refused. |
+| Kubernetes access | `bins/delonix/src/cmd/appdeploy.rs:678` and the `cmd/kube*.rs` group | `Command::new("kubectl")`. There is **no `kube-rs` and no `k8s-openapi`** in the workspace manifest — the engine talks to a cluster by subprocess, through a kubeconfig the operator already has. |
+| The generic verbs | `bins/delonix/src/main.rs:487-625` | `apply`, `plan`, `diff`, `drift` all delegate to `cmd::stack::run`, which dispatches per Kind. A new Kind rides them with no new CLI group. |
+| Price, currency, budget | ADR-0129 | The FinOps regulator already holds what a cost comparison would otherwise invent here. |
+
+### What does not exist, measured
+
+- **No client of another node.** The workspace *serves* `delonix.node.v1` and never *consumes*
+  it; ADR-0114 measured this and it is still true. The only delonix↔delonix links are `ssh` and
+  the WireGuard dataplane.
+- **No proximity measurement of any kind.** Nothing in the tree measures or represents a round
+  trip from a caller. The `latency` hits in `crates/contexts/delonix-compute` and
+  `crates/providers/*` are unrelated (device and hypervisor settings), not a measurement surface.
+- **No PostgreSQL client.** Neither `tokio-postgres` nor `sqlx` is in the workspace. The
+  `SELECT 1` readiness probe the ask describes has nothing to run on today, and adding a driver
+  is a supply-chain decision of its own (D8).
+- **No fleet registry.** There is nowhere that holds "the destinations and their regions".
+
+### The gap, and what the gap really is
+
+Two thirds of the ask is a *build*: reading capacity out of clusters the operator already
+configured, scoring headroom honestly, measuring a round trip and ranking by it with the evidence
+shown. None of that needs new authority.
+
+The remaining third is a *boundary*. "Choose the destination and create the resource there" is a
+scheduler over a set of destinations, and ADR-0114 named it twice — gap #2 *"no topology-aware
+placement: the labels exist; nothing reads them"*, and gap #4 *"no proximity measurement"* — then
+decided (a): those live one layer up. Guardrail #2 is `no tenant, no fleet`; guardrail #1 is
+daemonless, and a registry of destinations with authority that outlives a CLI invocation is
+exactly the shared state that guardrail forbids.
+
+So this cannot be built as asked without either a decision to reopen ADR-0114 D1, or a design
+that stays on the safe side of it. **This ADR proposes the second**, and D1 records both.
+
+## The objection that has to be answered first
+
+**Is a ComputePlacement a fleet scheduler?**
+
+As the ask is written — the engine picks a destination among clusters, regions and clouds, then
+creates the resource there, with a request-id, an idempotency key, an `UNKNOWN` state after an
+ambiguous timeout and a rule never to re-send to another cluster — **yes**. That is a scheduler
+with a control loop, and the recovery protocol in the ask is the honest admission of it: you only
+need idempotency keys and `UNKNOWN` states when you are the authority for a remote creation.
+
+What makes it *not* a fleet scheduler is subtraction of exactly three things:
+
+1. **No registry.** Destinations are the ones the operator already configured — kubeconfig
+   contexts marked trusted, and a declared inventory file. The Kind never discovers, never probes
+   an unknown network, and never holds a destination list that outlives the invocation that read
+   it.
+2. **No creation.** The decision is produced, ranked, evidenced and recorded. The creation stays
+   the existing per-Kind apply, run by the operator against the destination the decision names.
+   This is ADR-0137 D1 applied to a different axis, and it deletes the entire recovery protocol
+   above along with the authority that made it necessary.
+3. **Nothing resident.** Every measurement happens inside the invocation that uses it, bounded,
+   and is written down with its own expiry. There is no prober, no watcher, no timer.
+
+With those three, what is left is a **read-only measurement and a ranking with its evidence** —
+the same shape ADR-0136 already landed for a different question.
+
+## Decision
+
+### D1 — The Kind decides and never creates *(THE OWNER'S CALL; this ADR recommends (a))*
+
+**(a) RECOMMENDED — ComputePlacement is a decision, not an actuator.** `apply` of a
+ComputePlacement evaluates the policy against the configured destinations and writes a *decision
+record*: the ranking, every value that produced it, every exclusion with its reason, the evidence
+behind each latency figure and the moment it expires. It creates nothing anywhere. The operator
+then applies the target manifest at the destination the record names, with the commands that
+already exist.
+
+- It keeps ADR-0114 D1, guardrail #1 and guardrail #2 intact, with no successor needed.
+- It is the shape this repository has twice chosen deliberately: ADR-0137 D1 and ADR-0136.
+- The whole of §4 of the ask — request-id, idempotency key, serialised concurrent requests,
+  `UNKNOWN` after an ambiguous timeout, "never re-send automatically to another cluster" —
+  becomes unnecessary rather than unbuilt, because nothing is sent.
+- Cost, stated plainly: the operator performs one more step, and the engine cannot promise that
+  the destination still had the headroom when the apply ran. **D4 makes that gap explicit in the
+  record** rather than hiding it behind a re-validation that is a race either way.
+
+**(b) ComputePlacement creates at the chosen destination.** ADR-0114 D1 receives a successor and
+guardrail #2 is amended; the engine becomes the authority for a remote creation and owes the full
+recovery protocol of the ask.
+
+- One command instead of two, and the operator cannot drift from the decision.
+- It makes the engine a writer against destinations it does not own, which is the thing ADR-0010
+  was rejected for and ADR-0114 re-decided five days ago. The idempotency ledger it requires is
+  shared state with an authoritative writer — guardrail #1.
+- If the owner picks (b), this ADR is **not** the place it gets built: it needs its own ADR
+  superseding ADR-0114 D1, and F3 below becomes that ADR instead of a phase.
+
+### D2 — The Kind is named `ComputePlacement`, and `placement` keeps its ADR-0133 meaning
+
+ADR-0133 already gives a `DatabaseServer` a `placement:` block meaning *container or VM, and
+which node*. This Kind is a different axis: *which destination at all*. Two things called
+placement in one CLI is the defect `Environment` was named to avoid — `kinds.rs` says so in the
+row: Kubernetes owns the word `Deployment`, so the Kind is not called that.
+
+The name is kept because the collision is between a **Kind** and a **field of another Kind**,
+which the engine already distinguishes everywhere, and because no better noun survived: `Choice`
+and `Proposal` describe the output rather than the subject. What closes the collision is that
+**`ComputePlacement` has no `placement.runtime` and no `placement.node`** — those stay ADR-0133's
+and are refused here by name, not ignored. The reverse is also true: a `DatabaseServer` does not
+grow a `continent` or a `strategy`.
+
+### D3 — Destinations come from what the operator already configured
+
+Three sources, all declared, none discovered:
+
+- **Kubernetes:** contexts from kubeconfigs explicitly marked trusted, each with an explicit
+  authorization per cluster **and** per namespace. Aliases of one cluster are collapsed by
+  verified identity, never by name. Nothing is probed that was not named.
+- **Engine destinations:** nodes this operator's CLI is already a client of (ADR-0116), carrying
+  ADR-0115's `topology.delonix.io/region` and `/zone`.
+- **External offers:** the catalogue of D7, which is advisory only and can never be a target of
+  a write.
+
+A destination the operator has not authorized is not excluded with a reason — it is *not a
+destination*, and does not appear.
+
+### D4 — A decision is evidence with an expiry, and it says so
+
+Every figure in the record carries where it came from, when it was taken and when it stops being
+usable. Three states, never collapsed: **measured** (a probe this invocation ran or a stored
+sample still inside its window), **estimated** (derived, and from what), **unknown** (with the
+reason). A record whose evidence has expired does not silently become stale advice: reading it
+back reports the expiry, and `drift` reports it as expired rather than as drift.
+
+This is also where D1(a)'s cost is paid honestly: the record states the moment its capacity
+figures were true. It does not claim they are true now.
+
+### D5 — Latency is measured, never inferred from geography
+
+- The metric is a TCP connect time to an endpoint that is authorized and representative of the
+  service, region and network path. Comparisons are only ever made between the same metric, the
+  same origin and the same window.
+- `p95` is the value at position `ceil(0.95 × N)` of the ascending series, counting from 1.
+- A series needs `minSamples` **successes**, and is discarded above a 5 % failure ratio
+  (configurable). Attempts, failures, sample count, the hour and the validity are all recorded.
+- The origin is resolved from an explicitly chosen host or an already-configured authenticated
+  probe in the named zone, expressed in ADR-0115's vocabulary. **The location of the CLI is not
+  an origin** unless it is on the relevant network and says so.
+- Expired, insufficient or wrong-path evidence **prevents selection by latency**. It does not
+  degrade to a guess. Distance is never a proxy for latency, and a regional approximation is
+  labelled as one and ranked separately.
+
+### D6 — Headroom is what is left for *this* resource, and one destination must hold all of it
+
+Availability here means *present headroom for this resource*, not an SLA and not a history.
+
+- For Kubernetes: from each node's `allocatable`, subtract the effective requests of the Pods
+  already assigned and still active, plus the configured operational margin; account for init
+  containers, sidecars and overhead per the supported version, without double counting. Only
+  `Ready` and schedulable nodes count, and taints, tolerations, required affinity, Pod capacity,
+  volumes and special resources are all checked. Any mandatory constraint that cannot be
+  evaluated reliably is marked **indeterminate** and removes that destination from automatic
+  choice rather than being assumed satisfiable.
+- **One node must hold the whole Pod**, and the namespace's residual quota applies as well.
+  Fragmented capacity is never summed to justify a choice. The node itself is the Kubernetes
+  scheduler's to pick; this Kind picks the destination.
+- Scoring: per eligible node, the smallest residual fraction across the requested resources after
+  subtracting the new resource; per destination, its best node's score, tie-broken by the number
+  of eligible nodes and then by a stable identifier.
+- Instantaneous usage telemetry is complementary and never the basis. Missing visibility is
+  reported as a gap, not filled in.
+
+### D7 — The African-cloud catalogue is data, advisory, and never a write target
+
+A configurable catalogue — operator country, the region's physical location, services, official
+endpoints, authentication *by reference*, provenance and validity — living as data under
+`bins/delonix/data/`, not as a Kind. It distinguishes an African operator from a multinational
+with a region in Africa, and shows local operators first.
+
+- Only the minimum technical parameters are ever sent. **Never** a manifest, a private image,
+  application data or a secret.
+- No write operation against any provider, under any flag.
+- A catalogue entry never confers the authorization of D3. Eligible destinations and external
+  recommendations are printed as two separate things, and the first is never inferred from the
+  second.
+- A catalogue failure never changes the local result: the local decision is printed first, the
+  suggestions after, and their absence is stated.
+- Evidence is graded exactly as the ask grades it: explicit, recent, sufficient availability →
+  recommended with its validity and no promise of a reservation; a catalogue, a price, an account
+  quota or a listed instance type → *capacity unconfirmed*, outside the verified recommendations;
+  expired or unreachable → *unknown*, with the reason; insufficient or a forbidden country →
+  excluded, with the reason.
+- Residency is the **intersection** of the project's policy and the request's, applied before any
+  consultation, and to replicas and backups as well as to the primary. It is never relaxed
+  because no alternative was found.
+
+### D8 — The three targets reference the Kinds that already exist
+
+`target.kind` is a discriminated Rust enum over `Pod`, `VirtualMachine` and the ADR-0131 database
+Kinds, read through the existing manifest readers, with local file references resolved relative
+to the manifest. Exactly one target per request; incompatible fields are refused by name, never
+ignored.
+
+- **`Pod`** references ADR-0123's written Kind and its Kubernetes translation. A new `v1/Pod` with
+  a stable name is accepted; fields of an object that already ran, `nodeName`, and dependencies
+  that cannot be validated are refused. Nothing — no Secret, no volume, no credential — is ever
+  copied between clusters. If requests for CPU or memory are still absent after the destination's
+  defaults are applied, explicit values are required rather than guessed.
+- **`VirtualMachine`** references the existing Kind by `manifestRef`.
+- **`Database`** references ADR-0131's `DatabaseServer`/`Database`, and inherits ADR-0133's
+  `placement`/`storage` blocks untouched. This Kind contributes *which destination*; ADR-0133
+  contributes *what it runs on and what the bytes land on*. A VM on its own never satisfies a
+  request for high availability, and an offer that cannot evidence a demanded guarantee is
+  excluded rather than discounted. `managed` and `selfHosted` are never swapped implicitly.
+- Credentials are taken by reference and never printed. **No PostgreSQL driver is added by this
+  ADR**: with D1(a) nothing is created, so there is nothing to run `SELECT 1` against. If the
+  owner picks D1(b), the readiness probe needs its own decision — a new dependency in the
+  workspace, or `psql` inside the created workload — and it is not taken here.
+
+### D9 — `replace_loss` is `Always("the measured evidence behind a past decision")`
+
+Required by ADR-0120 D4. A decision record can be recomputed; the *measurements that produced it*
+cannot — a round trip taken last Tuesday from an origin that no longer exists is gone. Under
+D1(a) the Kind owns no remote resource, so the loss is the evidence and only the evidence; the
+target manifests are the operator's files and are not this Kind's to lose.
+
+If the owner picks D1(b), this answer changes and the text becomes the created resource. That is
+one more reason D1 comes first.
+
+### D10 — The surface rides the generic verbs; there is no `delonix compute` group
+
+Decided by the owner, 2026-12-14. The ask's `delonix compute plan|suggest|apply|status|clusters`
+maps onto what exists:
+
+| In the ask | Here |
+|---|---|
+| `compute plan -f x.yaml` | `delonix plan -f x.yaml` |
+| `compute apply -f x.yaml` | `delonix apply -f x.yaml` |
+| `compute status <id>` | `delonix describe computeplacement <name>` |
+| `compute clusters` | `delonix get kubernetesclusters` |
+| `compute suggest` | **output of `plan`**, not a verb: the ranking, the exclusions and the external suggestions are what a plan prints, in a table and in versioned JSON |
+| `--suggest-africa` | a field of the document (D7), not a flag — the policy belongs with the policy |
+
+This is what keeps the change inside the paths the owner has opened: the `kind: Pipeline` commit
+(`3627a04f7`, 2026-12-14) is the measured precedent — 20 files, all of them inside
+`.reversa/reversa-config.json`'s `allowedPaths`, and `main.rs` not among them. A new top-level
+group would need `bins/delonix/src/main.rs`, `docs/cli-stability.md` and four ratchet baselines,
+none of which is open.
+
+## The shape
+
+```yaml
+apiVersion: compute.delonix.io/v1alpha1
+kind: ComputePlacement
+metadata:
+  name: erp-db
+spec:
+  target:
+    kind: Database                 # DatabaseServer/Database of ADR-0131, by reference
+    manifestRef: ./db.yaml
+  destinations:
+    kubeconfigContexts: [prod-ao, prod-na]   # trusted and authorized, per D3
+  policy:
+    residency:
+      continent: AF
+      allowedCountries: [AO, NA, ZA]         # intersected with the project's policy
+    strategy: LowestLatency                  # | MatchBaseline | MostHeadroom
+    latency:
+      origin: { zoneRef: luanda-app }        # ADR-0115 vocabulary, not the CLI's location
+      metric: tcpConnectP95
+      maxMs: 25
+      windowSeconds: 300
+      minSamples: 30
+      maxAgeSeconds: 60
+      maxFailureRatio: 0.05
+  suggest:
+    externalOffers: true                     # D7; advisory, never a write target
+```
+
+`MatchBaseline` adds `baselineRef` and `toleranceMs`; `MostHeadroom` needs no `latency` block and
+refuses one that declares a limit it will not use.
+
+### Ranking, and the worked example
+
+Any declared limit is applied **before** ordering, never as a tie-break.
+
+- **`LowestLatency`** minimises p95 within `maxMs`.
+- **`MatchBaseline`** requires `p95 ≤ min(maxMs, baseline p95 + toleranceMs)` and accepts faster
+  destinations. The baseline must itself be valid and measured under the same conditions. Within
+  the limit, the larger evidenced margin wins, then the lower p95.
+- **`MostHeadroom`** takes the margin of D6 as the first criterion.
+- Where an offer has no comparable margin, that tie-break is dropped **for the whole group**, not
+  silently for that one row. Every ordering ends on a stable identifier.
+
+The ask's example, with a baseline of 18 ms and a tolerance of 3 ms: A measures 12 ms, B measures
+20 ms with the larger margin, C measures 22 ms. `LowestLatency` chooses **A**. `MatchBaseline`
+admits A and B and chooses **B**. C is outside the 21 ms that second policy permits. The table
+and the JSON both show the values and every exclusion.
+
+## The row in the Kind table
+
+| Column | Value | Why |
+|---|---|---|
+| `kind` | `"ComputePlacement"` | D2. |
+| `plural` | `"computeplacements"` | — |
+| `short` | `&["cpl"]` | `cp` collides with nothing today but reads as a copy; `placement` is the field name of ADR-0133 and must not become a shortname here. |
+| `api_version` | `compute.delonix.io/v1alpha1` | `v1alpha1` because D1 is undecided and the shape will move. The column exists per Kind precisely so a domain prefix can be adopted one Kind at a time. |
+| `domain` | `Domain::Composition` | It composes a decision over other Kinds; it is not a resource of its own. The same answer `Environment` and `KubernetesCluster` give. |
+| `form` | `Form::Primary` | Its own apply, survives the load. |
+| `in_stack` | `false` | Like `KubernetesCluster` and `Environment`: not a resource of this node, and an apply order over a decision means nothing. |
+| `stack_group` | `""` | Follows from `in_stack: false`; `stack_group_absent_reason` must carry the sentence, so that a Kind silently missing from a Stack does not read as an oversight. |
+| `converges` | `true` | Changing the policy re-evaluates and rewrites the decision; it is not "ensure present". |
+| `teardown` | `true` | Removes the record. What it destroys is D9. |
+| `namespaced` | `Namespaced::Never` | The destination carries the namespace, as a field of the request. A namespace on the decision itself would mean a second, disagreeing answer. |
+| `presence` | `Presence::Registry` | A record under `<root>/placements/<name>`, read back by `get` and `describe`. |
+| `replace_loss` | `Always("the measured evidence behind a past decision")` | D9, under D1(a). ADR-0120's scope paragraph needs a dated addendum naming this Kind — an Accepted ADR is not rewritten, and `every_kind_with_a_teardown_has_answered_what_it_destroys` requires the name to be there. |
+
+A Kind missing from the `hot_fields` table (`crates/contexts/delonix-stack/src/app/reconcile.rs:347`)
+becomes create-only **in silence** — the defect `kind: Node` had and the parity test could not
+see. The row above is not complete until `hot_fields` has its entry.
+
+## What this does not do
+
+- **It does not place.** Under D1(a) nothing is created, moved or reserved anywhere. No cluster
+  creation, no worker added, no migration of an existing resource or its data, no reservation, no
+  purchase, no autoscaling, and no execution on a suggested cloud.
+- **It does not promise constant latency.** A TCP connect is not a SQL query time, and the record
+  says so in those words.
+- **It does not survive its own evidence.** A decision is true as of the moment it states.
+- **It does not see a human's hand.** Like `plan` everywhere else in this engine, it compares
+  against what was declared and configured; a change made with `kubectl` is invisible to it.
+- **It does not become a fleet registry.** D3 is the whole defence, and it is a design constraint
+  rather than a promise: the destination list is read per invocation and never stored as
+  authority.
+- **It does not add a database driver, a Kubernetes client library, or any workspace dependency.**
+  D8.
+
+## Phases, each with its gate
+
+| Phase | What lands | Gate |
+|---|---|---|
+| **F0** | This ADR, with **D1 answered by the owner**. | The README row and `adr_status_gate.py` agree; no code. **Nothing below may start before D1.** |
+| **F1** | The Kind with no evaluation: the row in the facts table, the `hot_fields` entry, the schema, the validator, the three example manifests under `examples/`, `get computeplacements`, `describe`, the ADR-0120 addendum. | A ComputePlacement applies, is read back, and decides nothing. The parity test sees it as more than create-only, and `every_kind_with_a_teardown_has_answered_what_it_destroys` passes with the D9 text. |
+| **F2** | Destinations and headroom (D3, D6): trusted contexts, per-cluster and per-namespace authorization, alias collapsing by verified identity, parallel reads with bounded timeouts, the per-node residual-fraction score, every exclusion with its reason, in a table and in versioned JSON. | The ask's A/B/C example: A excluded for fragmentation, B chosen at 50 % against C's 25 %. Insufficient RBAC, an expired inventory, a changed quota and an indeterminate constraint each exclude with a named reason and never with a guess. |
+| **F3** | Latency (D4, D5): the probe, the p95 at `ceil(0.95 × N)`, the failure ratio, the window and the expiry, the three strategies, the origin resolved from ADR-0115's vocabulary. | The 12/20/22 ms scenario under both strategies. An unavailable origin, an expired baseline, insufficient samples, a tie, and the lowest latency sitting in a forbidden country each refuse selection-by-latency rather than degrading to an estimate. |
+| **F4** | The catalogue (D7): the data file, its provenance and validity, one read adapter against a documented regional-capacity API, the operator-supplied inventory fallback, and the written procedure for adding an operator. | Captured calls show zero writes and zero private data. Suggestions appear with no eligible destination present, and a catalogue failure leaves the local decision unchanged. Where no offer is verifiable, it is stated. |
+| **F5** | **Only under D1(b), and only with its own ADR superseding ADR-0114 D1.** The actuation and the whole recovery protocol of the ask. | Does not start without that ADR. |
+
+Each new CLI leaf needs its four records in the documentation gates, and `docs/testing/folhas.tsv`
+and the architecture report are re-derived in the same commit, as the Pipeline commit did.
+
+## The acceptance criterion
+
+Given a target manifest, a residency policy, an origin and a set of destinations the operator has
+authorized, a single `delonix plan -f` prints: a ranked list of eligible destinations with the
+measured value behind each position, every excluded destination with the reason it was excluded,
+the evidence state of every figure (measured, estimated, unknown) with the moment it expires, and
+— separately labelled — any external offer that is merely advisory. If a mandatory requirement
+cannot be evidenced, the output refuses to choose and says which requirement, and **nothing is
+created anywhere, under any flag**.
+
+## What the owner still has to decide
+
+1. **D1** — (a) decide-only, or (b) create at the destination with ADR-0114 D1 superseded. This
+   gates every phase.
+2. Whether D2 keeps the name `ComputePlacement` next to ADR-0133's `placement:` field.
+3. Whether ADR-0115 is accepted, since D5's origin vocabulary depends on it being the validated
+   one.
+
+Two acts outside this document also stand in the way of F1 and are the owner's alone: the
+`allowedPaths` of `.reversa/reversa-config.json` open the Kind's path but not `main.rs`, which
+D10 is built around; and the work-in-progress ceiling already holds three worktrees, so
+`gitflow start` refuses a fourth.
