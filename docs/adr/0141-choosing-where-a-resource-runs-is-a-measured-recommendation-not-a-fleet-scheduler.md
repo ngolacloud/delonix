@@ -478,13 +478,22 @@ created anywhere, under any flag**.
 
 ## What the owner still has to decide
 
-**D1 is decided — (a), 2026-12-14.** Two dependencies remain, and neither blocks F1:
+**D1 is decided — (a), 2026-12-14.** One dependency remains, and it does not block F1:
 
 1. Whether D2 keeps the name `ComputePlacement` next to ADR-0133's `placement:` field.
-2. Whether **ADR-0115 is accepted**, since D5's origin vocabulary depends on it being the
-   validated one. ADR-0115 is itself Proposed with the code already written, so this is a GO and
-   not a build; until it lands, an origin is expressed in an unvalidated label and D5's promise
-   that two nodes cannot be spelled `luanda` and `Luanda` is not yet kept.
+
+**The ADR-0115 dependency is closed.** It was accepted the same day (PR #1477) after its claim of
+being already built was re-measured rather than believed: one validator called by *both* writers,
+DX-1001 naming which fault it found, and 31 `node_meta` tests passing. So D5's origin vocabulary
+is the validated one, and the promise that two nodes cannot be spelled `luanda` and `Luanda` is
+kept rather than pending.
+
+That Accept also answered ADR-0115's own open question 2, which had been left for whoever became
+its first consumer — and this ADR is that consumer. **A region without a zone is a complete
+origin**, because D5 infers nothing from the hierarchy: a region and a zone address a vantage
+point, they do not measure a distance. The rule it fixes binds this Kind too — **group by those
+keys, never compute with them.** Deriving "closer" from two region strings is the inference D5
+forbids, and it would reintroduce gap #4 of ADR-0114 under another name.
 
 Two acts outside this document also stand in the way of F1 and are the owner's alone: the
 `allowedPaths` of `.reversa/reversa-config.json` open the Kind's path but not `main.rs`, which
