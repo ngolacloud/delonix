@@ -20,6 +20,12 @@
   they belong because they publish quantities keyed by id and name and no container record. **F5's
   spike has reported GO** (2026-12-13) and the owner has taken its one open design decision — the
   workload moves to a private port — so F5 is now cut into F5a/F5b/F5c and is no longer gated.
+  **F5a BUILT** (2026-12-14): `container activate`, the socket and proxy unit writers, and the
+  refusals that run before a byte of unit text is written. Driving it live found the defect the
+  verb exists to prevent — it answered 0 in 0.09 s for a workload that did not serve, because the
+  readiness wait believed a `healthy` written BEFORE the stop — and measured the price of doing it
+  honestly: readiness is no finer than `--health-interval` (3.26 s cold at a 2 s interval,
+  2.16 s at 1 s), where the spike's own 0.1 s loop reported 0.5 s.
 - **Date:** 2026-12-13
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0010 (remote management API — **Rejected**, remoteness belongs to the PaaS),
@@ -335,6 +341,31 @@ from `/proc/<pid>/cgroup`, with a trailing `/init.scope` stripped so a systemd c
 the leaf that actually holds the knobs (F1/F3 above). A skipped measurement must be LOUD: it is now
 a `bad`, and the final run is **7 pass, 0 fail**.
 
+**What building F5a then measured** (on this node, 2026-12-14):
+
+1. **The verb answered 0 for a workload that did not serve.** `container activate` on a stopped
+   workload returned in **0.09 s**, rc 0, with nothing listening — because `wait_until_healthy`
+   read the `healthy` the monitor had written BEFORE the stop. This is precisely the failure the
+   verb exists to prevent, since whatever called it splices a client onto the backend the moment it
+   returns. `start_container` now clears `health_state`, next to where F3 taught it to drop a
+   FinOps claim, and for the same reason: both describe a process that no longer exists.
+2. **Readiness is no finer than the probe interval, and the cost is measured, not assumed.** The
+   same cold activation took **3.26–3.36 s** with `--health-interval 2` and **2.16–2.25 s** with
+   `--health-interval 1`; the difference is exactly one interval. The spike's own loop polled at
+   0.1 s and reported 0.5 s, so **the verb is slower than the spike on purpose**: it waits for a
+   reading the monitor owns instead of inventing a second prober. An activated workload wants a
+   short interval, which is now what the manual example shows.
+3. **Three refusals, each measured with its own message**: no health probe at all, a `--listen` on
+   the port the workload publishes itself, and two names that sanitise onto one unit file.
+4. **The guardrail holds through the verb as it did through the spike**: after `--exit-idle`,
+   `service=inactive socket=active proxyd=0 armed=1`, with 3/3 cold activations served through the
+   public port and zero listeners on the backend before each.
+
+And a counting trap worth the line: `pgrep -f 'systemd-socket-proxyd'` matched the measuring
+shell's own command line and answered **2** with no proxy running, while `pgrep -x` refuses a name
+over 15 characters and answers **0** — which reads exactly like the guardrail holding. Counted by
+`comm` instead, in the spike script too.
+
 ### D6 — The fleet, the market and the bill are out of scope, by name
 
 Bin-packing across nodes, deciding to power a node down, spot/on-demand arbitrage, commitment
@@ -396,7 +427,7 @@ share the verb.
 | F4 ✅ | **Built 2026-12-13**: three tools, two new `EngineReads` methods, `Engine::finops_usage`/`finops_recommend`, and `finops::rows` moved into the adapter so the CLI and the agent read one shape | an unmetered node says `unmetered` and serves NO zero; the tool's rows are asserted equal to `finops::rows` over the same root; `finops.apply` without `confirm` is denied and starts nothing |
 | F5 | D5 — stop an idle workload, activate on first demand | **GO/NO-GO spike first**; no code until it reports |
 | F5 ✅ | **Spike reported 2026-12-13: GO**, `scripts/finops-f5-activation-spike.sh`. Owner decided the workload moves to a private port | a cold client served from a STOPPED workload; zero resident processes in the steady state; the engine's refusal of a held port measured, not assumed |
-| F5a | the activator as a VERB — `container activate` starts and waits for readiness — plus the socket/service unit writers, reusing `install_timer_unit` | the verb is idempotent and its readiness wait FAILS LOUDLY; a unit text test, as the timer units already have |
+| F5a ✅ | the activator as a VERB — `container activate` starts and waits for readiness — plus the socket/service unit writers, sharing `install_timer_unit`'s systemd plumbing | **BUILT 2026-12-14.** Idempotent through `start_verb`; the wait fails loudly; the socket and proxy texts are pinned by tests, and so are the timer units they share a writer with |
 | F5b | the opt-in and the port swap: remember the public port, republish on a private one, and show BOTH to the operator | the public port survives a stop/start round trip; `container ls` names the private port without hiding the public one |
 | F5c | the reclaim pass stops an opted-in idle workload, and `finops.*` reports it | a workload that did not opt in is never stopped; the stop is an event, and the activation is another |
 

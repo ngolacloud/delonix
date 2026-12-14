@@ -520,6 +520,7 @@ each one has its own <em>persistent</em> writable layer — writes survive
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix container &lt;COMMAND&gt;
 
 Lifecycle Commands:
+  activate     Start it and wait until it serves, idempotently
   checkpoint   Checkpoint a running container to disk with CRIU (Podman `container checkpoint`)
   clone        Create a new STOPPED container from an existing one&#x27;s configuration (Podman `container clone`)
   create       Create a container from an image WITHOUT starting it — the engine&#x27;s `docker create`

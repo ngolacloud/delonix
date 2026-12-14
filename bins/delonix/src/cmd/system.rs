@@ -1245,6 +1245,40 @@ struct TimerUnit<'a> {
     context: &'static str,
 }
 
+/// Where a unit of ours goes, and whether `systemctl` needs `--user`.
+///
+/// Rootless (the engine's normal mode) has no business writing to
+/// `/etc/systemd/system`, and could not: the unit goes under the invoking
+/// user's own `~/.config/systemd/user`, which is also the only place
+/// `systemctl --user` reads. Shared with the ACTIVATION units of ADR-0129 F5a,
+/// so the timer and the socket cannot land in different places on the same
+/// host.
+pub(crate) fn systemd_unit_dir() -> (std::path::PathBuf, bool) {
+    if runtime::is_rootless() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        (
+            std::path::PathBuf::from(home).join(".config/systemd/user"),
+            true,
+        )
+    } else {
+        (std::path::PathBuf::from("/etc/systemd/system"), false)
+    }
+}
+
+/// One `systemctl` call, in the scope [`systemd_unit_dir`] chose. `true` on a
+/// zero exit; a missing `systemctl` is a `false`, never a panic, because every
+/// caller has something to say when the units are written but not enabled.
+pub(crate) fn systemctl(user_mode: bool, args: &[&str]) -> bool {
+    let mut c = std::process::Command::new("systemctl");
+    if user_mode {
+        c.arg("--user");
+    }
+    c.args(args)
+        .status()
+        .map(|st| st.success())
+        .unwrap_or(false)
+}
+
 /// `--install-timer` / `--uninstall-timer`, for any [`TimerUnit`].
 ///
 /// Shared by `system regulate` and `system finops` rather than written twice:
@@ -1253,29 +1287,11 @@ struct TimerUnit<'a> {
 /// `the_regulate_timer_units_are_unchanged` pins the text the regulator already
 /// shipped so sharing this cannot have moved it.
 fn install_timer_unit(unit: &TimerUnit<'_>, install: bool, interval: u64) -> Result<()> {
-    let rootless = runtime::is_rootless();
-    let (dir, user_mode) = if rootless {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        (
-            std::path::PathBuf::from(home).join(".config/systemd/user"),
-            true,
-        )
-    } else {
-        (std::path::PathBuf::from("/etc/systemd/system"), false)
-    };
+    let (dir, user_mode) = systemd_unit_dir();
     let timer_unit = format!("delonix-{}.timer", unit.stem);
     let service = dir.join(format!("delonix-{}.service", unit.stem));
     let timer = dir.join(&timer_unit);
-    let systemctl = |args: &[&str]| -> bool {
-        let mut c = std::process::Command::new("systemctl");
-        if user_mode {
-            c.arg("--user");
-        }
-        c.args(args)
-            .status()
-            .map(|st| st.success())
-            .unwrap_or(false)
-    };
+    let systemctl = |args: &[&str]| -> bool { systemctl(user_mode, args) };
 
     if !install {
         systemctl(&["disable", "--now", &timer_unit]);
@@ -4020,6 +4036,82 @@ mod df_tests {
                 .filter(|r| !r.complete)
                 .map(|r| r.label.as_str())
                 .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// The text of the units `--install-timer` writes.
+///
+/// Promised by name in `install_timer_unit`'s own doc comment since ADR-0129
+/// F1 — and NOT WRITTEN until F5a, which is the whole reason that promise is
+/// worth keeping in a test and not in prose: the sharing it justifies (the
+/// regulator's units and the meter's, from one writer) is exactly the change
+/// that could have moved the regulator's text without anyone noticing.
+#[cfg(test)]
+mod timer_unit_text_tests {
+    use super::*;
+
+    fn regulate_unit(floor: u64) -> TimerUnit<'static> {
+        TimerUnit {
+            stem: "regulate",
+            written_by: "delonix system regulate --install-timer",
+            revert: "delonix system regulate --uninstall-timer",
+            service_description: "Delonix resource regulator (one decision)",
+            timer_description: "Delonix resource regulator",
+            exec_args: format!("system regulate --apply --once --floor {floor}"),
+            persistent_rationale:
+                "# A decision missed while the machine was off is not worth catching\n\
+                 # up on: pressure from last week is not pressure.",
+            context: "regulate timer",
+        }
+    }
+
+    #[test]
+    fn the_regulate_timer_units_are_unchanged() {
+        assert_eq!(
+            service_unit_text(&regulate_unit(128), "/usr/local/bin/delonix"),
+            "# Written by `delonix system regulate --install-timer`.\n\
+             # Revert: delonix system regulate --uninstall-timer\n\
+             [Unit]\n\
+             Description=Delonix resource regulator (one decision)\n\
+             \n\
+             [Service]\n\
+             Type=oneshot\n\
+             ExecStart=/usr/local/bin/delonix system regulate --apply --once --floor 128\n"
+        );
+        assert_eq!(
+            timer_unit_text(&regulate_unit(128), 60),
+            "# Written by `delonix system regulate --install-timer`.\n\
+             [Unit]\n\
+             Description=Delonix resource regulator every 60s\n\
+             \n\
+             [Timer]\n\
+             OnBootSec=60s\n\
+             OnUnitActiveSec=60s\n\
+             AccuracySec=1s\n\
+             # A decision missed while the machine was off is not worth catching\n\
+             # up on: pressure from last week is not pressure.\n\
+             Persistent=false\n\
+             \n\
+             [Install]\n\
+             WantedBy=timers.target\n"
+        );
+    }
+
+    /// `--apply` is the regulator's LICENCE TO WRITE, and `--once` is what
+    /// stops a timer's own service from looping forever beside the next fire.
+    /// Both live in `exec_args`, far from the text above, so they are asserted
+    /// where the unit actually carries them.
+    #[test]
+    fn the_timer_service_runs_once_and_is_allowed_to_write() {
+        let text = service_unit_text(&regulate_unit(256), "delonix");
+        let exec = text
+            .lines()
+            .find(|l| l.starts_with("ExecStart="))
+            .expect("the service has an ExecStart");
+        assert_eq!(
+            exec,
+            "ExecStart=delonix system regulate --apply --once --floor 256"
         );
     }
 }

@@ -222,7 +222,11 @@ for _ in $(seq 1 12); do
   [ "$(systemctl --user is-active "$NAME.service")" != "active" ] && break
   sleep 2
 done
-PROCS=$(pgrep -u "$(id -u)" -f 'systemd-socket-proxyd' 2>/dev/null | wc -l)
+# By COMM and not `pgrep -f`: the pattern would match this script's own command
+# line (the trap that once killed this session's shell), and `pgrep -x` cannot
+# match a name over 15 characters at all — it says so and answers 0, which reads
+# exactly like the guardrail holding.
+PROCS=$(ps -u "$(id -u)" -o comm= 2>/dev/null | grep -c 'proxyd')
 ARMED=$(ss -ltn | grep -c ":$PUBLIC ")
 note "service=$(systemctl --user is-active "$NAME.service") socket=$(systemctl --user is-active "$NAME.socket") proxyd_processes=$PROCS armed=$ARMED"
 if [ "$ARMED" = "1" ] && [ "$PROCS" = "0" ]; then

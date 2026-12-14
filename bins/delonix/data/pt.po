@@ -21575,6 +21575,79 @@ msgstr "o {name} corre sem tecto de memória e o seu pico em {window} é {max}: 
 msgid "not running"
 msgstr "não está a correr"
 
+msgid "Start it and wait until it serves, idempotently"
+msgstr "Arranca-o e espera até servir, de forma idempotente"
+
+msgid ""
+"Start it and wait until it serves, idempotently.\n"
+"\n"
+"The verb a systemd socket unit calls on the first packet, so an idle workload "
+"can be STOPPED and its memory given back while the port it serves on stays up "
+"(ADR-0129 F5). It answers 0 only once the health probe passes, because "
+"whatever called it splices a client's connection the moment it returns."
+msgstr ""
+"Arranca-o e espera até servir, de forma idempotente.\n"
+"\n"
+"É o verbo que uma unidade socket do systemd chama ao primeiro pacote, para que "
+"uma carga ociosa possa ser PARADA e a sua memória devolvida enquanto a porta "
+"onde serve fica de pé (ADR-0129 F5). Só responde 0 depois de a sonda de saúde "
+"passar, porque quem o chamou liga a ligação de um cliente no instante em que "
+"ele retorna."
+
+msgid "Seconds to wait for the health probe to pass before giving up LOUDLY"
+msgstr "Segundos à espera de que a sonda de saúde passe, antes de desistir EM VOZ ALTA"
+
+msgid "Write the socket + proxy units that call this verb on the first packet, and enable them"
+msgstr "Escreve as unidades socket + proxy que chamam este verbo ao primeiro pacote, e liga-as"
+
+msgid "Remove the units written by `--install-units`"
+msgstr "Remove as unidades escritas pelo `--install-units`"
+
+msgid "Address:port the socket unit holds while the workload is stopped (e.g. `127.0.0.1:8080`)"
+msgstr "Endereço:porta que a unidade socket segura enquanto a carga está parada (p. ex. `127.0.0.1:8080`)"
+
+msgid "Seconds the proxy stays after the last connection closes, before the socket re-arms alone"
+msgstr "Segundos que o proxy fica depois de a última ligação fechar, antes de o socket voltar a armar sozinho"
+
+msgid "activation units removed for {name}"
+msgstr "unidades de activação removidas para o {name}"
+
+msgid "no activation units were installed for {name}"
+msgstr "não havia unidades de activação instaladas para o {name}"
+
+msgid "activation armed at {listen}, forwarding to {backend}"
+msgstr "activação armada em {listen}, a encaminhar para {backend}"
+
+msgid "'{name}' publishes no tcp port: there is nothing for an activation proxy to forward to"
+msgstr "o '{name}' não publica porta tcp nenhuma: não há para onde um proxy de activação encaminhar"
+
+msgid "'{name}' publishes {count} tcp ports: an activation socket fronts exactly one"
+msgstr "o '{name}' publica {count} portas tcp: um socket de activação fica à frente de exactamente uma"
+
+msgid "'{name}' and '{other}' would share the unit file {stem}.socket: rename one of them"
+msgstr "o '{name}' e o '{other}' partilhariam o ficheiro de unidade {stem}.socket: mude o nome a um deles"
+
+msgid "'{name}' has no health probe, so activation cannot know when it serves: give it --health-cmd, --health-http or --health-tcp"
+msgstr "o '{name}' não tem sonda de saúde, logo a activação não pode saber quando ele serve: dê-lhe --health-cmd, --health-http ou --health-tcp"
+
+msgid "--listen '{listen}': expected an address and a port, as in 127.0.0.1:8080"
+msgstr "--listen '{listen}': esperava um endereço e uma porta, como em 127.0.0.1:8080"
+
+msgid "--listen holds {backend}, the port '{name}' publishes itself: the socket would take it at the next start — hold a different port"
+msgstr "o --listen segura {backend}, a porta que o próprio '{name}' publica: o socket tirava-lha no arranque seguinte — segure outra porta"
+
+msgid "systemd-socket-proxyd was not found under /usr/lib/systemd: install the systemd package that ships it, or activate this workload from your own front end"
+msgstr "o systemd-socket-proxyd não foi encontrado em /usr/lib/systemd: instale o pacote do systemd que o traz, ou active esta carga a partir da sua própria frente"
+
+msgid "start it and wait until the health probe passes — already running is a success"
+msgstr "arranca-o e espera até a sonda de saúde passar — já estar a correr é um sucesso"
+
+msgid "hold 8080 while it is stopped and start it on the first packet"
+msgstr "segura a 8080 enquanto ele está parado e arranca-o ao primeiro pacote"
+
+msgid "stop holding the port: the workload is on its own again"
+msgstr "deixa de segurar a porta: a carga volta a estar entregue a si mesma"
+
 msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never), and Build lets it build an Image"
 msgstr "spec.safety.allow '{value}': as acções que uma passagem pode fazer são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca), e Build deixa-a construir uma Image"
 

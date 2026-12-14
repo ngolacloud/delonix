@@ -898,6 +898,16 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["container commit", "container cp"],
     },
     Entry {
+        path: "container activate",
+        group: "Lifecycle",
+        examples: &[
+            ("start it and wait until the health probe passes — already running is a success", "delonix container activate web"),
+            ("hold 8080 while it is stopped and start it on the first packet", "delonix container activate web --install-units --listen 127.0.0.1:8080"),
+            ("stop holding the port: the workload is on its own again", "delonix container activate web --uninstall-units"),
+        ],
+        see_also: &["container start", "container healthcheck", "system finops"],
+    },
+    Entry {
         path: "container healthcheck",
         group: "Inspect",
         examples: &[
