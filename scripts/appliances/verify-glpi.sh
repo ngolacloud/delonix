@@ -14,7 +14,11 @@ IMG=${1:-$(ls -1t "$OUT"/glpi*.qcow2 2>/dev/null | grep -v -- '-check' | head -1
 [ -f "${IMG:-}" ] || { echo "!! no glpi image found (looked in $OUT)"; exit 1; }
 GLPI_VERSION=$(sed -n 's/^GLPI_VERSION=${GLPI_VERSION:-\(.*\)}$/\1/p' "$HERE/build-glpi.sh")
 AGENT_VERSION=$(sed -n 's/^GLPI_AGENT_VERSION=${GLPI_AGENT_VERSION:-\(.*\)}$/\1/p' "$HERE/build-glpi.sh")
-[ -n "$GLPI_VERSION" ] && [ -n "$AGENT_VERSION" ] || { echo "!! could not read the pinned versions from build-glpi.sh"; exit 1; }
+GRC_VERSION=$(sed -n 's/^GRC_VERSION=${GRC_VERSION:-\(.*\)}$/\1/p' "$HERE/build-glpi.sh")
+[ -n "$GLPI_VERSION" ] && [ -n "$AGENT_VERSION" ] && [ -n "$GRC_VERSION" ] || { echo "!! could not read the pinned versions from build-glpi.sh"; exit 1; }
+# The Lei 9/26 catalogue's rows, counted from the repository's CSV (not from the image).
+AO_ROWS=$(python3 -I -c 'import csv,sys; print(len(list(csv.reader(open(sys.argv[1], encoding="utf-8-sig"), delimiter=";"))) - 1)' "$HERE/glpi-grc-ao-lei-9-26.csv")
+[ "${AO_ROWS:-0}" -gt 0 ] || { echo "!! could not count the rows of glpi-grc-ao-lei-9-26.csv"; exit 1; }
 
 OVL="$OUT/glpi-verify-check.qcow2"; SEED="$OUT/.glpi-verify-seed.iso"
 LOG="$OUT/glpi-verify-serial.log"
@@ -76,6 +80,24 @@ runcmd:
     chk "native inventory is enabled in GLPI" "[ \"\$(Q \"SELECT value FROM glpi_configs WHERE context='inventory' AND name='enabled_inventory'\")\" = 1 ]"
     chk "sudoers drop-in gives delonix passwordless sudo" "grep -q 'delonix ALL=(ALL) NOPASSWD:ALL' /etc/sudoers.d/90-delonix"
 
+    # the GRC Manager plugin: the pinned release, installed and active, its
+    # pages served, and its public (session-less) pages off until enabled
+    chk "GRC Manager's files are @GRC_VERSION@" "grep -q \"'PLUGIN_GRCMANAGER_VERSION', '@GRC_VERSION@'\" $G/plugins/grcmanager/setup.php"
+    chk "GRC Manager is active in GLPI at @GRC_VERSION@" "[ \"\$(Q \"SELECT CONCAT(state,' ',version) FROM glpi_plugins WHERE directory='grcmanager'\")\" = '1 @GRC_VERSION@' ]"
+    chk "GRC Manager's risk register asks for a login, not an error" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 30 http://127.0.0.1/plugins/grcmanager/front/risk.php)\" = 302 ]"
+    GRC_CFG="SELECT value FROM glpi_configs WHERE context='plugin:grcmanager' AND name="
+    chk "GRC Manager has NIS2 on" "! Q \"\${GRC_CFG}'frameworks_disabled'\" | grep -q '\"nis2\"'"
+    chk "GRC Manager has NIS2 Portugal (DL 125/2025) on" "Q \"\${GRC_CFG}'frameworks_known'\" | grep -q '\"dl125_pt\"' && ! Q \"\${GRC_CFG}'frameworks_disabled'\" | grep -q '\"dl125_pt\"'"
+    AO_ID=$(Q "SELECT id FROM glpi_plugin_grcmanager_customframeworks WHERE name LIKE 'Angola%Lei n.º 9/26%'")
+    chk "GRC Manager has the Angola Lei n.º 9/26 framework (id ${AO_ID:-none})" "[ -n \"$AO_ID\" ]"
+    chk "the Lei 9/26 framework has its @AO_ROWS@ requirements, none removed" "[ \"\$(Q \"SELECT COUNT(*) FROM glpi_plugin_grcmanager_customrequirements WHERE plugin_grcmanager_customframeworks_id='$AO_ID' AND is_removed=0\")\" = @AO_ROWS@ ]"
+    chk "the Lei 9/26 framework is on" "Q \"\${GRC_CFG}'frameworks_known'\" | grep -q '\"custom_$AO_ID\"' && ! Q \"\${GRC_CFG}'frameworks_disabled'\" | grep -q '\"custom_$AO_ID\"'"
+    chk "a Lei 9/26 requirement keeps the law's text (art. 64.º, 180 days)" "Q \"SELECT description FROM glpi_plugin_grcmanager_customrequirements WHERE plugin_grcmanager_customframeworks_id='$AO_ID' AND code='64'\" | grep -q 'no prazo de 180 dias'"
+    chk "GRC Manager keeps the other optional frameworks off (DORA as the sample)" "Q \"\${GRC_CFG}'frameworks_disabled'\" | grep -q '\"dora\"'"
+    for pg in trustcenter.public.php supplierportal.php supplierreport.public.php whistleblowing.php mcp.php; do
+      chk "GRC Manager's public page $pg is off (404)" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 30 http://127.0.0.1/plugins/grcmanager/front/$pg)\" = 404 ]"
+    done
+
     # the point of shipping the agent: the machine shows up in its own GLPI
     systemctl restart glpi-agent >/dev/null 2>&1; glpi-agent --force >/dev/null 2>&1 &
     N=0
@@ -85,7 +107,7 @@ runcmd:
     say "GLPI-VERIFY DONE"
     poweroff
 EOF
-sed -i -e "s|@GLPI_VERSION@|$GLPI_VERSION|g" -e "s|@AGENT_VERSION@|$AGENT_VERSION|g" "$TMP/user-data"
+sed -i -e "s|@GLPI_VERSION@|$GLPI_VERSION|g" -e "s|@AGENT_VERSION@|$AGENT_VERSION|g" -e "s|@GRC_VERSION@|$GRC_VERSION|g" -e "s|@AO_ROWS@|$AO_ROWS|g" "$TMP/user-data"
 printf 'instance-id: glpi-verify-%s\nlocal-hostname: glpi-verify\n' "$$" > "$TMP/meta-data"
 cloud-localds "$SEED" "$TMP/user-data" "$TMP/meta-data"
 
