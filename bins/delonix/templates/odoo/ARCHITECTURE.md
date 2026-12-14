@@ -15,8 +15,10 @@ configurations that decide how the server runs.
                                    │
                   ┌────────────────┴────────────────┐
                   ▼                                 ▼
-            PostgreSQL (db service)        config/odoo.conf      (prod: baked
-                                           config/odoo-dev.conf   in / mounted)
+            PostgreSQL (db service)      config/odoo.conf         (prod: baked
+                                         config/odoo-staging.conf   in; the two
+                                         config/odoo-dev.conf       others are
+                                                                    mounted)
 ```
 
 ## What this project is today
@@ -28,10 +30,16 @@ business domain. The two decisions it does make:
   `Dockerfile`. `list_db = False` (no web database manager), `proxy_mode`,
   `without_demo`, `workers = 2` and the per-worker ceilings. `db_name` /
   `dbfilter` pin the deployment to one database.
+- **`config/odoo-staging.conf`** — the production shape with demo data allowed.
+  It exists because the alternative — staging on the dev config — cannot
+  reproduce the bugs staging is for: `dev_mode = all` forces `workers = 0`, and
+  with no workers there is no cron and no bus, so scheduled actions and
+  websocket notifications never run.
 - **`config/odoo-dev.conf`** — development, with `dev_mode = all` and therefore
-  `workers = 0`: autoreload has no second process to restart. To use it, mount
-  it in place of `config/odoo.conf` in `compose.yaml`'s `volumes:` — the line
-  is there with a comment saying so.
+  `workers = 0`: autoreload has no second process to restart.
+
+To use either, mount it in place of `config/odoo.conf` in `compose.yaml`'s
+`volumes:` — the line is there with a comment saying so.
 
 The stack comes up from `compose.yaml` alone; see [README.md](README.md).
 `addons/` is `COPY`-ed into the image and also bind-mounted by `compose.yaml`,

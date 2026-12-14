@@ -24,12 +24,14 @@ pub(crate) enum Asked<'a> {
     Flag(&'a str),
     /// `spec.ports` of the `kind: VirtualMachine` named here.
     Manifest(&'a str),
+    /// `delonix vm update <name> --publish-add …`.
+    Update(&'a str),
 }
 
 impl Asked<'_> {
     fn vm(self) -> String {
         match self {
-            Asked::Flag(n) | Asked::Manifest(n) => n.to_string(),
+            Asked::Flag(n) | Asked::Manifest(n) | Asked::Update(n) => n.to_string(),
         }
     }
 
@@ -40,6 +42,7 @@ impl Asked<'_> {
             Asked::Manifest(n) => {
                 format!("ports: [\"{alt}:{guest}\"]    # in the VirtualMachine '{n}'")
             }
+            Asked::Update(n) => format!("delonix vm update {n} --publish-add {alt}:{guest}"),
         }
     }
 }
@@ -47,7 +50,15 @@ impl Asked<'_> {
 /// The published ports a VM may be created with: every spec expanded and
 /// normalised, then checked against every other holder of its host port. The
 /// first conflict is refused by name, with the ways out; nothing is created.
-pub(crate) fn resolve(base: &Path, asked: Asked<'_>, specs: &[String]) -> Result<Vec<String>> {
+/// `own` are the canonical ports the VM itself holds already: a host port among
+/// them is busy on the host because the VM forwards it, not because someone
+/// else has it.
+pub(crate) fn resolve(
+    base: &Path,
+    asked: Asked<'_>,
+    specs: &[String],
+    own: &[String],
+) -> Result<Vec<String>> {
     let ports: Vec<String> = specs
         .iter()
         .map(|s| delonix_sdn::expand_publish_range(s).map_err(Error::from))
@@ -115,7 +126,7 @@ pub(crate) fn resolve(base: &Path, asked: Asked<'_>, specs: &[String]) -> Result
                 ],
             )));
         }
-        if delonix_sdn::host_port_busy(&bind, port, transport) {
+        if !holds(own, &hp) && delonix_sdn::host_port_busy(&bind, port, transport) {
             let who = delonix_sdn::host_port_owner_process(port)
                 .unwrap_or_else(|| super::po::t("another process").to_string());
             return Err(Error::Invalid(super::po::tf(
@@ -149,11 +160,85 @@ pub(crate) fn vm_holding(
         if Some(vm.name.as_str()) == except {
             continue;
         }
-        if holds(&vm.boot.published_ports, host_port) {
+        if vm
+            .held_ports()
+            .any(|p| holds(std::slice::from_ref(p), host_port))
+        {
             return Ok(Some(vm.name));
         }
     }
     Ok(None)
+}
+
+/// `vm update --publish-rm`/`--publish-add` (ADR-0130 D1): the VM's next set of
+/// published ports — its current one (a change already pending included)
+/// without what `rm` names, plus `add` checked like a create's — recorded at
+/// once. Returns the record and whether the change waits for the next boot.
+pub(crate) fn update(
+    base: &Path,
+    name: &str,
+    add: &[String],
+    rm: &[String],
+) -> Result<(delonix_compute::Vm, bool)> {
+    let vm = delonix_vm::status(base, name)?;
+    let mut next: Vec<String> = vm.next_published_ports().to_vec();
+    for r in rm {
+        let before = next.len();
+        next.retain(|p| !removes(r, p));
+        if next.len() == before {
+            return Err(Error::Invalid(super::po::tf(
+                "VM '{vm}' does not publish '{spec}' — `delonix describe vm {vm}` lists its ports",
+                &[("vm", name), ("spec", r)],
+            )));
+        }
+    }
+    let own: Vec<String> = vm.held_ports().cloned().collect();
+    let added = resolve(base, Asked::Update(name), add, &own)?;
+    for spec in &added {
+        let (_, hp, _, proto) = delonix_sdn::parse_publish_addr(spec)?;
+        let taken = next.iter().any(|p| {
+            delonix_sdn::parse_publish_addr(p).is_ok_and(|(_, h, _, pr)| h == hp && pr == proto)
+        });
+        if taken {
+            return Err(Error::Invalid(super::po::tf(
+                "port {hp}/{proto} is already published by VM '{vm}' — remove it first with `--publish-rm {hp}`",
+                &[("hp", &hp), ("proto", &proto), ("vm", name)],
+            )));
+        }
+        next.push(spec.clone());
+    }
+    Ok(delonix_vm::set_published_ports(base, name, next)?)
+}
+
+/// Whether the `--publish-rm` operand `r` names the canonical port `p`:
+/// `hostPort`, `hostPort/proto`, `hostIp:hostPort[/proto]` or the whole spec.
+/// A part it leaves out matches anything. **Pure.**
+fn removes(r: &str, p: &str) -> bool {
+    let Ok((addr, hp, gp, proto)) = delonix_sdn::parse_publish_addr(p) else {
+        return false;
+    };
+    let bind = delonix_sdn::publish_bind_addr(addr.as_deref());
+    let (rest, want_proto) = match r.rsplit_once('/') {
+        Some((rest, pr)) => (rest, Some(pr)),
+        None => (r, None),
+    };
+    if want_proto.is_some_and(|w| w != proto) {
+        return false;
+    }
+    let parts: Vec<&str> = rest.rsplitn(3, ':').collect();
+    match parts.as_slice() {
+        [h] => *h == hp.as_str(),
+        // `ip:host` or `host:guest`: the left side decides which.
+        [right, left] => {
+            if left.parse::<u16>().is_ok() {
+                *left == hp.as_str() && *right == gp.as_str()
+            } else {
+                *right == hp.as_str() && *left == bind.as_str()
+            }
+        }
+        [g, h, ip] => *g == gp.as_str() && *h == hp.as_str() && *ip == bind.as_str(),
+        _ => false,
+    }
 }
 
 /// Whether one of `ports` (canonical specs) publishes `host_port`.
@@ -316,6 +401,61 @@ mod tests {
         );
         assert_eq!(vm_holding(dir.path(), "18080", Some("web")).unwrap(), None);
         assert_eq!(vm_holding(dir.path(), "8000", None).unwrap(), None);
+    }
+
+    /// `--publish-rm` names a port by what the operator remembers of it; a
+    /// part left out matches anything, a part given must match.
+    #[test]
+    fn publish_rm_names_a_port_by_any_prefix_of_its_spec() {
+        let p = "127.0.0.1:8080:8000/tcp";
+        for r in [
+            "8080",
+            "8080/tcp",
+            "127.0.0.1:8080",
+            "127.0.0.1:8080/tcp",
+            "8080:8000",
+            "127.0.0.1:8080:8000/tcp",
+        ] {
+            assert!(removes(r, p), "{r} should name {p}");
+        }
+        for r in ["8000", "8080/udp", "0.0.0.0:8080", "8080:9000", "9090"] {
+            assert!(!removes(r, p), "{r} should not name {p}");
+        }
+    }
+
+    /// A port added while the VM runs is held at once, against everyone but
+    /// the VM itself (ADR-0130 D1, D3).
+    #[test]
+    fn a_pending_port_is_held_from_the_moment_it_is_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let st: delonix_state::JsonStore<delonix_compute::Vm> =
+            delonix_state::JsonStore::open(delonix_compute::vm::vms_root(dir.path(), "default"))
+                .unwrap();
+        let mut vm = delonix_compute::Vm::new(
+            "web".into(),
+            "/d".into(),
+            "/o".into(),
+            1,
+            "1G".into(),
+            "ingress".into(),
+            "tap".into(),
+            "52:54:00:00:00:01".into(),
+            String::new(),
+        );
+        vm.boot.published_ports = vec!["127.0.0.1:18080:8000/tcp".into()];
+        vm.pending_published_ports = Some(vec!["127.0.0.1:19090:9000/tcp".into()]);
+        st.save("web", &vm).unwrap();
+        assert_eq!(
+            vm_holding(dir.path(), "19090", None).unwrap().as_deref(),
+            Some("web"),
+            "the port the next boot publishes"
+        );
+        assert_eq!(
+            vm_holding(dir.path(), "18080", None).unwrap().as_deref(),
+            Some("web"),
+            "the port the running VM still forwards"
+        );
+        assert_eq!(vm_holding(dir.path(), "19090", Some("web")).unwrap(), None);
     }
 
     #[test]

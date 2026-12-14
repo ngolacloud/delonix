@@ -816,6 +816,13 @@ pub fn update(
     engine(base, ns)?.update(name, vcpus, memory, wait)
 }
 
+/// `vm update --publish-add/--publish-rm` (ADR-0130 D1); see
+/// `VmEngine::set_published_ports`.
+pub fn set_published_ports(base: &Path, name: &str, ports: Vec<String>) -> Result<(Vm, bool)> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.set_published_ports(name, ports)
+}
+
 /// One extra disk/NIC change (`vm update --disk-add/--nic-add/--disk-rm/
 /// --nic-rm`, ADR-0068 D7/D10); see `VmEngine::change_device`.
 pub fn change_device(

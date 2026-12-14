@@ -69,12 +69,70 @@ spec:
       - { type: local,   databases: [all],      roles: [postgres], method: peer }
 
   parameters:
-    # Odoo opens a connection per worker and holds it; `max_connections` is sized
-    # for workers × cron threads with room for a dump, not left at the default.
-    max_connections: "150"
-    shared_buffers: 512MB
-    work_mem: 16MB
-    wal_level: replica
+    # THE HOST THESE NUMBERS ASSUME: ~8GiB of RAM, dedicated to this database.
+    # It has to be written down because `kind: DatabaseServer` has no memory
+    # field — ADR-0131 declares version, topology, storage, parameters, roles,
+    # access and backup, and nothing that says how large the machine is. So a
+    # `shared_buffers` here is a number without a denominator unless the
+    # denominator is stated. Scale all of them together:
+    #
+    #   shared_buffers        ~25% of RAM
+    #   effective_cache_size  ~75% of RAM — a PLANNER HINT, not an allocation
+    #   work_mem              per sort/hash NODE, so the ceiling is
+    #                         max_connections * nodes * work_mem; 150 * 16MB is
+    #                         already 2.4GiB before a single query nests two
+    #                         sorts. Raise it per session, not here, for the
+    #                         one report that needs it.
+    #   maintenance_work_mem  taken PER autovacuum worker as well as per
+    #                         VACUUM/CREATE INDEX
+    #
+    # WHICH EDITS COST A RESTART. ADR-0131 names `shared_buffers`,
+    # `max_connections` and `wal_level` as restart-class — applied inside
+    # `maintenanceWindow` and refused outside it — and `work_mem`, `log_*`,
+    # `statement_timeout`, `autovacuum_naptime` as live. For everything else
+    # the authority is PostgreSQL's own `context` column in `pg_settings`, and
+    # the comment on each line below carries it as MEASURED on postgres 16:
+    # `postmaster` means a restart, `sighup` a reload, `user` live.
+
+    # Sized for Odoo's own ceiling (config/odoo.conf's db_maxconn arithmetic)
+    # with room left for a dump, a replica and a superuser session.
+    max_connections: "150"            # postmaster — restart (default 100)
+    shared_buffers: 2GB               # postmaster — restart; 25% of the 8GiB
+                                      # above (the default is 128MB)
+    effective_cache_size: 6GB         # user — live. A planner hint; the
+                                      # default 4GB is a guess that is wrong
+                                      # in either direction depending on host
+    work_mem: 16MB                    # user — live (default 4MB)
+    maintenance_work_mem: 512MB       # user — live (default 64MB), and taken
+                                      # per autovacuum worker: there are 3
+
+    # WAL. `replica` is what `backup.pitr` below needs: at `minimal` the WAL
+    # does not carry enough to replay, so point-in-time recovery stops being
+    # possible and the nightly base backup becomes the whole story.
+    wal_level: replica                # postmaster — restart (already the
+                                      # default; stated because pitr needs it)
+    wal_buffers: 16MB                 # postmaster — restart (default 4MB)
+    min_wal_size: 1GB                 # sighup — reload (default 80MB)
+    max_wal_size: 4GB                 # sighup — reload (default 1GB); bigger
+                                      # means fewer checkpoints and more disk
+                                      # held under `storage.size` above
+
+    # 1.1 says the storage has no seeking head. It is right for the `data` pool
+    # when that pool is NVMe or SSD and WRONG when it spins — and the pool's
+    # driver is not visible from here (ADR-0067: a manifest carries the pool's
+    # NAME, the administrator's storage-pools.yaml carries what it is made of),
+    # so this is the one value you cannot verify from this file alone.
+    random_page_cost: "1.1"
+
+    # Odoo churns a handful of tables far harder than the rest, and the
+    # PostgreSQL default is 0.2 — it waits for 20% of a table to be dead before
+    # vacuuming it, which on a large table means a great deal of bloat before
+    # anything happens. 0.05 is a global compromise; the aggressive 0.01 that the tuning
+    # tables recommend belongs on the few tables that need it, and per ADR-0131
+    # per-table settings are the application's to make, not this document's.
+    # Find them in `pg_stat_user_tables` (n_dead_tup, last_autovacuum) rather
+    # than from a list someone posted.
+    autovacuum_vacuum_scale_factor: "0.05"
 
   roles:
     - name: odoo

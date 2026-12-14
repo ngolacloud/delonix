@@ -59,9 +59,14 @@ services:
         condition: service_healthy
     volumes:
       # Prod-shaped config + custom addons, bind-mounted (edit on the host, no
-      # rebuild). For Odoo's live reload while developing (`dev_mode = all`:
-      # a .py edit restarts the server, XML/QWeb are re-read on each request),
-      # mount ./config/odoo-dev.conf here instead of ./config/odoo.conf.
+      # rebuild). Three siblings live in ./config, and you swap THIS line:
+      #   odoo.conf          production (this one)
+      #   odoo-staging.conf  production shape, demo data allowed, no dev_mode
+      #   odoo-dev.conf      Odoo's own live reload (`dev_mode = all`: a .py
+      #                      edit restarts the server, XML/QWeb are re-read on
+      #                      each request) and therefore workers = 0
+      # After swapping: `delonix compose down && delonix compose up`, then
+      # `SMOKE_PROFILE=<prod|staging|dev> scripts/smoke.sh`.
       - ./config/odoo.conf:/etc/odoo/odoo.conf:ro
       - ./addons:/mnt/extra-addons:ro
       - odoo-data:/var/lib/odoo
@@ -75,8 +80,57 @@ services:
   db:
     image: postgres:16            # Odoo 20 refuses anything older (MIN_PG_VERSION = 16)
     restart: always
+    # 512m is what the tuning below has to fit inside, and it is the number to
+    # change FIRST when this box becomes a real production database. Every
+    # PostgreSQL tuning table on the internet is written for a dedicated
+    # server; here PostgreSQL shares a host with Odoo, which the sizing note in
+    # config/odoo.conf gives 2 * 2.5GiB of worker ceiling.
     mem_limit: 512m
     cpus: 1.0
+    # Only two parameters are set, and neither costs memory — which is the
+    # whole point:
+    #
+    #   effective_cache_size  A PLANNER HINT, not an allocation: how much of
+    #                         this database the OS is likely to have cached.
+    #                         The default is 4GB, which inside a 512m container
+    #                         is wrong by a factor of eight, and a planner that
+    #                         believes it will prefer index scans over the
+    #                         sequential scans that are actually cheaper here.
+    #                         Keep it at roughly (mem_limit - shared_buffers).
+    #   random_page_cost      Defaults to 4.0, a number chosen for a disk with
+    #                         a seeking head. 1.1 is the SSD/NVMe value. If the
+    #                         volume behind db-data spins, put 4.0 back.
+    #
+    # WHAT IS DELIBERATELY NOT HERE, and why — the four terms have to add up to
+    # less than mem_limit, so raise them together or not at all:
+    #
+    #   shared_buffers            left at the image's 128MB, which is already
+    #                             25% of 512m. The commonly-posted "1GB for a
+    #                             4GB server" is DOUBLE this container's whole
+    #                             limit: PostgreSQL would be OOM-killed, not
+    #                             slow.
+    #   work_mem                  left at 4MB. It is charged PER SORT OR HASH
+    #                             NODE, not per connection, so the worst case
+    #                             is max_connections * nodes * work_mem — with
+    #                             the 100 connections this server allows, 4MB
+    #                             already reaches 400MB+ in theory.
+    #   maintenance_work_mem      left at 64MB, and note autovacuum takes it
+    #                             PER WORKER: `autovacuum_max_workers` is 3,
+    #                             so 3 * 64MB = 192MB of the 512m — which is
+    #                             also why the aggressive
+    #                             autovacuum_vacuum_scale_factor = 0.01 that
+    #                             the tuning tables recommend belongs on a
+    #                             bigger box (and, per ADR-0131, per-table
+    #                             rather than globally).
+    #   max_connections           left at 100, the image default. Odoo's
+    #                             ceiling is kept under it by db_maxconn = 8
+    #                             (see config/odoo.conf for that arithmetic).
+    #
+    # The declared form of all this, for when the database is not a container
+    # on your laptop, is the `parameters` block in database.yaml.
+    command: ["postgres",
+              "-c", "effective_cache_size=384MB",
+              "-c", "random_page_cost=1.1"]
     # POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB come from .env. The SAME
     # password feeds Odoo's PASSWORD above — one secret, rotated in one place.
     env_file: [.env]
