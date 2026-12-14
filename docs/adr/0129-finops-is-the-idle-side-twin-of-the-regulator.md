@@ -1,7 +1,7 @@
 # ADR-0129: Native FinOps is the idle-side twin of the regulator — a meter, not a bill
 
-- **Status:** **Accepted 2026-12-13** (by the owner) — the decisions below are taken. **F1, F2 and
-  F3 BUILT** (2026-12-13). **F1 BUILT**
+- **Status:** **Accepted 2026-12-13** (by the owner) — the decisions below are taken. **F1, F2, F3
+  and F4 BUILT** (2026-12-13). **F1 BUILT**
   (2026-12-13): the bounded ledger, `delonix system finops`, the two `config.json` keys and the
   sweep, measured live on this node's six running workloads. Building it uncovered and fixed a
   defect in how consumption is read at all — the meter was reading the init's cgroup, which on a
@@ -13,8 +13,12 @@
   corrupting each other's memory of the original value. Building it uncovered a second, larger
   instance of F1's defect: the REGULATOR was turning its knobs on the init's cgroup too, which on a
   systemd container means it read 36 % of the resident set and would have throttled systemd while
-  leaving the units untouched (D4). F4 and F5 remain, each its own PR; F5 (stop an idle workload
-  and activate it on demand) is gated on a GO/NO-GO spike and is not promised by this ADR.
+  leaving the units untouched (D4). **F4 BUILT** (2026-12-13): `finops.usage` and
+  `finops.recommend` at `Read`, `finops.apply` at `Disruptive`, each carrying ADR-0128's
+  `RISK`/`Cost:` description discipline even though that ADR's own branch has not reached this line
+  yet — the port of #1406 into `develop` must add the three names to `RECORD_FREE`, which is where
+  they belong because they publish quantities keyed by id and name and no container record. F5
+  remains, gated on a GO/NO-GO spike and not promised by this ADR.
 - **Date:** 2026-12-13
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0010 (remote management API — **Rejected**, remoteness belongs to the PaaS),
@@ -292,6 +296,31 @@ and already warns, in its own body, that one sample is not a series; it is the e
 ADR gives a real answer to. The agent explains and proposes; the deterministic pass decides and
 acts.
 
+**What building F4 added** (2026-12-13):
+
+- **`finops.apply` runs the VERB, it does not reach for the knobs.** It spawns
+  `delonix system finops --reclaim --apply --output json`, which means the arbiter, the claims
+  directory and the event log are the same ones a timer would use. An MCP tool that wrote
+  `cpu.weight` itself would be a second writer of the thing D4 exists to arbitrate.
+- **`unmeasured` is the field the description is written against.** An agent that cannot tell
+  «idle» from «never metered» will confidently recommend shrinking a workload nobody has measured,
+  so the usage document carries a `metering` line that says, in words, whether anything writes the
+  ledger on this node at all, and a row of an unmetered workload carries NO `core_seconds` key
+  rather than a zero.
+- **The two halves of `recommend` answer different questions, and the tool says so.** A `DLX-FIN`
+  finding is about a DECLARED ceiling that only a human or a manifest can change; `plan` is what
+  `finops.apply` would turn. Nothing applies a resize — not this tool, not any tool — and an agent
+  that conflated the two would promise one.
+- **One shape for the rows.** `finops::rows` moved from the CLI into `delonix_linux::finops`, and a
+  test asserts the tool's rows equal that function's output over the same root. Written twice they
+  would drift, and an agent reading different numbers from the operator is the drift that matters
+  most.
+- **`finops.apply` is `Disruptive` and not `SafeWrite`**, although both knobs are soft and
+  reversible: it changes how a RUNNING workload is scheduled, and the point of the level is that
+  the operator decides that. The refusal text tells the model to report the plan and wait, never
+  to resend the call with `confirm: true` on its own initiative — ADR-0128 D3's reasoning, applied
+  to a tool ADR-0128 never saw.
+
 ### D8 — `finops` is a verb of its own, not a flag on `regulate`
 
 Tempting to add `--idle` to `system regulate`, since it is the same machine. Rejected: the
@@ -310,6 +339,7 @@ share the verb.
 | F3 | D4 — reclaim and restore on the soft knobs, with the shared arbiter | a test that proves the regulator never memoises a squeezed value as the original |
 | F3 ✅ | **Built 2026-12-13**: `finops_reclaim.rs`, `system finops --reclaim [--apply]`, the arbiter inside `cmd_regulate`, the fast out on `container exec`, the forget on `container start` | `regulator_never_memoises_a_squeezed_value` reproduces the defect and then closes it; mutation-proven (`yield_to_regulator` stubbed out ⇒ that test alone fails) |
 | F4 | D7 — `finops.*` on the MCP, classified in `TOOL_RISK` | ADR-0128's `redaction_covers_every_record_bearing_tool` and description gate |
+| F4 ✅ | **Built 2026-12-13**: three tools, two new `EngineReads` methods, `Engine::finops_usage`/`finops_recommend`, and `finops::rows` moved into the adapter so the CLI and the agent read one shape | an unmetered node says `unmetered` and serves NO zero; the tool's rows are asserted equal to `finops::rows` over the same root; `finops.apply` without `confirm` is denied and starts nothing |
 | F5 | D5 — stop an idle workload, activate on first demand | **GO/NO-GO spike first**; no code until it reports |
 
 ## Alternatives considered

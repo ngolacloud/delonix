@@ -1,0 +1,113 @@
+# database.yaml — this project's PostgreSQL, declared instead of hand-run.
+#
+# ⚠️  NOT APPLYABLE YET. `kind: DatabaseServer`, `kind: Database` and
+#     `kind: DatabasePooler` are decided (ADR-0131, accepted 2026-12-14) and
+#     **not built**: the Kind catalog holds 36 Kinds and none of these three, so
+#     `delonix stack apply -f database.yaml` refuses the document today. This
+#     file ships now because the odoo template is the only one in this repo whose
+#     primary database is PostgreSQL, and because the shape is worth reviewing
+#     before the code exists rather than after. When the Kinds land, the commands
+#     below are the ones that apply it:
+#
+#       delonix stack apply -f database.yaml      # the server and the database
+#       delonix describe databaseservers __NAME__-pg
+#
+#     A major version change is deliberately not among them. Changing `version`
+#     from 16 to 17 is refused in place, because it is neither an edit nor a
+#     recreate but a procedure (`pg_upgrade`, or logical replication and a
+#     switchover); the engine will carry a separate command for it, and the
+#     refusal you get names that command when the day comes.
+#
+# What this replaces: the `db:` service in compose.yaml (`postgres:16`, the
+# `db-data` volume, `pg_isready -U odoo -d postgres`). Compose stays the way to
+# run the whole project on one machine; this document is how the database is
+# declared when it outlives the compose file — its storage, its backups and who
+# may connect.
+#
+# Two things measured in this template that shaped the document:
+#
+#   1. **Odoo creates its own database.** `.env.tmpl` keeps `POSTGRES_DB=postgres`
+#      and says so, and `config/odoo.conf` sets `db_name = __NAME__` with
+#      `list_db = False`. So the `kind: Database` below declares the database
+#      Odoo expects to find; with `list_db = True` (config/odoo-dev.conf) Odoo
+#      wants to create databases itself, and the `odoo` role then needs CREATEDB.
+#      **ADR-0131's `roles` block has no `createdb` field** — this template is the
+#      first case that needs one, and the field is deliberately NOT invented here.
+#   2. **Odoo 20 refuses PostgreSQL older than 16** (`MIN_PG_VERSION = 16`, quoted
+#      in compose.yaml), so `version` is pinned at 16 rather than left to drift.
+#
+# No `kind: DatabasePooler` is shipped. Odoo holds server-side cursors and session
+# state, and whether it tolerates transaction-mode pooling is not something this
+# repo has measured — so the template ships no guess. Add one deliberately, in
+# session mode, after measuring it.
+
+apiVersion: data.delonix.io/v1beta1
+kind: DatabaseServer
+metadata:
+  name: __NAME__-pg
+  labels:
+    app.delonix.io/owner: __NAME__
+    data.delonix.io/classification: pii     # Odoo holds partners, employees, payroll
+    data.delonix.io/criticality: tier-1
+spec:
+  driver: postgres
+  version: "16"                             # Odoo 20 refuses anything older;
+                                            # a major bump is a procedure, not an edit
+  backend: engine
+  mode: single                              # single | cluster | sharded
+
+  storage:
+    pool: data                              # kind: StoragePool — a NAME only (ADR-0067)
+    size: 50Gi                              # grow-only
+    # `wal: { pool: nvme, size: 10Gi }`     # a WAL on its own device, when there is one
+
+  access:
+    defaultPolicy: reject
+    tls: required
+    rules:
+      - { type: hostssl, databases: [__NAME__], roles: [odoo], from: pod-cidr, method: scram-sha-256 }
+      - { type: local,   databases: [all],      roles: [postgres], method: peer }
+
+  parameters:
+    # Odoo opens a connection per worker and holds it; `max_connections` is sized
+    # for workers × cron threads with room for a dump, not left at the default.
+    max_connections: "150"
+    shared_buffers: 512MB
+    work_mem: 16MB
+    wal_level: replica
+
+  roles:
+    - name: odoo
+      login: true
+      superuser: false
+      passwordSecret: __NAME__-pg-odoo-pw   # kind: Secret — the SAME secret Odoo reads
+      connectionLimit: 100
+      settings:
+        idle_in_transaction_session_timeout: 60s
+
+  maintenanceWindow: { day: sunday, start: "02:00", duration: 2h, timezone: Africa/Luanda }
+
+  backup:
+    schedule: "0 2 * * *"
+    retention: 14d
+    destination: { bucketRef: { name: __NAME__-backups } }   # kind: Bucket
+    pitr: true
+    # A backup nobody restored is not a backup: this verifies one every week.
+    verify: { schedule: "0 4 * * 0", method: pg_verifybackup+amcheck }
+
+---
+apiVersion: data.delonix.io/v1beta1
+kind: Database
+metadata:
+  name: __NAME__
+spec:
+  serverRef: { name: __NAME__-pg }
+  dbName: __NAME__                          # what config/odoo.conf's `db_name` expects
+  owner: odoo                               # a role the server declares
+  encoding: UTF8
+  locale:
+    provider: icu
+    collation: pt-AO-x-icu
+  # Odoo installs its own extensions on first start; `unaccent` is the one it
+  # asks a superuser for, so it is declared here instead.
+  extensions: [unaccent]

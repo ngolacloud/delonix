@@ -90,6 +90,14 @@ impl delonix_mcp::EngineReads for EnginePorts {
         self.0.host_resources()
     }
 
+    fn finops_usage(&self) -> Value {
+        self.0.finops_usage()
+    }
+
+    fn finops_recommend(&self) -> Value {
+        self.0.finops_recommend()
+    }
+
     fn dash_summary(&self) -> Value {
         // Cheap: no per-container netns reads, no disk walk (the two false flags).
         serde_json::to_value(self.0.dash_summary(false, false)).unwrap_or(Value::Null)

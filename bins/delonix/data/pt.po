@@ -21463,6 +21463,9 @@ msgstr "PORQUE NÃO"
 msgid "restarted in window"
 msgstr "reiniciou na janela"
 
+msgid "never metered"
+msgstr "nunca medido"
+
 msgid "needs a second sample"
 msgstr "falta uma segunda amostra"
 
