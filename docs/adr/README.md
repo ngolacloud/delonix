@@ -142,6 +142,9 @@ never rewritten — supersede them with a new one.
 | [0130](0130-a-vm-publishes-a-port-on-the-host.md) | A VM publishes a port on the host, the way a container does | **Accepted** (2026-12-14, by the owner) — `vm create --publish` and `spec.ports` (host IP `127.0.0.1` by default, a change at the next boot), one mechanism per network mode, each proved in a throwaway VM; what ADR-0127's `target: vm` needs. Nothing built |
 
 | [0133](0133-where-a-database-runs-and-where-its-data-lives.md) | Where a database runs and where its data lives — placement is declared, and a placement that cannot meet the declared guarantee is refused | **Proposed** (2026-12-14) — nothing built; extends ADR-0131 with `placement` and `storage.requires`, with all six decisions (P1–P6) answered |
+| [0134](0134-the-apply-is-parallel-within-a-kind-and-ordered-between-kinds.md) | The apply is parallel within a Kind and ordered between Kinds — with a budget, and self-healing by repetition | **Proposed** (2026-12-14) — nothing built; the locks it needed already existed, what was missing was parallelism; all six decisions (O1–O6) answered |
+
+| [0132](0132-a-failover-watchdog-is-a-supervisor-per-server-not-a-daemon.md) | A failover watchdog is a supervisor per server, not a daemon — and it fences by the address it owns | **Proposed** (2026-12-14) — nothing built; the evidence ADR-0021 asked for before any resident process, with all six of the owner's decisions (W1–W6) answered |
 
 ## Roadmap (from `AGENTS.md` "Universal Runtime" — each phase needs its own accepted ADR)
 
