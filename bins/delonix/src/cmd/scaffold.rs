@@ -4022,7 +4022,7 @@ mod tests {
                 .unwrap();
             assert!(compose.contains("    mem_limit: "), "{tpl}: no mem_limit");
             assert!(compose.contains("    cpus: "), "{tpl}: no cpus");
-            if files.iter().any(|(rel, _, _)| *rel == "VMfile") {
+            if files.iter().any(|(rel, _, _)| *rel == "artifacts/VMfile") {
                 assert!(
                     compose.contains("    read_only: true\n"),
                     "{tpl}: not read-only"
@@ -5012,7 +5012,7 @@ mod tests {
     }
 
     /// Every application template (go, node, nestjs, nextjs, fastapi, django, laravel)
-    /// includes VM support: a VMfile, vm.yaml, cloud-init/user-data, and .delonixignore.
+    /// includes VM support: artifacts/VMfile, vm.yaml, artifacts/cloud-init/user-data, and .delonixignore.
     /// This allows `delonix vm image build` to work out-of-the-box.
     #[test]
     fn every_application_template_supports_vm_build() {
@@ -5028,14 +5028,16 @@ mod tests {
 
             // Check for VMfile
             assert!(
-                files.iter().any(|(p, _, _)| *p == "VMfile"),
-                "template {name} missing VMfile"
+                files.iter().any(|(p, _, _)| *p == "artifacts/VMfile"),
+                "template {name} missing artifacts/VMfile"
             );
 
             // Check for cloud-init/user-data
             assert!(
-                files.iter().any(|(p, _, _)| *p == "cloud-init/user-data"),
-                "template {name} missing cloud-init/user-data"
+                files
+                    .iter()
+                    .any(|(p, _, _)| *p == "artifacts/cloud-init/user-data"),
+                "template {name} missing artifacts/cloud-init/user-data"
             );
 
             // Check for .delonixignore
