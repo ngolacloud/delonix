@@ -1,6 +1,7 @@
 # ADR-0133: Where a database runs and where its data lives — placement is declared, and a placement that cannot meet the declared guarantee is refused
 
-- **Status:** Proposed (2026-12-14) — written for the owner to decide; nothing built.
+- **Status:** Proposed (2026-12-14) — nothing built; **P1–P6 all answered** on 2026-12-14. The
+  owner delegated them to the engineering judgement recorded below; each stays his to overturn.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar
 - **Extends:** ADR-0131 (`DatabaseServer`, `Database`, `DatabasePooler` — this ADR adds two
@@ -133,27 +134,39 @@ DatabaseServer/shop-pg
     satisfied by: fast-rbd (replicated, 0.9ms), nvme-local (local, 0.3ms)
 ```
 
-## Open decisions — the owner's
+## Decisions answered
 
-- **P1 — `runtime: vm` in v1, or after `runtime: container` is proved?** Recommended: specified
-  here, built after F4 of ADR-0131. The field's shape must be fixed now, while nobody writes
-  these documents; the VM path is the larger build.
-- **P2 — does a `requires` that stops being met refuse the next apply, or only report drift?**
-  Recommended: report, and refuse only changes that depend on it. Refusing every apply on a
-  degraded Ceph cluster would block the very change that fixes it.
-- **P3 — `minIops` and `maxCommitLatency` as fields, or a named class** (`gold`, `silver`)
-  defined once by the administrator? A class is shorter and lets the administrator move the
-  numbers; raw numbers are honest about what is being promised. This repo has refused
-  indirection before, and it has also refused a number the author gets to choose.
-- **P4 — what satisfies `durability: replicated`**: the driver's own replication only, or also a
-  `zfs`/`btrfs` pool on a host with redundancy the administrator declares? The second trusts a
-  declaration this engine cannot verify.
-- **P5 — a pool with no measurement**: refuse any `requires` against it, or probe it on the spot
-  at apply time? Probing takes seconds and writes to the pool.
-- **P6 — does `placement` belong on `DatabaseServer` alone, or is it the start of a field every
-  Kind that runs something will want?** The honest answer is probably the second, and that makes
-  it a bigger ADR than this one. Recommended: keep it on `DatabaseServer` here, and let the
-  generalisation be its own decision rather than a side effect.
+Answered 2026-12-14 on the owner's instruction, and written into the decision above. Five of the
+six had a recommendation already; **P3**, **P4** and **P5** did not, and their reasoning is
+spelled out because the choice was not obvious.
+
+- **P1 — `runtime: vm` is specified here and built after ADR-0131's F4.** The shape must be
+  fixed while nobody writes these documents; the VM path is the larger build and does not block
+  the container one.
+- **P2 — a `requires` that stops being met reports drift**, and refuses only the changes that
+  depend on it. Refusing every apply on a degraded Ceph cluster would block the very change that
+  repairs it, which is the opposite of resilience.
+- **P3 — raw numbers in v1; a named class later, as a pure alias.** A class (`gold`, `silver`) is
+  an indirection whose meaning drifts per host, and «gold» in one data centre is not «gold» in
+  the next — yet the plan has to print numbers anyway, because a refusal without a number is an
+  argument. So the numbers are the contract, and a class, when it comes, resolves to them at load
+  and prints as them. Shortening the document is worth doing after there are enough pools to name,
+  not before.
+- **P4 — only the driver's own replication satisfies `durability: replicated`.** A `zfs` or
+  `btrfs` pool on a host whose redundancy the administrator declares stays `local`, with the
+  declaration recorded as an annotation and not as a guarantee. The reason is the whole point of
+  this ADR: `requires` exists to replace a claim nobody checked with a measurement, so accepting
+  an unverifiable claim inside it would reintroduce exactly what it removes. A host with RAID
+  underneath is still one failure domain for anything that takes the host away.
+- **P5 — a pool with no measurement refuses any `requires`**, and the administrator runs the
+  probe explicitly (`delonix storage probe <pool>`). Probing at apply time writes to the pool and
+  makes the duration of an apply depend on a device nobody chose to exercise at that moment; a
+  database's apply is the worst place to discover that a probe takes forty seconds. The refusal
+  names the command, so the path forward is in the error.
+- **P6 — `placement` stays on `DatabaseServer` in this ADR.** The generalisation to every Kind
+  that runs something is almost certainly right and is deliberately not decided here: it would be
+  a field on the whole catalog, and it deserves to be a decision rather than a side effect of a
+  database ADR.
 
 ## Phases
 
