@@ -364,7 +364,20 @@ pub fn sample(containers: &[Container], window: std::time::Duration) -> Vec<Work
         .into_iter()
         .map(|(i, delta)| {
             let c = &containers[i];
-            let cgroup = crate::live_cgroup(c);
+            // The container's OWN leaf, not wherever its init happens to sit
+            // (ADR-0129 D4 — measured on `kindest/node:v1.37.0`, 2026-12-13).
+            //
+            // Both knobs this module turns are HIERARCHICAL: written on a
+            // cgroup they govern its whole subtree. A container that runs
+            // systemd keeps its init in `init.scope` and every unit in a
+            // SIBLING cgroup, so `live_cgroup` points at a directory holding
+            // pid 1 alone. Measured there: `memory.current` 41 484 288 against
+            // the leaf's 116 109 312 — 36% of the real resident set — and a
+            // `cpu.weight` written there would have throttled systemd while
+            // leaving `kubelet.slice`, where all the work is, untouched. For
+            // every container that does NOT manage cgroups the two paths are
+            // the same string, so nothing else changes.
+            let cgroup = crate::accounting_cgroup(c);
             Workload {
                 id: c.id.clone(),
                 name: c.name.clone(),

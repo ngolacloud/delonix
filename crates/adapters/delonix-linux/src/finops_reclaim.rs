@@ -1,0 +1,716 @@
+//! Giving an idle workload's share back to the pool, and giving it back to the
+//! workload the moment it works again (ADR-0129 D4).
+//!
+//! This is `regulate.rs` pointed the other way. Same two SOFT knobs, same
+//! memo-backed restore, same daemonless one-shot pass — and two inversions:
+//!
+//! | | `regulate` | here |
+//! |---|---|---|
+//! | trigger | the HOST is stalling | this WORKLOAD is idle |
+//! | objective | protect the neighbour | return the share to the pool |
+//! | evidence | the last sixty seconds | an hour of ledger (ADR-0129 F2) |
+//!
+//! **Only the soft knobs, and that is what makes automating this acceptable.**
+//! `cpu.weight` is a SHARE: an idle workload that wakes on an uncontended host
+//! still gets the whole machine, so the worst case of a wrong idle verdict is
+//! fair scheduling. `memory.high` reclaims page cache and *slows*; it never
+//! kills. `memory.max`, the `cpus` ceiling and the process itself are not
+//! touched here, ever.
+//!
+//! **Slow in, fast out.** A squeeze needs an hour of evidence
+//! ([`crate::finops_advice`]'s `DLX-FIN-006`); a release needs ONE interval of
+//! work. That asymmetry is deliberate and is the same shape as the regulator's
+//! two-threshold hysteresis: being wrong about idleness must cost a moment of
+//! fair scheduling, never a slow workload that nobody notices for an hour.
+//!
+//! And the mechanism does not hide its own signal: squeezing `cpu.weight`
+//! changes a SHARE, not consumption, so the ledger keeps reading the same
+//! core-seconds and the next pass can still see the workload wake up.
+//!
+//! # The arbiter, and the defect it exists for
+//!
+//! Both passes write the same two cgroup files, and leaving that uncoordinated
+//! has a concrete, nameable defect: [`crate::regulate::apply`] memoises *the
+//! value it found* as the original. If a FinOps squeeze got there first, the
+//! regulator records the SQUEEZED weight as the original, and its own restore
+//! then returns the workload to the squeezed value — permanently, because the
+//! FinOps claim is gone by then and nothing remembers the real one.
+//!
+//! Four rules, and `regulator_never_memoises_a_squeezed_value` proves the one
+//! that matters:
+//!
+//! 1. claims live in `<root>/finops/claims/`, NEVER in `<root>/regulate/`;
+//! 2. FinOps refuses a knob the regulator already holds;
+//! 3. when the regulator wants a knob FinOps holds, **FinOps restores first and
+//!    the regulator acts on the restored value** — contention is the
+//!    higher-stakes objective, and a ceiling that protects a neighbour outranks
+//!    one that saves capacity;
+//! 4. a claim whose workload is gone is swept, as `forget_gone` already does.
+
+use crate::regulate::{
+    Action, Knob, Workload, DEFAULT_WEIGHT, MEMORY_FLOOR_BYTES, MEMORY_NO_LIMIT,
+};
+
+/// What an idle workload's `cpu.weight` is cut to, as a share of the kernel
+/// default. A tenth, not a half: the regulator halves because it is bargaining
+/// between two workloads that both want the CPU, while this one has an hour of
+/// evidence that nobody wants it.
+pub const IDLE_WEIGHT: u64 = DEFAULT_WEIGHT / 10;
+
+/// `memory.high` for an idle workload, as a share of what it is holding now.
+/// Above 100 on purpose: the resident set stays, and the workload pays only to
+/// GROW — which is the whole point of `high` over `max`.
+pub const IDLE_MEMORY_PCT: u64 = 110;
+
+/// One workload as the reclaim pass sees it: the regulator's live view of its
+/// knobs, plus the two verdicts the ledger supports.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    /// The live knob values, read exactly as the regulator reads them.
+    pub workload: Workload,
+    /// An hour of ledger says it is idle (`DLX-FIN-006`). Slow in.
+    pub idle_over_the_window: bool,
+    /// The most recent interval shows work. Fast out.
+    pub working_now: bool,
+    /// `-m`/`--memory` in bytes, so a squeeze can be kept under it. `None` = no
+    /// ceiling declared, and then the squeeze is bounded by the resident set
+    /// alone.
+    pub declared_memory: Option<u64>,
+}
+
+/// Where FinOps remembers what it displaced — its own directory, never the
+/// regulator's. One file per (workload, knob), for the reason the regulator
+/// gives: a workload can be claimed on CPU and on memory at once, and one file
+/// would make the second claim erase the first.
+fn claim(state_root: &std::path::Path, id: &str, knob: Knob) -> std::path::PathBuf {
+    let name = match knob {
+        Knob::CpuWeight => id.to_string(),
+        Knob::MemoryHigh => format!("{id}.memory"),
+    };
+    state_root.join("finops").join("claims").join(name)
+}
+
+/// The weight this workload had before FinOps squeezed it, if FinOps did.
+pub fn claimed_original(state_root: &std::path::Path, id: &str) -> Option<u64> {
+    std::fs::read_to_string(claim(state_root, id, Knob::CpuWeight))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// `true` if FinOps is the one holding this workload's `memory.high`. Like the
+/// regulator, the VALUE is not recorded: restoring means writing `max`, the
+/// kernel default, which cannot be anybody else's setting to clobber.
+pub fn memory_is_claimed(state_root: &std::path::Path, id: &str) -> bool {
+    claim(state_root, id, Knob::MemoryHigh).exists()
+}
+
+/// Does FinOps hold this knob?
+pub fn holds(state_root: &std::path::Path, id: &str, knob: Knob) -> bool {
+    match knob {
+        Knob::CpuWeight => claimed_original(state_root, id).is_some(),
+        Knob::MemoryHigh => memory_is_claimed(state_root, id),
+    }
+}
+
+/// Does the REGULATOR hold it? Rule 2: FinOps never writes over a knob the
+/// regulator is holding, because the regulator is holding it to protect
+/// somebody else.
+pub fn regulator_holds(state_root: &std::path::Path, id: &str, knob: Knob) -> bool {
+    match knob {
+        Knob::CpuWeight => crate::regulate::recorded_original(state_root, id).is_some(),
+        Knob::MemoryHigh => crate::regulate::memory_is_regulated(state_root, id),
+    }
+}
+
+/// What the reclaim pass would do. Pure except for reading the two claim
+/// directories, which is what "who holds this knob" means.
+///
+/// Releases are not rationed and come first: undoing is always safe, and a
+/// workload that woke up must not wait behind a squeeze.
+pub fn plan(state_root: &std::path::Path, candidates: &[Candidate]) -> Vec<Action> {
+    let mut out = Vec::new();
+
+    for c in candidates {
+        let w = &c.workload;
+        // --- fast out ------------------------------------------------------
+        if c.working_now || !c.idle_over_the_window {
+            if let Some(original) = claimed_original(state_root, &w.id) {
+                if w.cpu_weight != original {
+                    out.push(Action::Restore {
+                        id: w.id.clone(),
+                        name: w.name.clone(),
+                        knob: Knob::CpuWeight,
+                        to: original,
+                        reason: reason_for_release(c),
+                    });
+                }
+            }
+            if memory_is_claimed(state_root, &w.id) && w.memory_high.is_some() {
+                out.push(Action::Restore {
+                    id: w.id.clone(),
+                    name: w.name.clone(),
+                    knob: Knob::MemoryHigh,
+                    to: MEMORY_NO_LIMIT,
+                    reason: reason_for_release(c),
+                });
+            }
+            continue;
+        }
+
+        // --- slow in -------------------------------------------------------
+        if !holds(state_root, &w.id, Knob::CpuWeight)
+            && !regulator_holds(state_root, &w.id, Knob::CpuWeight)
+            && w.cpu_weight > IDLE_WEIGHT
+        {
+            out.push(Action::Throttle {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                knob: Knob::CpuWeight,
+                from: w.cpu_weight,
+                to: IDLE_WEIGHT,
+                reason: "idle over the measured window: its cpu share goes back to the pool, and \
+                         a share is all it is — on an uncontended host it still gets the whole \
+                         machine"
+                    .to_string(),
+            });
+        }
+
+        if !holds(state_root, &w.id, Knob::MemoryHigh)
+            && !regulator_holds(state_root, &w.id, Knob::MemoryHigh)
+            && w.memory_high.is_none()
+        {
+            if let Some(to) = idle_memory_high(w.memory_current, c.declared_memory) {
+                out.push(Action::Throttle {
+                    id: w.id.clone(),
+                    name: w.name.clone(),
+                    knob: Knob::MemoryHigh,
+                    // `max`, NOT the resident set — the guard above is
+                    // `memory_high.is_none()`, so there is no ceiling here and
+                    // this squeeze CREATES one. Printing the resident set
+                    // instead read «memory.high 28.4 MiB → 128.0 MiB» on the
+                    // first live dry run, which says a ceiling was lowered when
+                    // one was raised from nothing. It is also what the claim
+                    // file records, and a claim that says «it was 28.4 MiB» is
+                    // a claim nobody could act on.
+                    from: MEMORY_NO_LIMIT,
+                    to,
+                    reason: "idle over the measured window: memory.high above its resident set, \
+                             so it keeps what it holds and pays only to grow"
+                        .to_string(),
+                });
+            }
+        }
+    }
+
+    out
+}
+
+fn reason_for_release(c: &Candidate) -> String {
+    if c.working_now {
+        "working again: one interval of work releases what an hour of idleness claimed".to_string()
+    } else {
+        "no longer idle over the measured window".to_string()
+    }
+}
+
+/// `memory.high` for an idle workload, or `None` when there is nothing safe to
+/// write.
+///
+/// Three bounds, and all three are refusals rather than clamps that would make
+/// a nonsense value look like a decision:
+/// - never below [`MEMORY_FLOOR_BYTES`], the same floor the regulator keeps;
+/// - never at or above the declared `memory_max`, because a `high` there
+///   throttles nothing and only looks like a claim;
+/// - never below what the workload is already holding — that would be reclaim
+///   on a workload nobody said was a problem.
+fn idle_memory_high(resident: u64, declared: Option<u64>) -> Option<u64> {
+    let want = (resident / 100)
+        .saturating_mul(IDLE_MEMORY_PCT)
+        .max(MEMORY_FLOOR_BYTES);
+    if want < resident {
+        return None;
+    }
+    match declared {
+        Some(max) if want >= max => None,
+        _ => Some(want),
+    }
+}
+
+/// **Rule 3.** Every claim FinOps holds on these workloads, as a release — so
+/// the regulator reads a true value and cannot memoise a squeezed one.
+///
+/// The caller fires this only when the host is actually at the high-water mark,
+/// which is the only moment the regulator WRITES a throttle and therefore the
+/// only moment the defect can happen. On a calm host releasing everything would
+/// undo the whole point of the pass, every tick.
+pub fn yield_to_regulator(state_root: &std::path::Path, workloads: &[Workload]) -> Vec<Action> {
+    let mut out = Vec::new();
+    for w in workloads {
+        if let Some(original) = claimed_original(state_root, &w.id) {
+            out.push(Action::Restore {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                knob: Knob::CpuWeight,
+                to: original,
+                reason: "the host is contended and the regulator wants this knob: FinOps gives it \
+                         back first, so the value the regulator reads is the real one"
+                    .to_string(),
+            });
+        }
+        if memory_is_claimed(state_root, &w.id) {
+            out.push(Action::Restore {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                knob: Knob::MemoryHigh,
+                to: MEMORY_NO_LIMIT,
+                reason: "the host is contended and the regulator wants this knob: FinOps gives it \
+                         back first"
+                    .to_string(),
+            });
+        }
+    }
+    out
+}
+
+/// Every claim on one workload, as a release. The entry point for an
+/// engine-mediated event — a `start`, an `exec`, a backend becoming ready —
+/// which must not wait for the next timer pass.
+pub fn release_all(state_root: &std::path::Path, w: &Workload, why: &str) -> Vec<Action> {
+    let mut out = Vec::new();
+    if let Some(original) = claimed_original(state_root, &w.id) {
+        out.push(Action::Restore {
+            id: w.id.clone(),
+            name: w.name.clone(),
+            knob: Knob::CpuWeight,
+            to: original,
+            reason: why.to_string(),
+        });
+    }
+    if memory_is_claimed(state_root, &w.id) {
+        out.push(Action::Restore {
+            id: w.id.clone(),
+            name: w.name.clone(),
+            knob: Knob::MemoryHigh,
+            to: MEMORY_NO_LIMIT,
+            reason: why.to_string(),
+        });
+    }
+    out
+}
+
+/// Carries out one action and keeps the claim in step. Written BEFORE the
+/// squeeze and removed AFTER the release, for the reason the regulator gives:
+/// if the process dies between the two, the worst case is a claim on a workload
+/// at its original value — which the planner reads as nothing to do — never a
+/// squeezed workload nobody remembers having touched.
+pub fn apply(state_root: &std::path::Path, w: &Workload, action: &Action) -> std::io::Result<()> {
+    let knob = action.knob();
+    let path = format!("{}/{}", w.cgroup, knob.file());
+    match action {
+        Action::Throttle { from, to, .. } => {
+            let dir = state_root.join("finops").join("claims");
+            std::fs::create_dir_all(&dir)?;
+            let c = claim(state_root, &w.id, knob);
+            if !c.exists() {
+                std::fs::write(c, from.to_string())?;
+            }
+            std::fs::write(path, to.to_string())
+        }
+        Action::Restore { to, .. } => {
+            let value = if *to == MEMORY_NO_LIMIT {
+                "max".to_string()
+            } else {
+                to.to_string()
+            };
+            std::fs::write(path, value)?;
+            match std::fs::remove_file(claim(state_root, &w.id, knob)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
+/// Drops every claim on one workload WITHOUT turning a knob — for the one
+/// event where restoring would be wrong: a `start`.
+///
+/// A container that starts gets a NEW cgroup, carrying the kernel's defaults.
+/// There is no squeezed value there to undo, and the claim left over from the
+/// previous incarnation describes a directory that no longer exists. Writing to
+/// it would fail; believing it would make the next pass think the workload is
+/// already held. So the claim is forgotten and nothing is written.
+pub fn forget_one(state_root: &std::path::Path, id: &str) -> usize {
+    [Knob::CpuWeight, Knob::MemoryHigh]
+        .into_iter()
+        .filter(|k| std::fs::remove_file(claim(state_root, id, *k)).is_ok())
+        .count()
+}
+
+/// **Rule 4.** A claim whose workload no longer exists is a claim on nothing.
+pub fn forget_gone(state_root: &std::path::Path, live_ids: &[String]) -> usize {
+    let dir = state_root.join("finops").join("claims");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let id = name.split('.').next().unwrap_or(&name).to_string();
+            !live_ids.contains(&id) && std::fs::remove_file(e.path()).is_ok()
+        })
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::regulate;
+
+    /// A workload with a REAL cgroup directory, so `apply` writes files a test
+    /// can read back. The knob files start at the kernel defaults.
+    fn fake(dir: &std::path::Path, name: &str, weight: u64, resident: u64) -> Workload {
+        let cg = dir.join(format!("dlx-{name}"));
+        std::fs::create_dir_all(&cg).unwrap();
+        std::fs::write(cg.join("cpu.weight"), weight.to_string()).unwrap();
+        std::fs::write(cg.join("memory.high"), "max").unwrap();
+        Workload {
+            id: format!("id-{name}"),
+            name: name.into(),
+            cgroup: cg.to_string_lossy().into_owned(),
+            cpu_weight: weight,
+            cpu_share_pct: 0.0,
+            original_weight: None,
+            memory_current: resident,
+            memory_high: None,
+            memory_regulated: false,
+        }
+    }
+
+    fn knob_file(w: &Workload, knob: Knob) -> String {
+        std::fs::read_to_string(format!("{}/{}", w.cgroup, knob.file()))
+            .unwrap()
+            .trim()
+            .to_string()
+    }
+
+    fn idle(w: Workload, declared: Option<u64>) -> Candidate {
+        Candidate {
+            workload: w,
+            idle_over_the_window: true,
+            working_now: false,
+            declared_memory: declared,
+        }
+    }
+
+    /// **The gate ADR-0129 F3 names**, in both directions: the defect is shown
+    /// to be real, and then shown to be closed.
+    ///
+    /// Without the arbiter the regulator memoises the value it FINDS. If a
+    /// FinOps squeeze got there first, that value is the squeezed one, and the
+    /// regulator's own restore then pins the workload to it forever — the
+    /// FinOps claim is gone by then and nothing remembers the real weight.
+    #[test]
+    fn regulator_never_memoises_a_squeezed_value() {
+        // --- the defect, reproduced ----------------------------------------
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let mut w = fake(tmp.path(), "api", 100, 0);
+
+        // FinOps squeezes an idle workload: 100 -> 10, claim remembers 100.
+        let squeeze = plan(&root, &[idle(w.clone(), None)]);
+        let cpu = squeeze
+            .iter()
+            .find(|a| a.knob() == Knob::CpuWeight)
+            .expect("a squeeze");
+        apply(&root, &w, cpu).unwrap();
+        assert_eq!(knob_file(&w, Knob::CpuWeight), "10");
+        assert_eq!(claimed_original(&root, &w.id), Some(100));
+
+        // The host now stalls, and the regulator plans from what it SEES.
+        w.cpu_weight = 10;
+        w.cpu_share_pct = 90.0;
+        let naive = regulate::plan_cpu(80.0, 80.0, std::slice::from_ref(&w), 1);
+        // `expect`, not `if let`: a counterfactual that silently skips itself
+        // when the plan comes back empty is a test that proves nothing the day
+        // the planner changes.
+        let action = naive.first().expect("the regulator wants this knob");
+        regulate::apply(&root, &w, action).unwrap();
+        assert_eq!(
+            regulate::recorded_original(&root, &w.id),
+            Some(10),
+            "this IS the defect: the regulator banked the squeezed value as the original"
+        );
+
+        // --- the arbiter, on a clean host -----------------------------------
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let mut w = fake(tmp.path(), "api", 100, 0);
+
+        let squeeze = plan(&root, &[idle(w.clone(), None)]);
+        for a in &squeeze {
+            apply(&root, &w, a).unwrap();
+        }
+        w.cpu_weight = 10;
+        w.memory_high = Some(MEMORY_FLOOR_BYTES);
+
+        // Rule 3: before the regulator reads anything, FinOps gives the knobs
+        // back.
+        let yielded = yield_to_regulator(&root, std::slice::from_ref(&w));
+        assert_eq!(yielded.len(), 2, "cpu and memory were both claimed");
+        for a in &yielded {
+            apply(&root, &w, a).unwrap();
+        }
+        assert_eq!(knob_file(&w, Knob::CpuWeight), "100");
+        assert_eq!(knob_file(&w, Knob::MemoryHigh), "max");
+        assert_eq!(claimed_original(&root, &w.id), None, "the claim is gone");
+        assert!(!memory_is_claimed(&root, &w.id));
+
+        // The regulator now acts on the RESTORED value.
+        w.cpu_weight = 100;
+        w.cpu_share_pct = 90.0;
+        let plan_now = regulate::plan_cpu(80.0, 80.0, std::slice::from_ref(&w), 1);
+        let action = plan_now.first().expect("a throttle");
+        regulate::apply(&root, &w, action).unwrap();
+        assert_eq!(
+            regulate::recorded_original(&root, &w.id),
+            Some(100),
+            "the regulator banked the REAL original"
+        );
+        assert_eq!(knob_file(&w, Knob::CpuWeight), "50");
+
+        // And its own restore puts the workload back where it really was.
+        w.cpu_weight = 50;
+        w.original_weight = regulate::recorded_original(&root, &w.id);
+        let restore = regulate::plan_cpu(0.0, 0.0, std::slice::from_ref(&w), 1);
+        regulate::apply(&root, &w, restore.first().expect("a restore")).unwrap();
+        assert_eq!(knob_file(&w, Knob::CpuWeight), "100");
+    }
+
+    /// **Rule 1.** A FinOps claim must never be written where the regulator
+    /// looks for its own memo, or each pass would read the other's as its own.
+    #[test]
+    fn a_claim_never_lands_in_the_regulators_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let w = fake(tmp.path(), "api", 100, 0);
+        for a in plan(&root, &[idle(w.clone(), None)]) {
+            apply(&root, &w, &a).unwrap();
+        }
+        assert!(root.join("finops/claims").join(&w.id).exists());
+        assert!(!root.join("regulate").join(&w.id).exists());
+        assert_eq!(regulate::recorded_original(&root, &w.id), None);
+        assert!(!regulate::memory_is_regulated(&root, &w.id));
+    }
+
+    /// **Rule 2.** The regulator holds that knob to protect somebody else.
+    #[test]
+    fn finops_refuses_a_knob_the_regulator_already_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let w = fake(tmp.path(), "api", 50, 0);
+
+        std::fs::create_dir_all(root.join("regulate")).unwrap();
+        std::fs::write(root.join("regulate").join(&w.id), "100").unwrap();
+        assert!(regulator_holds(&root, &w.id, Knob::CpuWeight));
+
+        let actions = plan(&root, &[idle(w.clone(), None)]);
+        assert!(
+            !actions.iter().any(|a| a.knob() == Knob::CpuWeight),
+            "{actions:?}"
+        );
+        // …and the memory knob, which the regulator does NOT hold, is still
+        // available: the refusal is per knob, not per workload.
+        assert!(actions.iter().any(|a| a.knob() == Knob::MemoryHigh));
+    }
+
+    /// Slow in: an hour of evidence, or nothing.
+    #[test]
+    fn no_squeeze_without_the_window_that_earns_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let w = fake(tmp.path(), "api", 100, 0);
+        let unproven = Candidate {
+            workload: w,
+            idle_over_the_window: false,
+            working_now: false,
+            declared_memory: None,
+        };
+        assert!(plan(&root, &[unproven]).is_empty());
+    }
+
+    /// Fast out: ONE interval of work gives back what an hour of idleness
+    /// claimed, and it says so.
+    #[test]
+    fn one_interval_of_work_releases_both_knobs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let mut w = fake(tmp.path(), "api", 100, 0);
+        for a in plan(&root, &[idle(w.clone(), None)]) {
+            apply(&root, &w, &a).unwrap();
+        }
+        w.cpu_weight = IDLE_WEIGHT;
+        w.memory_high = Some(MEMORY_FLOOR_BYTES);
+
+        let awake = Candidate {
+            workload: w.clone(),
+            idle_over_the_window: true,
+            working_now: true,
+            declared_memory: None,
+        };
+        let actions = plan(&root, &[awake]);
+        assert_eq!(actions.len(), 2);
+        assert!(actions.iter().all(|a| matches!(a, Action::Restore { .. })));
+        assert!(actions[0].reason().contains("one interval of work"));
+        for a in &actions {
+            apply(&root, &w, a).unwrap();
+        }
+        assert_eq!(knob_file(&w, Knob::CpuWeight), "100");
+        assert_eq!(knob_file(&w, Knob::MemoryHigh), "max");
+    }
+
+    /// A release is not planned twice: once the claim is gone there is nothing
+    /// to give back, and a pass that kept emitting restores would fight anybody
+    /// who set the knob by hand afterwards.
+    #[test]
+    fn a_released_workload_is_not_released_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let w = fake(tmp.path(), "api", 100, 0);
+        let awake = Candidate {
+            workload: w,
+            idle_over_the_window: false,
+            working_now: true,
+            declared_memory: None,
+        };
+        assert!(plan(&root, &[awake]).is_empty());
+    }
+
+    /// The three refusals of the memory squeeze, each a refusal and not a clamp
+    /// that would make a nonsense value look like a decision.
+    #[test]
+    fn the_memory_squeeze_refuses_rather_than_clamping() {
+        // Under the declared ceiling: fine.
+        assert_eq!(
+            idle_memory_high(1024 * 1024 * 1024, Some(4 * 1024 * 1024 * 1024)),
+            Some(1024 * 1024 * 1024 / 100 * IDLE_MEMORY_PCT)
+        );
+        // At or above the declared ceiling: a `high` there throttles nothing.
+        assert_eq!(idle_memory_high(1000, Some(MEMORY_FLOOR_BYTES)), None);
+        // A tiny workload is lifted to the floor, never squeezed under it.
+        assert_eq!(idle_memory_high(1000, None), Some(MEMORY_FLOOR_BYTES));
+    }
+
+    /// **Rule 4.** A claim on a workload that no longer exists is a claim on
+    /// nothing — and a live one is left alone.
+    #[test]
+    fn claims_of_gone_workloads_are_swept_and_live_ones_are_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let dir = root.join("finops").join("claims");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("alive"), "100").unwrap();
+        std::fs::write(dir.join("alive.memory"), "1").unwrap();
+        std::fs::write(dir.join("gone"), "100").unwrap();
+        std::fs::write(dir.join("gone.memory"), "1").unwrap();
+
+        assert_eq!(forget_gone(&root, &["alive".to_string()]), 2);
+        assert!(dir.join("alive").exists());
+        assert!(dir.join("alive.memory").exists());
+        assert!(!dir.join("gone").exists());
+        assert!(!dir.join("gone.memory").exists());
+    }
+
+    /// An engine-mediated event releases everything at once, without waiting
+    /// for a timer period.
+    /// A squeeze that CREATES a ceiling must not report having lowered one.
+    ///
+    /// Caught on the first live dry run (2026-12-13), which printed
+    /// «memory.high 28.4 MiB → 128.0 MiB» for a workload whose `memory.high`
+    /// was `max`: the direction was backwards and the claim file recorded a
+    /// value that was never a ceiling.
+    #[test]
+    fn a_memory_squeeze_says_it_came_from_max_because_it_did() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let w = fake(tmp.path(), "api", 100, 29_800_000);
+        assert!(w.memory_high.is_none(), "no ceiling to start from");
+
+        let actions = plan(&root, &[idle(w.clone(), Some(6727 * 1024 * 1024))]);
+        let mem = actions
+            .iter()
+            .find(|a| a.knob() == Knob::MemoryHigh)
+            .expect("the memory squeeze");
+        let Action::Throttle { from, to, .. } = mem else {
+            panic!("a squeeze, not a release");
+        };
+        assert_eq!(
+            *from, MEMORY_NO_LIMIT,
+            "it came from `max`, not from the resident set"
+        );
+        assert!(
+            *to > w.memory_current,
+            "and it lands ABOVE what the workload holds: {to} vs {}",
+            w.memory_current
+        );
+
+        // The claim file says the same thing, so a reader of the claim and a
+        // reader of the plan cannot disagree.
+        apply(&root, &w, mem).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(claim(&root, &w.id, Knob::MemoryHigh))
+                .unwrap()
+                .trim(),
+            MEMORY_NO_LIMIT.to_string()
+        );
+    }
+
+    /// A `start` must not try to restore into a cgroup that no longer exists:
+    /// the claim goes, the knob is not written. The opposite of
+    /// `release_all`, and the reason both exist.
+    #[test]
+    fn a_start_forgets_the_claims_of_the_previous_incarnation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let w = fake(tmp.path(), "api", 100, 600 * 1024 * 1024);
+
+        // Squeeze it on both knobs, so there are two claims to forget.
+        for a in plan(&root, &[idle(w.clone(), Some(2 * 1024 * 1024 * 1024))]) {
+            apply(&root, &w, &a).unwrap();
+        }
+        assert!(holds(&root, &w.id, Knob::CpuWeight));
+        assert!(holds(&root, &w.id, Knob::MemoryHigh));
+
+        // Its cgroup is gone, as it is once the container has stopped.
+        std::fs::remove_dir_all(&w.cgroup).unwrap();
+        assert_eq!(forget_one(&root, &w.id), 2, "both claims are dropped");
+        assert!(!holds(&root, &w.id, Knob::CpuWeight));
+        assert!(!holds(&root, &w.id, Knob::MemoryHigh));
+        // Nothing was written: a restore would have had to recreate the
+        // directory to succeed, and this never tried.
+        assert!(!std::path::Path::new(&w.cgroup).exists());
+        assert!(
+            release_all(&root, &w, "started").is_empty(),
+            "with no claims left there is nothing to release"
+        );
+        assert_eq!(forget_one(&root, &w.id), 0, "forgetting twice is a no-op");
+    }
+
+    #[test]
+    fn an_event_releases_every_claim_on_that_workload() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state");
+        let w = fake(tmp.path(), "api", 100, 0);
+        for a in plan(&root, &[idle(w.clone(), None)]) {
+            apply(&root, &w, &a).unwrap();
+        }
+        let actions = release_all(&root, &w, "container exec");
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].reason(), "container exec");
+        // A workload FinOps never touched releases nothing, so an event on a
+        // busy node costs two `exists()` calls and no writes.
+        let untouched = fake(tmp.path(), "other", 100, 0);
+        assert!(release_all(&root, &untouched, "container exec").is_empty());
+    }
+}

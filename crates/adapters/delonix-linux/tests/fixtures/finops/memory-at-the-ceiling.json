@@ -1,0 +1,44 @@
+{
+  "input": {
+    "declared_cpus": 2.0,
+    "declared_memory": 1048576000,
+    "first_at": 1700000000,
+    "last_at": 1700003600,
+    "running": true,
+    "samples": 61
+  },
+  "name": "memory-at-the-ceiling",
+  "truth": {
+    "derived": {
+      "cores_max": 0.5,
+      "cores_p95": 0.5,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 1006632960,
+      "memory_p95": 1006632960,
+      "resets": 0,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": [
+      {
+        "action": "delonix container update --memory 1248M memory-at-the-ceiling",
+        "class": "capacity",
+        "finding": "memory-at-the-ceiling peaked at 960M of the 1000M it was given over 1.0h: the next burst is an OOM kill, not a slowdown",
+        "gates": true,
+        "id": "DLX-FIN-003",
+        "severity": "warn",
+        "subject": "memory"
+      },
+      {
+        "action": "delonix container update --cpus 0.65 memory-at-the-ceiling — the peak plus headroom, measured, not guessed",
+        "class": "config",
+        "finding": "memory-at-the-ceiling was given 2.00 CPU(s) and its p95 over 1.0h is 0.50 (peak 0.50)",
+        "gates": true,
+        "id": "DLX-FIN-001",
+        "severity": "info",
+        "subject": "cpu"
+      }
+    ]
+  }
+}

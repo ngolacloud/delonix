@@ -16,6 +16,9 @@ GLPI_VERSION=$(sed -n 's/^GLPI_VERSION=${GLPI_VERSION:-\(.*\)}$/\1/p' "$HERE/bui
 AGENT_VERSION=$(sed -n 's/^GLPI_AGENT_VERSION=${GLPI_AGENT_VERSION:-\(.*\)}$/\1/p' "$HERE/build-glpi.sh")
 GRC_VERSION=$(sed -n 's/^GRC_VERSION=${GRC_VERSION:-\(.*\)}$/\1/p' "$HERE/build-glpi.sh")
 [ -n "$GLPI_VERSION" ] && [ -n "$AGENT_VERSION" ] && [ -n "$GRC_VERSION" ] || { echo "!! could not read the pinned versions from build-glpi.sh"; exit 1; }
+# The Lei 9/26 catalogue's rows, counted from the repository's CSV (not from the image).
+AO_ROWS=$(python3 -I -c 'import csv,sys; print(len(list(csv.reader(open(sys.argv[1], encoding="utf-8-sig"), delimiter=";"))) - 1)' "$HERE/glpi-grc-ao-lei-9-26.csv")
+[ "${AO_ROWS:-0}" -gt 0 ] || { echo "!! could not count the rows of glpi-grc-ao-lei-9-26.csv"; exit 1; }
 
 OVL="$OUT/glpi-verify-check.qcow2"; SEED="$OUT/.glpi-verify-seed.iso"
 LOG="$OUT/glpi-verify-serial.log"
@@ -85,6 +88,11 @@ runcmd:
     GRC_CFG="SELECT value FROM glpi_configs WHERE context='plugin:grcmanager' AND name="
     chk "GRC Manager has NIS2 on" "! Q \"\${GRC_CFG}'frameworks_disabled'\" | grep -q '\"nis2\"'"
     chk "GRC Manager has NIS2 Portugal (DL 125/2025) on" "Q \"\${GRC_CFG}'frameworks_known'\" | grep -q '\"dl125_pt\"' && ! Q \"\${GRC_CFG}'frameworks_disabled'\" | grep -q '\"dl125_pt\"'"
+    AO_ID=$(Q "SELECT id FROM glpi_plugin_grcmanager_customframeworks WHERE name LIKE 'Angola%Lei n.º 9/26%'")
+    chk "GRC Manager has the Angola Lei n.º 9/26 framework (id ${AO_ID:-none})" "[ -n \"$AO_ID\" ]"
+    chk "the Lei 9/26 framework has its @AO_ROWS@ requirements, none removed" "[ \"\$(Q \"SELECT COUNT(*) FROM glpi_plugin_grcmanager_customrequirements WHERE plugin_grcmanager_customframeworks_id='$AO_ID' AND is_removed=0\")\" = @AO_ROWS@ ]"
+    chk "the Lei 9/26 framework is on" "Q \"\${GRC_CFG}'frameworks_known'\" | grep -q '\"custom_$AO_ID\"' && ! Q \"\${GRC_CFG}'frameworks_disabled'\" | grep -q '\"custom_$AO_ID\"'"
+    chk "a Lei 9/26 requirement keeps the law's text (art. 64.º, 180 days)" "Q \"SELECT description FROM glpi_plugin_grcmanager_customrequirements WHERE plugin_grcmanager_customframeworks_id='$AO_ID' AND code='64'\" | grep -q 'no prazo de 180 dias'"
     chk "GRC Manager keeps the other optional frameworks off (DORA as the sample)" "Q \"\${GRC_CFG}'frameworks_disabled'\" | grep -q '\"dora\"'"
     for pg in trustcenter.public.php supplierportal.php supplierreport.public.php whistleblowing.php mcp.php; do
       chk "GRC Manager's public page $pg is off (404)" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 30 http://127.0.0.1/plugins/grcmanager/front/$pg)\" = 404 ]"
@@ -99,7 +107,7 @@ runcmd:
     say "GLPI-VERIFY DONE"
     poweroff
 EOF
-sed -i -e "s|@GLPI_VERSION@|$GLPI_VERSION|g" -e "s|@AGENT_VERSION@|$AGENT_VERSION|g" -e "s|@GRC_VERSION@|$GRC_VERSION|g" "$TMP/user-data"
+sed -i -e "s|@GLPI_VERSION@|$GLPI_VERSION|g" -e "s|@AGENT_VERSION@|$AGENT_VERSION|g" -e "s|@GRC_VERSION@|$GRC_VERSION|g" -e "s|@AO_ROWS@|$AO_ROWS|g" "$TMP/user-data"
 printf 'instance-id: glpi-verify-%s\nlocal-hostname: glpi-verify\n' "$$" > "$TMP/meta-data"
 cloud-localds "$SEED" "$TMP/user-data" "$TMP/meta-data"
 

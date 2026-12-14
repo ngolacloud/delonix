@@ -1,0 +1,35 @@
+{
+  "input": {
+    "declared_cpus": 1.0,
+    "declared_memory": 1073741824,
+    "first_at": 1700000000,
+    "last_at": 1700003600,
+    "running": true,
+    "samples": 61
+  },
+  "name": "cpu-at-the-ceiling",
+  "truth": {
+    "derived": {
+      "cores_max": 0.9700000166666667,
+      "cores_p95": 0.9700000166666667,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 419430400,
+      "memory_p95": 419430400,
+      "resets": 0,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": [
+      {
+        "action": "delonix container update --cpus 1.26 cpu-at-the-ceiling",
+        "class": "capacity",
+        "finding": "cpu-at-the-ceiling spent 1.0h with its peak at 0.97 of the 1.00 CPU(s) it was given: it is running into its own ceiling",
+        "gates": true,
+        "id": "DLX-FIN-004",
+        "severity": "warn",
+        "subject": "cpu"
+      }
+    ]
+  }
+}

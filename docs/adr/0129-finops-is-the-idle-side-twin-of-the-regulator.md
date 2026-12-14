@@ -1,12 +1,20 @@
 # ADR-0129: Native FinOps is the idle-side twin of the regulator — a meter, not a bill
 
-- **Status:** **Accepted 2026-12-13** (by the owner) — the decisions below are taken. **F1 BUILT**
+- **Status:** **Accepted 2026-12-13** (by the owner) — the decisions below are taken. **F1, F2 and
+  F3 BUILT** (2026-12-13). **F1 BUILT**
   (2026-12-13): the bounded ledger, `delonix system finops`, the two `config.json` keys and the
   sweep, measured live on this node's six running workloads. Building it uncovered and fixed a
   defect in how consumption is read at all — the meter was reading the init's cgroup, which on a
-  `kindest/node` container reported 0,25 % of the CPU and 2 % of the memory (D2). F2–F5 remain,
-  each its own PR; F5 (stop an idle workload and activate it on demand) is gated on a GO/NO-GO
-  spike and is not promised by this ADR.
+  `kindest/node` container reported 0,25 % of the CPU and 2 % of the memory (D2). **F2 BUILT**
+  (2026-12-13): the nine `DLX-FIN-nnn` rules as a pure function over the ledger, with a corpus of
+  twelve synthetic workloads whose goldens are computed by the rules themselves, and the ADR's own
+  gate asserted over that corpus rather than over one example. **F3 BUILT** (2026-12-13): the
+  reclaim pass, the event-driven fast out, and the arbiter that keeps the two passes from
+  corrupting each other's memory of the original value. Building it uncovered a second, larger
+  instance of F1's defect: the REGULATOR was turning its knobs on the init's cgroup too, which on a
+  systemd container means it read 36 % of the resident set and would have throttled systemd while
+  leaving the units untouched (D4). F4 and F5 remain, each its own PR; F5 (stop an idle workload
+  and activate it on demand) is gated on a GO/NO-GO spike and is not promised by this ADR.
 - **Date:** 2026-12-13
 - **Deciders:** Walter (owner)
 - **Related:** ADR-0010 (remote management API — **Rejected**, remoteness belongs to the PaaS),
@@ -187,9 +195,20 @@ hours says four hours, and an idle verdict over one tick is not published at all
 already separates `Class::Load` ("what is happening right now", never gates) from `Config` and
 `Capacity`; a right-sizing finding is only ever `Config` once it has the history to earn it.
 
+**Two rules the building added, because measuring them is what showed they were needed.** First,
+*the recommendation* has to clear the over-allocation bar and not only the p95: a workload quiet at
+0,05 of a core with one three-core minute has a p95 far under half of the four CPUs it was given,
+and the honest ceiling is still 3 — this engine has ONE ceiling and the peak governs it, so
+"over-allocated, drop 4 to 3" would be the noise that teaches operators to ignore the report.
+Second, a workload that is **not running and was never metered earns nothing at all**; measured
+live, a stopped container fell through to the window rule and announced "0 m of history over 0
+intervals", which is true and useless. A stopped workload *with* a ledger still earns its findings
+— sizing it before it is started again is exactly when the advice is cheapest to act on.
+
 ### D4 — Reclaim uses only the regulator's soft knobs, and one arbiter owns each knob
 
-An idle workload's `cpu.weight` goes down and its `memory.high` is set below `memory_max`. Its
+An idle workload's `cpu.weight` goes down and its `memory.high` is set just **above** its resident
+set and below its `memory_max` — above, so the workload keeps every page it already holds. Its
 `memory_max`, its `cpus` ceiling and its process are **not touched**. Three properties, and they
 are why automating this is acceptable at all:
 
@@ -220,6 +239,33 @@ remembers the real one. So:
   the restored value** — contention is the higher-stakes objective, and a ceiling that protects a
   neighbour outranks one that saves capacity.
 - A claim whose workload is gone is swept, exactly as `forget_gone` already does.
+
+**What building F3 added to this decision** (2026-12-13, each measured, not reasoned):
+
+- **The knobs were being turned on the wrong cgroup, and that is the regulator's bug, not only
+  FinOps's.** F1 fixed *accounting* by reading the container's own leaf; `regulate::sample` was
+  still resolving `Workload.cgroup` through `live_cgroup`, which answers «where is the init». On a
+  container that runs systemd the init sits in `init.scope` and every unit in a sibling cgroup. On
+  `delonix-control-plane` (`kindest/node:v1.37.0`) that cgroup reported `memory.current` **41 484
+  288** against the leaf's **116 109 312** — 36 % of the real resident set — and both knobs this
+  ADR relies on are HIERARCHICAL, so a `cpu.weight` written there would have throttled systemd and
+  left `kubelet.slice`, where all the work is, untouched. `regulate::sample` now resolves
+  `accounting_cgroup`; for every container that does not manage cgroups the two paths are the same
+  string. Verified live after the change: the regulator reports 114 548 736 and the kernel leaf
+  says 114 548 736.
+- **A `start` forgets a claim; it does not restore one.** D4 lists `start` among the events that
+  restore, and that is wrong in one detail: a container that starts gets a NEW cgroup carrying the
+  kernel's defaults, so there is no squeezed value to undo and the claim describes a directory that
+  no longer exists. `forget_one` drops the claim and writes nothing; `release_all` + `apply` is for
+  events on a LIVE cgroup, which is `exec` (and, later, a backend becoming ready).
+- **A squeeze that creates a ceiling must not report having lowered one.** The first live dry run
+  printed `memory.high 28.4 MiB → 128.0 MiB`, having taken the resident set as the «from». The
+  guard is `memory_high.is_none()`, so the «from» is always `max`: that is what the plan prints now
+  and what the claim file records.
+- **The floor wins over the ratio, and that is deliberate.** 110 % of a 28,4 MiB resident set is
+  31 MiB, under `MEMORY_FLOOR_BYTES`; the squeeze lands at the 128 MiB floor, which leaves the
+  workload 100 MiB of free growth before it feels anything. The three cases where `idle_memory_high`
+  **refuses** rather than clamping are unchanged.
 
 ### D5 — Stopping an idle workload and activating it on demand is a later phase, spike-gated
 
@@ -260,7 +306,9 @@ share the verb.
 |---|---|---|
 | F1 | D2 — the ledger, `system finops --sample --once`, the `config.json` keys, the sweep | the four records a new CLI leaf needs; a test that a missed tick loses resolution, not correctness |
 | F2 | D3 — the `DLX-FIN-nnn` findings as a pure function over the ledger, with fixtures | a fixture corpus like `tests/advisor_fixtures.rs`; no finding claims a window it does not have |
+| F2 ✅ | **Built 2026-12-13**: `finops_advice.rs`, nine ids, `tests/finops_fixtures.rs` (12 workloads, goldens derived) | both halves of the window rule asserted over the whole corpus; every id has a fixture; the right-sized workload earns nothing |
 | F3 | D4 — reclaim and restore on the soft knobs, with the shared arbiter | a test that proves the regulator never memoises a squeezed value as the original |
+| F3 ✅ | **Built 2026-12-13**: `finops_reclaim.rs`, `system finops --reclaim [--apply]`, the arbiter inside `cmd_regulate`, the fast out on `container exec`, the forget on `container start` | `regulator_never_memoises_a_squeezed_value` reproduces the defect and then closes it; mutation-proven (`yield_to_regulator` stubbed out ⇒ that test alone fails) |
 | F4 | D7 — `finops.*` on the MCP, classified in `TOOL_RISK` | ADR-0128's `redaction_covers_every_record_bearing_tool` and description gate |
 | F5 | D5 — stop an idle workload, activate on first demand | **GO/NO-GO spike first**; no code until it reports |
 
