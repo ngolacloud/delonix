@@ -2058,6 +2058,12 @@ pub enum ContainerCmd {
     /// serves on stays up (ADR-0129 F5). It answers 0 only once the health
     /// probe passes, because whatever called it splices a client's connection
     /// the moment it returns.
+    ///
+    /// `--install-units` also performs the SWAP: the socket takes the port the
+    /// workload publishes, the workload moves to a private one, and both are
+    /// shown by `container ls` and `container port`. Carrying a public endpoint
+    /// is the opt-in — an idle workload is stopped only when something is there
+    /// to start it again.
     Activate {
         #[arg(add = ArgValueCandidates::new(super::complete::containers))]
         id: String,
@@ -2065,12 +2071,12 @@ pub enum ContainerCmd {
         #[arg(long, default_value_t = 60)]
         timeout: u64,
         /// Write the socket + proxy units that call this verb on the first packet, and enable them.
-        #[arg(long = "install-units", requires = "listen")]
+        #[arg(long = "install-units")]
         install_units: bool,
         /// Remove the units written by `--install-units`.
         #[arg(long = "uninstall-units", conflicts_with = "install_units")]
         uninstall_units: bool,
-        /// Address:port the socket unit holds while the workload is stopped (e.g. `127.0.0.1:8080`).
+        /// Public address:port the socket holds while the workload is stopped — by default the one the workload already publishes.
         #[arg(long)]
         listen: Option<String>,
         /// Seconds the proxy stays after the last connection closes, before the socket re-arms alone.
@@ -5597,6 +5603,19 @@ fn fmt_status_of(c: &Container, uptime: Option<u64>) -> String {
     }
 }
 
+/// ACTIVATION column: the public endpoint a socket unit holds for this
+/// workload while it sleeps, or `-`.
+///
+/// The one column in this table whose emptiness is information: a dash means
+/// the workload has NOT opted in to being stopped when idle, and no reclaim
+/// pass will stop it (ADR-0129 F5b/F5c). On a host where nothing has opted in
+/// the whole column is dashes and `Table::drop_uninformative` removes it.
+fn fmt_activation(c: &Container) -> String {
+    c.activation_public
+        .clone()
+        .unwrap_or_else(|| "-".to_string())
+}
+
 /// PORTS column in `docker ps` style: `8080->80/tcp`, comma-separated.
 ///
 /// The host address IS printed, Docker-style (`127.0.0.1:8080->80/tcp`), because
@@ -5658,6 +5677,13 @@ struct ContainerLsRow {
     created_unix: u64,
     status: String,
     ports: String,
+    /// The public endpoint an activation socket holds for this workload
+    /// (ADR-0129 F5b); absent when it has not opted in. The sibling of
+    /// `ports`, never a substitute: `ports` is the PRIVATE port the workload
+    /// holds itself, and reading only one of the two gives an endpoint that
+    /// either no client uses or nothing answers on while it sleeps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activation_public: Option<String>,
     name: String,
     restarts: u32,
     /// Only populated when `-s/--size` is passed — a directory walk per
@@ -5767,6 +5793,7 @@ fn cmd_ps(
                 created_unix: c.created_unix,
                 status: fmt_status_of(c, uptime_of(c)),
                 ports: fmt_ports(&c.ports),
+                activation_public: c.activation_public.clone(),
                 name: c.name.clone(),
                 restarts: restarts.get(&c.id).copied().unwrap_or(0),
                 size_bytes: size
@@ -5793,6 +5820,11 @@ fn cmd_ps(
         "CREATED",
         "STATUS",
         "PORTS",
+        // Next to PORTS and not inside it: where nothing is activated this
+        // column is all dashes and `drop_uninformative` takes it away, and
+        // where something is, the operator reads the endpoint clients use
+        // beside the one the workload holds — instead of one cell to parse.
+        "ACTIVATION",
         "RESTARTS",
         "NAMES",
     ];
@@ -5821,6 +5853,7 @@ fn cmd_ps(
             output::fmt_age(c.created_unix),
             fmt_status_of(c, uptime_of(c)),
             output::truncate(&fmt_ports(&c.ports), 28),
+            fmt_activation(c),
             restarts.get(&c.id).copied().unwrap_or(0).to_string(),
             c.name.clone(),
         ];
@@ -7464,6 +7497,21 @@ pub(crate) fn cmd_port(store: &Store, id: &str) -> Result<()> {
         // — an address that does not exist, for a service restricted to loopback.
         if let Ok((addr, hp, cp, proto)) = delonix_sdn::parse_publish_addr(spec) {
             println!("{cp}/{proto} -> {}:{hp}", published_addr_for_display(addr));
+            // The endpoint clients actually use, on a SECOND line for the same
+            // container port, because both are true and they are true at
+            // different times: the line above answers only while the workload
+            // runs, this one answers whether it runs or not (ADR-0129 F5b). The
+            // docker-parseable shape is kept — a script cutting the third field
+            // still reads an endpoint on either line.
+            if let Some(public) = &c.activation_public {
+                println!(
+                    "{}",
+                    super::po::tf(
+                        "{cont_port}/{proto} -> {endpoint} (held by the activation socket)",
+                        &[("cont_port", &cp), ("proto", &proto), ("endpoint", public)]
+                    )
+                );
+            }
         } else {
             println!("{spec}");
         }
@@ -8030,23 +8078,56 @@ fn activation_proxy_unit_text(
     )
 }
 
-/// The one host endpoint the activation proxy forwards to, read from the
-/// record's own publish specs.
-///
+/// The ONE published tcp mapping an activation fronts, read from the record's
+/// own publish specs.
+#[derive(Debug)]
+struct Published {
+    /// Its index in `ports`, so the swap rewrites THAT spec and leaves the rest
+    /// of them exactly as the operator wrote them.
+    index: usize,
+    addr: String,
+    host_port: String,
+    cont_port: String,
+}
+
+impl Published {
+    /// `addr:port` — the endpoint, as a client would type it.
+    fn endpoint(&self) -> String {
+        format!("{}:{}", self.addr, self.host_port)
+    }
+}
+
 /// Refuses anything but EXACTLY ONE tcp mapping: with none there is nothing to
 /// proxy to, and with two the socket unit holds one port while the operator
-/// believes it fronts both — which is the kind of half-true the port swap of
-/// F5b would then build on.
-fn activation_backend(name: &str, ports: &[String]) -> Result<String> {
-    let mut tcp = Vec::new();
-    for spec in ports {
-        let (addr, host_port, _cont, proto) = delonix_sdn::parse_publish_addr(spec)?;
-        if proto == "tcp" {
-            tcp.push(format!(
-                "{}:{host_port}",
-                addr.unwrap_or_else(|| "127.0.0.1".into())
-            ));
+/// believes it fronts both.
+///
+/// And it refuses a spec that does not NAME its address, for the same reason
+/// `fmt_ports` refuses to print `0.0.0.0` for one: the swap has to write that
+/// address into both the socket's `ListenStream` and the proxy's target, and
+/// inventing one there would MOVE the workload's exposure — narrowing a
+/// published service to loopback, or widening a loopback one to the world, in
+/// the course of a command about idle memory. Every record this version writes
+/// carries the address (see the publish boundary), so this costs nothing in
+/// practice and keeps the one case where the record genuinely does not know.
+fn activation_published(name: &str, ports: &[String]) -> Result<Published> {
+    let mut tcp: Vec<Published> = Vec::new();
+    for (index, spec) in ports.iter().enumerate() {
+        let (addr, host_port, cont_port, proto) = delonix_sdn::parse_publish_addr(spec)?;
+        if proto != "tcp" {
+            continue;
         }
+        let Some(addr) = addr else {
+            return Err(Error::Invalid(super::po::tf(
+                "'{name}' does not say which address it publishes '{spec}' on: republish it with an explicit address, as in 127.0.0.1:{spec}",
+                &[("name", name), ("spec", spec)],
+            )));
+        };
+        tcp.push(Published {
+            index,
+            addr,
+            host_port,
+            cont_port,
+        });
     }
     match tcp.len() {
         1 => Ok(tcp.remove(0)),
@@ -8059,6 +8140,84 @@ fn activation_backend(name: &str, ports: &[String]) -> Result<String> {
             &[("name", name), ("count", &n.to_string())],
         ))),
     }
+}
+
+/// The same publish spec on a different HOST port. PURE.
+///
+/// The `/tcp` suffix is left off because the parser's default IS tcp and
+/// `activation_published` only ever hands over a tcp mapping: the shortest spec
+/// that still means exactly what the operator's did.
+fn republish_on(p: &Published, host_port: u16) -> String {
+    format!("{}:{host_port}:{}", p.addr, p.cont_port)
+}
+
+/// Every host port the engine's own ledger has already spoken for: the
+/// published host ports of every container record, and every activation
+/// endpoint a socket unit holds for one. PURE.
+///
+/// The live bind check alone is not enough, and that is the whole point of
+/// keeping a ledger: an ACTIVATED workload is STOPPED most of the time, so its
+/// private port is free to bind right now, and handing that same port to a
+/// second workload would make the two collide only once both happen to be
+/// awake — the kind of failure that arrives weeks later, under load, and that
+/// no amount of re-running the command reproduces.
+fn reserved_host_ports<'a>(
+    cs: impl Iterator<Item = &'a Container>,
+) -> std::collections::BTreeSet<u16> {
+    let mut out = std::collections::BTreeSet::new();
+    for c in cs {
+        for spec in &c.ports {
+            if let Ok((_, hp, _, _)) = delonix_sdn::parse_publish_addr(spec) {
+                if let Ok(n) = hp.parse::<u16>() {
+                    out.insert(n);
+                }
+            }
+        }
+        if let Some(ep) = &c.activation_public {
+            if let Some(n) = ep.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()) {
+                out.insert(n);
+            }
+        }
+    }
+    out
+}
+
+/// A free private port on `addr`, chosen from BELOW the kernel's ephemeral
+/// range.
+///
+/// Not `bind((addr, 0))`, which is the obvious way to ask the kernel what is
+/// free and the wrong question here: it answers with a port out of the range it
+/// also hands out as outbound source ports, and NOTHING holds that port between
+/// this call and the workload's next start — which may be days later, because
+/// staying stopped is the entire point of activation. A port under
+/// `ip_local_port_range` is one the kernel will never give away on its own.
+///
+/// Two questions, in order: `reserved` is the engine's own ledger (see
+/// `reserved_host_ports`), and the bind is for everything on the node that is
+/// not ours. A port that passes both can still be taken before the next start,
+/// and the engine then refuses that start loudly, by name — the failure mode
+/// this cannot remove, only make rare.
+fn private_port(addr: &str, reserved: &std::collections::BTreeSet<u16>) -> Result<u16> {
+    let low: u16 = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+        .ok()
+        .and_then(|s| {
+            s.split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<u16>().ok())
+        })
+        .unwrap_or(32_768);
+    for port in (1024..low).rev() {
+        if reserved.contains(&port) {
+            continue;
+        }
+        if std::net::TcpListener::bind((addr, port)).is_ok() {
+            return Ok(port);
+        }
+    }
+    Err(Error::Invalid(super::po::tf(
+        "no free port under {low} on {addr}: activation has nowhere private to move the workload to",
+        &[("low", &low.to_string()), ("addr", addr)],
+    )))
 }
 
 /// `systemd-socket-proxyd`, or a refusal that names what is missing.
@@ -8117,7 +8276,8 @@ fn cmd_activate(
 
 /// `--install-units` / `--uninstall-units`: the socket that holds the port and
 /// the proxy that splices it, written next to the engine's timers and enabled
-/// in the same scope (`system::systemd_unit_dir`).
+/// in the same scope (`system::systemd_unit_dir`) — plus the PORT SWAP and the
+/// opt-in it records (ADR-0129 F5b).
 fn activation_units(
     images: &ImageStore,
     store: &Store,
@@ -8136,10 +8296,52 @@ fn activation_units(
     let service = dir.join(&service_name);
 
     if !install {
-        super::system::systemctl(user_mode, &["disable", "--now", &socket_name]);
-        super::system::systemctl(user_mode, &["stop", &service_name]);
+        // systemd is only ASKED about units the engine has reason to think are
+        // there: a `disable`/`stop` of a unit file that does not exist prints
+        // two of systemd's own failures right before this verb's own «no
+        // activation units were installed», which reads like a broken uninstall
+        // instead of the no-op it is (measured). The record counts as a reason
+        // too — an operator who deleted the files by hand can leave a socket
+        // loaded and still holding the port.
+        let armed = socket.exists() || service.exists() || c.activation_public.is_some();
+        if armed {
+            super::system::systemctl(user_mode, &["disable", "--now", &socket_name]);
+            super::system::systemctl(user_mode, &["stop", &service_name]);
+        }
         let gone = std::fs::remove_file(&socket).is_ok() | std::fs::remove_file(&service).is_ok();
-        super::system::systemctl(user_mode, &["daemon-reload"]);
+        if armed {
+            super::system::systemctl(user_mode, &["daemon-reload"]);
+        }
+        // Giving the public port back is PART of the revert, not a courtesy: a
+        // workload left publishing the private port the swap chose for it is a
+        // workload nothing reaches, because the socket that fronted that port
+        // is the thing just removed. (index, spec, endpoint) — the endpoint is
+        // what the operator is told, the spec is what the record gets.
+        let back = c.activation_public.as_ref().and_then(|public| {
+            let port = public.rsplit_once(':')?.1.parse::<u16>().ok()?;
+            let p = activation_published(&c.name, &c.ports).ok()?;
+            Some((
+                p.index,
+                republish_on(&p, port),
+                format!("{}:{port}", p.addr),
+            ))
+        });
+        // The opt-in is cleared whether or not the publish could be restored: a
+        // stale one would let the next reclaim pass stop a workload with no
+        // activator left to wake it, since F5c reads this field and nothing
+        // else.
+        if c.activation_public.is_some() {
+            let back = back.clone();
+            store.update(&c.id, |cur| {
+                if let Some((idx, spec, _)) = &back {
+                    if let Some(slot) = cur.ports.get_mut(*idx) {
+                        *slot = spec.clone();
+                    }
+                }
+                cur.activation_public = None;
+                true
+            })?;
+        }
         println!(
             "{}",
             if gone {
@@ -8151,12 +8353,21 @@ fn activation_units(
                 )
             }
         );
+        if let Some((_, _, endpoint)) = &back {
+            println!(
+                "{}",
+                super::po::tf(
+                    "{name} publishes {endpoint} again at its next start",
+                    &[("name", &c.name), ("endpoint", endpoint)]
+                )
+            );
+        }
         return Ok(());
     }
 
     // Everything that makes the units a lie is refused BEFORE a byte is written.
-    if let Some(other) =
-        activation_stem_collision(&c.name, store.list()?.iter().map(|o| o.name.as_str()))
+    let records = store.list()?;
+    if let Some(other) = activation_stem_collision(&c.name, records.iter().map(|o| o.name.as_str()))
     {
         return Err(Error::Invalid(super::po::tf(
             "'{name}' and '{other}' would share the unit file {stem}.socket: rename one of them",
@@ -8169,32 +8380,58 @@ fn activation_units(
             &[("name", &c.name)],
         )));
     }
-    let backend = activation_backend(&c.name, &c.ports)?;
-    let listen = listen.unwrap_or_default();
-    // Validated here and not by `parse_publish_addr`: that one reads a PUBLISH
-    // spec (`[addr:]hostPort:contPort`), and feeding it a two-part listen
-    // address would silently read the address as the port.
-    let bad_listen = || {
-        Error::Invalid(super::po::tf(
-            "--listen '{listen}': expected an address and a port, as in 127.0.0.1:8080",
-            &[("listen", listen)],
-        ))
+    let published = activation_published(&c.name, &c.ports)?;
+
+    // The public endpoint is, by DEFAULT, the one the workload already
+    // publishes — that is the swap: the socket takes the port clients already
+    // know, and the workload moves behind it. `--listen` is for the operator
+    // who wants activation to change the front door in the same breath.
+    let public = match listen {
+        None => published.endpoint(),
+        Some(listen) => {
+            // Validated here and not by `parse_publish_addr`: that one reads a
+            // PUBLISH spec (`[addr:]hostPort:contPort`), and feeding it a
+            // two-part listen address would silently read the address as the
+            // port.
+            let bad_listen = || {
+                Error::Invalid(super::po::tf(
+                    "--listen '{listen}': expected an address and a port, as in 127.0.0.1:8080",
+                    &[("listen", listen)],
+                ))
+            };
+            let (listen_addr, listen_port) = listen.rsplit_once(':').ok_or_else(bad_listen)?;
+            listen_addr
+                .parse::<std::net::Ipv4Addr>()
+                .map_err(|_| bad_listen())?;
+            let port: u16 = listen_port.parse().map_err(|_| bad_listen())?;
+            // A port a SIBLING holds is refused HERE, by the ledger, and not
+            // left to a failing `systemctl enable`: the message worth printing
+            // is the one that names the other workload. The workload's own
+            // published port is not a conflict — taking it is the point.
+            if listen_port != published.host_port
+                && reserved_host_ports(records.iter().filter(|o| o.id != c.id)).contains(&port)
+            {
+                return Err(Error::Invalid(super::po::tf(
+                    "--listen '{listen}': another container on this node already holds that port",
+                    &[("listen", listen)],
+                )));
+            }
+            listen.to_string()
+        }
     };
-    let (listen_addr, listen_port) = listen.rsplit_once(':').ok_or_else(bad_listen)?;
-    listen_addr
-        .parse::<std::net::Ipv4Addr>()
-        .map_err(|_| bad_listen())?;
-    listen_port.parse::<u16>().map_err(|_| bad_listen())?;
-    // The conflict the F5 spike measured: the engine REFUSES to publish a port
-    // something else already holds, so a socket unit on the workload's own
-    // published port would take it away at the next start. The swap is F5b's;
-    // until then the two ports have to differ.
-    if backend.ends_with(&format!(":{listen_port}")) {
-        return Err(Error::Invalid(super::po::tf(
-            "--listen holds {backend}, the port '{name}' publishes itself: the socket would take it at the next start — hold a different port",
-            &[("backend", &backend), ("name", &c.name)],
-        )));
+
+    // The private port the workload moves to, asked of the ledger and then of
+    // the kernel. The public endpoint goes in alongside the records, because
+    // the socket is about to hold it and the workload must not be sent there.
+    let mut reserved = reserved_host_ports(records.iter());
+    if let Some(n) = public
+        .rsplit_once(':')
+        .and_then(|(_, p)| p.parse::<u16>().ok())
+    {
+        reserved.insert(n);
     }
+    let private = private_port(&published.addr, &reserved)?;
+    let backend = format!("{}:{private}", published.addr);
     let proxyd = socket_proxyd()?;
     // NOT `current_exe()`: this writes a unit file, and an upgrade under a
     // running command makes the kernel report `/usr/local/bin/delonix
@@ -8205,11 +8442,62 @@ fn activation_units(
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "delonix".into());
 
+    // A PAUSED workload still holds its port and cannot be asked to let go: a
+    // SIGTERM to a frozen cgroup is delivered only once something thaws it. Said
+    // plainly instead of half-swapping a record and leaving `systemctl enable`
+    // to fail for a reason that reads like a systemd problem.
+    let mut live = find(store, &c.id)?;
+    reconcile_with_diagnostics(store, &mut live);
+    if live.status == delonix_model::records::Status::Paused {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' is paused and still holds its port: unpause or stop it before arming activation",
+            &[("name", &c.name)],
+        )));
+    }
+    // The socket cannot take a port the workload is HOLDING — the F5 spike
+    // measured the engine refusing to publish a port something else already
+    // has, and here that something else is the workload itself. So the install
+    // stops it, and this is the one side effect `--uninstall-units` does not
+    // have: the install has a port to free, the uninstall has none. Only when
+    // the socket is actually taking that port.
+    if public == published.endpoint() && live.status == delonix_model::records::Status::Running {
+        // On stderr, as progress and not as a result: a workload whose init
+        // ignores SIGTERM takes its whole grace period to go down (measured at
+        // 20s for a `python3 -m http.server` as pid 1), and a command that sits
+        // silent that long looks hung rather than careful.
+        eprintln!(
+            "delonix: {}",
+            super::po::tf(
+                "stopping {name} to hand its port to the socket",
+                &[("name", &c.name)]
+            )
+        );
+        // Its OWN grace period (`--stop-timeout`), not a number invented here:
+        // the swap is not a reason to kill a workload sooner than the operator
+        // said it may take to shut down.
+        cmd_stop(store, &c.id, c.stop_timeout.unwrap_or(10))?;
+    }
+
+    // The swap is recorded BEFORE a unit is written: if writing one fails, a
+    // `--uninstall-units` still finds the public port to give back. And
+    // `activation_public` being set IS the opt-in — the only thing that lets a
+    // reclaim pass stop this workload (F5c).
+    let swapped = republish_on(&published, private);
+    let idx = published.index;
+    let public_recorded = public.clone();
+    store.update(&c.id, |cur| {
+        if let Some(slot) = cur.ports.get_mut(idx) {
+            *slot = swapped.clone();
+        }
+        cur.activation_public = Some(public_recorded.clone());
+        true
+    })?;
+
     std::fs::create_dir_all(&dir).map_err(|e| Error::Runtime {
         context: "container activate --install-units",
         message: format!("{}: {e}", dir.display()),
     })?;
-    std::fs::write(&socket, activation_socket_unit_text(&c.name, listen)).map_err(|e| {
+    std::fs::write(&socket, activation_socket_unit_text(&c.name, &public)).map_err(|e| {
         Error::Runtime {
             context: "container activate --install-units",
             message: format!("{}: {e}", socket.display()),
@@ -8229,7 +8517,21 @@ fn activation_units(
         "{}",
         super::po::tf(
             "activation armed at {listen}, forwarding to {backend}",
-            &[("listen", listen), ("backend", &backend)]
+            &[("listen", &public), ("backend", &backend)]
+        )
+    );
+    // The second line exists so that `container ls` is not a surprise: the
+    // workload's own port has CHANGED, and the operator who is not told reads
+    // the new one as the one to connect to.
+    println!(
+        "{}",
+        super::po::tf(
+            "{name} publishes {backend} from now on: {listen} is held by the socket, stopped or not",
+            &[
+                ("name", &c.name),
+                ("backend", &backend),
+                ("listen", &public)
+            ]
         )
     );
     if !armed {
@@ -13620,29 +13922,105 @@ mod activation_unit_tests {
         );
     }
 
-    /// One tcp port, or a refusal that says which of the two reasons it is.
+    /// One tcp port, or a refusal that says which of the three reasons it is.
     #[test]
     fn the_proxy_forwards_to_exactly_one_published_port() {
-        assert_eq!(
-            activation_backend("web", &["127.0.0.1:19880:80".to_string()]).unwrap(),
-            "127.0.0.1:19880"
-        );
-        // No address in the spec: the engine's own default, and NOT 0.0.0.0 —
-        // the proxy must reach the same endpoint the publish created.
-        assert_eq!(
-            activation_backend("web", &["19880:80".to_string()]).unwrap(),
-            "127.0.0.1:19880"
-        );
+        let one = activation_published("web", &["127.0.0.1:19880:80".to_string()]).unwrap();
+        assert_eq!(one.endpoint(), "127.0.0.1:19880");
+        assert_eq!((one.index, one.cont_port.as_str()), (0, "80"));
         // A udp publish is not a backend a socket proxy can splice.
-        let none = activation_backend("web", &["19880:80/udp".to_string()]);
+        let none = activation_published("web", &["19880:80/udp".to_string()]);
         assert!(
             format!("{}", none.unwrap_err()).contains("no tcp port"),
             "a udp-only publish leaves nothing to forward to"
         );
-        let two = activation_backend("web", &["19880:80".to_string(), "19881:443".to_string()]);
+        let two = activation_published(
+            "web",
+            &[
+                "127.0.0.1:19880:80".to_string(),
+                "127.0.0.1:19881:443".to_string(),
+            ],
+        );
         assert!(
             format!("{}", two.unwrap_err()).contains("exactly one"),
             "two published ports must not silently become one"
         );
+    }
+
+    /// The swap writes the address into the socket's `ListenStream` AND the
+    /// proxy's target, so a spec that does not name one is refused instead of
+    /// being given the engine's default: inventing `127.0.0.1` for a record
+    /// that may have bound `0.0.0.0` would narrow a published service to
+    /// loopback in the course of a command about idle memory, and inventing
+    /// `0.0.0.0` would do the opposite.
+    #[test]
+    fn a_publish_with_no_address_is_refused_rather_than_guessed() {
+        let bare = activation_published("web", &["19880:80".to_string()]);
+        assert!(
+            format!("{}", bare.unwrap_err()).contains("does not say which address"),
+            "the one case where the record genuinely does not know"
+        );
+    }
+
+    /// The swap keeps the address and the container port, and changes exactly
+    /// the host port — the index is what makes it leave a second, non-tcp
+    /// publish alone.
+    #[test]
+    fn the_swap_moves_the_host_port_and_nothing_else() {
+        let ports = vec![
+            "127.0.0.1:53:53/udp".to_string(),
+            "127.0.0.1:19880:80".to_string(),
+        ];
+        let p = activation_published("web", &ports).unwrap();
+        assert_eq!(p.index, 1, "the tcp mapping, not the first spec");
+        assert_eq!(republish_on(&p, 32767), "127.0.0.1:32767:80");
+    }
+
+    /// The ledger, not the live socket. An ACTIVATED workload is stopped most
+    /// of the time, so its private port binds freely right now — handing that
+    /// same port to a second workload would make the two collide only once both
+    /// happened to be awake.
+    #[test]
+    fn a_sleeping_workloads_ports_are_still_spoken_for() {
+        let mut sleeping = Container::new(
+            "a1b2c3d4e5f60718".into(),
+            "a".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        sleeping.ports = vec!["127.0.0.1:32767:80".to_string()];
+        sleeping.activation_public = Some("127.0.0.1:19880".to_string());
+        let mut plain = Container::new(
+            "b1b2c3d4e5f60718".into(),
+            "b".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        plain.ports = vec!["127.0.0.1:8080:80".to_string()];
+        let reserved = reserved_host_ports([&sleeping, &plain].into_iter());
+        assert!(
+            reserved.contains(&32767) && reserved.contains(&19880),
+            "both ends of a swap are spoken for, not just the published one: {reserved:?}"
+        );
+        assert!(reserved.contains(&8080));
+        assert!(!reserved.contains(&80), "80 is the CONTAINER port");
+    }
+
+    /// The ACTIVATION cell's emptiness is information: a dash is «has not opted
+    /// in», which is what keeps a reclaim pass away from it.
+    #[test]
+    fn the_activation_cell_says_opted_in_or_dash() {
+        let mut c = Container::new(
+            "a1b2c3d4e5f60718".into(),
+            "a".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        assert_eq!(fmt_activation(&c), "-");
+        c.activation_public = Some("127.0.0.1:19880".to_string());
+        assert_eq!(fmt_activation(&c), "127.0.0.1:19880");
     }
 }

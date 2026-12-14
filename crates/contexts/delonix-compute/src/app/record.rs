@@ -405,6 +405,28 @@ pub struct Container {
     /// Published ports (`hostPort:contPort[/proto]`) — DNAT on the host.
     #[serde(default)]
     pub ports: Vec<String>,
+    /// The PUBLIC endpoint an activation socket holds on this workload's
+    /// behalf (`addr:port`) — ADR-0129 F5b. Written by
+    /// `container activate --install-units`, cleared by `--uninstall-units`.
+    ///
+    /// Its PRESENCE is the opt-in. A workload that carries it may be stopped
+    /// when it goes idle, because something will start it again on the first
+    /// packet; one that does not carry it is never stopped (F5c reads exactly
+    /// this field, and nothing else).
+    ///
+    /// While it is set, [`Self::ports`] carries the PRIVATE port the workload
+    /// publishes for itself, which is why both have to be shown: the published
+    /// port alone names an endpoint no client uses. The engine refuses to
+    /// publish a port something else already holds — measured in the F5 spike
+    /// — so the socket owning the public port and the workload owning a
+    /// private one is not a preference, it is the only arrangement the kernel
+    /// allows.
+    ///
+    /// This is the engine's ledger of what IT wrote. An operator who deletes
+    /// the unit files by hand leaves it stale; `--uninstall-units` is the
+    /// revert that keeps the two in step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation_public: Option<String>,
     /// Environment variables (`KEY=value`) — image `ENV` + `-e`/stack `env`.
     #[serde(default)]
     pub env: Vec<String>,
@@ -978,6 +1000,7 @@ impl Container {
             io_max: None,
             pod: None,
             ports: Vec::new(),
+            activation_public: None,
             env: Vec::new(),
             env_explicit: Vec::new(),
             secrets: Vec::new(),

@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (130 sections)
+## Index (131 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -143,6 +143,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [Two passes, two knobs, one arbiter (ADR-0129 F3, 2026-12-13)](#two-passes-two-knobs-one-arbiter-adr-0129-f3-2026-12-13)
 - [`finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)](#finops-on-the-mcp-what-the-agent-is-told-and-what-it-is-not-allowed-to-do-adr-0129-f4-2026-12-13)
 - [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
+- [A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)](#a-ledger-beats-a-probe-for-anything-that-is-absent-most-of-the-time-adr-0129-f5b-2026-12-14)
 
 <!-- agents-toc:end -->
 
@@ -11075,14 +11076,55 @@ client's broken connection.
 - **Idempotent through `start_verb`, not through a status check.** It is already a success there
   for a running container and still a refusal for a paused one — and it prints the id exactly once.
   Asking the status first and printing the id again made the verb print it twice, measured.
-- **Three refusals before a byte of unit text is written**: a workload with no health probe
-  (activation could not know when it serves), a `--listen` on the port the workload publishes
-  itself (the socket would take it at the next start — the conflict the spike measured), and two
-  container names that sanitise onto one unit file (`kk@default` and `kk-default`). An `@` in a
-  unit name would make it a TEMPLATE instance that systemd never starts.
+- **Every refusal runs before a byte of unit text is written**: a workload with no health probe
+  (activation could not know when it serves), two container names that sanitise onto one unit file
+  (`kk@default` and `kk-default`) — an `@` in a unit name would make it a TEMPLATE instance that
+  systemd never starts — and, since F5b, a `--listen` on a port a SIBLING holds and a PAUSED
+  workload. A `--listen` on the port the workload publishes ITSELF was a refusal in F5a and is the
+  normal path from F5b on: taking that port is the swap.
 - **The unit text is pinned by tests**, like the timers' — including `Accept=no`, without which
   systemd would hand the service one accepted connection instead of the listening descriptor
   `systemd-socket-proxyd` needs, and `TimeoutStartSec=<timeout>+30`, without which systemd's own
   90 s default would cut off a longer `--timeout` with an error that is nowhere in the verb's
   output. The timer units' own pinned test — promised by name in `install_timer_unit`'s doc comment
   since F1 and never written — is now written too.
+
+## A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)
+
+`container activate --install-units` performs the SWAP: the socket takes the port the workload
+already publishes, the workload is republished on a private one, and `activation_public` goes into
+the record. That field is the OPT-IN — the only thing that lets a reclaim pass stop this workload
+— and it is also the memory that makes the public port survive a stop/start round trip, because
+nothing re-derives the swap at start.
+
+- **Do not ask the kernel what is free when the thing you are placing is asleep.** The private port
+  is chosen against the engine's own records FIRST and bound only as a second question. Measured:
+  two armed workloads got 32767 and 32766; a live bind probe alone would have given both 32767,
+  because an activated workload is STOPPED most of the time and its port binds freely right now.
+  They would then have collided only once both happened to be awake — weeks later, under load, and
+  never on a re-run. The same shape applies to anything else this engine places while it is absent.
+- **And not with `bind(addr, 0)` either**, the obvious way to ask: it answers from
+  `ip_local_port_range`, which the kernel also hands out as outbound source ports, and nothing
+  holds that port between the command and a next start that may be days away. Below the range is a
+  port the kernel will not give away on its own.
+- **A guess about an address is a change to exposure.** A publish spec with no address is refused,
+  for the reason `fmt_ports` already refuses to print `0.0.0.0` for one: the swap writes that
+  address into both the socket's `ListenStream` and the proxy's target, and inventing it would
+  narrow a published service to loopback — or widen a loopback one — in a command about idle
+  memory.
+- **Ask the OS only about what you have reason to think is there.** A second `--uninstall-units`
+  printed two of systemd's own failures before this verb's own «no activation units were
+  installed», which reads like a broken uninstall rather than the no-op it is. `systemctl` is now
+  called only when the unit files exist OR the record says something was armed — that second
+  condition covers the operator who deleted the files by hand and left a socket loaded, still
+  holding the port.
+- **Say what a slow side effect is, while it happens.** Arming the swap STOPS the workload, because
+  the socket cannot take a port the workload is holding. That costs the workload's own grace period
+  — measured at 11 s and 20 s for a `python3 -m http.server` as pid 1, an init that ignores SIGTERM
+  — so the verb uses the record's `--stop-timeout` rather than a number of its own, and announces
+  the stop on stderr first. A command silent for twenty seconds looks hung, not careful.
+- **A column can earn its place by disappearing.** `ACTIVATION` sits beside `PORTS` and
+  `Table::drop_uninformative` removes it where nothing has opted in. Its emptiness is the
+  information: a dash means this workload will NOT be stopped when it goes idle. Both ports also
+  appear in `container port`, as a second line for the same container port — both are true, and
+  they are true at different times.
