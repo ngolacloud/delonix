@@ -185,6 +185,13 @@ pub trait EngineReads: Send + Sync {
     /// This host's resource snapshot, advice and local-inference verdict, shaped
     /// as the `resources.get` tool's published JSON (ADR-0025).
     fn host_resources(&self) -> serde_json::Value;
+    /// What this node's workloads have CONSUMED, shaped as the `finops.usage`
+    /// tool's published JSON (ADR-0129 F4). Quantities only — core-seconds and
+    /// byte-seconds — never a price: pricing lives above this repo.
+    fn finops_usage(&self) -> serde_json::Value;
+    /// The right-sizing findings and the reclaim plan, shaped as the
+    /// `finops.recommend` tool's published JSON. Applies nothing.
+    fn finops_recommend(&self) -> serde_json::Value;
     /// The engine-wide resource summary (counts, cgroup memory), serialized — the
     /// same `DashSummary` the engine composes for `delonix-mgmt`'s dashboard,
     /// which `runtime.info`/`metrics.query` serve. Cheap: no netns/disk walk
@@ -284,6 +291,13 @@ struct StorageInspectParams {
 struct ContainerRestartParams {
     /// Container name or id to restart.
     name: String,
+    /// Must be `true` — this is a DISRUPTIVE operation and is refused otherwise.
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct FinopsApplyParams {
     /// Must be `true` — this is a DISRUPTIVE operation and is refused otherwise.
     #[serde(default)]
     confirm: bool,
@@ -707,6 +721,120 @@ impl DelonixMcp {
         };
         self.log("storage.inspect", "ok", &args, name, None, None);
         Ok(pretty(result))
+    }
+
+    #[tool(
+        name = "finops.usage",
+        description = "What this node's workloads have actually CONSUMED, from the usage ledger: \
+                       core-seconds and byte-seconds per workload, with the window each quantity \
+                       is bounded by (ADR-0129). RISK READ. Cost: cheap — reads the ledger files, \
+                       takes no sample and touches no cgroup. QUANTITIES, NEVER A PRICE: this \
+                       engine does not know what anything costs, so do not present these as money. \
+                       Read `metering` FIRST: on a node where nothing writes the ledger every row \
+                       says `unmeasured` with its reason, and `unmeasured` is not zero — a \
+                       workload nobody has metered is not an idle workload. Two samples bound a \
+                       quantity and one bounds nothing. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    fn finops_usage(&self) -> String {
+        self.log("finops.usage", "ok", &json!({}), None, None, None);
+        let mut doc = self.reads.finops_usage();
+        // The interface stamps the time; the engine does not carry a clock for
+        // this, exactly as `workload.usage` already does it.
+        doc["sampled_at_unix_ms"] = json!(now_unix_ms());
+        pretty(doc)
+    }
+
+    #[tool(
+        name = "finops.recommend",
+        description = "What the deterministic passes would do about this node's consumption, and \
+                       why (ADR-0129). Two halves that answer DIFFERENT questions. `findings` are \
+                       the DLX-FIN-nnn right-sizing verdicts about DECLARED ceilings (--cpus, \
+                       --memory): only a human or a manifest can change those, so report them, do \
+                       not act on them. `plan` is what the reclaim pass would turn on the two SOFT \
+                       cgroup knobs now, which finops.apply carries out. RISK READ. Cost: cheap — \
+                       reads the ledger and the live knob values; applies NOTHING. A finding never \
+                       claims a window longer than its evidence, and one with class LOAD gates \
+                       nothing. An empty `plan` on an unmetered node means no evidence, not \
+                       nothing to do: check finops.usage's `metering`. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    fn finops_recommend(&self) -> String {
+        self.log("finops.recommend", "ok", &json!({}), None, None, None);
+        let mut doc = self.reads.finops_recommend();
+        doc["sampled_at_unix_ms"] = json!(now_unix_ms());
+        pretty(doc)
+    }
+
+    #[tool(
+        name = "finops.apply",
+        description = "Carry out the reclaim plan finops.recommend showed: hand an idle \
+                       workload's share back to the pool (ADR-0129 D4). RISK DISRUPTIVE. Cost: \
+                       changes how RUNNING workloads are scheduled. Only the two SOFT knobs — \
+                       `cpu.weight`, a share and not a ceiling, and `memory.high`, which slows and \
+                       never kills; the memory ceiling, the CPU ceiling and the process itself are \
+                       never touched, and a squeezed workload gets its share back the moment it \
+                       works again. It does NOT resize anything: the DLX-FIN findings about \
+                       --cpus/--memory are not applied by this or any other tool. The call is \
+                       refused with POLICY_DENIED unless it carries confirm: true, and that \
+                       confirmation is the OPERATOR's to give: when you are refused, report which \
+                       workloads the plan names and why, and wait to be told — do not resend the \
+                       same call with confirm: true on your own initiative. Returns a `task_id`, \
+                       NOT a result: poll task.get to find out whether it worked.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    fn finops_apply(
+        &self,
+        Parameters(FinopsApplyParams { confirm }): Parameters<FinopsApplyParams>,
+    ) -> Result<String, ErrorData> {
+        let risk = risk_of("finops.apply");
+        let args = json!({ "confirm": confirm });
+        if risk.requires_confirm() && !confirm {
+            self.log(
+                "finops.apply",
+                "denied",
+                &args,
+                None,
+                None,
+                Some("confirm:true required for a DISRUPTIVE tool".to_string()),
+            );
+            return Err(typed_err(
+                "POLICY_DENIED",
+                format!(
+                    "finops.apply is {} — report the plan to the operator and wait to be told",
+                    risk.as_str()
+                ),
+            ));
+        }
+
+        let base = self.base.clone();
+        // The CLI is the ONE place that decides and acts (ADR-0129 D7): the agent
+        // explains and proposes, the deterministic pass does the work. Running the
+        // verb rather than reaching for the knobs here also means the arbiter, the
+        // claims and the event log are the same ones a timer would use.
+        let task_id = self.tasks.spawn("finops.apply", risk.as_str(), move || {
+            run_cli_blocking(
+                &base,
+                vec![
+                    "system".to_string(),
+                    "finops".to_string(),
+                    "--reclaim".to_string(),
+                    "--apply".to_string(),
+                    "--output".to_string(),
+                    "json".to_string(),
+                ],
+            )
+            .map(|(ok, output)| json!({ "ok": ok, "output": output }))
+        });
+        self.log(
+            "finops.apply",
+            "ok",
+            &args,
+            None,
+            Some(task_id.clone()),
+            None,
+        );
+        Ok(pretty(json!({ "task_id": task_id })))
     }
 
     #[tool(
@@ -1217,6 +1345,50 @@ mod tests {
             let snap = advice::collect(&self.0);
             json!({ "advice_count": advice::advise(&snap).len() })
         }
+        fn finops_usage(&self) -> serde_json::Value {
+            // Unlike the two above, this backing DOES answer over the real
+            // ledger: the ledger is nothing but files under the state root, so
+            // the tests below can write one and drive the published path for
+            // real. The shaping is still the engine's — what is asserted here is
+            // the contract the tool's own description makes (`metering` present,
+            // `unmeasured` never a zero), not the engine's field list.
+            let all = self.list_containers().unwrap_or_default();
+            json!({
+                "schema": "delonix.finops.usage/v1",
+                "metering": if self.0.join("finops").join("usage").is_dir() {
+                    "a ledger exists on this node"
+                } else {
+                    "NOTHING has been metered on this node yet: run `delonix system finops --install-timer`"
+                },
+                "workloads": delonix_linux::finops::rows(&self.0, &all),
+            })
+        }
+        fn finops_recommend(&self) -> serde_json::Value {
+            // The findings half is a pure function over the ledger and is driven
+            // for real here. The `plan` half needs live cgroups, which a test
+            // node has none of, so it is empty — and empty is the honest answer,
+            // not a stub.
+            let all = self.list_containers().unwrap_or_default();
+            let windows = delonix_linux::finops_advice::collect(&self.0, &all);
+            json!({
+                "schema": "delonix.finops.recommend/v1",
+                "applied": false,
+                "findings": delonix_linux::finops_advice::advise(&windows)
+                    .iter()
+                    .map(|f| json!({
+                        "id": f.id,
+                        "subject": f.subject,
+                        "severity": f.severity.as_str(),
+                        "class": f.class.as_str(),
+                        "gates": f.class.gates(),
+                        "finding": f.finding.render(),
+                        "action": f.action.as_ref().map(|a| a.render()),
+                    }))
+                    .collect::<Vec<_>>(),
+                "plan": Vec::<serde_json::Value>::new(),
+                "knobs": ["cpu.weight", "memory.high"],
+            })
+        }
         fn dash_summary(&self) -> serde_json::Value {
             // The summary is the engine's `dash_summary`, composed and tested
             // where the engine is built; `runtime.info`/`metrics.query` are not
@@ -1459,6 +1631,188 @@ mod tests {
             }))
             .expect_err("unknown vm is not found");
         assert_eq!(err.code, ErrorCode::RESOURCE_NOT_FOUND);
+    }
+
+    /// A node where nothing writes the ledger must say so, and must NOT serve a
+    /// zero (ADR-0129 F4).
+    ///
+    /// This is the failure mode the tool's description is written against: an
+    /// agent that cannot tell «idle» from «never metered» will confidently
+    /// recommend shrinking a workload nobody has ever measured. The row says
+    /// `unmeasured` with its reason and the document says `metering`, and a
+    /// `core_seconds` key is ABSENT rather than 0.
+    #[test]
+    fn an_unmetered_node_says_unmetered_and_never_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = delonix_state::Store::open(dir.path().join("containers")).unwrap();
+        let mut c = Container::new(
+            "abc".into(),
+            "web".into(),
+            "alpine".into(),
+            vec![],
+            "64M".into(),
+        );
+        c.pid = None;
+        store.save(&c).unwrap();
+
+        let server = DelonixMcp::new(
+            dir.path().to_path_buf(),
+            Arc::new(FakeVms(vec![])),
+            Arc::new(RealReads(dir.path().to_path_buf())),
+        )
+        .unwrap();
+        let got: serde_json::Value = serde_json::from_str(&server.finops_usage()).unwrap();
+
+        assert!(
+            got["metering"]
+                .as_str()
+                .unwrap()
+                .starts_with("NOTHING has been metered"),
+            "{got}"
+        );
+        let row = &got["workloads"][0];
+        assert_eq!(row["name"], "web");
+        assert_eq!(row["samples"], 0);
+        assert!(
+            row.get("core_seconds").is_none() && row.get("byte_seconds").is_none(),
+            "an unmetered workload must carry NO quantity, not a zero: {row}"
+        );
+        assert_eq!(row["unmeasured"], "not running: nothing to meter");
+        // And the stamp is the interface's, not the engine's.
+        assert!(got["sampled_at_unix_ms"].as_u64().unwrap_or(0) > 0, "{got}");
+    }
+
+    /// Two samples bound a quantity, and `finops.usage` serves exactly the
+    /// quantity the CLI prints — the same `finops::rows`, so the agent and the
+    /// operator cannot read different numbers.
+    #[test]
+    fn two_samples_bound_a_quantity_the_tool_serves() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let store = delonix_state::Store::open(root.join("containers")).unwrap();
+        let mut c = Container::new(
+            "abc".into(),
+            "web".into(),
+            "alpine".into(),
+            vec![],
+            "64M".into(),
+        );
+        c.pid = Some(1);
+        store.save(&c).unwrap();
+
+        // Two samples sixty seconds apart, half a core burnt between them.
+        let ledger = root.join("finops").join("usage");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::write(
+            ledger.join("abc.jsonl"),
+            "{\"at_unix\":1000,\"process_started_at_unix\":900,\"cpu_usage_usec\":0,\
+             \"memory_bytes\":1048576,\"io_read_bytes\":null,\"io_write_bytes\":null}\n\
+             {\"at_unix\":1060,\"process_started_at_unix\":900,\"cpu_usage_usec\":30000000,\
+             \"memory_bytes\":1048576,\"io_read_bytes\":null,\"io_write_bytes\":null}\n",
+        )
+        .unwrap();
+
+        let server = DelonixMcp::new(
+            root.clone(),
+            Arc::new(FakeVms(vec![])),
+            Arc::new(RealReads(root.clone())),
+        )
+        .unwrap();
+        let got: serde_json::Value = serde_json::from_str(&server.finops_usage()).unwrap();
+        let row = &got["workloads"][0];
+        assert_eq!(row["samples"], 2);
+        assert_eq!(row["window_seconds"], 60);
+        assert_eq!(row["core_seconds"], 30.0);
+        assert!(row.get("unmeasured").is_none(), "{row}");
+        assert!(
+            got["metering"].as_str().unwrap().contains("exists"),
+            "{got}"
+        );
+        // The SAME function the CLI prints through, over the same root.
+        let direct = delonix_linux::finops::rows(&root, &[c]);
+        assert_eq!(&direct[0], row, "the agent and the operator must agree");
+    }
+
+    /// `finops.apply` is refused without `confirm: true`, and the refusal does
+    /// not start a task (ADR-0129 D7).
+    #[test]
+    fn finops_apply_without_confirm_is_denied_and_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = DelonixMcp::new(
+            dir.path().to_path_buf(),
+            Arc::new(FakeVms(vec![])),
+            Arc::new(RealReads(dir.path().to_path_buf())),
+        )
+        .unwrap();
+
+        let err = server
+            .finops_apply(Parameters(FinopsApplyParams { confirm: false }))
+            .expect_err("a DISRUPTIVE tool is refused without confirm");
+        assert!(
+            format!("{err:?}").contains("DISRUPTIVE"),
+            "the refusal names the level: {err:?}"
+        );
+        // Denied is LOGGED, and no task exists to poll.
+        let audited = server.audit_query(Parameters(AuditQueryParams { limit: None }));
+        assert!(audited.contains("finops.apply"), "{audited}");
+        assert!(audited.contains("denied"), "{audited}");
+    }
+
+    /// The recommendation and the reclaim plan are DIFFERENT answers, and the
+    /// document says which is which.
+    ///
+    /// The distinction is the one the description teaches: a `DLX-FIN` finding
+    /// is about a DECLARED ceiling that only a human can change, while `plan` is
+    /// what `finops.apply` would turn. An agent that conflated them would apply
+    /// a resize nothing can apply.
+    #[test]
+    fn recommend_separates_the_findings_from_the_plan_and_applies_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = delonix_state::Store::open(dir.path().join("containers")).unwrap();
+        let mut c = Container::new(
+            "abc".into(),
+            "web".into(),
+            "alpine".into(),
+            vec![],
+            "64M".into(),
+        );
+        c.pid = Some(1);
+        store.save(&c).unwrap();
+
+        let server = DelonixMcp::new(
+            dir.path().to_path_buf(),
+            Arc::new(FakeVms(vec![])),
+            Arc::new(RealReads(dir.path().to_path_buf())),
+        )
+        .unwrap();
+        let got: serde_json::Value = serde_json::from_str(&server.finops_recommend()).unwrap();
+
+        assert_eq!(got["applied"], false, "recommend applies nothing: {got}");
+        assert!(
+            got["findings"].is_array() && got["plan"].is_array(),
+            "{got}"
+        );
+        // A running workload with no ledger earns DLX-FIN-005 — about the METER,
+        // not about a ceiling. It is `Class::Config` and so it DOES gate: a node
+        // that meters nothing is misconfigured, which is the point of the id.
+        let ids: Vec<&str> = got["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["id"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&"DLX-FIN-005"), "{got}");
+        let meter = got["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "DLX-FIN-005")
+            .unwrap();
+        assert_eq!(meter["subject"], "ledger", "it is about the meter: {meter}");
+        assert!(
+            got["plan"].as_array().unwrap().is_empty(),
+            "no evidence, so no plan — which is not the same as nothing to do: {got}"
+        );
     }
 
     #[test]

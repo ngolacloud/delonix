@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (128 sections)
+## Index (129 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -141,6 +141,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [Consumption is read at the container's own cgroup leaf, never at its init's (ADR-0129, 2026-12-13)](#consumption-is-read-at-the-containers-own-cgroup-leaf-never-at-its-inits-adr-0129-2026-12-13)
 - [`DLX-FIN-nnn`: right-sizing is a pure function over the ledger (ADR-0129 F2, 2026-12-13)](#dlx-fin-nnn-right-sizing-is-a-pure-function-over-the-ledger-adr-0129-f2-2026-12-13)
 - [Two passes, two knobs, one arbiter (ADR-0129 F3, 2026-12-13)](#two-passes-two-knobs-one-arbiter-adr-0129-f3-2026-12-13)
+- [`finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)](#finops-on-the-mcp-what-the-agent-is-told-and-what-it-is-not-allowed-to-do-adr-0129-f4-2026-12-13)
 
 <!-- agents-toc:end -->
 
@@ -11008,3 +11009,41 @@ for it.
 the same core-seconds while a workload is squeezed on an uncontended host, which is exactly why the
 next pass can still see it wake. A reader who expects the meter to drop after a squeeze has the
 model backwards.
+
+## `finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)
+
+Three tools: `finops.usage` and `finops.recommend` at `Read`, `finops.apply` at `Disruptive`. The
+shape of the decision matters more than the code.
+
+- **`finops.apply` runs the VERB.** It spawns `delonix system finops --reclaim --apply --output
+  json` rather than reaching for `cpu.weight` itself, so the arbiter, the claims directory and the
+  event log are the same ones a timer uses. A tool that wrote the knob directly would be a second
+  writer of the very thing the arbiter exists to arbitrate.
+- **`Disruptive`, not `SafeWrite`,** although both knobs are soft and reversible: it changes how a
+  RUNNING workload is scheduled, and the level exists so that the operator decides that. The
+  refusal tells the model to report the plan and wait — never to resend the call with `confirm:
+  true` on its own initiative.
+- **`unmeasured` is not zero, and the description is written against that confusion.** An agent
+  that cannot tell «idle» from «never metered» will confidently recommend shrinking a workload
+  nobody has measured. So the usage document carries a `metering` line that says in words whether
+  anything writes the ledger on this node, and an unmetered row carries NO `core_seconds` key
+  rather than a `0`.
+- **Zero samples and one sample are different facts.** Caught driving `finops.usage` live: a
+  running workload with no samples was told «one sample bounds no quantity», which asserts a sample
+  exists. `never metered: no sample of this workload exists` and `one sample so far: a quantity
+  needs two` are now distinct, in the JSON and in the CLI's `WHY NOT` column.
+- **`recommend` has two halves that answer different questions, and says so.** A `DLX-FIN` finding
+  is about a DECLARED ceiling (`--cpus`, `--memory`) that only a human or a manifest can change;
+  `plan` is what `finops.apply` would turn. **Nothing applies a resize — not this tool, not any
+  tool.** An agent that conflated them would promise one.
+- **One shape for the rows.** `finops::rows` lives in `delonix_linux::finops`, not in the CLI, and a
+  test asserts the tool's rows equal that function's output over the same root. The agent and the
+  operator reading different numbers is the drift that matters most.
+- **An empty `plan` is not «nothing to do».** On a node with no ledger it means no evidence. The
+  tool's own description says to check `metering` first.
+
+**Still owed when ADR-0128 reaches this line.** ADR-0128 (#1406) is based on `main` and its
+`RECORD_BEARING`/`RECORD_FREE` gate does not exist here yet. These three tools already carry its
+`RISK <level>` + `Cost:` description discipline, and the port must add all three names to
+**`RECORD_FREE`**: they publish quantities keyed by id and name, and no container record — so there
+is no env, no annotation and no URL for them to leak.

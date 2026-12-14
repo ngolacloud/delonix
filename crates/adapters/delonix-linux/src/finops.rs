@@ -262,6 +262,68 @@ pub fn retain_since(state_root: &Path, keep_after_unix: u64) -> std::io::Result<
     Ok(dropped)
 }
 
+/// One row per workload: what the ledger holds for it, and the quantities its
+/// oldest and newest samples bound.
+///
+/// The ONE shape of this data. `delonix system finops` prints it and the MCP's
+/// `finops.usage` serves it (ADR-0129 F4) — written twice it would drift, and
+/// an agent reading different numbers from the operator is the drift that
+/// matters most.
+///
+/// A workload with fewer than two samples reports its count and NO quantity —
+/// one sample bounds nothing, and publishing a zero there would read as "used
+/// nothing", which is the `unmeasured`-not-zero promise this engine already
+/// makes elsewhere.
+pub fn rows(state_root: &Path, all: &[Container]) -> Vec<serde_json::Value> {
+    all.iter()
+        .map(|c| {
+            let samples = read(state_root, &c.id);
+            let mut row = serde_json::json!({
+                "name": c.name,
+                "id": c.id,
+                "samples": samples.len(),
+                "cpus": c.cpus,
+                "memory_max": c.memory_max,
+            });
+            match (samples.first(), samples.last()) {
+                (Some(first), Some(last)) if samples.len() >= 2 => {
+                    row["window_seconds"] = serde_json::json!(last.at_unix - first.at_unix);
+                    match last.core_seconds_since(first) {
+                        Some(cs) => row["core_seconds"] = serde_json::json!(cs),
+                        None => {
+                            row["unmeasured"] = serde_json::json!(
+                                "the workload restarted inside the window; its counters reset"
+                            )
+                        }
+                    }
+                    if let Some(bs) = last.byte_seconds_since(first) {
+                        row["byte_seconds"] = serde_json::json!(bs);
+                    }
+                }
+                _ if c.pid.is_none() => {
+                    // A stopped workload is not a gap in the metering. Saying
+                    // «needs a second sample» about it asks the operator for
+                    // something nobody can give until it runs again.
+                    row["unmeasured"] = serde_json::json!("not running: nothing to meter")
+                }
+                // NEVER metered and metered ONCE are different facts, and
+                // collapsing them misleads (caught driving `finops.usage` live,
+                // 2026-12-13: a running workload with zero samples was told
+                // «one sample bounds no quantity», which says a sample exists).
+                // An agent that reads «one sample» assumes the meter runs.
+                (None, None) => {
+                    row["unmeasured"] =
+                        serde_json::json!("never metered: no sample of this workload exists")
+                }
+                _ => {
+                    row["unmeasured"] = serde_json::json!("one sample so far: a quantity needs two")
+                }
+            }
+            row
+        })
+        .collect()
+}
+
 /// Remove the ledgers of workloads that no longer exist.
 ///
 /// The same sweep `regulate::forget_gone` does for its memos, and for the same
@@ -287,6 +349,61 @@ pub fn forget_gone(state_root: &Path, live_ids: &[String]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Zero samples and one sample are different facts, and a row must not
+    /// collapse them (caught driving `finops.usage` live, 2026-12-13).
+    ///
+    /// Asserted by the WORD that distinguishes them, not by the presence of an
+    /// `unmeasured` key: the old message said "one sample bounds no quantity"
+    /// for a workload that had none, and an agent reading that assumes the meter
+    /// is running.
+    #[test]
+    fn never_metered_and_metered_once_say_different_things() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut c = Container::new(
+            "abc".into(),
+            "web".into(),
+            "alpine".into(),
+            vec![],
+            "64M".into(),
+        );
+        c.pid = Some(1); // running, so neither row can say "not running"
+
+        let none = rows(root, std::slice::from_ref(&c));
+        assert_eq!(none[0]["samples"], 0);
+        assert_eq!(
+            none[0]["unmeasured"],
+            "never metered: no sample of this workload exists"
+        );
+
+        append(
+            root,
+            &c.id,
+            &Sample {
+                at_unix: 1_000,
+                process_started_at_unix: Some(900),
+                cpu_usage_usec: Some(0),
+                memory_bytes: Some(1024),
+                io_read_bytes: None,
+                io_write_bytes: None,
+            },
+            DEFAULT_MAX_SAMPLES,
+        )
+        .unwrap();
+
+        let one = rows(root, std::slice::from_ref(&c));
+        assert_eq!(one[0]["samples"], 1);
+        assert_eq!(
+            one[0]["unmeasured"],
+            "one sample so far: a quantity needs two"
+        );
+        assert!(
+            one[0].get("core_seconds").is_none(),
+            "one sample still bounds no quantity: {}",
+            one[0]
+        );
+    }
 
     fn sample(at: u64, cpu: u64, mem: u64) -> Sample {
         Sample {

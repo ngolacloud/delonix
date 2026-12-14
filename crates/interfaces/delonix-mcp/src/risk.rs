@@ -46,7 +46,14 @@ pub const TOOL_RISK: &[(&str, RiskLevel)] = &[
     ("logs.query", RiskLevel::Read),
     ("network.inspect", RiskLevel::Read),
     ("storage.inspect", RiskLevel::Read),
+    ("finops.usage", RiskLevel::Read),
+    ("finops.recommend", RiskLevel::Read),
     ("container.restart", RiskLevel::Disruptive),
+    // DISRUPTIVE and not SafeWrite, even though both knobs it turns are soft and
+    // reversible: it changes how a RUNNING workload is scheduled, and the whole
+    // point of the level is that the operator, not the model, decides that
+    // (ADR-0129 D7).
+    ("finops.apply", RiskLevel::Disruptive),
     ("task.get", RiskLevel::Read),
     ("task.cancel", RiskLevel::SafeWrite),
     ("audit.query", RiskLevel::Read),
@@ -69,6 +76,19 @@ mod tests {
         assert_eq!(risk_of("runtime.info"), RiskLevel::Read);
         assert_eq!(risk_of("task.cancel"), RiskLevel::SafeWrite);
         assert_eq!(risk_of("container.restart"), RiskLevel::Disruptive);
+    }
+
+    /// The two FinOps reads are reads, and the one that turns a knob is not
+    /// (ADR-0129 D7). Asserted by NAME: a row added to the table in the wrong
+    /// column is the failure this guards against, not a missing row.
+    #[test]
+    fn finops_reads_are_reads_and_the_apply_is_disruptive() {
+        assert_eq!(risk_of("finops.usage"), RiskLevel::Read);
+        assert_eq!(risk_of("finops.recommend"), RiskLevel::Read);
+        assert_eq!(risk_of("finops.apply"), RiskLevel::Disruptive);
+        assert!(!risk_of("finops.usage").requires_confirm());
+        assert!(!risk_of("finops.recommend").requires_confirm());
+        assert!(risk_of("finops.apply").requires_confirm());
     }
 
     #[test]
