@@ -1,10 +1,10 @@
 # ADR-0131: A database is three written Kinds — `DatabaseServer`, `Database` and `DatabasePooler`, `driver: postgres`, credentials handed over as a generated Config and Secret
 
-- **Status:** Proposed (2026-12-14) — nothing built. Of the twelve decisions that are the owner's,
-  **all twelve are answered** (2026-12-14) and written into the decision below. **D5** and **D8**
-  split the resource into three Kinds, so the shape here is not the shape this ADR was first
-  proposed with. **D3** depends on an ADR that is not written yet: see «the watchdog this ADR
-  does not grant itself».
+- **Status:** Accepted (2026-12-14, by the owner) — nothing built. Of the twelve decisions that
+  are the owner's, **all twelve are answered** (2026-12-14) and written into the decision below.
+  **D5** and **D8** split the resource into three Kinds, so the shape here is not the shape this
+  ADR was first proposed with. **D3** rests on the watchdog of ADR-0132, written and accepted the
+  same day: see «the watchdog this ADR does not grant itself».
 - **Date:** 2026-12-14
 - **Number:** proposed as 0130 and renumbered to 0131 on 2026-12-14, because PR #1431 had taken
   0130 first; the two were written in parallel branches, which is the collision the number gate
