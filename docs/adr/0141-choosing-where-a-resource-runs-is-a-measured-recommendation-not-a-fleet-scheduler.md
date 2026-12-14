@@ -495,10 +495,16 @@ point, they do not measure a distance. The rule it fixes binds this Kind too —
 keys, never compute with them.** Deriving "closer" from two region strings is the inference D5
 forbids, and it would reintroduce gap #4 of ADR-0114 under another name.
 
-Two acts outside this document also stand in the way of F1 and are the owner's alone: the
-`allowedPaths` of `.reversa/reversa-config.json` open the Kind's path but not `main.rs`, which
-D10 is built around; and the work-in-progress ceiling already holds three worktrees, so
-`gitflow start` refuses a fourth.
+**F1 is not blocked by the write policy, and this is worth stating plainly because the opposite
+is easy to assume.** D10 exists so that it is not: the `kind: Pipeline` F0+F1 commit that landed
+on `develop` (`27f264be2`, #1463) touched **26 files, not one of them `main.rs`**, and every one
+of the 26 falls inside the `allowedPaths` of `.reversa/reversa-config.json` as they already
+stand. A Kind that rides the generic verbs enters through `kinds.rs`, `verbs.rs`, `manifest.rs`,
+`schema.rs`, `cmd/mod.rs` and a module of its own under `cmd/` — all open. `main.rs` would be
+needed only for a `delonix compute` group, which is the thing D10 declined.
+
+One act outside this document does stand in F1's way, and it is the owner's alone: the
+work-in-progress ceiling already holds three worktrees, so `gitflow start` refuses a fourth.
 
 ## What the Accept decided and confirmed (2026-12-14)
 
