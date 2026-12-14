@@ -27,6 +27,8 @@ use delonix_compute::{ExtraDisk, ExtraNic, Vm};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod port_forward;
+
 /// The registration the composition root seeds the registry with: auto-
 /// selectable (it answers `available()` from this host alone), `kvm` and
 /// `qemu` as aliases.
@@ -2338,6 +2340,34 @@ fn refuse_forwards_without_passt(cfg: &VmConfig, has_passt: bool) -> delonix_mod
     .into())
 }
 
+/// A bridged VM cannot publish ports: its relay (see [`port_forward`])
+/// connects to the guest's address, and the engine never learns a bridged
+/// guest's address — `domiflist` names no libvirt network for a host bridge, so
+/// there is no lease table to read, `domifaddr` reads the same leases, and
+/// `--ip` exists only in `nat` mode. Refused before anything is defined, with
+/// the two modes that can. **Pure.**
+fn refuse_bridged_forwards(cfg: &VmConfig) -> delonix_model::Result<()> {
+    let bridged = matches!(
+        libvirt_nic(cfg.net_mode.as_deref(), cfg.bridge.as_deref(), &cfg.network),
+        LibvirtNic::Bridge(_)
+    );
+    if !bridged || cfg.published_ports.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Command {
+        context: "vm",
+        message: format!(
+            "VM '{}': its published ports ({}) are forwarded to the guest's address, and the \
+             engine does not learn the address of a guest on a host bridge (its DHCP is the \
+             LAN's, not libvirt's) — use `--net-mode nat` or `--net-mode user`, or create it \
+             without `--publish`",
+            cfg.name,
+            cfg.published_ports.join(", ")
+        ),
+    }
+    .into())
+}
+
 /// What to add to a failed start whose cause is passt's AppArmor profile.
 ///
 /// Measured 2026-12-14 on Ubuntu 24.04 (the `passt` package, libvirt 10.0,
@@ -3509,6 +3539,7 @@ impl VmBackend for LibvirtBackend {
         // ADR-0130 D2: a user-mode VM's published ports are passt's forwards;
         // without passt libvirt would refuse the domain with its own words.
         refuse_forwards_without_passt(cfg, binary_in_path("passt"))?;
+        refuse_bridged_forwards(cfg)?;
         let mac = mac_for(&scoped_vm_name(&vm_namespace_of(cfg), &cfg.name));
         let uri = libvirt_uri_for(cfg.net_mode.as_deref());
         // overlay as an absolute path (libvirtd may run in another cwd).
@@ -3635,6 +3666,30 @@ impl VmBackend for LibvirtBackend {
         // BEFORE the domain starts: whatever the lease table holds for this MAC
         // now belongs to an earlier boot (see `pick_lease_ip`).
         let lease_floor = Self::leases_of(uri, &cfg.name).and_then(|o| leases_max_expiry(&o, &mac));
+        // ADR-0130 D2: a nat/bridge VM's published ports are held by the
+        // engine's relay on the host BEFORE the guest starts, so a port that is
+        // taken fails this boot with nothing running (see `port_forward`).
+        let relayed = !matches!(
+            libvirt_nic(cfg.net_mode.as_deref(), cfg.bridge.as_deref(), &cfg.network),
+            LibvirtNic::User
+        );
+        if relayed {
+            let target = port_forward::Target {
+                uri: uri.to_string(),
+                name: cfg.name.clone(),
+                mac: mac.clone(),
+                lease_floor: lease_floor.clone(),
+                static_ip: cfg.static_ip.clone(),
+            };
+            if let Err(e) = port_forward::spawn(vmdir, &target, &cfg.published_ports) {
+                if !defined {
+                    let _ = libvirt_cleanup(&cfg.name);
+                    let _ = std::fs::remove_file(&xml_path);
+                    undo_net(net_defined_here);
+                }
+                return Err(e.into());
+            }
+        }
         on(CreateStage::Start);
         let out = stable_cmd("virsh")
             .args(["-c", uri, "start", "--", &cfg.name])
@@ -3647,6 +3702,7 @@ impl VmBackend for LibvirtBackend {
             })?;
         // 'start' fails if it is already running — we tolerate that (auto-heal).
         if !out.status.success() && !self.is_running_uri(uri, &cfg.name) {
+            port_forward::stop(vmdir, &cfg.name);
             // What libvirt said is the only diagnosis there is: without it a failed
             // start reads as «KVM, permissions or image?» and nothing else.
             let why = String::from_utf8_lossy(&out.stderr);
@@ -4249,8 +4305,10 @@ impl VmBackend for LibvirtBackend {
         })
     }
 
-    fn stop(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
+    fn stop(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         libvirt_cleanup(&vm.name)?;
+        // After the domain is gone: its published ports are let go with it.
+        port_forward::stop(vmdir, &vm.name);
         // The domain XML that `boot` wrote STAYS. It used to be deleted here,
         // which is tidy right up to the moment something needs the domain back:
         // `snapshot`/`restore` on a stopped VM define it again from this exact
@@ -6274,6 +6332,29 @@ mod tests {
         refuse_forwards_without_passt(&c, true).unwrap();
         c.net_mode = Some("nat".into());
         refuse_forwards_without_passt(&c, false).unwrap();
+    }
+
+    /// ADR-0130 P2c: a bridged VM cannot publish (the engine never learns its
+    /// address), and is told which modes can; nat and user are not refused here.
+    #[test]
+    fn a_bridged_vm_is_refused_its_published_ports_and_nothing_else_is() {
+        let mut c = hpc_cfg();
+        c.net_mode = Some("bridge".into());
+        c.bridge = Some("br0".into());
+        refuse_bridged_forwards(&c).unwrap();
+        c.published_ports = vec!["127.0.0.1:8080:8000/tcp".into()];
+        let e = refuse_bridged_forwards(&c).unwrap_err().to_string();
+        assert!(
+            e.contains("127.0.0.1:8080:8000/tcp")
+                && e.contains("--net-mode nat")
+                && e.contains("--net-mode user"),
+            "{e}"
+        );
+        for mode in ["nat", "user"] {
+            c.net_mode = Some(mode.into());
+            c.bridge = None;
+            refuse_bridged_forwards(&c).unwrap();
+        }
     }
 
     /// The start failure passt's AppArmor profile produced (ADR-0130 P2b proof,

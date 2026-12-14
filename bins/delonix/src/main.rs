@@ -857,6 +857,15 @@ enum Cmd {
         #[arg(long = "timeout-ms", default_value = "300")]
         timeout_ms: u64,
     },
+    /// (internal) The relay that forwards a libvirt nat VM's published ports
+    /// (ADR-0130 D2). NOT for manual use — the libvirt backend's `boot` starts it
+    /// on the host and its `stop` ends it (see `port_forward` in that provider).
+    #[command(hide = true)]
+    VmPortForward {
+        /// JSON file with the VM and its canonical published ports.
+        #[arg(value_hint = clap::ValueHint::FilePath, long)]
+        config: std::path::PathBuf,
+    },
     /// (internal) The embedded L7 reverse-proxy that serves the `kind: HTTPRoute`.
     /// NOT for manual use — `stack apply` launches it inside the holder's netns
     /// (see `cmd::httproute`/`cmd::ingress_proxy`).
@@ -2277,6 +2286,7 @@ fn run() -> Result<()> {
             timeout_ms,
         } => cmd::vm::run_probe_ports(&ip, &ports, timeout_ms),
         Cmd::IngressProxy { config } => cmd::ingress_proxy::run(&config),
+        Cmd::VmPortForward { config } => delonix_vm::port_forward::run(&config),
         Cmd::Swarm { .. } => docker_api_shim("swarm"),
         Cmd::Node { .. } => docker_api_shim("node"),
         Cmd::Service { .. } => docker_api_shim("service"),
@@ -3058,6 +3068,7 @@ mod cli_stability_classification_tests {
         "help",
         "ingress-proxy",
         "probe-ports",
+        "vm-port-forward",
         "swarm",
         "node",
         "service",

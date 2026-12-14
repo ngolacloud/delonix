@@ -169,15 +169,10 @@ fn holds(ports: &[String], host_port: &str) -> bool {
 /// create, rather than let the operator find out from a connection that never
 /// answers.
 pub(crate) fn warn_not_forwarded(vm: &delonix_compute::Vm) {
-    if forwards(&vm.backend, &vm.tap) {
+    if forwards(&vm.backend) {
         return;
     }
-    // A libvirt VM is named with its network mode: its user mode forwards.
-    let backend = if vm.backend == "libvirt" {
-        format!("{} ({})", vm.backend, vm.tap)
-    } else {
-        vm.backend.clone()
-    };
+    let backend = vm.backend.clone();
     if let Some(list) = shown(&vm.boot.published_ports) {
         super::output::warn(&super::po::tf(
             "published ports recorded and held: {list} — the {backend} backend does not forward them to the guest yet (ADR-0130 P2)",
@@ -188,16 +183,11 @@ pub(crate) fn warn_not_forwarded(vm: &delonix_compute::Vm) {
 
 /// Whether a VM on `backend` forwards its published ports to the guest
 /// (ADR-0130 D2): the cloud-hypervisor VM, whose tap is on the engine's
-/// network, takes the path a container's `-p` takes; a libvirt VM in user mode
-/// has them as the user-mode network's own forwards. `net` is what the record
-/// keeps in `tap` — for libvirt, the network mode of its last boot.
-fn forwards(backend: &str, net: &str) -> bool {
-    use delonix_compute::vm_backend::{libvirt_nic, LibvirtNic};
-    match backend {
-        "cloud-hypervisor" => true,
-        "libvirt" => matches!(libvirt_nic(Some(net), None, ""), LibvirtNic::User),
-        _ => false,
-    }
+/// network, takes the path a container's `-p` takes; a libvirt VM has them as
+/// passt's forwards in user mode and through the engine's relay on a nat
+/// network (a bridged one is refused them when it boots).
+fn forwards(backend: &str) -> bool {
+    matches!(backend, "cloud-hypervisor" | "libvirt")
 }
 
 /// The published ports as `vm describe` and `vm ls` print them:
@@ -225,15 +215,13 @@ pub(crate) fn shown(ports: &[String]) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// ADR-0130 P2: the cloud-hypervisor VM and the libvirt user-mode VM
-    /// forward their ports, so the «not built yet» warning is for the rest.
+    /// ADR-0130 P2: the cloud-hypervisor and libvirt VMs forward their
+    /// ports, so the «not built yet» warning is for the rest.
     #[test]
     fn only_a_backend_without_forwarding_is_warned_about() {
-        assert!(forwards("cloud-hypervisor", "vt0a1b2c3"));
-        assert!(forwards("libvirt", "user"));
-        assert!(!forwards("libvirt", "nat"));
-        assert!(!forwards("libvirt", "bridge"));
-        assert!(!forwards("proxmox", "vmbr0"));
+        assert!(forwards("cloud-hypervisor"));
+        assert!(forwards("libvirt"));
+        assert!(!forwards("proxmox"));
     }
 
     #[test]
