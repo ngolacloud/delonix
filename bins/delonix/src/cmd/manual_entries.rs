@@ -3341,6 +3341,8 @@ pub static ENTRIES: &[Entry] = &[
             ("what the ledger already holds, writing nothing", "delonix system finops"),
             ("one metering pass and exit, for a systemd timer", "delonix system finops --sample --once"),
             ("meter every minute from now on, without a daemon", "delonix system finops --install-timer"),
+            ("what an idle workload would give back, changing nothing", "delonix system finops --reclaim"),
+            ("give it back — it returns the moment the workload works again", "delonix system finops --reclaim --apply"),
         ],
         see_also: &["system regulate", "system resources", "system df"],
     },

@@ -1,0 +1,44 @@
+{
+  "input": {
+    "declared_cpus": 4.0,
+    "declared_memory": 4294967296,
+    "first_at": 1700000000,
+    "last_at": 1700003600,
+    "running": true,
+    "samples": 61
+  },
+  "name": "over-allocated-cpu",
+  "truth": {
+    "derived": {
+      "cores_max": 0.1,
+      "cores_p95": 0.1,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 209715200,
+      "memory_p95": 209715200,
+      "resets": 0,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": [
+      {
+        "action": "delonix container update --cpus 0.13 over-allocated-cpu — the peak plus headroom, measured, not guessed",
+        "class": "config",
+        "finding": "over-allocated-cpu was given 4.00 CPU(s) and its p95 over 1.0h is 0.10 (peak 0.10)",
+        "gates": true,
+        "id": "DLX-FIN-001",
+        "severity": "info",
+        "subject": "cpu"
+      },
+      {
+        "action": "delonix container update --memory 260M over-allocated-cpu",
+        "class": "config",
+        "finding": "over-allocated-cpu was given 4096M of memory and its p95 over 1.0h is 200M (peak 200M)",
+        "gates": true,
+        "id": "DLX-FIN-002",
+        "severity": "info",
+        "subject": "memory"
+      }
+    ]
+  }
+}

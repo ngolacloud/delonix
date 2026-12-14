@@ -161,6 +161,22 @@ pub enum SystemCmd {
         /// timer fires.
         #[arg(long)]
         sample: bool,
+        /// Hand an idle workload's share back to the pool, and give it back
+        /// the moment it works again (ADR-0129 D4).
+        ///
+        /// Only the two SOFT knobs the regulator uses: `cpu.weight`, which is a
+        /// share and not a ceiling, and `memory.high`, which slows and never
+        /// kills. The memory ceiling, the CPU ceiling and the process itself
+        /// are never touched.
+        ///
+        /// Slow in, fast out: a squeeze needs an hour of ledger, a release
+        /// needs one interval of work. Shows the plan; `--apply` carries it
+        /// out.
+        #[arg(long)]
+        reclaim: bool,
+        /// Carry the reclaim plan out instead of only showing it.
+        #[arg(long)]
+        apply: bool,
         /// One pass and exit, for a systemd timer or a cron.
         #[arg(long)]
         once: bool,
@@ -478,6 +494,8 @@ pub fn run(action: SystemCmd) -> Result<()> {
         }
         SystemCmd::Finops {
             sample,
+            reclaim,
+            apply,
             once,
             interval,
             install_timer,
@@ -486,6 +504,8 @@ pub fn run(action: SystemCmd) -> Result<()> {
         } => {
             if install_timer || uninstall_timer {
                 cmd_finops_timer(install_timer, interval)
+            } else if reclaim {
+                cmd_finops_reclaim(apply, output)
             } else {
                 cmd_finops(sample, once, interval, output)
             }
@@ -1438,6 +1458,12 @@ fn cmd_finops(
         }
 
         let rows = finops_rows(&root, &all);
+        // The findings come from the SAME ledger the rows print, and from a
+        // pure function over it (ADR-0129 D3): the evidence and the verdict
+        // reach the operator together, because a recommendation whose numbers
+        // nobody can see is one they have to take on faith.
+        let windows = delonix_linux::finops_advice::collect(&root, &all);
+        let findings = delonix_linux::finops_advice::advise(&windows);
         if json {
             println!(
                 "{}",
@@ -1450,11 +1476,25 @@ fn cmd_finops(
                     "sampled_now": sampled,
                     "forgotten": swept,
                     "workloads": rows,
+                    "findings": findings.iter().map(|f| serde_json::json!({
+                        "id": f.id,
+                        "subject": f.subject,
+                        "severity": f.severity.as_str(),
+                        "class": f.class.as_str(),
+                        "gates": f.class.gates(),
+                        // English here, always, for the reason `system
+                        // resources` gives: a machine consumer that has to
+                        // guess the locale of a field breaks when somebody's
+                        // shell changes. The stable `id` is the key.
+                        "finding": f.finding.render(),
+                        "action": f.action.as_ref().map(|a| a.render()),
+                    })).collect::<Vec<_>>(),
                 }))
                 .unwrap_or_default()
             );
         } else {
             print_finops_table(&rows, sampled, max_samples, retention_days);
+            print_finops_findings(&findings);
         }
 
         if !repeat {
@@ -1462,6 +1502,213 @@ fn cmd_finops(
         }
         std::thread::sleep(std::time::Duration::from_secs(interval.max(1)));
     }
+}
+
+/// Hand idle shares back to the pool, and give them back the moment the
+/// workload works again (ADR-0129 D4).
+///
+/// Reads the SAME ledger `--sample` writes and turns no knob the regulator does
+/// not already turn. The window that earns a squeeze comes from
+/// `finops_advice`, so the operator can see the evidence for a reclaim by
+/// running the plain command — there is no second, hidden verdict.
+fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Result<()> {
+    use delonix_linux::{finops_advice, finops_reclaim, regulate};
+
+    let root = state_root();
+    let output = super::config::resolve_output(&root, output);
+    let json = output == super::output::OutputFormat::Json;
+
+    let (_, store) = open_stores()?;
+    let running: Vec<_> = store
+        .list()?
+        .into_iter()
+        .filter(|c| c.pid.is_some())
+        .collect();
+    let live: Vec<String> = running.iter().map(|c| c.id.clone()).collect();
+    let swept = finops_reclaim::forget_gone(&root, &live);
+
+    // A ZERO window on purpose. The regulator samples for a second because it
+    // ranks workloads by `cpu_share_pct`; reclaim does not rank anything — it
+    // needs the live knob values and `memory.current`, and its idle verdict
+    // comes from an hour of ledger, which no one-second window could ever see.
+    let mut workloads = regulate::sample(&running, std::time::Duration::ZERO);
+    for w in &mut workloads {
+        w.original_weight = regulate::recorded_original(&root, &w.id);
+        w.memory_regulated = regulate::memory_is_regulated(&root, &w.id);
+    }
+
+    let windows = finops_advice::collect(&root, &running);
+    let candidates: Vec<finops_reclaim::Candidate> = workloads
+        .iter()
+        .map(|w| {
+            let window = windows.iter().find(|x| x.id == w.id);
+            finops_reclaim::Candidate {
+                workload: w.clone(),
+                // Slow in: the squeeze is earned by `DLX-FIN-006`, which only
+                // fires once `earns_a_verdict` is true — an hour of ledger and
+                // ten intervals of it.
+                idle_over_the_window: window
+                    .map(|x| {
+                        finops_advice::advise_one(x)
+                            .iter()
+                            .any(|a| a.id == "DLX-FIN-006")
+                    })
+                    .unwrap_or(false),
+                // Fast out: one clean interval of work is enough, and it is
+                // read from the newest pair of samples alone.
+                working_now: window
+                    .and_then(|x| finops_advice::latest_rate(&x.samples))
+                    .map(|cores| cores > finops_advice::IDLE_CORES)
+                    .unwrap_or(false),
+                declared_memory: window.and_then(|x| x.declared_memory),
+            }
+        })
+        .collect();
+
+    let actions = finops_reclaim::plan(&root, &candidates);
+    let mut done = Vec::new();
+    for a in &actions {
+        let Some(w) = workloads.iter().find(|w| w.id == a.id()) else {
+            continue;
+        };
+        if apply {
+            match finops_reclaim::apply(&root, w, a) {
+                Ok(()) => {
+                    delonix_node::events::emit(
+                        &root,
+                        "finops",
+                        &format!("{} {}", a.verb(), a.knob().as_str()),
+                        &w.id,
+                        &w.name,
+                        Some(a.reason()),
+                    );
+                    done.push((a, true));
+                }
+                Err(e) => {
+                    eprintln!("delonix: could not {} {}: {e}", a.verb(), w.name);
+                    done.push((a, false));
+                }
+            }
+        } else {
+            done.push((a, false));
+        }
+    }
+
+    if json {
+        let doc = serde_json::json!({
+            "schema": "delonix.finops.reclaim/v1",
+            "applied": apply,
+            "forgotten": swept,
+            "knobs": ["cpu.weight", "memory.high"],
+            "workloads": candidates.iter().map(|c| serde_json::json!({
+                "id": c.workload.id,
+                "name": c.workload.name,
+                "cpu_weight": c.workload.cpu_weight,
+                "memory_current": c.workload.memory_current,
+                "memory_high": c.workload.memory_high,
+                "declared_memory": c.declared_memory,
+                "idle_over_the_window": c.idle_over_the_window,
+                "working_now": c.working_now,
+                "finops_holds_cpu": finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::CpuWeight),
+                "finops_holds_memory": finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::MemoryHigh),
+                "regulator_holds_cpu": c.workload.original_weight.is_some(),
+                "regulator_holds_memory": c.workload.memory_regulated,
+            })).collect::<Vec<_>>(),
+            "actions": done.iter().map(|(a, ok)| match a {
+                regulate::Action::Throttle { id, name, knob, from, to, reason } => serde_json::json!({
+                    "action": "squeeze", "id": id, "name": name, "knob": knob.as_str(),
+                    "from": from, "to": to, "reason": reason, "applied": ok,
+                }),
+                regulate::Action::Restore { id, name, knob, to, reason } => serde_json::json!({
+                    "action": "release", "id": id, "name": name, "knob": knob.as_str(),
+                    "to": to, "reason": reason, "applied": ok,
+                }),
+            }).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
+        return Ok(());
+    }
+
+    if candidates.is_empty() {
+        println!("{}", super::po::t("no workloads on this node to meter"));
+        return Ok(());
+    }
+    for c in &candidates {
+        let held = match (
+            finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::CpuWeight),
+            finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::MemoryHigh),
+        ) {
+            (false, false) => String::new(),
+            (cpu, mem) => {
+                let mut which = Vec::new();
+                if cpu {
+                    which.push("cpu.weight");
+                }
+                if mem {
+                    which.push("memory.high");
+                }
+                format!("  [{}]", which.join(" "))
+            }
+        };
+        println!(
+            "  {:<22}cpu.weight {:<5}{:>9} mem  {}{}",
+            c.workload.name,
+            c.workload.cpu_weight,
+            human(c.workload.memory_current),
+            if c.working_now {
+                super::po::t("working")
+            } else if c.idle_over_the_window {
+                super::po::t("idle over the window")
+            } else {
+                super::po::t("no verdict yet")
+            },
+            held
+        );
+    }
+    if done.is_empty() {
+        println!("  {}", super::po::t("nothing to do"));
+    }
+    // The SAME shape `system regulate` prints, deliberately: these are the same
+    // two knobs, turned for the opposite reason, and an operator reading both
+    // commands should not have to learn two layouts to compare them.
+    for (a, applied) in &done {
+        let knob = a.knob();
+        let show = |v: u64| match knob {
+            regulate::Knob::MemoryHigh if v == regulate::MEMORY_NO_LIMIT => "max".to_string(),
+            regulate::Knob::MemoryHigh => human(v),
+            regulate::Knob::CpuWeight => v.to_string(),
+        };
+        let (verb, target, reason) = match a {
+            regulate::Action::Throttle {
+                name,
+                from,
+                to,
+                reason,
+                ..
+            } => (
+                super::po::t("squeeze"),
+                format!("{name}: {} {} → {}", knob.as_str(), show(*from), show(*to)),
+                reason,
+            ),
+            regulate::Action::Restore {
+                name, to, reason, ..
+            } => (
+                super::po::t("release"),
+                format!("{name}: {} → {}", knob.as_str(), show(*to)),
+                reason,
+            ),
+        };
+        let mark = if *applied {
+            super::po::t("applied now")
+        } else if apply {
+            super::po::t("FAILED")
+        } else {
+            super::po::t("would apply (use --apply)")
+        };
+        println!("  {verb} {target}  [{mark}]");
+        println!("    {reason}");
+    }
+    Ok(())
 }
 
 /// One row per workload: what the ledger holds for it, and the quantities its
@@ -1500,6 +1747,12 @@ fn finops_rows(
                         row["byte_seconds"] = serde_json::json!(bs);
                     }
                 }
+                _ if c.pid.is_none() => {
+                    // A stopped workload is not a gap in the metering. Saying
+                    // «needs a second sample» about it asks the operator for
+                    // something nobody can give until it runs again.
+                    row["unmeasured"] = serde_json::json!("not running: nothing to meter")
+                }
                 _ => {
                     row["unmeasured"] =
                         serde_json::json!("fewer than two samples: one sample bounds no quantity")
@@ -1516,6 +1769,23 @@ fn finops_rows(
 /// the output is a feature of this product, not decoration. A count of nothing
 /// prints `-`, the long reason lives in the JSON, and the table carries a short
 /// word for it.
+/// The verdicts, under the evidence. Silence when there is nothing to say: a
+/// right-sized node prints its rows and stops, and an empty «findings» header
+/// is the kind of zero the house style refuses.
+fn print_finops_findings(findings: &[delonix_linux::resource_advice::Advice]) {
+    if findings.is_empty() {
+        return;
+    }
+    println!();
+    println!("{}", super::po::t("findings"));
+    for f in findings {
+        println!("  {:<14}{:<9}{}", f.id, f.subject, say(&f.finding));
+        if let Some(a) = &f.action {
+            println!("  {:<14}{:<9}→ {}", "", "", say(a));
+        }
+    }
+}
+
 fn print_finops_table(
     rows: &[serde_json::Value],
     sampled: usize,
@@ -1542,10 +1812,13 @@ fn print_finops_table(
         } else {
             samples.to_string()
         };
+        // The SAME label the findings use. Printing `3600s` here and «1.0h»
+        // six lines below, for the one window, is the kind of seam that makes
+        // a reader check whether they are even the same number.
         let window = row
             .get("window_seconds")
             .and_then(serde_json::Value::as_u64)
-            .map(|w| format!("{w}s"))
+            .map(delonix_linux::finops_advice::window_label)
             .unwrap_or_else(|| "-".to_string());
         let cores = row
             .get("core_seconds")
@@ -1557,6 +1830,7 @@ fn print_finops_table(
             Some(text) if text.starts_with("the workload restarted") => {
                 super::po::t("restarted in window")
             }
+            Some(text) if text.starts_with("not running") => super::po::t("not running"),
             Some(_) => super::po::t("needs a second sample"),
             None => "",
         };
@@ -1643,6 +1917,10 @@ fn cmd_regulate(
         // would have removed its memo never comes. Swept here, every tick.
         let live: Vec<String> = running.iter().map(|c| c.id.clone()).collect();
         regulate::forget_gone(&root, &live);
+        // The other pass's claims are swept here too: whichever of the two runs
+        // on a timer, a claim on a workload that no longer exists is a claim on
+        // nothing, and only one of them may be installed.
+        delonix_linux::finops_reclaim::forget_gone(&root, &live);
 
         let mut workloads = regulate::sample(&running, window);
         for w in &mut workloads {
@@ -1656,6 +1934,56 @@ fn cmd_regulate(
         let (mem10, mem60) = regulate::stall("memory")
             .map(|p| (p.avg10, p.avg60))
             .unwrap_or((0.0, 0.0));
+        // THE ARBITER (ADR-0129 D4). The regulator memoises the value it
+        // FINDS as the original. If a FinOps squeeze got there first, it would
+        // bank the squeezed weight and its own restore would pin the workload
+        // to it forever — the claim is gone by then and nothing remembers the
+        // real value. So FinOps gives the knob back BEFORE anything is read for
+        // a throttle, and the regulator acts on the restored value.
+        //
+        // Only at the high-water mark, which is the only moment `plan_cpu` and
+        // `plan_memory` WRITE a throttle and therefore the only moment the
+        // defect can happen. Releasing on a calm host would undo the whole
+        // point of the reclaim pass, every tick.
+        let mut yields = Vec::new();
+        if avg10 >= regulate::HIGH_WATER || mem10 >= regulate::HIGH_WATER {
+            yields = delonix_linux::finops_reclaim::yield_to_regulator(&root, &workloads);
+            for a in &yields {
+                let Some(w) = workloads.iter().find(|w| w.id == a.id()) else {
+                    continue;
+                };
+                if apply {
+                    if let Err(e) = delonix_linux::finops_reclaim::apply(&root, w, a) {
+                        eprintln!("delonix: could not hand {} back: {e}", w.name);
+                        continue;
+                    }
+                    delonix_node::events::emit(
+                        &root,
+                        "finops",
+                        &format!("yield {}", a.knob().as_str()),
+                        &w.id,
+                        &w.name,
+                        Some(a.reason()),
+                    );
+                }
+            }
+            // In memory too, and in BOTH modes: a dry run that planned from the
+            // squeezed values would preview a decision the real pass would
+            // never take.
+            for a in &yields {
+                if let Some(w) = workloads.iter_mut().find(|w| w.id == a.id()) {
+                    match a.knob() {
+                        regulate::Knob::CpuWeight => {
+                            if let regulate::Action::Restore { to, .. } = a {
+                                w.cpu_weight = *to;
+                            }
+                        }
+                        regulate::Knob::MemoryHigh => w.memory_high = None,
+                    }
+                }
+            }
+        }
+
         // Two resources, two decisions, and never the same workload blamed for
         // both by accident: the biggest CPU consumer is rarely the biggest
         // memory holder.
@@ -1695,6 +2023,9 @@ fn cmd_regulate(
         if json {
             let doc = serde_json::json!({
                 "applied": apply,
+                "finops_yielded": yields.iter().map(|a| serde_json::json!({
+                    "id": a.id(), "knob": a.knob().as_str(), "reason": a.reason(),
+                })).collect::<Vec<_>>(),
                 "cpu_stall": { "avg10": avg10, "avg60": avg60 },
                 "memory_stall": { "avg10": mem10, "avg60": mem60 },
                 "workloads": workloads.iter().map(|w| serde_json::json!({
@@ -1733,6 +2064,25 @@ fn cmd_regulate(
                     ]
                 )
             );
+            for a in &yields {
+                println!(
+                    "  {}",
+                    super::po::tf(
+                        "finops handed {knob} of {name} back before this decision",
+                        &[
+                            ("knob", a.knob().as_str()),
+                            (
+                                "name",
+                                &workloads
+                                    .iter()
+                                    .find(|w| w.id == a.id())
+                                    .map(|w| w.name.clone())
+                                    .unwrap_or_default()
+                            ),
+                        ]
+                    )
+                );
+            }
             for w in &workloads {
                 println!(
                     "  {:<22}{:>6.1}% cpu  {:>9} mem  cpu.weight {}{}{}",
