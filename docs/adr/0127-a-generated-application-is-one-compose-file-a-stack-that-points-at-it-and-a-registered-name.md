@@ -320,6 +320,18 @@ cluster this engine made, or creates one (`--no-create-cluster` refuses that). W
 `--cluster <name>` still deploys into that cluster; every other cluster flag on a local deploy is
 refused by name. `target: vm` is refused until F4b builds it.
 
+## F5, first part (2026-12-14)
+
+D6's guard is built: a pass applies an `Image` with `build:` only when the source's
+`spec.safety.allow` names `Build`, and refuses it by name otherwise.
+
+What D6 assumed and does not hold yet — «nothing new in the reconciler» for a `stack.yaml` in a
+repository: every template's compose reads an `env_file`, which lowers to a `kind: Secret` with
+`fromEnvFile`, and a pass never applies a `Secret` (a credential does not come from the repository
+it unlocks). The `.env` is not in the repository either. Open for the owner: where an
+application deployed from git takes its environment — the node's vault (`spec.safety.secrets`,
+named by the source), or the lowering skipping `env_file` under GitOps.
+
 ## F6, first part (2026-12-14)
 
 `AppService` in `proto/delonix/node/v1/apps.proto`, preview: `ListApps` (`GET /v1/apps`, paged),
