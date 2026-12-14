@@ -335,9 +335,13 @@ pub fn advise_one(w: &WorkloadWindow) -> Vec<Advice> {
                     ("window", window_label(d.window_seconds)),
                 ],
             ),
+            // It IS built now (F5a/F5b/F5c), so the action names the verb
+            // instead of an unbuilt phase: an advice that tells an operator a
+            // thing cannot be done, when it can, is worse than no advice.
             action: Some(msg(
-                "decide whether it should be running at all; stopping it and starting it on \
-                 demand is ADR-0129 F5 and is not built",
+                "decide whether it should be running at all: `container activate --install-units` \
+                 holds its port while it sleeps, and the reclaim pass then stops it when it is \
+                 idle",
                 &[],
             )),
         });
