@@ -28,6 +28,19 @@ recreate the container: `delonix compose down && delonix compose up`. The
 database manager is on there: open <http://localhost:__PORT__> and create as
 many databases as you need.
 
+**Staging** — mount `./config/odoo-staging.conf` the same way. It is the
+production shape, not a middle point between prod and dev: same `workers = 2`,
+same `list_db = False`, and `dev_mode` absent. The two differences are that
+demo data is allowed (`without_demo = False`) and that the file carries a
+ready `log_handler` line, commented, for raising one module's level without
+raising everyone's. Verify it with
+`SMOKE_PROFILE=staging scripts/smoke.sh`, which runs the production checks.
+
+Read the mail note at the end of that file before you restore a production
+dump into staging: Odoo's SMTP default is `localhost:25`, nothing listens there
+inside the container, and that failure is the only thing standing between a
+staging cron job and real invoices in real customers' inboxes.
+
 ### Change the factory password — before anything else
 
 A database Odoo initialises itself has one user, `admin`, with the password

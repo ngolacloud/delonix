@@ -59,9 +59,14 @@ services:
         condition: service_healthy
     volumes:
       # Prod-shaped config + custom addons, bind-mounted (edit on the host, no
-      # rebuild). For Odoo's live reload while developing (`dev_mode = all`:
-      # a .py edit restarts the server, XML/QWeb are re-read on each request),
-      # mount ./config/odoo-dev.conf here instead of ./config/odoo.conf.
+      # rebuild). Three siblings live in ./config, and you swap THIS line:
+      #   odoo.conf          production (this one)
+      #   odoo-staging.conf  production shape, demo data allowed, no dev_mode
+      #   odoo-dev.conf      Odoo's own live reload (`dev_mode = all`: a .py
+      #                      edit restarts the server, XML/QWeb are re-read on
+      #                      each request) and therefore workers = 0
+      # After swapping: `delonix compose down && delonix compose up`, then
+      # `SMOKE_PROFILE=<prod|staging|dev> scripts/smoke.sh`.
       - ./config/odoo.conf:/etc/odoo/odoo.conf:ro
       - ./addons:/mnt/extra-addons:ro
       - odoo-data:/var/lib/odoo

@@ -12,8 +12,9 @@
 FROM odoo:__TEMPLATE_VERSION__
 # Your custom modules land here — Odoo scans /mnt/extra-addons on startup.
 COPY addons /mnt/extra-addons
-# The production config (config/odoo-dev.conf is the dev_mode one, mounted by
-# hand in compose.yaml while developing).
+# The production config. Its two siblings — config/odoo-staging.conf and
+# config/odoo-dev.conf — are NOT baked in: they are mounted by hand over this
+# path in compose.yaml, which is why only this one is COPY-ed.
 COPY config/odoo.conf /etc/odoo/odoo.conf
 # The image's own user, stated: Delonix applies an image's USER only when
 # asked (ADR-0062), so a runtime that honours it gets `odoo`, never root.
