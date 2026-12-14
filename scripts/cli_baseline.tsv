@@ -99,6 +99,7 @@
 =	container describe
 =	container diff
 =	container exists
+=	container activate
 =	container healthcheck
 =	container inspect
 =	container logs

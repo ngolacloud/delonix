@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (129 sections)
+## Index (130 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -142,6 +142,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [`DLX-FIN-nnn`: right-sizing is a pure function over the ledger (ADR-0129 F2, 2026-12-13)](#dlx-fin-nnn-right-sizing-is-a-pure-function-over-the-ledger-adr-0129-f2-2026-12-13)
 - [Two passes, two knobs, one arbiter (ADR-0129 F3, 2026-12-13)](#two-passes-two-knobs-one-arbiter-adr-0129-f3-2026-12-13)
 - [`finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)](#finops-on-the-mcp-what-the-agent-is-told-and-what-it-is-not-allowed-to-do-adr-0129-f4-2026-12-13)
+- [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
 
 <!-- agents-toc:end -->
 
@@ -11047,3 +11048,41 @@ shape of the decision matters more than the code.
 `RISK <level>` + `Cost:` description discipline, and the port must add all three names to
 **`RECORD_FREE`**: they publish quantities keyed by id and name, and no container record — so there
 is no env, no annotation and no URL for them to leak.
+
+## The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)
+
+`container activate` starts a workload and does not answer until it SERVES. A systemd socket unit
+holds the port while the workload is stopped and calls this verb on the first packet; the socket's
+proxy splices the client's connection the moment the verb returns, so a `0` that is not true is a
+client's broken connection.
+
+- **A verb, not a generated shell loop.** The F5 spike's `ExecStartPre` was a 15-line script with a
+  polling loop, a budget and an `exit 1` — and its first version budgeted 20 s and returned 0
+  regardless, which is how a full disk got blamed on activation. Everything that loop did badly is
+  what `wait_until_healthy` already does well, including dying with the right error when the
+  container exits while we wait.
+- **A health reading from the previous incarnation is a lie, and it was believed.** Measured here:
+  `activate` on a stopped workload answered 0 in **0.09 s** with nothing listening, because
+  `wait_until_healthy` read the `healthy` the monitor wrote BEFORE the stop. `start_container` now
+  clears `health_state` next to where it drops the FinOps claim, and for the same reason: both
+  describe a process that no longer exists. `container ps` stops claiming `(healthy)` about a
+  service that has not come up, too.
+- **Readiness cannot be finer than `--health-interval`.** Measured, and separated: the same cold
+  activation took **3.26–3.36 s** with a 2 s probe interval and **2.16–2.25 s** with a 1 s one —
+  the difference is exactly the interval. The spike's own loop polled at 0.1 s and reported 0.5 s,
+  so the verb is SLOWER than the spike by design: it waits for a reading the monitor owns. An
+  activated workload wants a short interval, and the manual example says so.
+- **Idempotent through `start_verb`, not through a status check.** It is already a success there
+  for a running container and still a refusal for a paused one — and it prints the id exactly once.
+  Asking the status first and printing the id again made the verb print it twice, measured.
+- **Three refusals before a byte of unit text is written**: a workload with no health probe
+  (activation could not know when it serves), a `--listen` on the port the workload publishes
+  itself (the socket would take it at the next start — the conflict the spike measured), and two
+  container names that sanitise onto one unit file (`kk@default` and `kk-default`). An `@` in a
+  unit name would make it a TEMPLATE instance that systemd never starts.
+- **The unit text is pinned by tests**, like the timers' — including `Accept=no`, without which
+  systemd would hand the service one accepted connection instead of the listening descriptor
+  `systemd-socket-proxyd` needs, and `TimeoutStartSec=<timeout>+30`, without which systemd's own
+  90 s default would cut off a longer `--timeout` with an error that is nowhere in the verb's
+  output. The timer units' own pinned test — promised by name in `install_timer_unit`'s doc comment
+  since F1 and never written — is now written too.
