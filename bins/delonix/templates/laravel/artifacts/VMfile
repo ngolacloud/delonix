@@ -5,7 +5,7 @@ FROM ubuntu:26.04
 # TWO steps, and NEITHER of them is the default:
 #
 #   composer vmdist
-#   delonix vm image build --network -t __NAME__:latest .
+#   delonix vm image build --network -f artifacts/VMfile -t __NAME__:latest .
 #
 # `composer vmdist` writes `vmdist/`: the application tree and the lock, with
 # `vendor/`, the tests and the dev tooling left out. `vm image build` has NO
@@ -87,7 +87,7 @@ RUN ln -sf /etc/nginx/sites-available/__NAME__.conf /etc/nginx/sites-enabled/__N
 # the application.
 RUN for d in /etc/php/*/fpm/pool.d; do cp /etc/__NAME__/php-fpm-pool.conf $d/__NAME__.conf; done && rm -f /etc/php/*/fpm/pool.d/www.conf
 
-COPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
+COPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
 
 ENV APP_ENV=production
 ENV APP_DEBUG=false

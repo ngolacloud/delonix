@@ -146,6 +146,8 @@ pub struct SyncSpec {
 pub struct SafetySpec {
     /// The plan actions a pass may carry out, in the reconciler's own names.
     /// `NoOp` is always allowed; `Delete` is `prune`'s, `Conflict` never is.
+    /// `Build` lets a pass build an `Image` from the repository's Dockerfile,
+    /// which runs the repository's code on this node.
     #[serde(default = "default_allow")]
     pub allow: Vec<String>,
     /// Remove what the stack owns and the commit no longer declares.
@@ -232,7 +234,8 @@ const SELF_MUTABLE: &[&str] = &["ref", "path", "interval"];
 /// - `Secret`: a credential never comes from the repository it unlocks, and
 ///   values committed to git are values every reader of the repository has.
 /// - `App`: a buildpack build runs the repository's code with the node's
-///   builder; out of v1 (as is `Image` with `build:`).
+///   builder; out of v1. (An `Image` with `build:` is applied only when
+///   `safety.allow` names `Build`, ADR-0127 D6.)
 const HARD_REFUSED: &[&str] = &[k::RUNTIME_POLICY, k::SECRET, k::APP];
 
 /// Kinds a pass applies only when the registration names them in
@@ -449,8 +452,10 @@ fn valid_secret_ref(s: &str) -> bool {
     delonix_model::secret::valid_name(s) && !s.starts_with('-') && !s.starts_with('.')
 }
 
-/// The plan actions `safety.allow` may name.
-const ALLOWABLE: &[&str] = &["Create", "Update", "Adopt", "Replace", "Reboot"];
+/// The plan actions `safety.allow` may name, and `Build` (ADR-0127 D6): an
+/// `Image` with `build:` builds a Dockerfile the repository wrote, which runs
+/// that repository's code on this node — so only a registration that says so.
+const ALLOWABLE: &[&str] = &["Create", "Update", "Adopt", "Replace", "Reboot", "Build"];
 
 /// Everything about a registration that can be judged without the machine.
 pub(crate) fn validate_spec(spec: &GitOpsSourceSpec, namespace: &str, name: &str) -> Result<()> {
@@ -511,7 +516,7 @@ pub(crate) fn validate_spec(spec: &GitOpsSourceSpec, namespace: &str, name: &str
     for a in &spec.safety.allow {
         if !ALLOWABLE.contains(&a.as_str()) {
             return Err(invalid_source(super::po::tf(
-                "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never)",
+                "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never), and Build lets it build an Image",
                 &[("value", a)],
             )));
         }
@@ -1217,7 +1222,7 @@ fn timer_live(user: bool, unit: &str) -> bool {
 
 fn install_timer(root: &Path, rec: &SourceRecord) -> Result<()> {
     let (dir, user) = unit_dir();
-    let exe = std::env::current_exe()?;
+    let exe = delonix_node::own_exe()?;
     let root_abs = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let net = std::env::var_os("DELONIX_NET_RUNTIME_DIR").map(PathBuf::from);
     let base = unit_base(&rec.namespace, &rec.name);
@@ -1634,10 +1639,15 @@ pub(crate) fn guard_documents(
             ));
         }
         match d.kind.as_str() {
-            k::IMAGE if d.spec.get("build").is_some() => reasons.push(super::po::tf(
-                "{id}: an Image with build: runs the repository's code on the node — pull a built image instead",
-                &[("id", &id)],
-            )),
+            k::IMAGE
+                if d.spec.get("build").is_some()
+                    && !spec.safety.allow.iter().any(|a| a == "Build") =>
+            {
+                reasons.push(super::po::tf(
+                    "{id}: an Image with build: runs the repository's code on the node — name Build in spec.safety.allow to let a pass build it, or pull a built image",
+                    &[("id", &id)],
+                ))
+            }
             k::VOLUME => {
                 for key in VOLUME_HOST_KEYS {
                     if d.spec.get(*key).is_some() {

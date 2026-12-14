@@ -50,48 +50,48 @@ class Case(unittest.TestCase):
 
 class Sources(Case):
     def test_a_shipped_path_passes(self) -> None:
-        write(self.d, "cloud-init/user-data", "#cloud-config\n")
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nCOPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
+        write(self.d, "artifacts/cloud-init/user-data", "#cloud-config\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nCOPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
         self.assertEqual(self.fails(), [])
 
     def test_the_defect_that_shipped(self) -> None:
         """`COPY ./dist/__NAME__` with nothing that writes a `dist` to copy."""
         write(self.d, "package.json", '{"scripts": {"build": "tsc"}}')
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nCOPY ./dist/__NAME__ /usr/local/bin/__NAME__\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nCOPY ./dist/__NAME__ /usr/local/bin/__NAME__\n")
         f = self.fails()
         self.assertTrue(any("dist/__NAME__" in x for x in f), f)
 
     def test_a_rule_named_after_the_path_passes_when_the_recipe_says_so(self) -> None:
         write(self.d, "package.json", '{"scripts": {"vmdist": "..."}}')
-        write(self.d, "VMfile", "FROM ubuntu:24.04\n# run `pnpm vmdist` first\nCOPY ./vmdist /srv/a\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\n# run `pnpm vmdist` first\nCOPY ./vmdist /srv/a\n")
         self.assertEqual(self.fails(), [])
 
     def test_a_rule_the_recipe_never_mentions_fails(self) -> None:
         """Producible is not enough: the two-step build has to be written down."""
         write(self.d, "package.json", '{"scripts": {"vmdist": "..."}}')
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nCOPY ./vmdist /srv/a\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nCOPY ./vmdist /srv/a\n")
         f = self.fails()
         self.assertTrue(any("no way to know about the step" in x for x in f), f)
 
     def test_copy_from_a_stage_is_not_a_host_path(self) -> None:
-        write(self.d, "VMfile", "FROM ubuntu:24.04 AS b\nFROM ubuntu:24.04\nCOPY --from=b /src/app /usr/local/bin/app\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04 AS b\nFROM ubuntu:24.04\nCOPY --from=b /src/app /usr/local/bin/app\n")
         self.assertEqual([x for x in self.fails() if "copies" in x], [])
 
 
 class Network(Case):
     def test_installing_without_mentioning_network_fails(self) -> None:
         """What `go` and `rust` shipped: apt-get install, documented offline."""
-        write(self.d, "VMfile", "FROM ubuntu:24.04\n# delonix vm image build -t a .\nRUN apt-get update && apt-get install -y curl\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\n# delonix vm image build -t a .\nRUN apt-get update && apt-get install -y curl\n")
         f = self.fails()
         self.assertTrue(any("--network" in x for x in f), f)
 
     def test_a_continuation_line_is_still_the_same_step(self) -> None:
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get update \\\n  && apt-get install -y curl\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nRUN apt-get update \\\n  && apt-get install -y curl\n")
         f = self.fails()
         self.assertTrue(any("--network" in x for x in f), f)
 
     def test_mentioning_network_passes(self) -> None:
-        write(self.d, "VMfile", "FROM ubuntu:24.04\n# delonix vm image build --network -t a .\nRUN apt-get install -y curl\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\n# delonix vm image build --network -t a .\nRUN apt-get install -y curl\n")
         self.assertEqual(self.fails(), [])
 
     def test_a_spec_that_installs_with_network_unset_fails(self) -> None:
@@ -103,13 +103,13 @@ class Network(Case):
 class Release(Case):
     def test_the_two_recipes_must_agree(self) -> None:
         """What `node` shipped: 24.04 in one file, 26.04 in the other."""
-        write(self.d, "VMfile", "FROM ubuntu:24.04\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\n")
         write(self.d, "vm.yaml", 'version: 1\nimages:\n  a:\n    distro: ubuntu\n    release: "26.04"\n')
         f = self.fails()
         self.assertTrue(any("two different images" in x for x in f), f)
 
     def test_agreement_passes(self) -> None:
-        write(self.d, "VMfile", "FROM ubuntu:24.04\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\n")
         write(self.d, "vm.yaml", 'version: 1\nimages:\n  a:\n    distro: ubuntu\n    release: "24.04"\n')
         self.assertEqual(self.fails(), [])
 
@@ -117,21 +117,21 @@ class Release(Case):
 class ExecStart(Case):
     def test_a_unit_pointing_at_nothing_fails(self) -> None:
         """The outward face of the defect: ExecStart=/usr/local/bin/__NAME__."""
-        write(self.d, "cloud-init/user-data", "#cloud-config\nwrite_files:\n  - content: |\n      ExecStart=/usr/local/bin/__NAME__\n")
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nCOPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
+        write(self.d, "artifacts/cloud-init/user-data", "#cloud-config\nwrite_files:\n  - content: |\n      ExecStart=/usr/local/bin/__NAME__\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nCOPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
         f = self.fails()
         self.assertTrue(any("ExecStart=/usr/local/bin/__NAME__" in x for x in f), f)
 
     def test_a_path_under_a_copy_destination_passes(self) -> None:
         write(self.d, "vmdist/.keep", "")
         write(self.d, "package.json", '{"scripts": {"vmdist": "..."}}')
-        write(self.d, "cloud-init/user-data", "#cloud-config\nwrite_files:\n  - content: |\n      ExecStart=/srv/a/.venv/bin/python -m a\n")
-        write(self.d, "VMfile", "FROM ubuntu:24.04\n# pnpm vmdist\nCOPY ./vmdist /srv/a\nCOPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
+        write(self.d, "artifacts/cloud-init/user-data", "#cloud-config\nwrite_files:\n  - content: |\n      ExecStart=/srv/a/.venv/bin/python -m a\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\n# pnpm vmdist\nCOPY ./vmdist /srv/a\nCOPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
         self.assertEqual(self.fails(), [])
 
     def test_a_packaged_interpreter_passes(self) -> None:
-        write(self.d, "cloud-init/user-data", "#cloud-config\nwrite_files:\n  - content: |\n      ExecStart=/usr/bin/node server.js\n")
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nCOPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
+        write(self.d, "artifacts/cloud-init/user-data", "#cloud-config\nwrite_files:\n  - content: |\n      ExecStart=/usr/bin/node server.js\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nCOPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-a.cfg\n")
         self.assertEqual(self.fails(), [])
 
 
@@ -149,14 +149,14 @@ class RuntimeFloor(Case):
         """`config.platform.php = 8.4.1` on a release that ships PHP 8.3."""
         write(self.d, "composer.json", '{"require": {"php": "^8.3"}, '
                                        '"config": {"platform": {"php": "8.4.1"}}}')
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y php-cli php-fpm\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y php-cli php-fpm\n")
         f = self.fails()
         self.assertTrue(any("ships php 8.3" in x for x in f), f)
 
     def test_the_same_manifest_on_a_release_that_ships_enough(self) -> None:
         write(self.d, "composer.json", '{"require": {"php": "^8.3"}, '
                                        '"config": {"platform": {"php": "8.4.1"}}}')
-        write(self.d, "VMfile", "FROM ubuntu:26.04\nRUN apt-get install -y php-cli php-fpm\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:26.04\nRUN apt-get install -y php-cli php-fpm\n")
         self.assertEqual(self.fails(), [])
 
     def test_require_php_alone_is_read_when_there_is_no_platform(self) -> None:
@@ -166,7 +166,7 @@ class RuntimeFloor(Case):
         the gate must still read it, and must still prefer `config.platform`.
         """
         write(self.d, "composer.json", '{"require": {"php": "^8.3"}}')
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y php-cli\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y php-cli\n")
         self.assertEqual(self.fails(), [])
         self.assertEqual(
             g.declared_floor(self.d), ("php", "8.3", "composer.json: require.php")
@@ -179,12 +179,12 @@ class RuntimeFloor(Case):
         inventing a guest floor from it would fail a recipe that is correct.
         """
         write(self.d, "package.json", '{"engines": {"node": ">=22"}}')
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y ca-certificates\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y ca-certificates\n")
         self.assertEqual(self.fails(), [])
 
     def test_node_22_does_not_fit_on_18(self) -> None:
         write(self.d, "package.json", '{"engines": {"node": ">=22"}}')
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y nodejs\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y nodejs\n")
         f = self.fails()
         self.assertTrue(any("node 18.19.1" in x for x in f), f)
 
@@ -195,14 +195,14 @@ class RuntimeFloor(Case):
         must stop the build rather than be assumed adequate.
         """
         write(self.d, "package.json", '{"engines": {"node": ">=22"}}')
-        write(self.d, "VMfile", "FROM ubuntu:30.04\nRUN apt-get install -y nodejs\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:30.04\nRUN apt-get install -y nodejs\n")
         f = self.fails()
         self.assertTrue(any("no MEASURED" in x for x in f), f)
 
     def test_the_package_name_must_be_a_whole_word(self) -> None:
         """`php-fpm` must not make `php` look installed by `libphp-x`."""
         write(self.d, "composer.json", '{"config": {"platform": {"php": "8.4.1"}}}')
-        write(self.d, "VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y libphp-embed\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:24.04\nRUN apt-get install -y libphp-embed\n")
         self.assertEqual(self.fails(), [])
 
     def test_vm_yaml_decides_when_both_are_present(self) -> None:
@@ -213,7 +213,7 @@ class RuntimeFloor(Case):
         touches only the VMfile cannot read as green.
         """
         write(self.d, "composer.json", '{"config": {"platform": {"php": "8.4.1"}}}')
-        write(self.d, "VMfile", "FROM ubuntu:26.04\nRUN apt-get install -y php-cli\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:26.04\nRUN apt-get install -y php-cli\n")
         write(self.d, "vm.yaml", 'images:\n  a:\n    distro: ubuntu\n    release: "24.04"\n    tag: a:latest\n')
         f = self.fails()
         self.assertTrue(any("ships php 8.3" in x for x in f), f)
@@ -233,7 +233,7 @@ class PnpmSettings(Case):
         write(self.d, "pnpm-workspace.yaml", 'overrides:\n  "js-yaml@<5.4.1": "^5.4.1"\n')
         write(self.d, "package.json",
               '{"scripts": {"vmdist": "pnpm build && cp -R dist package.json pnpm-lock.yaml vmdist/"}}')
-        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:26.04\n")
         f = self.fails()
         self.assertTrue(any("ERR_PNPM_LOCKFILE_CONFIG_MISMATCH" in x for x in f), f)
 
@@ -241,12 +241,12 @@ class PnpmSettings(Case):
         write(self.d, "pnpm-workspace.yaml", 'overrides:\n  "js-yaml@<5.4.1": "^5.4.1"\n')
         write(self.d, "package.json",
               '{"scripts": {"vmdist": "cp -R dist package.json pnpm-workspace.yaml vmdist/"}}')
-        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:26.04\n")
         self.assertEqual(self.fails(), [])
 
     def test_a_template_without_the_file_is_not_asked_for_it(self) -> None:
         write(self.d, "package.json", '{"scripts": {"vmdist": "cp -R dist vmdist/"}}')
-        write(self.d, "VMfile", "FROM ubuntu:26.04\n")
+        write(self.d, "artifacts/VMfile", "FROM ubuntu:26.04\n")
         self.assertEqual(self.fails(), [])
 
     def test_the_body_is_read_not_the_invoking_command(self) -> None:

@@ -1468,7 +1468,7 @@ fn spawn_proxy(w: Where) -> Result<()> {
         }
         Where::Host => Vec::new(),
     };
-    let self_exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let self_exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;

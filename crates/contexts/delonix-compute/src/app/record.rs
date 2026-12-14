@@ -1283,6 +1283,13 @@ pub struct VmBootSpec {
     /// Absent (the default, and every older record) = none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_source_prefixes: Vec<String>,
+    /// The host ports published to the guest (ADR-0130 D1, D3), canonical
+    /// `addr:hostPort:guestPort/proto`. Part of the record so `vm describe` and
+    /// `vm ls` show them, `vm stop` keeps them and `vm destroy` releases them
+    /// with the record; and so a container or another VM asking for one of these
+    /// host ports is refused by name. Absent (every older record) = none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub published_ports: Vec<String>,
     /// Machine type (`<os><type machine=…>`), default `q35`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,

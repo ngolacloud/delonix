@@ -7,6 +7,7 @@ use axum::response::IntoResponse;
 use tonic::{Request, Response, Status};
 
 use crate::node;
+use crate::proto::v1::app_service_server::{AppService, AppServiceServer};
 use crate::proto::v1::container_service_server::{ContainerService, ContainerServiceServer};
 use crate::proto::v1::image_service_server::{ImageService, ImageServiceServer};
 use crate::proto::v1::network_service_server::{NetworkService, NetworkServiceServer};
@@ -25,6 +26,7 @@ use crate::proto::v1::{
     NodeInfo, SetNodeLabelsRequest, SetNodeTaintsRequest, SetSchedulabilityRequest,
     WatchEventsRequest, WorkloadAttestation,
 };
+use crate::proto::v1::{App, DeleteAppRequest, GetAppRequest, ListAppsRequest, ListAppsResponse};
 use crate::proto::v1::{ApplyStackRequest, DestroyStackRequest, PlanStackRequest, StackPlan};
 use crate::proto::v1::{
     BuildImageRequest, DeleteImageRequest, GetImageRequest, Image, ListImagesRequest,
@@ -1014,6 +1016,43 @@ impl StackService for NodeApi {
     }
 }
 
+/// ADR-0127 D7: the applications this node registered (preview).
+#[tonic::async_trait]
+impl AppService for NodeApi {
+    async fn list_apps(
+        &self,
+        req: Request<ListAppsRequest>,
+    ) -> Result<Response<ListAppsResponse>, Status> {
+        let req = req.into_inner();
+        blocking("app list", move || {
+            crate::apps::list_in(&node::state_root(), &req)
+        })
+        .await?
+        .map(Response::new)
+    }
+
+    async fn get_app(&self, req: Request<GetAppRequest>) -> Result<Response<App>, Status> {
+        let req = req.into_inner();
+        blocking("app get", move || {
+            crate::apps::get_in(&node::state_root(), &req)
+        })
+        .await?
+        .map(Response::new)
+    }
+
+    async fn delete_app(
+        &self,
+        req: Request<DeleteAppRequest>,
+    ) -> Result<Response<Operation>, Status> {
+        let req = req.into_inner();
+        blocking("app delete", move || {
+            crate::apps::delete_in(&node::state_root(), &req)
+        })
+        .await?
+        .map(Response::new)
+    }
+}
+
 #[tonic::async_trait]
 impl VirtualMachineService for NodeApi {
     async fn get_virtual_machine(
@@ -1645,6 +1684,10 @@ pub fn router_with(
             &format!("/{}/*rest", StackServiceServer::<NodeApi>::NAME),
             StackServiceServer::new(api.clone()),
         )
+        .route_service(
+            &format!("/{}/*rest", AppServiceServer::<NodeApi>::NAME),
+            AppServiceServer::new(api.clone()),
+        )
         .fallback({
             // The REST transcode path needs the same `NodeApi` (with its VM port)
             // the gRPC services hold; carry it into the fallback by capture.
@@ -1730,6 +1773,7 @@ async fn rest(
             "ImageService" => transcode::dispatch_image_service(api, route.rpc, input).await,
             "PodService" => transcode::dispatch_pod_service(api, route.rpc, input).await,
             "StackService" => transcode::dispatch_stack_service(api, route.rpc, input).await,
+            "AppService" => transcode::dispatch_app_service(api, route.rpc, input).await,
             _ => Err(transcode::not_served(route)),
         }
     };
@@ -1758,6 +1802,7 @@ const MUTATIONS: &[&str] = &[
     "DeleteSnapshot",
     "CreateContainer",
     "DeleteContainer",
+    "DeleteApp",
 ];
 
 /// Puts a header's value in the request field it stands for. The same value

@@ -2403,7 +2403,7 @@ fn ensure_up_locked() -> Result<()> {
 /// always one build; elsewhere it is the dispatch module's CLI binary
 /// (`DELONIX_BIN`, or the `delonix` next to this executable).
 fn engine_exe() -> Result<std::path::PathBuf> {
-    let current = std::env::current_exe().map_err(|e| Error::Command {
+    let current = delonix_node::own_exe().map_err(|e| Error::Command {
         context: "current_exe",
         message: e.to_string(),
     })?;

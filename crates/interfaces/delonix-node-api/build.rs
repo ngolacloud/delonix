@@ -11,7 +11,8 @@ use std::path::PathBuf;
 /// REST route table (`rest::generate`) is derived from the `google.api.http`
 /// annotation of every RPC, and a route the engine does not serve yet has to
 /// answer 501, not 404.
-const CONTRACT_FILES: [&str; 6] = [
+const CONTRACT_FILES: [&str; 7] = [
+    "delonix/node/v1/apps.proto",
     "delonix/node/v1/common.proto",
     "delonix/node/v1/node.proto",
     "delonix/node/v1/compute.proto",

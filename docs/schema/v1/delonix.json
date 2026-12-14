@@ -859,6 +859,10 @@
           },
           "type": "array"
         },
+        "target": {
+          "$ref": "#/$defs/Target",
+          "description": "`compose` (this node), `cluster` (a Kubernetes cluster, the default) or\n`vm`. Every other field is a cluster target's."
+        },
         "values": {
           "default": [],
           "description": "Helm values files, resolved against the MANIFEST's directory — this is\nwhat makes `-e staging` and `-e production` different deploys.",
@@ -4341,7 +4345,7 @@
             "Create",
             "Update"
           ],
-          "description": "The plan actions a pass may carry out, in the reconciler's own names.\n`NoOp` is always allowed; `Delete` is `prune`'s, `Conflict` never is.",
+          "description": "The plan actions a pass may carry out, in the reconciler's own names.\n`NoOp` is always allowed; `Delete` is `prune`'s, `Conflict` never is.\n`Build` lets a pass build an `Image` from the repository's Dockerfile,\nwhich runs the repository's code on this node.",
           "items": {
             "type": "string"
           },
@@ -6087,6 +6091,26 @@
       ],
       "type": "object"
     },
+    "Target": {
+      "description": "Where an Environment deploys (ADR-0127 D5).",
+      "oneOf": [
+        {
+          "const": "compose",
+          "description": "This node: `app deploy` applies the project's `stack.yaml` and opens a\ntunnel to it. Takes none of the cluster fields.",
+          "type": "string"
+        },
+        {
+          "const": "cluster",
+          "description": "A Kubernetes cluster: the image, the chart, the tunnel. The default, so\nan Environment written before `target` existed keeps its meaning.",
+          "type": "string"
+        },
+        {
+          "const": "vm",
+          "description": "A VM booted from the project's `vm.yaml`, the Stack applied inside it.\nNot built yet: `app deploy` refuses it by name.",
+          "type": "string"
+        }
+      ]
+    },
     "TcpReadinessSpec": {
       "additionalProperties": false,
       "description": "`spec.readiness.tcp` — every field optional, the defaults being 2 s,\n500 ms, 1 success to admit and 2 failures to eject.",
@@ -6712,6 +6736,13 @@
             }
           ],
           "x-delonix-update": "replace"
+        },
+        "ports": {
+          "description": "Guest ports published on the host (`vm create --publish`, ADR-0130):\n`[hostIp:]hostPort:guestPort[/tcp|udp]`, the host IP `127.0.0.1` when\nomitted. A host port another VM, a container or a host process holds is\nrefused before the VM is created. Empty = none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "provider": {},
         "requiredCapabilities": {
