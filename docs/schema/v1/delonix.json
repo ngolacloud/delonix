@@ -4345,7 +4345,7 @@
             "Create",
             "Update"
           ],
-          "description": "The plan actions a pass may carry out, in the reconciler's own names.\n`NoOp` is always allowed; `Delete` is `prune`'s, `Conflict` never is.",
+          "description": "The plan actions a pass may carry out, in the reconciler's own names.\n`NoOp` is always allowed; `Delete` is `prune`'s, `Conflict` never is.\n`Build` lets a pass build an `Image` from the repository's Dockerfile,\nwhich runs the repository's code on this node.",
           "items": {
             "type": "string"
           },
