@@ -5,7 +5,7 @@ FROM ubuntu:26.04
 # TWO steps, and NEITHER of them is the default:
 #
 #   pnpm vmdist
-#   delonix vm image build --network -t __NAME__:latest .
+#   delonix vm image build --network -f artifacts/VMfile -t __NAME__:latest .
 #
 # `pnpm vmdist` writes `vmdist/` from `.next/standalone`, which `next build`
 # (with `output: "standalone"`) makes self-contained: `server.js`, the server's
@@ -38,7 +38,7 @@ COPY ./vmdist /srv/__NAME__
 USER app
 RUN chown -R app:app /srv/__NAME__ && install -d -o app -g app /var/lib/__NAME__
 
-COPY ./cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
+COPY ./artifacts/cloud-init/user-data /etc/cloud/cloud.cfg.d/99-__NAME__.cfg
 
 ENV APP_ENV=production
 ENV NODE_ENV=production

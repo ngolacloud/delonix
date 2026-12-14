@@ -187,8 +187,8 @@ for t in $vm_templates; do
     echo "FAIL  $t (vm): generation"; vm_fail=$((vm_fail+1)); continue
   fi
   # Validate VMfile syntax (basic: check it's readable YAML/Dockerfile structure)
-  if [ -f "$p/VMfile" ]; then
-    if ! head -1 "$p/VMfile" | grep -q "^FROM"; then
+  if [ -f "$p/artifacts/VMfile" ]; then
+    if ! head -1 "$p/artifacts/VMfile" | grep -q "^FROM"; then
       echo "FAIL  $t (vm): VMfile missing FROM instruction"; vm_fail=$((vm_fail+1)); continue
     fi
     vm_pass=$((vm_pass+1)); echo "PASS  $t (vm): VMfile syntax valid"
@@ -203,8 +203,8 @@ for t in $vm_templates; do
     echo "FAIL  $t (vm): neither VMfile nor vm.yaml found"; vm_fail=$((vm_fail+1)); continue
   fi
   # Check for cloud-init/user-data
-  if [ ! -f "$p/cloud-init/user-data" ]; then
-    echo "FAIL  $t (vm): missing cloud-init/user-data"; vm_fail=$((vm_fail+1)); continue
+  if [ ! -f "$p/artifacts/cloud-init/user-data" ]; then
+    echo "FAIL  $t (vm): missing artifacts/cloud-init/user-data"; vm_fail=$((vm_fail+1)); continue
   fi
   # Check for .delonixignore
   if [ ! -f "$p/.delonixignore" ]; then

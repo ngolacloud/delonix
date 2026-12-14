@@ -84,7 +84,7 @@ def templates() -> list[Path]:
     """Every template that ships a VM recipe. Read from disk, not from a list."""
     out = []
     for d in sorted(TEMPLATES.iterdir()):
-        if d.is_dir() and ((d / "VMfile").is_file() or (d / "vm.yaml").is_file()):
+        if d.is_dir() and ((d / "artifacts" / "VMfile").is_file() or (d / "vm.yaml").is_file()):
             out.append(d)
     return out
 
@@ -125,7 +125,7 @@ def vmfile_steps(text: str) -> list[tuple[str, str]]:
 def copy_sources(d: Path) -> list[tuple[str, str, str]]:
     """`(recipe, source, destination)` for everything a recipe reads."""
     out: list[tuple[str, str, str]] = []
-    vf = d / "VMfile"
+    vf = d / "artifacts" / "VMfile"
     if vf.is_file():
         for kw, rest in vmfile_steps(vf.read_text()):
             if kw == "COPY":
@@ -245,7 +245,7 @@ def rules(d: Path) -> dict[str, str]:
 def check_sources(d: Path, fails: list[str]) -> None:
     made = rules(d)
     recipes = "\n".join(
-        f.read_text() for f in (d / "VMfile", d / "vm.yaml") if f.is_file()
+        f.read_text() for f in (d / "artifacts" / "VMfile", d / "vm.yaml") if f.is_file()
     )
     for recipe, src, _dst in copy_sources(d):
         clean = src.lstrip("./").rstrip("/")
@@ -277,7 +277,7 @@ def check_sources(d: Path, fails: list[str]) -> None:
 
 
 def installs_packages(d: Path) -> bool:
-    vf = d / "VMfile"
+    vf = d / "artifacts" / "VMfile"
     if vf.is_file():
         for kw, rest in vmfile_steps(vf.read_text()):
             if kw == "RUN" and re.search(r"(apt-get|apt|dnf|yum)\s+install", rest):
@@ -291,10 +291,10 @@ def installs_packages(d: Path) -> bool:
 def check_network(d: Path, fails: list[str]) -> None:
     if not installs_packages(d):
         return
-    vf = d / "VMfile"
+    vf = d / "artifacts" / "VMfile"
     if vf.is_file() and "--network" not in vf.read_text():
         fails.append(
-            f"{d.name}/VMfile: installs packages but never mentions `--network`, "
+            f"{d.name}/artifacts/VMfile: installs packages but never mentions `--network`, "
             f"and a build is offline unless asked — the documented command cannot work"
         )
     spec = d / "vm.yaml"
@@ -308,7 +308,7 @@ def check_network(d: Path, fails: list[str]) -> None:
 
 
 def check_release(d: Path, fails: list[str]) -> None:
-    vf, spec = d / "VMfile", d / "vm.yaml"
+    vf, spec = d / "artifacts" / "VMfile", d / "vm.yaml"
     if not (vf.is_file() and spec.is_file()):
         return
     m = re.search(r"^FROM\s+(\w+):([\w.]+)", vf.read_text(), re.M)
@@ -323,7 +323,7 @@ def check_release(d: Path, fails: list[str]) -> None:
 
 
 def check_execstart(d: Path, fails: list[str]) -> None:
-    ci = d / "cloud-init" / "user-data"
+    ci = d / "artifacts" / "cloud-init" / "user-data"
     if not ci.is_file():
         return
     dests = [dst.rstrip("/") for _r, _s, dst in copy_sources(d) if dst.startswith("/")]
@@ -336,7 +336,7 @@ def check_execstart(d: Path, fails: list[str]) -> None:
         if any(exe == x or exe.startswith(x + "/") for x in dests):
             continue
         fails.append(
-            f"{d.name}/cloud-init/user-data: ExecStart={exe} — no copy in this "
+            f"{d.name}/artifacts/cloud-init/user-data: ExecStart={exe} — no copy in this "
             f"template's recipe puts anything there, and it is not a packaged "
             f"path (copies: {', '.join(sorted(set(dests))) or 'none'})"
         )
@@ -415,7 +415,7 @@ def check_runtime_floor(d: Path, fails: list[str]) -> None:
     if floor is None:
         return
     runtime, want, where = floor
-    text = (d / "VMfile").read_text()
+    text = (d / "artifacts" / "VMfile").read_text()
     installed = [
         pkg
         for pkg in RUNTIME_PKGS[runtime]
