@@ -772,9 +772,11 @@ impl DelonixMcp {
                        workload's share back to the pool (ADR-0129 D4). RISK DISRUPTIVE. Cost: \
                        changes how RUNNING workloads are scheduled. Only the two SOFT knobs — \
                        `cpu.weight`, a share and not a ceiling, and `memory.high`, which slows and \
-                       never kills; the memory ceiling, the CPU ceiling and the process itself are \
-                       never touched, and a squeezed workload gets its share back the moment it \
-                       works again. It does NOT resize anything: the DLX-FIN findings about \
+                       never kills; the memory ceiling and the CPU ceiling are never touched, and \
+                       a squeezed workload gets its share back the moment it works again. It also \
+                       STOPS an idle workload that carries an activation endpoint (ADR-0129 F5c), \
+                       which hands back its whole resident set — a workload WITHOUT one is never \
+                       stopped, since nothing would start it again. It does NOT resize anything: the DLX-FIN findings about \
                        --cpus/--memory are not applied by this or any other tool. The call is \
                        refused with POLICY_DENIED unless it carries confirm: true, and that \
                        confirmation is the OPERATOR's to give: when you are refused, report which \

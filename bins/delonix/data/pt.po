@@ -21414,13 +21414,17 @@ msgstr "Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a d
 msgid ""
 "Hand an idle workload's share back to the pool, and give it back the moment it works again (ADR-0129 D4).\n"
 "\n"
-"Only the two SOFT knobs the regulator uses: `cpu.weight`, which is a share and not a ceiling, and `memory.high`, which slows and never kills. The memory ceiling, the CPU ceiling and the process itself are never touched.\n"
+"The two SOFT knobs the regulator uses: `cpu.weight`, which is a share and not a ceiling, and `memory.high`, which slows and never kills. The memory ceiling and the CPU ceiling are never touched.\n"
+"\n"
+"And it STOPS an idle workload that carries an activation endpoint, which gives back its whole resident set; one without an endpoint is never stopped, since nothing would start it again.\n"
 "\n"
 "Slow in, fast out: a squeeze needs an hour of ledger, a release needs one interval of work. Shows the plan; `--apply` carries it out."
 msgstr ""
 "Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a dar-lha assim que ela trabalhar (ADR-0129 D4).\n"
 "\n"
-"Só os dois botões SUAVES que o regulador usa: o `cpu.weight`, que é uma quota e não um tecto, e o `memory.high`, que abranda e nunca mata. O tecto de memória, o tecto de CPU e o próprio processo nunca são tocados.\n"
+"Os dois botões SUAVES que o regulador usa: o `cpu.weight`, que é uma quota e não um tecto, e o `memory.high`, que abranda e nunca mata. O tecto de memória e o tecto de CPU nunca são tocados.\n"
+"\n"
+"E PARA uma carga ociosa que carregue um ponto de activação, o que devolve o conjunto residente inteiro; uma sem esse ponto nunca é parada, porque não havia nada para a voltar a arrancar.\n"
 "\n"
 "Devagar a entrar, depressa a sair: apertar exige uma hora de registo, devolver exige um intervalo de trabalho. Mostra o plano; o `--apply` leva-o a cabo."
 
@@ -21548,8 +21552,8 @@ msgstr "o {name} tem {window} de história em {n} intervalo(s): um veredicto de 
 msgid "{name} used at most {max} of a core over {window}: it is idle, not small"
 msgstr "o {name} usou no máximo {max} de um núcleo em {window}: está ocioso, não é pequeno"
 
-msgid "decide whether it should be running at all; stopping it and starting it on demand is ADR-0129 F5 and is not built"
-msgstr "decidir se deve sequer estar a correr; pará-lo e activá-lo à chamada é a F5 do ADR-0129 e não está construído"
+msgid "decide whether it should be running at all: `container activate --install-units` holds its port while it sleeps, and the reclaim pass then stops it when it is idle"
+msgstr "decidir se deve sequer estar a correr: o `container activate --install-units` segura-lhe a porta enquanto ele dorme, e a passagem de reclaim pára-o depois quando estiver ocioso"
 
 msgid "{name} was given {declared} CPU(s) and its p95 over {window} is {p95} (peak {max})"
 msgstr "ao {name} foram dados {declared} CPU(s) e o seu p95 em {window} é {p95} (pico {max})"
@@ -21584,7 +21588,13 @@ msgid ""
 "The verb a systemd socket unit calls on the first packet, so an idle workload "
 "can be STOPPED and its memory given back while the port it serves on stays up "
 "(ADR-0129 F5). It answers 0 only once the health probe passes, because "
-"whatever called it splices a client's connection the moment it returns."
+"whatever called it splices a client's connection the moment it returns.\n"
+"\n"
+"`--install-units` also performs the SWAP: the socket takes the port the "
+"workload publishes, the workload moves to a private one, and both are shown "
+"by `container ls` and `container port`. Carrying a public endpoint is the "
+"opt-in — an idle workload is stopped only when something is there to start it "
+"again."
 msgstr ""
 "Arranca-o e espera até servir, de forma idempotente.\n"
 "\n"
@@ -21592,7 +21602,12 @@ msgstr ""
 "uma carga ociosa possa ser PARADA e a sua memória devolvida enquanto a porta "
 "onde serve fica de pé (ADR-0129 F5). Só responde 0 depois de a sonda de saúde "
 "passar, porque quem o chamou liga a ligação de um cliente no instante em que "
-"ele retorna."
+"ele retorna.\n"
+"\n"
+"O `--install-units` faz também a TROCA: o socket fica com a porta que a carga "
+"publica, a carga muda-se para uma privada, e as duas aparecem no `container "
+"ls` e no `container port`. Carregar um ponto público é a adesão — uma carga "
+"ociosa só é parada quando há algo para a voltar a arrancar."
 
 msgid "Seconds to wait for the health probe to pass before giving up LOUDLY"
 msgstr "Segundos à espera de que a sonda de saúde passe, antes de desistir EM VOZ ALTA"
@@ -21603,11 +21618,17 @@ msgstr "Escreve as unidades socket + proxy que chamam este verbo ao primeiro pac
 msgid "Remove the units written by `--install-units`"
 msgstr "Remove as unidades escritas pelo `--install-units`"
 
-msgid "Address:port the socket unit holds while the workload is stopped (e.g. `127.0.0.1:8080`)"
-msgstr "Endereço:porta que a unidade socket segura enquanto a carga está parada (p. ex. `127.0.0.1:8080`)"
+msgid "Public address:port the socket holds while the workload is stopped — by default the one the workload already publishes"
+msgstr "Endereço:porta pública que o socket segura enquanto a carga está parada — por omissão, a mesma que a carga já publica"
 
 msgid "Seconds the proxy stays after the last connection closes, before the socket re-arms alone"
 msgstr "Segundos que o proxy fica depois de a última ligação fechar, antes de o socket voltar a armar sozinho"
+
+msgid "hibernate"
+msgstr "hibernar"
+
+msgid "{name}: stop it, {amount} back, woken by {public}"
+msgstr "{name}: pará-lo, {amount} de volta, acordado pelo {public}"
 
 msgid "activation units removed for {name}"
 msgstr "unidades de activação removidas para o {name}"
@@ -21633,8 +21654,29 @@ msgstr "o '{name}' não tem sonda de saúde, logo a activação não pode saber 
 msgid "--listen '{listen}': expected an address and a port, as in 127.0.0.1:8080"
 msgstr "--listen '{listen}': esperava um endereço e uma porta, como em 127.0.0.1:8080"
 
-msgid "--listen holds {backend}, the port '{name}' publishes itself: the socket would take it at the next start — hold a different port"
-msgstr "o --listen segura {backend}, a porta que o próprio '{name}' publica: o socket tirava-lha no arranque seguinte — segure outra porta"
+msgid "--listen '{listen}': another container on this node already holds that port"
+msgstr "--listen '{listen}': outro container neste nó já segura essa porta"
+
+msgid "'{name}' does not say which address it publishes '{spec}' on: republish it with an explicit address, as in 127.0.0.1:{spec}"
+msgstr "o '{name}' não diz em que endereço publica o '{spec}': volte a publicá-lo com um endereço explícito, como em 127.0.0.1:{spec}"
+
+msgid "no free port under {low} on {addr}: activation has nowhere private to move the workload to"
+msgstr "não há porta livre abaixo de {low} em {addr}: a activação não tem para onde mudar a carga em privado"
+
+msgid "'{name}' is paused and still holds its port: unpause or stop it before arming activation"
+msgstr "o '{name}' está em pausa e ainda segura a sua porta: tire-o da pausa, ou pare-o, antes de armar a activação"
+
+msgid "stopping {name} to hand its port to the socket"
+msgstr "a parar o {name} para entregar a sua porta ao socket"
+
+msgid "{name} publishes {endpoint} again at its next start"
+msgstr "o {name} volta a publicar {endpoint} no próximo arranque"
+
+msgid "{name} publishes {backend} from now on: {listen} is held by the socket, stopped or not"
+msgstr "o {name} passa a publicar {backend}: o {listen} fica seguro pelo socket, parado ou não"
+
+msgid "{cont_port}/{proto} -> {endpoint} (held by the activation socket)"
+msgstr "{cont_port}/{proto} -> {endpoint} (seguro pelo socket de activação)"
 
 msgid "systemd-socket-proxyd was not found under /usr/lib/systemd: install the systemd package that ships it, or activate this workload from your own front end"
 msgstr "o systemd-socket-proxyd não foi encontrado em /usr/lib/systemd: instale o pacote do systemd que o traz, ou active esta carga a partir da sua própria frente"
@@ -21642,11 +21684,14 @@ msgstr "o systemd-socket-proxyd não foi encontrado em /usr/lib/systemd: instale
 msgid "start it and wait until the health probe passes — already running is a success"
 msgstr "arranca-o e espera até a sonda de saúde passar — já estar a correr é um sucesso"
 
-msgid "hold 8080 while it is stopped and start it on the first packet"
-msgstr "segura a 8080 enquanto ele está parado e arranca-o ao primeiro pacote"
+msgid "hold the port it publishes while it is stopped, and start it on the first packet"
+msgstr "segura a porta que ele publica enquanto está parado, e arranca-o ao primeiro pacote"
 
-msgid "stop holding the port: the workload is on its own again"
-msgstr "deixa de segurar a porta: a carga volta a estar entregue a si mesma"
+msgid "front it on another port instead — the workload still moves to a private one"
+msgstr "põe-lhe à frente outra porta — a carga muda-se na mesma para uma privada"
+
+msgid "stop holding the port: the workload gets its public one back"
+msgstr "deixa de segurar a porta: a carga recebe de volta a sua porta pública"
 
 msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never), and Build lets it build an Image"
 msgstr "spec.safety.allow '{value}': as acções que uma passagem pode fazer são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca), e Build deixa-a construir uma Image"
@@ -21800,6 +21845,24 @@ msgstr "no ambiente staging que o cluster.yaml dele declara"
 
 msgid "into a cluster you name"
 msgstr "num cluster que nomeias"
+
+msgid "Publish another guest port on the host, the spelling of `vm create --publish` (repeatable). Recorded at once; a running VM gets it at its next boot (ADR-0130 D1)"
+msgstr "Publica mais uma porta do convidado no hospedeiro, na grafia do `vm create --publish` (repetível). Fica registada logo; uma VM a correr recebe-a no próximo arranque (ADR-0130 D1)"
+
+msgid "Stop publishing a port, named by `hostPort[/proto]`, `hostIp:hostPort` or the whole spec (repeatable). Applied before `--publish-add`; a running VM keeps it until its next boot"
+msgstr "Deixa de publicar uma porta, nomeada por `hostPort[/proto]`, `hostIp:hostPort` ou pela especificação inteira (repetível). Aplica-se antes do `--publish-add`; uma VM a correr mantém-na até ao próximo arranque"
+
+msgid "VM '{vm}' does not publish '{spec}' — `delonix describe vm {vm}` lists its ports"
+msgstr "a VM '{vm}' não publica '{spec}' — o `delonix describe vm {vm}` lista as suas portas"
+
+msgid "port {hp}/{proto} is already published by VM '{vm}' — remove it first with `--publish-rm {hp}`"
+msgstr "a porta {hp}/{proto} já é publicada pela VM '{vm}' — retire-a primeiro com `--publish-rm {hp}`"
+
+msgid "{name}: published ports → {list}"
+msgstr "{name}: portas publicadas → {list}"
+
+msgid "{name}: published ports → {list} (from the next boot; until then it keeps what it has)"
+msgstr "{name}: portas publicadas → {list} (a partir do próximo arranque; até lá mantém as que tem)"
 
 msgid "Publish a guest port on the host: `[hostIp:]hostPort:guestPort[/tcp|udp]`, the spelling of `container run -p` (repeatable); the host IP defaults to 127.0.0.1. Recorded and shown by `vm describe`; a host port another VM, a container or a host process holds is refused (ADR-0130)"
 msgstr "Publica uma porta do convidado no hospedeiro: `[hostIp:]hostPort:guestPort[/tcp|udp]`, a grafia do `container run -p` (repetível); o IP do hospedeiro é 127.0.0.1 por omissão. Fica no registo e o `vm describe` mostra-a; uma porta do hospedeiro que outra VM, um container ou um processo do hospedeiro segura é recusada (ADR-0130)"

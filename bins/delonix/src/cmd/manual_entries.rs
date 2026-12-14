@@ -902,8 +902,9 @@ pub static ENTRIES: &[Entry] = &[
         group: "Lifecycle",
         examples: &[
             ("start it and wait until the health probe passes — already running is a success", "delonix container activate web"),
-            ("hold 8080 while it is stopped and start it on the first packet", "delonix container activate web --install-units --listen 127.0.0.1:8080"),
-            ("stop holding the port: the workload is on its own again", "delonix container activate web --uninstall-units"),
+            ("hold the port it publishes while it is stopped, and start it on the first packet", "delonix container activate web --install-units"),
+            ("front it on another port instead — the workload still moves to a private one", "delonix container activate web --install-units --listen 127.0.0.1:8080"),
+            ("stop holding the port: the workload gets its public one back", "delonix container activate web --uninstall-units"),
         ],
         see_also: &["container start", "container healthcheck", "system finops"],
     },

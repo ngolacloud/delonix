@@ -271,8 +271,24 @@ impl Engine {
                         .map(|cores| cores > finops_advice::IDLE_CORES)
                         .unwrap_or(false),
                     declared_memory: window.and_then(|x| x.declared_memory),
+                    activation_public: running
+                        .iter()
+                        .find(|c| c.id == w.id)
+                        .and_then(|c| c.activation_public.clone()),
                 }
             })
+            .collect();
+
+        // The same two-step the CLI does, and for the same reason: what is going
+        // to be STOPPED is taken out of the knob plan, so `recommend` cannot
+        // show a squeeze that `apply` will not carry out.
+        let hibernations = finops_reclaim::plan_hibernation(&candidates);
+        let sleeping: std::collections::BTreeSet<&str> =
+            hibernations.iter().map(|h| h.id.as_str()).collect();
+        let knob_candidates: Vec<finops_reclaim::Candidate> = candidates
+            .iter()
+            .filter(|c| !sleeping.contains(c.workload.id.as_str()))
+            .cloned()
             .collect();
 
         json!({
@@ -290,7 +306,7 @@ impl Engine {
                 "finding": f.finding.render(),
                 "action": f.action.as_ref().map(|a| a.render()),
             })).collect::<Vec<_>>(),
-            "plan": finops_reclaim::plan(root, &candidates).iter().map(|a| match a {
+            "plan": finops_reclaim::plan(root, &knob_candidates).iter().map(|a| match a {
                 regulate::Action::Throttle { id, name, knob, from, to, reason } => json!({
                     "action": "squeeze", "id": id, "name": name, "knob": knob.as_str(),
                     "from": from, "to": to, "reason": reason,
@@ -300,8 +316,19 @@ impl Engine {
                     "to": to, "reason": reason,
                 }),
             }).collect::<Vec<_>>(),
+            // Its own key, never an entry in `plan`: those all turn a soft knob
+            // that cannot kill anything, and a stop is a different kind of act.
+            // An agent that reads only `plan` must not find a stop in it.
+            "hibernations": hibernations.iter().map(|h| json!({
+                "action": "hibernate", "id": h.id, "name": h.name,
+                "public": h.public, "gives_back_bytes": h.gives_back, "reason": h.reason,
+            })).collect::<Vec<_>>(),
             "knobs": ["cpu.weight", "memory.high"],
-            "never_touched": ["memory.max", "cpu.max", "the process itself"],
+            // NOT «the process itself» any more, and the correction matters:
+            // since F5c the pass stops a workload that carries an activation
+            // endpoint. An agent reading this key would otherwise promise an
+            // operator that nothing is ever stopped.
+            "never_touched": ["memory.max", "cpu.max", "the process of a workload that has not opted in to activation"],
         })
     }
 

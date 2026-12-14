@@ -405,6 +405,28 @@ pub struct Container {
     /// Published ports (`hostPort:contPort[/proto]`) — DNAT on the host.
     #[serde(default)]
     pub ports: Vec<String>,
+    /// The PUBLIC endpoint an activation socket holds on this workload's
+    /// behalf (`addr:port`) — ADR-0129 F5b. Written by
+    /// `container activate --install-units`, cleared by `--uninstall-units`.
+    ///
+    /// Its PRESENCE is the opt-in. A workload that carries it may be stopped
+    /// when it goes idle, because something will start it again on the first
+    /// packet; one that does not carry it is never stopped (F5c reads exactly
+    /// this field, and nothing else).
+    ///
+    /// While it is set, [`Self::ports`] carries the PRIVATE port the workload
+    /// publishes for itself, which is why both have to be shown: the published
+    /// port alone names an endpoint no client uses. The engine refuses to
+    /// publish a port something else already holds — measured in the F5 spike
+    /// — so the socket owning the public port and the workload owning a
+    /// private one is not a preference, it is the only arrangement the kernel
+    /// allows.
+    ///
+    /// This is the engine's ledger of what IT wrote. An operator who deletes
+    /// the unit files by hand leaves it stale; `--uninstall-units` is the
+    /// revert that keeps the two in step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation_public: Option<String>,
     /// Environment variables (`KEY=value`) — image `ENV` + `-e`/stack `env`.
     #[serde(default)]
     pub env: Vec<String>,
@@ -978,6 +1000,7 @@ impl Container {
             io_max: None,
             pod: None,
             ports: Vec::new(),
+            activation_public: None,
             env: Vec::new(),
             env_explicit: Vec::new(),
             secrets: Vec::new(),
@@ -1413,6 +1436,14 @@ pub struct Vm {
     /// was before this field existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub template: bool,
+    /// The published ports the VM's NEXT boot starts with, when `vm update
+    /// --publish-add/--publish-rm` changed them while it ran (ADR-0130 D1: a
+    /// port change is recorded at once and takes effect at the next boot).
+    /// `boot.published_ports` stays what the running VM was booted with — what
+    /// its `stop` takes down. `None` (every older record, and any VM with no
+    /// change waiting): the next boot keeps the ports it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_published_ports: Option<Vec<String>>,
 }
 
 /// Default backend for VMs persisted before multi-backend support.
@@ -1421,6 +1452,26 @@ fn default_vm_backend() -> String {
 }
 
 impl Vm {
+    /// Every host port this record holds (ADR-0130 D3): the ones the VM was
+    /// booted with and the ones its next boot will publish. A port removed
+    /// while the VM runs is still forwarded until it stops; a port added is
+    /// held from the moment it is recorded, so nothing takes it meanwhile.
+    pub fn held_ports(&self) -> impl Iterator<Item = &String> {
+        let pending = self.pending_published_ports.iter().flatten();
+        self.boot
+            .published_ports
+            .iter()
+            .chain(pending.filter(|p| !self.boot.published_ports.contains(p)))
+    }
+
+    /// The published ports the next boot starts with: the pending change, if
+    /// any, else the ones the VM has.
+    pub fn next_published_ports(&self) -> &[String] {
+        self.pending_published_ports
+            .as_deref()
+            .unwrap_or(&self.boot.published_ports)
+    }
+
     /// `true` if the recorded VMM process is still alive and still ours — the
     /// [`Container::is_live`] of the VM side, and for the same reason.
     pub fn is_live(&self) -> bool {
@@ -1477,6 +1528,8 @@ impl Vm {
             memory_max_mib: None,
             // A VM is born runnable; only `vm template` ever sets this.
             template: false,
+            // Only `vm update --publish-add/--publish-rm` on a running VM sets it.
+            pending_published_ports: None,
         }
     }
 }

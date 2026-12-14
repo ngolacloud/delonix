@@ -164,10 +164,13 @@ pub enum SystemCmd {
         /// Hand an idle workload's share back to the pool, and give it back
         /// the moment it works again (ADR-0129 D4).
         ///
-        /// Only the two SOFT knobs the regulator uses: `cpu.weight`, which is a
+        /// The two SOFT knobs the regulator uses: `cpu.weight`, which is a
         /// share and not a ceiling, and `memory.high`, which slows and never
-        /// kills. The memory ceiling, the CPU ceiling and the process itself
-        /// are never touched.
+        /// kills. The memory ceiling and the CPU ceiling are never touched.
+        ///
+        /// And it STOPS an idle workload that carries an activation endpoint,
+        /// which gives back its whole resident set; one without an endpoint is
+        /// never stopped, since nothing would start it again.
         ///
         /// Slow in, fast out: a squeeze needs an hour of ledger, a release
         /// needs one interval of work. Shows the plan; `--apply` carries it
@@ -1577,11 +1580,31 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
                     .map(|cores| cores > finops_advice::IDLE_CORES)
                     .unwrap_or(false),
                 declared_memory: window.and_then(|x| x.declared_memory),
+                // THE opt-in, read from the record and from nowhere else
+                // (ADR-0129 F5b): a workload with no activation endpoint has
+                // nothing to start it again, so nothing may stop it.
+                activation_public: running
+                    .iter()
+                    .find(|c| c.id == w.id)
+                    .and_then(|c| c.activation_public.clone()),
             }
         })
         .collect();
 
-    let actions = finops_reclaim::plan(&root, &candidates);
+    // Planned BEFORE the knobs, and whatever it claims is then taken OUT of the
+    // knob plan: squeezing a cgroup that is about to disappear is work for
+    // nothing, and it would leave a claim file behind on a workload the next
+    // pass can no longer see.
+    let hibernations = finops_reclaim::plan_hibernation(&candidates);
+    let sleeping: std::collections::BTreeSet<&str> =
+        hibernations.iter().map(|h| h.id.as_str()).collect();
+    let knob_candidates: Vec<finops_reclaim::Candidate> = candidates
+        .iter()
+        .filter(|c| !sleeping.contains(c.workload.id.as_str()))
+        .cloned()
+        .collect();
+
+    let actions = finops_reclaim::plan(&root, &knob_candidates);
     let mut done = Vec::new();
     for a in &actions {
         let Some(w) = workloads.iter().find(|w| w.id == a.id()) else {
@@ -1610,6 +1633,44 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
         }
     }
 
+    let mut slept: Vec<(&finops_reclaim::Hibernation, bool)> = Vec::new();
+    for h in &hibernations {
+        if !apply {
+            slept.push((h, false));
+            continue;
+        }
+        // Through the engine's own stop, with the workload's OWN grace period:
+        // a hibernation is not a reason to kill a workload sooner than its
+        // operator said it may take to shut down. `stop_container` and not
+        // `cmd_stop` because this command may be printing a JSON document.
+        let grace = running
+            .iter()
+            .find(|c| c.id == h.id)
+            .and_then(|c| c.stop_timeout)
+            .unwrap_or(10);
+        match super::container::stop_container(&store, &h.id, grace) {
+            Ok(_) => {
+                // The stop is an event, and the activation is another
+                // (ADR-0129 F5c): two kinds of line in the same log, so an
+                // operator reading it afterwards can see a workload sleep and
+                // wake instead of inferring it from a gap.
+                delonix_node::events::emit(
+                    &root,
+                    "finops",
+                    "hibernate",
+                    &h.id,
+                    &h.name,
+                    Some(&h.reason),
+                );
+                slept.push((h, true));
+            }
+            Err(e) => {
+                eprintln!("delonix: could not stop {}: {e}", h.name);
+                slept.push((h, false));
+            }
+        }
+    }
+
     if json {
         let doc = serde_json::json!({
             "schema": "delonix.finops.reclaim/v1",
@@ -1625,6 +1686,7 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
                 "declared_memory": c.declared_memory,
                 "idle_over_the_window": c.idle_over_the_window,
                 "working_now": c.working_now,
+                "activation_public": c.activation_public,
                 "finops_holds_cpu": finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::CpuWeight),
                 "finops_holds_memory": finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::MemoryHigh),
                 "regulator_holds_cpu": c.workload.original_weight.is_some(),
@@ -1640,6 +1702,14 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
                     "to": to, "reason": reason, "applied": ok,
                 }),
             }).collect::<Vec<_>>(),
+            // Its own key, not an `actions` entry: those two turn a SOFT knob
+            // that cannot kill anything, and a stop is a different kind of act.
+            // An agent reading `actions` must not find a stop among them.
+            "hibernations": slept.iter().map(|(h, ok)| serde_json::json!({
+                "action": "hibernate", "id": h.id, "name": h.name,
+                "public": h.public, "gives_back_bytes": h.gives_back,
+                "reason": h.reason, "applied": ok,
+            })).collect::<Vec<_>>(),
         });
         println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
         return Ok(());
@@ -1681,7 +1751,7 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
             held
         );
     }
-    if done.is_empty() {
+    if done.is_empty() && slept.is_empty() {
         println!("  {}", super::po::t("nothing to do"));
     }
     // The SAME shape `system regulate` prints, deliberately: these are the same
@@ -1723,6 +1793,30 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
         };
         println!("  {verb} {target}  [{mark}]");
         println!("    {reason}");
+    }
+    for (h, applied) in &slept {
+        let mark = if *applied {
+            super::po::t("applied now")
+        } else if apply {
+            super::po::t("FAILED")
+        } else {
+            super::po::t("would apply (use --apply)")
+        };
+        // What it gives back and what wakes it, on the line that proposes it:
+        // a stop whose undo is not named reads as an outage, not a saving.
+        println!(
+            "  {} {}  [{mark}]",
+            super::po::t("hibernate"),
+            super::po::tf(
+                "{name}: stop it, {amount} back, woken by {public}",
+                &[
+                    ("name", &h.name),
+                    ("amount", &human(h.gives_back)),
+                    ("public", &h.public)
+                ]
+            )
+        );
+        println!("    {}", h.reason);
     }
     Ok(())
 }
