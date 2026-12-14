@@ -1,6 +1,7 @@
 # ADR-0140: A `NetworkPolicy` names the layer that enforces it
 
-- **Status:** Proposed (2026-12-14). Nothing is built. F1–F4 are the owner's to answer.
+- **Status:** Accepted (2026-12-14, by the owner). Nothing is built. **F1–F4 are answered**: the
+  owner chose every recommendation on 2026-12-14 (see "Decided (2026-12-14)").
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -56,7 +57,7 @@ The OPNsense provider declares `FirewallPerWorkload`, `FirewallDefaultDeny`,
 reason "per-workload rules are the node's". The provider's own capabilities have to settle
 what an appliance-enforced policy may say.
 
-## Decision (proposed)
+## Decision
 
 **`NetworkPolicy` gains one field, `enforcedBy`, and no new Kind is made.**
 
@@ -83,7 +84,20 @@ spec:
   `network import-iptables` stays the way an existing iptables rule set is read into a
   `NetworkPolicy`.
 
-## Open questions for the owner
+## Decided (2026-12-14)
+
+The owner's answers to the four questions below, each the recommended option:
+
+1. **F1 — where the layer is chosen:** per policy, in `spec.enforcedBy`, default `node`. No new
+   Kind and no default in `providers.yaml`.
+2. **F2 — `Router.policies[]`:** it stays. Both spellings lower to the same `PolicyIr`, and
+   `describe` lists a policy written in either place under the `Router`.
+3. **F3 — iptables:** no iptables lowering. A host whose other software uses `iptables-legacy`
+   is a coexistence check in `delonix system doctor`.
+4. **F4 — a local VM's firewall:** in scope, as phase P3. `scope: vm` on Cloud Hypervisor and
+   libvirt lowers to the host's nft on the VM's tap.
+
+## Open questions for the owner (answered above)
 
 ### F1. Where the layer is chosen
 
@@ -120,7 +134,7 @@ spec:
   lets `enforcedBy: node` mean the same for a container and for a VM.
 - Alternative: out of scope. VMs keep the Proxmox node firewall or the appliance.
 
-## Phases (if accepted as recommended)
+## Phases
 
 | Phase | What | Done when |
 |---|---|---|
