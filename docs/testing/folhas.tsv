@@ -650,6 +650,11 @@ kinds	nodes diff	B	kind catalog-v1 (ADR-0086); no real run drives this verb on t
 kinds	nodes plan	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	nodes delete	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	nodes drift	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
+kinds	pipelines apply	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	pipelines diff	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	pipelines plan	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	pipelines delete	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	pipelines drift	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
 kinds	routers apply	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	routers diff	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	routers plan	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
