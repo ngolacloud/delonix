@@ -1,6 +1,6 @@
 # ADR-0136: A database grows by a declared step, and the engine recommends the step it will not take
 
-- **Status:** Proposed (2026-12-14) — nothing built. The owner asked for automatic shard
+- **Status:** Accepted (2026-12-14, by the owner) — nothing built. The owner asked for automatic shard
   generation driven by request rate and automatic scaling driven by the simultaneous-connection
   limit, asked for an honest answer, and **agreed with the refusal** of the first on 2026-12-14.
   What this ADR grants is the second, pointed at the resource that can actually absorb it.
