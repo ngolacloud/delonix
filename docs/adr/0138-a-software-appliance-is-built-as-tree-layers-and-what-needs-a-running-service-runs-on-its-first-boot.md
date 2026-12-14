@@ -1,7 +1,7 @@
 # ADR-0138: A software appliance is built as tree layers, and what needs a running service runs on its first boot
 
-- **Status:** Proposed (2026-12-14). Nothing is built. **A1–A3 are answered**: the owner chose
-  every recommendation on 2026-12-14 (see "Decided (2026-12-14)").
+- **Status:** Accepted (2026-12-14, by the owner). Nothing is built. **A1–A3 are answered**: the
+  owner chose every recommendation on 2026-12-14 (see "Decided (2026-12-14)").
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
@@ -51,7 +51,7 @@ The repo already has the pattern for that case. Wazuh and freepbx put the packag
 and do the per-machine work in a oneshot unit on first boot. Carbonio keeps to the same line, but
 leaves the last step to the operator.
 
-## Decision (proposed)
+## Decision
 
 **A software appliance whose install does not depend on a vendor installer is built on the tree
 path.** That means:
