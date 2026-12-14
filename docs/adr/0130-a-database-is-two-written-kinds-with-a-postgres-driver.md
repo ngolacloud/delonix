@@ -1,7 +1,9 @@
-# ADR-0130: A database is a written Kind — `driver: postgres`, topology in its spec, credentials handed over as a generated Config and Secret
+# ADR-0130: A database is two written Kinds — `DatabaseServer` and `Database`, `driver: postgres`, credentials handed over as a generated Config and Secret
 
-- **Status:** Proposed (2026-12-14) — nothing built. Twelve decisions are the owner's (**D1**–**D12**
-  below); the first, **D1**, changes a shared enum and should be decided before any code.
+- **Status:** Proposed (2026-12-14) — nothing built. Of the twelve decisions that are the owner's,
+  six are answered (**D1**, **D2**, **D4**, **D5** with **D5a**/**D5b**, **D12**) and written into
+  the decision below; seven remain open (**D3**, **D6**–**D11**). **D5** splits the resource into
+  two Kinds, so the shape here is not the shape this ADR was first proposed with.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0086 (the Kind catalog and its groups — this adds a group), ADR-0088
@@ -46,23 +48,36 @@ A second piece is already in place and named after this exact case. The header o
 `kind: Dependency` describes its purpose as «the app knows the DB, the DB does not know the
 app». The engine models the *relationship* with a database and does not model the database.
 
+
 ## Decision
 
-A new written Kind, `kind: Database`, with one driver in v1 (`postgres`). It is a composition of
-Kinds that already exist — `StoragePool`, `Volume`, `Secret`, `Config`, `Service`, `Bucket`,
-`NetworkPolicy` and `Pod` — and introduces **no new dataplane**, which is the same economy that
-made `kind: Dependency` cost nothing at the packet level.
+Two written Kinds, with one driver in v1 (`postgres`):
+
+- **`kind: DatabaseServer`** — the service: version, topology, storage, parameters,
+  authentication, roles, maintenance window and backups.
+- **`kind: Database`** — the logical database an application consumes, and the only one of the
+  two that most people write more than once.
+
+They are a composition of Kinds that already exist — `StoragePool`, `Volume`, `Secret`,
+`Config`, `Service`, `Bucket`, `NetworkPolicy` and `Pod` — and introduce **no new dataplane**,
+which is the same economy that made `kind: Dependency` cost nothing at the packet level.
+
+The split is the owner's decision (**D5**, with the names in **D5a**). It costs two documents in
+the common case of one application with one database, and buys three things: the word
+`Database` means to a reader what it means in every operator and every managed service; a team
+can be given its own database without being given the server's `parameters`; and the generated
+credentials have an obvious owner, because each `Database` document generates exactly one pair.
 
 The consumer Kind in every example here is `Pod`. ADR-0123 is accepted and decides that it is
 the one Kind a person writes for a workload; this ADR does not reopen that.
 
-### D-core: the document
+### D-core: the server
 
 ```yaml
 apiVersion: data.delonix.io/v1beta1
-kind: Database
+kind: DatabaseServer
 metadata:
-  name: orders
+  name: shop-pg
   namespace: shop
   labels:
     app.delonix.io/owner: payments-team
@@ -78,11 +93,11 @@ spec:
   mode: cluster                                   # single | cluster | sharded
 
   storage:
-    pool: data                                   # kind: StoragePool (ADR-0067)
+    pool: data                                    # kind: StoragePool (ADR-0067)
     size: 200Gi                                   # grow-only
     wal: { pool: nvme, size: 50Gi }               # WAL on its own device
 
-  locale:
+  defaultLocale:                                  # what a Database inherits when it names none
     provider: icu                                 # icu | glibc — see D9
     collation: pt-AO-x-icu
     version: "74.2"
@@ -104,9 +119,9 @@ spec:
     defaultPolicy: reject
     tls: required
     rules:
-      - { type: hostssl, databases: [orders], roles: [app],     from: pod-cidr,  method: scram-sha-256 }
-      - { type: hostssl, databases: [all],     roles: [replica],  from: node-cidr, method: cert }
-      - { type: local,   databases: [all],     roles: [postgres], method: peer }
+      - { type: hostssl, databases: [orders], roles: [app],      from: pod-cidr,  method: scram-sha-256 }
+      - { type: hostssl, databases: [all],    roles: [replica],  from: node-cidr, method: cert }
+      - { type: local,   databases: [all],    roles: [postgres], method: peer }
 
   parameters:
     max_connections: "300"
@@ -118,26 +133,16 @@ spec:
     - configRef: { name: pg-tuning }
     - secretRef: { name: pg-tls }
 
-  databases:
-    - name: orders
-      owner: app
-      encoding: UTF8
-      extensions: [pgcrypto, pg_stat_statements]
-
-  roles:
+  roles:                                          # a role is a cluster object — D5b
     - name: app
       login: true
       superuser: false
-      passwordSecret: orders-app-pw              # kind: Secret
+      passwordSecret: shop-pg-app-pw              # kind: Secret
       connectionLimit: 40
       settings:
         statement_timeout: 30s
         idle_in_transaction_session_timeout: 60s
         search_path: app,public
-      grants:
-        - { database: orders, schema: app, privileges: [usage, select, insert, update, delete] }
-      defaultPrivileges:
-        - { schema: app, for: tables, privileges: [select, insert, update, delete] }
 
   maintenanceWindow: { day: sunday, start: "02:00", duration: 2h, timezone: Africa/Luanda }
 
@@ -149,7 +154,7 @@ spec:
     verify: { schedule: "0 4 * * 0", method: pg_verifybackup+amcheck }
 ```
 
-`mode: sharded` adds one block and no second Kind:
+`mode: sharded` adds one block and no third Kind:
 
 ```yaml
   mode: sharded
@@ -157,7 +162,7 @@ spec:
     strategy: citus
     coordinator: { replicas: 1 }
     workers: { count: 4, replicas: 1 }
-    distributionKey: cliente_id
+    distributionKey: customer_id
 ```
 
 `backend: external` is a reference to a server this engine did not provision — the same shape
@@ -166,10 +171,48 @@ spec:
 ```yaml
   backend: external
   external:
-    host: db.cliente.ao
+    host: db.customer.ao
     port: 5432
-    credentialsSecret: db-cliente
+    credentialsSecret: db-customer
 ```
+
+### D-core: the database
+
+```yaml
+apiVersion: data.delonix.io/v1beta1
+kind: Database
+metadata:
+  name: orders
+  namespace: shop
+spec:
+  serverRef: { name: shop-pg }                    # same namespace unless it says otherwise
+  dbName: orders                                  # defaults to metadata.name
+  owner: app                                      # a role the server declares — D5b
+  encoding: UTF8
+  locale:                                         # per database, because PostgreSQL makes it so
+    provider: icu
+    collation: pt-AO-x-icu
+    version: "74.2"
+  extensions: [pgcrypto, pg_stat_statements]
+  grants:                                         # a privilege is per database — D5b
+    - { role: app,    schema: app, privileges: [usage, select, insert, update, delete] }
+    - { role: reader, schema: app, privileges: [usage, select] }
+  defaultPrivileges:
+    - { role: app, schema: app, for: tables, privileges: [select, insert, update, delete] }
+```
+
+Two field placements in that document are PostgreSQL's doing rather than ours, and the ADR
+records the reason so a later reader does not «tidy» them upward into the server:
+
+- **`locale` is per database.** Collation and ctype are fixed by `CREATE DATABASE` and cannot be
+  changed afterwards without recreating the database or reindexing every text index. The server
+  carries `defaultLocale` for databases that name none; a `Database` that names its own is the
+  one that survives a server whose default later moves.
+- **`owner` names a role the server declares, and is not a role definition.** A role is a
+  cluster-wide object in PostgreSQL: two databases that each defined `app` with a different
+  password would be two documents fighting over one object, and one of them would have to lose
+  silently. So roles exist once, on the server (**D5b**), and the database says which of them
+  owns it and what each may do inside it.
 
 ### D-core: how a consumer connects
 
@@ -179,14 +222,22 @@ the process environment and a project `.env`; it does not reference other docume
 cross-document references would introduce an evaluation order where today there is only an
 apply order — the row order of the Kind table — and that order is what every gate reads.
 
-Instead the apply hands the connection over as data, splitting it by whether it is secret:
+Instead the apply hands the connection over as data, splitting it by whether it is secret
+(**D12**):
 
 ```
 config/<name>-db    PGHOST  PGPORT  PGDATABASE  PGSSLMODE  PGHOST_RO
 secret/<name>-db    PGUSER  PGPASSWORD  DATABASE_URL  DATABASE_URL_RO  pgpass
 ```
 
-Three properties of that split, each one measured against the code rather than assumed:
+`<name>` is the `Database` document's own name, and the pair carries the credentials of the role
+in `spec.owner`. A role that holds grants but does not own the database gets its own pair,
+`config/<name>-db-<role>` and `secret/<name>-db-<role>` — so `reader` above is handed over
+without ever being handed the owner's password. **This answers D4**, which asked how the
+generated names avoid privileging a «first» database: with one `Database` per document there is
+no first, and the only remaining axis is the role.
+
+Three properties of the split, each one measured against the code rather than assumed:
 
 1. **The coordinates are not secret.** Host, port and database name belong in a `kind: Config`,
    whose data is stored in cleartext on purpose; putting them in a `Secret` would route a
@@ -224,50 +275,64 @@ spec:
 ---
 apiVersion: networking.delonix.io/v1beta1
 kind: Dependency
-metadata: { name: api-usa-orders, namespace: shop }
+metadata: { name: api-uses-orders, namespace: shop }
 spec:
   from: orders-api
   to: [orders]
 ```
 
 The two endpoints a database serves are not invented fields: they are two `kind: Service`
-documents the `Database` owns, `<name>-rw` and `<name>-ro`, which already converge, tear down
-and are read back. When `pooler.enabled` is true, `PGHOST` in the generated Config names the
-pooler instead of the primary — the point of a declarative connection is that turning the pooler
-on changes no consumer document.
+documents the `DatabaseServer` owns, `<server>-rw` and `<server>-ro`, which already converge,
+tear down and are read back. When `pooler.enabled` is true, `PGHOST` in the generated Config
+names the pooler instead of the primary — the point of a declarative connection is that turning
+the pooler on changes no consumer document.
 
 **One cost this ADR does not hide:** `Dependency` resolves `from`/`to` to workloads. For
-`to: [orders]` to mean a database, `Dependency` must learn this Kind and expand to the primary
-*and* its replicas. It is a small change, and it is a change — it appears in the phases below
-rather than being promised as free.
+`to: [orders]` to mean a database, `Dependency` must learn both Kinds: resolve the `Database` to
+its server, then expand to the primary *and* its replicas, or to the pooler when it is on. It is
+a small change, and it is a change — it appears in the phases below rather than being promised
+as free.
 
-### D-core: the row in the Kind table
+### D-core: the two rows in the Kind table
 
 The table does not compile unless every column is answered, which is the point of it.
 
-| column | value | why |
+| column | `DatabaseServer` | `Database` |
 |---|---|---|
-| `plural` / `short` | `databases` / `db` | unambiguous and worth typing |
-| `api_version` | `data.delonix.io/v1beta1` | a new group; the column exists per Kind for exactly this |
-| `domain` | `Data` (a new variant) | `Storage` is «holds bytes»; a database holds rows and speaks a protocol — **D1** |
-| `form` | `Primary` | its own apply, survives the load |
-| `in_stack` | `true`, ordered after `Secret`, `Config`, `StoragePool` and `Volume` and before the workload rows | the row order *is* the apply order, and the generated Config and Secret must exist before a consumer's `envFrom` is read |
-| `stack_group` | `databases` | |
-| `converges` | `true`, per document | `engine` and `kubernetes` converge; `external` stays ensure-present and `not_converged_reason` says so, exactly as a `Secret` that reads `fromEnv` |
-| `teardown` | `false` | a manifest that stopped mentioning the database is not an authorisation to delete it — the reasoning and the wording of `Bucket`'s row |
-| `namespaced` | `PerDocument` | on `backend: kubernetes` the namespace decides where the operator creates; on `engine` it does not |
-| `presence` | `Registry` | a record of its own |
-| `replace_loss` | `Always("a database's rows")` | **no `--replace all` authorises destroying a database** (ADR-0120 D4) |
+| `plural` / `short` | `databaseservers` / `dbserver` | `databases` / `db` |
+| `api_version` | `data.delonix.io/v1beta1` | `data.delonix.io/v1beta1` |
+| `domain` | `Data` (a new variant — **D1**) | `Data` |
+| `form` | `Primary` | `Primary` |
+| `in_stack` | `true`, after `Secret`, `Config`, `StoragePool` and `Volume` | `true`, immediately after `DatabaseServer` and before the workload rows |
+| `stack_group` | `databases` | `databases` |
+| `converges` | `true`, per document | `true`, per document |
+| `teardown` | `false` | `false` |
+| `namespaced` | `PerDocument` | `PerDocument` |
+| `presence` | `Registry` | `Registry` |
+| `replace_loss` | `Always("a database server and every database on it")` | `Always("a database's rows")` |
+
+The row order *is* the apply order, which is why `Database` sits immediately after its server
+and both sit before the workloads: the generated Config and Secret must exist before a
+consumer's `envFrom` is read. `domain: Data` is **D1**: `Storage` means «holds bytes», and
+merging a volume with a database would spoil the column `get` prints.
+
+`teardown: false` on both carries the same reasoning as `Bucket`'s row — a manifest that stopped
+mentioning the database is not an authorisation to delete it. On `backend: external` the server
+stays ensure-present, and `not_converged_reason` says so, exactly as a `Secret` that reads
+`fromEnv`.
 
 ### D-core: the update classes
 
 ADR-0115 §3 is the reason this is part of the decision and not an implementation detail: a Kind
-left out of the hot-field table becomes create-only by accident, and nothing notices.
+left out of the hot-field table becomes create-only by accident, and nothing notices. Two Kinds
+mean two entries, and the second one is the one that would have been forgotten.
 
-- **`live`** — `roles`, `databases[].extensions`, `grants`, `backup`, `maintenanceWindow`,
-  `labels`, `highAvailability.replicas` (adding a standby never touches the primary), `pooler`
-  sizing, `access.rules` (a `pg_hba` reload), and the *reload-class* parameters of PostgreSQL
-  (`work_mem`, `log_*`, `statement_timeout`, `autovacuum_naptime`).
+On `DatabaseServer`:
+
+- **`live`** — `roles`, `backup`, `maintenanceWindow`, `labels`, `highAvailability.replicas`
+  (adding a standby never touches the primary), `pooler` sizing, `access.rules` (a `pg_hba`
+  reload), and the *reload-class* parameters of PostgreSQL (`work_mem`, `log_*`,
+  `statement_timeout`, `autovacuum_naptime`).
 - **`grow-only`** — `storage.size`, `storage.wal.size`.
 - **`replace`**, and therefore refused by `replace_loss` — `driver`, `mode`,
   `sharding.distributionKey`, and the *restart-class* parameters (`shared_buffers`,
@@ -278,35 +343,48 @@ left out of the hot-field table becomes create-only by accident, and nothing not
   refusal names `delonix database upgrade`, in the house pattern of refusing rather than
   silently doing the wrong safe thing.
 
+On `Database`:
+
+- **`live`** — `extensions`, `grants`, `defaultPrivileges`, `owner`, `labels`.
+- **`replace`**, and therefore refused — `dbName`, `encoding`, `locale`. These are fixed by
+  `CREATE DATABASE`; a `locale` change is refused by name with the reindex it would require,
+  rather than being applied as if it were free.
+- **Refused by name** — `serverRef`. Moving a database to another server is a migration with a
+  dump, a restore and a cutover, not a field edit.
+
 The plan is the deliverable for a DBA, and no infrastructure-as-code tool prints this today:
 
 ```
-Database/orders
+DatabaseServer/shop-pg
   parameters.work_mem        16MB → 32MB    live     (reload, same PID)
   parameters.shared_buffers  2GB  → 4GB     replace  (primary restart — maintenance window)
-  roles[+] reader                          live
-  databases[0].extensions[+] pg_stat_statements   live
+  roles[+] reader                           live
   version                    17 → 18        REFUSED  (use: delonix database upgrade)
+Database/orders
+  extensions[+] pg_stat_statements          live
+  grants[+] reader on schema app            live
+  locale.collation  pt-AO-x-icu → en-US     REFUSED  (recreate + REINDEX; see ADR-0130 D9)
 ```
 
 ### D-core: `metadata` is not inert
 
-Two labels are interpreted rather than stored. `data.delonix.io/residency` is checked against
-the node's declared region, which ADR-0117 already holds to be true only while the node holds
-data — a database is the clearest case of a node holding data. `data.delonix.io/classification:
-pii` *requires* `access.tls: required`, `backup` encryption and `roles[].superuser: false`, and
-the apply is refused when they are absent (**D7** asks whether it refuses or warns). Everything
-else under `labels`/`annotations` stays uninterpreted, like the rest of the engine's metadata,
-with the existing named exceptions (`delonix.io/ignore-fields`, and the reconcile annotations
-the engine writes itself).
+Two labels are interpreted rather than stored, on the server and inherited by its databases.
+`data.delonix.io/residency` is checked against the node's declared region, which ADR-0117
+already holds to be true only while the node holds data — a database is the clearest case of a
+node holding data. `data.delonix.io/classification: pii` *requires* `access.tls: required`,
+`backup` encryption and `roles[].superuser: false`, and the apply is refused when they are
+absent (**D7** asks whether it refuses or warns). Everything else under `labels`/`annotations`
+stays uninterpreted, like the rest of the engine's metadata, with the existing named exceptions
+(`delonix.io/ignore-fields`, and the reconcile annotations the engine writes itself).
 
-### D-core: what this Kind never does
+### D-core: what these Kinds never do
 
 - **Schema DDL — tables, columns, indexes, migrations.** That belongs to the application and
   runs as a `kind: Job`. The reason is not taste: a declarative table gives the engine the power
-  to `DROP COLUMN`, which destroys data no manifest can rebuild — the exact thing this Kind's
-  `replace_loss` exists to forbid. The Kind owns roles, databases, extensions, parameters,
-  authentication and topology; never rows and columns.
+  to `DROP COLUMN`, which destroys data no manifest can rebuild — the exact thing `replace_loss`
+  exists to forbid. These Kinds own roles, databases, extensions, parameters, authentication and
+  topology; never rows and columns. This is also why the second Kind is `Database` and not
+  `Schema`: the word would promise what it never does.
 - **Per-table tuning** (`ALTER TABLE … SET (autovacuum_*)`) — same boundary. Instance-level
   autovacuum defaults are in `parameters`; per-table settings are the application's.
 - **Automatic failover inside the engine.** Electing a leader requires a resident watchdog, and
@@ -344,29 +422,37 @@ guidance. What the rule needs is therefore a floor, not a rewrite: a gate counti
 whose baseline is zero and whose list of retired spellings is read off the Kind table rather
 than copied.
 
+## Decisions the owner has answered
+
+Answered 2026-12-14, and written into the decision above:
+
+- **D1 — a new `Domain::Data`.** Not `Storage`, which means «holds bytes».
+- **D2 — `backend: engine` first**, `kubernetes` second. The Kind is proved without depending on
+  a third-party operator.
+- **D4 — the generated names** follow from D5: one pair per `Database` document, named after it,
+  carrying `spec.owner`'s credentials, and one extra pair per role that holds grants without
+  owning the database.
+- **D5 — two Kinds**, server and database, as the Kubernetes operators split it; **D5a** names
+  them `DatabaseServer` and `Database`. `Cluster` was refused because that word already means
+  Kubernetes inside this engine, and `Schema` because the Kind never runs schema DDL.
+- **D5b — a role is declared on the server, a privilege on the database**, following PostgreSQL:
+  the role is a cluster object, the privilege is per database.
+- **D12 — two generated objects**, a `Config` for the coordinates and a `Secret` for the
+  credentials.
+
 ## Open decisions — the owner's
 
-- **D1 — a new `Domain::Data`, or reuse `Domain::Storage`?** Recommended: the new variant.
-  `Storage` means «holds bytes»; merging a volume and a database spoils the column `get` prints.
-- **D2 — which backend first?** Recommended `engine`, so the Kind is proved without depending on
-  a third-party operator, with `kubernetes` second.
 - **D3 — failover.** Recommended as written above: manual on `engine`, `automatic` accepted only
   on `kubernetes`, refused by name elsewhere.
-- **D4 — the generated names** when more than one logical database is declared:
-  `secret/<name>-db` for the primary one and `secret/<name>-db-<database>` for the others, or
-  one rule only, always `-db-<database>`.
-- **D5 — `kind: Database` holding `spec.databases[]`** puts the same word at two levels. The
-  alternative is one Kind for the server and one for the database, as the Kubernetes operators
-  split it. This repo has already refused a name for colliding (`Environment` is not called
-  `Deployment` because Kubernetes owns that word), so the question is a real one.
 - **D6 — `mode: sharded` in v1, or after `single` and `cluster` are proved?** Recommended: the
   field is specified here, built last.
 - **D7 — interpreted labels** (`classification`, `residency`): refuse the apply, or warn?
   Recommended: refuse, because a warning about where personal data lives is a warning nobody
   reads twice.
-- **D8 — the pooler inside this Kind** (so `PGHOST` can name it) or a Kind of its own?
+- **D8 — the pooler inside `DatabaseServer`** (so `PGHOST` can name it) or a Kind of its own?
   Recommended: inside. Outside, the consumer has to know which endpoint to write, and the
-  copy-paste this ADR removes comes straight back.
+  copy-paste this ADR removes comes straight back. D5 makes this question smaller but not
+  moot: a third Kind is now a cheaper thought than it was.
 - **D9 — `provider: icu` by default instead of glibc.** This one is ours, not PostgreSQL's: we
   build our own base images, so we move the C library. When glibc's collation version changes
   under a database, text index ordering is silently wrong — wrong results from `=` on
@@ -376,32 +462,37 @@ than copied.
 - **D11 — `restoreFrom`** (restore to a point in time, and forking production into staging) in
   v1, and if so, whether its `anonymize` list is in scope at all — it is the one field that
   touches columns, and it touches them only in the copy.
-- **D12 — two generated objects** (a `Config` for the coordinates and a `Secret` for the
-  credentials), confirming the split above, or one `Secret` holding everything.
 
 ## Phases
 
 | phase | content | gate |
 |---|---|---|
 | F1 | this ADR accepted with D1–D12 answered | — |
-| F2 | the table row, the update classes, the schema, the `pt.po` catalog, `cli_baseline.tsv` and the four records a new CLI leaf needs | the Kind-table tests; the catalog coverage gate |
-| F3 | `backend: external`: the generated Config and Secret, the two Services, `Dependency` learning the Kind | a consumer reaches a foreign server with no credential written in its own document |
-| F4 | `backend: engine`, `mode: single`: roles, databases, extensions, grants, `access`, `locale`, `pooler`, and `parameters` with the reload/restart classifier | `plan` prints the three classes and refuses the fourth |
+| F2 | the **two** table rows, the update classes for both, the schema, the `pt.po` catalog, `cli_baseline.tsv` and the four records a new CLI leaf needs | the Kind-table tests; the catalog coverage gate |
+| F3 | `backend: external`: the generated Config and Secret, the two Services, `Dependency` learning both Kinds | a consumer reaches a foreign server with no credential written in its own document |
+| F4 | `backend: engine`, `mode: single`: `DatabaseServer` roles, `access`, `defaultLocale`, `pooler` and `parameters` with the reload/restart classifier; `Database` with its `dbName`, `owner`, `locale`, `extensions` and `grants` | `plan` prints the three classes and refuses the fourth |
 | F5 | `mode: cluster`: replicas, synchronous commit, lag, `promote`/`switchover`, `maintenanceWindow` enforcement | a measured promotion with zero lost transactions under `synchronous: quorum` |
 | F6 | `backup` with its `Bucket` destination, `verify`, `restoreFrom` | a restore that is verified by the engine, not by the operator |
 | F7 | `backend: kubernetes` (operator-backed, `failover: automatic`), then `mode: sharded` | — |
 
-`access`, `locale` and `pooler` are in F4 and not later on purpose: each one changes what the
-generated Config contains, and that cannot change afterwards without breaking the manifests of
-everyone already consuming it.
+`access`, `defaultLocale` and `pooler` are in F4 and not later on purpose: each one changes what
+the generated Config contains, and that cannot change afterwards without breaking the manifests
+of everyone already consuming it.
+
+F2 carries both rows and both hot-field entries in one slice on purpose. Splitting them would
+leave `Database` in the tree for a while with no entry in the hot-field table, which ADR-0115 §3
+says is exactly how a Kind becomes create-only without anyone noticing.
 
 ## Consequences
 
 - A database stops being a container with a volume and becomes a resource with a plan, a record,
   a drift report and a refusal to be destroyed by a manifest that changed its mind.
 - A connection string has exactly one source. A consumer names the resource, never the address.
-- The repo gains a new API group (`data.delonix.io`) and, with D1, a new domain in a shared
-  enum — the one change here that every Kind sees.
+- The repo gains a new API group (`data.delonix.io`), two Kinds in it, and with D1 a new domain
+  in a shared enum — the one change here that every Kind sees.
+- D5 costs a reader two documents where one would have done, and costs this repo a second row,
+  a second hot-field entry and a second schema. What it buys is that `Database` means what it
+  means everywhere else, and that a team can hold a database without holding the server.
 - The engine takes on an opinion about PostgreSQL versions, collation providers and parameter
   classes. That opinion is data (tables, per driver), so a second driver does not rewrite the
   Kind; but it is maintenance this repo did not have before, and it is the honest price of the
