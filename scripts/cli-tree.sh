@@ -113,7 +113,10 @@ classify() {
       # do `cluster load` acima, não `~`.
       else if (c ~ /^cluster (stop|start|destroy)$/)              cls = "="
       else if (c == "secret create" || c == "stack init")         cls = "="
-      else if (c ~ /^system (info|events|df|prune|doctor|features|setup|resources|regulate)$/) cls = "="
+      # `system finops` (ADR-0129): superfície nova nascida no destino — o
+      # contador de uso, irmão do `regulate`, sem nenhuma renomeação por trás.
+      # Mesma razão do `api-resources` e do `mcp`, nunca `~`.
+      else if (c ~ /^system (info|events|df|prune|doctor|features|setup|resources|regulate|finops)$/) cls = "="
       # `builder prune`: superfície nova nascida no destino — a grafia do
       # `docker builder prune`, escolhida de propósito para quem chega do
       # Docker. Não é a renomeação de nada: o grupo `builder` era um shim
