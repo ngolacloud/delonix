@@ -138,16 +138,32 @@ already exist.
   the destination still had the headroom when the apply ran. **D4 makes that gap explicit in the
   record** rather than hiding it behind a re-validation that is a race either way.
 
-**(b) ComputePlacement creates at the chosen destination.** ADR-0114 D1 receives a successor and
-guardrail #2 is amended; the engine becomes the authority for a remote creation and owes the full
-recovery protocol of the ask.
+**(b) ComputePlacement creates at the chosen destination.** The engine becomes the authority for
+a remote creation and owes the full recovery protocol of the ask.
+
+The cost of (b) is **not** what a first reading suggests, and the split matters enough to be
+measured rather than asserted. "The engine writes to a system it does not own" is **already the
+pattern**: `crates/providers/delonix-provider-proxmox/src/lib.rs` carries `create_vm`,
+`create_vm_import`, `clone_template` and `create_firewall_ipset`, and the crate issues 15 `POST`,
+6 `PUT` and 8 `DELETE` against a remote Proxmox API (ADR-0008); `delonix-provider-truenas`
+provisions on a NAS (ADR-0009). A credential the operator configured, an endpoint outside the
+manifest, a resource created elsewhere — none of that is new, and none of it is what ADR-0010 was
+rejected for.
+
+So (b) separates in two, with very different prices:
+
+- **Writing at ONE named destination** — ordinary provider work, in the shape ADR-0008 and
+  ADR-0009 already set. No successor ADR, no amended guardrail. What it does owe is the recovery
+  protocol of the ask, because an idempotency ledger over a remote creation is state this engine
+  does not keep today for anything.
+- **CHOOSING the destination automatically** — this is the part ADR-0114 D1 decided lives one
+  layer up, because it is gap #2 and gap #4 by name. It is also the part that reaches for a
+  destination registry, which is guardrail #1.
 
 - One command instead of two, and the operator cannot drift from the decision.
-- It makes the engine a writer against destinations it does not own, which is the thing ADR-0010
-  was rejected for and ADR-0114 re-decided five days ago. The idempotency ledger it requires is
-  shared state with an authoritative writer — guardrail #1.
-- If the owner picks (b), this ADR is **not** the place it gets built: it needs its own ADR
-  superseding ADR-0114 D1, and F3 below becomes that ADR instead of a phase.
+- If the owner picks (b), **the choosing half** still needs its own ADR superseding ADR-0114 D1,
+  and F5 below is where it goes. The writing half does not: a provider for a named cloud is an
+  ADR of its own, about that provider's contract, not about this boundary.
 
 ### D2 — The Kind is named `ComputePlacement`, and `placement` keeps its ADR-0133 meaning
 
@@ -247,6 +263,24 @@ with a region in Africa, and shows local operators first.
 - Residency is the **intersection** of the project's policy and the request's, applied before any
   consultation, and to replicas and backups as well as to the primary. It is never relaxed
   because no alternative was found.
+- The best **technically verified** offer and the best **authorized executable** destination are
+  shown as two separate answers, and an advisory offer is never promoted to executable because it
+  won on the numbers. No operator is ever favoured by name.
+
+**An entry is not a contract, measured 2026-12-14.** Clouds2Africa was taken as the worked case,
+because it is the one a reader will reach for first:
+
+| Checked | Result |
+|---|---|
+| `docscloud.angolacables.co.ao:443` | refuses the connection — `Failed to connect ... after 1745 ms` |
+| `clouds2africa.com` | serves **HTTP 200** with a valid DigiCert/RapidSSL `*.clouds2africa.com` certificate, but the server does **not** send the intermediate, so the chain does not verify in a strict client |
+| its landing page | a client-rendered application whose HTML carries the title and nothing else: zero occurrences of `token`, `OpenStack`, `Keystone`, `SDK`, `Terraform`, `docs` or `developer`, and no link to any documentation |
+
+So no public API contract is discoverable today, and the second row matters on its own: a
+provider required to use validated TLS cannot validate that chain as it is currently served.
+Where the contract cannot be read, the catalogue entry carries `PROVIDER_API_UNVERIFIED` and
+names what is missing. A simulation is never presented as a working integration, and an operator
+that was never reached is never listed as if it had been.
 
 ### D8 — The three targets reference the Kinds that already exist
 
@@ -318,7 +352,8 @@ spec:
     residency:
       continent: AF
       allowedCountries: [AO, NA, ZA]         # intersected with the project's policy
-    strategy: LowestLatency                  # | MatchBaseline | MostHeadroom
+    strategy: LowestLatency                  # | MatchBaseline | MostHeadroom | Balanced
+    requireBestOffer: true                   # the winner is never silently substituted
     latency:
       origin: { zoneRef: luanda-app }        # ADR-0115 vocabulary, not the CLI's location
       metric: tcpConnectP95
@@ -331,8 +366,9 @@ spec:
     externalOffers: true                     # D7; advisory, never a write target
 ```
 
-`MatchBaseline` adds `baselineRef` and `toleranceMs`; `MostHeadroom` needs no `latency` block and
-refuses one that declares a limit it will not use.
+`MatchBaseline` adds `baselineRef` and `toleranceMs`; `Balanced` needs `toleranceMs` and no
+baseline; `MostHeadroom` needs no `latency` block and refuses one that declares a limit it will
+not use.
 
 ### Ranking, and the worked example
 
@@ -343,13 +379,32 @@ Any declared limit is applied **before** ordering, never as a tie-break.
   destinations. The baseline must itself be valid and measured under the same conditions. Within
   the limit, the larger evidenced margin wins, then the lower p95.
 - **`MostHeadroom`** takes the margin of D6 as the first criterion.
+- **`Balanced`** forms a group of everything within `maxMs` whose p95 is at most *the lowest
+  eligible p95 plus `toleranceMs`*, and inside that group takes the largest comparable residual
+  margin, then the lower p95, then the stable identifier. It is the strategy for "as fast as the
+  fastest, within a few milliseconds, and then give me room to grow".
 - Where an offer has no comparable margin, that tie-break is dropped **for the whole group**, not
   silently for that one row. Every ordering ends on a stable identifier.
 
-The ask's example, with a baseline of 18 ms and a tolerance of 3 ms: A measures 12 ms, B measures
-20 ms with the larger margin, C measures 22 ms. `LowestLatency` chooses **A**. `MatchBaseline`
-admits A and B and chooses **B**. C is outside the 21 ms that second policy permits. The table
-and the JSON both show the values and every exclusion.
+`requireBestOffer: true` blocks any substitution of the winning offer: if the destination that
+won cannot be used — not authorized, not eligible for execution, evidence expired between the
+ranking and the use — the answer is a refusal naming which, never the runner-up. Without it, the
+runner-up is offered explicitly as a substitution and labelled as one.
+
+The baseline example, with a baseline of 18 ms and a tolerance of 3 ms: A measures 12 ms, B
+measures 20 ms with the larger margin, C measures 22 ms. `LowestLatency` chooses **A**.
+`MatchBaseline` admits A and B and chooses **B**. C is outside the 21 ms that second policy
+permits.
+
+The `Balanced` example, with a tolerance of 3 ms: A at 12 ms with a 20 % margin, X at 14 ms with
+45 %, C at 16 ms with 70 %. The lowest eligible p95 is 12, so the group is everything at or below
+15 ms: A and X are in it and **C is out of the group despite having the largest margin** — which
+is the whole point of the strategy, and the case a reviewer should check. Inside the group the
+larger margin wins, so `Balanced` chooses **X**, while `LowestLatency` still chooses A. Drop A to
+10 ms and the group becomes everything at or below 13 ms, which is A alone: `Balanced` then
+chooses **A**, and nothing is created at X.
+
+Every table and every JSON document shows the values, the group boundary and each exclusion.
 
 ## The row in the Kind table
 
@@ -398,7 +453,7 @@ see. The row above is not complete until `hot_fields` has its entry.
 | **F2** | Destinations and headroom (D3, D6): trusted contexts, per-cluster and per-namespace authorization, alias collapsing by verified identity, parallel reads with bounded timeouts, the per-node residual-fraction score, every exclusion with its reason, in a table and in versioned JSON. | The ask's A/B/C example: A excluded for fragmentation, B chosen at 50 % against C's 25 %. Insufficient RBAC, an expired inventory, a changed quota and an indeterminate constraint each exclude with a named reason and never with a guess. |
 | **F3** | Latency (D4, D5): the probe, the p95 at `ceil(0.95 × N)`, the failure ratio, the window and the expiry, the three strategies, the origin resolved from ADR-0115's vocabulary. | The 12/20/22 ms scenario under both strategies. An unavailable origin, an expired baseline, insufficient samples, a tie, and the lowest latency sitting in a forbidden country each refuse selection-by-latency rather than degrading to an estimate. |
 | **F4** | The catalogue (D7): the data file, its provenance and validity, one read adapter against a documented regional-capacity API, the operator-supplied inventory fallback, and the written procedure for adding an operator. | Captured calls show zero writes and zero private data. Suggestions appear with no eligible destination present, and a catalogue failure leaves the local decision unchanged. Where no offer is verifiable, it is stated. |
-| **F5** | **Only under D1(b), and only with its own ADR superseding ADR-0114 D1.** The actuation and the whole recovery protocol of the ask. | Does not start without that ADR. |
+| **F5** | **Only under D1(b).** The actuation and the whole recovery protocol of the ask — the intent, the request id, the hash and the idempotency key persisted atomically before the first write; reconciliation in the same tenant and region after an ambiguous answer, never a blind retry and never another cloud; partial resources reported and volumes with data preserved. The **automatic choosing** half needs its own ADR superseding ADR-0114 D1 first; the **writing** half does not, and a provider for a named cloud is its own ADR about that provider's contract. | Does not start before D1. A concurrent double apply, a restart and a timeout after acceptance each leave one logical instance or `UNKNOWN` until reconciliation — never two. |
 
 Each new CLI leaf needs its four records in the documentation gates, and `docs/testing/folhas.tsv`
 and the architecture report are re-derived in the same commit, as the Pipeline commit did.
