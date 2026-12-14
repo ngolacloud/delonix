@@ -32,7 +32,7 @@ PROD_IMAGE ?= __NAME__:prod
 DEV_IMAGE  ?= __NAME__:devbox
 
 .PHONY: dist
-dist: build ## The binary the VM image is built from: dist/__NAME__ (see VMfile)
+dist: build ## The binary the VM image is built from: dist/__NAME__ (see artifacts/VMfile)
 	@mkdir -p dist
 	cp target/release/__NAME__ dist/__NAME__
 

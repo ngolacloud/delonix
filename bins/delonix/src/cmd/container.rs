@@ -4463,6 +4463,25 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
                     ],
                 )));
             }
+            // A VM holds its published ports for as long as its record
+            // exists, stopped or not (ADR-0130 D3): the same refusal, by name.
+            if let Some(owner) =
+                super::vm_publish::vm_holding(&super::util::state_root(), &hp, None)?
+            {
+                let alt = hp.parse::<u32>().map(|n| n + 10000).unwrap_or(18080);
+                return Err(Error::Invalid(super::po::tf(
+                    "port {hp} is already published by VM '{owner}', which keeps it until it is destroyed\n\
+                     \n\
+                     fix it with ONE of these:\n\
+                     \x20 delonix vm destroy {owner}    # releases port {hp}\n\
+                     \x20 {retry}    # or publish on another port",
+                    &[
+                        ("hp", hp.as_str()),
+                        ("owner", owner.as_str()),
+                        ("retry", &format!("delonix container run -p {alt}:{cp} ...")),
+                    ],
+                )));
+            }
             // `port_owner` only knows about OUR containers — a host process this
             // engine never heard of (another user's server, a stray listener) is
             // invisible to it and, on top of that, sails through the privilege
@@ -6120,7 +6139,7 @@ fn reexec_into_netns(
         context: "join_argv",
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;
@@ -6650,6 +6669,13 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
     });
     c.stopped_by_user = false;
 
+    // A FinOps claim from the PREVIOUS incarnation describes a cgroup that no
+    // longer exists (ADR-0129 D4). Dropped here, before the launch and whatever
+    // its outcome: the new cgroup carries the kernel's defaults, so there is
+    // nothing to restore, and a claim left behind would make the next reclaim
+    // pass believe this workload is already held.
+    delonix_linux::finops_reclaim::forget_one(&super::util::state_root(), &c.id);
+
     // Custom network: the SAME two-pass re-exec as `cmd_run` (see
     // `reexec_into_netns`). It was forgotten on the old `join_netns` path — which
     // never worked in rootless — and a `start` of a container with a network blew
@@ -6989,7 +7015,7 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
         context: "join_argv",
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;
@@ -7581,6 +7607,46 @@ fn destroy_container(
     Ok(())
 }
 
+/// Gives every knob FinOps holds on a live workload straight back, and records
+/// why in the event log (ADR-0129 D4).
+///
+/// Reads the knobs exactly as the reclaim pass does, through
+/// `regulate::sample` with a ZERO window — nothing here ranks workloads, so
+/// there is no share to measure and no second to wait.
+///
+/// Silent on failure on purpose: this is an OPTIMISATION of the timer's own
+/// release, not a replacement for it. A container whose cgroup has just gone
+/// away must not make an `exec` print an error about a knob.
+fn finops_release_now(c: &delonix_compute::Container, why: &str) {
+    let root = super::util::state_root();
+    if !delonix_linux::finops_reclaim::holds(&root, &c.id, delonix_linux::regulate::Knob::CpuWeight)
+        && !delonix_linux::finops_reclaim::holds(
+            &root,
+            &c.id,
+            delonix_linux::regulate::Knob::MemoryHigh,
+        )
+    {
+        return; // The common case: nothing is held, so nothing is read.
+    }
+    let sampled =
+        delonix_linux::regulate::sample(std::slice::from_ref(c), std::time::Duration::ZERO);
+    let Some(w) = sampled.first() else {
+        return;
+    };
+    for a in delonix_linux::finops_reclaim::release_all(&root, w, why) {
+        if delonix_linux::finops_reclaim::apply(&root, w, &a).is_ok() {
+            delonix_node::events::emit(
+                &root,
+                "finops",
+                &format!("release {}", a.knob().as_str()),
+                &w.id,
+                &w.name,
+                Some(a.reason()),
+            );
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_exec(
     images: &ImageStore,
@@ -7597,6 +7663,12 @@ pub(crate) fn cmd_exec(
     command: &[String],
 ) -> Result<()> {
     let c = find(store, id)?;
+    // THE FAST OUT (ADR-0129 D4). Somebody is about to do work in this
+    // container; whatever share FinOps took from it while it looked idle goes
+    // back NOW, not at the next timer pass, which could be a minute away.
+    // Best effort by design: if the restore fails, the reclaim pass sees the
+    // work in the ledger and releases the knob itself.
+    finops_release_now(&c, "exec: the workload is being used");
     // No command: the interactive-shell fallback. `container ssh` used to be a
     // separate verb for exactly this substitution — removed, folded in here
     // (docs/discovery/51_CLI_INVENTARIO.md §10.4: the name promised SSH and
@@ -7652,14 +7724,14 @@ pub(crate) fn cmd_exec(
     let mut extra_env: Vec<String> = Vec::new();
     if !c.secret_files && !c.secrets.is_empty() {
         if let Ok(ss) = delonix_state::SecretStore::open(super::util::state_root()) {
-            extra_env.extend(ss.resolve_env(&c.secrets));
+            extra_env.extend(c.vault_env(ss.resolve_env(&c.secrets)));
         }
     }
     // Same for `--config` (env mode) — the cleartext sibling — so an `exec` shell
     // sees the container's own environment, configs included.
     if !c.config_files && !c.configs.is_empty() {
         if let Ok(cs) = delonix_state::ConfigStore::open(super::util::state_root()) {
-            extra_env.extend(cs.resolve_env(&c.configs));
+            extra_env.extend(c.vault_env(cs.resolve_env(&c.configs)));
         }
     }
     // `--env-file` (docker `exec --env-file`): each file's `KEY=VAL` lines, in the

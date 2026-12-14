@@ -546,13 +546,14 @@ directório vazio escreve o projecto completo; num que não esteja vazio só acr
 lido pela mesma gramática, e a stack sobe a partir do <code>compose.yaml</code> com qualquer dos dois motores. Gerado num directório de rascunho a partir de <code>httpd</code>
 (<em>corrido</em>):</p>
 <div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-bash">$ delonix init -t httpd web
-using -t httpd → stack init --template httpd
+using -t httpd → app new -t httpd --name web -d web
   created: web/.dockerignore
   ...
   created: web/Dockerfile
   ...
   created: web/compose.yaml
   ...
+application &#x27;web&#x27; registered on this node → /…/web
 </code></pre></div>
 <div class="code"><div class="code-head"><span class="lang">dockerfile</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copiar</span></button></div><pre><code class="language-dockerfile"># Apache httpd 2.4: static site + reverse-proxy-ready, HTTPS on.
 # The image compose.yaml builds — `delonix compose up` and `docker compose up

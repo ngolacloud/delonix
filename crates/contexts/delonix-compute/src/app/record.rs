@@ -76,70 +76,9 @@ impl Mount {
     }
 }
 
-/// A container's continuous health check — the `--health-*` family.
-///
-/// Docker's semantics, deliberately, down to the defaults: the probe runs every
-/// `interval`, a run that exceeds `timeout` counts as a failure, `retries`
-/// consecutive failures flip the container to `unhealthy`, and failures during
-/// `start_period` do not count (a service that takes 40s to open its port is
-/// starting, not broken).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct HealthConfig {
-    /// Command line, run with `/bin/sh -c` INSIDE the container. Empty, with
-    /// `exec` empty too, means "use the image's `HEALTHCHECK`" — resolved at
-    /// monitoring time so a rebuilt image is picked up without recreating the
-    /// container.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub cmd: String,
-    /// An exec-form probe (compose `test: [CMD, prog, …]`), run as this argv
-    /// with NO shell: the only form a distroless image, which ships no
-    /// `/bin/sh`, can answer. Mutually exclusive with `cmd`. It used to be
-    /// shell-quoted into `cmd`, and every probe of a distroless service exited
-    /// 127 while the service itself answered.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub exec: Vec<String>,
-    /// A native HTTP/TCP probe the ENGINE runs — no `curl`/`wget`/`nc` in the
-    /// image required (the distroless case, review 2026-11-04). Set from
-    /// `--health-http`/`--health-tcp`; mutually exclusive with `cmd` (and with
-    /// the image's `HEALTHCHECK`, which this overrides when present).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub net: Option<NetProbe>,
-    pub interval_secs: u64,
-    pub timeout_secs: u64,
-    pub retries: u32,
-    pub start_period_secs: u64,
-}
-
-/// A native HTTP/TCP health probe run by the engine INSIDE the container's
-/// network namespace — it connects to `127.0.0.1:port` there, exactly as a
-/// probe that ran inside the container would. This is what lets a distroless
-/// image that ships no shell and no tools still be health-checked.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct NetProbe {
-    /// Port to connect to on the container's loopback.
-    pub port: u16,
-    /// `Some(path)` → HTTP `GET <path>`, healthy on a 2xx/3xx status; `None` → a
-    /// bare TCP connect, healthy if the handshake completes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub http_path: Option<String>,
-}
-
-impl Default for HealthConfig {
-    fn default() -> Self {
-        // Docker's own defaults. Matching them matters more than picking
-        // "better" numbers: someone porting a compose file gets the cadence
-        // their service was tuned for, not ours.
-        Self {
-            cmd: String::new(),
-            exec: Vec::new(),
-            net: None,
-            interval_secs: 30,
-            timeout_secs: 30,
-            retries: 3,
-            start_period_secs: 0,
-        }
-    }
-}
+/// Lifted into `domain/health` (pure value types; ADR-0127 F2 needed them from
+/// the Pod's `readinessProbe`, and a domain module must not reach into `app`).
+pub use crate::domain::health::{HealthConfig, NetProbe};
 
 /// Where a monitored container's health stands right now.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -469,6 +408,18 @@ pub struct Container {
     /// Environment variables (`KEY=value`) — image `ENV` + `-e`/stack `env`.
     #[serde(default)]
     pub env: Vec<String>,
+    /// The NAMES of the variables in `env` the operator wrote — `--env-file`,
+    /// `-e`, a stack's `env`, CDI — as opposed to the image's `ENV`.
+    ///
+    /// A secret or config resolved into the environment at start overrides the
+    /// image's value and never one of these: Kubernetes' `env` wins over
+    /// `envFrom`, and compose's `environment` over `env_file`. The variables are
+    /// applied in order and the last one wins, so without this list a vault
+    /// value appended after `env` silently replaced an explicit `-e` (see
+    /// [`Container::vault_env`]). Empty on a record written before it existed,
+    /// which keeps that record's old order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_explicit: Vec<String>,
     /// Referenced secrets (`--secret <name>`): resolved to env at startup
     /// from the [`crate::SecretStore`]. The NAMES are stored (not the values), to
     /// re-resolve fresh at each start (picks up secret updates). [[Secret Manager]]
@@ -972,6 +923,20 @@ impl Container {
             .is_some_and(|p| recorded_pid_is_ours(p, self.pid_starttime, self.created_unix))
     }
 
+    /// A secret's or config's `KEY=value` pairs, without the keys the operator
+    /// set explicitly ([`Container::env_explicit`]): what is appended after
+    /// `env` at start, and on top of it in an `exec`. Applied last, a pair
+    /// overrides the image's value; filtered here, it never overrides a `-e`.
+    pub fn vault_env(&self, pairs: Vec<String>) -> Vec<String> {
+        pairs
+            .into_iter()
+            .filter(|kv| {
+                let key = kv.split_once('=').map_or(kv.as_str(), |(k, _)| k).trim();
+                !self.env_explicit.iter().any(|e| e == key)
+            })
+            .collect()
+    }
+
     /// Builds a container in the [`Status::Created`] state.
     pub fn new(
         id: String,
@@ -1014,6 +979,7 @@ impl Container {
             pod: None,
             ports: Vec::new(),
             env: Vec::new(),
+            env_explicit: Vec::new(),
             secrets: Vec::new(),
             secret_files: false,
             configs: Vec::new(),
@@ -1294,6 +1260,13 @@ pub struct VmBootSpec {
     /// Absent (the default, and every older record) = none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_source_prefixes: Vec<String>,
+    /// The host ports published to the guest (ADR-0130 D1, D3), canonical
+    /// `addr:hostPort:guestPort/proto`. Part of the record so `vm describe` and
+    /// `vm ls` show them, `vm stop` keeps them and `vm destroy` releases them
+    /// with the record; and so a container or another VM asking for one of these
+    /// host ports is refused by name. Absent (every older record) = none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub published_ports: Vec<String>,
     /// Machine type (`<os><type machine=…>`), default `q35`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
@@ -1741,6 +1714,36 @@ mod tests {
             ..Default::default()
         };
         assert!(good.nft_safe());
+    }
+
+    /// The order the start applies the environment in, last wins: the
+    /// record's `env`, then the vault's pairs through `vault_env`. The image's
+    /// value loses to a secret; a `-e` wins over it (Kubernetes' `env` over
+    /// `envFrom`, compose's `environment` over `env_file`).
+    #[test]
+    fn a_secret_overrides_the_image_and_never_an_explicit_variable() {
+        let mut c = sample("a", "a");
+        c.env = vec!["PATH=/img".into(), "MODE=image".into(), "TOKEN=flag".into()];
+        c.env_explicit = vec!["TOKEN".into()];
+        let vault = vec![
+            "MODE=secret".into(),
+            "TOKEN=secret".into(),
+            "NEW=secret".into(),
+        ];
+        let mut seen = std::collections::BTreeMap::new();
+        for kv in c.env.iter().cloned().chain(c.vault_env(vault.clone())) {
+            let (k, v) = kv.split_once('=').unwrap();
+            seen.insert(k.to_string(), v.to_string());
+        }
+        assert_eq!(
+            seen["MODE"], "secret",
+            "the image's value loses to the vault"
+        );
+        assert_eq!(seen["TOKEN"], "flag", "an explicit -e wins over the vault");
+        assert_eq!(seen["NEW"], "secret");
+        // A record written before the list existed keeps its old order.
+        c.env_explicit.clear();
+        assert_eq!(c.vault_env(vault.clone()), vault);
     }
 
     fn sample(id: &str, name: &str) -> Container {

@@ -1,0 +1,289 @@
+//! A VM publishes a port on the host, the way a container does (ADR-0130).
+//!
+//! `vm create --publish` and the `spec.ports` of `kind: VirtualMachine` come in
+//! here: each spec is expanded (a range is one publish per port, as for
+//! `container run -p`), normalised to the canonical `addr:hostPort:guestPort/proto`
+//! (the bind address made explicit, `127.0.0.1` by default — D1, the owner's
+//! answer 1) and refused by name when its host port is already held (D3), before
+//! anything of the VM exists.
+//!
+//! A VM holds its published ports for as long as its record exists: `vm stop`
+//! keeps them, `vm destroy` releases them with the record. So the holders a new
+//! publish is checked against are the records of the other VMs, the live
+//! containers, and any host process this engine does not track.
+
+use std::path::Path;
+
+use delonix_model::{Error, Result};
+
+/// How the operator asked for the ports — it decides the ready-to-copy way out a
+/// refusal prints, so the recipe is the one they would actually retype.
+#[derive(Clone, Copy)]
+pub(crate) enum Asked<'a> {
+    /// `delonix vm create <name> --publish …`.
+    Flag(&'a str),
+    /// `spec.ports` of the `kind: VirtualMachine` named here.
+    Manifest(&'a str),
+}
+
+impl Asked<'_> {
+    fn vm(self) -> String {
+        match self {
+            Asked::Flag(n) | Asked::Manifest(n) => n.to_string(),
+        }
+    }
+
+    /// The command (or manifest line) that publishes `guest` on host port `alt`.
+    fn retry(self, alt: u32, guest: &str) -> String {
+        match self {
+            Asked::Flag(n) => format!("delonix vm create {n} --publish {alt}:{guest} ..."),
+            Asked::Manifest(n) => {
+                format!("ports: [\"{alt}:{guest}\"]    # in the VirtualMachine '{n}'")
+            }
+        }
+    }
+}
+
+/// The published ports a VM may be created with: every spec expanded and
+/// normalised, then checked against every other holder of its host port. The
+/// first conflict is refused by name, with the ways out; nothing is created.
+pub(crate) fn resolve(base: &Path, asked: Asked<'_>, specs: &[String]) -> Result<Vec<String>> {
+    let ports: Vec<String> = specs
+        .iter()
+        .map(|s| delonix_sdn::expand_publish_range(s).map_err(Error::from))
+        .collect::<Result<Vec<_>>>()?
+        .concat()
+        .iter()
+        .map(|s| delonix_sdn::normalize_publish_spec(s).map_err(Error::from))
+        .collect::<Result<Vec<_>>>()?;
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for spec in &ports {
+        let (addr, hp, gp, proto) = delonix_sdn::parse_publish_addr(spec)?;
+        let key = (hp.clone(), proto.clone());
+        if seen.contains(&key) {
+            return Err(Error::Invalid(super::po::tf(
+                "port {hp}/{proto} is published twice for VM '{vm}'",
+                &[("hp", &hp), ("proto", &proto), ("vm", &asked.vm())],
+            )));
+        }
+        seen.push(key);
+        let port: u16 = hp.parse().map_err(|_| {
+            Error::Invalid(super::po::tf("invalid host port '{hp}'", &[("hp", &hp)]))
+        })?;
+        let alt = port as u32 + 10000;
+        let bind = delonix_sdn::publish_bind_addr(addr.as_deref());
+        let transport = delonix_sdn::Proto::parse(&proto)?;
+        if !delonix_sdn::can_bind_host_port(&bind, port, transport) {
+            return Err(Error::Invalid(super::po::tf(
+                "host port {hp} needs privilege to bind — rootless cannot publish \
+                 ports below net.ipv4.ip_unprivileged_port_start\n\
+                 \n\
+                 fix it with:\n\
+                 \x20 {retry}",
+                &[
+                    ("hp", &hp),
+                    ("retry", &asked.retry(port as u32 + 8000, &gp)),
+                ],
+            )));
+        }
+        if let Some(owner) = vm_holding(base, &hp, Some(&asked.vm()))? {
+            return Err(Error::Invalid(super::po::tf(
+                "port {hp} is already published by VM '{owner}', which keeps it until it is destroyed\n\
+                 \n\
+                 fix it with ONE of these:\n\
+                 \x20 delonix vm destroy {owner}    # releases port {hp}\n\
+                 \x20 {retry}    # or publish on another port",
+                &[
+                    ("hp", &hp),
+                    ("owner", &owner),
+                    ("retry", &asked.retry(alt, &gp)),
+                ],
+            )));
+        }
+        let (_images, store) = super::util::open_stores()?;
+        if let Some(owner) = super::container::port_owner(&store, &hp)? {
+            return Err(Error::Invalid(super::po::tf(
+                "port {hp} is already published by container '{owner}'\n\
+                 \n\
+                 fix it with ONE of these:\n\
+                 \x20 delonix container stop {owner}    # stops whoever holds port {hp}\n\
+                 \x20 {retry}    # or publish on another port",
+                &[
+                    ("hp", &hp),
+                    ("owner", &owner),
+                    ("retry", &asked.retry(alt, &gp)),
+                ],
+            )));
+        }
+        if delonix_sdn::host_port_busy(&bind, port, transport) {
+            let who = delonix_sdn::host_port_owner_process(port)
+                .unwrap_or_else(|| super::po::t("another process").to_string());
+            return Err(Error::Invalid(super::po::tf(
+                "port {hp}/{proto} is already in use on the host by {who} — not a delonix container or VM\n\
+                 \n\
+                 fix it with ONE of these:\n\
+                 \x20 {retry}    # publish on another port\n\
+                 \x20 ss -tlnp | grep :{hp}    # or find and stop whoever holds it",
+                &[
+                    ("hp", &hp),
+                    ("proto", &proto),
+                    ("who", &who),
+                    ("retry", &asked.retry(alt, &gp)),
+                ],
+            )));
+        }
+    }
+    Ok(ports)
+}
+
+/// The VM whose record publishes host port `host_port`, other than `except`.
+/// A record holds its ports whatever the VM's state: only `vm destroy` gives
+/// them back (ADR-0130 D3). Used by `container run -p` too, so a container is
+/// refused a port a VM holds, as a VM is refused one a container holds.
+pub(crate) fn vm_holding(
+    base: &Path,
+    host_port: &str,
+    except: Option<&str>,
+) -> Result<Option<String>> {
+    for vm in delonix_vm::list(base)? {
+        if Some(vm.name.as_str()) == except {
+            continue;
+        }
+        if holds(&vm.boot.published_ports, host_port) {
+            return Ok(Some(vm.name));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether one of `ports` (canonical specs) publishes `host_port`.
+fn holds(ports: &[String], host_port: &str) -> bool {
+    ports
+        .iter()
+        .filter_map(|p| delonix_sdn::parse_publish(p).ok())
+        .any(|(hp, _, _)| hp == host_port)
+}
+
+/// On a backend whose forwarding ADR-0130 P2 has not built yet, a published
+/// port is recorded and held but does not reach the guest: say so after a
+/// create, rather than let the operator find out from a connection that never
+/// answers.
+pub(crate) fn warn_not_forwarded(vm: &delonix_compute::Vm) {
+    if forwards(&vm.backend) {
+        return;
+    }
+    if let Some(list) = shown(&vm.boot.published_ports) {
+        super::output::warn(&super::po::tf(
+            "published ports recorded and held: {list} — the {backend} backend does not forward them to the guest yet (ADR-0130 P2)",
+            &[("list", &list), ("backend", &vm.backend)],
+        ));
+    }
+}
+
+/// Whether `backend` forwards a VM's published ports to the guest: the
+/// cloud-hypervisor VM, whose tap is on the engine's network, takes the path a
+/// container's `-p` takes (ADR-0130 D2).
+fn forwards(backend: &str) -> bool {
+    backend == "cloud-hypervisor"
+}
+
+/// The published ports as `vm describe` and `vm ls` print them:
+/// `127.0.0.1:8080→8000/tcp`, comma-separated; `None` when there are none.
+pub(crate) fn shown(ports: &[String]) -> Option<String> {
+    if ports.is_empty() {
+        return None;
+    }
+    Some(
+        ports
+            .iter()
+            .map(|p| match delonix_sdn::parse_publish_addr(p) {
+                Ok((addr, hp, gp, proto)) => format!(
+                    "{}:{hp}→{gp}/{proto}",
+                    delonix_sdn::publish_bind_addr(addr.as_deref())
+                ),
+                Err(_) => p.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ADR-0130 P2: the cloud-hypervisor VM forwards its ports, so the
+    /// «not built yet» warning is for the backends still without it.
+    #[test]
+    fn only_a_backend_without_forwarding_is_warned_about() {
+        assert!(forwards("cloud-hypervisor"));
+        assert!(!forwards("libvirt"));
+        assert!(!forwards("proxmox"));
+    }
+
+    #[test]
+    fn a_record_holds_the_host_port_it_publishes_and_no_other() {
+        let ports = vec![
+            "127.0.0.1:8080:8000/tcp".to_string(),
+            "0.0.0.0:5353:53/udp".to_string(),
+        ];
+        assert!(holds(&ports, "8080"));
+        assert!(holds(&ports, "5353"));
+        assert!(!holds(&ports, "8000"), "the guest port is not a host port");
+        assert!(!holds(&[], "8080"));
+    }
+
+    /// D3: the record holds its ports whatever the VM's state (a VM made by
+    /// `Vm::new` is not running), never against itself, and only its HOST ports.
+    #[test]
+    fn a_vm_record_holds_its_host_ports_against_everyone_but_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let st: delonix_state::JsonStore<delonix_compute::Vm> =
+            delonix_state::JsonStore::open(delonix_compute::vm::vms_root(dir.path(), "default"))
+                .unwrap();
+        let mut vm = delonix_compute::Vm::new(
+            "web".into(),
+            "/d".into(),
+            "/o".into(),
+            1,
+            "1G".into(),
+            "ingress".into(),
+            "tap".into(),
+            "52:54:00:00:00:01".into(),
+            String::new(),
+        );
+        vm.boot.published_ports = vec!["127.0.0.1:18080:8000/tcp".into()];
+        st.save("web", &vm).unwrap();
+        assert_eq!(
+            vm_holding(dir.path(), "18080", None).unwrap().as_deref(),
+            Some("web")
+        );
+        assert_eq!(vm_holding(dir.path(), "18080", Some("web")).unwrap(), None);
+        assert_eq!(vm_holding(dir.path(), "8000", None).unwrap(), None);
+    }
+
+    #[test]
+    fn shown_names_the_bind_address_the_host_port_and_the_guest_port() {
+        assert_eq!(shown(&[]), None);
+        assert_eq!(
+            shown(&[
+                "127.0.0.1:8080:8000/tcp".to_string(),
+                "0.0.0.0:5353:53/udp".to_string()
+            ])
+            .as_deref(),
+            Some("127.0.0.1:8080→8000/tcp, 0.0.0.0:5353→53/udp")
+        );
+    }
+
+    #[test]
+    fn the_retry_is_the_form_the_operator_used() {
+        assert_eq!(
+            Asked::Flag("web").retry(18080, "8000"),
+            "delonix vm create web --publish 18080:8000 ..."
+        );
+        assert_eq!(
+            Asked::Manifest("web").retry(18080, "8000"),
+            "ports: [\"18080:8000\"]    # in the VirtualMachine 'web'"
+        );
+    }
+}

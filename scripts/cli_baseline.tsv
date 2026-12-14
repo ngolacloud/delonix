@@ -258,6 +258,7 @@
 =	system doctor
 =	system events
 =	system features
+=	system finops
 =	system info
 ~	system metrics
 ~	system namespace describe
@@ -343,6 +344,10 @@
 ~	untag
 ~	hosts sync
 ~	app deploy
+~	app get
+~	app ls
+~	app new
+~	app rm
 ~	wait
 =	compatibility compose
 =	compatibility docker

@@ -1,0 +1,44 @@
+{
+  "input": {
+    "declared_cpus": null,
+    "declared_memory": null,
+    "first_at": 1700000000,
+    "last_at": 1700003600,
+    "running": true,
+    "samples": 61
+  },
+  "name": "unbounded",
+  "truth": {
+    "derived": {
+      "cores_max": 0.4,
+      "cores_p95": 0.4,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 262144000,
+      "memory_p95": 262144000,
+      "resets": 0,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": [
+      {
+        "action": "delonix container update --cpus 0.52 unbounded",
+        "class": "config",
+        "finding": "unbounded runs with no CPU ceiling and its p95 over 1.0h is 0.40 (peak 0.40): the evidence supports one",
+        "gates": true,
+        "id": "DLX-FIN-008",
+        "severity": "info",
+        "subject": "cpu"
+      },
+      {
+        "action": "delonix container update --memory 325M unbounded",
+        "class": "config",
+        "finding": "unbounded runs with no memory ceiling and its peak over 1.0h is 250M: the evidence supports one",
+        "gates": true,
+        "id": "DLX-FIN-008",
+        "severity": "info",
+        "subject": "memory"
+      }
+    ]
+  }
+}

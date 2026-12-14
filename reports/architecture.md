@@ -9,14 +9,14 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
-| foundation | 3 | 8,700 |
-| context | 6 | 33,800 |
-| adapter | 11 | 100,900 |
-| provider | 11 | 55,900 |
-| interface | 4 | 41,300 |
+| foundation | 3 | 8,800 |
+| context | 6 | 34,400 |
+| adapter | 11 | 104,500 |
+| provider | 11 | 56,100 |
+| interface | 4 | 41,600 |
 | assembly | 1 | 1,200 |
-| bin | 7 | 209,600 |
-| **total** | **43** | **451,200** |
+| bin | 7 | 217,500 |
+| **total** | **43** | **463,900** |
 
 ## Lines per crate
 
@@ -24,7 +24,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-model | 6,600 |
+| delonix-model | 6,700 |
 | delonix-net-rules | 1,100 |
 | delonix-spiffe | 1,000 |
 
@@ -32,11 +32,11 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 16,300 |
+| delonix-compute | 16,800 |
 | delonix-networking | 5,600 |
 | delonix-stack | 4,600 |
 | delonix-security | 3,900 |
-| delonix-storage | 2,100 |
+| delonix-storage | 2,200 |
 | delonix-node | 1,300 |
 
 ### adapter
@@ -44,8 +44,8 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-sdn ⚠️ >20k | 34,200 |
-| delonix-linux ⚠️ >20k | 26,600 |
-| delonix-oci | 16,200 |
+| delonix-linux ⚠️ >20k | 29,300 |
+| delonix-oci | 17,100 |
 | delonix-scanner | 6,800 |
 | delonix-vm | 5,700 |
 | delonix-state | 3,900 |
@@ -62,7 +62,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-provider-proxmox ⚠️ >20k | 31,800 |
 | delonix-provider-libvirt | 7,100 |
 | delonix-provider-opnsense | 5,200 |
-| delonix-provider-cloud-hypervisor | 3,700 |
+| delonix-provider-cloud-hypervisor | 3,900 |
 | delonix-provider-ceph | 2,100 |
 | delonix-provider-lvm | 1,300 |
 | delonix-provider-truenas | 1,200 |
@@ -75,7 +75,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 24,600 |
+| delonix-node-api ⚠️ >20k | 24,900 |
 | delonix-cri | 11,800 |
 | delonix-mgmt | 3,000 |
 | delonix-mcp | 2,000 |
@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 202,600 |
+| delonix-bin ⚠️ >20k | 210,600 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -105,27 +105,27 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-compute | 31,000 | 9 | ✓ |
-| delonix-stack | 28,100 | 13 | ✓ |
-| delonix-artifact | 27,800 | 12 | ✓ |
-| delonix-networking | 20,700 | 26 | ✓ |
-| delonix-cluster | 19,900 | 11 | ✓ |
-| delonix-storage | 11,300 | 9 | ✓ |
-| delonix-node | 8,600 | 4 | ✓ |
+| delonix-compute | 31,300 | 9 | ✓ |
+| delonix-stack | 30,800 | 16 | ✓ |
+| delonix-artifact | 29,800 | 13 | ✓ |
+| delonix-networking | 21,000 | 27 | ✓ |
+| delonix-cluster | 20,300 | 11 | ✓ |
+| delonix-storage | 11,400 | 9 | ✓ |
+| delonix-node | 9,300 | 4 | ✓ |
 | delonix-gateway | 6,800 | 3 | ✓ |
 | delonix-security | 4,000 | 4 | ✓ |
-| delonix-cli | 25,300 | 23 |  |
+| delonix-cli | 26,500 | 24 |  |
 | delonix-docker-api | 3,800 | 1 |  |
 | delonix-engine | 3,500 | 5 |  |
 | delonix-l7proxy | 2,100 | 1 |  |
-| delonix-linux | 1,300 | 1 |  |
+| delonix-linux | 1,400 | 1 |  |
 | delonix-sdn | 500 | 1 |  |
 | delonix-git | 400 | 1 |  |
 | delonix-warm | 400 | 2 |  |
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **158,000** | | |
+| **context total** | **164,700** | | |
 
 ## Ratchets
 
@@ -146,12 +146,12 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 158,000 | 158,500 | 0 (R4) |
+| cli_context_lines (grain 500) | 164,700 | 165,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
 | inter_context_violations | 2 | 2 | 0 (R2) |
-| domain_app_refs | 12 | 12 | — |
+| domain_app_refs | 11 | 11 | — |
 
 ## Open layer exceptions
 

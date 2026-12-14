@@ -536,12 +536,16 @@ const FACTS: &[KindFacts] = &[
         // ADR-0067. BEFORE `Volume`: a volume with `spec.pool` is allocated in
         // a pool that has to be in use by then, and the teardown — the reverse
         // of this order — removes the volumes before it stops using the pool.
+        // ADR-0123 D5: announced, because its two fields are the
+        // administrator's policy and moved into the allowlist entry, and a
+        // `Volume` with `pool:` is the use. It has no Kind to become: the
+        // successor named here is the Kind that now carries the use.
         kind: STORAGE_POOL,
         plural: "storagepools",
         short: &["sp"],
         api_version: "storage.delonix.io/v1beta1",
         domain: Domain::Storage,
-        form: Form::Primary,
+        form: Form::Sunset(VOLUME),
         in_stack: true,
         stack_group: "storagePools",
         converges: true,
@@ -1174,11 +1178,20 @@ pub fn resolve_stack_group(key: &str) -> Option<&'static str> {
         })
 }
 
-/// Every key a Stack `spec` accepts: the groups plus their old spellings.
+/// The keys of a Stack `spec` that are not a group of resources.
+///
+/// `compose` (ADR-0127 D2) names a compose file, relative to the manifest,
+/// whose services, volumes and networks are lowered into the Stack's Pods,
+/// Volumes and Networks when it loads.
+pub const STACK_SPEC_SCALARS: &[&str] = &["compose"];
+
+/// Every key a Stack `spec` accepts: the groups, their old spellings, and
+/// [`STACK_SPEC_SCALARS`].
 pub fn stack_spec_fields() -> Vec<&'static str> {
     stack_groups()
         .map(|(g, _)| g)
         .chain(STACK_GROUP_ALIASES.iter().map(|(old, _)| *old))
+        .chain(STACK_SPEC_SCALARS.iter().copied())
         .collect()
 }
 

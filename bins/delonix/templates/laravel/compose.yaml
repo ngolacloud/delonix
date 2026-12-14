@@ -58,7 +58,9 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
-    user: "app"
+    # The `app` user Dockerfile.prod creates (`useradd --uid 10001`), by
+    # number, as a Pod takes it (ADR-0127).
+    user: "10001:10001"
     # A memory and CPU ceiling, and a read-only root filesystem: only the
     # tmpfs mounts and the volumes below are writable.
     mem_limit: 512m
@@ -97,7 +99,7 @@ services:
         condition: service_healthy
     volumes:
       - app-data:/var/lib/app
-    user: "app"
+    user: "10001:10001"
     # A memory and CPU ceiling, and a read-only root filesystem: only the
     # tmpfs mounts and the volumes below are writable.
     mem_limit: 256m
@@ -174,17 +176,27 @@ services:
       start_period: 10s
 
 volumes:
+  # `x-delonix-size`: each volume's size — its quota on this node, and the
+  # PersistentVolumeClaim's request when `delonix manifest convert --to k8s`
+  # translates the stack. `docker compose` ignores `x-` keys.
   app-data:
     driver: local
+    x-delonix-size: 1Gi
   redis-data:
     driver: local
+    x-delonix-size: 1Gi
   rabbitmq-data:
     driver: local
+    x-delonix-size: 1Gi
   sonarqube-data:
     driver: local
+    x-delonix-size: 5Gi
   sonarqube-extensions:
     driver: local
+    x-delonix-size: 1Gi
   sonarqube-logs:
     driver: local
+    x-delonix-size: 1Gi
   sonar-db-data:
     driver: local
+    x-delonix-size: 5Gi

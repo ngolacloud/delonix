@@ -1,0 +1,357 @@
+# ADR-0129: Native FinOps is the idle-side twin of the regulator — a meter, not a bill
+
+- **Status:** **Accepted 2026-12-13** (by the owner) — the decisions below are taken. **F1, F2 and
+  F3 BUILT** (2026-12-13). **F1 BUILT**
+  (2026-12-13): the bounded ledger, `delonix system finops`, the two `config.json` keys and the
+  sweep, measured live on this node's six running workloads. Building it uncovered and fixed a
+  defect in how consumption is read at all — the meter was reading the init's cgroup, which on a
+  `kindest/node` container reported 0,25 % of the CPU and 2 % of the memory (D2). **F2 BUILT**
+  (2026-12-13): the nine `DLX-FIN-nnn` rules as a pure function over the ledger, with a corpus of
+  twelve synthetic workloads whose goldens are computed by the rules themselves, and the ADR's own
+  gate asserted over that corpus rather than over one example. **F3 BUILT** (2026-12-13): the
+  reclaim pass, the event-driven fast out, and the arbiter that keeps the two passes from
+  corrupting each other's memory of the original value. Building it uncovered a second, larger
+  instance of F1's defect: the REGULATOR was turning its knobs on the init's cgroup too, which on a
+  systemd container means it read 36 % of the resident set and would have throttled systemd while
+  leaving the units untouched (D4). F4 and F5 remain, each its own PR; F5 (stop an idle workload
+  and activate it on demand) is gated on a GO/NO-GO spike and is not promised by this ADR.
+- **Date:** 2026-12-13
+- **Deciders:** Walter (owner)
+- **Related:** ADR-0010 (remote management API — **Rejected**, remoteness belongs to the PaaS),
+  ADR-0015 (intermediate cgroup level with an aggregate ceiling, tenancy-free),
+  ADR-0021 (pull reconciler — the precedent that a **timer firing a one-shot process is
+  daemonless**), ADR-0040/0041 (socket activation with idle exit), ADR-0066 (the L4 load
+  balancer's nftables DNAT in the holder), ADR-0095 (the warm pool's parked runners),
+  ADR-0114 D1 (the fleet sits **above** the engine), ADR-0119 D3 (a ceiling's key lives in the
+  single `policy.json`), ADR-0123 (the Kind table is being reduced pre-stable),
+  ADR-0025/0128 (the MCP surface an agent reads this through),
+  `crates/adapters/delonix-linux/src/regulate.rs`, `…/resource_advice.rs`,
+  `bins/delonix/src/cmd/system.rs` (`system regulate --apply --once --install-timer`).
+
+## Context
+
+The request: bring the concept behind Cast AI into the engine as native FinOps — use compute more
+deliberately, charge for what is consumed rather than for what is allocated, shrink what is not
+needed and give it back when it is.
+
+### What Cast AI actually is
+
+Vendor-described; the internals are not published, so this is their account and not a measurement.
+A continuous loop over a Kubernetes cluster that reads how workloads and nodes behave and then:
+sets CPU and memory *requests* from observed usage instead of from what someone typed (their
+published example moves an API workload from 4.0 to 1.5 vCPU); bin-packs pods onto fewer nodes and
+decommissions the emptied ones; provisions the cheapest capacity that fits, preferring spot and
+handling interruption by falling back to on-demand; and applies all of it inside operator-set
+policies, opening a pull request when the change belongs in a repo rather than in the live cluster.
+
+Four moves: **meter → right-size → repack → arbitrage the market**, under policy.
+
+### Mapping those four onto this engine
+
+| Cast AI move | In this engine |
+|---|---|
+| meter actual usage | **missing** — the real gap, and the blocking one (below) |
+| right-size requests | the knobs all exist (`cpus`, `memory_max`, `cpu.weight`, `memory.high`, `io.max`); nothing derives a value for them |
+| repack onto fewer nodes | **not an engine concern** — one node has nothing to pack onto, and ADR-0114 D1 already put the fleet above the engine |
+| spot/on-demand arbitrage | **not in this repo at all** — there is no price, no currency and no market here, and guardrail #2 forbids introducing one |
+
+### The engine already has the loop — pointed the other way
+
+`delonix-linux::regulate` is a shipped, tested, deterministic control loop. It reads PSI and
+per-workload consumption; picks the *cause* of contention by share of consumption, not the victim
+by its own stall ("throttling by highest own stall would punish exactly the wrong workload"); turns
+exactly one soft knob — `cpu.weight`, a SHARE, so "with no contention a throttled container still
+gets the whole machine", or `memory.high`, reclaim and never `memory.max`, because "a regulator
+that can kill a database because a five-minute average crossed a threshold is not a regulator, it
+is an incident" — and **gives it back**: `Action::Restore`, recovery winning over throttle, two
+thresholds on two windows so it cannot oscillate, a `MEMORY_FLOOR_BYTES` floor, already-throttled
+workloads excluded so a sustained event cannot ratchet one workload to the floor, and at most one
+throttle per call because "pressure is measured over ten seconds and a weight change takes effect
+immediately".
+
+It keeps a memo per claim under `<root>/regulate/<id>[.memory]` holding the value it displaced, so
+a restore puts back what was there and not a default; `forget_gone` sweeps the memos of workloads
+that exited while throttled; every decision is written to the event log, "the only record a
+daemonless engine leaves of a decision nobody watched happen". It runs as
+`delonix system regulate --apply --once`, installed by `--install-timer` as
+`delonix-regulate.service`/`.timer`.
+
+That is "shrink what is not needed and give it back when it is", built and shipped. Its **trigger**
+is host contention and its **objective** is to protect the neighbour.
+
+FinOps is the same machine with both inverted: the trigger is a workload being *idle* rather than
+the host being contended, and the objective is to return capacity to the pool rather than to the
+neighbour. The knobs, the memo bookkeeping, the hysteresis discipline, the floor, the
+one-action-per-tick rule, the event log, the `--once`/`--apply`/`--install-timer` vehicle and the
+`DLX-xxx-nnn` stable-id finding shape all already exist.
+
+### The one thing genuinely missing: history
+
+The regulator is deliberately **memoryless** — it decides from the last 10 and 60 seconds. A cost
+decision cannot be. Right-sizing from a 60-second window shrinks a nightly batch job to its 3 a.m.
+idle footprint and then OOMs it at 2 a.m. the next night. Right-sizing needs a p95 over days, and
+`resources.get` and `workload.usage` serve one instantaneous sample each: `workload.usage`'s own
+contract says "the engine keeps no history, and the tool does not pretend it does […] Window,
+quantiles and retention belong to whoever keeps the samples."
+
+The same gap blocks the goal behind the request. The engine publishes **allocation** (`cpus`,
+`memory_max` — what someone asked for) and **instantaneous usage** (one cgroup sample). It
+publishes no **consumed quantity over an interval**. Billing for consumption instead of allocation
+is arithmetic over exactly that quantity, and nobody above the engine can compute it from what the
+engine emits today.
+
+## Decision
+
+### D1 — The engine ships a meter and an advisor. It never ships a price.
+
+The engine publishes **quantities**: core-seconds, byte-seconds (memory integrated over time),
+GiB-hours of volume, bytes in and out. No currency, no rate card, no account, no invoice, no
+savings report, not behind a feature flag. Whoever bills multiplies a quantity by a price *above*
+this repo — `delonix-paas` / `delonix-360` — exactly as `delonix-paas`'s `RemoteRuntime` already
+layers on `delonix-mgmt` without linking its crates.
+
+This answers guardrail #2 ("no tenant/licence/billing") rather than bending it, and it is the same
+seam the engine already uses: the advisor "says WHAT, the CLI decides in which language"
+(`resource_advice`); here the engine says *how much was consumed* and the platform decides what
+that costs. A rate card in this repo is a tenant concept one field later.
+
+**The consequence the request should hear plainly:** "charge less for what is consumed" is a
+billing change, and this repo cannot make it. What this repo can do — and what nothing above it
+can do without — is emit the consumption a consumption bill is computed from. That is the whole
+engine-side deliverable, and it is the blocking one.
+
+### D2 — A bounded usage ledger under the state root, written by a one-shot pass
+
+`<root>/finops/usage/<id>.jsonl`: one line per sample per workload — timestamp, cumulative CPU
+nanoseconds, `memory.current`, `memory.peak`, rx/tx bytes. **Cumulative counters, not rates**, the
+same contract `workload.usage` already publishes: the reader differences two lines, so a missed
+tick loses resolution and never correctness, and a reset of `process_started_at_unix` is visible
+rather than subtracted across.
+
+- Written by `delonix system finops --sample --once`, fired by the timer pattern ADR-0021 and
+  `system regulate` already established. **No daemon, no new mechanism.**
+- **Bounded, and the bound is a decision rather than a deferral**: a per-workload line cap (rotate) and a
+  retention window, both keyed in `<root>/config.json` — **not** in `policy.json`, and not a new
+  Kind (the Kind table is being reduced pre-stable per ADR-0123, so a `kind: OptimizationPolicy`
+  would be the eighth Kind too many). A metering file that grows without a ceiling is how a FinOps
+  feature becomes the disk-full incident it was meant to prevent, and this machine has already had
+  one (the memcg OOM that was a full disk, PR #1320).
+
+  **Why `config.json` and not `policy.json`, against the first reading of ADR-0119 D3.** Measured
+  while building: `<root>/policy.json` deserializes directly into
+  `delonix_security::SecurityPolicy`, which carries `deny_unknown_fields`. A FinOps key there would
+  be *rejected* by every binary that predates the field — including the CRI and node-API readers,
+  which read the same file — turning a retention preference into a node-wide admission failure on
+  a mixed-version host. And semantically it does not belong: `SecurityPolicy` is "what this node
+  refuses to run", while how long a metering file is kept refuses nothing. ADR-0119 D3's precedent
+  was a *ceiling*, which is an admission decision and is at home there; retention is not.
+  `<root>/config.json` is the node-local preference file, per-field `#[serde(default)]`, with
+  `KNOWN_KEYS` refusing an unknown key by name rather than failing the load. That module's own doc
+  warns against adding a key "because the plan wanted more keys" and asks for a single choke point
+  a default can hook into; the ledger's append path is exactly one, which is what earns these keys
+  their place.
+- **The meter reads the container's own cgroup leaf, not its init's cgroup — a defect this
+  decision uncovered.** `live_cgroup` answers "where is the init process", which is the right
+  question for a *write* (a knob, a freeze, an exec must land on the process) and the wrong one for
+  accounting as soon as the container runs a cgroup manager of its own: systemd moves its init into
+  `init.scope` and puts the work in sibling cgroups. Measured on this node (2026-12-13, a
+  `kindest/node:v1.37.0` container): `…/dlx-<id>/init.scope` reported **6 s of CPU and 18 MiB of
+  memory** where the container's own leaf `…/dlx-<id>` reported **2 474 s and 920 MiB** — 0,25 % of
+  the CPU and 2 % of the memory. That is not a rounding error, it is the difference between a
+  ceiling set from evidence and a ceiling that strangles the workload, and it would have hit
+  precisely the shape this engine ships as `SystemContainer`. Readers now resolve an **accounting
+  cgroup**: the nearest ancestor that is the container's own leaf, unchanged for a plain container
+  whose init already sits in it, and the live cgroup itself when the container never got a leaf
+  (which is the honest reading, and the one `limits_enforced` reports as `false`). `live_cgroup`
+  itself is untouched, because every write still has to find the process.
+
+  Two consequences recorded rather than acted on here: `regulate`'s culprit share reads the same
+  function, so it was picking culprits from the same 0,25 %; and `limits_enforced` asks
+  `is_own_leaf` of the init's cgroup, so it answers `false` for a systemd container whose leaf
+  *does* carry the knobs, one level up. The first is fixed by the same change. The second is a
+  separate report and a separate decision.
+
+- **A record, not a source of truth**, in the spirit of ADR-0019's revision history and ADR-0025's
+  audit log. Losing the ledger loses recommendations, never state. It is swept the way
+  `regulate::forget_gone` sweeps memos: a workload that no longer exists stops being metered.
+
+### D3 — Right-sizing is code with stable ids, read by an agent, never produced by one
+
+A pure function over the ledger emits findings in the existing `resource_advice` shape — a new
+`DLX-FIN-nnn` family with the same `Severity`/`Class`/`Message` template split, so they translate
+and aggregate like every other finding — comparing p95 and max over the window against the declared
+`cpus`/`memory_max`: over-allocated (the Cast AI 4.0 → 1.5 case), under-allocated (headed for an
+OOM), never sampled, idle.
+
+Code and not a model, for the three reasons `resource_advice` already gives and which apply
+verbatim: the findings must be identical on a laptop and on the thousandth node so they can be
+counted and suppressed; a gate can only fail on something deterministic; and **an advisor that runs
+a model consumes the very CPU, RAM and GPU it is advising about** — under pressure it becomes a
+cause of the pressure. The model's job is to explain these findings and correlate them with logs,
+never to produce them.
+
+**A finding never carries a window shorter than its claim.** A recommendation computed over four
+hours says four hours, and an idle verdict over one tick is not published at all. `resource_advice`
+already separates `Class::Load` ("what is happening right now", never gates) from `Config` and
+`Capacity`; a right-sizing finding is only ever `Config` once it has the history to earn it.
+
+**Two rules the building added, because measuring them is what showed they were needed.** First,
+*the recommendation* has to clear the over-allocation bar and not only the p95: a workload quiet at
+0,05 of a core with one three-core minute has a p95 far under half of the four CPUs it was given,
+and the honest ceiling is still 3 — this engine has ONE ceiling and the peak governs it, so
+"over-allocated, drop 4 to 3" would be the noise that teaches operators to ignore the report.
+Second, a workload that is **not running and was never metered earns nothing at all**; measured
+live, a stopped container fell through to the window rule and announced "0 m of history over 0
+intervals", which is true and useless. A stopped workload *with* a ledger still earns its findings
+— sizing it before it is started again is exactly when the advice is cheapest to act on.
+
+### D4 — Reclaim uses only the regulator's soft knobs, and one arbiter owns each knob
+
+An idle workload's `cpu.weight` goes down and its `memory.high` is set just **above** its resident
+set and below its `memory_max` — above, so the workload keeps every page it already holds. Its
+`memory_max`, its `cpus` ceiling and its process are **not touched**. Three properties, and they
+are why automating this is acceptable at all:
+
+1. `cpu.weight` is a share — an idle workload that wakes on an uncontended host still gets the
+   whole machine, so the worst case of a wrong idle verdict is fair scheduling.
+2. `memory.high` reclaims page cache and *slows*; it never kills. The workload keeps its resident
+   set and pays only to grow.
+3. Both are already undone by `Action::Restore`, against a memo of what was displaced.
+
+**The restore trigger is where FinOps differs from the regulator, and it has to be written down.**
+The regulator restores when the *host* calms down; FinOps must restore when *this workload* starts
+working again. Two paths, both already available: the next timer pass sees its own usage rise
+(latency bounded by the timer period, stated in the manual, not hidden), and any engine-mediated
+event on that workload — `start`, `exec`, a `Service`/`HTTPRoute` backend becoming ready —
+restores it immediately.
+
+**One arbiter per knob, and contention always wins.** The two passes write the same two cgroup
+files, and leaving that uncoordinated has a concrete, nameable defect, not a vague risk: the
+regulator's `apply` memoises *the value it found* as the original. If a FinOps squeeze got there
+first, the regulator records the **squeezed** weight as the original, and its own restore then puts
+the workload back to the squeezed value — permanently, because the FinOps claim is gone and nothing
+remembers the real one. So:
+
+- FinOps records its claims separately (`<root>/finops/claims/<id>[.memory]`), never in
+  `<root>/regulate/`.
+- FinOps refuses a knob the regulator already holds.
+- When the regulator wants a knob FinOps holds, **FinOps restores first and the regulator acts on
+  the restored value** — contention is the higher-stakes objective, and a ceiling that protects a
+  neighbour outranks one that saves capacity.
+- A claim whose workload is gone is swept, exactly as `forget_gone` already does.
+
+**What building F3 added to this decision** (2026-12-13, each measured, not reasoned):
+
+- **The knobs were being turned on the wrong cgroup, and that is the regulator's bug, not only
+  FinOps's.** F1 fixed *accounting* by reading the container's own leaf; `regulate::sample` was
+  still resolving `Workload.cgroup` through `live_cgroup`, which answers «where is the init». On a
+  container that runs systemd the init sits in `init.scope` and every unit in a sibling cgroup. On
+  `delonix-control-plane` (`kindest/node:v1.37.0`) that cgroup reported `memory.current` **41 484
+  288** against the leaf's **116 109 312** — 36 % of the real resident set — and both knobs this
+  ADR relies on are HIERARCHICAL, so a `cpu.weight` written there would have throttled systemd and
+  left `kubelet.slice`, where all the work is, untouched. `regulate::sample` now resolves
+  `accounting_cgroup`; for every container that does not manage cgroups the two paths are the same
+  string. Verified live after the change: the regulator reports 114 548 736 and the kernel leaf
+  says 114 548 736.
+- **A `start` forgets a claim; it does not restore one.** D4 lists `start` among the events that
+  restore, and that is wrong in one detail: a container that starts gets a NEW cgroup carrying the
+  kernel's defaults, so there is no squeezed value to undo and the claim describes a directory that
+  no longer exists. `forget_one` drops the claim and writes nothing; `release_all` + `apply` is for
+  events on a LIVE cgroup, which is `exec` (and, later, a backend becoming ready).
+- **A squeeze that creates a ceiling must not report having lowered one.** The first live dry run
+  printed `memory.high 28.4 MiB → 128.0 MiB`, having taken the resident set as the «from». The
+  guard is `memory_high.is_none()`, so the «from» is always `max`: that is what the plan prints now
+  and what the claim file records.
+- **The floor wins over the ratio, and that is deliberate.** 110 % of a 28,4 MiB resident set is
+  31 MiB, under `MEMORY_FLOOR_BYTES`; the squeeze lands at the 128 MiB floor, which leaves the
+  workload 100 MiB of free growth before it feels anything. The three cases where `idle_memory_high`
+  **refuses** rather than clamping are unchanged.
+
+### D5 — Stopping an idle workload and activating it on demand is a later phase, spike-gated
+
+Soft knobs return *share*, not *capacity*. On a single node the money appears only when an idle
+workload stops holding RAM altogether — stop it, start it on the first connection. That needs a
+first-packet trigger, which is daemon-shaped, and so it gets the treatment this repo gives every
+new privilege or philosophy boundary: a **GO/NO-GO spike before any code**, against machinery that
+already exists (the holder's nftables DNAT from ADR-0066, the warm pool's parked runners from
+ADR-0095, socket activation with idle exit from ADR-0040/0041). Promised as a phase with a gate,
+never as a feature.
+
+### D6 — The fleet, the market and the bill are out of scope, by name
+
+Bin-packing across nodes, deciding to power a node down, spot/on-demand arbitrage, commitment
+coverage and any savings report are **not** this repo's. ADR-0114 D1 placed the fleet above the
+engine; ADR-0010 placed remoteness there. They are named here so a later reader does not mistake
+their absence for an oversight, the same way ADR-0025 names what it left out.
+
+### D7 — The agent reads FinOps through MCP, under ADR-0128's rules
+
+`finops.usage` and `finops.recommend` at `Read`, `finops.apply` at `Disruptive` — `confirm: true`,
+a `task_id`, the audit trail. ADR-0128 D5's prompt *"what is safe to right-size"* already exists
+and already warns, in its own body, that one sample is not a series; it is the entry point this
+ADR gives a real answer to. The agent explains and proposes; the deterministic pass decides and
+acts.
+
+### D8 — `finops` is a verb of its own, not a flag on `regulate`
+
+Tempting to add `--idle` to `system regulate`, since it is the same machine. Rejected: the
+regulator's contract is "relieve contention now" from a memoryless 60-second window, and a cost
+pass needs days of history and a different arbiter. One command with two objectives behind one
+`--apply` hides which one acted. They share the module, the knobs and the arbiter (D4); they do not
+share the verb.
+
+## Phases
+
+| Phase | What | Gate |
+|---|---|---|
+| F1 | D2 — the ledger, `system finops --sample --once`, the `config.json` keys, the sweep | the four records a new CLI leaf needs; a test that a missed tick loses resolution, not correctness |
+| F2 | D3 — the `DLX-FIN-nnn` findings as a pure function over the ledger, with fixtures | a fixture corpus like `tests/advisor_fixtures.rs`; no finding claims a window it does not have |
+| F2 ✅ | **Built 2026-12-13**: `finops_advice.rs`, nine ids, `tests/finops_fixtures.rs` (12 workloads, goldens derived) | both halves of the window rule asserted over the whole corpus; every id has a fixture; the right-sized workload earns nothing |
+| F3 | D4 — reclaim and restore on the soft knobs, with the shared arbiter | a test that proves the regulator never memoises a squeezed value as the original |
+| F3 ✅ | **Built 2026-12-13**: `finops_reclaim.rs`, `system finops --reclaim [--apply]`, the arbiter inside `cmd_regulate`, the fast out on `container exec`, the forget on `container start` | `regulator_never_memoises_a_squeezed_value` reproduces the defect and then closes it; mutation-proven (`yield_to_regulator` stubbed out ⇒ that test alone fails) |
+| F4 | D7 — `finops.*` on the MCP, classified in `TOOL_RISK` | ADR-0128's `redaction_covers_every_record_bearing_tool` and description gate |
+| F5 | D5 — stop an idle workload, activate on first demand | **GO/NO-GO spike first**; no code until it reports |
+
+## Alternatives considered
+
+- **A continuous optimizer process, as Cast AI runs.** Rejected: guardrail #1. The timer plus a
+  one-shot pass is the accepted shape here (ADR-0021, `system regulate`) and costs nothing but
+  latency, which D4 states rather than hides.
+- **A `kind: OptimizationPolicy`.** Rejected: ADR-0123 is reducing the Kind table pre-stable.
+- **The caps in `policy.json`, reading ADR-0119 D3 as covering every node-wide key.** Rejected on
+  measurement — see D2. `deny_unknown_fields` plus three other readers of that file make it a
+  compatibility event, and retention is not an admission decision.
+- **The caps as CLI flags only, with no stored default.** Rejected: the pass runs from a systemd
+  timer whose `ExecStart` an operator does not edit, so a flag-only cap is a cap nobody sets — the
+  same "a regulator nobody starts regulates nothing" problem `--install-timer` exists to fix.
+- **Extend `system regulate` with `--idle`.** Rejected — see D8.
+- **Price the quantities behind a feature flag.** Rejected: guardrail #2 does not have a flag.
+- **Right-size from the instantaneous sample the engine already serves, skipping the ledger.**
+  Rejected on the measurement in the Context: a 60-second window right-sizes a nightly batch job to
+  its idle footprint. The ledger is the irreducible new part.
+- **Write the ledger from the regulator's existing tick**, since it already samples every workload.
+  Rejected for F1: the regulator's tick exists to be cheap and frequent, and making it also durable
+  couples a contention decision to a disk write. Revisit once the ledger's cost is measured — the
+  two passes may share a sampler without sharing a tick.
+
+## Consequences
+
+**Easier**: a workload's declared ceilings can be set from what it actually consumed instead of
+from what someone guessed; idle workloads stop holding share they are not using; and anything above
+the engine can finally bill, charge back or report on consumption, because the engine finally emits
+consumed quantities.
+
+**Harder / deferred, explicitly**: no money appears on a dedicated single node until F5 clears its
+spike — F1–F4 return *share*, and this ADR says so rather than claiming a percentage. Nothing in
+this repo will ever produce a currency figure (D1). The ledger costs disk, bounded by D2 and by a
+key an operator can set to zero. The `--install-timer` path inherits `system regulate`'s
+dependency on a user systemd session, which is already documented there and is not new here.
+
+**Guardrail audit**: daemonless ✅ (timer plus one-shot, the ADR-0021/`system regulate` precedent;
+F5's activation path is spike-gated precisely because it is not) · no tenant/licence/billing ✅
+(D1 — quantities, never prices; D6 names the rest as out of scope) · no private-repo dependency ✅
+· engine crates dependency-clean ✅ (the decision function joins `delonix-linux` beside `regulate`
+and `resource_advice`; the MCP reaches it through the existing `EngineReads` port) · GO/NO-GO spike
+before a new privilege boundary ✅ (D5) · no silent failure ✅ (a never-sampled workload is a
+`DLX-FIN-nnn` finding, not a missing row; D4's arbiter makes two passes over one knob a refusal
+rather than a race).

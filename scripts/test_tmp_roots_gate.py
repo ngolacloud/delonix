@@ -126,6 +126,41 @@ class TmpRootsGate(unittest.TestCase):
         with self.assertRaises(SystemExit) as e, redirect_stderr(io.StringIO()):
             run(self.tmp, {}, "--update", "--before", self.before())
         self.assertEqual(e.exception.code, 2)
+    def test_a_systemd_private_dir_mid_run_is_not_a_leak(self):
+        # systemd makes this for a unit with `PrivateTmp=`, DURING the run, with a
+        # random suffix — so no `--before` listing can ever name it. Measured on a
+        # hosted runner 2026-12-14, on a PR that added one markdown file.
+        self.leave("systemd-private-9f2a-systemd-timedated.service-pvNBWd")
+        rc, out, err = run(self.tmp, {})
+        self.assertEqual(rc, 0, err)
+        self.assertIn("not ours", out)
+        self.assertIn("0  total", out)
+
+    def test_a_real_leak_beside_a_systemd_private_dir_still_fails(self):
+        # The exclusion must not become a hiding place: the leak is still named,
+        # and the system's entry is still not.
+        self.leave("systemd-private-9f2a-systemd-timedated.service-pvNBWd")
+        (self.tmp / "t" / "dlx-grpc-t40496.sock").touch()
+        rc, out, err = run(self.tmp, {})
+        self.assertEqual(rc, 1)
+        self.assertIn("new leak: dlx-grpc-tN.sock", err)
+        self.assertNotIn("systemd-private", err)
+        self.assertIn("not ours", out)
+
+    def test_update_does_not_write_the_systems_own_names(self):
+        self.leave("systemd-private-9f2a-systemd-timedated.service-pvNBWd", "dlx-detect-go")
+        rc, _, _ = run(self.tmp, {}, "--update")
+        self.assertEqual(rc, 0)
+        written = json.loads((self.tmp / "baseline.json").read_text())
+        self.assertEqual(Counter(written), Counter({"dlx-detect-go": 1}))
+
+    def test_only_the_systems_prefix_is_excused(self):
+        # A test that merely MENTIONS systemd in its name is still a leak.
+        self.leave("dlx-systemd-private-helper-7")
+        rc, _, err = run(self.tmp, {})
+        self.assertEqual(rc, 1)
+        self.assertIn("new leak: dlx-systemd-private-helper-N", err)
+
 
 
 CI = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml"
@@ -153,7 +188,6 @@ def runs_after_a_failure(step: list) -> bool:
     cond = next((l.split("if:", 1)[1] for l in step if l.strip().startswith("if:")), "")
     return "failure" in cond or "always()" in cond
 
-
 class TheCiRunsTheGateAfterAFailedTest(unittest.TestCase):
     """A step after `cargo test` has GitHub's default `if: success()`: when a
     test fails, the step is skipped. From #569 to #585 the TMPDIR census was
@@ -179,6 +213,7 @@ class TheCiRunsTheGateAfterAFailedTest(unittest.TestCase):
                 runs_after_a_failure(step),
                 "this gate step is skipped when a test fails:\n" + "\n".join(step),
             )
+
 
 
 if __name__ == "__main__":

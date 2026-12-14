@@ -38,6 +38,7 @@ const NETWORK_LABEL: &str = "delonix.io/network";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Why {
     NotDesiredState,
+    NoPodOrdering,
     NoBurst,
     NamespacePolicy,
     NoDevicePlugin,
@@ -64,6 +65,8 @@ enum Why {
     MemoryUnit,
     NotTranslatedYet,
     NoRow,
+    ClaimRenamed,
+    ClaimNameCollision,
 }
 
 impl Why {
@@ -71,6 +74,15 @@ impl Why {
         match self {
             Why::NotDesiredState => super::po::t("it is how the CLI waits, not desired state"),
             Why::NoBurst => super::po::t("the Kubernetes bandwidth plugin has no burst"),
+            Why::ClaimRenamed => super::po::t(
+                "renamed for Kubernetes, where a name takes no `_` or uppercase — the pods that mount it follow",
+            ),
+            Why::ClaimNameCollision => super::po::t(
+                "two volumes become the same Kubernetes name once `_` and uppercase are replaced — rename one",
+            ),
+            Why::NoPodOrdering => super::po::t(
+                "Kubernetes starts pods in no order; a pod that needs another must wait for it itself",
+            ),
             Why::NamespacePolicy => super::po::t(
                 "the closest Kubernetes notion (ResourceQuota/LimitRange) belongs to a namespace, not to a workload",
             ),
@@ -174,6 +186,7 @@ const POD_ROWS: &[(&str, Dest)] = &[
     ("terminationGracePeriodSeconds", Dest::Copy),
     ("nodeSelector", Dest::Copy),
     ("tolerations", Dest::Copy),
+    ("dependsOn", Dest::Dropped(Why::NoPodOrdering)),
 ];
 
 /// Every key of `POD_CONTAINER_FIELDS`, and where it goes.
@@ -202,6 +215,8 @@ const CONTAINER_ROWS: &[(&str, Dest)] = &[
     ("ulimit", Dest::Dropped(Why::NodeOnlyOption)),
     ("logDriver", Dest::Dropped(Why::NoLogDriver)),
     ("envFile", Dest::Refused(Why::PathOnTheNode)),
+    // ADR-0127: the field is Kubernetes' own, with its names and defaults.
+    ("readinessProbe", Dest::Copy),
 ];
 
 /// The keys under a container's `resources` that Kubernetes has.
@@ -283,7 +298,7 @@ pub(crate) fn run(path: &Path) -> Result<()> {
     super::manifest::load(path)?;
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
-    let docs = super::manifest::raw_docs(&text, &path.display().to_string())?;
+    let docs = super::manifest::raw_docs(&text, &path.display().to_string(), path.parent())?;
     let out = translate(&docs);
     for n in out.notes.iter().filter(|n| !n.refused) {
         super::output::warn(&super::po::tf(
@@ -341,6 +356,19 @@ pub(crate) fn translate(docs: &[ManifestDoc]) -> Translation {
             (d.metadata.name.clone(), VolumeInfo { share_from })
         })
         .collect();
+    // Two volumes whose claims would share a name: refused, never merged.
+    let mut claims: BTreeMap<String, &str> = BTreeMap::new();
+    for d in docs.iter().filter(|d| d.kind == k::VOLUME) {
+        let claim = claim_name(&d.metadata.name);
+        if claims.insert(claim, &d.metadata.name).is_some() {
+            out.note(
+                &format!("{}/{}", k::VOLUME, d.metadata.name),
+                "metadata.name",
+                Why::ClaimNameCollision,
+                true,
+            );
+        }
+    }
     let mut classes: BTreeSet<String> = BTreeSet::new();
     for d in docs {
         let spec = to_json(&d.spec);
@@ -476,8 +504,15 @@ fn workload(
         let mut o = Map::new();
         for (key, val) in v {
             match key.as_str() {
-                "name" | "hostPath" | "emptyDir" | "persistentVolumeClaim" => {
+                "name" | "hostPath" | "emptyDir" => {
                     o.insert(key.clone(), val.clone());
+                }
+                "persistentVolumeClaim" => {
+                    let mut pvc = val.clone();
+                    if let Some(c) = pvc.get("claimName").and_then(Value::as_str) {
+                        pvc["claimName"] = json!(claim_name(c));
+                    }
+                    o.insert(key.clone(), pvc);
                 }
                 "source" => {
                     let src = val.as_str().unwrap_or_default();
@@ -490,7 +525,7 @@ fn workload(
                     };
                     o.insert(
                         "persistentVolumeClaim".into(),
-                        json!({ "claimName": claim }),
+                        json!({ "claimName": claim_name(&claim) }),
                     );
                 }
                 other => out.note(&id, &format!("volumes[{i}].{other}"), Why::NoRow, true),
@@ -880,6 +915,28 @@ fn binary_quantity(bytes: u64) -> String {
     bytes.to_string()
 }
 
+/// The claim a `kind: Volume` becomes, by a name Kubernetes accepts.
+///
+/// A compose volume lowers to `<project>_<key>` (ADR-0127): the name `compose up`
+/// gives it, so both paths reach the same data. Kubernetes refuses `_` (and
+/// uppercase) in an object name, so the claim takes the DNS-1123 form of it; a
+/// name that is already valid is kept as written. The PVC and every
+/// `claimName` that mounts it go through this one function.
+fn claim_name(name: &str) -> String {
+    let valid = !name.is_empty()
+        && name.len() <= 253
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.ends_with(|c: char| c.is_ascii_alphanumeric());
+    if valid {
+        name.to_string()
+    } else {
+        dns_label(name)
+    }
+}
+
 /// A DNS-1123 name from free text (a server, a share path).
 fn dns_label(s: &str) -> String {
     let mut out = String::new();
@@ -1025,13 +1082,22 @@ fn volume(out: &mut Translation, d: &ManifestDoc, spec: &Value, classes: &mut BT
     if let Some(c) = class {
         pvc_spec["storageClassName"] = json!(c);
     }
+    let claim = claim_name(name);
+    if claim != name {
+        out.note(&id, "metadata.name", Why::ClaimRenamed, false);
+    }
     out.docs.push(json!({
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
-        "metadata": meta(d, name, None),
+        "metadata": meta(d, &claim, None),
         "spec": pvc_spec,
     }));
 }
+
+/// ADR-0123 D6's round-trip gate over `examples/`.
+#[cfg(test)]
+#[path = "k8s_convert_gate.rs"]
+mod gate;
 
 #[cfg(test)]
 mod tests {
@@ -1039,7 +1105,7 @@ mod tests {
     use delonix_compute::pod::{POD_CONTAINER_FIELDS, POD_SPEC_FIELDS};
 
     fn docs(yaml: &str) -> Vec<ManifestDoc> {
-        super::super::manifest::raw_docs(yaml, "test").unwrap()
+        super::super::manifest::raw_docs(yaml, "test", None).unwrap()
     }
 
     fn find<'a>(t: &'a Translation, kind: &str, name: &str) -> &'a Value {
@@ -1423,5 +1489,50 @@ mod tests {
         assert_eq!(bandwidth("fast"), None);
         assert_eq!(binary_quantity(512 << 20), "512Mi");
         assert_eq!(binary_quantity(1000), "1000");
+    }
+}
+
+#[cfg(test)]
+mod claim_name_tests {
+    use super::*;
+
+    fn docs(yaml: &str) -> Vec<ManifestDoc> {
+        super::super::manifest::raw_docs(yaml, "test", None).unwrap()
+    }
+
+    /// A compose volume lowers to `<project>_<key>` (ADR-0127) and Kubernetes
+    /// refuses `_` in a name: the claim and every `claimName` that mounts it
+    /// take the DNS-1123 form together, and the note says so.
+    #[test]
+    fn a_volume_named_with_an_underscore_becomes_a_valid_claim_and_its_mounts_follow() {
+        let t = translate(&docs(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Volume\nmetadata: { name: shop_data }\nspec: { quota: 1g }\n---\n\
+             apiVersion: core.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: web }\nspec:\n  containers: [{ name: web, image: x, volumeMounts: [{ name: a, mountPath: /a }, { name: b, mountPath: /b }] }]\n  volumes:\n    - { name: a, persistentVolumeClaim: { claimName: shop_data } }\n    - { name: b, source: shop_data }\n",
+        ));
+        assert!(!t.refused(), "{:?}", t.notes);
+        let pvc = t
+            .docs
+            .iter()
+            .find(|d| d["kind"] == "PersistentVolumeClaim")
+            .unwrap();
+        assert_eq!(pvc["metadata"]["name"], "shop-data");
+        let dep = t.docs.iter().find(|d| d["kind"] == "Deployment").unwrap();
+        let vols = &dep["spec"]["template"]["spec"]["volumes"];
+        assert_eq!(vols[0]["persistentVolumeClaim"]["claimName"], "shop-data");
+        assert_eq!(vols[1]["persistentVolumeClaim"]["claimName"], "shop-data");
+        assert!(t
+            .notes
+            .iter()
+            .any(|n| n.doc == "Volume/shop_data" && n.field == "metadata.name" && !n.refused));
+        assert_eq!(claim_name("already-valid.name"), "already-valid.name");
+    }
+
+    #[test]
+    fn two_volumes_that_become_one_claim_are_refused() {
+        let t = translate(&docs(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Volume\nmetadata: { name: a_b }\nspec: { quota: 1g }\n---\n\
+             apiVersion: core.delonix.io/v1beta1\nkind: Volume\nmetadata: { name: a-b }\nspec: { quota: 1g }\n",
+        ));
+        assert!(t.refused(), "{:?}", t.notes);
     }
 }

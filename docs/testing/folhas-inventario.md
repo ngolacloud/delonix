@@ -36,13 +36,13 @@
 
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
-| cli | **379** | 346 | 27 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
-| node-api | **69** | 18 | 7 | 15 | 29 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
+| cli | **384** | 346 | 32 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
+| node-api | **72** | 18 | 7 | 18 | 29 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **15** | 0 | 5 | 10 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
 | kinds | **175** | 40 | 95 | 8 | 28 | 4 | `kinds.rs` `FACTS` — 35 kinds × 5 verbs |
-| **total** | **704** | **355** | **211** | **57** | **65** | **16** | — |
+| **total** | **712** | **355** | **216** | **60** | **65** | **16** | — |
 
 <!-- folhas:counts:end -->
 
