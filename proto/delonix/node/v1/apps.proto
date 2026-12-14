@@ -1,0 +1,66 @@
+// Delonix node API — the applications this node registered (ADR-0127 D7).
+//
+// An application is what `delonix app new` generates and records: a name, the directory of
+// its project and the template it came from. The record is per node and carries no tenant —
+// which tenant owns which node is decided above the engine (ADR-0010, ADR-0114 D1).
+//
+// Preview (ADR-0107): served and tested, its shape may still change in a minor release.
+// CreateApp, DeployApp and StreamAppLogs are the next part of D7.
+syntax = "proto3";
+
+package delonix.node.v1;
+
+import "delonix/node/v1/common.proto";
+import "delonix/node/v1/operations.proto";
+import "google/api/annotations.proto";
+
+option go_package = "github.com/ngolacloud/delonix/gen/go/delonix/node/v1;nodev1";
+
+service AppService {
+  rpc ListApps(ListAppsRequest) returns (ListAppsResponse) {
+    option (google.api.http) = {get: "/v1/apps"};
+  }
+  rpc GetApp(GetAppRequest) returns (App) {
+    option (google.api.http) = {get: "/v1/apps/{name}"};
+  }
+  // Forgets the record. The project's directory is never touched.
+  rpc DeleteApp(DeleteAppRequest) returns (Operation) {
+    option (google.api.http) = {delete: "/v1/apps/{name}"};
+  }
+}
+
+message App {
+  // name and create_time; an application has no namespace.
+  ResourceMeta meta = 1;
+  AppSpec spec = 2;
+  repeated Link links = 3;
+}
+
+message AppSpec {
+  // The project's directory on this node, absolute.
+  string directory = 1;
+  // The template it was generated from; empty when it was not.
+  string template = 2;
+  // False when the directory no longer exists: the record outlived the project.
+  bool directory_exists = 3;
+}
+
+message ListAppsRequest {
+  PageRequest page = 1;
+}
+
+message ListAppsResponse {
+  repeated App apps = 1;
+  PageResponse page = 2;
+  // "self", and "next" while there is another page.
+  repeated Link links = 3;
+}
+
+message GetAppRequest {
+  string name = 1;
+}
+
+message DeleteAppRequest {
+  string name = 1;
+  string request_id = 2;
+}

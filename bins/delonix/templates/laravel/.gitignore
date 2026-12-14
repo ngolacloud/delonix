@@ -11,5 +11,5 @@
 auth.json
 .DS_Store
 
-# The tree the VM image is built from (see VMfile); assembled, never edited.
+# The tree the VM image is built from (see artifacts/VMfile); assembled, never edited.
 vmdist/

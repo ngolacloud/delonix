@@ -43,6 +43,19 @@ measured 2026-09-28). `/tmp` on the runner is not empty, so it is judged with
 the tests', and every other one is judged like the TMPDIR, against the same
 empty baseline.
 
+Not everything that appears in `/tmp` during a run belongs to the tests. systemd
+creates `/tmp/systemd-private-<machine-id>-<unit>-<random>` for any unit with
+`PrivateTmp=`, and it does so WHILE the job runs — so `--before`, which excludes
+an entry by its exact name, can never cover it: the random suffix did not exist
+when the listing was taken. Measured 2026-12-14 on a hosted runner: a PR adding
+nothing but one markdown file failed with «new leak:
+systemd-private-N...-systemd-timedated.service-pvNBWd», because
+`systemd-timedated.service` happened to start mid-job. The same run of the same
+tree passed on the PR next door, whose runner did not start it. So these names
+are judged as NOT OURS (`NOT_OURS` below) rather than as a leak — and the count
+of what was ignored is PRINTED, because a silent exclusion is how a real leak
+hides behind a tolerated name.
+
     python3 scripts/tmp_roots_gate.py --dir "$TMPDIR"            # judge
     python3 scripts/tmp_roots_gate.py --dir "$TMPDIR" --list     # show only
     python3 scripts/tmp_roots_gate.py --dir "$TMPDIR" --update   # lower it
@@ -57,6 +70,15 @@ from collections import Counter
 from pathlib import Path
 
 BASELINE = Path(__file__).resolve().parent / "tmp_roots_baseline.json"
+
+# Entries created by the SYSTEM during a run, which no test can be blamed for and
+# no `--before` listing can exclude (see the module docstring). Matched on the raw
+# name, before `normalize`, so the pattern reads like what systemd actually writes.
+NOT_OURS = (re.compile(r"^systemd-private-"),)
+
+
+def not_ours(name: str) -> bool:
+    return any(p.search(name) for p in NOT_OURS)
 
 
 def normalize(name: str) -> str:
@@ -115,8 +137,12 @@ def main(argv=None) -> int:
             print(f"FAIL  {b} is not a file — no listing of {d} from before the tests", file=sys.stderr)
             return 2
         already = {line for line in b.read_text().splitlines() if line}
-    found = census(p.name for p in d.iterdir() if p.name not in already)
+    names = [p.name for p in d.iterdir() if p.name not in already]
+    ignored = [n for n in names if not_ours(n)]
+    found = census(n for n in names if not not_ours(n))
 
+    for name, n in sorted(census(ignored).items()):
+        print(f"{n:4}  {name}  (not ours — the system's, not a test's)")
     for name, n in sorted(found.items()):
         print(f"{n:4}  {name}")
     print(f"{sum(found.values()):4}  total")
