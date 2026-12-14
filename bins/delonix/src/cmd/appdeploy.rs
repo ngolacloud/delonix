@@ -942,7 +942,7 @@ fn deploy_local(o: &DeployOpts) -> Result<()> {
         )));
     };
     println!("published: {url}");
-    println!("  delonix delete gateway {tunnel_name}        # stop publishing");
+    println!("  delonix delete gateway {tunnel_name}   # stop publishing");
     Ok(())
 }
 
