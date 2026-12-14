@@ -412,6 +412,7 @@ pub fn is_mutating(operation: &str) -> bool {
         "PodService.DeletePod",
         "StackService.ApplyStack",
         "StackService.DestroyStack",
+        "AppService.DeleteApp",
         "ImageService.PullImage",
         "ImageService.DeleteImage",
         "ImageService.PushImage",

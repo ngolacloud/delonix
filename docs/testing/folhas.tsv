@@ -342,6 +342,9 @@ cli	save	B	atalho Docker/Podman; partilha a struct de 'image save' (classe A no 
 cli	load	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
 cli	push	B	atalho Docker/Podman; partilha a struct de 'image push' (classe E, registry OCI local); a bateria nao exerce a forma canonica
 cli	container create	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
+node-api	DeleteApp	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
+node-api	GetApp	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
+node-api	ListApps	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
 node-api	ApplyStack	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
 node-api	BuildImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
 node-api	CancelOperation	C	implementada mas por desenho nunca cancela (DX-5002); so componente
