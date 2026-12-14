@@ -97,6 +97,23 @@ impl VmNetwork for HostVmNetwork {
             .ok()
             .map(|n| n.subnet)
     }
+
+    /// The ingress path a container's `-p` takes (the single slirp's hostfwd
+    /// and a DNAT to `ip`), with its reactive retry: a VM whose VMM died
+    /// without a stop left its forward behind, and nobody else can hold the
+    /// port — `vm create` refused every other holder, and `container run -p`
+    /// refuses a port a VM record keeps.
+    fn publish(&self, ip: &str, spec: &str) -> Result<()> {
+        crate::run_network::publish_with_retry(ip, spec)
+    }
+
+    /// Per protocol: a VM's `53/udp` and another publication's `53/tcp` are
+    /// two forwards, and taking one down must leave the other.
+    fn unpublish(&self, spec: &str) {
+        if let Ok((host_port, _, proto)) = crate::parse_publish(spec) {
+            crate::infra::unpublish_port_proto(&host_port, Some(&proto));
+        }
+    }
 }
 
 /// The `NetworkStore` record of a network the VM engine asks for by name.
