@@ -1,0 +1,119 @@
+# Vmfile — Wazuh 4.14.11 (SIEM/XDR) all-in-one: manager, indexer, dashboard and
+# filebeat on one Ubuntu 24.04 VM, built on the tree path (ADR-0138).
+#
+#   delonix vm image build -f images/wazuh/vm.yaml
+#
+# Each line below is a cached layer. A rebuild runs only the lines from the first
+# one that changed, then makes the disk again: the install itself is not repeated
+# for an edit further down. Measured on 2026-12-14 (ADR-0138 M0): a cold build
+# 10m23s, a rebuild that changes only the last line 4m58s.
+#
+# The image carries NO certificate, password or agent-enrolment secret. A golden
+# image that baked them would hand every clone the same CA and the same admin
+# login. `wazuh-first-boot` makes them on each VM, the first time it boots.
+#
+# Pinned. Read off packages.wazuh.com on 2026-12-05, not remembered:
+#   * 4.14.11 is the newest non-prerelease 4.x. wazuh-manager, wazuh-indexer and
+#     wazuh-dashboard all publish 4.14.11-1; filebeat 7.10.2-2 is what the Wazuh
+#     repository ships for the indexer link.
+#   * packages.wazuh.com/4.14/ serves the tools of the newest 4.14.x, and the
+#     vendor republishes them in place: each helper asset is checked by sha256.
+# A version bump changes the package line, every sha256 that moved, the
+# `wazuh_version` in the image record, and `tag:` in vm.yaml.
+
+# ── the floor: scripts/appliances/scratch-base.sh, line for line ─────────
+# An empty disk, not a cloud image taken down (ADR-0110). Recommends stay ON:
+# the vendor's packages are written and tested against apt's default.
+FROM scratch
+SIZE 30G
+SLIM --docs=off --locales=pt,en
+BOOTSTRAP ubuntu:24.04
+KERNEL linux-image-virtual
+INITRD --modules=virtio_pci,virtio_blk,virtio_scsi,sd_mod,ahci,nvme,ext4
+# grub for BIOS and UEFI: the image boots on Cloud Hypervisor, libvirt and QEMU.
+BOOT firmware
+
+# ── the files that come from this folder ──────────────────────────────────
+COPY 90-delonix /etc/sudoers.d/90-delonix
+COPY wazuh-first-boot /usr/local/sbin/wazuh-first-boot
+COPY wazuh-first-boot.service /etc/systemd/system/wazuh-first-boot.service
+COPY 99-wazuh-indexer.conf /etc/sysctl.d/99-wazuh-indexer.conf
+RUN chmod 0440 /etc/sudoers.d/90-delonix \
+ && chmod 0755 /usr/local/sbin/wazuh-first-boot \
+ && chmod 0644 /etc/systemd/system/wazuh-first-boot.service /etc/sysctl.d/99-wazuh-indexer.conf
+
+# ── the vendor's repository; its key must match the documented fingerprint ─
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99delonix-retries \
+ && apt-get update \
+ && apt-get install -y curl gnupg ca-certificates openssl unzip
+RUN curl -fsSL --retry 5 -o /tmp/wazuh.key https://packages.wazuh.com/key/GPG-KEY-WAZUH \
+ && GOT=$(gpg --show-keys --with-colons /tmp/wazuh.key | awk -F: '/^fpr:/{print $10; exit}') \
+ && { [ "$GOT" = 0DCFCA5547B19D2A6099506096B3EE5F29111145 ] || { echo "!! Wazuh signing key fingerprint is $GOT"; exit 1; }; } \
+ && gpg --dearmor < /tmp/wazuh.key > /usr/share/keyrings/wazuh.gpg \
+ && chmod 644 /usr/share/keyrings/wazuh.gpg \
+ && rm -f /tmp/wazuh.key \
+ && echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" > /etc/apt/sources.list.d/wazuh.list
+
+# ── the packages ──────────────────────────────────────────────────────────
+# Measured in ADR-0138 M0: a chroot has no init, and there `systemctl is-active`
+# answers 0 ("Running in chroot, ignoring command"). The indexer's preinst then
+# believes its service runs and touches /etc/wazuh-indexer/.was_active before the
+# package has made that directory, and dpkg fails. The directory is made first,
+# with the package's own mode; the postinst removes the flag again (asserted).
+RUN install -d -m 0750 /etc/wazuh-indexer
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && apt-get update \
+ && apt-get install -y wazuh-manager=4.14.11-1 wazuh-indexer=4.14.11-1 wazuh-dashboard=4.14.11-1 filebeat=7.10.2-2 \
+ && apt-mark hold wazuh-manager wazuh-indexer wazuh-dashboard filebeat \
+ && ! ls -a /etc/wazuh-indexer/.was_active /etc/wazuh-dashboard/.was_active 2>/dev/null | grep -q .
+# Nothing may start with the image's own (absent) certificates: wazuh-first-boot
+# enables the four services once it has made them. Measured in M0: with no
+# systemd running, wazuh-manager's postinst also installs its SysV script and the
+# K01 links. The native unit is what runs; the image built in a VM has neither.
+RUN systemctl disable wazuh-manager wazuh-indexer wazuh-dashboard filebeat \
+ && update-rc.d -f wazuh-manager remove \
+ && rm -f /etc/init.d/wazuh-manager
+
+# ── the vendor's helper assets, each checked by sha256 ───────────────────
+RUN mkdir -p /opt/delonix-wazuh \
+ && f() { curl -fsSL --retry 5 --max-time 300 -o "$2" "$1" && echo "$3  $2" | sha256sum -c -; } \
+ && f https://packages.wazuh.com/4.14/wazuh-certs-tool.sh /opt/delonix-wazuh/wazuh-certs-tool.sh 5c3135baaef34ca25a9f0fa631e65312871934533fd061442d50d9d70f23b759 \
+ && f https://packages.wazuh.com/4.14/wazuh-passwords-tool.sh /opt/delonix-wazuh/wazuh-passwords-tool.sh 1f95c33a4d59e9a9b74c181bb2261cefe2eb62f5dc6a272c552fa771035149d5 \
+ && f https://packages.wazuh.com/4.14/tpl/wazuh/filebeat/filebeat.yml /etc/filebeat/filebeat.yml 233c82cdbec2a159ac33a8e5faff4adf7517add92d4f927b33ff4fbd3fcbde37 \
+ && f https://raw.githubusercontent.com/wazuh/wazuh/v4.14.11/extensions/elasticsearch/7.x/wazuh-template.json /etc/filebeat/wazuh-template.json b2d182f49cc68957849e77fd2d79528fd2273ebaec1106c9661c9e320577a089 \
+ && f https://packages.wazuh.com/4.x/filebeat/wazuh-filebeat-0.5.tar.gz /tmp/wazuh-filebeat.tgz 7a8c67c47b22f89ab271b7e35f108f18b2215b7aa411cdd23c9994393070d38d \
+ && chmod 644 /etc/filebeat/wazuh-template.json \
+ && tar -xzf /tmp/wazuh-filebeat.tgz -C /usr/share/filebeat/module \
+ && rm -f /tmp/wazuh-filebeat.tgz \
+ && chmod 700 /opt/delonix-wazuh /opt/delonix-wazuh/*.sh
+
+# ── configuration ─────────────────────────────────────────────────────────
+# JVM heap: the vendor default (1 GiB) is sized for a demo; 2 GiB fits the 8 GiB
+# the image asks for alongside the manager and the dashboard.
+RUN sed -i 's/^-Xms.*/-Xms2g/; s/^-Xmx.*/-Xmx2g/' /etc/wazuh-indexer/jvm.options \
+ && grep -q '^-Xms2g' /etc/wazuh-indexer/jvm.options
+RUN systemctl enable wazuh-first-boot.service
+
+# ── what the packages generated is recreated on each VM's first boot ─────
+RUN rm -rf /var/lib/wazuh-indexer/* /var/ossec/etc/sslmanager.key /var/ossec/etc/sslmanager.cert
+RUN mkdir -p /etc/delonix \
+ && printf '%s\n' '{' \
+      '  "wazuh_version": "4.14.11-1",' \
+      '  "filebeat_version": "7.10.2-2",' \
+      '  "state": "secrets-generated-at-first-boot",' \
+      '  "dashboard_port": 443,' \
+      '  "agent_ports": "tcp 1514 (events), tcp 1515 (enrolment, password protected)",' \
+      '  "api_port": 55000,' \
+      '  "image_revision": 2,' \
+      '  "built_on": "tree"' \
+      '}' > /etc/delonix/wazuh-image.json
+RUN apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# ── what the VM gets unless `vm create` says otherwise ───────────────────
+# The hostname, machine-id and SSH host keys are reset by the engine at the end
+# of every tree build: no build identity reaches the image.
+VCPUS 4
+MEMORY 8G
+LABEL org.delonix.image=wazuh
+LABEL org.delonix.role=siem

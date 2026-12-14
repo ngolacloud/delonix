@@ -1,0 +1,12 @@
+[Unit]
+Description=Give this VM its own Wazuh certificates and credentials, then start the stack
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/etc/delonix/wazuh/initialised
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=1800
+ExecStart=/usr/local/sbin/wazuh-first-boot
+[Install]
+WantedBy=multi-user.target

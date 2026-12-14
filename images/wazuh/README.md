@@ -1,30 +1,33 @@
 # Wazuh (SIEM/XDR) — build a qcow2 image
 
-This folder builds Wazuh, the SIEM/XDR platform, installed on Ubuntu. It is a cloud image with the software installed, and its first boot finishes the setup.
-
-It is **a cloud image with software installed**: it still runs cloud-init, so `vm create --ssh-key/--hostname/--user-data` work.
+This folder builds Wazuh 4.14.11, the SIEM/XDR platform: manager, indexer,
+dashboard and filebeat on one Ubuntu 24.04 VM. It is **a cloud image with
+software installed**: it still runs cloud-init, so
+`vm create --ssh-key/--hostname/--user-data` work, and its first boot finishes
+the setup.
 
 ```
 images/wazuh/
-├── vm.yaml     the recipe: which builder, its arguments, what to record in the image
-└── README.md   this file
+├── vm.yaml                   the recipe's entry point: tag, network, which Vmfile
+├── Vmfile                    the image, one cached layer per line (ADR-0138)
+├── wazuh-first-boot          makes this VM's CA, certificates and passwords
+├── wazuh-first-boot.service  runs it once, on the first boot
+├── 90-delonix                → /etc/sudoers.d (passwordless sudo)
+├── 99-wazuh-indexer.conf     vm.max_map_count for the indexer
+└── README.md                 this file
 ```
-
-The builder scripts and any answer files stay in `scripts/appliances/` (they are
-shared with the CI workflow that publishes these images). `vm.yaml` selects the
-script by **name**; it never contains a path, so a `vm.yaml` cannot make your
-host run a file of its choosing.
 
 ## 1. What you need
 
-- `qemu-system-x86_64` with **KVM**, `qemu-img`, `cloud-localds` or `xorriso`, `curl`
-- ~6 GiB of RAM and 4 vCPUs for the build
-- 30 GiB disk ceiling
+- the `delonix` engine and its image store (`vm image ls`)
+- network during the build: `BOOTSTRAP` reaches the Ubuntu archive, and the
+  packages come from `packages.wazuh.com`
+- about 10 GiB free in the image store while it builds (the disk ceiling is
+  30 GiB, the finished image is about 2 GiB compressed)
+- KVM for the short last pass that installs grub
 
-Build from a **checkout of this repository**: the builder is looked up as
-`scripts/appliances/build-<name>.sh` in the folder of `vm.yaml` or any folder
-above it. The build downloads vendor media and **verifies its published SHA-256**
-before using it; it is cached under `scripts/appliances/.media/` and reused.
+The build does not boot Wazuh: the packages are installed into the image's tree,
+not inside a running VM. The 4 vCPUs and 8 GiB are needed to **run** the image.
 
 ## 2. Build it
 
@@ -34,68 +37,62 @@ From the repository root:
 delonix vm image build -f images/wazuh/vm.yaml
 ```
 
-Expect under half an hour (the build allows 30 minutes).
+Each line of the `Vmfile` is a cached layer. The first build takes about ten
+minutes; a rebuild runs only the lines from the first one that changed, then
+makes the disk again (about five minutes when only the last line changed,
+measured on 2026-12-14).
 
-**Note.** The first boot generates its own credentials and certificates, so every deployed VM has its own.
+The versions are pinned in the `Vmfile`: the package line, the sha256 of every
+vendor helper asset, and the image record. A version bump changes those and
+`tag:` in `vm.yaml` together.
 
-This image's versions are read from environment variables (see `appliance.env` in `vm.yaml`), so `-t` is free to be the image name, e.g. `-t mystack`.
-
-```bash
-# another version (example)
-WAZUH_VERSION=X.Y.Z delonix vm image build -f images/wazuh/vm.yaml
-```
-
-`vm image build` runs the builder with its own scratch directory next to your image
-store, streams the builder's output, then registers the resulting disk with the
-recipe's defaults and deletes the scratch directory whether it worked or not.
-The builder prints an `vm image import …` command at the end: that is what
-`vm image build` has just done for you, so you do not run it.
-
-`--network` means nothing here and is refused: the builder decides its own
-network. Tune the build with `appliance.env` (for example `MEM`, `SMP`,
-`DISK_GB`, `BUILD_TIMEOUT`, `MEDIA_CACHE`) — the names each script reads are at
-the top of `scripts/appliances/build-wazuh.sh`.
+**Note.** The image carries no certificate, password or agent-enrolment
+secret. The first boot generates them, so every deployed VM has its own.
 
 ## 3. Check the result
 
 ```bash
 delonix vm image ls
-delonix vm image describe wazuh-4.14.11-1-r1
+delonix vm image describe wazuh-4.14.11-1-r2
 ```
 
 ## 4. Prove it serves something
 
-Booting is not serving. The repository ships a check for this image:
+Booting is not serving. The repository ships a check for this image, which
+boots it, waits for the first boot and proves the stack (23 checks):
 
 ```bash
-./scripts/appliances/verify-wazuh.sh
+./scripts/appliances/verify-wazuh.sh --backend cloud-hypervisor wazuh-4.14.11-1-r2
+./scripts/appliances/verify-wazuh.sh --backend libvirt wazuh-4.14.11-1-r2
 ```
+
+Without `--backend` it boots a qcow2 file in QEMU directly.
 
 ## 5. Boot a VM from it
 
 ```bash
-delonix vm create demo --disk wazuh-4.14.11-1-r1 --wait
+delonix vm create demo --disk wazuh-4.14.11-1-r2 --wait
 ```
 
 The VM takes the image's recorded vCPU and memory unless you pass `--vcpus` or
-`--memory`. First-boot steps, default credentials and product notes are in
-[`scripts/appliances/README.md`](../../scripts/appliances/README.md) (see the
-*Credentials* section and the one for this product): they are documented there
-once, next to the scripts that set them.
+`--memory`. First-boot steps, credentials and product notes are in
+[`scripts/appliances/README.md`](../../scripts/appliances/README.md) (the
+section on Wazuh).
 
 ## 6. Publish it
 
 ```bash
-delonix vm image push wazuh-4.14.11-1-r1 ghcr.io/ngolacloud/delonix-vm-appliances:<tag>
+delonix vm image push wazuh-4.14.11-1-r2 ghcr.io/ngolacloud/delonix-vm-appliances:<tag>
 ```
 
 ## Troubleshooting
 
-- **`no builder 'wazuh'`** — you are not inside a checkout of the
-  repository, or `scripts/appliances/build-wazuh.sh` is missing.
-- **`builder … failed`** — the builder's own output is printed above that line;
-  the scratch directory is already removed.
-- **`No space left on device`** — see the disk figure in section 1; the scratch
-  directory is created next to your image store (`$DELONIX_ROOT`), not in `/tmp`.
-- **Nothing to build with `vm image build .`** — from inside this folder it finds
-  `vm.yaml` as it would in any other.
+- **The build stops at the indexer's package** — a `Vmfile` that dropped the
+  `install -d -m 0750 /etc/wazuh-indexer` line before the packages. In a chroot
+  `systemctl is-active` answers 0, so the indexer's preinst writes a flag into a
+  directory that does not exist yet.
+- **`sha256sum: WARNING: 1 computed checksum did NOT match`** — the vendor
+  republished a helper asset in place under `packages.wazuh.com/4.14/`. Read the
+  new file before pinning its new sha256.
+- **The first boot did not finish** — `/var/log/delonix-wazuh-first-boot.log`
+  on the VM; `verify-wazuh.sh` prints its last lines when it fails.

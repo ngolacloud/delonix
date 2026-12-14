@@ -626,7 +626,11 @@ another GLPI version.
 
 ## Wazuh 4.14.11 — SIEM/XDR, also not an appliance
 
-`build-wazuh.sh` → `verify-wazuh.sh`. Manager, indexer, dashboard and filebeat
+`images/wazuh/Vmfile` → `verify-wazuh.sh`. Since ADR-0138 this image has no
+builder script here: it is built on the tree path, one cached layer per line of
+the `Vmfile`, from the same floor as `scratch-base.sh`, and nothing boots during
+the build but the short pass that installs grub. `wazuh-first-boot` lives next to
+the `Vmfile` (`images/wazuh/`). Manager, indexer, dashboard and filebeat
 on a single VM, all at 4.14.11-1 (filebeat 7.10.2-2), pinned and on *hold*. The
 repository's signing key must match the documented fingerprint, and each of the
 vendor's auxiliary artefacts is verified by sha256.

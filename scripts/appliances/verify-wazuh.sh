@@ -2,18 +2,40 @@
 # Boot the Wazuh image, let its first boot run, and prove what the README claims.
 #
 #   verify-wazuh.sh [image.qcow2]
+#   verify-wazuh.sh --backend cloud-hypervisor|libvirt <image tag or qcow2>
 #
 # The checks run inside the guest, from a cloud-init seed made here, and report
 # over the serial console. Every check is a claim the README makes; a check that
 # cannot fail is not one.
+#
+# Without --backend the image boots in QEMU directly (no engine needed). With it,
+# the engine boots the image as a user would (`vm create --backend …`), and the
+# console is read back with `vm logs`: the image is built to run on both.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
-IMG=${1:-$(ls -1t "$OUT"/wazuh*.qcow2 2>/dev/null | grep -v -- '-check' | head -1)}
-[ -f "${IMG:-}" ] || { echo "!! no wazuh image found (looked in $OUT)"; exit 1; }
-WAZUH_VERSION=$(sed -n 's/^WAZUH_VERSION=${WAZUH_VERSION:-\(.*\)}$/\1/p' "$HERE/build-wazuh.sh")
-[ -n "$WAZUH_VERSION" ] || { echo "!! could not read the pinned version from build-wazuh.sh"; exit 1; }
+BACKEND=
+if [ "${1:-}" = --backend ]; then
+  BACKEND=${2:?usage: $0 --backend cloud-hypervisor|libvirt <image tag or qcow2>}
+  case "$BACKEND" in cloud-hypervisor|libvirt) ;; *) echo "!! unknown backend '$BACKEND'"; exit 2 ;; esac
+  shift 2
+  [ -n "${1:-}" ] || { echo "!! --backend needs the image: a tag (vm image ls) or a qcow2"; exit 2; }
+fi
+DELONIX=${DELONIX:-delonix}
+ROOT=${DELONIX_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/delonix}
+DISK=${1:-$(ls -1t "$OUT"/wazuh*.qcow2 2>/dev/null | grep -v -- '-check' | head -1)}
+# A tag names a file in the image store; the pre-boot checks read that file.
+if [ -n "$DISK" ] && [ ! -f "$DISK" ] && [ -n "$BACKEND" ]; then
+  IMG="$ROOT/vm-images/$(printf %s "$DISK" | tr : _).qcow2"
+  [ -f "$IMG" ] || IMG="$ROOT/vm-images/$(printf %s "$DISK" | tr : _)_latest.qcow2"
+else
+  IMG=$DISK
+fi
+[ -f "${IMG:-}" ] || { echo "!! no wazuh image found (${DISK:-looked in $OUT})"; exit 1; }
+# The pinned version is the one the recipe installs.
+WAZUH_VERSION=$(sed -n 's/.*wazuh-manager=\([^ ]*\).*/\1/p' "$HERE/../../images/wazuh/Vmfile" | head -1)
+[ -n "$WAZUH_VERSION" ] || { echo "!! could not read the pinned version from images/wazuh/Vmfile"; exit 1; }
 
 OVL="$OUT/wazuh-verify-check.qcow2"; SEED="$OUT/.wazuh-verify-seed.iso"
 LOG="$OUT/wazuh-verify-serial.log"
@@ -107,17 +129,34 @@ sed -i -e "s|@WAZUH_VERSION@|$WAZUH_VERSION|g" "$TMP/user-data"
 printf 'instance-id: wazuh-verify-%s\nlocal-hostname: wazuh-verify\n' "$$" > "$TMP/meta-data"
 cloud-localds "$SEED" "$TMP/user-data" "$TMP/meta-data"
 
-if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); else ACCEL=(-cpu max); fi
-echo "==> booting $IMG"
-timeout 2700 qemu-system-x86_64 "${ACCEL[@]}" -m "${MEM:-8192}" -smp 4 \
-  -drive file="$OVL",if=virtio,format=qcow2 -drive file="$SEED",if=virtio,format=raw,readonly=on \
-  -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-  -display none -serial "file:$LOG" -no-reboot || true
+if [ -n "$BACKEND" ]; then
+  # The engine owns the overlay; the one made above only served the pre-boot reads.
+  VM="wazuh-verify-$$"
+  trap 'rm -rf "$TMP" "$OVL" "$SEED"; "$DELONIX" delete vm "$VM" -f >/dev/null 2>&1' EXIT
+  cp "$TMP/user-data" "$TMP/ud.yaml"
+  echo "==> booting $DISK on $BACKEND as $VM"
+  "$DELONIX" vm create "$VM" --disk "$DISK" --backend "$BACKEND" --vcpus 4 --memory "${MEM:-8192}M" \
+    --user-data "$TMP/ud.yaml" --capture-serial || { echo "!! vm create failed"; exit 1; }
+  T0=$(date +%s)
+  until "$DELONIX" vm logs "$VM" 2>/dev/null | grep -aq "WAZUH-VERIFY DONE"; do
+    [ $(( $(date +%s) - T0 )) -ge 2700 ] && break
+    sleep 15
+  done
+  "$DELONIX" vm logs "$VM" > "$LOG" 2>&1
+  echo "==> the checks took $(( $(date +%s) - T0 ))s from vm create"
+else
+  if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); else ACCEL=(-cpu max); fi
+  echo "==> booting $IMG"
+  timeout 2700 qemu-system-x86_64 "${ACCEL[@]}" -m "${MEM:-8192}" -smp 4 \
+    -drive file="$OVL",if=virtio,format=qcow2 -drive file="$SEED",if=virtio,format=raw,readonly=on \
+    -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+    -display none -serial "file:$LOG" -no-reboot || true
+fi
 
 grep -a "WAZUH-VERIFY\|first-boot:" "$LOG" | tr -d '\r' | sed 's/^.*\(WAZUH-VERIFY\|first-boot:\)/\1/'
 grep -aq "WAZUH-VERIFY DONE" "$LOG" || { echo "!! the guest never finished its checks (last lines of $LOG):"; tail -15 "$LOG" | tr -d '\r'; exit 1; }
 FAILS=$(( $(grep -ac "WAZUH-VERIFY FAIL" "$LOG") + PRE_FAILS )); OKS=$(grep -ac "WAZUH-VERIFY OK" "$LOG")
-echo "==== wazuh verification: $OKS ok, $FAILS failed ($IMG)"
+echo "==== wazuh verification: $OKS ok, $FAILS failed ($DISK${BACKEND:+ on $BACKEND})"
 echo
 echo "NOT PROVEN by this script: a real agent enrolling and reporting, the web UI in a"
 echo "  browser, vulnerability-detection feeds (they need internet), or cluster mode."
