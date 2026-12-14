@@ -160,6 +160,10 @@ pub const STACK: &str = "Stack";
 /// repository, a ref and a path, applied by a short-lived pass — never a
 /// resident process.
 pub const GITOPS_SOURCE: &str = "GitOpsSource";
+/// CI that runs inside the engine (ADR-0137): a source, a graph of steps that
+/// each lower to a `kind: Job`, and a proposal to a `GitOpsSource`. It NEVER
+/// applies — D1 — so a document with no `propose` is refused at apply time.
+pub const PIPELINE: &str = "Pipeline";
 /// The three Kinds a `Workload` becomes, in the slash spelling `lowers_to`
 /// splits on. A `const` and not a literal for the same reason as the names it
 /// joins: it stopped being true the moment `Vm` was renamed, and only a test
@@ -332,7 +336,7 @@ pub enum ReplaceLoss {
     /// A recreate rebuilds the resource from its document, so `--replace all`
     /// authorises it. Measured on the table itself by
     /// `every_kind_with_a_teardown_has_answered_what_it_destroys`: fourteen of
-    /// the eighteen Kinds that tear down, plus the sixteen that never do.
+    /// the nineteen Kinds that tear down, plus the sixteen that never do.
     Rebuilt,
     /// EVERY `Replace` of this Kind destroys bytes nobody can rebuild. The text
     /// is the object of «does not authorise destroying …» in the refusal.
@@ -926,6 +930,34 @@ const FACTS: &[KindFacts] = &[
         replace_loss: ReplaceLoss::Rebuilt,
     },
     KindFacts {
+        // ADR-0137. Applied after `Secret` and `RuntimePolicy` (it NAMES both:
+        // the forge token and the ceiling its `admit` step checks against) and
+        // before `GitOpsSource`, which is what applies what a run proposes. A
+        // Pipeline whose token and ceiling are not yet written applies green and
+        // fails on its first run, which is the ordering defect this row avoids.
+        kind: PIPELINE,
+        plural: "pipelines",
+        // No shortname: `pl` collides with `Pod` and with `NetworkPolicy`, and
+        // the module keeps them sparse on purpose.
+        short: &[],
+        api_version: "core.delonix.io/v1beta1",
+        domain: Domain::Composition,
+        form: Form::Primary,
+        in_stack: true,
+        stack_group: "pipelines",
+        converges: true,
+        teardown: true,
+        // Two namespaces may each name their pipeline `web`.
+        namespaced: Namespaced::Always,
+        presence: Presence::Registry,
+        // ADR-0137 D7: a `Replace` destroys the run history and nothing else.
+        // The step cache is NOT in this text — an ADR-0122 entry is
+        // content-addressed and shared by whatever builds the same step, so it
+        // is not this Kind's to lose, and the next run after a Replace is as
+        // fast as the last.
+        replace_loss: ReplaceLoss::Always("the run history"),
+    },
+    KindFacts {
         // ADR-0021. LAST in apply order, after everything it could pull: the
         // timer it installs may fire as soon as it is written, and the stack it
         // reconciles into should already be what this same apply declared.
@@ -1319,7 +1351,19 @@ mod tests {
             .collect();
         assert_eq!(
             declared,
-            vec!["Volume", "VirtualMachine", "SystemContainer", "Snapshot"],
+            vec![
+                "Volume",
+                "VirtualMachine",
+                "SystemContainer",
+                "Snapshot",
+                // ADR-0137 D7: a `Replace` of a Pipeline destroys its run
+                // history, which nothing rebuilds from the document. The step
+                // cache is deliberately NOT in that text — an ADR-0122 entry is
+                // content-addressed and shared, so it is not this Kind's to
+                // lose. Named in ADR-0120's addendum of 2026-12-14, which is
+                // what this assertion asks for.
+                "Pipeline",
+            ],
             "the set of Kinds whose `Replace` destroys unrebuildable data changed. \
              If a Kind was ADDED here, ADR-0120 D4's scope paragraph names the set \
              and has to name it too. If one was REMOVED, say what measurement \
@@ -1347,7 +1391,9 @@ mod tests {
                 (t, r)
             }
         });
-        assert_eq!((with_teardown, rebuilt), (18, 14));
+        // 19 tear down since `Pipeline` (ADR-0137); 14 of them rebuild, which is
+        // the number that did NOT move — the new Kind declares a real loss.
+        assert_eq!((with_teardown, rebuilt), (19, 14));
     }
 
     /// `ReplaceLoss::Always`/`WhenPlanned` carry the object of «does not authorise

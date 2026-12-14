@@ -1,0 +1,129 @@
+# ============================================================================
+# kind: Pipeline — CI inside the engine (ADR-0137). **F1: nothing runs yet.**
+#
+# Applying writes a record and validates the document. No timer is installed and
+#     no step is executed: the executor is F2 and the trigger is F3. What F1
+#     gives you is the Kind — it applies, `delonix get pipelines` lists it,
+#     `describe pipeline` prints the step graph, `delete pipeline` removes it —
+#     and the refusals, which are where the ADR's decisions became code.
+#
+# The pipeline NEVER applies (D1). It produces an admitted artefact and a
+#     PROPOSAL; what applies is the `kind: GitOpsSource` named in `propose.to`.
+#     A document with no `propose` is refused: a pipeline with nothing to propose
+#     to has nothing it could do.
+#
+# Credentials are NAMED, never carried, exactly as in a GitOpsSource: every
+#     `*Ref` is a `kind: Secret` that already exists on the node. A step's
+#     secrets arrive as FILES under `/run/secrets` through `secretFiles`;
+#     `secretEnv` is refused by name (D5).
+#
+# Apply:    delonix stack apply -f examples/pipeline/pipeline.yaml
+# ============================================================================
+
+# ── 1. attached — hosted on GitHub, the node polls and executes ─────────────
+# Nothing inbound: no runner is registered, no webhook is received, nothing
+# long-polls api.github.com. The node asks about one ref every `interval` (D3),
+# which is also why this works over a read-only mirror.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Pipeline
+metadata:
+  name: web
+  namespace: production
+spec:
+  mode: attached                 # attached | native
+
+  source:                        # the GitOpsSource block, unchanged (ADR-0021)
+    url: ssh://git@github.com/ngolacloud/web.git
+    ref: refs/heads/main         # ONE ref — a pattern is refused (D11)
+    path: .
+    interval: 60s                # 15s to 24h
+    secretRef: web-deploy-key
+    knownHostsRef: git-known-hosts
+    signedCommitsRequired: true  # the commit is the authorisation control
+    trustedKeysRef: web-signers
+
+  forge:                         # attached only; gated on the F6 egress spike
+    kind: github                 # github | gitlab
+    statusRef: forge-status-token  # a Secret with a statuses:write token ONLY
+    checkName: delonix/pipeline
+    reportSteps: true
+
+  workspace:
+    size: 8Gi                    # the run's ephemeral volume
+
+  steps:
+    # F1 accepts a step of `image` + `run` + `needs` + `secretFiles` + `cache`.
+    # The richer step types of ADR-0137 — `scan`, `admit`, `publish`, `release`
+    # and `uses: docker://…` — arrive with F4 and F7, and until then a step that
+    # declares one is REFUSED BY NAME rather than ignored: an F1 binary that
+    # quietly dropped a `scan:` would run a pipeline whose author believed it was
+    # scanning.
+    - name: test
+      # A DIGEST, because this is mode: attached (D8). A tag here is refused.
+      image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
+      run: cargo test --locked
+      secretFiles: [ci-cargo-token]   # files under /run/secrets, never env
+      cache: [target/]                # the ADR-0122 per-step cache
+
+    - name: lint
+      image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
+      run: cargo clippy -- -D warnings
+
+    - name: build
+      needs: [test, lint]             # the graph is the Pipeline's, not the Job's
+      image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
+      run: make binaries
+      cache: [target/]
+
+  propose:                       # REQUIRED — the pipeline does not apply (D1)
+    to: GitOpsSource/production
+    as: release                  # release (default) | commit  — D4
+
+  observe:                       # the single end-to-end state
+    gitopsSource: production
+    until: plan-empty            # green ONLY when `plan` is empty
+    timeout: 15m
+
+  safety:
+    allow: [Create, Update]
+    prune: false
+    maximumDeletes: 0
+    protectedResources: [Volume/*]
+    timeout: 30m
+    maxConcurrentRuns: 1
+
+  retention:
+    runs: 50                     # a COUNT of runs, never days (D7)
+
+# ── 2. native — a local project, and a site with no egress ──────────────────
+# The engine is the whole CI. `file://` is already accepted by the source block,
+# so the trigger is a local repository and nothing leaves the machine. A tag is
+# tolerated here (D8): this is the shape that runs on a developer's machine, from
+# the same file the node reads.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Pipeline
+metadata:
+  name: api
+  namespace: default
+spec:
+  mode: native
+  source:
+    url: file:///srv/src/api
+    ref: refs/heads/main
+    interval: 30s
+    # No forge block: a native pipeline writes status nowhere, and declaring one
+    # here is refused rather than ignored.
+  steps:
+    - name: test
+      image: alpine:3.19         # a tag — tolerated in native
+      run: ./scripts/test.sh
+    - name: build
+      needs: [test]
+      image: alpine:3.19
+      run: ./scripts/build.sh
+  propose:
+    to: GitOpsSource/local
+  retention:
+    runs: 10

@@ -326,6 +326,9 @@ const NAMESPACE_SOURCES: &[(&str, NsSource)] = &[
     (k::VOLUME, NsSource::Store(ns_from_volumes)),
     (k::SERVICE, NsSource::Store(ns_from_services)),
     (k::GITOPS_SOURCE, NsSource::Store(ns_from_gitops_sources)),
+    // `Store`: the module reads its own registry, the same way the
+    // GitOpsSource it proposes to does.
+    (k::PIPELINE, NsSource::Store(ns_from_pipelines)),
     (
         k::POD,
         NsSource::Via(
@@ -381,6 +384,10 @@ fn ns_from_vms(root: &std::path::Path) -> Vec<String> {
 /// diverges them would notice, and none here does.
 fn ns_from_gitops_sources(root: &std::path::Path) -> Vec<String> {
     super::gitops::namespaces(root)
+}
+
+fn ns_from_pipelines(root: &std::path::Path) -> Vec<String> {
+    super::pipeline::namespaces(root)
 }
 
 fn ns_from_services(_root: &std::path::Path) -> Vec<String> {
