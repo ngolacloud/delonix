@@ -19305,6 +19305,15 @@ msgstr "nenhum nó está a correr"
 msgid "nodes running, apiserver not answering yet"
 msgstr "nós a correr, o apiserver ainda não responde"
 
+msgid "its create stopped before kubeadm ran — nothing will bring it up"
+msgstr "o create parou antes de o kubeadm correr — nada o vai pôr de pé"
+
+msgid "cluster '{name}' was never bootstrapped: its create stopped before kubeadm ran, and starting its nodes again does not run it. Remove it with `delonix cluster destroy {name}` and create it again"
+msgstr "o cluster '{name}' nunca foi inicializado: o create parou antes de o kubeadm correr, e arrancar os nós outra vez não o corre. Remove-o com `delonix cluster destroy {name}` e cria-o de novo"
+
+msgid "{name}: its create stopped before kubeadm ran — `delonix cluster destroy {name}` removes it"
+msgstr "{name}: o create parou antes de o kubeadm correr — `delonix cluster destroy {name}` remove-o"
+
 msgid "see `delonix cluster --help`"
 msgstr "vê `delonix cluster --help`"
 
@@ -19686,8 +19695,11 @@ msgstr "usa: kubectl --kubeconfig {path} get nodes"
 msgid "released the ingress forward for port {p}, which cluster '{name}' published"
 msgstr "libertado o encaminhamento do ingress da porta {p}, que o cluster '{name}' publicou"
 
-msgid "cluster '{name}' removed ({n} node(s))"
-msgstr "cluster '{name}' removido ({n} nó(s))"
+msgid "cluster '{name}' removed (1 node)"
+msgstr "cluster '{name}' removido (1 nó)"
+
+msgid "cluster '{name}' removed ({n} nodes)"
+msgstr "cluster '{name}' removido ({n} nós)"
 
 msgid "`cluster destroy` removes cluster '{name}' — pass --force to confirm when not on a terminal"
 msgstr "o `cluster destroy` remove o cluster '{name}' — passa --force para confirmar quando não estás num terminal"
@@ -21345,6 +21357,84 @@ msgstr "Stack '{name}': o spec.compose é o caminho de um ficheiro compose, rela
 msgid "Stack '{name}': spec.compose is read from the folder of the manifest, and this one was not read from a file — a `stack rollback` replays the recorded manifest, which does not hold '{file}'"
 msgstr "Stack '{name}': o spec.compose lê-se da pasta do manifesto, e este não foi lido de um ficheiro — um `stack rollback` repete o manifesto registado, que não guarda o '{file}'"
 
+msgid "Pod '{name}' comes from a compose file (spec.compose), and applying one is not built yet: its services would not find each other by name. `stack plan` and `manifest convert --to k8s` read it; run it with `delonix compose up` meanwhile"
+msgstr "O Pod '{name}' vem de um ficheiro compose (spec.compose), e aplicá-lo ainda não está construído: os serviços não se encontrariam pelo nome. O `stack plan` e o `manifest convert --to k8s` lêem-no; entretanto, corre-o com `delonix compose up`"
+
+# ---- system finops: o contador de uso (ADR-0129) ---------------------------
+msgid "no workloads on this node to meter"
+msgstr "não há cargas de trabalho neste nó para contar"
+
+msgid "WORKLOAD"
+msgstr "CARGA"
+
+msgid "SAMPLES"
+msgstr "AMOSTRAS"
+
+msgid "WINDOW"
+msgstr "JANELA"
+
+msgid "CORE-SECONDS"
+msgstr "NÚCLEO-SEGUNDOS"
+
+msgid "WHY NOT"
+msgstr "PORQUE NÃO"
+
+msgid "restarted in window"
+msgstr "reiniciou na janela"
+
+msgid "needs a second sample"
+msgstr "falta uma segunda amostra"
+
+msgid "sampled one running workload"
+msgstr "amostrada uma carga de trabalho a correr"
+
+msgid "sampled {n} running workloads"
+msgstr "amostradas {n} cargas de trabalho a correr"
+
+msgid "ledger: {max} samples per workload, {days} days"
+msgstr "registo: {max} amostras por carga de trabalho, {days} dias"
+
+msgid "{key} must be a whole number, got '{value}'"
+msgstr "o {key} tem de ser um número inteiro, e veio '{value}'"
+
+msgid "{key} must be a whole number of days, got '{value}'"
+msgstr "o {key} tem de ser um número inteiro de dias, e veio '{value}'"
+
+# ---- help: system finops (ADR-0129) ----------------------------------------
+
+msgid "Meter what this node's workloads actually consume (ADR-0129)"
+msgstr "Mede o que as cargas deste nó realmente consomem (ADR-0129)"
+
+msgid "Meter what this node's workloads actually consume (ADR-0129).\n\nA ceiling can then be set from evidence instead of from a guess.\n\nWrites one line per workload per pass into a bounded usage ledger under the state root: CUMULATIVE counters, never rates, so the reader differences two lines and a missed pass costs resolution and never correctness. The engine keeps no history otherwise — `system regulate` decides from the last sixty seconds on purpose, and sixty seconds right-sizes a nightly batch job to its 03:00 footprint.\n\nQuantities only: core-seconds and byte-seconds leave here, a price never enters. What that costs is for whatever runs above this engine.\n\nPrints the ledger's state and writes nothing unless `--sample` is given."
+msgstr "Mede o que as cargas deste nó realmente consomem (ADR-0129).\n\nAssim um tecto deduz-se de prova em vez de se adivinhar.\n\nEscreve uma linha por carga e por passagem num livro de consumo limitado, debaixo da raiz de estado: contadores CUMULATIVOS, nunca taxas, de modo que o leitor diferencia duas linhas e uma passagem falhada custa resolução e nunca correcção. O motor não guarda história de outra maneira — o `system regulate` decide dos últimos sessenta segundos de propósito, e sessenta segundos dimensionam um batch nocturno pela pegada das 03:00.\n\nSó quantidades: core-segundos e byte-segundos saem daqui, um preço nunca entra. Quanto isso custa é de quem corre acima deste motor.\n\nRelata o estado do livro e não escreve nada sem `--sample`."
+
+msgid "Sample every running workload and append what it has consumed"
+msgstr "Amostra cada carga a correr e acrescenta o que ela consumiu"
+
+msgid "Sample every running workload and append what it has consumed.\n\nWithout it this command reports what the ledger already holds and writes nothing. With it and WITHOUT `--once` it keeps sampling every `--interval` seconds until interrupted, the way `system regulate --apply` does; `--sample --once` is the single pass a timer fires."
+msgstr "Amostra cada carga a correr e acrescenta o que ela consumiu.\n\nSem isto, este comando relata o que o livro já tem e não escreve nada. Com isto e SEM `--once`, continua a amostrar de `--interval` em `--interval` segundos até ser interrompido, como o `system regulate --apply` faz; `--sample --once` é a passagem única que um timer dispara."
+
+msgid "One pass and exit, for a systemd timer or a cron"
+msgstr "Uma passagem e sai, para um timer do systemd ou um cron"
+
+msgid "Seconds between passes when looping"
+msgstr "Segundos entre passagens quando fica em laço"
+
+msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit"
+msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai"
+
+msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit.\n\nA timer and not a daemon, for the reason `system regulate` gives: this engine is daemonless by design. What the timer fixes is that a meter nobody starts meters nothing."
+msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai.\n\nUm timer e não um daemon, pela razão que o `system regulate` dá: este motor é sem daemon por desenho. O que o timer resolve é que um medidor que ninguém arranca não mede nada."
+
+msgid "what the ledger already holds, writing nothing"
+msgstr "o que o livro já tem, sem escrever nada"
+
+msgid "one metering pass and exit, for a systemd timer"
+msgstr "uma passagem de medição e sai, para um timer do systemd"
+
+msgid "meter every minute from now on, without a daemon"
+msgstr "medir de minuto a minuto daqui em diante, sem daemon"
+
 msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never), and Build lets it build an Image"
 msgstr "spec.safety.allow '{value}': as acções que uma passagem pode fazer são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca), e Build deixa-a construir uma Image"
 
@@ -21497,3 +21587,27 @@ msgstr "no ambiente staging que o cluster.yaml dele declara"
 
 msgid "into a cluster you name"
 msgstr "num cluster que nomeias"
+
+msgid "Publish a guest port on the host: `[hostIp:]hostPort:guestPort[/tcp|udp]`, the spelling of `container run -p` (repeatable); the host IP defaults to 127.0.0.1. Recorded and shown by `vm describe`; a host port another VM, a container or a host process holds is refused (ADR-0130)"
+msgstr "Publica uma porta do convidado no hospedeiro: `[hostIp:]hostPort:guestPort[/tcp|udp]`, a grafia do `container run -p` (repetível); o IP do hospedeiro é 127.0.0.1 por omissão. Fica no registo e o `vm describe` mostra-a; uma porta do hospedeiro que outra VM, um container ou um processo do hospedeiro segura é recusada (ADR-0130)"
+
+msgid "host port {hp} needs privilege to bind — rootless cannot publish ports below net.ipv4.ip_unprivileged_port_start\n\nfix it with:\n  {retry}"
+msgstr "a porta {hp} do hospedeiro precisa de privilégio para ser ligada — sem root não se publicam portas abaixo de net.ipv4.ip_unprivileged_port_start\n\nresolve com:\n  {retry}"
+
+msgid "invalid host port '{hp}'"
+msgstr "porta do hospedeiro inválida '{hp}'"
+
+msgid "port {hp} is already published by VM '{owner}', which keeps it until it is destroyed\n\nfix it with ONE of these:\n  delonix vm destroy {owner}    # releases port {hp}\n  {retry}    # or publish on another port"
+msgstr "a porta {hp} já está publicada pela VM '{owner}', que a segura até ser destruída\n\nresolve com UMA destas opções:\n  delonix vm destroy {owner}    # liberta a porta {hp}\n  {retry}    # ou publica noutra porta"
+
+msgid "port {hp} is already published by container '{owner}'\n\nfix it with ONE of these:\n  delonix container stop {owner}    # stops whoever holds port {hp}\n  {retry}    # or publish on another port"
+msgstr "a porta {hp} já está publicada pelo container '{owner}'\n\nresolve com UMA destas opções:\n  delonix container stop {owner}    # pára quem segura a porta {hp}\n  {retry}    # ou publica noutra porta"
+
+msgid "port {hp}/{proto} is already in use on the host by {who} — not a delonix container or VM\n\nfix it with ONE of these:\n  {retry}    # publish on another port\n  ss -tlnp | grep :{hp}    # or find and stop whoever holds it"
+msgstr "a porta {hp}/{proto} já está em uso no hospedeiro por {who} — não é um container nem uma VM do delonix\n\nresolve com UMA destas opções:\n  {retry}    # publica noutra porta\n  ss -tlnp | grep :{hp}    # ou encontra e pára quem a segura"
+
+msgid "port {hp}/{proto} is published twice for VM '{vm}'"
+msgstr "a porta {hp}/{proto} está publicada duas vezes para a VM '{vm}'"
+
+msgid "published ports recorded and held: {list} — forwarding them to the guest is not built yet (ADR-0130 P2)"
+msgstr "portas publicadas registadas e reservadas: {list} — o encaminhamento para o convidado ainda não está construído (ADR-0130 P2)"

@@ -6,7 +6,7 @@
 //! This module carries none of that: it is a one-key preference file on THIS
 //! host, read by the CLI process that already runs on it.
 //!
-//! **Only `output` (`table`|`json`) today.** `namespace` was the other
+//! **`output`, and the two FinOps ledger bounds.** `namespace` was the other
 //! candidate the plan named, and it is deliberately left out: unlike
 //! `output`, there is no single choke point a namespace default could hook
 //! into (every command that accepts `--namespace` resolves its own default
@@ -14,7 +14,19 @@
 //! exactly the field-the-system-ignores this repo has already paid for more
 //! than once. `output` earns its place because [`resolve_output`] is called
 //! at every one of the CLI's `-o/--output` sites (see the call sites this
-//! module's own tests point at).
+//! module's own tests point at). `finopsMaxSamples` and `finopsRetentionDays`
+//! (ADR-0129 D2) earn theirs the same way: the ledger's append path is a single
+//! choke point, and the pass that reads them runs from a systemd timer whose
+//! `ExecStart` nobody edits — a flag-only bound is a bound nobody sets, the same
+//! "a regulator nobody starts regulates nothing" problem `--install-timer`
+//! exists to fix.
+//!
+//! They live HERE and not in `policy.json` on purpose (ADR-0129 D2): that file
+//! deserializes into `delonix_security::SecurityPolicy`, which carries
+//! `deny_unknown_fields`, so a new key there is refused by every binary that
+//! predates it — including the CRI and node-API readers of the same file. And
+//! `SecurityPolicy` is "what this node refuses to run"; how long a metering file
+//! is kept refuses nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -24,7 +36,7 @@ use super::output::OutputFormat;
 
 /// Keys this version understands. A `set`/`get`/`unset` on anything else
 /// refuses by NAME, listing what exists — never silently accepted.
-const KNOWN_KEYS: &[&str] = &["output"];
+const KNOWN_KEYS: &[&str] = &["output", "finopsMaxSamples", "finopsRetentionDays"];
 
 fn config_path(root: &Path) -> PathBuf {
     root.join("config.json")
@@ -34,6 +46,22 @@ fn config_path(root: &Path) -> PathBuf {
 struct ConfigFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output: Option<String>,
+    /// Samples kept per workload in the usage ledger (ADR-0129 D2).
+    #[serde(
+        default,
+        rename = "finopsMaxSamples",
+        skip_serializing_if = "Option::is_none"
+    )]
+    finops_max_samples: Option<usize>,
+    /// Days of history the ledger keeps. `0` disables metering's retention
+    /// sweep by keeping nothing, which is the off switch an operator who wants
+    /// no ledger at all reaches for.
+    #[serde(
+        default,
+        rename = "finopsRetentionDays",
+        skip_serializing_if = "Option::is_none"
+    )]
+    finops_retention_days: Option<u64>,
 }
 
 fn load(root: &Path) -> ConfigFile {
@@ -72,6 +100,24 @@ pub(crate) fn resolve_output(root: &Path, explicit: OutputFormat) -> OutputForma
     }
 }
 
+/// The ledger bounds this node is configured with, or their built-in defaults.
+///
+/// Read at the one place that writes the ledger, so a bound cannot be set and
+/// then ignored.
+pub(crate) fn finops_bounds(root: &Path) -> (usize, u64) {
+    let cfg = load(root);
+    (
+        cfg.finops_max_samples
+            .unwrap_or(delonix_linux::finops::DEFAULT_MAX_SAMPLES),
+        cfg.finops_retention_days.unwrap_or(DEFAULT_RETENTION_DAYS),
+    )
+}
+
+/// Days of history kept when the node says nothing. Seven: a weekly cycle is
+/// the longest one a right-sizing claim routinely needs, and a workload that is
+/// busy only on Mondays must not be read as idle on a Tuesday.
+pub(crate) const DEFAULT_RETENTION_DAYS: u64 = 7;
+
 #[derive(clap::Subcommand)]
 pub(crate) enum ConfigCmd {
     /// Read one key, or every key set (with no argument).
@@ -103,18 +149,37 @@ fn refuse_unknown_key(key: &str) -> Result<()> {
     )))
 }
 
+/// One key's stored value, as text, or `None` when it is unset.
+///
+/// A `match` over every known key rather than a field read: before a second key
+/// existed, `get` printed `output` whatever key it was handed, and nothing
+/// noticed because there was nothing else to ask for.
+fn stored(cfg: &ConfigFile, key: &str) -> Option<String> {
+    match key {
+        "output" => cfg.output.clone(),
+        "finopsMaxSamples" => cfg.finops_max_samples.map(|v| v.to_string()),
+        "finopsRetentionDays" => cfg.finops_retention_days.map(|v| v.to_string()),
+        _ => None,
+    }
+}
+
 fn cmd_get(root: &Path, key: Option<&str>) -> Result<()> {
     let cfg = load(root);
     match key {
         Some(k) => {
             refuse_unknown_key(k)?;
-            println!("{}", cfg.output.as_deref().unwrap_or("(unset)"));
+            println!(
+                "{}",
+                stored(&cfg, k).unwrap_or_else(|| "(unset)".to_string())
+            );
             Ok(())
         }
         None => {
-            match &cfg.output {
-                Some(v) => println!("output = {v}"),
-                None => println!("output = (unset)"),
+            for k in KNOWN_KEYS {
+                match stored(&cfg, k) {
+                    Some(v) => println!("{k} = {v}"),
+                    None => println!("{k} = (unset)"),
+                }
             }
             Ok(())
         }
@@ -134,6 +199,24 @@ fn cmd_set(root: &Path, key: &str, value: &str) -> Result<()> {
             }
             cfg.output = Some(value.to_string());
         }
+        "finopsMaxSamples" => {
+            let n: usize = value.parse().map_err(|_| {
+                Error::Invalid(super::po::tf(
+                    "{key} must be a whole number, got '{value}'",
+                    &[("key", key), ("value", value)],
+                ))
+            })?;
+            cfg.finops_max_samples = Some(n);
+        }
+        "finopsRetentionDays" => {
+            let n: u64 = value.parse().map_err(|_| {
+                Error::Invalid(super::po::tf(
+                    "{key} must be a whole number of days, got '{value}'",
+                    &[("key", key), ("value", value)],
+                ))
+            })?;
+            cfg.finops_retention_days = Some(n);
+        }
         _ => unreachable!("refuse_unknown_key already rejected anything else"),
     }
     save(root, &cfg)?;
@@ -149,6 +232,8 @@ fn cmd_unset(root: &Path, key: &str) -> Result<()> {
     let mut cfg = load(root);
     match key {
         "output" => cfg.output = None,
+        "finopsMaxSamples" => cfg.finops_max_samples = None,
+        "finopsRetentionDays" => cfg.finops_retention_days = None,
         _ => unreachable!("refuse_unknown_key already rejected anything else"),
     }
     save(root, &cfg)?;

@@ -467,6 +467,7 @@ CLI_DESTINATION = {
     # it extracts to the same context as `ippool`.
     "ipaddress": "delonix-networking",
     "dns_cleanup": "delonix-networking", "vm_expose": "delonix-networking",
+    "vm_publish": "delonix-networking",
     # delonix-gateway (created in R4)
     "httproute": "delonix-gateway", "tunnel": "delonix-gateway",
     "kube_forward": "delonix-gateway",
