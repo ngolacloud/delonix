@@ -6,6 +6,10 @@
   ADR was first proposed with. **D3** rests on the watchdog of ADR-0132, written and accepted the
   same day: see «the watchdog this ADR does not grant itself».
 - **Date:** 2026-12-14
+- **Corrected:** 2026-12-14, after acceptance — `sharding.workers.count` was named in no update
+  class, and by ADR-0115 §3 a field left out of the table falls to `Replace`. Growing the shard
+  count was therefore classified as destroying the server. It is `grow-only`; see the classes
+  below. Nothing else changed.
 - **Number:** proposed as 0130 and renumbered to 0131 on 2026-12-14, because PR #1431 had taken
   0130 first; the two were written in parallel branches, which is the collision the number gate
   exists for.
@@ -394,7 +398,11 @@ On `DatabaseServer`:
   (adding a standby never touches the primary), `access.rules` (a `pg_hba` reload), and the
   *reload-class* parameters of PostgreSQL (`work_mem`, `log_*`, `statement_timeout`,
   `autovacuum_naptime`).
-- **`grow-only`** — `storage.size`, `storage.wal.size`.
+- **`grow-only`** — `storage.size`, `storage.wal.size`, `sharding.workers.count`. Adding a
+  worker is a rebalance, not a recreate: the new worker joins empty and the coordinator moves
+  shards onto it, which is why it is applied **inside `maintenanceWindow`** and refused outside
+  it, like a restart-class parameter. **Lowering** the count is refused by name — it moves data
+  off a worker before the worker goes away, and a field edit is not where that belongs.
 - **`replace`**, and therefore refused by `replace_loss` — `driver`, `mode`,
   `sharding.distributionKey`, and the *restart-class* parameters (`shared_buffers`,
   `max_connections`, `wal_level`). A restart-class change is applied **inside
