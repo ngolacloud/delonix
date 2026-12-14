@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (131 sections)
+## Index (132 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -144,6 +144,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [`finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)](#finops-on-the-mcp-what-the-agent-is-told-and-what-it-is-not-allowed-to-do-adr-0129-f4-2026-12-13)
 - [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
 - [A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)](#a-ledger-beats-a-probe-for-anything-that-is-absent-most-of-the-time-adr-0129-f5b-2026-12-14)
+- [When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)](#when-a-promise-stops-being-true-every-copy-of-it-is-a-defect-adr-0129-f5c-2026-12-14)
 
 <!-- agents-toc:end -->
 
@@ -11128,3 +11129,41 @@ nothing re-derives the swap at start.
   information: a dash means this workload will NOT be stopped when it goes idle. Both ports also
   appear in `container port`, as a second line for the same container port — both are true, and
   they are true at different times.
+
+## When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)
+
+The reclaim pass now STOPS an idle workload that carries an activation endpoint, and leaves one
+without an endpoint alone however idle it is. The opt-in is the only gate in this pass that is not
+about evidence, and it is the one that decides: the gate was asserted on two workloads that are
+identical in every other respect — same image, same probe, same declared memory, same forged hour
+of idleness — where one was stopped and the other only squeezed.
+
+- **FinOps used to promise it never touched «the process itself», in FOUR places.** The module doc
+  of `finops_reclaim`, the engine's `never_touched` key, the `finops.apply` tool description and
+  the `--reclaim` long help. The slice that made the promise false had to change all four, and the
+  JSON key is the one that mattered most: an agent reading `never_touched` would have told an
+  operator that nothing is ever stopped. Before adding a capability, grep for the sentence that
+  denied it.
+- **And the advice being implemented was itself a stale promise.** `DLX-FIN-006` told the operator
+  that «stopping it and starting it on demand is ADR-0129 F5 and is not built». It is built. An
+  advice that says a thing cannot be done, when it can, is worse than no advice.
+- **A stop is not a knob, so it does not travel as one.** `regulate::Action`'s two variants both
+  turn a SOFT knob that cannot kill anything, which is the entire argument for automating them, so
+  a hibernation gets its own type (`Hibernation`), its own planner (`plan_hibernation`) and its own
+  JSON key. An agent reading `actions` must not find a stop among them — asserted on the parsed
+  document in the live run.
+- **Whatever is about to be stopped comes OUT of the knob plan.** Squeezing a cgroup that is about
+  to disappear is work for nothing, and it leaves a claim file behind on a workload the next pass
+  can no longer see. The two plans are computed in that order, in the CLI and in
+  `Engine::finops_recommend` alike, so `recommend` cannot show a squeeze that `apply` will not do.
+- **A verb that prints cannot be reused inside a `--output json` command.** `container stop` prints
+  a line, and `system finops --reclaim --apply --output json` is what `finops.apply` runs and reads
+  back through the MCP: one bare name ahead of the document and it stops being JSON. The stop was
+  split into `stop_container`, which RETURNS that line. It still has to be that path and not
+  `runtime::stop`, because that is where the desired state is marked — without it a
+  `--restart always` supervisor resurrects what the pass just put to sleep.
+- **An hour of evidence can be forged, and saying so is the point.** The idle verdict needs
+  `MIN_WINDOW_SECONDS` of ledger, which no live run can wait for, so the proof wrote thirteen
+  samples over 3720 s exactly as `--sample` writes them. A forged INPUT is a measurement; a forged
+  output is a lie. Give the same input to the workload that should be acted on and to the one that
+  should not, and the difference you are claiming is the only thing left.

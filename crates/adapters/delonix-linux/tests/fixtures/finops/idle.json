@@ -22,7 +22,7 @@
     },
     "findings": [
       {
-        "action": "decide whether it should be running at all; stopping it and starting it on demand is ADR-0129 F5 and is not built",
+        "action": "decide whether it should be running at all: `container activate --install-units` holds its port while it sleeps, and the reclaim pass then stops it when it is idle",
         "class": "config",
         "finding": "idle used at most 0.00 of a core over 1.0h: it is idle, not small",
         "gates": true,
