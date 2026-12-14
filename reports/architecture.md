@@ -12,11 +12,11 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | foundation | 3 | 8,800 |
 | context | 6 | 34,400 |
 | adapter | 11 | 104,600 |
-| provider | 11 | 56,200 |
+| provider | 11 | 57,000 |
 | interface | 4 | 41,900 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 217,400 |
-| **total** | **43** | **464,700** |
+| bin | 7 | 217,500 |
+| **total** | **43** | **465,500** |
 
 ## Lines per crate
 
@@ -60,7 +60,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-provider-proxmox ⚠️ >20k | 31,800 |
-| delonix-provider-libvirt | 7,300 |
+| delonix-provider-libvirt | 8,000 |
 | delonix-provider-opnsense | 5,200 |
 | delonix-provider-cloud-hypervisor | 3,900 |
 | delonix-provider-ceph | 2,100 |
@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 210,500 |
+| delonix-bin ⚠️ >20k | 210,600 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -108,7 +108,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-compute | 31,300 | 9 | ✓ |
 | delonix-stack | 30,800 | 16 | ✓ |
 | delonix-artifact | 29,800 | 13 | ✓ |
-| delonix-networking | 21,000 | 27 | ✓ |
+| delonix-networking | 21,100 | 27 | ✓ |
 | delonix-cluster | 20,300 | 11 | ✓ |
 | delonix-storage | 11,400 | 9 | ✓ |
 | delonix-node | 9,300 | 4 | ✓ |
@@ -125,7 +125,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **164,600** | | |
+| **context total** | **164,700** | | |
 
 ## Ratchets
 
@@ -146,7 +146,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 164,600 | 165,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 164,700 | 165,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
