@@ -6737,6 +6737,13 @@
           ],
           "x-delonix-update": "replace"
         },
+        "ports": {
+          "description": "Guest ports published on the host (`vm create --publish`, ADR-0130):\n`[hostIp:]hostPort:guestPort[/tcp|udp]`, the host IP `127.0.0.1` when\nomitted. A host port another VM, a container or a host process holds is\nrefused before the VM is created. Empty = none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "provider": {},
         "requiredCapabilities": {
           "default": [],

@@ -21509,3 +21509,27 @@ msgstr "no ambiente staging que o cluster.yaml dele declara"
 
 msgid "into a cluster you name"
 msgstr "num cluster que nomeias"
+
+msgid "Publish a guest port on the host: `[hostIp:]hostPort:guestPort[/tcp|udp]`, the spelling of `container run -p` (repeatable); the host IP defaults to 127.0.0.1. Recorded and shown by `vm describe`; a host port another VM, a container or a host process holds is refused (ADR-0130)"
+msgstr "Publica uma porta do convidado no hospedeiro: `[hostIp:]hostPort:guestPort[/tcp|udp]`, a grafia do `container run -p` (repetível); o IP do hospedeiro é 127.0.0.1 por omissão. Fica no registo e o `vm describe` mostra-a; uma porta do hospedeiro que outra VM, um container ou um processo do hospedeiro segura é recusada (ADR-0130)"
+
+msgid "host port {hp} needs privilege to bind — rootless cannot publish ports below net.ipv4.ip_unprivileged_port_start\n\nfix it with:\n  {retry}"
+msgstr "a porta {hp} do hospedeiro precisa de privilégio para ser ligada — sem root não se publicam portas abaixo de net.ipv4.ip_unprivileged_port_start\n\nresolve com:\n  {retry}"
+
+msgid "invalid host port '{hp}'"
+msgstr "porta do hospedeiro inválida '{hp}'"
+
+msgid "port {hp} is already published by VM '{owner}', which keeps it until it is destroyed\n\nfix it with ONE of these:\n  delonix vm destroy {owner}    # releases port {hp}\n  {retry}    # or publish on another port"
+msgstr "a porta {hp} já está publicada pela VM '{owner}', que a segura até ser destruída\n\nresolve com UMA destas opções:\n  delonix vm destroy {owner}    # liberta a porta {hp}\n  {retry}    # ou publica noutra porta"
+
+msgid "port {hp} is already published by container '{owner}'\n\nfix it with ONE of these:\n  delonix container stop {owner}    # stops whoever holds port {hp}\n  {retry}    # or publish on another port"
+msgstr "a porta {hp} já está publicada pelo container '{owner}'\n\nresolve com UMA destas opções:\n  delonix container stop {owner}    # pára quem segura a porta {hp}\n  {retry}    # ou publica noutra porta"
+
+msgid "port {hp}/{proto} is already in use on the host by {who} — not a delonix container or VM\n\nfix it with ONE of these:\n  {retry}    # publish on another port\n  ss -tlnp | grep :{hp}    # or find and stop whoever holds it"
+msgstr "a porta {hp}/{proto} já está em uso no hospedeiro por {who} — não é um container nem uma VM do delonix\n\nresolve com UMA destas opções:\n  {retry}    # publica noutra porta\n  ss -tlnp | grep :{hp}    # ou encontra e pára quem a segura"
+
+msgid "port {hp}/{proto} is published twice for VM '{vm}'"
+msgstr "a porta {hp}/{proto} está publicada duas vezes para a VM '{vm}'"
+
+msgid "published ports recorded and held: {list} — forwarding them to the guest is not built yet (ADR-0130 P2)"
+msgstr "portas publicadas registadas e reservadas: {list} — o encaminhamento para o convidado ainda não está construído (ADR-0130 P2)"
