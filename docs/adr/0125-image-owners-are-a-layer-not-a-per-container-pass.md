@@ -2,10 +2,10 @@
 
 - **Status:** Accepted (2026-12-11, by the owner). **BUILT** (2026-12-11): the layer is built
   once per image (mounted `volatile`) and stacked by every rootless container of the `delonix`
-  binary. Validation steps 1, 2, 3 (owners), 4, 5, 6, 7 and 8 were measured live. Step 7 passed
-  only after the id map entered the layer's key (2026-12-11). Step 5's second half passed once
-  a prune fix reached `develop`, and step 8's time on a calm host (both 2026-12-13). Step 3's
-  setuid and haproxy checks are still open (see Implementation).
+  binary. All eight validation steps were measured live and pass. Step 7 passed only after the
+  id map entered the layer's key (2026-12-11). Step 5's second half passed once a prune fix
+  reached `develop`; step 8's time was taken on a calm host, and step 3's setuid and haproxy
+  checks were run (all 2026-12-13; see Implementation).
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar
 - **Relates to:**
@@ -270,14 +270,21 @@ redis, and that gap was not traced (the image mounts 10 layers, redis 6).
 
 These steps include real prunes, so they ran in a throwaway VM: `delonix-vm-base:ubuntu-26.04`,
 with the same kernel as the host. They ran with the merged release binary (`f47f10654`) and
-`redis:7.4-alpine`. The host was not used, and the reason is measured, not caution.
+`redis:7.4-alpine`. The host was not used.
 
 **Why not the host's store under another root.** `system prune` with another `DELONIX_ROOT`
-still reaches beyond that root:
-- A fresh root has no ingress refs. In that case the ref reaper calls `teardown_locked()`, which
-  unlinks the per-UID `/tmp/delonix-net-<uid>/slirp.sock` and `control.sock` that the default
-  root's live ingress uses.
-- The cgroup sweep removes empty leaves across the whole user tree.
+still reaches one thing beyond that root. Its cgroup sweep removes the empty `dlx-<id>` and
+`delonix-<id>` leaves whose id is not in that root's registry, so it also removes another
+root's leftover empty leaves. A running container's leaf is not empty, so it is never
+removed.
+
+*Corrected on 2026-12-13.* This paragraph also said that the ref reaper's `teardown_locked()`
+unlinks the default root's ingress sockets. That was read from the code, never measured, and
+it is wrong. `delonix-sdn`'s `root_suffix()` gives every root other than the default its own
+socket directory, `/tmp/delonix-net-<uid>-<hash>/`, and the pidfiles and refs are under
+`<root>/ingress/`. Checked live with `strace` on `net netns status`: an alternative root
+connects to `/tmp/delonix-net-1000-3f1fa149/control.sock`, the default root to
+`/tmp/delonix-net-1000/control.sock`.
 
 Two VM settings differ from a stock image:
 - `kernel.apparmor_restrict_unprivileged_userns=0`, as on the host. With 1, no rootless
@@ -358,7 +365,32 @@ second takes a file from the first with `COPY --from`.
 
 Step 8 passes. The first run's seconds came from the host's load, not from the layer.
 
-### Not validated yet
+**Step 3's setuid and haproxy checks (2026-12-13).** The same VM and release binary as step 8's
+re-run, in a fresh root.
 
-- **Step 3, part:** setuid/setgid. This image has no setuid file; the mode restore is
-  `apply_owners`', which its unit tests cover. The haproxy checks of ADR-0062 were not run.
+For each index entry, the owner and mode in the image's topmost layer holding it were compared
+with the same entry seen from inside the container:
+
+| image | index entries | equal | different |
+|---|---|---|---|
+| `haproxy:3.4-alpine` | 3 | 3 | 0 |
+| `debian:bookworm-slim` | 10 | 10 | 0 |
+| an image built with non-root owners and special bits | 15 | 15 | 0 |
+
+The special bits that reach the container intact:
+- `4755 1234:1234`, setuid with a non-root owner;
+- `6750 1234:2345`, setuid and setgid together;
+- `2755 0:2345` on a file and `2775 1234:2345` on a directory, setgid;
+- `1777 1234:1234`, the sticky bit;
+- `debian:bookworm-slim`'s own: `2755 0:42` on `chage`, `expiry` and `unix_chkpwd`, and `2775`
+  on `/var/mail` and `/var/local`.
+
+The ADR-0062 checks, on `haproxy:3.4-alpine`, whose `USER` is `haproxy`:
+- the container runs as `uid=99(haproxy)`;
+- as uid 99 it writes to `/var/lib/haproxy`;
+- as uid 99 it is refused on `/etc/passwd`, and when it replaces `/usr/local/sbin/haproxy`.
+
+No container's write layer held an index entry. There were only the runtime files
+(`hostname`, `hosts`, `resolv.conf`), plus `ldconfig`'s cache on the Debian image.
+
+Step 3 passes.

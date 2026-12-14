@@ -134,7 +134,7 @@ const TEMPLATE_ALIASES: &[(&str, &str)] = &[("python", "fastapi")];
 /// The canonical template name for what the user typed (an alias resolves to
 /// its target; anything else passes through, to be refused by the caller with
 /// the list of real names).
-fn canonical_template(name: &str) -> &str {
+pub(crate) fn canonical_template(name: &str) -> &str {
     TEMPLATE_ALIASES
         .iter()
         .find(|(alias, _)| *alias == name)
@@ -1128,10 +1128,17 @@ fn template_next_steps(tname: &str, plan: &Plan, cd: &str, name: &str) -> String
          {cd}curl {url}",
         &[("cd", cd), ("url", &health_url(tname, plan, "-k "))],
     );
+    // ADR-0127 D5: every template deploys on this node; one with a chart
+    // also into Kubernetes, through the environments of its cluster.yaml.
+    out.push('\n');
+    out.push_str(&super::po::tf(
+        "  {cd}delonix app deploy --name {name}   # on this node, with a public URL",
+        &[("cd", cd), ("name", name)],
+    ));
     if template_ships_a_chart(tname) {
         out.push('\n');
         out.push_str(&super::po::tf(
-            "  {cd}delonix app deploy --name {name}   # …or into a Kubernetes cluster, with a public URL",
+            "  {cd}delonix app deploy --name {name} -e staging   # …or into Kubernetes (cluster.yaml)",
             &[("cd", cd), ("name", name)],
         ));
     }
@@ -1825,7 +1832,7 @@ fn build_and_up(
     let health = template_meta(tname).health;
     let port = plan.port.as_str();
     refuse_unusable_ports(plan, name)?;
-    let exe = std::env::current_exe().map_err(|e| Error::Invalid(e.to_string()))?;
+    let exe = delonix_node::own_exe().map_err(|e| Error::Invalid(e.to_string()))?;
     eprintln!(
         "\n{}",
         super::po::tf("Bringing up {name} (compose.yaml) 🚀", &[("name", name)])
@@ -3602,6 +3609,84 @@ mod tests {
         }
     }
 
+    /// ADR-0127 D1: a template that ships a Helm chart ships a `cluster.yaml`
+    /// — the cluster with its Kubernetes version pinned (a version and a node
+    /// image by digest, so `cluster apply` stops taking whatever the network
+    /// serves) and the `staging` and `production` environments, whose values
+    /// files are in `artifacts/`. A service template (no chart) ships neither:
+    /// a cluster with nothing behind it to deploy would be configuration for
+    /// show. That each file loads is checked by rendering it.
+    #[test]
+    fn a_template_with_a_chart_ships_its_cluster_and_environments() {
+        for (tpl, files) in TEMPLATES {
+            let file = |want: &str| {
+                files
+                    .iter()
+                    .find(|(rel, _, _)| *rel == want)
+                    .map(|(_, body, _)| *body)
+            };
+            let chart = files
+                .iter()
+                .any(|(rel, _, _)| rel.starts_with("deploy/helm/"));
+            let Some(cluster) = file("cluster.yaml") else {
+                assert!(!chart, "{tpl}: ships a chart and no cluster.yaml");
+                assert!(
+                    !files
+                        .iter()
+                        .any(|(rel, _, _)| rel.starts_with("artifacts/")),
+                    "{tpl}: artifacts/ with no cluster.yaml to read it"
+                );
+                continue;
+            };
+            assert!(
+                chart,
+                "{tpl}: a cluster.yaml with no chart to deploy into it"
+            );
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("cluster.yaml"),
+                cluster.replace("__NAME__", "app"),
+            )
+            .unwrap();
+            let docs = super::super::manifest::load(&dir.path().join("cluster.yaml"))
+                .unwrap_or_else(|e| panic!("{tpl}: cluster.yaml: {e}"));
+            let clusters: Vec<_> = docs
+                .iter()
+                .filter(|d| d.kind == "KubernetesCluster")
+                .collect();
+            assert_eq!(clusters.len(), 1, "{tpl}: one cluster");
+            let spec = &clusters[0].spec;
+            assert!(
+                spec["k8sVersion"].as_str().is_some(),
+                "{tpl}: k8sVersion pinned"
+            );
+            assert!(
+                spec["kind"]["image"]
+                    .as_str()
+                    .is_some_and(|i| i.contains("@sha256:")),
+                "{tpl}: the node image pinned by digest"
+            );
+            let mut envs: Vec<&str> = Vec::new();
+            for env in docs.iter().filter(|d| d.kind == "Environment") {
+                envs.push(&env.metadata.name);
+                for v in env.spec["values"].as_sequence().into_iter().flatten() {
+                    let v = v.as_str().unwrap();
+                    assert!(
+                        v.starts_with("artifacts/") && file(v).is_some(),
+                        "{tpl}: environment '{}' reads {v}, which the template does not ship in artifacts/",
+                        env.metadata.name
+                    );
+                }
+            }
+            envs.sort_unstable();
+            assert_eq!(
+                envs,
+                ["production", "staging"],
+                "{tpl}: the two environments"
+            );
+        }
+    }
+
     /// Every template declares its stack in a compose.yaml named after the
     /// project (`name: __NAME__`), so `--up`, `compose ps/logs/down` and
     /// `docker compose` all address the same stack wherever the directory is;
@@ -3944,7 +4029,7 @@ mod tests {
                 .unwrap();
             assert!(compose.contains("    mem_limit: "), "{tpl}: no mem_limit");
             assert!(compose.contains("    cpus: "), "{tpl}: no cpus");
-            if files.iter().any(|(rel, _, _)| *rel == "VMfile") {
+            if files.iter().any(|(rel, _, _)| *rel == "artifacts/VMfile") {
                 assert!(
                     compose.contains("    read_only: true\n"),
                     "{tpl}: not read-only"
@@ -3975,20 +4060,28 @@ mod tests {
         assert!(api.contains("curl -k https://localhost:8443/"), "{api}");
     }
 
-    /// The fourth line, and only where there is something to deploy: an
-    /// application template points at `app deploy` with the project's own
-    /// name, and an edge template — which ships no chart — must not, because
-    /// the command would refuse the directory it just generated.
+    /// Every template deploys on this node (ADR-0127 D5), so every one points
+    /// at `app deploy`; only one with a chart also points at a Kubernetes
+    /// environment — an edge template ships no chart, and `-e staging` would
+    /// refuse the directory it just generated.
     #[test]
-    fn the_next_steps_point_at_app_deploy_only_with_a_chart() {
+    fn the_next_steps_point_at_app_deploy_and_at_kubernetes_only_with_a_chart() {
         let app = template_next_steps("django", &Plan::defaults("django"), "cd shop && ", "shop");
         assert!(
-            app.contains("cd shop && delonix app deploy --name shop"),
+            app.contains("cd shop && delonix app deploy --name shop   #"),
+            "{app}"
+        );
+        assert!(
+            app.contains("cd shop && delonix app deploy --name shop -e staging"),
             "{app}"
         );
         for tpl in ["nginx", "haproxy", "httpd", "odoo", "wordpress"] {
             let edge = template_next_steps(tpl, &Plan::defaults(tpl), "", "edge");
-            assert!(!edge.contains("app deploy"), "{tpl}: {edge}");
+            assert!(
+                edge.contains("delonix app deploy --name edge   #"),
+                "{tpl}: {edge}"
+            );
+            assert!(!edge.contains("-e staging"), "{tpl}: {edge}");
         }
     }
 
@@ -4934,7 +5027,7 @@ mod tests {
     }
 
     /// Every application template (go, node, nestjs, nextjs, fastapi, django, laravel)
-    /// includes VM support: a VMfile, vm.yaml, cloud-init/user-data, and .delonixignore.
+    /// includes VM support: artifacts/VMfile, vm.yaml, artifacts/cloud-init/user-data, and .delonixignore.
     /// This allows `delonix vm image build` to work out-of-the-box.
     #[test]
     fn every_application_template_supports_vm_build() {
@@ -4950,14 +5043,16 @@ mod tests {
 
             // Check for VMfile
             assert!(
-                files.iter().any(|(p, _, _)| *p == "VMfile"),
-                "template {name} missing VMfile"
+                files.iter().any(|(p, _, _)| *p == "artifacts/VMfile"),
+                "template {name} missing artifacts/VMfile"
             );
 
             // Check for cloud-init/user-data
             assert!(
-                files.iter().any(|(p, _, _)| *p == "cloud-init/user-data"),
-                "template {name} missing cloud-init/user-data"
+                files
+                    .iter()
+                    .any(|(p, _, _)| *p == "artifacts/cloud-init/user-data"),
+                "template {name} missing artifacts/cloud-init/user-data"
             );
 
             // Check for .delonixignore

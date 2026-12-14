@@ -79,6 +79,8 @@ ALIASES = {
     "container umount": "container unmount",
     "vm rm": "vm destroy",
     "vm down": "vm stop",
+    "app list": "app ls",
+    "app remove": "app rm",
 }
 
 # An invocation carrying one of these printed help or the version and did

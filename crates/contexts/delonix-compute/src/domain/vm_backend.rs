@@ -218,6 +218,13 @@ pub struct VmConfig {
     /// the node policy (`allowedSourcePrefixes`), never by the request.
     /// Persisted in the record for the same reason as `allow_mac_spoofing`.
     pub allowed_source_prefixes: Vec<String>,
+    /// Host ports published to the guest (ADR-0130 D1), each in the canonical
+    /// `addr:hostPort:guestPort/proto` that `delonix_sdn::normalize_publish_spec`
+    /// writes (the bind address made explicit, `127.0.0.1` by default). Checked
+    /// against every other holder of a host port before the VM is created
+    /// (ADR-0130 D3). Persisted in the record (`VmBootSpec`) for the same reason
+    /// as `allowed_source_prefixes`: `vm start` rebuilds the VM from it.
+    pub published_ports: Vec<String>,
     /// Catalog capabilities the backend MUST mark usable on this host, by name
     /// (`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider
     /// ls` lists them). Resolved with [`Capability::from_name`] before any

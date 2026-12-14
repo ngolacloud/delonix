@@ -66,7 +66,7 @@ images:
     # `cloud_init:` is the only entry needed for this: it lands the file in
     # /etc/cloud/cloud.cfg.d under a `.cfg` name, which is the only name
     # cloud-init reads there. No `files:` entry for it.
-    cloud_init: cloud-init/user-data
+    cloud_init: artifacts/cloud-init/user-data
 
     # ── housekeeping (defaults; say false to keep) ────────────────
     cleanup:

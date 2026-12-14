@@ -179,6 +179,58 @@ fn cluster_dir(name: &str) -> std::path::PathBuf {
     super::util::state_root().join("clusters").join(name)
 }
 
+/// The file a running `cluster create` keeps in the cluster's directory, with
+/// its pid. It goes when the create returns, failed or not; it is left behind
+/// only when the process was killed, and then the pid in it is dead.
+const CREATE_PID: &str = "create.pid";
+
+/// Held by `create` for as long as it runs. Removing the file on drop covers
+/// both endings: success, and an error that returns — in each the create is
+/// over, and a node without `admin.conf` from then on is a create that died.
+struct CreateInProgress(std::path::PathBuf);
+
+impl CreateInProgress {
+    fn mark(name: &str) -> Result<Self> {
+        Self::mark_in(&cluster_dir(name))
+    }
+
+    fn mark_in(dir: &std::path::Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let path = dir.join(CREATE_PID);
+        std::fs::write(&path, std::process::id().to_string())?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for CreateInProgress {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Is a `cluster create` of `name` still running? The pid in its file must be
+/// alive AND be a delonix process: a pid the kernel has since handed to
+/// something else does not keep a dead create looking alive.
+fn create_in_progress(name: &str) -> bool {
+    create_in_progress_in(&cluster_dir(name))
+}
+
+fn create_in_progress_in(dir: &std::path::Path) -> bool {
+    let Ok(pid) = std::fs::read_to_string(dir.join(CREATE_PID)) else {
+        return false;
+    };
+    let Ok(pid) = pid.trim().parse::<u32>() else {
+        return false;
+    };
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|cmd| {
+            cmd.split(|b| *b == 0)
+                .next()
+                .is_some_and(|argv0| argv0.ends_with(b"delonix"))
+        })
+        .unwrap_or(false)
+}
+
 /// The apiserver PORT of a VM cluster, read from its exported kubeconfig's
 /// `server:` URL — the REAL endpoint the cluster hands kubectl, not a guess.
 /// `cluster ls` shows it in the API PORT column so a VM cluster is no longer
@@ -1190,7 +1242,7 @@ fn preflight_cgroup_controllers() -> Result<()> {
 /// without needing a real systemd user session (or root) to exercise the
 /// "wrapper missing" and "exit code propagates" branches.
 fn reexec_under_delegated_scope(runner: &str) -> Option<i32> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = delonix_node::own_exe().ok()?;
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let status = std::process::Command::new(runner)
         .args(["--user", "--scope", "--quiet", "-p", "Delegate=yes", "--"])
@@ -1257,6 +1309,9 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
     // limits APPLY (they do — `memory` and `pids` were delegated) while `cpu`
     // was not.
     preflight_cgroup_controllers()?;
+    // From here on, a `cluster ls` that finds a node without `admin.conf` must
+    // tell a create still on its way from one that died: this file says which.
+    let _in_progress = CreateInProgress::mark(&cfg.name)?;
     if cfg.control_planes > 1 {
         // HA: several control-planes behind a stable endpoint. Delonix now
         // provisions that endpoint — an HAProxy CONTAINER on the cluster network,
@@ -2548,15 +2603,21 @@ pub(crate) fn delete(images: &ImageStore, store: &Store, name: &str) -> Result<(
         p.ok();
     }
     drop(p);
-    let n = nodes.len().to_string();
-    println!(
-        "{}",
-        super::po::tf(
-            "cluster '{name}' removed ({n} node(s))",
-            &[("name", name), ("n", &n)]
-        )
-    );
+    println!("{}", removed_line(name, nodes.len()));
     Ok(())
+}
+
+/// The line `destroy` ends with. Two sentences and not `node(s)`: the count is
+/// known, so the noun can agree with it.
+fn removed_line(name: &str, nodes: usize) -> String {
+    if nodes == 1 {
+        super::po::tf("cluster '{name}' removed (1 node)", &[("name", name)])
+    } else {
+        super::po::tf(
+            "cluster '{name}' removed ({n} nodes)",
+            &[("name", name), ("n", &nodes.to_string())],
+        )
+    }
 }
 
 /// `delete clusters <name>` on a cluster that has no nodes left.
@@ -2751,6 +2812,11 @@ pub(crate) enum ClusterState {
     Partial { running: usize, total: usize },
     /// Every node is running and the apiserver does not answer `/readyz` yet.
     Starting,
+    /// Every node is running, `kubeadm` never ran on the control-plane (it has
+    /// no `admin.conf`), and no `cluster create` is still at work on it: the
+    /// create died between booting the nodes and bootstrapping them. Nothing
+    /// will ever move it on — waiting is the wrong advice, `destroy` the right one.
+    Incomplete,
     /// The apiserver answers and not every node is `Ready`.
     NotReady { ready: usize, total: usize },
     /// Every node is `Ready` inside, and the apiserver does NOT answer at the
@@ -2769,6 +2835,7 @@ impl ClusterState {
             Self::Stopped => "stopped".into(),
             Self::Partial { running, total } => format!("partial {running}/{total}"),
             Self::Starting => "starting".into(),
+            Self::Incomplete => "incomplete".into(),
             Self::NotReady { ready, total } => format!("not-ready {ready}/{total}"),
             Self::Unreachable => "unreachable".into(),
             Self::Ready => "ready".into(),
@@ -2788,6 +2855,10 @@ impl ClusterState {
             ),
             Self::Starting => {
                 super::po::t("nodes running, apiserver not answering yet").to_string()
+            }
+            Self::Incomplete => {
+                super::po::t("its create stopped before kubeadm ran — nothing will bring it up")
+                    .to_string()
             }
             Self::NotReady { ready, total } => super::po::tf(
                 "apiserver answering, {ready}/{total} node(s) Ready",
@@ -2810,10 +2881,16 @@ struct ReadinessProbe {
     api: bool,
     /// The `kubectl get nodes --no-headers` lines (empty when `api` is false).
     node_lines: Vec<String>,
+    /// `/readyz` did not answer AND the node has no `/etc/kubernetes/admin.conf`
+    /// — `kubeadm init` never got as far as writing it. Only an explicit line
+    /// from the node sets this: a probe that could not run says nothing.
+    no_admin_conf: bool,
 }
 
 /// The marker [`probe_readiness`]'s script prints before the node list.
 const PROBE_API_OK: &str = "@readyz ok";
+/// What it prints instead when the apiserver is silent and kubeadm never ran.
+const PROBE_NO_ADMIN_CONF: &str = "@no admin.conf";
 
 /// One short look from INSIDE the control-plane node, with the
 /// `kubectl` and admin kubeconfig the node image already carries — the same
@@ -2824,7 +2901,8 @@ fn probe_readiness(cp: &Container) -> ReadinessProbe {
     let script = format!(
         "K='kubectl --kubeconfig=/etc/kubernetes/admin.conf --request-timeout=2s'; \
          if $K get --raw=/readyz >/dev/null 2>&1; then echo '{PROBE_API_OK}'; \
-         $K get nodes --no-headers 2>/dev/null; fi"
+         $K get nodes --no-headers 2>/dev/null; \
+         elif [ ! -e /etc/kubernetes/admin.conf ]; then echo '{PROBE_NO_ADMIN_CONF}'; fi"
     );
     let tag = format!(".probe-{}", std::process::id());
     let out = node_exec_capture_as(cp, &script, &tag)
@@ -2835,13 +2913,18 @@ fn probe_readiness(cp: &Container) -> ReadinessProbe {
 
 fn parse_readiness_probe(out: &str) -> ReadinessProbe {
     let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
-    let api = lines.next() == Some(PROBE_API_OK);
+    let first = lines.next();
+    let api = first == Some(PROBE_API_OK);
     let node_lines = if api {
         lines.map(str::to_string).collect()
     } else {
         Vec::new()
     };
-    ReadinessProbe { api, node_lines }
+    ReadinessProbe {
+        api,
+        node_lines,
+        no_admin_conf: first == Some(PROBE_NO_ADMIN_CONF),
+    }
 }
 
 /// The state from what was counted and what the probe saw. Pure: the whole
@@ -2853,11 +2936,15 @@ fn parse_readiness_probe(out: &str) -> ReadinessProbe {
 ///
 /// `host_api` is whether the kubeconfig address answered from this host:
 /// `None` when it was not tried (no kubeconfig, or not every node Ready yet).
+///
+/// `creating` is whether a `cluster create` of this cluster is still running:
+/// while it is, a node without `admin.conf` is on its way, not abandoned.
 fn classify(
     total: usize,
     running: usize,
     probe: Option<&ReadinessProbe>,
     host_api: Option<bool>,
+    creating: bool,
 ) -> ClusterState {
     if running == 0 {
         return ClusterState::Stopped;
@@ -2866,6 +2953,9 @@ fn classify(
         return ClusterState::Partial { running, total };
     }
     let Some(p) = probe.filter(|p| p.api) else {
+        if !creating && probe.is_some_and(|p| p.no_admin_conf) {
+            return ClusterState::Incomplete;
+        }
         return ClusterState::Starting;
     };
     let ready = p
@@ -2942,7 +3032,9 @@ pub(crate) fn observe(cluster: &str, nodes: &[Container]) -> ClusterState {
         .then(|| nodes.iter().find(|c| is_control_plane(c)))
         .flatten()
         .map(probe_readiness);
-    let inside = classify(nodes.len(), running, probe.as_ref(), None);
+    // Only asked when it can change the answer: a node without `admin.conf`.
+    let creating = probe.as_ref().is_some_and(|p| p.no_admin_conf) && create_in_progress(cluster);
+    let inside = classify(nodes.len(), running, probe.as_ref(), None, creating);
     if inside != ClusterState::Ready {
         return inside;
     }
@@ -2951,6 +3043,7 @@ pub(crate) fn observe(cluster: &str, nodes: &[Container]) -> ClusterState {
         running,
         probe.as_ref(),
         host_api_answers(cluster),
+        creating,
     )
 }
 
@@ -2969,6 +3062,14 @@ fn wait_ready(store: &Store, name: &str, timeout: Duration) -> Result<()> {
                 state.narration(),
                 t0.elapsed().as_secs()
             ));
+        }
+        if state == ClusterState::Incomplete {
+            return Err(Error::Invalid(super::po::tf(
+                "cluster '{name}' was never bootstrapped: its create stopped before kubeadm \
+                 ran, and starting its nodes again does not run it. Remove it with \
+                 `delonix cluster destroy {name}` and create it again",
+                &[("name", name)],
+            )));
         }
         if state == ClusterState::Ready {
             super::output::info(&super::po::tf(
@@ -3142,6 +3243,7 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
     // alignment (which the fixed-width `println!` did). Full names,
     // not abbreviated.
     let (mut shown, mut hidden) = (0usize, 0usize);
+    let mut incomplete: Vec<String> = Vec::new();
     let mut t = super::output::Table::new(&[
         "NAME",
         // Two different things share this list and they are not interchangeable:
@@ -3181,7 +3283,11 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
         shown += 1;
         // After the hide: a stopped cluster is never probed, and only a
         // cluster that is shown pays for the look inside its control-plane.
-        let state = observe(&name, &nodes).label();
+        let observed = observe(&name, &nodes);
+        if observed == ClusterState::Incomplete {
+            incomplete.push(name.clone());
+        }
+        let state = observed.label();
 
         // Apiserver port: the one published by the control-plane.
         let api = cp
@@ -3319,6 +3425,15 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
     }
 
     t.print();
+    for name in &incomplete {
+        println!(
+            "{}",
+            super::po::tf(
+                "{name}: its create stopped before kubeadm ran — `delonix cluster destroy {name}` removes it",
+                &[("name", name)],
+            )
+        );
+    }
     Ok(())
 }
 
@@ -3771,7 +3886,84 @@ mod tests {
         ReadinessProbe {
             api,
             node_lines: lines.iter().map(|l| l.to_string()).collect(),
+            no_admin_conf: false,
         }
+    }
+
+    /// The node of a create that died between booting it and `kubeadm init`.
+    fn never_bootstrapped() -> ReadinessProbe {
+        ReadinessProbe {
+            no_admin_conf: true,
+            ..probe(false, &[])
+        }
+    }
+
+    /// Measured 2026-12-14: a `cluster create` of an HA cluster died after its
+    /// first node, and `cluster ls` said `starting` for 12 hours. A node without
+    /// `admin.conf` is `incomplete` — unless the create is still running, when
+    /// it is the normal minute before `kubeadm init`. And only the node's own
+    /// line says so: a probe that could not run (no output) stays `starting`.
+    #[test]
+    fn a_create_that_died_before_kubeadm_is_incomplete_not_starting() {
+        assert_eq!(
+            classify(1, 1, Some(&never_bootstrapped()), None, false),
+            ClusterState::Incomplete
+        );
+        assert_eq!(
+            classify(1, 1, Some(&never_bootstrapped()), None, true),
+            ClusterState::Starting
+        );
+        assert_eq!(
+            classify(1, 1, Some(&probe(false, &[])), None, false),
+            ClusterState::Starting
+        );
+        assert_eq!(classify(1, 1, None, None, false), ClusterState::Starting);
+        // A stopped or partial cluster is answered by its counts, as before.
+        assert_eq!(
+            classify(2, 1, Some(&never_bootstrapped()), None, false),
+            ClusterState::Partial {
+                running: 1,
+                total: 2
+            }
+        );
+        assert_eq!(ClusterState::Incomplete.label(), "incomplete");
+        assert_eq!(
+            parse_readiness_probe("@no admin.conf\n"),
+            never_bootstrapped()
+        );
+    }
+
+    /// Whatever a dead create left behind, it does not count as one running:
+    /// no file, a pid that is not a number, and a pid that is not delonix.
+    #[test]
+    fn only_a_live_delonix_pid_keeps_a_create_in_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("c1");
+        assert!(!create_in_progress_in(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(CREATE_PID), "not-a-pid").unwrap();
+        assert!(!create_in_progress_in(&dir));
+        // pid 1 is alive and is never delonix.
+        std::fs::write(dir.join(CREATE_PID), "1").unwrap();
+        assert!(!create_in_progress_in(&dir));
+        {
+            let _m = CreateInProgress::mark_in(&dir).unwrap();
+            // The test binary is not called `delonix`, so the check stays
+            // false here: the file is there, and argv[0] is what decides.
+            assert!(dir.join(CREATE_PID).exists());
+            assert!(!create_in_progress_in(&dir));
+        }
+        assert!(
+            !dir.join(CREATE_PID).exists(),
+            "the marker goes when the create returns"
+        );
+    }
+
+    #[test]
+    fn destroy_says_node_or_nodes_never_node_s() {
+        assert_eq!(removed_line("gdg", 1), "cluster 'gdg' removed (1 node)");
+        assert_eq!(removed_line("gdg", 3), "cluster 'gdg' removed (3 nodes)");
+        assert!(!removed_line("gdg", 0).contains("(s)"));
     }
 
     /// The table behind the STATE column, row by row. `up` used to be
@@ -3782,41 +3974,59 @@ mod tests {
         let cp_ready = "gdg-control-plane Ready control-plane 5d v1.37.0";
         let w_not = "gdg-worker NotReady <none> 5d v1.37.0";
         let w_ready = "gdg-worker Ready <none> 5d v1.37.0";
-        assert_eq!(classify(2, 0, None, None), ClusterState::Stopped);
+        assert_eq!(classify(2, 0, None, None, false), ClusterState::Stopped);
         assert_eq!(
-            classify(2, 1, None, None),
+            classify(2, 1, None, None, false),
             ClusterState::Partial {
                 running: 1,
                 total: 2
             }
         );
         // Every container running and no answer: booting, not up.
-        assert_eq!(classify(2, 2, None, None), ClusterState::Starting);
+        assert_eq!(classify(2, 2, None, None, false), ClusterState::Starting);
         assert_eq!(
-            classify(2, 2, Some(&probe(false, &[])), None),
+            classify(2, 2, Some(&probe(false, &[])), None, false),
             ClusterState::Starting
         );
         assert_eq!(
-            classify(2, 2, Some(&probe(true, &[cp_ready, w_not])), None),
+            classify(2, 2, Some(&probe(true, &[cp_ready, w_not])), None, false),
             ClusterState::NotReady { ready: 1, total: 2 }
         );
         assert_eq!(
-            classify(2, 2, Some(&probe(true, &[cp_ready, w_ready])), None),
+            classify(2, 2, Some(&probe(true, &[cp_ready, w_ready])), None, false),
             ClusterState::Ready
         );
         // Ready inside, and this host's kubeconfig address does not answer:
         // the `kubectl` here would time out, so it is not `ready`.
         assert_eq!(
-            classify(2, 2, Some(&probe(true, &[cp_ready, w_ready])), Some(false)),
+            classify(
+                2,
+                2,
+                Some(&probe(true, &[cp_ready, w_ready])),
+                Some(false),
+                false
+            ),
             ClusterState::Unreachable
         );
         assert_eq!(
-            classify(2, 2, Some(&probe(true, &[cp_ready, w_ready])), Some(true)),
+            classify(
+                2,
+                2,
+                Some(&probe(true, &[cp_ready, w_ready])),
+                Some(true),
+                false
+            ),
             ClusterState::Ready
         );
         // A host failure never hides an inside one: not-ready stays not-ready.
         assert_eq!(
-            classify(2, 2, Some(&probe(true, &[cp_ready, w_not])), Some(false)),
+            classify(
+                2,
+                2,
+                Some(&probe(true, &[cp_ready, w_not])),
+                Some(false),
+                false
+            ),
             ClusterState::NotReady { ready: 1, total: 2 }
         );
     }
@@ -3827,18 +4037,18 @@ mod tests {
     fn a_node_kubectl_does_not_list_yet_counts_as_not_ready() {
         let cp_ready = "gdg-control-plane Ready control-plane 1m v1.37.0";
         assert_eq!(
-            classify(2, 2, Some(&probe(true, &[cp_ready])), None),
+            classify(2, 2, Some(&probe(true, &[cp_ready])), None, false),
             ClusterState::NotReady { ready: 1, total: 2 }
         );
         // An apiserver that answers with no nodes at all is 0/N, not ready.
         assert_eq!(
-            classify(1, 1, Some(&probe(true, &[])), None),
+            classify(1, 1, Some(&probe(true, &[])), None, false),
             ClusterState::NotReady { ready: 0, total: 1 }
         );
         // A cordoned node is Ready (the shared predicate), as in `cluster health`.
         let cordoned = "gdg-control-plane Ready,SchedulingDisabled control-plane 1m v1.37.0";
         assert_eq!(
-            classify(1, 1, Some(&probe(true, &[cordoned])), None),
+            classify(1, 1, Some(&probe(true, &[cordoned])), None, false),
             ClusterState::Ready
         );
     }
