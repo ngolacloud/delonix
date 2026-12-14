@@ -621,13 +621,22 @@ empty disk instead of the distro's cloud image. <code>scratch_floor_vmfile</code
 - an initrd with <code>GOLDEN_INITRD_MODULES</code>. These are virtio, plus <code>sd_mod</code>, <code>ahci</code> and <code>nvme</code> for the
   disks Proxmox and OpenStack attach;
 - <code>BOOT firmware</code>: grub for BIOS and UEFI.</p>
-<p>The golden recipe then runs on that disk as on a cloud image. Two steps are skipped, because the
-floor already has the golden's size and its partitions in order:
-- the <code>virt-resize</code> grow;
-- the grub reinstall after it.</p>
-<p>The floor needs network even with <code>--offline</code>, which keeps only the recipe off it. The manifest
-records <code>DELONIX_BASE_IMAGE=scratch (BOOTSTRAP &lt;distro&gt;:&lt;release&gt;)</code> and no base checksum.
-<code>vm-image.yml</code> passes the flag unless <code>from_scratch</code> is unticked.</p>
+<p>The golden recipe does not run on a disk: it is handed to the same builder as more lines of the
+floor's last stage (<code>vmfile::build_parsed_with</code>, ADR-0113 P3). <code>golden_groups</code> makes each of its
+operations one cached layer of the tree, run in a chroot after grub's packages, and the disk is
+made once, at the end. No <code>virt-customize</code> runs the recipe; the only appliance left writes grub to
+the disk and, on the rpm family, relabels SELinux, and it runs without a network. Two steps of the
+cloud-image path have nothing to do:
+- the <code>virt-resize</code> grow, because the floor already has the golden's size;
+- the grub reinstall after it, because the partitions are already in order.</p>
+<p>The floor needs network even with <code>--offline</code>. <code>--offline</code> keeps the recipe off it: its commands
+run in a network namespace with nothing in it. The offline k8s recipe reads the floor's codename
+and installed packages to fetch the guest agent's closure, so it builds the floor on its own first
+and reads that disk; the build with the recipe then stacks the floor's layers from the cache. The
+manifest records <code>DELONIX_BASE_IMAGE=scratch (BOOTSTRAP &lt;distro&gt;:&lt;release&gt;)</code> and no base
+checksum. <code>vm-image.yml</code> passes the flag unless <code>from_scratch</code> is unticked, and prepares the runner
+for the tree: a subordinate id range, <code>uidmap</code>, <code>fdisk</code>, and unprivileged user namespaces, which
+Ubuntu 24.04 restricts through AppArmor.</p>
 <p>A floor carries nothing the recipe does not name, so the k8s recipe names what a node calls on the
 host (<code>K8S_NODE_PACKAGES</code>: <code>iptables</code>, <code>nftables</code>, <code>open-iscsi</code>, <code>multipath-tools</code>, <code>xfsprogs</code>).
 Before, these came with the cloud image. They are roots of the verified archive download under

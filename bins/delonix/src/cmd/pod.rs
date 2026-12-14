@@ -1831,7 +1831,7 @@ fn port_forward(pod: &str, ports: &[String]) -> Result<()> {
         .map(|s| parse_port_forward_spec(s))
         .collect::<Result<_>>()?;
 
-    let exe = std::env::current_exe().map_err(|e| Error::Runtime {
+    let exe = delonix_node::own_exe().map_err(|e| Error::Runtime {
         context: "current_exe",
         message: e.to_string(),
     })?;

@@ -121,7 +121,7 @@ fn spawn_run_via_reexec(opts: &RunOpts) -> Result<()> {
             .open(&path)?;
         serde_json::to_writer(f, opts)?;
     }
-    let exe = std::env::current_exe().map_err(Error::Io)?;
+    let exe = delonix_node::own_exe().map_err(Error::Io)?;
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("__apirun")
         .arg(&path)
@@ -155,7 +155,7 @@ static REEXEC_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// idempotent 304 off "already running", and losing that text would turn a
 /// no-op into a 500.
 fn cli_verb_via_reexec(args: &[&str]) -> Result<()> {
-    let exe = std::env::current_exe().map_err(Error::Io)?;
+    let exe = delonix_node::own_exe().map_err(Error::Io)?;
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("container")
         .args(args)
@@ -1532,7 +1532,7 @@ fn finish_exec(execid: &str, code: i32) {
 /// `command` is a trailing var-arg that allows hyphens, so the user's argv needs
 /// no `--` guard.
 fn exec_command(rec: &ExecRecord) -> tokio::process::Command {
-    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("delonix"));
+    let exe = delonix_node::own_exe().unwrap_or_else(|_| std::path::PathBuf::from("delonix"));
     let mut cmd = tokio::process::Command::new(exe);
     cmd.arg("container").arg("exec");
     if rec.attach_stdin {

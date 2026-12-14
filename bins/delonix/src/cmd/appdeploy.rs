@@ -49,6 +49,7 @@ use std::process::{Command, Stdio};
 use delonix_model::{Error, Result};
 
 use super::environment::{Environment, KubeconfigFile};
+use super::manifest::{self, ManifestDoc};
 
 /// How long `helm --wait` is given before it gives up, in seconds. Generous on
 /// purpose: the first install pulls a PostgreSQL image, starts a StatefulSet,
@@ -57,32 +58,35 @@ const DEFAULT_TIMEOUT_SECS: u64 = 600;
 
 #[derive(clap::Subcommand, Debug)]
 pub enum AppCmd {
-    /// Build, deploy to a Kubernetes cluster and publish: one command, one public URL.
+    /// Deploy the project and publish it: on this node, or into a Kubernetes cluster.
     ///
-    /// Takes a project `delonix init` generated (one with `deploy/helm/` and a
-    /// `Dockerfile.prod`), finds a cluster whose control-plane answers — or
-    /// creates one — builds the production image into the nodes without a
-    /// registry, installs the chart, and holds a tunnel open on the public URL
-    /// it prints. Ctrl-C tears the tunnel down and leaves the deploy running.
+    /// With no `-e`, applies the project's `stack.yaml` on this node and opens
+    /// a tunnel to the port its service publishes. With `-e <environment>`
+    /// from `cluster.yaml` (or `--cluster`), builds the production image into
+    /// a cluster whose control-plane answers, installs the project's chart and
+    /// holds a tunnel open on the public URL it prints. `--no-tunnel` deploys
+    /// without publishing.
     Deploy {
-        /// Application name. Omit to read it from `deploy/helm/` in the project.
+        /// Application name. Omit to read it from the project: its `stack.yaml`, or `deploy/helm/` for a cluster.
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
         // The removed spelling, `app deploy <name>`: parsed, out of the help,
         // only to be refused with the `--name` one (as `cluster start` since #1264).
         #[arg(value_name = "NAME", hide = true)]
         positional: Option<String>,
-        /// Project directory (default: the current one).
+        /// Project directory. Default: the directory `--name` is registered at
+        /// (`app new`), else the current one.
         #[arg(short = 'd', long)]
         dir: Option<PathBuf>,
-        /// Cluster to deploy into. Omit to use the first healthy one, or create one.
+        /// A cluster to deploy into, instead of this node.
         #[arg(long)]
         cluster: Option<String>,
         /// Environment to deploy into: a `kind: Environment` document, by name.
         ///
-        /// It carries the cluster or kubeconfig, the namespace and the Helm
-        /// values of that target, so `-e staging` and `-e production` differ by
-        /// the manifest rather than by eight remembered flags.
+        /// Its `target` says where: `compose` (this node), `cluster` (the
+        /// default — with the cluster or kubeconfig, the namespace and the
+        /// Helm values, so `-e staging` and `-e production` differ by the
+        /// manifest rather than by eight remembered flags) or `vm`.
         #[arg(short = 'e', long = "env", value_name = "NAME")]
         env: Option<String>,
         /// Manifest the `-e` environment is read from (default: the project's
@@ -113,7 +117,7 @@ pub enum AppCmd {
         /// Tunnel provider.
         #[arg(long, default_value = "pinggy", value_parser = ["pinggy", "ngrok", "cloudflare"])]
         provider: String,
-        /// Refuse to create a cluster: fail instead when none is healthy.
+        /// With an Environment that says `target: cluster` alone: fail instead of creating a cluster when none is healthy.
         #[arg(long)]
         no_create_cluster: bool,
         /// A `--set` passed straight to Helm (repeatable).
@@ -129,10 +133,65 @@ pub enum AppCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Generate a project from a template and register it on this node.
+    ///
+    /// Writes what `-t` generates — `compose.yaml`, its `stack.yaml`, the
+    /// Dockerfiles — into `--dir` (default `./<name>`), and records the
+    /// application under its name so `app deploy --name`, `app ls` and
+    /// `app get` find it from anywhere. `delonix init -t` does the same in the
+    /// current directory.
+    New {
+        /// The template (`delonix stack init --template list` lists them).
+        #[arg(short = 't', long = "template", value_name = "TEMPLATE")]
+        template: String,
+        /// The application's name: lowercase letters, digits and inner hyphens.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Where to write the project. Default: `./<name>`.
+        #[arg(short = 'd', long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Overwrite files the template writes that already exist.
+        #[arg(long)]
+        force: bool,
+        /// The framework version the template pins (`-v`).
+        #[arg(short = 'v', long = "template-version", value_name = "VERSION")]
+        template_version: Option<String>,
+        /// Bring the services up right after (`compose up`).
+        #[arg(long)]
+        up: bool,
+        #[command(flatten)]
+        edge: super::scaffold::EdgeArgs,
+    },
+    /// The applications registered on this node.
+    #[command(visible_alias = "list")]
+    Ls,
+    /// One registered application: its directory, template and stack.
+    Get {
+        #[arg(long, value_name = "NAME")]
+        name: String,
+    },
+    /// Forget an application. The directory is never touched.
+    #[command(visible_alias = "remove")]
+    Rm {
+        #[arg(long, value_name = "NAME")]
+        name: String,
+    },
 }
 
 pub fn run(action: AppCmd) -> Result<()> {
     match action {
+        AppCmd::New {
+            template,
+            name,
+            dir,
+            force,
+            template_version,
+            up,
+            edge,
+        } => super::apps::new(template, name, dir, force, template_version, up, edge),
+        AppCmd::Ls => super::apps::ls(),
+        AppCmd::Get { name } => super::apps::get(&name),
+        AppCmd::Rm { name } => super::apps::rm(&name),
         AppCmd::Deploy {
             name,
             positional,
@@ -155,9 +214,25 @@ pub fn run(action: AppCmd) -> Result<()> {
             if let Some(p) = positional {
                 return Err(refuse_positional_name(&p));
             }
+            let dir = match (dir, &name) {
+                (Some(d), _) => d,
+                // ADR-0127 D4: a registered application is deployed from its
+                // own directory, wherever the command is run.
+                (None, Some(n)) => match super::apps::load(&super::util::state_root(), n)? {
+                    Some(rec) => {
+                        super::output::info(&super::po::tf(
+                            "application '{name}' is registered at {dir} — deploying it from there",
+                            &[("name", n), ("dir", &rec.dir.display().to_string())],
+                        ));
+                        rec.dir
+                    }
+                    None => PathBuf::from("."),
+                },
+                (None, None) => PathBuf::from("."),
+            };
             deploy(DeployOpts {
                 name,
-                dir: dir.unwrap_or_else(|| PathBuf::from(".")),
+                dir,
                 cluster,
                 env,
                 env_file,
@@ -309,7 +384,7 @@ fn resolve_project(o: &DeployOpts) -> Result<Project> {
 /// `delonix` happens to be first on `PATH` (an installed 0.2.0 next to a
 /// freshly built tree is exactly the mismatch the CLI inventory gate exists for).
 fn own_exe() -> PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("delonix"))
+    delonix_node::own_exe().unwrap_or_else(|_| PathBuf::from("delonix"))
 }
 
 /// Runs a command, streaming its output, and fails with the command line in the
@@ -711,7 +786,177 @@ fn free_port() -> Result<u16> {
     Ok(port)
 }
 
+/// Where this deploy goes (ADR-0127 D5).
+#[derive(Debug, PartialEq, Eq)]
+enum DeployTarget {
+    /// This node: the project's Stack, and a tunnel to it.
+    Local,
+    /// A Kubernetes cluster: the chart.
+    Cluster,
+    /// A VM from `vm.yaml`, named by the Environment that asked for it.
+    Vm(String),
+}
+
+/// `-e` decides when it is given (its Environment's `target`). Without it, a
+/// `--cluster` names a cluster; otherwise the deploy is local — the default
+/// since ADR-0127, which used to create a cluster when none was healthy.
+fn deploy_target(o: &DeployOpts) -> Result<DeployTarget> {
+    use super::environment::Target;
+    let Some(env) = &o.env else {
+        return Ok(if o.cluster.is_some() {
+            DeployTarget::Cluster
+        } else {
+            DeployTarget::Local
+        });
+    };
+    let path = match &o.env_file {
+        Some(f) => f.clone(),
+        None => default_env_file(&o.dir, env)?,
+    };
+    Ok(match super::environment::target_in(&path, env)? {
+        Target::Compose => DeployTarget::Local,
+        Target::Cluster => DeployTarget::Cluster,
+        Target::Vm => DeployTarget::Vm(env.clone()),
+    })
+}
+
+/// The flags only a cluster deploy reads, as the user would have typed them.
+fn cluster_only_flags(o: &DeployOpts) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for (given, flag) in [
+        (o.namespace.is_some(), "--namespace"),
+        (o.kubeconfig.is_some(), "--kubeconfig"),
+        (o.tag != "prod", "--tag"),
+        (o.engine != "delonix", "--engine"),
+        (o.no_create_cluster, "--no-create-cluster"),
+        (!o.set.is_empty(), "--set"),
+        (!o.values.is_empty(), "--values"),
+        (o.timeout != DEFAULT_TIMEOUT_SECS, "--timeout"),
+        (o.env.is_none() && o.env_file.is_some(), "--env-file"),
+    ] {
+        if given {
+            out.push(flag);
+        }
+    }
+    out
+}
+
+/// The host port the project's own service publishes: the one a tunnel can
+/// reach. The Pod named after the application first (a template's
+/// `container_name: __NAME__`), else the first Pod that publishes one.
+fn published_port(docs: &[ManifestDoc], name: &str) -> Option<u16> {
+    let port_of = |d: &ManifestDoc| -> Option<u16> {
+        d.spec["containers"]
+            .as_sequence()?
+            .iter()
+            .flat_map(|c| c["ports"].as_sequence().into_iter().flatten())
+            .find_map(|p| p["hostPort"].as_u64())
+            .and_then(|p| u16::try_from(p).ok())
+    };
+    let pods: Vec<&ManifestDoc> = docs
+        .iter()
+        .filter(|d| d.kind == super::kinds::POD)
+        .collect();
+    pods.iter()
+        .find(|d| d.metadata.name == name)
+        .and_then(|d| port_of(d))
+        .or_else(|| pods.iter().find_map(|d| port_of(d)))
+}
+
+/// The local deploy: `stack apply` of the project's `stack.yaml`, then a
+/// tunnel to the port its service publishes. The Stack itself never publishes
+/// (owner decision of 2026-12-13): a `stack apply` runs the application, and
+/// only a deploy puts it on the internet.
+fn deploy_local(o: &DeployOpts) -> Result<()> {
+    let flags = cluster_only_flags(o);
+    if !flags.is_empty() {
+        return Err(Error::Invalid(super::po::tf(
+            "app deploy: only a cluster deploy reads {flags}, and this one is local (no `-e`, or an Environment with `target: compose`) — deploy into a cluster with `-e <environment>` from cluster.yaml, or `--cluster <name>`",
+            &[("flags", &flags.join(", "))],
+        )));
+    }
+    let dir = o
+        .dir
+        .canonicalize()
+        .map_err(|e| Error::Invalid(format!("app deploy: {}: {e}", o.dir.display())))?;
+    let stack = dir.join("stack.yaml");
+    if !stack.is_file() {
+        return Err(Error::Invalid(super::po::tf(
+            "app deploy: {dir} has no stack.yaml — the local deploy applies the project's Stack (ADR-0127). `delonix app new` writes one; to deploy into a cluster instead, `-e <environment>` or `--cluster <name>`",
+            &[("dir", &dir.display().to_string())],
+        )));
+    }
+    let docs = manifest::load(&stack)?;
+    let name = super::stack::stack_name(&stack, o.name.as_deref());
+    let exe = own_exe();
+    println!("app '{name}' — {}", dir.display());
+    println!("{}", super::po::t("  target: this node (stack.yaml)"));
+    let stack_s = stack.to_string_lossy().into_owned();
+    step(
+        super::po::t("applying the stack"),
+        &exe,
+        &["stack", "apply", "-f", &stack_s],
+        Some(&dir),
+        o.dry_run,
+    )?;
+    if o.no_tunnel {
+        println!("{}", super::po::t("not published (--no-tunnel)."));
+        return Ok(());
+    }
+    let Some(port) = published_port(&docs, &name) else {
+        println!(
+            "{}",
+            super::po::tf(
+                "not published: no service of '{name}' publishes a host port for a tunnel to reach",
+                &[("name", &name)],
+            )
+        );
+        return Ok(());
+    };
+    let tunnel_name = format!("{name}-deploy");
+    let port_s = port.to_string();
+    step(
+        &format!("opening a {} tunnel to :{port}", o.provider),
+        &exe,
+        &[
+            "net",
+            "tunnel",
+            "expose",
+            &port_s,
+            "--name",
+            &tunnel_name,
+            "--provider",
+            &o.provider,
+        ],
+        None,
+        o.dry_run,
+    )?;
+    if o.dry_run {
+        return Ok(());
+    }
+    let (_, table) = capture(&exe, &["get", "gateway"])?;
+    let Some(url) = gateway_url(&table, &tunnel_name) else {
+        return Err(Error::Invalid(format!(
+            "app deploy: the tunnel '{tunnel_name}' came up with no public URL — `delonix get \
+             gateway` shows its state. Deploy without publishing with --no-tunnel"
+        )));
+    };
+    println!("published: {url}");
+    println!("  delonix delete gateway {tunnel_name}   # stop publishing");
+    Ok(())
+}
+
 fn deploy(o: DeployOpts) -> Result<()> {
+    match deploy_target(&o)? {
+        DeployTarget::Cluster => {}
+        DeployTarget::Local => return deploy_local(&o),
+        DeployTarget::Vm(env) => {
+            return Err(Error::Invalid(super::po::tf(
+                "app deploy: Environment '{env}' is `target: vm`, which is not built yet — deploy locally (no `-e`) or into a cluster (`target: cluster`)",
+                &[("env", &env)],
+            )))
+        }
+    }
     let exe = own_exe();
     let p = resolve_project(&o)?;
     println!("app '{}' — {}", p.name, p.dir.display());
@@ -732,7 +977,7 @@ fn deploy(o: DeployOpts) -> Result<()> {
     // what every step that would name one already tests for.
     let env_cluster = env.as_ref().and_then(|e| e.engine_cluster());
     let cluster = match (&env, env_cluster) {
-        (Some(_), None) => String::new(),
+        (Some(e), None) if !e.is_auto() => String::new(),
         _ => pick_cluster(&o, &exe, &p.name, o.cluster.as_ref().or(env_cluster))?,
     };
     // Where the deploy went, for the lines that report it: the cluster when
@@ -861,6 +1106,9 @@ fn deploy(o: DeployOpts) -> Result<()> {
         // thing --dry-run is for.
         (None, Some(e)) if o.dry_run && !e.is_engine_cluster() => {
             KubeconfigFile::borrowed(PathBuf::from("<the environment's kubeconfig>"))
+        }
+        (None, Some(e)) if e.is_auto() => {
+            KubeconfigFile::borrowed(super::kindmode::kubeconfig_path(&cluster))
         }
         (None, Some(e)) => super::environment::materialize(e)?,
         (None, None) => KubeconfigFile::borrowed(super::kindmode::kubeconfig_path(&cluster)),
@@ -1194,7 +1442,10 @@ mod tests {
         let cli = Cli::try_parse_from(["app", "deploy", "--name", "shop"]).unwrap();
         let AppCmd::Deploy {
             name, positional, ..
-        } = cli.cmd;
+        } = cli.cmd
+        else {
+            panic!("`app deploy` parsed as another verb");
+        };
         assert_eq!(name.as_deref(), Some("shop"));
         assert!(positional.is_none());
         let mut cmd = Cli::command();
@@ -1405,5 +1656,102 @@ mod tests {
         };
         let err = resolve_project(&o).unwrap_err().to_string();
         assert!(err.contains("several charts"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    fn opts(dir: &Path) -> DeployOpts {
+        DeployOpts {
+            name: None,
+            dir: dir.to_path_buf(),
+            cluster: None,
+            env: None,
+            env_file: None,
+            kubeconfig: None,
+            namespace: None,
+            tag: "prod".into(),
+            engine: "delonix".into(),
+            no_tunnel: false,
+            provider: "pinggy".into(),
+            no_create_cluster: false,
+            set: Vec::new(),
+            values: Vec::new(),
+            timeout: DEFAULT_TIMEOUT_SECS,
+            dry_run: true,
+        }
+    }
+
+    const ENVS: &str = "apiVersion: cluster.delonix.io/v1beta1\nkind: Environment\nmetadata: { name: here }\nspec: { target: compose }\n---\napiVersion: cluster.delonix.io/v1beta1\nkind: Environment\nmetadata: { name: lab }\nspec: { cluster: lab }\n---\napiVersion: cluster.delonix.io/v1beta1\nkind: Environment\nmetadata: { name: box }\nspec: { target: vm }\n";
+
+    /// ADR-0127 D5: no `-e` is local, `--cluster` names a cluster, and `-e`
+    /// goes where its Environment's `target` says — `cluster` when it says
+    /// none, as every Environment written before the field did.
+    #[test]
+    fn the_target_is_local_unless_a_cluster_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("cluster.yaml"), ENVS).unwrap();
+        let mut o = opts(dir.path());
+        assert_eq!(deploy_target(&o).unwrap(), DeployTarget::Local);
+        o.cluster = Some("lab".into());
+        assert_eq!(deploy_target(&o).unwrap(), DeployTarget::Cluster);
+        o.cluster = None;
+        for (env, want) in [
+            ("here", DeployTarget::Local),
+            ("lab", DeployTarget::Cluster),
+            ("box", DeployTarget::Vm("box".into())),
+        ] {
+            o.env = Some(env.into());
+            assert_eq!(deploy_target(&o).unwrap(), want, "-e {env}");
+        }
+    }
+
+    #[test]
+    fn a_local_deploy_refuses_the_cluster_flags_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = opts(dir.path());
+        assert!(cluster_only_flags(&o).is_empty());
+        o.namespace = Some("x".into());
+        o.set = vec!["a=b".into()];
+        o.tag = "v2".into();
+        assert_eq!(cluster_only_flags(&o), ["--namespace", "--tag", "--set"]);
+        let err = deploy_local(&o).unwrap_err().to_string();
+        assert!(
+            err.contains("only a cluster deploy reads --namespace, --tag, --set"),
+            "{err}"
+        );
+    }
+
+    /// The port a tunnel reaches: the application's own Pod first, else the
+    /// first Pod that publishes one.
+    #[test]
+    fn the_tunnel_reaches_the_applications_own_port() {
+        let pod = |name: &str, port: Option<u64>| ManifestDoc {
+            api_version: "core.delonix.io/v1beta1".into(),
+            kind: super::super::kinds::POD.into(),
+            metadata: manifest::Metadata {
+                name: name.into(),
+                namespace: None,
+                labels: Default::default(),
+                annotations: Default::default(),
+            },
+            spec: serde_yaml::from_str(&match port {
+                Some(p) => format!(
+                    "containers: [{{ image: x, ports: [{{ containerPort: 80, hostPort: {p} }}] }}]"
+                ),
+                None => "containers: [{ image: x }]".to_string(),
+            })
+            .unwrap(),
+        };
+        let docs = [
+            pod("app-redis", Some(6379)),
+            pod("app", Some(8080)),
+            pod("app-db", None),
+        ];
+        assert_eq!(published_port(&docs, "app"), Some(8080));
+        assert_eq!(published_port(&docs, "other"), Some(6379));
+        assert_eq!(published_port(&docs[2..], "app"), None);
     }
 }
