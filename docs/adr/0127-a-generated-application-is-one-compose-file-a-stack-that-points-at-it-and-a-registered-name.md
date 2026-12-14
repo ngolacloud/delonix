@@ -346,6 +346,29 @@ the API looks for `compose.yaml` beside the temporary file. `DeployApp` therefor
 the application's registered directory (`app deploy --name`), not through `ApplyStack`'s
 manifest. `CreateApp`, `DeployApp` and `StreamAppLogs` are the next part.
 
+## F7: the chart/translation gate (2026-12-14)
+
+`scripts/chart_parity.py` is D3's gate. Per template with a chart, it generates the project
+(isolated `DELONIX_ROOT`), runs `helm template` and `manifest convert --to k8s -f stack.yaml`,
+and records each difference as a sentence in `scripts/chart_parity_baseline.json`. It fails when
+a difference appears (drift) or disappears unrecorded (a gain to write down); a template with
+none is green, and its chart goes in the PR that switches `app deploy` to the translated YAML.
+The CI has no `helm`, so it is a local gate, like the ones that need the binary.
+
+The first measurement: 140 differences over the 8 templates, of five kinds —
+
+* objects only the chart renders: the `Service`, `Ingress`, `ConfigMap`, `PodDisruptionBudget`
+  and `ServiceAccount` of the application, and the chart's own database (django, laravel);
+* workloads only the translation renders: the compose services the chart leaves to the
+  cluster (redis, rabbitmq, the consumer/worker), and a `PersistentVolumeClaim` for every
+  top-level volume, the quality profile's included;
+* the readiness probe: an HTTP probe on `/api/v1/health/ready` in the chart, the compose
+  healthcheck's `exec` in the translation; and the liveness probe, which only the chart has;
+* the limits: the chart sets memory only, compose sets CPU too, and the go and rust charts ask
+  for twice the memory;
+* the claim names: `<project>_<key>` keeps parity with `compose up`, and `_` is not valid in a
+  Kubernetes name — the translation has to make it one.
+
 ## Phases
 
 | # | Delivers | Needs |
