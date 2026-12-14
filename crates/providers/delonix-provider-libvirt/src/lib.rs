@@ -2368,6 +2368,24 @@ fn refuse_bridged_forwards(cfg: &VmConfig) -> delonix_model::Result<()> {
     .into())
 }
 
+/// The DAC label of a rootless VM on `qemu:///system`: QEMU runs as the
+/// invoking uid/gid, the owner of the disks under its `$HOME`. **Pure.**
+///
+/// `relabel='yes'`, not `'no'`. With `'no'` libvirt hands QEMU nothing, and
+/// that includes the domain's private directory libvirt itself creates
+/// (`/var/lib/libvirt/qemu/domain-<id>-<name>/`, owned by the daemon's qemu
+/// user). Measured 2026-12-14 on Ubuntu 24.04 with libvirt 10.0 as shipped:
+/// every rootless nat VM failed to start with `Unable to read
+/// …/master-key.aes: Permission denied`, with or without published ports.
+/// Relabelling to the label is safe here because the label IS the files'
+/// owner: the user's disks, seed and serial log stay the user's, and libvirt
+/// gives back what it changed when the domain stops (`remember_owner`).
+fn rootless_dac_seclabel(uid: u32, gid: u32) -> String {
+    format!(
+        "  <seclabel type='static' model='dac' relabel='yes'>\n    <label>+{uid}:+{gid}</label>\n  </seclabel>\n"
+    )
+}
+
 /// What to add to a failed start whose cause is passt's AppArmor profile.
 ///
 /// Measured 2026-12-14 on Ubuntu 24.04 (the `passt` package, libvirt 10.0,
@@ -3614,17 +3632,12 @@ impl VmBackend for LibvirtBackend {
             }
         }
         // On `qemu:///system` the QEMU process runs as the `libvirt-qemu` user,
-        // which cannot read the overlay under a 0700 `$HOME`. A static DAC label
-        // pins QEMU to the invoking uid/gid (the disk owner) and `relabel='no'`
-        // keeps it from chown-ing the disk away from the user. This is what lets
-        // a rootless-owned disk boot under system libvirt (needed for NAT/bridge,
-        // the only modes with a host-reachable IP).
+        // which cannot read the overlay under a 0700 `$HOME`: see
+        // `rootless_dac_seclabel` for the label that lets it.
         if uri == "qemu:///system" && is_rootless() {
             // SAFETY: `getuid` and `getgid` take no arguments and have no preconditions.
             let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-            let sec = format!(
-                "  <seclabel type='static' model='dac' relabel='no'>\n    <label>+{uid}:+{gid}</label>\n  </seclabel>\n"
-            );
+            let sec = rootless_dac_seclabel(uid, gid);
             xml = xml.replace("</domain>\n", &format!("{sec}</domain>\n"));
         }
         let xml_path = vmdir.join(format!("{}.xml", cfg.name));
@@ -6333,6 +6346,20 @@ mod tests {
         refuse_forwards_without_passt(&c, true).unwrap();
         c.net_mode = Some("nat".into());
         refuse_forwards_without_passt(&c, false).unwrap();
+    }
+
+    /// A rootless VM on qemu:///system is labelled with the user's own
+    /// uid/gid AND relabelled: without the relabel libvirt never hands QEMU
+    /// its private directory, and no rootless nat VM starts on a stock libvirt.
+    #[test]
+    fn a_rootless_system_vm_is_relabelled_to_its_own_user() {
+        let sec = rootless_dac_seclabel(1000, 1001);
+        assert!(
+            sec.contains("model='dac'") && sec.contains("type='static'"),
+            "{sec}"
+        );
+        assert!(sec.contains("relabel='yes'"), "{sec}");
+        assert!(sec.contains("<label>+1000:+1001</label>"), "{sec}");
     }
 
     /// ADR-0130 P2c: a bridged VM cannot publish (the engine never learns its
