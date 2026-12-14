@@ -1,7 +1,8 @@
 # ADR-0133: Where a database runs and where its data lives — placement is declared, and a placement that cannot meet the declared guarantee is refused
 
-- **Status:** Proposed (2026-12-14) — nothing built; **P1–P6 all answered** on 2026-12-14. The
-  owner delegated them to the engineering judgement recorded below; each stays his to overturn.
+- **Status:** Accepted (2026-12-14, by the owner) — nothing built; **P1–P6 all answered** on
+  2026-12-14. The owner delegated them to the engineering judgement recorded below, and accepted
+  it; each stays his to overturn.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar
 - **Extends:** ADR-0131 (`DatabaseServer`, `Database`, `DatabasePooler` — this ADR adds two

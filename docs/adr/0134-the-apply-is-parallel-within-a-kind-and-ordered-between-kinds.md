@@ -1,7 +1,8 @@
 # ADR-0134: The apply is parallel within a Kind and ordered between Kinds — with a budget, and self-healing by repetition
 
-- **Status:** Proposed (2026-12-14) — nothing built; **O1–O6 all answered** on 2026-12-14. The
-  owner delegated them to the engineering judgement recorded below; each stays his to overturn.
+- **Status:** Accepted (2026-12-14, by the owner) — nothing built; **O1–O6 all answered** on
+  2026-12-14. The owner delegated them to the engineering judgement recorded below, and accepted
+  it; each stays his to overturn.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0088 A5 (the per-stack apply lock, which already exists), ADR-0021 (a pull

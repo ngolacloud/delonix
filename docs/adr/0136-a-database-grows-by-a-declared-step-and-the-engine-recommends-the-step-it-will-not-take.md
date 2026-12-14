@@ -37,7 +37,8 @@ Three things were already true before this ADR, and they are what makes the answ
 
 One defect surfaced while measuring this, and it is fixed separately rather than here:
 `sharding.workers.count` was named in no update class, so by ADR-0115 §3 it fell to `Replace` —
-**growing** the shard count was classified as destroying the server. It is now `grow-only`.
+**growing** the shard count was classified as destroying the server. It is `grow-only` as of
+PR #1450, which carries that correction and nothing else.
 
 ## Decision
 

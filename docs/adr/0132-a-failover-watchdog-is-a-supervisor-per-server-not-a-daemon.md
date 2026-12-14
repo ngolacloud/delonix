@@ -1,7 +1,7 @@
 # ADR-0132: A failover watchdog is a supervisor per server, not a daemon — and it fences by the address it owns
 
-- **Status:** Proposed (2026-12-14) — nothing built; **W1–W6 all answered** by the owner on
-  2026-12-14 and written into the decision below.
+- **Status:** Accepted (2026-12-14, by the owner) — nothing built; **W1–W6 all answered** by the
+  owner on 2026-12-14 and written into the decision below.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0021 (the pull reconciler — opt-in and daemonless; of a resident `watch`
