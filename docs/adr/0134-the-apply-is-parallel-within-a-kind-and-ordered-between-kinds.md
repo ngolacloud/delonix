@@ -1,6 +1,7 @@
 # ADR-0134: The apply is parallel within a Kind and ordered between Kinds — with a budget, and self-healing by repetition
 
-- **Status:** Proposed (2026-12-14) — written for the owner to decide; nothing built.
+- **Status:** Proposed (2026-12-14) — nothing built; **O1–O6 all answered** on 2026-12-14. The
+  owner delegated them to the engineering judgement recorded below; each stays his to overturn.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0088 A5 (the per-stack apply lock, which already exists), ADR-0021 (a pull
@@ -126,24 +127,38 @@ name rather than leaving the contradiction in prose.
 `Image` with `spec.build` therefore stays sequential until it has a build cache (ADR-0122 is the
 groundwork), which is the honest ordering: make the work repeatable, then make it parallel.
 
-## Open decisions — the owner's
+## Decisions answered
 
-- **O1 — the default width.** Workers = CPU count, half of it, or a number the regulator sets
-  from load? Recommended: the regulator, with a conservative floor, because this engine already
-  runs beside databases and VMs that own their own cores.
-- **O2 — is the budget per host or per stack?** Recommended: per host. Per stack is simpler and
-  reintroduces exactly the unbounded case measured above.
-- **O3 — `parallel_within_kind` per Kind, or a single engine-wide switch** with a short
-  exclusion list? The per-Kind fact is more rows to maintain; the switch is one place to get
-  wrong.
-- **O4 — which Kinds start parallel.** Recommended: `Volume`, `Network`, `Secret`, `Config` —
-  the wide, independent, provably idempotent ones — and nothing else in the first slice.
-- **O5 — does `plan` become parallel too?** It only reads, so it is the cheap win; but a parallel
-  read against a live host is also the first thing to produce a flaky gate.
-- **O6 — ordering of output.** Parallel work finishes out of order, and this repo has decided
-  that elegant output is a product feature. Buffer per document and print in document order, or
-  stream as it happens? Recommended: document order, because a plan a person reads twice must
-  read the same twice.
+Answered 2026-12-14 on the owner's instruction, and written into the decision above. **O3** and
+**O5** had no recommendation; their reasoning is spelled out.
+
+- **O1 — the width comes from the regulator (ADR-0129), with a conservative floor.** A constant
+  cannot be right on both a 4-core node carrying a database's I/O and a 64-core host, and this
+  engine already runs beside workloads that own their cores. The floor exists so that a regulator
+  that is unconfigured, or wrong, still leaves the apply working — degraded to sequential, never
+  stopped.
+- **O2 — one budget per host.** Per stack is simpler and reintroduces precisely the unbounded case
+  this ADR measured: the apply lock is per stack, so ten stacks already run together, and a
+  per-stack budget would multiply by ten instead of dividing among them.
+- **O3 — `parallel_within_kind` is a per-Kind fact, not an engine-wide switch.** The Kind table is
+  this repo's single source of truth and every other fact about a Kind lives in it, derived into
+  the lists rather than repeated. A switch plus an exclusion list is a second place to be wrong,
+  and the gate that pairs parallelism with idempotency needs a per-Kind answer regardless — so the
+  switch would not even remove the column, only hide it. The cost is one more row to answer, which
+  is the cost this repo already pays for every invariant it keeps.
+- **O4 — `Volume`, `Network`, `Secret` and `Config` start parallel**, and nothing else in the
+  first slice: wide, independent, and provably idempotent. Every other Kind stays `false` until it
+  earns otherwise.
+- **O5 — `plan` does not become parallel in the first slice.** It is the tempting one, because it
+  only reads and the win is free of apply semantics. It is also where a flaky gate would come
+  from: the plan output is compared byte-for-byte by gates in this repo, and a parallel read
+  against a live host is the first thing to make that comparison intermittent. The order is
+  therefore: make the apply parallel and deterministic (O-F4, O-F5), prove the output is identical
+  at any width, and only then consider the read side — with the measurement from O-F4 to say
+  whether it is even worth it.
+- **O6 — output in document order**, buffered per document rather than streamed as work finishes.
+  This repo has decided that elegant output is a product feature, and a plan a person reads twice
+  must read the same twice.
 
 ## Phases
 
