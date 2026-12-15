@@ -1,7 +1,15 @@
 # ADR-0087: One generic resource service on the node socket, not a service per Kind
 
-- **Status:** Accepted (2026-11-03, by the owner's catalog brief) — decided here; built in
-  campaign phase 6. Supersedes the per-Kind service design and names the `buf breaking`
+- **Status:** Accepted (2026-11-03, by the owner's catalog brief) — decided here.
+  **Measured 2026-12-15: «built in campaign phase 6» is FALSE for the two decisions that carry
+  the ADR.** There is no `ResourceService` anywhere — not one line in `proto/**` and not one in
+  `crates/**` or `bins/**` (D1) — and the eleven per-Kind services D2 retires are all still
+  declared: `AppService`, `ContainerService`, `ImageService`, `NetworkService`, `NodeService`,
+  `OperationService`, `PodService`, `StackService`, `StorageService`, `VirtualMachineService`,
+  `VolumeService`. What DOES exist of this ADR: the `ErrorDetail` message
+  (`proto/delonix/node/v1/common.proto:129`, carried in `operations.proto:56`) for D5, and the
+  `SO_PEERCRED` unix path of `activation.rs` that D6 builds on — D6's own namespace
+  authorization is not measured here. Supersedes the per-Kind service design and names the `buf breaking`
   exception it needs. Implements ADR-0003 (capability model) at the socket.
 - **Date:** 2026-11-03
 - **Deciders:** Walter Angolar
