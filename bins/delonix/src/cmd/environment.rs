@@ -76,8 +76,9 @@ pub(crate) enum Target {
     /// an Environment written before `target` existed keeps its meaning.
     #[default]
     Cluster,
-    /// A VM booted from the project's `vm.yaml`, the Stack applied inside it.
-    /// Not built yet: `app deploy` refuses it by name.
+    /// A VM booted from the image the project's `vm.yaml` builds, publishing
+    /// the port the application listens on (ADR-0130 D4) — the native image,
+    /// not the engine inside the VM (owner decision of 2026-12-13).
     Vm,
 }
 

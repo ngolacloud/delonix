@@ -966,11 +966,17 @@ fn deploy_local(o: &DeployOpts) -> Result<()> {
         );
         return Ok(());
     };
+    open_tunnel(o, &exe, &name, port)
+}
+
+/// The tunnel of a deploy on this node — the local target and the VM one — to
+/// `localhost:<port>`, and the public URL it came up with.
+fn open_tunnel(o: &DeployOpts, exe: &Path, name: &str, port: u16) -> Result<()> {
     let tunnel_name = format!("{name}-deploy");
     let port_s = port.to_string();
     step(
         &format!("opening a {} tunnel to :{port}", o.provider),
-        &exe,
+        exe,
         &[
             "net",
             "tunnel",
@@ -987,7 +993,7 @@ fn deploy_local(o: &DeployOpts) -> Result<()> {
     if o.dry_run {
         return Ok(());
     }
-    let (_, table) = capture(&exe, &["get", "gateway"])?;
+    let (_, table) = capture(exe, &["get", "gateway"])?;
     let Some(url) = gateway_url(&table, &tunnel_name) else {
         return Err(Error::Invalid(format!(
             "app deploy: the tunnel '{tunnel_name}' came up with no public URL — `delonix get \
@@ -999,16 +1005,294 @@ fn deploy_local(o: &DeployOpts) -> Result<()> {
     Ok(())
 }
 
+/// The image a `target: vm` deploy boots: the project's `vm.yaml`, the tag of
+/// the image it declares, and the paths that image copies in from the project.
+#[derive(Debug)]
+struct VmImageSpec {
+    file: PathBuf,
+    tag: String,
+    sources: Vec<PathBuf>,
+}
+
+/// Reads the project's `vm.yaml` (ADR-0130 D4, step 1).
+///
+/// One image is the image. Several are narrowed to the one keyed by the
+/// application's name, and refused by name otherwise: guessing which of two
+/// images is "the application" is how a deploy boots the wrong one.
+fn vm_image_of(dir: &Path, name: &str) -> Result<VmImageSpec> {
+    let file = dir.join("vm.yaml");
+    if !file.is_file() {
+        return Err(Error::Invalid(super::po::tf(
+            "app deploy: {dir} has no vm.yaml — the `target: vm` deploy boots the image the project's vm.yaml builds (ADR-0130 D4); the service templates (nginx, haproxy, httpd, odoo, wordpress) ship none",
+            &[("dir", &dir.display().to_string())],
+        )));
+    }
+    let spec = super::vmspec::parse(&std::fs::read_to_string(&file)?, None)?;
+    let (key, img) = match spec.images.len() {
+        1 => spec.images.iter().next().expect("one image"),
+        _ => spec.images.get_key_value(name).ok_or_else(|| {
+            let known: Vec<&str> = spec.images.keys().map(String::as_str).collect();
+            Error::Invalid(super::po::tf(
+                "app deploy: vm.yaml declares several images ({known}) and none is named '{name}' — the `target: vm` deploy boots the application's own image",
+                &[("known", &known.join(", ")), ("name", name)],
+            ))
+        })?,
+    };
+    let tag = img.tag.clone().ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "app deploy: image '{name}' of vm.yaml has no `tag:` — the VM is created from the image by its tag",
+            &[("name", key)],
+        ))
+    })?;
+    let sources = img
+        .files
+        .iter()
+        .map(|f| f.src.as_str())
+        .chain(img.cloud_init.as_deref())
+        .map(|s| dir.join(s))
+        .collect();
+    Ok(VmImageSpec { file, tag, sources })
+}
+
+/// The port the application LISTENS on: the `containerPort` of its own Pod, the
+/// same port the native service binds inside the VM (ADR-0130 D4, step 2). The
+/// Pod named after the application first, else the first Pod that declares one.
+fn container_port(docs: &[ManifestDoc], name: &str) -> Option<u16> {
+    let port_of = |d: &ManifestDoc| -> Option<u16> {
+        d.spec["containers"]
+            .as_sequence()?
+            .iter()
+            .flat_map(|c| c["ports"].as_sequence().into_iter().flatten())
+            .find_map(|p| p["containerPort"].as_u64())
+            .and_then(|p| u16::try_from(p).ok())
+    };
+    let pods: Vec<&ManifestDoc> = docs
+        .iter()
+        .filter(|d| d.kind == super::kinds::POD)
+        .collect();
+    pods.iter()
+        .find(|d| d.metadata.name == name)
+        .and_then(|d| port_of(d))
+        .or_else(|| pods.iter().find_map(|d| port_of(d)))
+}
+
+/// Whether a VM's canonical published ports (`addr:hostPort:guestPort/proto`)
+/// carry `port` on the host to `port` in the guest, over TCP — whatever the
+/// bind address, since `0.0.0.0` reaches `localhost` too.
+fn publishes(ports: &[String], port: u16) -> bool {
+    ports.iter().any(|spec| {
+        let (map, proto) = spec.split_once('/').unwrap_or((spec, "tcp"));
+        let mut parts = map.rsplitn(3, ':');
+        let guest = parts.next().and_then(|p| p.parse::<u16>().ok());
+        let host = parts.next().and_then(|p| p.parse::<u16>().ok());
+        proto == "tcp" && guest == Some(port) && host == Some(port)
+    })
+}
+
+/// What this node already holds of the VM `<name>`: read once, then planned on.
+#[derive(Debug)]
+struct VmFacts {
+    live: bool,
+    disk: String,
+    /// What the running boot publishes.
+    boot_ports: Vec<String>,
+    /// What the next boot publishes, a pending change included.
+    next_ports: Vec<String>,
+}
+
+/// The steps of a `target: vm` deploy, as `delonix` argument lists (ADR-0130
+/// D4): build the image unless it is built, then create the VM — or start it,
+/// or leave a running one be. Pure, so every branch is a test.
+///
+/// A VM that exists and does not publish the port, or boots another disk, is
+/// refused by name rather than replaced: it is the operator's, and a deploy
+/// that destroys a disk to make its plan fit is the failure ADR-0120 exists for.
+fn vm_steps(
+    name: &str,
+    img: &VmImageSpec,
+    image_disk: Option<&str>,
+    port: Option<u16>,
+    vm: Option<&VmFacts>,
+) -> Result<Vec<(String, Vec<String>)>> {
+    let mut steps = Vec::new();
+    if image_disk.is_none() {
+        let missing: Vec<String> = img
+            .sources
+            .iter()
+            .filter(|p| !p.exists())
+            .map(|p| p.display().to_string())
+            .collect();
+        if !missing.is_empty() {
+            return Err(Error::Invalid(super::po::tf(
+                "app deploy: vm.yaml copies {paths} into the image, and nothing has written it yet — the comment at the top of {file} names the step that does (`make dist`, `pnpm vmdist`, …)",
+                &[("paths", &missing.join(", ")), ("file", &img.file.display().to_string())],
+            )));
+        }
+        let dir = img.file.parent().unwrap_or(Path::new("."));
+        steps.push((
+            super::po::tf("building the VM image {tag}", &[("tag", &img.tag)]),
+            vec![
+                "vm".into(),
+                "image".into(),
+                "build".into(),
+                "-f".into(),
+                img.file.display().to_string(),
+                "-t".into(),
+                img.tag.clone(),
+                dir.display().to_string(),
+            ],
+        ));
+    }
+    let publish = port.map(|p| format!("127.0.0.1:{p}:{p}"));
+    let Some(vm) = vm else {
+        let mut args: Vec<String> = vec![
+            "vm".into(),
+            "create".into(),
+            name.into(),
+            "--disk".into(),
+            img.tag.clone(),
+        ];
+        if let Some(spec) = &publish {
+            args.extend(["--publish".into(), spec.clone()]);
+        }
+        steps.push((
+            super::po::tf("creating the VM {name}", &[("name", name)]),
+            args,
+        ));
+        return Ok(steps);
+    };
+    if let Some(disk) = image_disk {
+        if vm.disk != disk {
+            return Err(Error::Invalid(super::po::tf(
+                "app deploy: the VM '{name}' exists and boots {disk}, not the image {tag} — `delonix vm destroy {name}` lets the deploy create it from the image",
+                &[("name", name), ("disk", &vm.disk), ("tag", &img.tag)],
+            )));
+        }
+    }
+    if let (Some(p), Some(spec)) = (port, &publish) {
+        let now = if vm.live {
+            &vm.boot_ports
+        } else {
+            &vm.next_ports
+        };
+        if !publishes(now, p) {
+            let pending = vm.live && publishes(&vm.next_ports, p);
+            let port_s = p.to_string();
+            return Err(Error::Invalid(if pending {
+                super::po::tf(
+                    "app deploy: the VM '{name}' publishes port {port} from its next boot, and it is running without it — `delonix vm restart {name}`",
+                    &[("name", name), ("port", &port_s)],
+                )
+            } else {
+                super::po::tf(
+                    "app deploy: the VM '{name}' exists and does not publish port {port}, the one the application listens on — `delonix vm update {name} --publish-add {spec}` records it for the VM's next boot",
+                    &[("name", name), ("port", &port_s), ("spec", spec)],
+                )
+            }));
+        }
+    }
+    if !vm.live {
+        steps.push((
+            super::po::tf("starting the VM {name}", &[("name", name)]),
+            vec!["vm".into(), "start".into(), name.into()],
+        ));
+    }
+    Ok(steps)
+}
+
+/// The VM deploy (ADR-0127 D5, ADR-0130 D4): the image the project's `vm.yaml`
+/// builds, a VM `<name>` booted from it that publishes the port the application
+/// listens on, and the tunnel to that port — the native image, not the engine
+/// inside the VM (owner decision of 2026-12-13).
+fn deploy_vm(o: &DeployOpts, env: &str) -> Result<()> {
+    let flags = cluster_only_flags(o);
+    if !flags.is_empty() {
+        return Err(Error::Invalid(super::po::tf(
+            "app deploy: only a cluster deploy reads {flags}, and Environment '{env}' is `target: vm` — drop them, or deploy into a cluster with an Environment that says `target: cluster`",
+            &[("flags", &flags.join(", ")), ("env", env)],
+        )));
+    }
+    let dir = o
+        .dir
+        .canonicalize()
+        .map_err(|e| Error::Invalid(format!("app deploy: {}: {e}", o.dir.display())))?;
+    let stack = dir.join("stack.yaml");
+    if !stack.is_file() {
+        return Err(Error::Invalid(super::po::tf(
+            "app deploy: {dir} has no stack.yaml — the `target: vm` deploy reads the port the application listens on from its Pod there (ADR-0130 D4)",
+            &[("dir", &dir.display().to_string())],
+        )));
+    }
+    let docs = manifest::load(&stack)?;
+    let name = super::stack::stack_name(&stack, o.name.as_deref());
+    let img = vm_image_of(&dir, &name)?;
+    let port = container_port(&docs, &name);
+    let root = super::util::state_root();
+    let store = super::vmimage::VmImageStore::open(&root)?;
+    let image_disk = store
+        .get(&img.tag)
+        .is_ok()
+        .then(|| super::vm::resolve_image_ref(&store, &img.tag).0);
+    let vm = delonix_vm::list(&root)?
+        .into_iter()
+        .find(|v| v.name == name)
+        .map(|v| VmFacts {
+            live: v.is_live(),
+            boot_ports: v.boot.published_ports.clone(),
+            next_ports: v.next_published_ports().to_vec(),
+            disk: v.disk,
+        });
+    let steps = vm_steps(&name, &img, image_disk.as_deref(), port, vm.as_ref())?;
+    let exe = own_exe();
+    println!("app '{name}' — {}", dir.display());
+    println!(
+        "{}",
+        super::po::tf(
+            "  target: the VM '{name}' (Environment '{env}'), from the image {tag} of vm.yaml",
+            &[("name", &name), ("env", env), ("tag", &img.tag)],
+        )
+    );
+    if image_disk.is_some() {
+        println!(
+            "{}",
+            super::po::tf(
+                "  image {tag} is already built — `delonix vm image rm {tag}` to rebuild it",
+                &[("tag", &img.tag)],
+            )
+        );
+    }
+    if vm.as_ref().is_some_and(|v| v.live) {
+        println!(
+            "{}",
+            super::po::tf("  the VM {name} is already running", &[("name", &name)])
+        );
+    }
+    for (label, args) in &steps {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        step(label, &exe, &args, Some(&dir), o.dry_run)?;
+    }
+    if o.no_tunnel {
+        println!("{}", super::po::t("not published (--no-tunnel)."));
+        return Ok(());
+    }
+    let Some(port) = port else {
+        println!(
+            "{}",
+            super::po::tf(
+                "not published: no Pod of '{name}' declares the port the application listens on",
+                &[("name", &name)],
+            )
+        );
+        return Ok(());
+    };
+    open_tunnel(o, &exe, &name, port)
+}
+
 fn deploy(o: DeployOpts) -> Result<()> {
     match deploy_target(&o)? {
         DeployTarget::Cluster => {}
         DeployTarget::Local => return deploy_local(&o),
-        DeployTarget::Vm(env) => {
-            return Err(Error::Invalid(super::po::tf(
-                "app deploy: Environment '{env}' is `target: vm`, which is not built yet — deploy locally (no `-e`) or into a cluster (`target: cluster`)",
-                &[("env", &env)],
-            )))
-        }
+        DeployTarget::Vm(env) => return deploy_vm(&o, &env),
     }
     let exe = own_exe();
     let p = resolve_project(&o)?;
@@ -1871,5 +2155,173 @@ mod target_tests {
         assert_eq!(published_port(&docs, "app"), Some(8080));
         assert_eq!(published_port(&docs, "other"), Some(6379));
         assert_eq!(published_port(&docs[2..], "app"), None);
+    }
+
+    /// ADR-0130 D4, step 1: the image is the one `vm.yaml` declares, by its
+    /// tag, with the paths it copies in; and a project with no `vm.yaml` is
+    /// refused by name.
+    #[test]
+    fn the_vm_target_reads_the_image_off_vm_yaml() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = vm_image_of(dir.path(), "app").unwrap_err().to_string();
+        assert!(err.contains("has no vm.yaml"), "{err}");
+        std::fs::write(
+            dir.path().join("vm.yaml"),
+            "images:\n  app:\n    tag: app:latest\n    files: [{ src: dist, dst: /srv/app }]\n    cloud_init: ci/user-data\n",
+        )
+        .unwrap();
+        let img = vm_image_of(dir.path(), "other").unwrap();
+        assert_eq!(img.tag, "app:latest");
+        assert_eq!(
+            img.sources,
+            [dir.path().join("dist"), dir.path().join("ci/user-data")]
+        );
+        std::fs::write(
+            dir.path().join("vm.yaml"),
+            "images:\n  web:\n    tag: w:1\n  db:\n    tag: d:1\n",
+        )
+        .unwrap();
+        assert_eq!(vm_image_of(dir.path(), "web").unwrap().tag, "w:1");
+        let err = vm_image_of(dir.path(), "app").unwrap_err().to_string();
+        assert!(err.contains("several images (db, web)"), "{err}");
+        std::fs::write(dir.path().join("vm.yaml"), "images:\n  app: {}\n").unwrap();
+        let err = vm_image_of(dir.path(), "app").unwrap_err().to_string();
+        assert!(err.contains("has no `tag:`"), "{err}");
+    }
+
+    /// The VM publishes the port the application LISTENS on — the
+    /// `containerPort`, not the host port compose maps it to.
+    #[test]
+    fn the_vm_publishes_the_port_the_application_listens_on() {
+        let pod = |name: &str, ports: &str| ManifestDoc {
+            api_version: "core.delonix.io/v1beta1".into(),
+            kind: super::super::kinds::POD.into(),
+            metadata: manifest::Metadata {
+                name: name.into(),
+                namespace: None,
+                labels: Default::default(),
+                annotations: Default::default(),
+            },
+            spec: serde_yaml::from_str(&format!("containers: [{{ image: x, ports: {ports} }}]"))
+                .unwrap(),
+        };
+        let docs = [
+            pod("app-redis", "[{ containerPort: 6379 }]"),
+            pod("app", "[{ containerPort: 8000, hostPort: 18000 }]"),
+        ];
+        assert_eq!(container_port(&docs, "app"), Some(8000));
+        assert_eq!(container_port(&docs, "other"), Some(6379));
+        assert_eq!(container_port(&docs[..0], "app"), None);
+    }
+
+    #[test]
+    fn a_published_port_is_matched_on_both_sides_and_tcp() {
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(publishes(&p(&["127.0.0.1:8000:8000/tcp"]), 8000));
+        assert!(publishes(&p(&["0.0.0.0:8000:8000/tcp"]), 8000));
+        assert!(publishes(&p(&["[::1]:8000:8000/tcp"]), 8000));
+        assert!(!publishes(&p(&["127.0.0.1:8080:8000/tcp"]), 8000));
+        assert!(!publishes(&p(&["127.0.0.1:8000:8000/udp"]), 8000));
+        assert!(!publishes(&[], 8000));
+    }
+
+    fn image(dir: &Path) -> VmImageSpec {
+        VmImageSpec {
+            file: dir.join("vm.yaml"),
+            tag: "app:latest".into(),
+            sources: vec![dir.join("dist")],
+        }
+    }
+
+    fn line(steps: &[(String, Vec<String>)]) -> Vec<String> {
+        steps.iter().map(|(_, a)| a.join(" ")).collect()
+    }
+
+    /// ADR-0130 D4 on a node that holds neither: build, then create with the
+    /// port published on 127.0.0.1 — and a build whose inputs nothing has
+    /// written yet is refused before it runs, naming them.
+    #[test]
+    fn a_first_vm_deploy_builds_the_image_and_creates_the_vm() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = image(dir.path());
+        let err = vm_steps("app", &img, None, Some(8000), None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("copies") && err.contains("dist"), "{err}");
+        std::fs::create_dir(dir.path().join("dist")).unwrap();
+        let steps = vm_steps("app", &img, None, Some(8000), None).unwrap();
+        let d = dir.path().display();
+        assert_eq!(
+            line(&steps),
+            [
+                format!("vm image build -f {d}/vm.yaml -t app:latest {d}"),
+                "vm create app --disk app:latest --publish 127.0.0.1:8000:8000".to_string(),
+            ]
+        );
+        // Built already: no build, and nothing it copies is looked for.
+        std::fs::remove_dir(dir.path().join("dist")).unwrap();
+        let steps = vm_steps("app", &img, Some("/s/app.qcow2"), None, None).unwrap();
+        assert_eq!(line(&steps), ["vm create app --disk app:latest"]);
+    }
+
+    /// A VM that exists is started, or left running — and refused by name,
+    /// never replaced, when it does not publish the port or boots another disk.
+    #[test]
+    fn an_existing_vm_is_started_or_refused_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = image(dir.path());
+        let disk = Some("/s/app.qcow2");
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let vm = |live: bool, boot: &[&str], next: &[&str]| VmFacts {
+            live,
+            disk: "/s/app.qcow2".into(),
+            boot_ports: p(boot),
+            next_ports: p(next),
+        };
+        let ok = ["127.0.0.1:8000:8000/tcp"];
+        let stopped = vm(false, &ok, &ok);
+        assert_eq!(
+            line(&vm_steps("app", &img, disk, Some(8000), Some(&stopped)).unwrap()),
+            ["vm start app"]
+        );
+        let running = vm(true, &ok, &ok);
+        assert!(vm_steps("app", &img, disk, Some(8000), Some(&running))
+            .unwrap()
+            .is_empty());
+        let err = vm_steps("app", &img, disk, Some(8000), Some(&vm(false, &[], &[])))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--publish-add 127.0.0.1:8000:8000"), "{err}");
+        let err = vm_steps("app", &img, disk, Some(8000), Some(&vm(true, &[], &ok)))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("vm restart app"), "{err}");
+        let err = vm_steps(
+            "app",
+            &img,
+            Some("/s/other.qcow2"),
+            Some(8000),
+            Some(&running),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("boots /s/app.qcow2, not the image app:latest"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_vm_deploy_refuses_the_cluster_flags_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = opts(dir.path());
+        o.namespace = Some("x".into());
+        let err = deploy_vm(&o, "box").unwrap_err().to_string();
+        assert!(
+            err.contains(
+                "only a cluster deploy reads --namespace, and Environment 'box' is `target: vm`"
+            ),
+            "{err}"
+        );
     }
 }
