@@ -655,6 +655,11 @@ kinds	pipelines diff	B	kind catalog-v1 (ADR-0137); no real run drives this verb 
 kinds	pipelines plan	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
 kinds	pipelines delete	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
 kinds	pipelines drift	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	computeplacements apply	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
+kinds	computeplacements diff	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
+kinds	computeplacements plan	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
+kinds	computeplacements delete	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
+kinds	computeplacements drift	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
 kinds	routers apply	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	routers diff	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	routers plan	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet

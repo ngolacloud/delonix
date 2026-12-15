@@ -21887,3 +21887,21 @@ msgstr "a porta {hp}/{proto} está publicada duas vezes para a VM '{vm}'"
 
 msgid "published ports recorded and held: {list} — the {backend} backend does not forward them to the guest yet (ADR-0130 P2)"
 msgstr "portas publicadas registadas e reservadas: {list} — o backend {backend} ainda não as encaminha para o convidado (ADR-0130 P2)"
+
+msgid "computeplacement '{name}' removed"
+msgstr "computeplacement '{name}' removido"
+
+msgid "computeplacement/{name}: created, {n} destinations, nothing decided yet (ADR-0141 F1)"
+msgstr "computeplacement/{name}: criado, {n} destinos, nada decidido ainda (ADR-0141 F1)"
+
+msgid "computeplacement/{name}: updated, {n} destinations"
+msgstr "computeplacement/{name}: actualizado, {n} destinos"
+
+msgid "the measured evidence behind a past decision"
+msgstr "a prova medida em que assentou uma decisão anterior"
+
+msgid "not evaluated"
+msgstr "não avaliado"
+
+msgid "decided: {dest}"
+msgstr "decidido: {dest}"

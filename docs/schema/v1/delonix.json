@@ -256,6 +256,42 @@
       },
       "type": "object"
     },
+    "ComputePlacementSpec": {
+      "additionalProperties": false,
+      "description": "`spec` of `kind: ComputePlacement`.",
+      "properties": {
+        "actuate": {},
+        "create": {},
+        "destinations": {
+          "$ref": "#/$defs/DestinationsSpec",
+          "x-delonix-update": "live"
+        },
+        "placement": {},
+        "policy": {
+          "$ref": "#/$defs/PolicySpec"
+        },
+        "suggest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuggestSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "target": {
+          "$ref": "#/$defs/TargetSpec"
+        }
+      },
+      "required": [
+        "target",
+        "destinations",
+        "policy"
+      ],
+      "type": "object"
+    },
     "ConfigSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: Config` — a bag of key/value pairs in CLEARTEXT, consumed by\n`Container.config` (env/files). The ConfigMap shape: the inline field is\n`data` (not `stringData`), because the values are not secret.",
@@ -735,6 +771,29 @@
       "required": [
         "from"
       ],
+      "type": "object"
+    },
+    "DestinationsSpec": {
+      "additionalProperties": false,
+      "description": "`spec.destinations` — what the operator already authorized (D3).",
+      "properties": {
+        "kubeconfigContexts": {
+          "default": [],
+          "description": "Trusted kubeconfig contexts, named one by one. There is deliberately no\n`all: true` and no discovery: D3's subtraction — destinations are read\nper invocation and never stored as authority — is what separates this\nKind from the fleet registry ADR-0114 D1 put one layer up.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "nodes": {
+          "default": [],
+          "description": "Engine nodes this CLI is already a client of (ADR-0116).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "DhcpRangeInput": {
@@ -2089,6 +2148,77 @@
       ],
       "type": "object"
     },
+    "LatencySpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy.latency` (D5).",
+      "properties": {
+        "baselineRef": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxAgeSeconds": {
+          "default": 60,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxFailureRatio": {
+          "default": 0.05,
+          "description": "Above this share of failed attempts the series is discarded (D5).",
+          "format": "double",
+          "type": "number"
+        },
+        "maxMs": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "metric": {
+          "default": "tcpConnectP95",
+          "description": "Only `tcpConnectP95` in v1. A second metric is a second thing two\nfigures could silently differ by, and D5 compares only like with like.",
+          "type": "string"
+        },
+        "minSamples": {
+          "default": 30,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OriginSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional to SERDE and required by [`validate`], which is the difference\nbetween «missing field `origin`» and the sentence D5 is owed. An absent\norigin is the exact mistake the decision was written against — the\nreader assumed the engine would measure from wherever the CLI happens to\nrun — so the refusal has to say that, not name a struct field."
+        },
+        "toleranceMs": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "windowSeconds": {
+          "default": 300,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "Mode": {
       "description": "Which half of ADR-0137 this Pipeline is.",
       "oneOf": [
@@ -2591,6 +2721,36 @@
       "required": [
         "gitopsSource"
       ],
+      "type": "object"
+    },
+    "OriginSpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy.latency.origin` — the stated vantage point (D5).",
+      "properties": {
+        "hostRef": {
+          "default": null,
+          "description": "An explicitly chosen host.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "regionRef": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zoneRef": {
+          "default": null,
+          "description": "A zone in ADR-0115's reserved vocabulary. ADR-0115 was accepted on\n2026-12-14 and its open question 2 answered: a REGION on its own is a\ncomplete origin, because nothing is inferred from the hierarchy — these\nkeys address a vantage point, they do not measure a distance.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "Overcommit": {
@@ -4015,6 +4175,46 @@
       ],
       "type": "object"
     },
+    "PolicySpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy`.",
+      "properties": {
+        "latency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LatencySpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "requireBestOffer": {
+          "default": false,
+          "description": "The winner is never silently substituted: if it cannot be used, the\nanswer is a refusal naming which, not the runner-up.",
+          "type": "boolean"
+        },
+        "residency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResidencySpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "strategy": {
+          "$ref": "#/$defs/Strategy"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "type": "object"
+    },
     "ProposeSpec": {
       "properties": {
         "as": {
@@ -4331,6 +4531,28 @@
       "required": [
         "ip"
       ],
+      "type": "object"
+    },
+    "ResidencySpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy.residency` — intersected with the project's own policy (D7).",
+      "properties": {
+        "allowedCountries": {
+          "default": [],
+          "description": "ISO 3166-1 alpha-2, upper case. Validated here because a lowercase or\nthree-letter code would match no destination and read as «no eligible\ndestination» rather than as the typo it is.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "continent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "RetentionSpec": {
@@ -5102,6 +5324,39 @@
         "compose": {
           "description": "A compose file, relative to this manifest, whose services, volumes and networks lower into this Stack's Pods, Volumes and Networks when it loads (ADR-0127).",
           "type": "string"
+        },
+        "computePlacements": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "annotations": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "labels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "spec": {
+                "$ref": "#/$defs/ComputePlacementSpec"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "configs": {
           "items": {
@@ -6182,6 +6437,31 @@
       },
       "type": "object"
     },
+    "Strategy": {
+      "description": "How the ranking is ordered (ADR-0141 D5 and the ranking section).",
+      "oneOf": [
+        {
+          "const": "LowestLatency",
+          "description": "Minimise p95 within `maxMs`.",
+          "type": "string"
+        },
+        {
+          "const": "MatchBaseline",
+          "description": "`p95 <= min(maxMs, baseline p95 + toleranceMs)`.",
+          "type": "string"
+        },
+        {
+          "const": "MostHeadroom",
+          "description": "The margin of D6 as the first criterion; no latency block needed.",
+          "type": "string"
+        },
+        {
+          "const": "Balanced",
+          "description": "A group of everything within `toleranceMs` of the LOWEST eligible p95,\nthen the largest comparable margin inside it. The strategy where the\nlargest margin can sit outside the group — which is the case a reviewer\nshould check, and the one the ADR works through.",
+          "type": "string"
+        }
+      ]
+    },
     "SubnetInput": {
       "description": "A subnet inside a vnet.",
       "properties": {
@@ -6213,6 +6493,18 @@
       "required": [
         "cidr"
       ],
+      "type": "object"
+    },
+    "SuggestSpec": {
+      "additionalProperties": false,
+      "description": "`spec.suggest` — the advisory half (D7).",
+      "properties": {
+        "externalOffers": {
+          "default": false,
+          "description": "External offers are advisory and never a write target. A catalogue entry\nnever confers the authorization of D3, which is why this lives beside\n`destinations` and not inside it.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "SyncSpec": {
@@ -6425,6 +6717,45 @@
           "type": "string"
         }
       ]
+    },
+    "TargetKind": {
+      "description": "What is being placed. The three targets of ADR-0141 D8, each of which\nREFERENCES a Kind that already exists rather than redefining it.",
+      "oneOf": [
+        {
+          "enum": [
+            "VirtualMachine"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "Pod",
+          "description": "ADR-0123's written Kind and its Kubernetes translation.",
+          "type": "string"
+        },
+        {
+          "const": "Database",
+          "description": "ADR-0131's `DatabaseServer`/`Database`. This Kind contributes *which\ndestination*; ADR-0133 contributes what it runs on and where the bytes\nland, and neither is restated here.",
+          "type": "string"
+        }
+      ]
+    },
+    "TargetSpec": {
+      "additionalProperties": false,
+      "description": "`spec.target` — exactly one target per request (D8).",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        },
+        "manifestRef": {
+          "description": "The manifest the target is read from, resolved relative to THIS\nmanifest (D8). F1 records it and does not open it: reading it is the\nevaluator's job, and a path that is valid now may not be when F2 runs.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "manifestRef"
+      ],
+      "type": "object"
     },
     "TcpReadinessSpec": {
       "additionalProperties": false,
@@ -8177,6 +8508,31 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "ComputePlacement"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "apiVersion": {
+            "enum": [
+              "compute.delonix.io/v1beta1",
+              "delonix.io/v1"
+            ]
+          },
+          "spec": {
+            "$ref": "#/$defs/ComputePlacementSpec"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "Workload"
           }
         },
@@ -8293,6 +8649,7 @@
         "Application",
         "Bucket",
         "Cluster",
+        "ComputePlacement",
         "Config",
         "Container",
         "Dependency",

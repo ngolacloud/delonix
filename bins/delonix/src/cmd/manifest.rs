@@ -102,6 +102,7 @@ fn filled_spec(doc: &ManifestDoc) -> Result<serde_yaml::Value> {
         k::CONFIG => cmd::config_kind::spec_with_defaults(doc),
         // A Pipeline shows its step order and the `propose.as` default (D4).
         k::PIPELINE => cmd::pipeline::spec_with_defaults(doc),
+        k::COMPUTE_PLACEMENT => cmd::compute_placement::spec_with_defaults(doc),
         k::IMAGE => cmd::image::spec_with_defaults(doc),
         k::APP => cmd::app::spec_with_defaults(doc),
         k::VM => cmd::vm::spec_with_defaults(doc),
@@ -567,6 +568,7 @@ pub(crate) fn spec_fields_for(kind: &str) -> Option<&'static [&'static str]> {
         k::SECRET => Some(crate::cmd::secret::SECRET_SPEC_FIELDS),
         k::CONFIG => Some(crate::cmd::config_kind::CONFIG_SPEC_FIELDS),
         k::PIPELINE => Some(crate::cmd::pipeline::PIPELINE_SPEC_FIELDS),
+        k::COMPUTE_PLACEMENT => Some(crate::cmd::compute_placement::COMPUTE_PLACEMENT_SPEC_FIELDS),
         k::APP => Some(crate::cmd::app::APP_SPEC_FIELDS),
         k::INGRESS => Some(crate::cmd::httproute::INGRESS_SPEC_FIELDS),
         k::FIREWALL_POLICY => Some(crate::cmd::firewall::FW_SPEC_FIELDS),
@@ -2717,6 +2719,14 @@ spec: { image: nginx }
                 "{ mode: native, source: { url: 'file:///srv/x', ref: refs/heads/main }, \
 steps: [{ name: t, run: echo ok }], propose: { to: GitOpsSource/local } }",
                 "Pipeline",
+            ),
+            // ADR-0141 F1: the minimum a ComputePlacement accepts. Every
+            // refusal `validate` carries is deliberately NOT exercised here —
+            // this test asks only that a child survives `load` from inside a
+            // `kind: Stack`, and the refusals have their own tests.
+            "computePlacements" => (
+                "{ target: { kind: Pod, manifestRef: ./pod.yaml }, destinations: { kubeconfigContexts: [prod-ao] }, policy: { residency: { continent: AF, allowedCountries: [AO] }, strategy: MostHeadroom } }",
+                "ComputePlacement",
             ),
             // Renamed to `Bucket` by the catalog v1 (ADR-0086 D3); the group key
             // stays `objectStorages` but the Kind that survives the load is the
