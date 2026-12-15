@@ -6752,7 +6752,7 @@
         },
         {
           "const": "vm",
-          "description": "A VM booted from the project's `vm.yaml`, the Stack applied inside it.\nNot built yet: `app deploy` refuses it by name.",
+          "description": "A VM booted from the image the project's `vm.yaml` builds, publishing\nthe port the application listens on (ADR-0130 D4) — the native image,\nnot the engine inside the VM (owner decision of 2026-12-13).",
           "type": "string"
         }
       ]

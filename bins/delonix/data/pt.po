@@ -21828,9 +21828,6 @@ msgstr "Environment '{name}': `{key}` é um campo de um alvo cluster, e este é 
 msgid "Environment '{name}': no target — give `cluster: <name>` for a cluster this engine made, `kubeconfigSecretRef.name: <secret>` for one somewhere else (`delonix secret set <secret> --from-file kubeconfig=<file>`), or `target: cluster` alone for the first healthy one"
 msgstr "Environment '{name}': sem alvo — dá `cluster: <nome>` para um cluster que este motor fez, `kubeconfigSecretRef.name: <secret>` para um noutro lado (`delonix secret set <secret> --from-file kubeconfig=<ficheiro>`), ou só `target: cluster` para o primeiro saudável"
 
-msgid "app deploy: Environment '{env}' is `target: vm`, which is not built yet — deploy locally (no `-e`) or into a cluster (`target: cluster`)"
-msgstr "app deploy: o Environment '{env}' é `target: vm`, que ainda não está construído — faz o deploy localmente (sem `-e`) ou num cluster (`target: cluster`)"
-
 msgid "app deploy: {dir} has no stack.yaml — the local deploy applies the project's Stack (ADR-0127). `delonix app new` writes one; to deploy into a cluster instead, `-e <environment>` or `--cluster <name>`"
 msgstr "app deploy: {dir} não tem stack.yaml — o deploy local aplica o Stack do projecto (ADR-0127). O `delonix app new` escreve um; para fazer o deploy num cluster, `-e <ambiente>` ou `--cluster <nome>`"
 
@@ -21917,3 +21914,51 @@ msgstr "decidido: {dest}"
 
 msgid "never run, {n} step(s)"
 msgstr "nunca correu, {n} passo(s)"
+
+msgid "app deploy: {dir} has no vm.yaml — the `target: vm` deploy boots the image the project's vm.yaml builds (ADR-0130 D4); the service templates (nginx, haproxy, httpd, odoo, wordpress) ship none"
+msgstr "app deploy: {dir} não tem vm.yaml — o deploy `target: vm` arranca a imagem que o vm.yaml do projecto constrói (ADR-0130 D4); os templates de serviço (nginx, haproxy, httpd, odoo, wordpress) não trazem nenhum"
+
+msgid "app deploy: vm.yaml declares several images ({known}) and none is named '{name}' — the `target: vm` deploy boots the application's own image"
+msgstr "app deploy: o vm.yaml declara várias imagens ({known}) e nenhuma se chama '{name}' — o deploy `target: vm` arranca a imagem da própria aplicação"
+
+msgid "app deploy: image '{name}' of vm.yaml has no `tag:` — the VM is created from the image by its tag"
+msgstr "app deploy: a imagem '{name}' do vm.yaml não tem `tag:` — a VM é criada a partir da imagem pela sua tag"
+
+msgid "app deploy: vm.yaml copies {paths} into the image, and nothing has written it yet — the comment at the top of {file} names the step that does (`make dist`, `pnpm vmdist`, …)"
+msgstr "app deploy: o vm.yaml copia {paths} para a imagem, e nada o escreveu ainda — o comentário no topo de {file} diz que passo o escreve (`make dist`, `pnpm vmdist`, …)"
+
+msgid "building the VM image {tag}"
+msgstr "a construir a imagem de VM {tag}"
+
+msgid "creating the VM {name}"
+msgstr "a criar a VM {name}"
+
+msgid "starting the VM {name}"
+msgstr "a arrancar a VM {name}"
+
+msgid "app deploy: the VM '{name}' exists and boots {disk}, not the image {tag} — `delonix vm destroy {name}` lets the deploy create it from the image"
+msgstr "app deploy: a VM '{name}' existe e arranca {disk}, não a imagem {tag} — `delonix vm destroy {name}` deixa o deploy criá-la a partir da imagem"
+
+msgid "app deploy: the VM '{name}' publishes port {port} from its next boot, and it is running without it — `delonix vm restart {name}`"
+msgstr "app deploy: a VM '{name}' publica a porta {port} a partir do próximo arranque, e está a correr sem ela — `delonix vm restart {name}`"
+
+msgid "app deploy: the VM '{name}' exists and does not publish port {port}, the one the application listens on — `delonix vm update {name} --publish-add {spec}` records it for the VM's next boot"
+msgstr "app deploy: a VM '{name}' existe e não publica a porta {port}, a que a aplicação escuta — `delonix vm update {name} --publish-add {spec}` grava-a para o próximo arranque da VM"
+
+msgid "app deploy: only a cluster deploy reads {flags}, and Environment '{env}' is `target: vm` — drop them, or deploy into a cluster with an Environment that says `target: cluster`"
+msgstr "app deploy: só um deploy num cluster lê {flags}, e o Environment '{env}' é `target: vm` — retira-os, ou faz o deploy num cluster com um Environment que diga `target: cluster`"
+
+msgid "app deploy: {dir} has no stack.yaml — the `target: vm` deploy reads the port the application listens on from its Pod there (ADR-0130 D4)"
+msgstr "app deploy: {dir} não tem stack.yaml — o deploy `target: vm` lê aí, do Pod da aplicação, a porta em que ela escuta (ADR-0130 D4)"
+
+msgid "  target: the VM '{name}' (Environment '{env}'), from the image {tag} of vm.yaml"
+msgstr "  destino: a VM '{name}' (Environment '{env}'), da imagem {tag} do vm.yaml"
+
+msgid "  image {tag} is already built — `delonix vm image rm {tag}` to rebuild it"
+msgstr "  a imagem {tag} já está construída — `delonix vm image rm {tag}` para a reconstruir"
+
+msgid "  the VM {name} is already running"
+msgstr "  a VM {name} já está a correr"
+
+msgid "not published: no Pod of '{name}' declares the port the application listens on"
+msgstr "não publicado: nenhum Pod de '{name}' declara a porta em que a aplicação escuta"

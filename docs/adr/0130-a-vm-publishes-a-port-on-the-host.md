@@ -4,7 +4,8 @@
   recommendation. **Measured 2026-12-15: «nothing built» is stale** — nine commits on `develop`
   carry this ADR, among them P1 (`9516840c3` #1448), P2c (`fc450d821` #1469), `vm update
   --publish-add/--publish-rm` (`5305f6c42` #1472) and `stack apply` over an existing VM's
-  `spec.ports` (`9f30858b8` #1483). The README row already said so while this line did not.
+  `spec.ports` (`9f30858b8` #1483). P3, `app deploy` with `target: vm` (ADR-0127 F4b), is built
+  since 2026-12-15: D4 as written below, every phase of this ADR delivered.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**
