@@ -1,6 +1,16 @@
 # ADR-0003: A tenancy-free capability model at the control-socket boundary
 
-- **Status:** Accepted (2026-10-10, by the owner) — the trigger ADR-0041 names is met; built with the node API (completion plan Sprint 13)
+- **Status:** Accepted (2026-10-10, by the owner) — the trigger ADR-0041 names is met.
+  **Measured 2026-12-15: «built with the node API» is FALSE.** The only `enum Capability` in the
+  tree is `crates/foundation/delonix-model/src/provider/capability.rs:136`, which is the PROVIDER
+  capability catalogue of ADR-0050, not an authorizer; no dispatcher refuses a verb by capability.
+  ADR-0087 says the same in its own context: «ADR-0003 is accepted but its capability gate is
+  **not built** (the `enum Capability` that exists is the provider capability catalog of ADR-0050,
+  not an authorizer)». Authorization at the socket today is `SO_PEERCRED` uid-equality plus a
+  `0600` socket, and nothing else.
+  Note also that this ADR's own «Open decision for the owner» recommends «not yet — keep it
+  Proposed», which the Accepted status contradicts. That contradiction is the owner's to settle;
+  this line only stops claiming a gate that does not exist.
 - **Date:** 2026-07-30
 - **Deciders:** Walter (owner) + Chief Runtime Architect review
 - **Related:** `docs/runtime/current-state.md` §7 (security posture), `docs/runtime/runtime-architecture.md`
