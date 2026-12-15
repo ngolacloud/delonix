@@ -2088,7 +2088,7 @@ vault credentials), or an isolated, quota'd slice carved out of an already-exist
 (<code>--parent</code>).""",
     },
     "network": {
-        "tagline": "User networks: create, ls, inspect, rm, apply — bridge and overlay are physically realized.",
+        "tagline": "The networks and routes you declare: create, ls, inspect, rm, apply — bridge and overlay are physically realized.",
         "intro": """For the <code>bridge</code> and <code>overlay</code> drivers,
 <code>create</code> orchestrates both the declarative record (<code>NetworkStore</code>) AND the
 rootless physical plane together — <code>bridge</code> inside the holder's netns;
@@ -2096,7 +2096,10 @@ rootless physical plane together — <code>bridge</code> inside the holder's net
 <code>dlxvx&lt;vni&gt;</code> device enslaved to the bridge, FDB seeded with the peers), all
 achievable without host privilege. <code>macvlan</code>/<code>ipvlan</code> only get recorded in
 the store — <code>create</code> WARNS loudly that the network wasn't physically realized (they
-need <code>CAP_NET_ADMIN</code> in the host's init-netns, outside the rootless model).""",
+need <code>CAP_NET_ADMIN</code> in the host's init-netns, outside the rootless model).<br><br>
+Everything on this page has a <code>kind:</code> and a registry record. For the firewall, the
+proxy and the live dataplane — the plumbing that CARRIES these networks — see <code>net</code>
+(ADR-0023). The two groups are not an abbreviation of each other.""",
     },
     "stack": {
         "tagline": "Applies a whole manifest (delonix-manifest.yaml) — every Kind, in dependency order.",
@@ -2396,13 +2399,16 @@ public URL. The five service templates (nginx, haproxy, httpd, odoo, wordpress) 
 image and no chart.""",
     },
     "net": {
-        "tagline": "The low-level network plumbing — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.",
-        "intro": """Low-level network/infra plumbing: <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
+        "tagline": "The plumbing that carries the networks — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.",
+        "intro": """The plumbing that carries the networks: <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
 <code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>. Each
 subgroup here has its own page (see the sidebar) — this is just the front door.<br><br>
-Not to be confused with <code>network</code> (no "net"): that is the Kind the client creates
-(bridge, overlay, subnet); this is what runs underneath — the per-container firewall, the netns
-holder, the L7 proxy, the edge rate limiter.""",
+Not to be confused with <code>network</code> (no "net"), and the line between them is not the
+three characters: it is RESOURCE versus PLUMBING (ADR-0023). Everything under
+<code>network</code> has a <code>kind:</code> and a registry record — a network, a route — and
+everything here is a verb against the live dataplane: the per-container firewall, the netns
+holder, the L7 proxy, the edge rate limiter. To declare a network or a route, see
+<code>network</code>.""",
     },
     "l4guard": {
         "tagline": "The inbound L4 DDoS guard — per-source connection rate and a concurrent cap.",
