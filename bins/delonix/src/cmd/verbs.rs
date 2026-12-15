@@ -707,19 +707,66 @@ fn refuse_if_unreachable(f: &'static KindFacts) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// Every Kind either answers the generic verbs or writes down what stops
-    /// it. Without this a Kind added later answers «not wired yet» forever, and
-    /// that message reads like a promise nobody kept rather than a property of
-    /// the Kind.
+    /// The Kinds that answer neither the generic verbs nor `no_verb_reason`,
+    /// measured on 2026-12-15 against this tree. It is DEBT, written down so
+    /// that it can shrink; what the test below refuses is growing it quietly.
+    ///
+    /// `Pipeline` was on this list until the day it came off: it had `cmd_ls`,
+    /// `cmd_describe` and `cmd_rm` already written and simply was not on the
+    /// three route lists, so `get pipelines` answered «not wired yet» over
+    /// working code. Nothing failed, because the check that was supposed to
+    /// catch it printed to stderr and passed — `cargo test` swallows stdout and
+    /// stderr of a passing test, so the line was never read by anyone.
+    /// Measured per entry on this tree, from `scripts/cli_baseline.tsv`:
+    ///
+    /// | Kind | what it answers today | what is missing |
+    /// |---|---|---|
+    /// | `Bucket` | `bucket ls`, `bucket inspect`, `bucket rm` | the generic route, or a reason naming those three |
+    /// | `Application` | `app ls`, `app get`, `app rm` (and `kinds::APP` has a reason, which is a DIFFERENT Kind) | the same |
+    /// | `Job` | nothing | both |
+    /// | `NetworkAccessRule` | nothing | both |
+    /// | `Node` | nothing under `node …` (`node-api`, `node-ca`, `node-enroll` are other surfaces) | both |
+    const UNWIRED: &[&str] = &[
+        kinds::OBJECT_STORAGE,
+        kinds::APPLICATION,
+        kinds::JOB,
+        kinds::NETWORK_ACCESS_RULE,
+        kinds::NODE,
+    ];
+
+    /// Every Kind either answers the generic verbs, or writes down what stops
+    /// it, or is named in `UNWIRED`. Without this a Kind added later answers
+    /// «not wired yet» forever, and that message reads like a promise nobody
+    /// kept rather than a property of the Kind.
+    ///
+    /// This used to `eprintln!` the unwired ones and pass. A passing test's
+    /// output is hidden, so the list it printed was invisible: the defect it
+    /// was written to catch reached the `Pipeline` apply and stayed there.
     #[test]
     fn a_kind_never_both_routes_and_claims_it_cannot() {
+        let mut unexplained = Vec::new();
         for f in kinds::all() {
             if GET_ROUTES.contains(&f.kind) || !no_verb_reason(f.kind).is_empty() {
                 continue;
             }
-            // Neither routed nor explained: that is debt, and the gate names it.
-            eprintln!("not wired yet: {} ({})", f.kind, f.plural);
+            if !UNWIRED.contains(&f.kind) {
+                unexplained.push(format!("{} ({})", f.kind, f.plural));
+            }
         }
+        assert!(
+            unexplained.is_empty(),
+            "these Kinds answer neither the generic verbs nor `no_verb_reason`, and are not in              UNWIRED, so `get <plural>` answers «not wired yet» over a Kind nobody decided that              for — route them, give them a reason, or add them to the list: {unexplained:?}"
+        );
+        // And the list may not go stale: a Kind that got wired has to leave it,
+        // or the next reader believes debt that is already paid.
+        let paid: Vec<&&str> = UNWIRED
+            .iter()
+            .filter(|k| GET_ROUTES.contains(k) || !no_verb_reason(k).is_empty())
+            .collect();
+        assert!(
+            paid.is_empty(),
+            "these Kinds are in UNWIRED and are in fact wired — remove them from the list: {paid:?}"
+        );
         // What is refused is a Kind that both routes and claims it cannot.
         for f in kinds::all() {
             let blocked = !no_verb_reason(f.kind).is_empty();
