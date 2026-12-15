@@ -98,6 +98,9 @@ KINDS_SRC = REPO / "crates" / "contexts" / "delonix-stack" / "src" / "domain" / 
 INVENTORY = REPO / "docs" / "testing" / "folhas-inventario.md"
 
 CLASSES = ("A", "B", "C", "D", "E")
+# The published table's bottom line. It is NOT a surface, which is exactly why
+# it went unchecked until 2026-12-15 — see `inventory_counts`.
+TOTAL_ROW = "total"
 
 # The five verbs a Kind is exercised through. A Kind is one leaf PER VERB: the
 # measurement that mattered was per verb, not per Kind — `Container` is the only
@@ -212,8 +215,18 @@ def inventory_counts() -> dict[str, dict[str, int]]:
     the same shape.
 
     Returns `{surface: {"A": n, ..., "leaves": n}}` for the rows between the
-    `folhas:counts` markers. A missing marker pair is itself a failure: the
-    check cannot silently cover nothing.
+    `folhas:counts` markers, plus the `total` row under the same key. A missing
+    marker pair is itself a failure: the check cannot silently cover nothing.
+
+    **The `total` row used to be skipped here**, by the `surface not in
+    SURFACES` filter below, and so was the one line of that table nothing
+    compared — one line under a docstring about exactly this defect. Measured
+    2026-12-15: it published `712 | 355 | 216 | 60 | 65 | 16` while the six
+    surface rows above it, which ARE checked and DO agree with the tsv, add up
+    to `721 | 429 | 154 | 63 | 65 | 10`. FIVE of the six columns adrift — only
+    `D` matched — in a table whose whole purpose is that numbers cannot drift
+    unseen. (The note in the inventario first said "four"; this check, run
+    against those very numbers, named five.)
     """
     text = _read(INVENTORY)
     try:
@@ -228,7 +241,7 @@ def inventory_counts() -> dict[str, dict[str, int]]:
         if len(cells) < 7:
             continue
         surface = cells[0].strip("*` ")
-        if surface not in SURFACES:
+        if surface not in SURFACES and surface != TOTAL_ROW:
             continue
         nums = []
         for c in cells[1:7]:
@@ -355,6 +368,27 @@ def evaluate() -> tuple[dict[str, dict], list[str]]:
                     failures.append(
                         f"{surface}: the inventario table says {said[cls]} of class "
                         f"{cls}, folhas.tsv has {measured[cls]}"
+                    )
+
+        # And the bottom line has to be the sum of the column above it. Checked
+        # against the PUBLISHED surface rows, not against the measurement: those
+        # rows are verified one by one just above, so comparing the total to
+        # their sum gives one failure per real defect instead of seven.
+        said_total = published.get(TOTAL_ROW)
+        if said_total is None:
+            failures.append(
+                f"the counts table in docs/testing/folhas-inventario.md has no "
+                f"`{TOTAL_ROW}` row — without it the table has no bottom line to "
+                f"check, which is how five of its six columns drifted unseen "
+                f"before 2026-12-15"
+            )
+        else:
+            for key in ("leaves", *CLASSES):
+                column = sum(published[s][key] for s in SURFACES if s in published)
+                if said_total[key] != column:
+                    failures.append(
+                        f"{TOTAL_ROW}: the inventario table says {said_total[key]} "
+                        f"for '{key}', its own column adds up to {column}"
                     )
 
     return per_surface, failures
