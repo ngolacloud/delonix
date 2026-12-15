@@ -3351,18 +3351,93 @@ fn run_layers_inner(
             &[("path", &cycle.join(" -> "))],
         ))
     })?;
-    for kind in order {
-        layers.run(kind, layer_icon(kind), || {
-            // A rolling replace happens IN the Pod layer, after everything the
-            // pods reference exists, and before the layer creates the rest.
-            if kind == k::POD && !rolling.is_empty() {
-                roll_pods(docs, rolling)?;
-            }
-            apply_layer(kind, docs, base)
-        })?;
-        run_post_layer(kind, docs)?;
+    for (i, kind) in order.iter().enumerate() {
+        let kind = *kind;
+        let row = layers
+            .run(kind, layer_icon(kind), || {
+                // A rolling replace happens IN the Pod layer, after everything the
+                // pods reference exists, and before the layer creates the rest.
+                if kind == k::POD && !rolling.is_empty() {
+                    roll_pods(docs, rolling)?;
+                }
+                apply_layer(kind, docs, base)
+            })
+            .and_then(|()| run_post_layer(kind, docs));
+        // The barrier (ADR-0134 O-F3): a layer that fails stops the apply before
+        // the next Kind, because a later row may depend on the one that failed —
+        // and what it did not reach is NAMED instead of being left to look
+        // healthy. The failure itself passes through unchanged.
+        if let Err(e) = row {
+            report_unattempted(&order[i + 1..], docs);
+            return Err(e);
+        }
     }
     Ok(())
+}
+
+/// What a stopped apply did NOT reach: each Kind after the one that failed,
+/// with the documents it would have applied, in document order.
+///
+/// ADR-0134 D-core: «a pass must say what it did not reach — a resource left
+/// unattempted because the row before it failed is reported as unattempted, not
+/// as healthy. Silence about unattempted work is how «it converged» becomes
+/// untrue.»
+///
+/// A Kind with nothing declared is not mentioned. That is the silence
+/// [`super::output::Layers::run`] already keeps for an empty layer — it prints
+/// no line at all for one — and listing the empty Kinds here would bury the few
+/// that have work under rows of zeros: a stack declaring two Kinds would report
+/// thirty.
+fn unattempted_of(rest: &[&str], docs: &[manifest::ManifestDoc]) -> Vec<(String, Vec<String>)> {
+    rest.iter()
+        .filter_map(|kind| {
+            let names: Vec<String> = docs
+                .iter()
+                // `Ingress` folds into the HTTPRoute layer at load, which is
+                // where `Layers::run` counts it too: an Ingress left unapplied
+                // has to be named under the layer that would have applied it,
+                // not under a layer that does not run.
+                .filter(|d| d.kind == *kind || (*kind == k::HTTP_ROUTE && d.kind == k::INGRESS))
+                .map(manifest::plan_name)
+                .collect();
+            (!names.is_empty()).then(|| ((*kind).to_string(), names))
+        })
+        .collect()
+}
+
+/// Prints what the apply did not reach and writes it to the node's journal; the
+/// caller then returns the failure unchanged.
+///
+/// Nothing is printed when the layer that failed was the last one with work —
+/// there is no unattempted resource to warn about, and a line saying so would
+/// be noise on every ordinary failure of the last layer.
+fn report_unattempted(rest: &[&str], docs: &[manifest::ManifestDoc]) {
+    let left = unattempted_of(rest, docs);
+    if left.is_empty() {
+        return;
+    }
+    let root = super::util::state_root();
+    for (kind, names) in &left {
+        // The journal gets one row per Kind, not one per document: the detail
+        // carries the count, and `stack revision` already holds the documents.
+        delonix_node::events::emit(
+            &root,
+            "stack",
+            "apply-unattempted",
+            kind,
+            kind,
+            Some(&format!("{} document(s)", names.len())),
+        );
+    }
+    let shown = left
+        .iter()
+        .map(|(kind, names)| format!("{kind} ({}): {}", names.len(), names.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    super::output::warn(&super::po::tf(
+        "not reached, because the layer above stopped the apply — unattempted, not healthy: {left}",
+        &[("left", &shown)],
+    ));
 }
 /// Destroys what this apply recreates, FIRST — except the Pod instances whose
 /// strategy is `RollingUpdate` (ADR-0123 D2): those are returned, to be
@@ -7794,6 +7869,91 @@ spec: {}
             assert!(layer_index(kind).is_some(), "{kind} is not a layer");
             assert!(!layer_icon(kind).is_empty(), "{kind} has no icon");
         }
+    }
+
+    /// A layer that fails NAMES what the barrier left unattempted — and an empty
+    /// Kind is not named, which is the assertion a «lists everything after the
+    /// failure» implementation would fail.
+    ///
+    /// ADR-0134 O-F3. The order is taken from `apply_order_for`, so this test
+    /// also pins that `Volume` really does come before `Container`: the tail it
+    /// reports is the tail the apply would have run.
+    #[test]
+    fn a_stopped_apply_names_the_documents_it_did_not_reach_and_no_empty_kind() {
+        let mk = |kind: &str, name: &str| -> super::manifest::ManifestDoc {
+            serde_yaml::from_str(&format!(
+                "apiVersion: delonix.io/v1\nkind: {kind}\nmetadata: {{ name: {name} }}\nspec: {{}}\n"
+            ))
+            .unwrap()
+        };
+        let docs = vec![
+            mk(k::VOLUME, "data"),
+            mk(k::VOLUME, "logs"),
+            mk(k::CONTAINER, "web"),
+        ];
+        let order = apply_order_for(&docs).expect("acyclic");
+        let vol = order
+            .iter()
+            .position(|k| *k == k::VOLUME)
+            .expect("Volume is a layer");
+
+        // The Volume layer failed: its own row is NOT reported (it was
+        // attempted), the Container after it is, and the two dozen Kinds with
+        // nothing declared stay silent.
+        let left = unattempted_of(&order[vol + 1..], &docs);
+        assert_eq!(
+            left,
+            vec![(k::CONTAINER.to_string(), vec!["web".to_string()])],
+            "{left:?}"
+        );
+
+        // The first layer failing leaves BOTH Kinds unattempted, Volume's two
+        // documents in document order — not sorted, not deduplicated.
+        let all = unattempted_of(&order[..], &docs);
+        assert_eq!(
+            all,
+            vec![
+                (
+                    k::VOLUME.to_string(),
+                    vec!["data".to_string(), "logs".to_string()]
+                ),
+                (k::CONTAINER.to_string(), vec!["web".to_string()]),
+            ],
+            "{all:?}"
+        );
+
+        // The last layer with work failing has nothing to report, so the warning
+        // never fires on an ordinary failure of the final row.
+        let con = order
+            .iter()
+            .position(|k| *k == k::CONTAINER)
+            .expect("Container is a layer");
+        assert!(unattempted_of(&order[con + 1..], &docs).is_empty());
+    }
+
+    /// An `Ingress` left unapplied is named under the layer that would have
+    /// applied it. It folds into `HTTPRoute` at load, and `Layers::run` counts it
+    /// there; reporting it under an `Ingress` layer would name a layer the apply
+    /// never runs.
+    #[test]
+    fn an_unattempted_ingress_is_named_under_the_httproute_layer() {
+        let doc: super::manifest::ManifestDoc = serde_yaml::from_str(
+            "apiVersion: delonix.io/v1\nkind: Ingress\nmetadata: { name: shop }\nspec: {}\n",
+        )
+        .unwrap();
+        let docs = vec![doc];
+        let left = unattempted_of(&[k::HTTP_ROUTE], &docs);
+        assert_eq!(
+            left,
+            vec![(k::HTTP_ROUTE.to_string(), vec!["shop".to_string()])],
+            "{left:?}"
+        );
+        // And the apply never RUNS a layer named `Ingress` to report it under —
+        // `layer_index` answers `Some` for it only because it folds the name to
+        // `HTTPRoute` first. That is why the fold above is not decoration.
+        let order = apply_order_for(&docs).expect("acyclic");
+        assert!(!order.contains(&k::INGRESS), "{order:?}");
+        assert!(order.contains(&k::HTTP_ROUTE), "{order:?}");
     }
 
     /// **Every Kind the facts table says the stack applies IS a layer.**
