@@ -1,6 +1,19 @@
 # ADR 0038 — On the CRI path, the kubelet owns resource policy; the engine is the mechanism
 
-**Status:** Accepted 2026-09-15 — implementation gated on the placement spike (Decision, «Order»)
+**Status:** Accepted 2026-09-15 — the Decision's «Order» gated the work on the placement spike.
+**Measured 2026-12-15:** the gate is **spent**; all five decisions have code:
+
+| decision | where |
+|---|---|
+| 1. containers under the sandbox's `cgroup_parent` | `delonix-cri/src/runtime_svc/lifecycle.rs:54-58`, `:414` |
+| 3. honour or refuse `oom_score_adj`/`cpuset_cpus` | `delonix-cri/src/lib.rs:111`, `:846`, `lifecycle.rs:201` |
+| 4. `UpdateContainerResources` | `delonix-cri/src/runtime_svc.rs:409`, on `delonix-linux`'s `update_kube_resources` |
+| 5. the stats the eviction manager reads | `runtime_svc.rs:500` (`container_stats`), `:510` (`ListContainerStats`) |
+
+Decision 2 («an unspecified limit is no limit, only when (1) holds») rides on (1) and is not
+measured separately here. The kind-mode eviction gap of issue #1334 is a DIFFERENT defect: the
+kubelet documents of `cmd/kindmode.rs` set neither `evictionHard` nor
+`imageGCHighThresholdPercent`, and that one is open.
 
 ## Context
 

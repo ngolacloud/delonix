@@ -3,7 +3,16 @@
 
 # ADR-0065: IPv6 no dataplane da SDN — uma tabela `inet`, endereços derivados do lease v4, anti-spoof na família `bridge`
 
-- **Estado:** Accepted (2026-10-10, pelo dono); P1–P6 são a Sprint 17 do plano de conclusão. Nada implementado ainda; o spike está feito e registado abaixo. O
+- **Estado:** Accepted (2026-10-10, pelo dono); P1–P6 eram a Sprint 17 do plano de conclusão. O spike está feito e registado abaixo.
+  **Medido a 2026-12-15:** «Nada implementado ainda» está **desactualizado** — o plano de dados v6 aterrou,
+  mas pelo **ADR-0082** (fases 3–4, `2bc00caf2`) e pelo **ADR-0112** (passos 1–3, `edc78a5fe`),
+  e nenhum deles cita este ADR.
+  **E A D8 ESTÁ CONTRARIADA PELO CÓDIGO — isto é para o dono, não é edição de documento.** A D8
+  decidiu «IPv6 é opt-in por rede, agora» e «a omissão só muda numa major, depois dos portões». O
+  que está publicado é o contrário: `crates/adapters/delonix-sdn/src/infra.rs:4222` diz, por
+  palavras suas, que a recusa passou a ser «the `DELONIX_DISABLE_IPV6=1` **opt-out** — ADR-0082
+  phase 4 GOVERNS v6 by default». O interruptor que a D8 nomeia (`DELONIX_ENABLE_IPV6`)
+  desapareceu. Nenhum ADR regista essa reversão. O
   dono decidiu a D2 (pré-requisito), a D7 (publicação de portas) e a D8 (opt-in) a 2026-10-02.
 - **Data:** 2026-10-02
 - **Decisores:** Walter Angolar

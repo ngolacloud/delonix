@@ -1,7 +1,17 @@
 # ADR-0065: IPv6 in the SDN dataplane — one `inet` table, addresses derived from the v4 lease, anti-spoof in the `bridge` family
 
-- **Status:** Accepted (2026-10-10, by the owner); P1–P6 are completion plan Sprint 17. Nothing implemented yet; the spike is done and recorded below.
+- **Status:** Accepted (2026-10-10, by the owner); P1–P6 were completion plan Sprint 17. The spike is done and recorded below.
   The owner decided D2 (prerequisite), D7 (port publishing) and D8 (opt-in) on 2026-10-02.
+  **Measured 2026-12-15:** «Nothing implemented yet» is **stale** — the v6 dataplane landed, but under
+  **ADR-0082** (phases 3–4, `2bc00caf2`) and **ADR-0112** (steps 1–3, `edc78a5fe`: a ULA prefix
+  per network and each workload's address inside its network's `/64`), neither of which cites
+  this ADR.
+  **AND D8 IS CONTRADICTED BY THE CODE — this one is for the owner, not for a doc edit.** D8
+  decided «IPv6 is opt-in per network, now» and «the default changes only in a major, after the
+  gates». What ships today is the opposite: `crates/adapters/delonix-sdn/src/infra.rs:4222` says,
+  in its own words, «the refusal below is now the `DELONIX_DISABLE_IPV6=1` **opt-out** — ADR-0082
+  phase 4 GOVERNS v6 by default». The switch D8 names (`DELONIX_ENABLE_IPV6`) is gone. No ADR
+  records that reversal: ADR-0082 never mentions ADR-0065, and ADR-0065 never mentions ADR-0082.
 - **Date:** 2026-10-02
 - **Deciders:** Walter Angolar
 - **Relates to:** decision D4 of the maturity plan (`docs/discovery/65_PLANO_MATURIDADE.md`,

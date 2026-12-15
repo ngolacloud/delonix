@@ -1,7 +1,11 @@
 # ADR-0013: Routed topologies — external gateway/DNS, subnets and VLANs, without leaving rootless
 
-**Status: Accepted (2026-08-12).** Nothing here is implemented yet. It exists so the first line of
-code is written against a decided boundary rather than discovered halfway. Tier B's GO/NO-GO spike
+**Status: Accepted (2026-08-12).** It exists so the first line of code is written against a
+decided boundary rather than discovered halfway. **Measured 2026-12-15:** «nothing here is implemented yet»
+is **stale**: tier A is built (arbitrary CIDRs, several subnets, a declared gateway/DNS), tier B
+is built (`kind: NetworkRoute` is a Kind of the table, `kinds.rs:64`), and tier C's `macvlan` is
+realized in `crates/adapters/delonix-sdn/src/lan.rs` — as a direct rootful container attach,
+which is a shape this ADR did not describe and which stays opt-in privileged as decided. Tier B's GO/NO-GO spike
 has been run — see "Spike result" — and its answer changed what tier B is.
 
 ## Decision taken

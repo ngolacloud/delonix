@@ -2,8 +2,13 @@
 
 - **Status:** Accepted (2026-10-06, by the owner), **P0 implemented** 2026-10-03 (#689: the port, the
   `delonix-storage` context, the administrator's allowlist, `kind: StoragePool` and the `dir`
-  driver — see the addendum at the end). P1–P6 need root and spare disks in a lab VM and are not
-  built. The owner's decisions of 2026-10-02 are recorded in D3 and D5; three questions remain
+  driver — see the addendum at the end). **Measured 2026-12-15:** «P1–P6 … are not built» is **false for five
+  of the six**: P1 (#830), P2 (`9b5e9efd4`, btrfs), P3 (`d3cd213ca`, zfs), P4 (`944d7861d`,
+  lvm-thin) and P6 (`43e7a4b7b`, pool administration and the destructive guards) are on
+  `develop`, and the three provider crates exist
+  (`crates/providers/delonix-provider-{btrfs,zfs,lvm}`). **P5 is the one with no commit.** That
+  they need root and spare disks in a lab VM to be PROVED stays true, and is a different
+  statement from not being built. The owner's decisions of 2026-10-02 are recorded in D3 and D5; three questions remain
   open (end of the document).
 - **Date:** 2026-10-02
 - **Deciders:** Walter Angolar
