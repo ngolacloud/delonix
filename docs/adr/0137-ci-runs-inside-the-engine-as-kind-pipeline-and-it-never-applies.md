@@ -1,8 +1,9 @@
 # ADR-0137: CI runs inside the engine as `kind: Pipeline`, and it never applies
 
 - **Status:** **Accepted** (2026-12-14, by the owner) — F0 and F1 are BUILT on `develop`
-  (`27f264be2`, #1463: the Kind in the catalogue); F2 to F7 are to build, with
-  the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
+  (`27f264be2`, #1463: the Kind in the catalogue); **F2 is BUILT** (the executor,
+  `delonix pipeline run`; the cache by the owner's addendum of 2026-12-15 below); F3 to F7 are
+  to build, with the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
   answered: D1 to D6 and D10 decided by the owner as the design was written, and D7, D8, D9 and
   D11 confirmed by this Accept.
 - **Date:** 2026-12-14
@@ -466,3 +467,46 @@ Two acts stay with the owner before any code is written, and neither is this doc
 perform: `allowLegacyEdits` in `.reversa/reversa-config.json` is `false`, so nothing can be
 written outside the Reversa folders; and the work-in-progress ceiling already holds three
 worktrees, so `gitflow start` refuses a fourth.
+
+## Addendum 2026-12-15 — F2: the step cache is the ADR-0122 store, not its mechanism
+
+Decided by the owner while F2 was being built, because two lines of this ADR could not both hold
+as written. D2 makes a step a `kind: Job`, visible and named `<pipeline>-<run>-<step>` (D7). The
+"What already exists" table and F2 say a step reuses the ADR-0122 cache **verbatim**: it runs on
+an overlay of read-only layers and its upper becomes the entry. A `Job` lowers to a `Pod`, and the
+lowers of a Pod container's overlay are written in `crates/adapters/delonix-oci/src/overlay.rs`:
+stacking the earlier steps' entries under a Job's rootfs would need that crate, and it would also
+carry a step's writes OUTSIDE `/workspace` (`~/.cargo`, `/tmp`, `/usr`) into the next step,
+whatever image that one runs.
+
+**The decision: a step stays a `Job`, and its cache entry is a copy of the workspace.** The
+workspace is a host directory mounted at `/workspace` by `hostPath`. A step's key chains
+`CACHE:pipeline-v1`, the image's local id (not its tag), the `run` text, the working directory,
+the sorted names of its `secretFiles` (never their values) and the content hash of the workspace
+as the step receives it. An entry lives in the same `build-cache` directory as the build's, is
+published the same way (a temporary directory, a `committed` marker, one rename) and expires
+through the same `system prune`; its format string keeps either kind from ever matching the
+other's key. A hit skips the Job and puts the entry's workspace in place. The cost, accepted
+knowingly: a copy of the workspace per step that runs and per hit, where the overlay would have
+copied nothing.
+
+What F2 built besides, each against its gate:
+
+- `delonix pipeline run <name>` checks `source` out through the GitOpsSource's own fetch path
+  (`gitops::checkout_source`: pinned host keys, private `HOME`, size ceiling, signature check),
+  runs the steps one after another in `needs` order, and records
+  `<root>/pipelines/<ns>.<name>/runs/<run-id>.json` with each step's name, image, image id, exit
+  code, duration and hit or miss, the redacted log beside it. `retention.runs` (default 50) trims
+  the oldest, log with record.
+- A step that fails fails the run, names itself, and every step that `needs` it is recorded as
+  skipped. The generated Job writes `restartPolicy: Never`: the Job default `OnFailure` would turn
+  a red test into a step retried until it passes.
+- D1 at run time: a pipeline whose `propose.to` names no existing GitOpsSource refuses to run. A
+  run that succeeds says it proposed nothing — the release record is F4.
+- D7: the run removes its own Jobs; a run that died leaves them, and its workspace, for the next
+  run of the same pipeline, which finds them by label and a run id that is not its own.
+- `cache:` is honoured as the step's warm directories: copied into the workspace before a step
+  that missed and saved after it succeeds, so a changed source still builds on a warm `target/`.
+- `safety.timeout` stops a step at the run's deadline; `workspace.size` fails a step that leaves
+  the workspace larger.
+

@@ -3096,6 +3096,24 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["dashboard", "system events", "container stats", "image ls"],
     },
     Entry {
+        path: "pipeline",
+        group: "Declarative",
+        examples: &[
+            ("run a pipeline now: its steps as Jobs, in needs order", "delonix pipeline run web -n production"),
+            ("what it is, and how its last run went", "delonix describe pipeline production/web"),
+        ],
+        see_also: &["pipeline run", "get pipelines", "gitops reconcile"],
+    },
+    Entry {
+        path: "pipeline run",
+        group: "Lifecycle",
+        examples: &[
+            ("check the source out, run every step, record the run, then exit", "delonix pipeline run web -n production"),
+            ("a pipeline in the default namespace", "delonix pipeline run ci"),
+        ],
+        see_also: &["describe", "get pipelines", "gitops reconcile"],
+    },
+    Entry {
         path: "gitops",
         group: "Declarative",
         examples: &[

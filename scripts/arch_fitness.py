@@ -526,6 +526,9 @@ CLI_DESTINATION = {
     # GitOpsSource and never applies, so it extracts to the same context as
     # `gitops`.
     "pipeline": "delonix-stack",
+    # ADR-0137 F2: the executor of a Pipeline — the run graph, the step cache and
+    # the run history, the same context as the Kind it executes.
+    "pipeline_run": "delonix-stack",
     # `compute_placement` is the `kind: ComputePlacement` surface (ADR-0141): it
     # decides WHERE a resource can run and never creates it (D1(a)), so it owns
     # no compute of its own and extracts to the context that owns the apply
