@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "measuredOn": "2026-12-14",
+    "source": "ADR-0141 D7, the table headed 'An entry is not a contract, measured 2026-12-14'",
+    "validUntil": "2027-06-14",
+    "note": "Advisory data. An entry NEVER confers the authorization of D3 and is never a write target. Every figure here was reached from outside the operator's network and carries the date it was reached; nothing in this file was supplied by an operator."
+  },
+  "africanCountries": [
+    "DZ", "AO", "BJ", "BW", "BF", "BI", "CV", "CM", "CF", "TD",
+    "KM", "CG", "CD", "CI", "DJ", "EG", "GQ", "ER", "SZ", "ET",
+    "GA", "GM", "GH", "GN", "GW", "KE", "LS", "LR", "LY", "MG",
+    "MW", "ML", "MR", "MU", "MA", "MZ", "NA", "NE", "NG", "RW",
+    "ST", "SN", "SC", "SL", "SO", "ZA", "SS", "SD", "TZ", "TG",
+    "TN", "UG", "ZM", "ZW"
+  ],
+  "africanCountriesNote": "The 54 African states with an ISO 3166-1 alpha-2 code. Dependencies and disputed territories are deliberately absent: a code this table does not carry has an UNKNOWN continent here, which is reported as unknown and never silently allowed.",
+  "operators": [
+    {
+      "id": "angolacables",
+      "name": "Angola Cables",
+      "country": "AO",
+      "countrySource": "the ccTLD of the endpoint that was checked (.co.ao); no operator declaration was read",
+      "multinational": false,
+      "apiStatus": "PROVIDER_API_UNVERIFIED",
+      "apiStatusReason": "docscloud.angolacables.co.ao:443 refuses the connection — 'Failed to connect ... after 1745 ms' (checked 2026-12-14). No API contract could be read, so no regional-capacity endpoint is recorded.",
+      "checkedOn": "2026-12-14",
+      "endpoints": [],
+      "authRef": null,
+      "regions": []
+    },
+    {
+      "id": "clouds2africa",
+      "name": "Clouds2Africa",
+      "country": null,
+      "countrySource": "not determined: the landing page carries no operator address and no region list",
+      "multinational": false,
+      "apiStatus": "PROVIDER_API_UNVERIFIED",
+      "apiStatusReason": "clouds2africa.com serves HTTP 200 with a valid DigiCert/RapidSSL *.clouds2africa.com certificate, but the server does NOT send the intermediate, so the chain does not verify in a strict client. The landing page is a client-rendered application whose HTML carries the title and nothing else: zero occurrences of token, OpenStack, Keystone, SDK, Terraform, docs or developer, and no link to any documentation (checked 2026-12-14).",
+      "checkedOn": "2026-12-14",
+      "endpoints": [],
+      "authRef": null,
+      "regions": []
+    }
+  ]
+}

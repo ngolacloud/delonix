@@ -1,0 +1,13 @@
+{
+  "_comment": [
+    "The project's half of the residency policy (ADR-0141 D7, F4a).",
+    "Copy to <root>/compute-residency.json. It is INTERSECTED with each request's",
+    "spec.policy.residency, before any destination is read.",
+    "An intersection that admits nothing refuses the request and names both halves:",
+    "it never becomes 'no residency policy, then'.",
+    "A file that exists and does not parse is an ERROR, not an absent policy."
+  ],
+  "schemaVersion": 1,
+  "continent": "AF",
+  "allowedCountries": ["AO", "NA", "ZA"]
+}

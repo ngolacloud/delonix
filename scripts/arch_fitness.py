@@ -537,6 +537,12 @@ CLI_DESTINATION = {
     # reason, and it is a module of its own so that the worked example of the
     # ADR can be checked without a cluster.
     "compute_placement_eval": "delonix-stack",
+    # `compute_placement_catalogue` is the catalogue of D7 and the residency
+    # rule it makes evaluable (ADR-0141 F4a). Also pure: the shipped data is
+    # `include_str!`'d and the operator's two files are read by the caller, so
+    # this module opens nothing. Same context, same reason — residency is part
+    # of the apply cycle's decision, not a compute concern.
+    "compute_placement_catalogue": "delonix-stack",
     # delonix-security (renamed from delonix-security in R1)
     "secret": "delonix-security", "policy": "delonix-security", "credentials": "delonix-security",
     # `config_kind` is the `kind: Config` surface — the cleartext sibling of
