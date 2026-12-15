@@ -4172,6 +4172,9 @@ msgstr "sem manifesto: passa -f <ficheiro> ou cria um ./delonix-manifest.yaml"
 msgid "delonix: no route for this host/path"
 msgstr "delonix: sem rota para este host/path"
 
+msgid "delonix: this ingress does not carry WebSocket yet — the connection is not upgraded, and a plain response would look like a working app"
+msgstr "delonix: este ingress ainda não transporta WebSocket — a ligação não é promovida, e uma resposta normal pareceria uma aplicação a funcionar"
+
 msgid "delonix: invalid request"
 msgstr "delonix: pedido inválido"
 
@@ -21905,3 +21908,6 @@ msgstr "não avaliado"
 
 msgid "decided: {dest}"
 msgstr "decidido: {dest}"
+
+msgid "never run, {n} step(s)"
+msgstr "nunca correu, {n} passo(s)"
