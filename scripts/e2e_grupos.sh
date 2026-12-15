@@ -309,7 +309,13 @@ check "rm de um que não existe diz 4" 4 "$BIN" rm "nada-$T"
 xfail "-e VAR sem valor herda o valor do cliente" parity-env-passthrough ok bash -c "[ \"\$(HOME=/marca-$T '$BIN' run --rm -e HOME $IMG sh -c 'echo \$HOME' 2>/dev/null)\" = /marca-$T ]"
 check "-w para uma dir que não existe cria-a (como o docker)" ok bash -c "[ \"\$('$BIN' run --rm -w /nao/existe $IMG pwd 2>/dev/null)\" = /nao/existe ]"
 check "volume create repetido é idempotente (como o docker)" ok bash -c "'$BIN' volume create $T-vd >/dev/null && '$BIN' volume create $T-vd >/dev/null; r=\$?; '$BIN' volume rm $T-vd >/dev/null; exit \$r"
-xfail "logs --tail sem --log-cri funciona (docker/podman)" parity-logs-tail ok bash -c "'$BIN' run --name $T-lt $IMG sh -c 'echo 1; echo 2; echo 3' >/dev/null 2>&1; out=\$('$BIN' logs --tail 1 $T-lt 2>&1); r=\$?; '$BIN' rm -f $T-lt >/dev/null; [ \$r -eq 0 ] && [ \"\$out\" = 3 ]"
+# A marca `parity-logs-tail` saiu a 2026-12-15, no commit que a corrigiu (#1502):
+# o `--tail` exigia `--log-cri` porque o campo dizia precisar de «per-line
+# timestamps to find the last N», o que é falso. Os dois checks a seguir cobrem
+# os outros dois defeitos do mesmo flagset, apanhados ao consertar este.
+check "logs --tail sem --log-cri funciona (docker/podman)" ok bash -c "'$BIN' run --name $T-lt $IMG sh -c 'echo 1; echo 2; echo 3' >/dev/null 2>&1; out=\$('$BIN' logs --tail 1 $T-lt 2>&1); r=\$?; '$BIN' rm -f $T-lt >/dev/null; [ \$r -eq 0 ] && [ \"\$out\" = 3 ]"
+check "logs --since aceita uma duração, não só segundos Unix (docker/podman)" ok bash -c "'$BIN' run --name $T-ls --log-cri $IMG sh -c 'echo a; echo b' >/dev/null 2>&1; out=\$('$BIN' logs --since 10m $T-ls 2>&1); r=\$?; out=\$(echo \"\$out\" | tr '\\n' ' '); '$BIN' rm -f $T-ls >/dev/null; [ \$r -eq 0 ] && [ \"\$out\" = \"a b \" ]"
+check "logs -t é o atalho de --timestamps (docker/podman)" ok bash -c "'$BIN' run --name $T-lt2 --log-cri $IMG sh -c 'echo so-uma' >/dev/null 2>&1; out=\$('$BIN' logs -t $T-lt2 2>&1); r=\$?; '$BIN' rm -f $T-lt2 >/dev/null; [ \$r -eq 0 ] && echo \"\$out\" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z so-uma$'"
 xfail "ps aceita --filter e --format" parity-format-filter ok "$BIN" ps -a --filter "name=$T" --format '{{.Names}}'
 
 ########################################################################
