@@ -412,10 +412,11 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         k::SYSTEM_CONTAINER => &["memory", "swap", "cores"],
         // The only things about a VM that change without recreating it: its
         // labels and its declared login reference, both bookkeeping on the
-        // record. Every other compared field
+        // record, and its published ports, recorded at once and published
+        // from the next boot (ADR-0130 D1). Every other compared field
         // defines the machine, and stays a refused `Replace` — which discards
         // the disk.
-        k::VM => &["labels", "credentials"],
+        k::VM => &["labels", "credentials", "ports"],
         k::NETWORK => &["peers", "labels"],
         // Fetching a ref destroys nothing — an image is shared cache, so its
         // whole comparable surface converges without recreating anything.
@@ -1660,12 +1661,13 @@ mod tests {
         }
     }
 
-    /// A VM's hot fields are bookkeeping on its record — `labels` and the
-    /// declared login reference (ADR-0048 D4) — and nothing that defines the
-    /// machine: everything else stays a refused `Replace`.
+    /// A VM's hot fields are bookkeeping on its record — `labels`, the
+    /// declared login reference (ADR-0048 D4) and the published ports, which
+    /// take effect at the next boot (ADR-0130 D1) — and nothing that defines
+    /// the machine: everything else stays a refused `Replace`.
     #[test]
     fn only_bookkeeping_changes_a_vm_without_recreating_it() {
-        assert_eq!(hot_fields(k::VM), ["labels", "credentials"]);
+        assert_eq!(hot_fields(k::VM), ["labels", "credentials", "ports"]);
         assert!(hot_fields(k::NETWORK).contains(&"labels"));
         assert!(hot_fields(k::VOLUME).contains(&"labels"));
     }

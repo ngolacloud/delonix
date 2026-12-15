@@ -1729,7 +1729,70 @@ pub(crate) const RECONCILED_VM_FIELDS: &[&str] = &[
     "backend",
     "labels",
     "credentials",
+    "ports",
 ];
+
+/// The `ports` field the plan compares: every spec expanded and normalised
+/// the way `vm_publish::resolve` records it (`127.0.0.1:8080:8000/tcp`),
+/// sorted and comma-joined, so `8080:8000` in a manifest equals the record
+/// it produced and the order of the list is not a change. A spec that does
+/// not parse is kept as written: it differs, and the apply that tries it is
+/// refused by name in `vm_publish::update`. **Pure.**
+pub(crate) fn ports_field<S: AsRef<str>>(specs: &[S]) -> String {
+    let mut out: Vec<String> = specs
+        .iter()
+        .flat_map(|s| {
+            let s = s.as_ref();
+            match delonix_sdn::expand_publish_range(s) {
+                Ok(v) => v
+                    .iter()
+                    .map(|one| {
+                        delonix_sdn::normalize_publish_spec(one).unwrap_or_else(|_| one.clone())
+                    })
+                    .collect(),
+                Err(_) => vec![s.to_string()],
+            }
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out.join(",")
+}
+
+/// The line `vm update --publish-*` and a stack apply both print after
+/// `vm_publish::update`: the next set, and whether it waits for a boot.
+fn print_published_ports(name: &str, vm: &delonix_compute::Vm, pending: bool) {
+    let list = super::vm_publish::shown(vm.next_published_ports())
+        .unwrap_or_else(|| super::po::t("none").to_string());
+    let line = if pending {
+        super::po::tf(
+            "{name}: published ports → {list} (from the next boot; until then it keeps what it has)",
+            &[("name", name), ("list", &list)],
+        )
+    } else {
+        super::po::tf(
+            "{name}: published ports → {list}",
+            &[("name", name), ("list", &list)],
+        )
+    };
+    println!("{line}");
+}
+
+/// What a `ports` change asks of `vm_publish::update`: the canonical specs to
+/// add and to remove, from the two sides of the plan's diff. **Pure.**
+pub(crate) fn ports_delta(from: Option<&str>, to: Option<&str>) -> (Vec<String>, Vec<String>) {
+    let split = |v: Option<&str>| -> Vec<String> {
+        v.unwrap_or_default()
+            .split(',')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let (old, new) = (split(from), split(to));
+    let add = new.iter().filter(|p| !old.contains(p)).cloned().collect();
+    let rm = old.iter().filter(|p| !new.contains(p)).cloned().collect();
+    (add, rm)
+}
 
 /// The spec fields this manifest declares that the reconciler does NOT compare
 /// — named, on a VM that already exists, instead of dropped in silence.
@@ -1866,6 +1929,9 @@ fn desired_vm_fields(
     if let Some(b) = backend {
         f.insert("backend".into(), b);
     }
+    // Always present, empty included: removing the last port from a manifest
+    // is a change to apply, not a field that stops being compared.
+    f.insert("ports".into(), ports_field(&spec.ports));
     // Validated in `vm_spec_of`; only encoded here.
     if let Some(c) = &spec.credentials {
         f.insert(
@@ -2014,6 +2080,9 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
             f.insert("memoryMax".into(), mmax);
             f.insert("network".into(), vm.network.clone());
             f.insert("backend".into(), vm.backend.clone());
+            // What the next boot publishes: a pending change counts, so a
+            // second plan after an apply is clean before the VM reboots.
+            f.insert("ports".into(), ports_field(vm.next_published_ports()));
             if let Some(labels) = super::reconcile::user_labels_field(&vm.labels) {
                 f.insert(super::reconcile::LABELS_FIELD.into(), labels);
             }
@@ -2985,6 +3054,13 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
             }
             // Written by `stamp` with the rest of what this apply declared.
             "credentials" => {}
+            // ADR-0130 D1: recorded at once, published from the next boot
+            // (the same path as `vm update --publish-add/--publish-rm`).
+            "ports" => {
+                let (add, rm) = ports_delta(d.from.as_deref(), d.to.as_deref());
+                let (vm, pending) = super::vm_publish::update(&state_root(), name, &add, &rm)?;
+                print_published_ports(name, &vm, pending);
+            }
             other => {
                 return Err(Error::Invalid(format!(
                     "vm/{name}: '{other}' does not converge hot — bug in \
@@ -4615,22 +4691,7 @@ pub fn run(action: VmCmd) -> Result<()> {
             if ports_asked {
                 let (vm, pending) =
                     super::vm_publish::update(&base, &name, &publish_add, &publish_rm)?;
-                let list = super::vm_publish::shown(vm.next_published_ports())
-                    .unwrap_or_else(|| super::po::t("none").to_string());
-                println!(
-                    "{}",
-                    if pending {
-                        super::po::tf(
-                            "{name}: published ports → {list} (from the next boot; until then it keeps what it has)",
-                            &[("name", &name), ("list", &list)],
-                        )
-                    } else {
-                        super::po::tf(
-                            "{name}: published ports → {list}",
-                            &[("name", &name), ("list", &list)],
-                        )
-                    }
-                );
+                print_published_ports(&name, &vm, pending);
             }
             let changes = device_changes(&disk_add, &nic_add, &disk_rm, &nic_rm)?;
             // A hot-added host block device is passthrough into a RUNNING
@@ -7664,9 +7725,9 @@ mod tests {
     use super::{
         allowed_sources_describe, antispoof_describe, created_spec_of, fmt_vm_gpu, fmt_vm_status,
         fmt_vm_uptime, looks_like_address, manifest, manifest_passthrough, normalize_vm_spec,
-        parse_ip_gateways, parse_proc_net_binds, resolve_vm_defaults, unconverged_fields_condition,
-        vm_cluster_member, vm_role, vm_spec_of, ManifestDoc, VmSpec, RECONCILED_VM_FIELDS,
-        VM_SPEC_FIELDS,
+        parse_ip_gateways, parse_proc_net_binds, ports_delta, ports_field, resolve_vm_defaults,
+        unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of, ManifestDoc, VmSpec,
+        RECONCILED_VM_FIELDS, VM_SPEC_FIELDS,
     };
     use delonix_model::records::Status;
 
@@ -8028,17 +8089,47 @@ delonix0         UNKNOWN        10.200.0.1/16";
         assert!(super::unknown_group_keys(&raw).is_empty());
     }
 
-    /// P1 publishes `ports` at create only: on a VM that exists, a changed
-    /// `ports` is named as not converged, never dropped in silence (ADR-0130:
-    /// the change at the next boot is P2's).
+    /// `ports` is now compared and converged by the plan (ADR-0130 D1), so a
+    /// changed list on an existing VM is a planned change, no longer named as
+    /// a field the apply ignores.
     #[test]
-    fn ports_changed_on_an_existing_vm_are_named() {
+    fn ports_changed_on_an_existing_vm_are_planned_not_named() {
         let base = "disk: d\nvcpus: 2\nmemory: 2G\nnetwork: ingress\nbackend: cloud-hypervisor\n";
         let old = created_spec_of(&vm_doc(base));
-        assert!(!old.contains_key("ports"), "{old:?}");
         let published = vm_doc(&format!("{base}ports: [\"8080:8000\"]\n"));
-        let c = unconverged_fields_condition(&published, Some(&old)).expect("a new port is named");
-        assert!(c.message.contains("ports"), "{}", c.message);
+        assert!(RECONCILED_VM_FIELDS.contains(&"ports"));
+        let named = unconverged_fields_condition(&published, Some(&old));
+        assert!(
+            named.as_ref().is_none_or(|c| !c.message.contains("ports")),
+            "{:?}",
+            named.map(|c| c.message)
+        );
+    }
+
+    /// The manifest's spelling and the record's canonical form compare equal,
+    /// whatever the order, so a VM applied with ports is clean on the next plan.
+    #[test]
+    fn ports_field_is_canonical_and_order_free() {
+        let manifest = ports_field(&["9090:9000", "8080:8000"]);
+        let record = ports_field(&["127.0.0.1:8080:8000/tcp", "127.0.0.1:9090:9000/tcp"]);
+        assert_eq!(manifest, record);
+        assert_eq!(manifest, "127.0.0.1:8080:8000/tcp,127.0.0.1:9090:9000/tcp");
+        assert_eq!(ports_field::<&str>(&[]), "");
+    }
+
+    /// A diff of the field asks `vm_publish::update` for exactly what changed.
+    #[test]
+    fn ports_delta_adds_and_removes_only_the_difference() {
+        let (add, rm) = ports_delta(
+            Some("127.0.0.1:8080:8000/tcp,127.0.0.1:9090:9000/tcp"),
+            Some("127.0.0.1:9090:9000/tcp,127.0.0.1:7070:7000/tcp"),
+        );
+        assert_eq!(add, ["127.0.0.1:7070:7000/tcp"]);
+        assert_eq!(rm, ["127.0.0.1:8080:8000/tcp"]);
+        let (add, rm) = ports_delta(Some("127.0.0.1:8080:8000/tcp"), Some(""));
+        assert!(add.is_empty());
+        assert_eq!(rm, ["127.0.0.1:8080:8000/tcp"]);
+        assert_eq!(ports_delta(None, None), (vec![], vec![]));
     }
 
     /// A VM created before the field existed carries a creation record
