@@ -389,7 +389,7 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // own CPU and memory request, so a headroom reading taken for the old
         // one would be reported as if it answered the new one. That is a
         // `Replace`, and D9 is the text it has to print.
-        k::COMPUTE_PLACEMENT => &["strategy", "destinations"],
+        k::COMPUTE_PLACEMENT => &["strategy", "destinations", "headroom"],
         k::VOLUME => &["quota", "alertPct", "reclaimPolicy", "labels"],
         // `objectstorage::converge_doc` re-materializes WHOLE, so the fields
         // that are bookkeeping on the record — the endpoint a consumer reads,

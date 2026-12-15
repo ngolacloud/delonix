@@ -3275,7 +3275,7 @@ fn apply_layer(kind: &str, docs: &[manifest::ManifestDoc], base: &std::path::Pat
         k::SECRET => super::secret::apply(docs, base),
         k::CONFIG => super::config_kind::apply(docs, base),
         k::PIPELINE => super::pipeline::apply(docs, base),
-        k::COMPUTE_PLACEMENT => super::compute_placement::apply(docs),
+        k::COMPUTE_PLACEMENT => super::compute_placement::apply(docs, base),
         k::NETWORK => super::network::apply(docs),
         k::NETWORK_ROUTE => super::netroute::apply(docs),
         k::NETWORK_ZONE => super::network_zone::apply(docs),

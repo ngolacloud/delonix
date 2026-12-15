@@ -1,7 +1,10 @@
 # ADR-0141: Choosing where a resource runs is a measured recommendation, not a fleet scheduler — `kind: ComputePlacement` decides, and never creates across destinations
 
-- **Status:** **Accepted** (2026-12-14, by the owner) — nothing built; to build, in the phases F1
-  to F4 with the gates below. **D1 decided: (a), the Kind decides and never creates**, which is
+- **Status:** **Accepted** (2026-12-14, by the owner) — **F1 and F2 are built**: F1 registered the
+  Kind with no evaluation (`a0f644b18`, #1479, with the addendum below correcting two cells of the
+  row it measured wrong), and F2 built destinations and headroom, D3 and D6, with its gate met —
+  see the 2026-12-15 addendum. **F3 (latency) and F4 (the catalogue) are to build**, and the three
+  latency strategies accordingly choose nothing yet and say so rather than approximating. **D1 decided: (a), the Kind decides and never creates**, which is
   what keeps ADR-0114 D1 and both guardrails intact with no successor needed, and what removes
   the whole recovery protocol of the ask rather than leaving it unbuilt. F5 is **out of scope by
   that decision** and is kept below only as the record of what (b) would have cost. D2 to D10 are
@@ -570,3 +573,68 @@ The example manifest promised by F1 lives at `examples/compute/computeplacement.
 `kind: Stack` example gained a `computePlacements:` group, which is what
 `every_stack_group_loads` and `the_stack_example_names_every_group` require of any Kind that
 claims one.
+
+## Addendum (2026-12-15): what F2 built, and the two things it reports instead of evaluating
+
+F2 is built: destinations and headroom, D3 and D6. Its gate is met by
+`the_worked_example_excludes_a_for_fragmentation_and_chooses_b_over_c` — A excluded with the
+fragmentation sentence, B chosen at 50 % against C's 25 % — and each of the four refusals the gate
+names (insufficient RBAC, an expired inventory, a changed quota, an indeterminate constraint)
+refuses with a reason of its own rather than with a guess. The arithmetic is a pure module,
+`cmd/compute_placement_eval.rs`, so that a reviewer can check it against the worked example above
+without a cluster; the reads are `kubectl` calls from `cmd/compute_placement.rs`, which is how
+`cluster.rs` and `appdeploy.rs` already talk to a cluster, and they run in a thread scope with
+`--request-timeout` as the bound F2 promises.
+
+Two decisions of detail were taken while building it, and both are the ADR's own rules applied
+rather than new policy:
+
+- **`requests` fall back to `limits`.** Kubernetes defaults a container's requests to its limits,
+  and every `resources:` block in `examples/compute/pod.yaml` declares `limits` and no `requests`.
+  Reading `requests` alone would therefore have placed every example Pod as if it asked for
+  nothing — and a request for nothing is eligible everywhere and wins every ranking, which is the
+  false positive D6 is written against.
+- **The operational margin comes off `allocatable`, not off the remainder.** Taken off what is
+  left, the reserve would shrink as the node fills, which is the opposite of what an operational
+  margin is for. Measured: a 4000m node whose Pods already request 1000m scores 50 % for a 1000m
+  request with no margin and 25 % with a 25 % margin.
+
+**Two things F2 reports instead of evaluating**, because the alternative in both cases is the
+estimate D6's last bullet forbids:
+
+1. **An engine destination** (`destinations.nodes`, D3's second source) is read through the node
+   contract of ADR-0116, which this phase does not read. It appears in the table as
+   *indeterminate* with that sentence, and is not dropped: dropping would make `nodes: [a, b]`
+   read as a request that named nothing. Under `requireBestOffer: true` it therefore withholds the
+   choice, which is the conservative half of D1(a) and not a defect.
+2. **A `Database` target** sizes itself through ADR-0133's `placement:` block, which D2 keeps out
+   of this Kind on purpose. Reading it here would be this Kind answering the other axis, so the ask
+   is reported as indeterminate and names why.
+
+**The three latency strategies choose nothing in F2, and say so.** D5 holds that expired,
+insufficient or off-path evidence *prevents selection by latency* and never degrades to a guess;
+in F2 there is no latency evidence at all, so `LowestLatency`, `MatchBaseline` and `Balanced`
+report the destinations that hold the request on headroom alone and name F3 as the phase that owes
+the figure. `MostHeadroom` is the one strategy F2 answers in full, because D6 is the whole of its
+ordering.
+
+**Three defects found while building it, two of them in F1 and all three with a test:**
+
+- `describe` printed «Decision: taken 14 seconds ago **ago**», because `output::fmt_age` already
+  ends in «ago». Measured against the real binary on the stub cluster, not reasoned about.
+- `headroom` was not among the compared fields, so a request whose operational margin changed from
+  0 % to 25 % read as converged — the defect the comment above `RECONCILED_COMPUTE_PLACEMENT_FIELDS`
+  warns about in its own words, «a field nothing honours yet must not read as converged». It is now
+  compared *and* hot: a changed margin re-evaluates, it does not invalidate the resource the
+  evidence is about, which is what keeps `targetKind` and `targetRef` a `Replace`.
+- `auth can-i` answers «no» on **stdout** and exits non-zero, so the refusal used to arrive as the
+  error string «`kubectl …` failed: no message» — and a substring test for «no» inside it also
+  matched `no such host`. An unreachable cluster would have been reported as a cluster that
+  refused: an exclusion with a reason, where the honest answer is indeterminate. Read from stdout,
+  the two cannot be confused.
+
+**One thing the quota check reports rather than approximates.** A `limits.*` quota bars admission
+too and is compared against the target's *limits*; this phase carries one figure per resource,
+because the ask falls back from `requests` to `limits` and keeps a single number. Comparing a
+request against a limits quota would be right only while the two are equal, so a namespace that
+carries one is **indeterminate** and says so, instead of reading as a namespace with no quota.

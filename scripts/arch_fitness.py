@@ -531,6 +531,12 @@ CLI_DESTINATION = {
     # no compute of its own and extracts to the context that owns the apply
     # cycle, not to `delonix-compute`.
     "compute_placement": "delonix-stack",
+    # `compute_placement_eval` is the PURE half of that surface (ADR-0141 F2):
+    # the arithmetic of D6 over facts that were already read, with no process
+    # spawned and no file opened. It goes to the same context for the same
+    # reason, and it is a module of its own so that the worked example of the
+    # ADR can be checked without a cluster.
+    "compute_placement_eval": "delonix-stack",
     # delonix-security (renamed from delonix-security in R1)
     "secret": "delonix-security", "policy": "delonix-security", "credentials": "delonix-security",
     # `config_kind` is the `kind: Config` surface — the cleartext sibling of
