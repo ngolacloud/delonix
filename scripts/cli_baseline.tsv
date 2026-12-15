@@ -308,6 +308,9 @@
 ~	gitops resume
 ~	gitops suspend
 ~	pipeline run
+~	pipeline status
+~	pipeline resume
+~	pipeline suspend
 ~	migrate assess
 ~	manifest convert
 ~	manifest render

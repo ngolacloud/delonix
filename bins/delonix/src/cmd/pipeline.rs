@@ -1,13 +1,13 @@
 //! `kind: Pipeline` — ADR-0137. **F1** is the Kind (this module): the facts
 //! row, the record, the validation and the generic verbs. **F2** is the
-//! executor, `delonix pipeline run`, in [`super::pipeline_run`]. Applying a
-//! Pipeline still runs nothing: a run happens when it is asked for, and the
-//! timer that asks on a schedule is F3.
+//! executor, `delonix pipeline run`, in [`super::pipeline_run`]. **F3** is the
+//! trigger: applying a Pipeline arms a `delonix-pipeline-<ns>.<name>.timer`
+//! (the GitOpsSource's timer, shared through [`super::gitops::TimerOwner`])
+//! whose fire runs ONE pass and exits — and runs nothing at apply time.
 //!
 //! `delonix get pipelines`, `describe pipeline <name>` and `delete pipeline
-//! <name>` route into the helpers at the bottom of this module. `pipeline run`
-//! is the one imperative leaf so far; `status`, `suspend`, `resume` and `import`
-//! arrive with the phases that give them something to do.
+//! <name>` route into the helpers at the bottom of this module. The imperative
+//! leaves are `run`, `status`, `suspend` and `resume`; `import` is F7.
 //!
 //! What F1 *does* carry is the validation, because that is where the ADR's
 //! decisions become code that refuses:
@@ -220,14 +220,235 @@ pub enum PipelineCmd {
         /// The pipeline's namespace.
         #[arg(short = 'n', long, default_value = "default")]
         namespace: String,
+        /// Run only when the ref moved since the last recorded run — what the timer's pass runs. Suspended, already running or unmoved: exit 0, saying which.
+        #[arg(long)]
+        if_moved: bool,
+    },
+    /// Show each pipeline's timer and last run: the commit it ran, the result and when.
+    Status {
+        /// One pipeline; omitted, every pipeline.
+        name: Option<String>,
+        /// Only this namespace.
+        #[arg(short = 'n', long)]
+        namespace: Option<String>,
+        /// Output format: `table` (default) or `json` (ADR-0005).
+        #[arg(short = 'o', long = "output", value_enum, default_value_t)]
+        output: output::OutputFormat,
+    },
+    /// Stop a pipeline's timed runs without a commit (a local marker outside the spec).
+    Suspend {
+        /// The pipeline's name.
+        name: String,
+        /// The pipeline's namespace.
+        #[arg(short = 'n', long, default_value = "default")]
+        namespace: String,
+    },
+    /// Lift a suspend: the next fire fetches the ref again.
+    Resume {
+        /// The pipeline's name.
+        name: String,
+        /// The pipeline's namespace.
+        #[arg(short = 'n', long, default_value = "default")]
+        namespace: String,
     },
 }
 
 /// Dispatches `delonix pipeline <action>`.
 pub fn run(action: PipelineCmd) -> Result<()> {
     match action {
-        PipelineCmd::Run { name, namespace } => super::pipeline_run::run(&namespace, &name),
+        PipelineCmd::Run {
+            name,
+            namespace,
+            if_moved,
+        } => super::pipeline_run::run(&namespace, &name, if_moved),
+        PipelineCmd::Status {
+            name,
+            namespace,
+            output,
+        } => status(name.as_deref(), namespace.as_deref(), output),
+        PipelineCmd::Suspend { name, namespace } => suspend(&namespace, &name, true),
+        PipelineCmd::Resume { name, namespace } => suspend(&namespace, &name, false),
     }
+}
+
+/// `pipeline suspend` / `pipeline resume`: the marker beside the runs. The
+/// pipeline must exist — a marker for a name that has no record would be found
+/// by a pipeline created later under that name, suspended from birth.
+fn suspend(namespace: &str, name: &str, on: bool) -> Result<()> {
+    let root = state_root();
+    PipelineStore::open_existing(root.clone())?
+        .ok_or_else(|| {
+            Error::from(delonix_state::Error::NoSuchPipeline(format!(
+                "{namespace}/{name}"
+            )))
+        })?
+        .load(namespace, name)
+        .map_err(Error::from)?;
+    let marker = super::pipeline_run::suspend_marker(&root, namespace, name);
+    let who = format!("{namespace}/{name}");
+    if on {
+        if let Some(dir) = marker.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&marker, b"")?;
+        delonix_node::events::emit(&root, "pipeline", "suspend", &who, name, None);
+        println!(
+            "{}",
+            super::po::tf(
+                "pipeline/{ns}.{name}: suspended — its timer fetches nothing until `delonix pipeline resume {name} -n {ns}`",
+                &[("ns", namespace), ("name", name)],
+            )
+        );
+    } else {
+        match std::fs::remove_file(&marker) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        delonix_node::events::emit(&root, "pipeline", "resume", &who, name, None);
+        println!(
+            "{}",
+            super::po::tf(
+                "pipeline/{ns}.{name}: resumed — the next fire fetches {gitref}",
+                &[
+                    ("ns", namespace),
+                    ("name", name),
+                    ("gitref", &source_ref(&root, namespace, name))
+                ],
+            )
+        );
+    }
+    Ok(())
+}
+
+/// The ref a stored pipeline watches, for a message.
+fn source_ref(root: &Path, namespace: &str, name: &str) -> String {
+    PipelineStore::open_existing(root.to_path_buf())
+        .ok()
+        .flatten()
+        .and_then(|st| st.load(namespace, name).ok())
+        .and_then(|rec| serde_json::from_value::<PipelineSpec>(rec.spec).ok())
+        .map(|spec| spec.source.git_ref)
+        .unwrap_or_else(|| "its ref".into())
+}
+
+#[derive(serde::Serialize)]
+struct StatusRow {
+    namespace: String,
+    name: String,
+    #[serde(rename = "ref")]
+    git_ref: String,
+    interval: String,
+    /// What systemd says — enabled AND active — not what the files say.
+    timer: bool,
+    suspended: bool,
+    last_run: Option<LastRunRow>,
+}
+
+#[derive(serde::Serialize)]
+struct LastRunRow {
+    run_id: String,
+    result: String,
+    commit: String,
+    finished_unix: u64,
+}
+
+/// `delonix pipeline status`.
+fn status(name: Option<&str>, namespace: Option<&str>, format: output::OutputFormat) -> Result<()> {
+    let root = state_root();
+    let records = match PipelineStore::open_existing(root.clone())? {
+        Some(store) => store.list(),
+        None => Vec::new(),
+    };
+    let rows: Vec<StatusRow> = records
+        .into_iter()
+        .filter(|r| name.is_none_or(|n| r.name == n))
+        .filter(|r| namespace.is_none_or(|n| r.namespace == n))
+        .map(|r| {
+            let spec = serde_json::from_value::<PipelineSpec>(r.spec.clone()).ok();
+            StatusRow {
+                git_ref: spec
+                    .as_ref()
+                    .map(|s| s.source.git_ref.clone())
+                    .unwrap_or_default(),
+                interval: spec
+                    .as_ref()
+                    .map(|s| s.source.interval.clone())
+                    .unwrap_or_default(),
+                timer: super::gitops::pass_timer_live(
+                    super::gitops::TimerOwner::Pipeline,
+                    &r.namespace,
+                    &r.name,
+                ),
+                suspended: super::pipeline_run::suspend_marker(&root, &r.namespace, &r.name)
+                    .exists(),
+                last_run: super::pipeline_run::last_run(&r.namespace, &r.name).map(|l| {
+                    LastRunRow {
+                        run_id: l.run_id,
+                        result: l.result,
+                        commit: l.commit,
+                        finished_unix: l.finished_unix,
+                    }
+                }),
+                namespace: r.namespace,
+                name: r.name,
+            }
+        })
+        .collect();
+    if let (Some(n), true) = (name, rows.is_empty()) {
+        return Err(delonix_state::Error::NoSuchPipeline(format!(
+            "{}/{n}",
+            namespace.unwrap_or("default")
+        ))
+        .into());
+    }
+    let format = super::config::resolve_output(&root, format);
+    if format == output::OutputFormat::Json {
+        return output::print_json(&rows);
+    }
+    let mut t = output::Table::new(&[
+        "NAMESPACE",
+        "NAME",
+        "REF",
+        "EVERY",
+        "TIMER",
+        "LAST RUN",
+        "COMMIT",
+        "AGE",
+    ]);
+    for r in rows {
+        let timer = if r.suspended {
+            super::po::t("suspended").to_string()
+        } else if r.timer {
+            super::po::t("armed").to_string()
+        } else {
+            super::po::t("not armed").to_string()
+        };
+        let (last, commit, age) = match &r.last_run {
+            None => (
+                super::po::t("never run").to_string(),
+                "-".into(),
+                "-".into(),
+            ),
+            Some(l) => (
+                format!("{} {}", l.run_id, l.result),
+                l.commit[..l.commit.len().min(12)].to_string(),
+                output::fmt_age(l.finished_unix),
+            ),
+        };
+        t.row(vec![
+            r.namespace,
+            r.name,
+            r.git_ref,
+            r.interval,
+            timer,
+            last,
+            commit,
+            age,
+        ]);
+    }
+    t.print();
+    Ok(())
 }
 
 /// Names accepted in the `kind: Pipeline` `spec`, for the unknown-field warning.
@@ -255,6 +476,30 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
         return Err(invalid(super::po::tf(
             "Pipeline '{name}': source.ref is one ref, not a pattern — a ref pattern arrives with per-PR environments (ADR-0137 D11)",
             &[("name", name)],
+        )));
+    }
+
+    // F3 — the timer fires every `interval`, so a value the timer cannot be
+    // written with is refused here, at apply, and not at the first fire. The
+    // same for `path`: the fetch runs the GitOpsSource's own check on it, and
+    // `path: .` — which the example once carried — applied green and then
+    // failed EVERY fire with DX-1601 (measured 2026-12-15). The repository
+    // root is no `path` at all, as in a GitOpsSource.
+    super::gitops::parse_interval(&spec.source.interval)?;
+    super::gitops::validate_repo_path(&spec.source.path)?;
+    // D1, the form of it: `propose.to` names a GitOpsSource as
+    // `GitOpsSource/<name>`. Whether that source EXISTS is the run's question
+    // (it is applied in a later layer of the same stack); the form is not, and
+    // `to: web` applied green and then failed every fire.
+    if spec
+        .propose
+        .to
+        .strip_prefix("GitOpsSource/")
+        .is_none_or(|n| n.is_empty())
+    {
+        return Err(invalid(super::po::tf(
+            "Pipeline '{name}': propose.to is '{to}' — it must name a GitOpsSource, as GitOpsSource/<name> (ADR-0137 D1)",
+            &[("name", name), ("to", &spec.propose.to)],
         )));
     }
 
@@ -369,59 +614,96 @@ fn first_cycle(steps: &[StepSpec]) -> Option<String> {
     })
 }
 
-/// Applies the `kind: Pipeline` documents (called by `stack apply`). F1 writes
-/// the record and nothing else: no timer is installed and no step runs.
+/// Applies the `kind: Pipeline` documents (called by `stack apply`): the
+/// record, then the timer (F3). No step runs at apply time — the first run is
+/// the timer's first fire, or `delonix pipeline run`.
 pub fn apply(docs: &[ManifestDoc], _base: &Path) -> Result<()> {
-    let store = PipelineStore::open(state_root())?;
     for doc in manifest::of_kind(docs, k::PIPELINE) {
-        let name = &doc.metadata.name;
-        let namespace = doc
-            .metadata
-            .namespace
-            .clone()
-            .unwrap_or_else(|| "default".into());
-        let spec: PipelineSpec = manifest::spec_of(doc)?;
-        validate(name, &spec)?;
-
-        let previous = store.load(&namespace, name).ok();
-        store.save(&PipelineRecord {
-            namespace: namespace.clone(),
-            name: name.clone(),
-            // `ManifestDoc.spec` is a public `serde_yaml::Value`: the record keeps
-            // the document as it was read, so F2 reads the steps from the same
-            // bytes F1 validated rather than from a second parse.
-            spec: serde_json::to_value(&doc.spec)?,
-            steps: spec.steps.iter().map(|s| s.name.clone()).collect(),
-            mode: format!("{:?}", spec.mode).to_lowercase(),
-            propose_to: spec.propose.to.clone(),
-            labels: BTreeMap::new(),
-            annotations: BTreeMap::new(),
-            updated_unix: now_unix(),
-        })?;
-
-        let scoped = manifest::scoped_plan_name(&namespace, name);
-        let steps = spec.steps.len();
-        println!(
-            "{}",
-            match previous {
-                None => super::po::tf(
-                    "pipeline/{name}: created, {steps} steps — applying runs nothing, `delonix pipeline run` does",
-                    &[("name", &scoped), ("steps", &steps.to_string())],
-                ),
-                Some(_) => super::po::tf(
-                    "pipeline/{name}: updated, {steps} steps",
-                    &[("name", &scoped), ("steps", &steps.to_string())],
-                ),
-            }
-        );
+        apply_one(doc)?;
     }
     Ok(())
 }
 
-/// The fields `stack plan` compares: the mode, where it proposes, and the step
-/// graph. Not the whole spec — a change to `interval` re-arms a timer that F3
-/// has not built yet, and a field nothing honours must not read as converged.
-pub(crate) const RECONCILED_PIPELINE_FIELDS: &[&str] = &["mode", "proposeTo", "steps"];
+/// A changed `steps`, `mode`, `proposeTo` or `interval`: applying rewrites the
+/// record and the timer, so converging IS applying (the shape of
+/// `kind: GitOpsSource`). Without this arm `stack apply` of an edited pipeline
+/// failed with «Pipeline/web: no live update path» (measured 2026-12-15 on
+/// develop 063f61756, rc=1) after the record had already been rewritten.
+pub(crate) fn converge_doc(doc: &ManifestDoc) -> Result<()> {
+    apply_one(doc)
+}
+
+fn apply_one(doc: &ManifestDoc) -> Result<()> {
+    let root = state_root();
+    let store = PipelineStore::open(root.clone())?;
+    let name = &doc.metadata.name;
+    let namespace = doc
+        .metadata
+        .namespace
+        .clone()
+        .unwrap_or_else(|| "default".into());
+    let spec: PipelineSpec = manifest::spec_of(doc)?;
+    validate(name, &spec)?;
+
+    let previous = store.load(&namespace, name).ok();
+    store.save(&PipelineRecord {
+        namespace: namespace.clone(),
+        name: name.clone(),
+        // `ManifestDoc.spec` is a public `serde_yaml::Value`: the record keeps
+        // the document as it was read, so F2 reads the steps from the same
+        // bytes F1 validated rather than from a second parse.
+        spec: serde_json::to_value(&doc.spec)?,
+        steps: spec.steps.iter().map(|s| s.name.clone()).collect(),
+        mode: format!("{:?}", spec.mode).to_lowercase(),
+        propose_to: spec.propose.to.clone(),
+        labels: BTreeMap::new(),
+        annotations: BTreeMap::new(),
+        updated_unix: now_unix(),
+    })?;
+
+    // The record first, then the timer: a timer whose fire finds no record
+    // would fail every interval, while a record without a timer is what
+    // `pipeline status` shows as «not armed» and the next apply re-arms.
+    super::gitops::install_pass_timer(
+        super::gitops::TimerOwner::Pipeline,
+        &root,
+        &namespace,
+        name,
+        super::gitops::parse_interval(&spec.source.interval)?,
+    )?;
+
+    let scoped = manifest::scoped_plan_name(&namespace, name);
+    let steps = spec.steps.len();
+    println!(
+        "{}",
+        match previous {
+            None => super::po::tf(
+                "pipeline/{name}: created, {steps} steps — a run each time {gitref} moves, asked every {interval}; `delonix pipeline run` runs it now",
+                &[
+                    ("name", &scoped),
+                    ("steps", &steps.to_string()),
+                    ("gitref", &spec.source.git_ref),
+                    ("interval", &spec.source.interval),
+                ],
+            ),
+            Some(_) => super::po::tf(
+                "pipeline/{name}: updated, {steps} steps, {gitref} asked every {interval}",
+                &[
+                    ("name", &scoped),
+                    ("steps", &steps.to_string()),
+                    ("gitref", &spec.source.git_ref),
+                    ("interval", &spec.source.interval),
+                ],
+            ),
+        }
+    );
+    Ok(())
+}
+
+/// The fields `stack plan` compares: the mode, where it proposes, the step
+/// graph, and — since F3 — the `interval` the timer fires at, which a change
+/// re-arms ([`converge_doc`]).
+pub(crate) const RECONCILED_PIPELINE_FIELDS: &[&str] = &["mode", "proposeTo", "steps", "interval"];
 
 pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     let spec: PipelineSpec = manifest::spec_of(doc)?;
@@ -437,6 +719,7 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
                 .iter()
                 .map(|s| s.name.clone())
                 .collect::<Vec<_>>(),
+            &spec.source.interval,
         ),
         converges: true,
         ownable: true,
@@ -453,7 +736,14 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
         .map(|rec| super::reconcile::Actual {
             kind: k::PIPELINE.into(),
             name: manifest::scoped_plan_name(&rec.namespace, &rec.name),
-            fields: fields_of(&rec.mode, &rec.propose_to, &rec.steps),
+            fields: fields_of(
+                &rec.mode,
+                &rec.propose_to,
+                &rec.steps,
+                &serde_json::from_value::<PipelineSpec>(rec.spec.clone())
+                    .map(|s| s.source.interval)
+                    .unwrap_or_default(),
+            ),
             owner: rec.labels.get(super::reconcile::STACK_LABEL).cloned(),
             last_applied: rec
                 .annotations
@@ -464,11 +754,17 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
         .collect())
 }
 
-fn fields_of(mode: &str, propose_to: &str, steps: &[String]) -> BTreeMap<String, String> {
+fn fields_of(
+    mode: &str,
+    propose_to: &str,
+    steps: &[String],
+    interval: &str,
+) -> BTreeMap<String, String> {
     let mut f = BTreeMap::new();
     f.insert("mode".into(), mode.to_string());
     f.insert("proposeTo".into(), propose_to.to_string());
     f.insert("steps".into(), steps.join(","));
+    f.insert("interval".into(), interval.to_string());
     f
 }
 
@@ -585,6 +881,10 @@ pub fn cmd_rm(names: &[String]) -> Result<()> {
     let store = PipelineStore::open(state_root())?;
     for raw in names {
         let (namespace, name) = split_scoped(raw);
+        store.load(&namespace, &name).map_err(Error::from)?;
+        // The timer first, so nothing fires while the rest goes. A timer that
+        // cannot be stopped is not left running behind a removed record.
+        super::gitops::remove_pass_timer(super::gitops::TimerOwner::Pipeline, &namespace, &name)?;
         store.remove(&namespace, &name).map_err(Error::from)?;
         println!(
             "{}",
@@ -649,6 +949,7 @@ pub(crate) fn stamp(
 pub(crate) fn remove_for_replace(plan: &str) -> Result<()> {
     let store = PipelineStore::open(state_root())?;
     let (namespace, name) = manifest::split_plan_name(plan);
+    super::gitops::remove_pass_timer(super::gitops::TimerOwner::Pipeline, namespace, name)?;
     store.remove(namespace, name).map_err(Error::from)
 }
 
@@ -745,6 +1046,38 @@ mod tests {
     }
 
     /// D11: a ref pattern is refused, and the message says when it arrives.
+    /// F3: what a timer would fail on at EVERY fire is refused once, at
+    /// apply. Each of these applied green before F3 and then failed the run —
+    /// measured with `path: .` (the example's own value, DX-1601 every 15 s)
+    /// and `to: web`.
+    #[test]
+    fn what_would_fail_every_fire_is_refused_at_apply() {
+        let with = |source: &str, to: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main{source} }}\n  steps: [{{ name: t, image: alpine, run: echo ok }}]\n  propose: {{ to: {to} }}\n"
+            ))
+            .unwrap()
+        };
+        assert!(validate("web", &with("", "GitOpsSource/web")).is_ok());
+        assert!(validate("web", &with(", path: app", "GitOpsSource/web")).is_ok());
+        for (source, to, why) in [
+            (", path: .", "GitOpsSource/web", "path: ."),
+            (
+                ", interval: 5s",
+                "GitOpsSource/web",
+                "an interval under 15s",
+            ),
+            ("", "web", "a bare name in propose.to"),
+            ("", "Secret/web", "another Kind in propose.to"),
+            ("", "GitOpsSource/", "no name in propose.to"),
+        ] {
+            assert!(
+                validate("web", &with(source, to)).is_err(),
+                "{why} must be refused"
+            );
+        }
+    }
+
     #[test]
     fn a_ref_pattern_is_refused() {
         let s = spec_of_yaml(

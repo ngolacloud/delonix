@@ -4040,6 +4040,20 @@ fn converge_and_stamp(
                         })?;
                     super::gitops::converge_doc(doc)?
                 }
+                // ADR-0137 F3: applying rewrites the record and re-arms the
+                // timer, so converging is applying — the GitOpsSource shape.
+                k::PIPELINE => {
+                    let doc = docs
+                        .iter()
+                        .find(|d| d.kind == c.kind && manifest::plan_name(d) == c.name)
+                        .ok_or_else(|| {
+                            delonix_model::Error::Invalid(format!(
+                                "Pipeline/{}: not in the manifest",
+                                c.name
+                            ))
+                        })?;
+                    super::pipeline::converge_doc(doc)?
+                }
                 k::GATEWAY => {
                     let doc = docs
                         .iter()

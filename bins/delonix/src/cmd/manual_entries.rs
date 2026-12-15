@@ -3101,18 +3101,44 @@ pub static ENTRIES: &[Entry] = &[
         group: "Declarative",
         examples: &[
             ("run a pipeline now: its steps as Jobs, in needs order", "delonix pipeline run web -n production"),
-            ("what it is, and how its last run went", "delonix describe pipeline production/web"),
+            ("each pipeline's timer and last run", "delonix pipeline status"),
+            ("stop the timed runs while you act by hand", "delonix pipeline suspend web -n production"),
         ],
-        see_also: &["pipeline run", "get pipelines", "gitops reconcile"],
+        see_also: &["pipeline run", "pipeline status", "pipeline suspend", "get pipelines"],
     },
     Entry {
         path: "pipeline run",
         group: "Lifecycle",
         examples: &[
             ("check the source out, run every step, record the run, then exit", "delonix pipeline run web -n production"),
-            ("a pipeline in the default namespace", "delonix pipeline run ci"),
+            ("what the timer runs: nothing unless the ref moved since the last run", "delonix pipeline run web -n production --if-moved"),
         ],
-        see_also: &["describe", "get pipelines", "gitops reconcile"],
+        see_also: &["pipeline status", "describe", "gitops reconcile"],
+    },
+    Entry {
+        path: "pipeline status",
+        group: "Inspect",
+        examples: &[
+            ("every pipeline: whether its timer is armed, and its last run", "delonix pipeline status"),
+            ("one pipeline, for a script", "delonix pipeline status web -n production -o json"),
+        ],
+        see_also: &["pipeline run", "describe", "system events"],
+    },
+    Entry {
+        path: "pipeline suspend",
+        group: "Configure",
+        examples: &[
+            ("stop the timed runs during an incident, without a commit", "delonix pipeline suspend web -n production"),
+        ],
+        see_also: &["pipeline resume", "pipeline status"],
+    },
+    Entry {
+        path: "pipeline resume",
+        group: "Configure",
+        examples: &[
+            ("let the next fire fetch the ref again", "delonix pipeline resume web -n production"),
+        ],
+        see_also: &["pipeline suspend", "pipeline run"],
     },
     Entry {
         path: "gitops",

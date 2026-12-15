@@ -722,7 +722,9 @@ fn a_hand_run_command_on_the_passs_own_stack_is_refused_and_the_pass_is_not() {
 
 #[test]
 fn the_units_are_prefixed_and_carry_absolute_paths_only() {
-    let svc = service_unit(
+    let g = TimerOwner::GitOps;
+    let svc = pass_service_unit(
+        g,
         Path::new("/usr/bin/delonix"),
         Path::new("/var/lib/delonix 100%"),
         None,
@@ -731,14 +733,67 @@ fn the_units_are_prefixed_and_carry_absolute_paths_only() {
     )
     .unwrap();
     assert!(svc.contains("Type=oneshot"), "{svc}");
-    assert!(svc.contains("ExecStart=\"/usr/bin/delonix\" gitops reconcile web --namespace prod"));
+    assert!(
+        svc.contains("Description=delonix GitOps pass — prod/web"),
+        "{svc}"
+    );
+    assert!(svc.contains("ExecStart=\"/usr/bin/delonix\" gitops reconcile web --namespace prod\n"));
     assert!(svc.contains("DELONIX_ROOT=/var/lib/delonix 100%%"), "{svc}");
-    assert!(service_unit(Path::new("delonix"), Path::new("/r"), None, "a", "b").is_err());
-    assert!(service_unit(Path::new("/d"), Path::new("/r\"x"), None, "a", "b").is_err());
-    let t = timer_unit("prod", "web", 60);
+    assert!(pass_service_unit(g, Path::new("delonix"), Path::new("/r"), None, "a", "b").is_err());
+    assert!(pass_service_unit(g, Path::new("/d"), Path::new("/r\"x"), None, "a", "b").is_err());
+    let t = pass_timer_unit(g, "prod", "web", 60);
+    assert!(
+        t.contains("Description=delonix GitOps timer — prod/web"),
+        "{t}"
+    );
     assert!(t.contains("OnUnitInactiveSec=60s"), "{t}");
     assert!(t.contains("Unit=delonix-gitops-prod.web.service"), "{t}");
     assert_eq!(unit_base("prod", "web"), "delonix-gitops-prod.web");
+}
+
+/// ADR-0137 F3: a Pipeline's units are the same shape under its own name, and
+/// its fire is the `--if-moved` pass. A source and a pipeline of the same name
+/// never share a unit.
+#[test]
+fn a_pipeline_timer_is_the_same_shape_under_its_own_name() {
+    let p = TimerOwner::Pipeline;
+    let svc = pass_service_unit(
+        p,
+        Path::new("/usr/bin/delonix"),
+        Path::new("/var/lib/delonix"),
+        None,
+        "prod",
+        "web",
+    )
+    .unwrap();
+    assert!(
+        svc.contains(
+            "ExecStart=\"/usr/bin/delonix\" pipeline run web --namespace prod --if-moved\n"
+        ),
+        "{svc}"
+    );
+    let t = pass_timer_unit(p, "prod", "web", 60);
+    assert!(t.contains("Unit=delonix-pipeline-prod.web.service"), "{t}");
+    assert_ne!(
+        p.unit_base("prod", "web"),
+        TimerOwner::GitOps.unit_base("prod", "web")
+    );
+    // Daemonless (objection 1): a oneshot with nothing that restarts it and
+    // nothing that listens for it. A `Restart=`, a `ListenStream=` or a
+    // `Type=` other than oneshot here is a resident process by construction.
+    for unit in [&svc, &t] {
+        for resident in [
+            "Restart=",
+            "ListenStream",
+            "ListenDatagram",
+            "Sockets=",
+            "Type=simple",
+            "Type=notify",
+        ] {
+            assert!(!unit.contains(resident), "{resident} in:\n{unit}");
+        }
+    }
+    assert!(svc.contains("Type=oneshot"), "{svc}");
 }
 
 // --- against a real repository ------------------------------------------------

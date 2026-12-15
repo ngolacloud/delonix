@@ -30,8 +30,16 @@
 //! rotated token must not invalidate every step that names it, and a key derived
 //! from a secret would publish a hash of it.
 //!
-//! **What F2 does not do**, each named rather than skipped: the timer, `status`,
-//! `suspend` and `resume` are F3; `scan`, `admit`, `publish` and the release
+//! **The trigger (F3)** is a `delonix-pipeline-<ns>.<name>.timer` whose fire
+//! runs `pipeline run --if-moved` once and exits: the pass fetches the ref and
+//! stops there when the last recorded run already ran that commit, so a timer
+//! every minute adds a run per PUSH, not per minute. `suspend` is a marker
+//! beside the runs that the pass honours before it fetches; a run asked for by
+//! hand is refused while it is there, because a person who typed `run` and got
+//! exit 0 with nothing run would read it as a green run.
+//!
+//! **What F3 does not do**, each named rather than skipped: `scan`, `admit`,
+//! `publish` and the release
 //! record are F4 (a step with any of those keys is already refused by the
 //! parser); `observe` is F5; the forge is F6. Steps run one after another, in a
 //! topological order — `needs` decides the order and what is skipped, not
@@ -609,7 +617,43 @@ fn read_log(images: &delonix_oci::ImageStore, store: &delonix_state::Store, id: 
 }
 
 /// `delonix pipeline run <name>`: one run, start to finish.
-pub fn run(namespace: &str, name: &str) -> Result<()> {
+/// The marker `delonix pipeline suspend` leaves beside the runs. It is not in
+/// the spec on purpose (the same choice as `gitops suspend`): stopping the
+/// runs during an incident must not need a commit to the very repository whose
+/// commits are being run.
+pub(crate) fn suspend_marker(root: &Path, namespace: &str, name: &str) -> PathBuf {
+    pipeline_dir(root, namespace, name).join("suspended")
+}
+
+/// What a pass with `--if-moved` does with the commit it fetched.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Moved {
+    /// No run of this commit is recorded: run it.
+    Run,
+    /// The last recorded run ran this very commit, with this result. A failed
+    /// run is NOT retried by the timer: the same commit fails the same way, and
+    /// a retry every interval would bury the one run worth reading under copies
+    /// of it. `pipeline run` without the flag runs it again.
+    AlreadyRun { run_id: String, result: String },
+}
+
+/// [`Moved`] for a fetched commit against the last recorded run.
+pub(crate) fn moved(last: Option<&RunRecord>, commit: &str) -> Moved {
+    match last {
+        Some(r) if r.commit == commit => Moved::AlreadyRun {
+            run_id: r.run_id.clone(),
+            result: r.result.clone(),
+        },
+        _ => Moved::Run,
+    }
+}
+
+/// `delonix pipeline run` — one run, then exit. `if_moved` is the timer's
+/// pass: a suspended pipeline, a run already in progress and a ref that has
+/// not moved since the last run each end it with exit 0 and a line that says
+/// which, because the timer has nobody to answer and a failed unit for an
+/// ordinary «nothing to do» would bury a real failure in `systemctl --failed`.
+pub fn run(namespace: &str, name: &str, if_moved: bool) -> Result<()> {
     let root = state_root();
     let store = PipelineStore::open_existing(root.clone())?.ok_or_else(|| {
         Error::from(delonix_state::Error::NoSuchPipeline(format!(
@@ -623,11 +667,40 @@ pub fn run(namespace: &str, name: &str) -> Result<()> {
     let spec: PipelineSpec = serde_json::from_value(rec.spec.clone())
         .map_err(|e| Error::Invalid(format!("pipeline {namespace}/{name}: {e}")))?;
     super::pipeline::validate(name, &spec)?;
+    let who = format!("{namespace}/{name}");
+    if suspend_marker(&root, namespace, name).exists() {
+        if !if_moved {
+            return Err(Error::Conflict(super::po::tf(
+                "pipeline {ns}/{name} is suspended — `delonix pipeline resume {name} -n {ns}` lifts it",
+                &[("ns", namespace), ("name", name)],
+            )));
+        }
+        println!(
+            "{}",
+            super::po::tf(
+                "pipeline/{ns}.{name}: suspended — nothing fetched (`delonix pipeline resume {name} -n {ns}` lifts it)",
+                &[("ns", namespace), ("name", name)],
+            )
+        );
+        delonix_node::events::emit(&root, "pipeline", "skip", &who, &who, Some("suspended"));
+        return Ok(());
+    }
     preflight(&root, namespace, name, &spec)?;
 
     let dir = pipeline_dir(&root, namespace, name);
     std::fs::create_dir_all(&dir)?;
     let Some(_lock) = super::gitops::try_lock(&dir.join("run.lock"))? else {
+        if if_moved {
+            println!(
+                "{}",
+                super::po::tf(
+                    "pipeline/{ns}.{name}: a run is already going — this pass skipped",
+                    &[("ns", namespace), ("name", name)],
+                )
+            );
+            delonix_node::events::emit(&root, "pipeline", "skip", &who, &who, Some("locked"));
+            return Ok(());
+        }
         return Err(Error::Conflict(super::po::tf(
             "pipeline {ns}/{name} is already running — one run at a time",
             &[("ns", namespace), ("name", name)],
@@ -637,23 +710,37 @@ pub fn run(namespace: &str, name: &str) -> Result<()> {
     let run_id = generate_id().chars().take(8).collect::<String>();
     sweep_leftovers(&root, namespace, name, &run_id)?;
 
+    let fetched =
+        super::gitops::fetch_source(&root, &dir.join("source"), &spec.source, namespace, name)?;
+    let commit = fetched.commit.clone();
+    let short = &commit[..commit.len().min(12)];
+    if if_moved {
+        let last = list_runs(&runs_dir(&root, namespace, name)).pop();
+        if let Moved::AlreadyRun { run_id, result } = moved(last.as_ref(), &commit) {
+            println!(
+                "{}",
+                super::po::tf(
+                    "pipeline/{ns}.{name}: {gitref} is still at {commit}, which run {run} already ran ({result}) — nothing to do",
+                    &[
+                        ("ns", namespace),
+                        ("name", name),
+                        ("gitref", &spec.source.git_ref),
+                        ("commit", short),
+                        ("run", &run_id),
+                        ("result", &result),
+                    ],
+                )
+            );
+            return Ok(());
+        }
+    }
+
     let workspace = dir.join("work").join(&run_id);
     let started_unix = now_unix();
-    let commit = match super::gitops::checkout_source(
-        &root,
-        &dir.join("source"),
-        &spec.source,
-        namespace,
-        name,
-        &workspace,
-    ) {
-        Ok(c) => c,
-        Err(e) => {
-            delonix_linux::remove_tree_mapped(&workspace);
-            return Err(e);
-        }
-    };
-    let short = &commit[..commit.len().min(12)];
+    if let Err(e) = fetched.checkout(&workspace) {
+        delonix_linux::remove_tree_mapped(&workspace);
+        return Err(e);
+    }
     println!(
         "{}",
         super::po::tf(
@@ -1163,5 +1250,43 @@ mod tests {
             "the log went with its run"
         );
         assert!(dir.path().join("r3.log").exists());
+    }
+
+    /// F3: the timer's pass runs a commit once. The same commit after a FAILED
+    /// run is not retried either — the result is reported, and `pipeline run`
+    /// without the flag is how a person runs it again.
+    #[test]
+    fn the_timer_runs_a_commit_once_and_does_not_retry_a_failure() {
+        let rec = |commit: &str, result: &str| RunRecord {
+            run_id: "r1".into(),
+            namespace: "ns".into(),
+            pipeline: "p".into(),
+            commit: commit.into(),
+            started_unix: 1,
+            finished_unix: 2,
+            result: result.into(),
+            steps: Vec::new(),
+        };
+        assert_eq!(moved(None, "aaa"), Moved::Run, "never run: run");
+        assert_eq!(
+            moved(Some(&rec("aaa", "succeeded")), "bbb"),
+            Moved::Run,
+            "the ref moved: run"
+        );
+        assert_eq!(
+            moved(Some(&rec("aaa", "succeeded")), "aaa"),
+            Moved::AlreadyRun {
+                run_id: "r1".into(),
+                result: "succeeded".into()
+            }
+        );
+        assert_eq!(
+            moved(Some(&rec("aaa", "failed")), "aaa"),
+            Moved::AlreadyRun {
+                run_id: "r1".into(),
+                result: "failed".into()
+            },
+            "a failed commit is reported, not retried every interval"
+        );
     }
 }

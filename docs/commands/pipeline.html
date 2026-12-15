@@ -503,13 +503,17 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <main>
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="../index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Referência CLI</span><span class="lang-en">CLI reference</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">delonix pipeline</span><span class="lang-en">delonix pipeline</span></span></nav>
 <h1>delonix pipeline</h1>
-<p class='tagline lang-pt'>Pipelines (ADR-0137): correr uma agora.</p><p class='tagline lang-en'>Pipelines (ADR-0137): run one now.</p>
-<p class='lang-pt'>Uma pipeline declara-se com <code>kind: Pipeline</code> e <code>stack apply</code>; aplicar não corre nada.
-<code>pipeline run</code> faz o checkout da <code>source</code> para um workspace efémero, corre cada passo como um
+<p class='tagline lang-pt'>Pipelines (ADR-0137): correr uma agora, estado, suspender e retomar.</p><p class='tagline lang-en'>Pipelines (ADR-0137): run one now, status, suspend and resume.</p>
+<p class='lang-pt'>Uma pipeline declara-se com <code>kind: Pipeline</code> e <code>stack apply</code>, que arma um temporizador
+systemd (<code>delonix-pipeline-&lt;ns&gt;.&lt;nome&gt;.timer</code>): a cada <code>interval</code> dispara UMA passagem,
+<code>pipeline run --if-moved</code>, que obtém o ref e sai logo se a última corrida já correu esse commit. Entre dois
+disparos não fica nada a correr nem nada à escuta. <code>pipeline run</code> faz o checkout da <code>source</code> para um workspace efémero, corre cada passo como um
 <code>kind: Job</code> com o nome <code>&lt;pipeline&gt;-&lt;corrida&gt;-&lt;passo&gt;</code>, pela ordem de <code>needs</code>,
 com o workspace em <code>/workspace</code>, regista a corrida e sai. Um passo cuja imagem, <code>run</code>, nomes de
-segredos e workspace de entrada não mudaram vem da cache. Uma pipeline nunca aplica: propõe a um GitOpsSource.</p><p class='lang-en'>A pipeline is declared with <code>kind: Pipeline</code> and <code>stack apply</code>; applying runs nothing.
-<code>pipeline run</code> checks the <code>source</code> out into an ephemeral workspace, runs each step as a
+segredos e workspace de entrada não mudaram vem da cache. Uma pipeline nunca aplica: propõe a um GitOpsSource.</p><p class='lang-en'>A pipeline is declared with <code>kind: Pipeline</code> and <code>stack apply</code>, which arms a systemd
+timer (<code>delonix-pipeline-&lt;ns&gt;.&lt;name&gt;.timer</code>): every <code>interval</code> it fires ONE pass,
+<code>pipeline run --if-moved</code>, which fetches the ref and exits at once when the last run already ran that
+commit. Between two fires nothing is running and nothing is listening. <code>pipeline run</code> checks the <code>source</code> out into an ephemeral workspace, runs each step as a
 <code>kind: Job</code> named <code>&lt;pipeline&gt;-&lt;run&gt;-&lt;step&gt;</code> in <code>needs</code> order with the
 workspace at <code>/workspace</code>, records the run and exits. A step whose image, <code>run</code>, secret names and
 incoming workspace did not change comes from the cache. A pipeline never applies: it proposes to a GitOpsSource.</p>
@@ -517,7 +521,14 @@ incoming workspace did not change comes from the cache. A pipeline never applies
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix pipeline &lt;COMMAND&gt;
 
 Lifecycle Commands:
-  run   Run a pipeline now: check its source out, run its steps in `needs` order, record the run
+  run      Run a pipeline now: check its source out, run its steps in `needs` order, record the run
+
+Inspect Commands:
+  status   Show each pipeline&#x27;s timer and last run: the commit it ran, the result and when
+
+Configure Commands:
+  resume   Lift a suspend: the next fire fetches the ref again
+  suspend  Stop a pipeline&#x27;s timed runs without a commit (a local marker outside the spec)
 
 Options:
   -h, --help
@@ -527,15 +538,21 @@ EXAMPLES:
   # run a pipeline now: its steps as Jobs, in needs order
   delonix pipeline run web -n production
 
-  # what it is, and how its last run went
-  delonix describe pipeline production/web
+  # each pipeline&#x27;s timer and last run
+  delonix pipeline status
+
+  # stop the timed runs while you act by hand
+  delonix pipeline suspend web -n production
 
 SEE ALSO:
-  delonix pipeline run · delonix get pipelines · delonix gitops reconcile
+  delonix pipeline run · delonix pipeline status · delonix pipeline suspend ·
+  delonix get pipelines
 
   delonix › pipeline</code></pre></div>
 <h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Correr uma pipeline agora: os passos como Jobs, pela ordem de needs</div><div class='cap lang-en'>Run a pipeline now: its steps as Jobs, in needs order</div><pre><code>delonix pipeline run web -n production</code></pre></div>
-<div class="ex"><div class='cap lang-pt'>O que é, e como correu a última vez</div><div class='cap lang-en'>What it is, and how its last run went</div><pre><code>delonix describe pipeline production/web</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>O temporizador de cada pipeline, e a última corrida</div><div class='cap lang-en'>Each pipeline&#x27;s timer, and its last run</div><pre><code>delonix pipeline status</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Parar as corridas do temporizador durante um incidente, sem um commit</div><div class='cap lang-en'>Stop the timer&#x27;s runs during an incident, without a commit</div><pre><code>delonix pipeline suspend web -n production</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Deixar o próximo disparo obter o ref outra vez</div><div class='cap lang-en'>Let the next fire fetch the ref again</div><pre><code>delonix pipeline resume web -n production</code></pre></div>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="../commands/gitops.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab">delonix gitops</span></a><a class="pn-next" href="../commands/get.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab">delonix get</span></a></nav>
 <footer><span class='lang-pt'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Referência gerada do <code>--help</code> real do binário por <code>docs/gen.py</code>.</span><span class='lang-en'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Reference generated from the real <code>--help</code> of the binary by <code>docs/gen.py</code>.</span></footer>
 </main>
