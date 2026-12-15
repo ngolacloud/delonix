@@ -36,7 +36,7 @@ pub use registry::{
     push_to_registry,
 };
 pub use save::{write_oci_archive, write_oci_media_archive, OciArchive};
-pub use sign::verify_signature;
+pub use sign::{verify_signature, verify_signature_at};
 
 #[cfg(test)]
 mod tests {

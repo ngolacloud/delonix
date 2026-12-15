@@ -1687,6 +1687,9 @@ msgstr "Puxa uma imagem de um registo."
 msgid "Verify the cosign signature with this public key (PEM) AFTER the pull, and fail if it does not match. Without this, a pull is not authenticated beyond the registry's own digest."
 msgstr "Verifica a assinatura cosign com esta chave pública (PEM) DEPOIS do pull, e falha se não bater. Sem isto, um pull não é autenticado além do digest do próprio registo."
 
+msgid "Verify the cosign signature with this public key (PEM) AFTER the pull, and fail if it does not match. Without this, a pull is not authenticated beyond the registry's own digest — and a VM image is the widest-blast-radius artefact this project publishes (ADR-0017)"
+msgstr "Verifica a assinatura cosign com esta chave pública (PEM) DEPOIS do pull, e falha se não bater. Sem isto, um pull não é autenticado além do digest do próprio registo — e uma imagem de VM é o artefacto de maior raio de impacto que este projecto publica (ADR-0017)"
+
 msgid "List local images."
 msgstr "Lista imagens locais."
 

@@ -4623,7 +4623,14 @@ fn pull_official(store: &VmImageStore, tag: &str) -> Result<()> {
             &[("tag", tag), ("source", &source)],
         )
     );
-    match vmimage::cmd_pull(store, &source, Some(tag.to_string())) {
+    // `None`: no signature check on the AUTOMATIC pull. ADR-0017's Context
+    // names this very path as the reason signing matters ("`delonix cluster
+    // kubeadm` pulls it automatically"), and its Consequences still make
+    // verification OPT-IN — "making it mandatory would break every operator who
+    // builds and pushes themselves, and that is a separate decision". So the
+    // widest-blast-radius path stays unverified ON PURPOSE, by that decision,
+    // not by oversight. Changing it needs the ADR amended first.
+    match vmimage::cmd_pull(store, &source, Some(tag.to_string()), None) {
         Ok(()) => Ok(()),
         Err(e) => {
             let repo = source.rsplit_once(':').map(|(r, _)| r).unwrap_or(&source);
