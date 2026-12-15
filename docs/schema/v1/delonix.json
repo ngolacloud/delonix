@@ -7388,7 +7388,8 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-delonix-update": "live"
         },
         "provider": {},
         "requiredCapabilities": {
