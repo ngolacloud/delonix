@@ -755,7 +755,10 @@ mod tests {
         }
         assert!(
             unexplained.is_empty(),
-            "these Kinds answer neither the generic verbs nor `no_verb_reason`, and are not in              UNWIRED, so `get <plural>` answers «not wired yet» over a Kind nobody decided that              for — route them, give them a reason, or add them to the list: {unexplained:?}"
+            "these Kinds answer neither the generic verbs nor `no_verb_reason`, and are \
+not in UNWIRED, so `get <plural>` answers «not wired yet» over a Kind nobody \
+decided that for — route them, give them a reason, or add them to the list: \
+{unexplained:?}"
         );
         // And the list may not go stale: a Kind that got wired has to leave it,
         // or the next reader believes debt that is already paid.
