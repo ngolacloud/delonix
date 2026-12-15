@@ -3,11 +3,13 @@
 - **Status:** **Accepted** (2026-12-14, by the owner) — **F1 and F2 are built**: F1 registered the
   Kind with no evaluation (`a0f644b18`, #1479, with the addendum below correcting two cells of the
   row it measured wrong), and F2 built destinations and headroom, D3 and D6, with its gate met —
-  see the first 2026-12-15 addendum; and **F3 built latency, D4 and D5**, with both worked
-  examples above as its tests — see the second 2026-12-15 addendum, which also records the hole F2
-  left and F3 closes: `policy.residency` was validated and never evaluated. **F4 (the catalogue)
-  is to build**, and until it is, a request that declares residency gets no decision rather than
-  one taken under a rule nobody applied. **D1 decided: (a), the Kind decides and never creates**, which is
+  see the first 2026-12-15 addendum; **F3 built latency, D4 and D5**, with both worked
+  examples above as its tests — see the second 2026-12-15 addendum; and **F4a built the catalogue
+  as data and made residency evaluable** — the hole F2 left and F3 named is closed, a country now
+  comes from the operator's inventory or from the catalogue of D7, and the intersection of the
+  project's policy and the request's is taken before any destination is read. **F4b (the read
+  adapter against a documented regional-capacity API) is to build**, and until it is, the external
+  offers answer states that no offer is verifiable rather than simulating one. **D1 decided: (a), the Kind decides and never creates**, which is
   what keeps ADR-0114 D1 and both guardrails intact with no successor needed, and what removes
   the whole recovery protocol of the ask rather than leaving it unbuilt. F5 is **out of scope by
   that decision** and is kept below only as the record of what (b) would have cost. D2 to D10 are
@@ -466,7 +468,8 @@ see. The row above is not complete until `hot_fields` has its entry.
 | **F1** | The Kind with no evaluation: the row in the facts table, the `hot_fields` entry, the schema, the validator, the three example manifests under `examples/`, `get computeplacements`, `describe`, the ADR-0120 addendum. | A ComputePlacement applies, is read back, and decides nothing. The parity test sees it as more than create-only, and `every_kind_with_a_teardown_has_answered_what_it_destroys` passes with the D9 text. |
 | **F2** | Destinations and headroom (D3, D6): trusted contexts, per-cluster and per-namespace authorization, alias collapsing by verified identity, parallel reads with bounded timeouts, the per-node residual-fraction score, every exclusion with its reason, in a table and in versioned JSON. | The ask's A/B/C example: A excluded for fragmentation, B chosen at 50 % against C's 25 %. Insufficient RBAC, an expired inventory, a changed quota and an indeterminate constraint each exclude with a named reason and never with a guess. |
 | **F3** | Latency (D4, D5): the probe, the p95 at `ceil(0.95 × N)`, the failure ratio, the window and the expiry, the three strategies, the origin resolved from ADR-0115's vocabulary. | The 12/20/22 ms scenario under both strategies. An unavailable origin, an expired baseline, insufficient samples, a tie, and the lowest latency sitting in a forbidden country each refuse selection-by-latency rather than degrading to an estimate. |
-| **F4** | The catalogue (D7): the data file, its provenance and validity, one read adapter against a documented regional-capacity API, the operator-supplied inventory fallback, and the written procedure for adding an operator. | Captured calls show zero writes and zero private data. Suggestions appear with no eligible destination present, and a catalogue failure leaves the local decision unchanged. Where no offer is verifiable, it is stated. |
+| **F4a** | The catalogue as **data** (D7): the file, its provenance and validity, the operator-supplied inventory fallback, and residency evaluated from them — the intersection of the project's policy and the request's, taken before any destination is read. | A destination in a forbidden country is excluded with the country and the file it was read from, and still carries its measurement; a country that is not established is indeterminate, never eligible; an empty intersection refuses the request. A catalogue failure leaves the local decision unchanged, and where no offer is verifiable, it is stated. |
+| **F4b** | One read adapter against a documented regional-capacity API, the evidence grading of D7 over what it returns, and the written procedure for adding an operator. | Captured calls show zero writes and zero private data. Suggestions appear with no eligible destination present. |
 | ~~**F5**~~ | **Out of scope: D1 was decided (a).** Kept as the record of what (b) would have required, not as work. The actuation and the whole recovery protocol of the ask — the intent, the request id, the hash and the idempotency key persisted atomically before the first write; reconciliation in the same tenant and region after an ambiguous answer, never a blind retry and never another cloud; partial resources reported and volumes with data preserved. The **automatic choosing** half needs its own ADR superseding ADR-0114 D1 first; the **writing** half does not, and a provider for a named cloud is its own ADR about that provider's contract. | Does not start before D1. A concurrent double apply, a restart and a timeout after acceptance each leave one logical instance or `UNKNOWN` until reconciliation — never two. |
 
 Each new CLI leaf needs its four records in the documentation gates, and `docs/testing/folhas.tsv`
@@ -710,3 +713,94 @@ probes all failed.
 comparable at all, so F3 now records how long each series took to collect and **discards one
 spread wider than the window**: a series collected over an hour is several measurements averaged,
 not one measurement of a path. The boundary is `>` and not `>=`, and a test pins both sides of it.
+
+## Addendum, 2026-12-15 — F4a: the catalogue is data, and residency is now evaluated
+
+**The hole F2 left and F3 named is closed.** Three phases of this ADR reported `policy.residency`
+as something they could not evaluate, each more precisely than the last, and the reason never
+changed: the engine had no **country** for a destination. ADR-0115 reserves `region` and `zone`
+and deliberately nothing else, and D5 forbids deriving one key from another — so there was
+nothing to compare `allowedCountries` against. F4a does not invent one. It **looks one up**, from
+exactly two places, and where neither answers the destination stays `indeterminate` with the
+label that was read and the file to put the answer in:
+
+1. `<root>/compute-sites.json`, the operator's own inventory — the fallback the F4 row names.
+   It wins, because it is a declaration by whoever runs the cluster, while the catalogue is a
+   measurement taken from outside.
+2. the shipped catalogue of D7, which carries each operator's regions and their physical
+   location.
+
+Three ways a country is **not** established, and none of them defaults: no node carries a region
+label; the nodes disagree about the region, so the destination straddles two and neither is
+picked; or the region is in neither file. The label read is `topology.delonix.io/region` first and
+`topology.kubernetes.io/region` second — on a delonix-built cluster the first is the one the
+engine wrote, and a cluster the operator did not build with delonix carries only the second.
+
+**The intersection, and the rule that it is never relaxed.** D7 makes residency «the intersection
+of the project's policy and the request's, applied before any consultation». The project's half
+is `<root>/compute-residency.json`. The intersection is taken **before a single destination is
+read**: an intersection that admits nothing is not «no destination had room», and reading
+clusters in order to then say so would be asking a question whose answer cannot change the
+verdict. An empty intersection — two continents that differ, or two country lists that share
+nothing — **refuses the request**, naming both halves. It does not quietly become «no residency
+policy, then», which is what a helpful implementation does with an empty set.
+
+A file that exists and cannot be parsed is an **error**, not an absent policy: the rule
+`policy.rs` already states for `policy.json`, for the same reason. A residency policy that became
+«no policy» over a trailing comma would place a workload in a country the operator forbade, and
+the operator would read `eligible` and believe it. The shipped catalogue is the one exception,
+and deliberately — D7 says a catalogue failure never changes the local result, so it is `None` and
+the regions it could have mapped resolve to *unknown*, which is indeterminate with a reason and
+never eligible on silence.
+
+**`continent: AF` is decided by a list of 54, and the honest half is what it says about the
+rest.** The catalogue carries the 54 African states with an ISO 3166-1 alpha-2 code, so a country
+the list does not carry is **excluded** under `continent: AF` and says so. For any other
+continent the shipped data maps nothing, so the policy is reported as **unevaluable** rather than
+satisfied: whether `PT` is in `EU` is not a fact this build carries, and a continent is never
+inferred from a country code. That is the same refusal F3 makes for an unmeasurable round trip,
+applied to a fact instead of a figure.
+
+**The third time, exactly the same defect.** `policy.residency` was not in
+`RECONCILED_COMPUTE_PLACEMENT_FIELDS` either, so a request whose residency changed from `[AO]` to
+`[ZA]` read as **converged**: the workload stayed where the old policy put it and `plan` reported
+nothing to do. It is now a compared and hot field, as `headroom` became in F2 and
+`window_seconds` in F3. The project's half is deliberately **not** in it — that field compares
+the document against what was applied from that document, and a changed project policy is a
+changed decision, which is why the decision carries the effective intersection and `describe`
+prints it.
+
+**The advisory answer exists, and is honestly empty.** `clippy` reported `Operator::name`,
+`country` and `multinational` as never read — the fourth instance of the class, and the same
+choice as in F3: honour the fields rather than allow the warning. `suggest.externalOffers` now
+prints a second answer, after the local decision and under its own heading, which is D7's order
+and is load-bearing: an advisory offer is never promoted to executable and never appears as a row
+of the table of authorized destinations. F4a makes **no network call at all**, and that is not a
+shortcut — every entry the release ships carries `PROVIDER_API_UNVERIFIED`, because ADR-0142
+measured the worked case and found no public API contract discoverable. So the answer is D7's last
+rule — «where no offer is verifiable, it is stated» — with the operators listed, local ones
+first, and what is missing for each, in its own words. Past `validUntil` every entry is reported
+as *unknown, with the reason* and not as «no offer»; a validity that does not parse is treated as
+expired, because the one failure that must never be silent is a stale entry read as current. The
+read adapter against a documented regional-capacity API is **F4b**, and a simulation standing in
+for it would be the one thing D7 forbids outright.
+
+**And a fifth, found by reading the fix rather than by a tool.** `label_used` — which
+remembers *which* region label carried the value — was assigned and never read: on a cluster that
+carries both the delonix and the upstream label, «`ao-lda-1` is unmapped» sends the reader to look
+at the wrong one. `clippy` does not flag it, because `get_or_insert` counts as a use. It now names
+the label in the sentence, which is what it was written for.
+
+`evidenceVersion` is **3**: 2 added `latency`, and 3 adds `residency` — the effective policy as it
+was applied, with each half's provenance — and a per-destination `country` with the file it was
+read from. The table gains a `COUNTRY` column, printing the code or the word `unknown`, with the
+reasons grouped once below it for the same reason F3 groups the P95 ones: with no labelled node
+the sentence is identical in every row, and repeating it is what made the first F3 table
+unreadable.
+
+**What F4a does not do, stated rather than filled in.** D7 applies residency «to replicas and
+backups as well as to the primary». Replicas of the target land on the destinations this document
+names, so the same verdict governs them by construction. A **backup destination elsewhere** — a
+bucket in another country, say — is not expressible in this document at all, so there is nothing
+here to intersect it with: it is reported as a gap, as the rule above the D7 bullets requires,
+and not as satisfied.

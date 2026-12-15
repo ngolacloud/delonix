@@ -53,6 +53,13 @@ pub struct ComputePlacementRecord {
     /// a changed operational margin would read as converged.
     #[serde(default)]
     pub headroom: Option<String>,
+    /// `policy.residency` as one compared string (ADR-0141 F4a), here for the
+    /// same reason `headroom` is: the reconciler's `actual` reads the RECORD,
+    /// so a residency that is not in it would read as converged after the
+    /// policy changed — and the workload would stay in the country the OLD
+    /// policy allowed while `plan` reported nothing to do.
+    #[serde(default)]
+    pub residency: Option<String>,
     /// When a decision was last taken. **`None` in F1 and that is the point**:
     /// nothing has evaluated anything, and «not evaluated» must never be
     /// printed as «evaluated, no destination».
@@ -184,6 +191,7 @@ mod tests {
             strategy: "LowestLatency".into(),
             destinations: vec!["prod-ao".into()],
             headroom: None,
+            residency: None,
             decided_unix: None,
             decision: None,
             labels: BTreeMap::new(),
