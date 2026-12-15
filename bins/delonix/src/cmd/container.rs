@@ -7218,7 +7218,7 @@ pub(crate) fn stop_container(store: &Store, id: &str, time: u64) -> Result<Strin
 /// prefix (`kill`, `KILL`, `SIGKILL` all mean the same thing). Covers the
 /// standard POSIX signals a container is realistically sent — an unknown name
 /// is a clear error, never a silent no-op.
-fn parse_signal(spec: &str) -> Result<i32> {
+pub(crate) fn parse_signal(spec: &str) -> Result<i32> {
     if let Ok(n) = spec.parse::<i32>() {
         return Ok(n);
     }

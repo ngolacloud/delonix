@@ -1,6 +1,9 @@
 # ADR-0135: A workload stops the way it asked to, and every lifecycle state says what to do next
 
-- **Status:** Accepted (2026-12-14, by the owner) — nothing built. **Q1–Q4 all answered** on
+- **Status:** Accepted (2026-12-14, by the owner) — **F1's compose half built** (2026-12-15:
+  `stop_signal:` reaches the record and `compose down`; the lowering to a Pod refuses it by name).
+  F1's Pod half (`lifecycle.stopSignal`, `POD_CONTAINER_FIELDS` in `delonix-compute`) and the k8s
+  convert are not built; F2–F4 are not built. **Q1–Q4 all answered** on
   2026-12-14: the owner delegated them to the recommendations this ADR made, and each stays the
   owner's to overturn. Answering Q1 and Q3 closed two gaps the questions had left open: what a
   `postStart` that is still running means for routing, and what "stop" means for a command that
