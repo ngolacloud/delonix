@@ -47,6 +47,7 @@
 //! admits nothing, and it is reported as that, not as a missing policy.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde::Deserialize;
 
@@ -83,6 +84,11 @@ pub(crate) struct Catalogue {
 pub(crate) struct Provenance {
     pub(crate) measured_on: String,
     pub(crate) source: String,
+    /// Which file this catalogue was read from, filled in by the reader and
+    /// never by the file: a reader who cannot tell the shipped entries from an
+    /// operator's own cannot check either.
+    #[serde(skip)]
+    pub(crate) read_from: String,
     /// After this date the catalogue is **expired**, which D7 grades as
     /// *unknown, with the reason* — never as «no offer».
     pub(crate) valid_until: String,
@@ -101,7 +107,55 @@ pub(crate) struct Operator {
     /// `api_status_reason` naming what is missing.
     pub(crate) api_status: String,
     pub(crate) api_status_reason: String,
+    /// Where a regional-capacity API can be READ (ADR-0141 F4b). Empty for
+    /// every operator the release ships, because none was reachable to verify:
+    /// an entry with no endpoint is never called, which is what keeps
+    /// `PROVIDER_API_UNVERIFIED` an honest word rather than a label on a thing
+    /// that gets dialled anyway.
+    #[serde(default)]
+    pub(crate) endpoints: Vec<Endpoint>,
+    /// An availability figure the operator **declared**, with the date it was
+    /// declared on and the date it stops being current. This is the ONLY input
+    /// that can reach D7's `recommended` rung, because it is the only one that
+    /// is «explicit, recent, sufficient availability» — a published instance
+    /// type is a shape on sale and an account quota is a ceiling, and D7 grades
+    /// both as *capacity unconfirmed*. `None` for every operator the release
+    /// ships, because none supplied one.
+    ///
+    /// It is still not a reservation and still not an authorization.
+    #[serde(default)]
+    pub(crate) availability: Option<Availability>,
     pub(crate) regions: Vec<Region>,
+}
+
+/// An operator's dated availability declaration (ADR-0141 D7, F4b).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Availability {
+    pub(crate) declared_on: String,
+    /// Past this date the declaration is **not** current, and D7 grades an
+    /// expired figure *unknown with the reason* — never «no offer», and never
+    /// as if it still held.
+    pub(crate) valid_until: String,
+    /// Keyed as the ask is keyed (`cpu`, `memory`), in Kubernetes quantities so
+    /// the operator writes `4` and `16Gi` rather than millicores and bytes.
+    #[serde(default)]
+    pub(crate) capacity: std::collections::BTreeMap<String, String>,
+    /// Who said so, and where. A figure with no provenance is not explicit.
+    pub(crate) source: String,
+}
+
+/// One readable endpoint of an operator. Authentication is **by reference**
+/// (D7) and there is deliberately no credential here: F4b reads only the
+/// documented, unauthenticated half of a compute API, so there is nothing to
+/// authenticate with and nothing to leak.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Endpoint {
+    /// The contract this URL speaks. `openstack-compute` is the only one F4b
+    /// reads; an unknown kind is skipped rather than guessed at.
+    pub(crate) kind: String,
+    pub(crate) url: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -120,7 +174,33 @@ pub(crate) struct Region {
 /// the one caller turns a failure into «the catalogue could not be read», which
 /// D7 grades as *unknown* and which never changes the local decision.
 pub(crate) fn shipped() -> std::result::Result<Catalogue, String> {
-    parse_catalogue(CATALOGUE_JSON)
+    let mut c = parse_catalogue(CATALOGUE_JSON)?;
+    c.provenance.read_from = "the catalogue compiled into this build".into();
+    Ok(c)
+}
+
+/// The catalogue in force: the operator's own if there is one, else the shipped
+/// one. D7 calls for «a configurable catalogue», and this is that word — an
+/// operator who has measured entries of their own does not have to rebuild the
+/// engine to carry them.
+///
+/// A file that exists and cannot be parsed is an **error**, as with the other
+/// two operator files: a catalogue that silently became the shipped one would
+/// answer with entries the operator did not choose, under their own heading.
+pub(crate) fn in_force(root: &Path) -> std::result::Result<Catalogue, String> {
+    let path = root.join("africa-cloud-catalogue.json");
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => {
+            let mut c = parse_catalogue(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+            c.provenance.read_from = path.display().to_string();
+            Ok(c)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => shipped(),
+        Err(e) => Err(format!(
+            "{}: {e} — a catalogue that cannot be read is not an absent catalogue",
+            path.display()
+        )),
+    }
 }
 
 pub(crate) fn parse_catalogue(raw: &str) -> std::result::Result<Catalogue, String> {
@@ -503,7 +583,7 @@ pub(crate) fn residency_bar(
 /// conversion. Written out rather than pulled in: this file needs one date
 /// comparison, and a dependency for it would be a new edge in the layer graph
 /// the architecture gate measures.
-fn days_from_civil(date: &str) -> Option<i64> {
+pub(crate) fn days_from_civil(date: &str) -> Option<i64> {
     let mut parts = date.split('-');
     let y: i64 = parts.next()?.parse().ok()?;
     let m: i64 = parts.next()?.parse().ok()?;
@@ -517,6 +597,33 @@ fn days_from_civil(date: &str) -> Option<i64> {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     Some(era * 146_097 + doe - 719_468)
+}
+
+/// Whether the catalogue has passed its `validUntil`.
+///
+/// A validity that does not parse is **expired**, never «valid»: the one
+/// failure mode that must not be silent is a stale entry read as current. And
+/// an expired catalogue is never dialled (F4b) — D7 grades it *unknown*, and
+/// reading an endpoint recorded under figures nobody has rechecked would be
+/// treating the expiry as a formality.
+pub(crate) fn is_expired(cat: &Catalogue, now_unix: u64) -> bool {
+    let today = (now_unix / 86_400) as i64;
+    match days_from_civil(&cat.provenance.valid_until) {
+        Some(until) => today > until,
+        None => true,
+    }
+}
+
+/// The one line that says where these entries came from and until when.
+pub(crate) fn provenance_line(cat: &Catalogue) -> String {
+    format!(
+        "external offers: {} operator(s) from {}, measured {} and valid until {} ({})\n",
+        cat.operators.len(),
+        cat.provenance.read_from,
+        cat.provenance.measured_on,
+        cat.provenance.valid_until,
+        cat.provenance.source
+    )
 }
 
 /// The advisory half of D7, as F4a can honestly answer it.
@@ -541,23 +648,9 @@ pub(crate) fn offers_note(catalogue: Option<&Catalogue>, now_unix: u64) -> Strin
             .to_string();
     };
 
-    let today = (now_unix / 86_400) as i64;
-    let expired = match days_from_civil(&cat.provenance.valid_until) {
-        Some(until) => today > until,
-        // A validity that does not parse is treated as expired, never as
-        // «valid»: the one failure mode that must not be silent is a stale
-        // entry read as current.
-        None => true,
-    };
+    let expired = is_expired(cat, now_unix);
 
-    let mut out = String::new();
-    out.push_str(&format!(
-        "external offers: {} operator(s) in the catalogue, measured {} and valid until {} ({})\n",
-        cat.operators.len(),
-        cat.provenance.measured_on,
-        cat.provenance.valid_until,
-        cat.provenance.source
-    ));
+    let mut out = provenance_line(cat);
     if expired {
         out.push_str(
             "  the catalogue is EXPIRED: every entry below is reported as unknown, not as \
@@ -1082,6 +1175,45 @@ mod tests {
                 site.country
             );
         }
+    }
+
+    /// D7's «configurable»: an operator's own file wins, the shipped one is
+    /// the fallback, and the printed provenance says WHICH — a reader who
+    /// cannot tell them apart cannot check either.
+    #[test]
+    fn the_operators_own_catalogue_wins_and_the_provenance_says_which() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Absent: the shipped one, named as such.
+        let shipped_one = in_force(dir.path()).expect("falls back");
+        assert!(
+            shipped_one
+                .provenance
+                .read_from
+                .contains("compiled into this build"),
+            "{}",
+            shipped_one.provenance.read_from
+        );
+        assert!(provenance_line(&shipped_one).contains("compiled into this build"));
+
+        // Present: the operator's, named by path.
+        let path = dir.path().join("africa-cloud-catalogue.json");
+        std::fs::write(
+            &path,
+            r#"{"schemaVersion":1,
+                "provenance":{"measuredOn":"2026-12-15","source":"mine","validUntil":"2027-01-01"},
+                "africanCountries":["AO"],"operators":[]}"#,
+        )
+        .expect("write");
+        let mine = in_force(dir.path()).expect("reads the operator's");
+        assert_eq!(mine.provenance.source, "mine");
+        assert_eq!(mine.provenance.read_from, path.display().to_string());
+        assert!(provenance_line(&mine).contains("0 operator(s)"));
+
+        // Broken: an ERROR, not a silent fall back to the shipped entries —
+        // which would answer with entries the operator did not choose.
+        std::fs::write(&path, "{ not json").expect("write");
+        let e = in_force(dir.path()).expect_err("a broken catalogue is refused");
+        assert!(e.contains("africa-cloud-catalogue.json"), "{e}");
     }
 
     #[test]

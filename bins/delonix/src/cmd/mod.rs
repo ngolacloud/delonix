@@ -15,6 +15,7 @@ pub mod compose;
 pub mod compute_placement;
 pub mod compute_placement_catalogue;
 pub mod compute_placement_eval;
+pub mod compute_placement_offers;
 pub mod conditions;
 pub mod config;
 pub mod config_kind;

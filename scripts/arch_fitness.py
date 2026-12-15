@@ -543,6 +543,12 @@ CLI_DESTINATION = {
     # this module opens nothing. Same context, same reason — residency is part
     # of the apply cycle's decision, not a compute concern.
     "compute_placement_catalogue": "delonix-stack",
+    # `compute_placement_offers` is the read adapter of ADR-0141 F4b: the only
+    # module of this surface that opens a socket, and it opens it for GET and
+    # nothing else. It stays beside the other two — consulting an operator is
+    # part of what an apply of this Kind answers — and it is a module of its own
+    # so that «zero writes» is a property of one file a reviewer can read whole.
+    "compute_placement_offers": "delonix-stack",
     # delonix-security (renamed from delonix-security in R1)
     "secret": "delonix-security", "policy": "delonix-security", "credentials": "delonix-security",
     # `config_kind` is the `kind: Config` surface — the cleartext sibling of

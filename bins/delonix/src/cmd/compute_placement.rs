@@ -41,6 +41,7 @@
 
 use super::compute_placement_catalogue as cat;
 use super::compute_placement_eval as eval;
+use super::compute_placement_offers as offers;
 use super::kinds as k;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -668,10 +669,38 @@ pub fn apply(docs: &[ManifestDoc], base: &Path) -> Result<()> {
         // table above, which is the table of destinations that are AUTHORIZED.
         if spec.suggest.as_ref().is_some_and(|s| s.external_offers) {
             println!();
-            print!(
-                "{}",
-                cat::offers_note(catalogue.as_ref(), evidence.taken_unix)
-            );
+            let allowed = residency
+                .as_ref()
+                .and_then(|r| r.allowed_countries.as_ref());
+            match catalogue.as_ref() {
+                // A catalogue that could not be read, and an EXPIRED one, are
+                // both answered without dialling anybody: D7 grades an expired
+                // entry *unknown*, and reading an endpoint recorded under
+                // figures nobody has rechecked would treat the expiry as a
+                // formality. `offers_note` is that answer.
+                None => print!("{}", cat::offers_note(None, evidence.taken_unix)),
+                Some(c) if cat::is_expired(c, evidence.taken_unix) => {
+                    print!("{}", cat::offers_note(Some(c), evidence.taken_unix))
+                }
+                Some(c) => {
+                    print!("{}", cat::provenance_line(c));
+                    match offers::HttpFetch::new(read_timeout) {
+                        Ok(f) => print!(
+                            "{}",
+                            offers::render(
+                                &offers::consult_all(&f, c, &ask, allowed, evidence.taken_unix),
+                                &ask
+                            )
+                        ),
+                        // A client that could not even be built never changes
+                        // the local result either.
+                        Err(e) => println!(
+                            "  {e} — nothing was consulted, and the local decision above is \
+                             unchanged"
+                        ),
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -717,7 +746,21 @@ fn read_residency_inputs(
             )))
         }
     };
-    Ok((project, cat::shipped().ok(), sites))
+    // D7's «configurable catalogue»: the operator's own if there is one, else
+    // the one compiled in. A failure stays `None` — D7 says a catalogue failure
+    // never changes the local result — but the REASON is printed, so an
+    // operator who wrote a broken file is not left reading «no offers».
+    let catalogue = match cat::in_force(root) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            super::output::warn(&format!(
+                "the africa-cloud catalogue was not read ({e}); residency falls back to \
+                 <root>/compute-sites.json alone and no offer is suggested"
+            ));
+            None
+        }
+    };
+    Ok((project, catalogue, sites))
 }
 
 /// Every destination the request names, contexts first, in document order.
