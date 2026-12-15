@@ -4469,6 +4469,7 @@ spec:
 #   httpRoutes           HTTPRoute          full-httproute.yaml
 #   gateways             Gateway            full-gateway.yaml
 #   gitopsSources        GitOpsSource       full-gitopssource.yaml
+#   computePlacements    ComputePlacement   compute/computeplacement.yaml
 #   workloads            Workload           full-workload.yaml   (lowered at load)
 #   dependencies         Dependency         full-dependency.yaml (lowered at load)
 #
@@ -4790,11 +4791,36 @@ spec:
             image: alpine:3.19
             run: ./scripts/test.sh
         propose:
-          to: GitOpsSource/web-infra</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 33</span><span class='lang-en'><code>spec</code> fields — 33</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+          to: GitOpsSource/web-infra
+
+  # Where a resource CAN run (ADR-0141). It DECIDES and never creates: applying
+  # this stack writes the placement and nothing else, and the Pod above is still
+  # applied by the `pods:` group on THIS node. In F1 it decides nothing at all —
+  # it stores the question, the destinations the operator authorized and the
+  # budget, so that `delonix get computeplacements` has something to read back.
+  computePlacements:
+    - name: web-where
+      spec:
+        target:
+          kind: Pod
+          manifestRef: ./pod.yaml
+        destinations:
+          kubeconfigContexts: [prod-ao, prod-na]
+        policy:
+          residency:
+            continent: AF
+            allowedCountries: [AO, NA]
+          strategy: LowestLatency
+          latency:
+            # D5: the location of the CLI is never an origin — one is stated.
+            origin:
+              zoneRef: luanda-a
+            maxMs: 25</code></pre>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 34</span><span class='lang-en'><code>spec</code> fields — 34</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>applications</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>apps</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>compose</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>A compose file, relative to this manifest, whose services, volumes and networks lower into this Stack&#x27;s Pods, Volumes and Networks when it loads (ADR-0127).</td></tr>
+<tr><td><code>computePlacements</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>configs</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>containers</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>dependencies</code></td><td>array&lt;object&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>

@@ -395,15 +395,15 @@ fn validate(name: &str, spec: &ComputePlacementSpec) -> Result<()> {
                 strategy.as_str()
             ));
         }
-        (Some(l), false) => {
-            if l.max_ms.is_some() || l.tolerance_ms.is_some() || l.baseline_ref.is_some() {
-                return bad(
-                    "strategy MostHeadroom declares a latency limit it will never apply. A \
-                     limit that is never applied reads as a limit that passed — drop the \
-                     block, or choose a strategy that orders by it"
-                        .into(),
-                );
-            }
+        (Some(l), false)
+            if l.max_ms.is_some() || l.tolerance_ms.is_some() || l.baseline_ref.is_some() =>
+        {
+            return bad(
+                "strategy MostHeadroom declares a latency limit it will never apply. A \
+                 limit that is never applied reads as a limit that passed — drop the \
+                 block, or choose a strategy that orders by it"
+                    .into(),
+            );
         }
         _ => {}
     }
