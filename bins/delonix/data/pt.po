@@ -20718,6 +20718,9 @@ msgstr "--memory-max: '{value}' não é um tamanho que este motor entenda (ex.: 
 msgid "image '{name}' boots directly, but its {what} {path} cannot be read ({err}) — rebuild the image, or pass --firmware to boot through its bootloader"
 msgstr "a imagem '{name}' arranca directamente, mas o seu {what} {path} não pode ser lido ({err}) — reconstrói a imagem, ou passa --firmware para arrancar pelo seu bootloader"
 
+msgid "--firmware: image '{name}' was built with `BOOT direct --purge-bootloader`, so it carries no bootloader for a firmware to hand control to — drop --firmware to boot its own kernel {kver}, or rebuild the image without --purge-bootloader"
+msgstr "--firmware: a imagem '{name}' foi construída com `BOOT direct --purge-bootloader`, por isso não leva bootloader nenhum a quem um firmware passe o controlo — tira o --firmware para arrancar o kernel dela, o {kver}, ou reconstrói a imagem sem --purge-bootloader"
+
 msgid "image '{name}': its {what} {path} is not the one the build recorded (sha256 {got}, expected {want}) — refusing to boot it"
 msgstr "imagem '{name}': o seu {what} {path} não é o que a build registou (sha256 {got}, esperado {want}) — recuso arrancá-lo"
 
