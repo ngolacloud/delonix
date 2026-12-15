@@ -1,6 +1,8 @@
 # ADR-0134: The apply is parallel within a Kind and ordered between Kinds — with a budget, and self-healing by repetition
 
-- **Status:** Accepted (2026-12-14, by the owner) — nothing built; **O1–O6 all answered** on
+- **Status:** Accepted (2026-12-14, by the owner) — **O-F2 built** (2026-12-15: the
+  `parallel_within_kind` column, false on every row, and the gate
+  `parallel_without_idempotency` in `domain/kinds.rs`); O-F3–O-F5 not built; **O1–O6 all answered** on
   2026-12-14. The owner delegated them to the engineering judgement recorded below, and accepted
   it; each stays his to overturn.
 - **Date:** 2026-12-14
