@@ -1246,15 +1246,39 @@
           ],
           "x-delonix-update": "live"
         },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FwSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`spec.selector` — the SET of workloads this policy governs, by the labels\na container already carries (ADR-0024). `target` and `selector` together\nare refused: two answers to \"which workloads\" is a contradiction, and on\na firewall a contradiction is not something to resolve by precedence.",
+          "x-delonix-update": "replace"
+        },
         "target": {
-          "description": "`container` (default): container name. `network`: network name. `vm`: VM name.",
+          "default": "",
+          "description": "`container` (default): container name. `network`: network name. `vm`: VM name.\n\nEMPTY means absent, and absent is legal only with a `selector`\n(ADR-0024). It is `#[serde(default)]` rather than `Option<String>` on\npurpose: sixteen call sites read `spec.target` for the one-workload case\nthat stays the common one, and turning all of them into an unwrap would\nbe a bigger change than the feature.",
           "type": "string",
           "x-delonix-update": "replace"
         }
       },
-      "required": [
-        "target"
-      ],
+      "type": "object"
+    },
+    "FwSelector": {
+      "description": "`spec.selector` — `matchLabels` only (ADR-0024).\n\nNo `matchExpressions`. `matchLabels` is an AND of equalities and it is what\nthe overwhelming majority of real policies use; `In`/`NotIn`/`Exists` is a\nsmall language, and a small language in a firewall selector is a place where\n\"I thought this matched\" becomes a hole. It can be added later against a\nconcrete need; it cannot be removed.",
+      "properties": {
+        "matchLabels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Every pair has to match for a workload to be governed. An EMPTY map\nmatches nothing rather than everything — a selector that governs every\ncontainer on the node is not something to reach by leaving a field out.",
+          "type": "object"
+        }
+      },
       "type": "object"
     },
     "GatewayAliasSpec": {

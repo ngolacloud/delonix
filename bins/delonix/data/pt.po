@@ -16229,6 +16229,18 @@ msgstr "{kind}/{name}: scope inválido '{scope}' (usa container|network|vm|syste
 msgid "{kind} '{name}' → invalid scope '{scope}' (use container|network|vm|systemcontainer)"
 msgstr "{kind} '{name}' → scope inválido '{scope}' (usa container|network|vm|systemcontainer)"
 
+msgid "{kind}/{name}: selector matched no workloads — this policy governs nothing"
+msgstr "{kind}/{name}: o selector não casou com nenhuma carga — esta política não governa nada"
+
+msgid "{kind} '{name}' → names both a target and a selector — pick one (ADR-0024)"
+msgstr "{kind} '{name}' → nomeia um target E um selector — escolhe um (ADR-0024)"
+
+msgid "{kind} '{name}' → names neither a target nor a selector — it would govern nothing"
+msgstr "{kind} '{name}' → não nomeia target nem selector — não governaria nada"
+
+msgid "{kind} '{name}' → a selector only works with scope: container (got '{scope}'), because it reads a container's labels"
+msgstr "{kind} '{name}' → um selector só funciona com scope: container (veio '{scope}'), porque lê as etiquetas de um container"
+
 msgid "{kind} '{name}' (scope systemcontainer) → target '{target}' is not a declared or registered SystemContainer"
 msgstr "{kind} '{name}' (scope systemcontainer) → o target '{target}' não é um SystemContainer declarado ou registado"
 
