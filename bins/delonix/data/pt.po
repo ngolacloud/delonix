@@ -4784,8 +4784,8 @@ msgstr "Imprime QUE campos o plano compara, por Kind, e sai. Responde a «porque
 msgid "does not converge live: {fields}"
 msgstr "não converge a quente: {fields}"
 
-msgid "owned by the stack '{owner}'"
-msgstr "pertence à stack '{owner}'"
+msgid "the name is taken by another stack"
+msgstr "o nome está ocupado por outra stack"
 
 msgid "exists and belongs to no stack — will be taken over"
 msgstr "já existe e não pertence a nenhuma stack — vai ser adoptado"

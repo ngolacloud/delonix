@@ -861,10 +861,17 @@ pub fn plan_with_facts(
         // Owned by another stack: refuse before computing anything. Two stacks
         // converging the same resource would flap it between two shapes on
         // every apply, and neither owner would understand why.
+        //
+        // The reason does NOT name the other stack (ADR-0022): the node-scoped
+        // Kinds share one registry, so a platform that runs one stack per tenant
+        // over this engine would hand tenant B the name tenant A chose. What the
+        // reader has to do about it is pick another name, and that does not need
+        // the holder's name. The name stays in `owner`, which is the structured
+        // field the owning caller reads, not the sentence the refusal prints.
         if let Some(owner) = &a.owner {
             if owner != stack {
                 let mut c = Change::new(&d.kind, &d.name, Action::Conflict)
-                    .with_reason(format!("owned by stack '{owner}'"));
+                    .with_reason("the name is taken by another stack".to_string());
                 c.owner = Some(owner.clone());
                 out.push(c);
                 continue;
@@ -1459,15 +1466,26 @@ mod tests {
     }
 
     /// Two stacks converging the same resource would flap it on every apply.
+    ///
+    /// The holder's name is in `owner` and NOT in the reason (ADR-0022): the
+    /// probe name is deliberately one that cannot appear by accident, because
+    /// the sentence itself ends in «another stack» and a shorter name like
+    /// `other` is a substring of it — the assertion would pass on a reason that
+    /// still leaked.
     #[test]
     fn a_resource_of_another_stack_is_a_conflict_and_never_touched() {
         let p = plan(
             &[desired("web", &[("image", "nginx:1.27")])],
-            &[actual("web", &[("image", "nginx:1.24")], Some("other"))],
+            &[actual("web", &[("image", "nginx:1.24")], Some("pilha-alheia"))],
             "s",
         );
         assert_eq!(p[0].action, Action::Conflict);
-        assert!(p[0].reason.as_deref().unwrap().contains("other"));
+        let reason = p[0].reason.as_deref().unwrap();
+        assert!(
+            !reason.contains("pilha-alheia"),
+            "the refusal names the other tenant's stack: {reason}"
+        );
+        assert_eq!(p[0].owner.as_deref(), Some("pilha-alheia"));
         assert!(
             p[0].diffs.is_empty(),
             "a conflict must not even compute a diff — there is nothing to offer"
