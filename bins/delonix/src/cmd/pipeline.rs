@@ -577,6 +577,84 @@ fn split_scoped(raw: &str) -> (String, String) {
     }
 }
 
+/// Stamps stack ownership on the record (`delonix.io/stack`), so a `destroy` or
+/// an `apply --prune` of that stack removes this pipeline.
+///
+/// Without it, `stamp_all` fell through to its catch-all `_ => Ok(())` and the
+/// record carried no owner: `plan` then answered «exists and belongs to no stack
+/// — will be taken over» on every single re-apply of the manifest that created
+/// it, and no `destroy` ever reached it.
+pub(crate) fn stamp(
+    plan: &str,
+    stack: &str,
+    fields: &BTreeMap<String, String>,
+    protected: bool,
+) -> Result<()> {
+    let store = PipelineStore::open(state_root())?;
+    let (namespace, name) = manifest::split_plan_name(plan);
+    let mut rec = store.load(namespace, name).map_err(Error::from)?;
+    rec.labels
+        .insert(super::reconcile::STACK_LABEL.to_string(), stack.to_string());
+    if protected {
+        rec.labels
+            .insert(super::reconcile::PROTECT.to_string(), "true".to_string());
+    }
+    rec.labels.insert(
+        super::reconcile::MANAGED_BY.to_string(),
+        "delonix".to_string(),
+    );
+    super::reconcile::stamp_annotations(&mut rec.annotations, fields, k::PIPELINE);
+    store.save(&rec).map_err(Error::from)
+}
+
+/// Removes the record for a `--prune`, a `destroy` or a `Replace`.
+///
+/// ADR-0137 D7: what this destroys is the run history, which nothing rebuilds
+/// from the document — the refusal text the facts row carries. The step cache is
+/// deliberately untouched: an ADR-0122 entry is content-addressed and shared by
+/// whatever builds the same step, so it is not this Kind's to lose.
+///
+/// Without this arm, `destroy_one` refused — loudly, which is the one thing that
+/// worked in this Kind's wiring: «cmd::kinds says it has teardown but
+/// `destroy_one` has no arm for it».
+pub(crate) fn remove_for_replace(plan: &str) -> Result<()> {
+    let store = PipelineStore::open(state_root())?;
+    let (namespace, name) = manifest::split_plan_name(plan);
+    store.remove(namespace, name).map_err(Error::from)
+}
+
+/// Whether a pipeline of this name exists in that namespace, and what it has
+/// run — the `PRESENT`/`STATUS` columns of `stack ls` and `plan`.
+///
+/// Without this arm `presence()` fell through to `("?", "unsupported kind")`,
+/// which is what `stack ls -f examples/pipeline/pipeline.yaml` printed. The two
+/// tests that guard that column only cover `Presence::Declarative`, so a
+/// `Presence::Registry` row with no arm says «unsupported» in silence.
+///
+/// The status is «never run» and never «idle»: ADR-0137 F1 stores the Kind and
+/// runs nothing, and a blank or zero-valued column would read as a pipeline that
+/// has been given work and had none to do.
+pub(crate) fn presence_of(doc: &ManifestDoc) -> (String, String) {
+    let Ok(store) = PipelineStore::open(state_root()) else {
+        return ("?".into(), "-".into());
+    };
+    let namespace = doc
+        .metadata
+        .namespace
+        .clone()
+        .unwrap_or_else(|| "default".into());
+    match store.load(&namespace, &doc.metadata.name) {
+        Err(_) => ("no".into(), "-".into()),
+        Ok(rec) => (
+            "yes".into(),
+            super::po::tf(
+                "never run, {n} step(s)",
+                &[("n", &rec.steps.len().to_string())],
+            ),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
