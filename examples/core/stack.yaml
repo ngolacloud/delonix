@@ -44,6 +44,7 @@
 #   httpRoutes           HTTPRoute          full-httproute.yaml
 #   gateways             Gateway            full-gateway.yaml
 #   gitopsSources        GitOpsSource       full-gitopssource.yaml
+#   computePlacements    ComputePlacement   compute/computeplacement.yaml
 #   workloads            Workload           full-workload.yaml   (lowered at load)
 #   dependencies         Dependency         full-dependency.yaml (lowered at load)
 #
@@ -366,3 +367,27 @@ spec:
             run: ./scripts/test.sh
         propose:
           to: GitOpsSource/web-infra
+
+  # Where a resource CAN run (ADR-0141). It DECIDES and never creates: applying
+  # this stack writes the placement and nothing else, and the Pod above is still
+  # applied by the `pods:` group on THIS node. In F1 it decides nothing at all —
+  # it stores the question, the destinations the operator authorized and the
+  # budget, so that `delonix get computeplacements` has something to read back.
+  computePlacements:
+    - name: web-where
+      spec:
+        target:
+          kind: Pod
+          manifestRef: ./pod.yaml
+        destinations:
+          kubeconfigContexts: [prod-ao, prod-na]
+        policy:
+          residency:
+            continent: AF
+            allowedCountries: [AO, NA]
+          strategy: LowestLatency
+          latency:
+            # D5: the location of the CLI is never an origin — one is stated.
+            origin:
+              zoneRef: luanda-a
+            maxMs: 25

@@ -78,6 +78,7 @@ const TYPED_KINDS: &[&str] = &[
     k::STORAGE_POOL,
     k::GITOPS_SOURCE,
     k::PIPELINE,
+    k::COMPUTE_PLACEMENT,
     k::WORKLOAD,
     k::ENVIRONMENT,
     k::CLUSTER,
@@ -264,6 +265,11 @@ fn typed_spec_parts(
             generator.subschema_for::<super::pipeline::PipelineSpec>(),
             "PipelineSpec",
             super::pipeline::PIPELINE_SPEC_FIELDS,
+        ),
+        k::COMPUTE_PLACEMENT => (
+            generator.subschema_for::<super::compute_placement::ComputePlacementSpec>(),
+            "ComputePlacementSpec",
+            super::compute_placement::COMPUTE_PLACEMENT_SPEC_FIELDS,
         ),
         k::IMAGE => (
             generator.subschema_for::<super::image::ImageSpec>(),

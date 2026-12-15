@@ -526,6 +526,11 @@ CLI_DESTINATION = {
     # GitOpsSource and never applies, so it extracts to the same context as
     # `gitops`.
     "pipeline": "delonix-stack",
+    # `compute_placement` is the `kind: ComputePlacement` surface (ADR-0141): it
+    # decides WHERE a resource can run and never creates it (D1(a)), so it owns
+    # no compute of its own and extracts to the context that owns the apply
+    # cycle, not to `delonix-compute`.
+    "compute_placement": "delonix-stack",
     # delonix-security (renamed from delonix-security in R1)
     "secret": "delonix-security", "policy": "delonix-security", "credentials": "delonix-security",
     # `config_kind` is the `kind: Config` surface — the cleartext sibling of
