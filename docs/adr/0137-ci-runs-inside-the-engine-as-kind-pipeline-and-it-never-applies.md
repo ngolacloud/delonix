@@ -1,6 +1,7 @@
 # ADR-0137: CI runs inside the engine as `kind: Pipeline`, and it never applies
 
-- **Status:** **Accepted** (2026-12-14, by the owner) — to build, in the phases F0 to F7 with
+- **Status:** **Accepted** (2026-12-14, by the owner) — F0 and F1 are BUILT on `develop`
+  (`27f264be2`, #1463: the Kind in the catalogue); F2 to F7 are to build, with
   the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
   answered: D1 to D6 and D10 decided by the owner as the design was written, and D7, D8, D9 and
   D11 confirmed by this Accept.

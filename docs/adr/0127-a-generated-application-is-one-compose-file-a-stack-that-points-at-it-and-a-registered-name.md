@@ -1,8 +1,11 @@
 # ADR-0127: A generated application is one `compose.yaml`, a `Stack` that points at it, and a name the node registers
 
 - **Status:** Accepted (2026-12-11, by the owner) — the seven decisions and the six
-  recommendations of «Open questions» were accepted together. Nothing built: the phases at the
-  end are the order of the work.
+  recommendations of «Open questions» were accepted together. **Measured 2026-12-15: «nothing
+  built» is stale.** On `develop`: F2 (`d6dd40f43` #1401, `b6210969b` #1405, `351ecc71e` #1408),
+  F3 (`afd38923e` #1418, `9949ba2d5` #1413), F4 (`3054e0e8f` #1433), F5 (`bd4259efd` #1432),
+  F6 (`ec8bc4dca` #1434, preview) and F7 (`9f343d06f` #1429). The phases at the end stay as the
+  order of the work; F4b and F5's `env_file` question are what remains open.
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar (owner)
 - **Supersedes:** in part, the owner decision of 2026-12-02 (#1116, «the stack comes
