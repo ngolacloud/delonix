@@ -1932,6 +1932,7 @@ fn presence(
         // is status and deliberately not part of "is it there".
         k::GATEWAY => super::tunnel::presence_of(name),
         k::GITOPS_SOURCE => super::gitops::presence_of(doc),
+        k::PIPELINE => super::pipeline::presence_of(doc),
         k::COMPUTE_PLACEMENT => super::compute_placement::presence_of(doc),
         _ => ("?".into(), super::po::t("unsupported kind").into()),
     }
@@ -2977,6 +2978,23 @@ const LAYERS: &[Layer] = &[
         kind: k::NODE,
         icon: "🏷",
     },
+    // ADR-0137, after `Secret` and `RuntimePolicy` — a Pipeline NAMES both, the
+    // forge token and the ceiling its `admit` step checks against — and BEFORE
+    // `GitOpsSource`, which is what applies what a run proposes. The facts row
+    // says exactly this; what was missing was the row here.
+    //
+    // **This row's absence was a defect that lied.** With `in_stack: true`, a
+    // `stack_group` and an `apply_layer` arm but no row here, `apply_order_for`
+    // never made the Kind a step: measured 2026-12-14 against the unmodified
+    // binary, `plan` promised `Summary: 2 to create`, `apply` printed ZERO bytes
+    // and exited 0, no `<root>/pipelines/` was written, and the stack revision
+    // recorded `{"ok": true, "summary": {"create": 2}}`. The warning for a Kind
+    // the stack does not support never fired, because that warning is for
+    // `in_stack: false`. `every_in_stack_kind_is_a_layer` now refuses the state.
+    Layer {
+        kind: k::PIPELINE,
+        icon: "⚙",
+    },
     // A pull source LAST of all (ADR-0021): its timer may fire the moment it is written.
     Layer {
         kind: k::GITOPS_SOURCE,
@@ -3589,6 +3607,7 @@ fn destroy_one(kind: &str, name: &str) -> Result<()> {
         k::NETWORK_ACCESS_RULE => super::network_access_rule::remove_for_replace(name),
         k::NETWORK_GATEWAY => super::network_gateway::remove_for_replace(name),
         k::NETWORK_ZONE => super::network_zone::remove_for_replace(name),
+        k::PIPELINE => super::pipeline::remove_for_replace(name),
         k::COMPUTE_PLACEMENT => super::compute_placement::remove_for_replace(name),
         k::SYSTEM_CONTAINER => super::system_container::remove_for_replace(name),
         k::GITOPS_SOURCE => super::gitops::remove_for_replace(name),
@@ -4137,6 +4156,7 @@ fn stamp_all(
             k::NETWORK_ROUTE => super::netroute::stamp(&d.name, stack, &d.fields, protected),
             k::SERVICE => super::service::stamp(&d.name, stack, &d.fields, protected),
             k::GITOPS_SOURCE => super::gitops::stamp(&d.name, stack, &d.fields, protected),
+            k::PIPELINE => super::pipeline::stamp(&d.name, stack, &d.fields, protected),
             k::COMPUTE_PLACEMENT => {
                 super::compute_placement::stamp(&d.name, stack, &d.fields, protected)
             }
@@ -7636,6 +7656,11 @@ spec: {}
             k::HTTP_ROUTE,
             k::GATEWAY,
             k::NODE,
+            // ADR-0137, inserted BEFORE the pull source and not appended: a run
+            // proposes to a `GitOpsSource`, so the thing proposed to is written
+            // after the thing that proposes. Nothing else moves relative to
+            // anything else — this Kind was simply not a step at all.
+            k::PIPELINE,
             k::GITOPS_SOURCE,
             // ADR-0141, appended and never inserted: a row moved inside this
             // list changes the order live manifests are applied in, and a row at
@@ -7659,6 +7684,56 @@ spec: {}
             assert!(layer_index(kind).is_some(), "{kind} is not a layer");
             assert!(!layer_icon(kind).is_empty(), "{kind} has no icon");
         }
+    }
+
+    /// **Every Kind the facts table says the stack applies IS a layer.**
+    ///
+    /// The test that was missing, and whose absence let `kind: Pipeline` ship in
+    /// a state where the engine reported applying it and applied nothing.
+    /// `apply_order_for` derives the order from `LAYERS` alone, so a Kind with
+    /// `in_stack: true` and no row there is never a step — and nothing says so:
+    /// the «kinds not supported by the stack» warning is for `in_stack: false`,
+    /// and `apply_layer`'s own arm sits there as dead code with a comment
+    /// claiming «This match and LAYERS are the same list».
+    ///
+    /// Measured 2026-12-14 against the unmodified binary, before the row was
+    /// added: `plan -f examples/pipeline/pipeline.yaml` promised
+    /// `Summary: 2 to create`; `apply` of the same file printed zero bytes on
+    /// both streams, exited 0, created no `<root>/pipelines/` directory, and
+    /// stored a revision reading `{"ok": true, "summary": {"create": 2}}`.
+    ///
+    /// The assertion runs in BOTH directions on purpose. A layer whose facts row
+    /// says `in_stack: false` is the same defect seen from the other side: the
+    /// stack would apply a Kind that the table, `stack ls` and the
+    /// `stack_group_absent_reason` all describe as outside the cycle.
+    #[test]
+    fn every_in_stack_kind_is_a_layer() {
+        let declared: Vec<&str> = super::super::kinds::all()
+            .filter(|f| f.in_stack)
+            .map(|f| f.kind)
+            .collect();
+        let missing: Vec<&str> = declared
+            .iter()
+            .copied()
+            .filter(|k| layer_index(k).is_none())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "these Kinds say `in_stack: true` and have no row in LAYERS, so \
+             `apply` walks straight past them, prints nothing, exits 0 and stores \
+             a revision saying it succeeded: {missing:?}"
+        );
+
+        let extra: Vec<&str> = LAYERS
+            .iter()
+            .map(|l| l.kind)
+            .filter(|k| !declared.contains(k))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "these Kinds are LAYERS and their facts row says `in_stack: false`, \
+             so the stack applies what the table calls outside its cycle: {extra:?}"
+        );
     }
 
     /// **Parity on the published examples (ADR-0088 A4).** For every manifest in

@@ -706,7 +706,26 @@ fn check_unknown_fields(doc: &ManifestDoc) {
 /// cannot disagree.
 pub fn plan_name(doc: &ManifestDoc) -> String {
     match doc.kind.as_str() {
-        k::CONTAINER | k::SERVICE | k::GITOPS_SOURCE => scoped_plan_name(
+        // This list is NOT «every `Namespaced::Always` Kind»: it is every Kind
+        // whose `actual()` also scopes. The two sides have to agree, and the
+        // membership below is measured against them, not assumed:
+        //
+        // - `Container`, `Service`, `GitOpsSource`, `Pipeline` — `actual()`
+        //   builds its name with `scoped_plan_name`, so the plan name must too.
+        // - `Pod` and `VirtualMachine` are `Namespaced::Always` and are
+        //   deliberately NOT here: their `actual()` yields the bare name on both
+        //   sides. Scoping one side only is the defect this comment exists to
+        //   stop; making both sides scope is ADR-0069 Pending #2, a structural
+        //   change that touches the pod netns and the live VM adapter.
+        //
+        // `Pipeline` was missing and `actual()` scoped: measured 2026-12-15, a
+        // pipeline in namespace `production` was written to
+        // `<root>/pipelines/production.web.json` and then reported by every
+        // later `plan` as `+ Pipeline/web` — «to create», forever, because
+        // `desired` called it `web` and `actual` called it `production/web`. A
+        // `--prune` would have seen the record as an orphan, and the ownership
+        // stamp looked up `default/web` and failed.
+        k::CONTAINER | k::SERVICE | k::GITOPS_SOURCE | k::PIPELINE => scoped_plan_name(
             doc.metadata.namespace.as_deref().unwrap_or_default(),
             &doc.metadata.name,
         ),
@@ -2335,6 +2354,48 @@ spec: {}
         // Without a labels/annotations block → empty maps, never an error.
         assert!(docs[1].metadata.labels.is_empty());
         assert!(docs[1].metadata.annotations.is_empty());
+    }
+
+    /// **A Kind whose `actual()` scopes by namespace must scope in the plan name
+    /// too**, or the two sides name the same resource differently and the plan
+    /// never converges.
+    ///
+    /// `kind: Pipeline` shipped in exactly that state: `pipeline::actual()`
+    /// built `scoped_plan_name(&rec.namespace, &rec.name)` while `plan_name`
+    /// left it bare, because the match below listed `Container`, `Service` and
+    /// `GitOpsSource` only. Measured 2026-12-15 against the real binary: a
+    /// pipeline in namespace `production` was created, its record written to
+    /// `<root>/pipelines/production.web.json`, and the NEXT `plan` of the same
+    /// file still reported `+ Pipeline/web` — «to create» — beside
+    /// `= Pipeline/api` in `default`, which did converge. The ownership stamp
+    /// looked up `default/web` and failed with a warning, and a `--prune` would
+    /// have read the record as an orphan.
+    ///
+    /// `Pod` and `VirtualMachine` are deliberately absent: they are
+    /// `Namespaced::Always` and their `actual()` yields the bare name on BOTH
+    /// sides, which is consistent. Scoping one side only is the defect; scoping
+    /// both for them is ADR-0069 Pending #2.
+    #[test]
+    fn a_namespaced_pipeline_has_the_same_plan_name_on_both_sides() {
+        let docs = load_str(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Pipeline\nmetadata: { name: web, namespace: production }\nspec: {}\n---\napiVersion: core.delonix.io/v1beta1\nkind: Pipeline\nmetadata: { name: web }\nspec: {}\n",
+            "t",
+        )
+        .unwrap();
+        let names: Vec<String> = docs.iter().map(plan_name).collect();
+        assert_eq!(
+            names,
+            ["production/web", "web"],
+            "a Pipeline outside `default` must carry its namespace in the plan name, \
+             because `pipeline::actual()` builds the same form from the record"
+        );
+        // The round trip is what the ownership stamp and `destroy_one` rely on:
+        // they split the plan name back into `(namespace, name)` to reach the
+        // record. A one-way scoping is what made `stamp` look for `default/web`.
+        for n in &names {
+            let (ns, name) = split_plan_name(n);
+            assert_eq!(scoped_plan_name(ns, name), *n);
+        }
     }
 
     #[test]
