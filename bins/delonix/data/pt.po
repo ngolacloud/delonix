@@ -318,6 +318,12 @@ msgstr "A arrancar o control-plane"
 msgid "Installing CNI (kindnet)"
 msgstr "A instalar a CNI (kindnet)"
 
+msgid "Installing default StorageClass (local-path)"
+msgstr "A instalar a StorageClass por omissão (local-path)"
+
+msgid "node image ships no {manifest}: the cluster has no default StorageClass, so a PersistentVolumeClaim that names none stays Pending"
+msgstr "a imagem do nó não traz {manifest}: o cluster fica sem StorageClass por omissão, e um PersistentVolumeClaim que não nomeie nenhuma fica Pending"
+
 msgid "Waiting for control-plane to be Ready"
 msgstr "À espera do control-plane ficar Ready"
 
