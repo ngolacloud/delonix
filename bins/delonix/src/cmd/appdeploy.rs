@@ -734,6 +734,58 @@ pub(crate) fn gateway_url(table: &str, name: &str) -> Option<String> {
     None
 }
 
+/// Whether `delonix get gateway` already lists a gateway called `name` (the
+/// first column, matched whole: `web-deploy2` is not `web-deploy`).
+pub(crate) fn gateway_listed(table: &str, name: &str) -> bool {
+    table
+        .lines()
+        .skip(1)
+        .any(|l| l.split_whitespace().next() == Some(name))
+}
+
+/// The tunnel a deploy opened, removed again if the deploy fails before the
+/// chart is installed.
+///
+/// The tunnel goes up FIRST (its host is in the chart's values), so a failure
+/// after it — no public URL, `helm` missing, the install failing — used to
+/// return with the tunnel still published, pointing at a Service that was
+/// never installed. Ctrl-C already cleaned up; an error did not. Only a tunnel
+/// this run CREATED is armed: one listed before it belongs to an earlier
+/// deploy that worked, and a failed redeploy must not take its URL down.
+struct TunnelGuard {
+    exe: PathBuf,
+    name: Option<String>,
+}
+
+impl TunnelGuard {
+    /// The chart is installed: from here the tunnel is the published URL.
+    fn keep(&mut self) {
+        self.name = None;
+    }
+}
+
+impl Drop for TunnelGuard {
+    fn drop(&mut self) {
+        let Some(name) = self.name.take() else {
+            return;
+        };
+        let removed = Command::new(&self.exe)
+            .args(["delete", "gateway", &name])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if removed {
+            eprintln!("app deploy failed: removed the tunnel '{name}' it had opened");
+        } else {
+            eprintln!(
+                "app deploy failed and could not remove the tunnel '{name}' it had opened: \
+                 `delonix delete gateway {name}`"
+            );
+        }
+    }
+}
+
 /// Is there a StorageClass that a PVC with no `storageClassName` will bind to?
 ///
 /// This is not a nicety. `delonix cluster create` installs no storage
@@ -1003,6 +1055,10 @@ fn deploy(o: DeployOpts) -> Result<()> {
     // said out loud: a feature that quietly does nothing is worse than one that
     // explains why it did not run.
     let remote = env.as_ref().is_some_and(|e| !e.is_engine_cluster());
+    let mut tunnel_guard = TunnelGuard {
+        exe: exe.clone(),
+        name: None,
+    };
     if !o.no_tunnel && remote {
         println!(
             "not publishing: environment '{target}' is a cluster this engine does not own, and \
@@ -1034,6 +1090,12 @@ fn deploy(o: DeployOpts) -> Result<()> {
         if !cluster.is_empty() {
             args.push("--cluster");
             args.push(&cluster);
+        }
+        if !o.dry_run {
+            let (_, before) = capture(&exe, &["get", "gateway"])?;
+            if !gateway_listed(&before, &tunnel_name) {
+                tunnel_guard.name = Some(tunnel_name.clone());
+            }
         }
         step(
             &format!(
@@ -1175,6 +1237,7 @@ fn deploy(o: DeployOpts) -> Result<()> {
             )));
         }
     }
+    tunnel_guard.keep();
 
     if o.dry_run {
         // Only when there IS a forward to run: with --no-tunnel, or against a
@@ -1255,6 +1318,60 @@ fn deploy(o: DeployOpts) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_listed_matches_the_whole_name_in_the_first_column() {
+        let table = "NAME  PROVIDER  LOCAL PORT  PUBLIC URL  STATUS\n\
+                     web-deploy2  cloudflared  4100  https://b.example  up\n";
+        assert!(!gateway_listed(table, "web-deploy"));
+        let table = format!("{table}web-deploy  cloudflared  4000  https://a.example  up\n");
+        assert!(gateway_listed(&table, "web-deploy"));
+        // The header is never a gateway.
+        assert!(!gateway_listed("NAME PROVIDER\n", "NAME"));
+    }
+
+    /// A stand-in `delonix` that records its arguments, to see what the guard runs.
+    fn recording_exe(dir: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let log = dir.join("calls");
+        let exe = dir.join("delonix");
+        std::fs::write(
+            &exe,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (exe, log)
+    }
+
+    #[test]
+    fn a_failed_deploy_removes_the_tunnel_it_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, log) = recording_exe(dir.path());
+        drop(TunnelGuard {
+            exe,
+            name: Some("web-deploy".into()),
+        });
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "delete gateway web-deploy\n"
+        );
+    }
+
+    #[test]
+    fn an_installed_or_pre_existing_tunnel_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, log) = recording_exe(dir.path());
+        let mut kept = TunnelGuard {
+            exe: exe.clone(),
+            name: Some("web-deploy".into()),
+        };
+        kept.keep();
+        drop(kept);
+        // Never armed: the tunnel was listed before this run.
+        drop(TunnelGuard { exe, name: None });
+        assert!(!log.exists());
+    }
 
     /// `DeployOpts` with nothing asked for: every test below changes exactly
     /// the fields it is about.
