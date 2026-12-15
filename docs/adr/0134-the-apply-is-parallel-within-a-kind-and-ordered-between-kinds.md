@@ -2,7 +2,9 @@
 
 - **Status:** Accepted (2026-12-14, by the owner) — **O-F2 built** (2026-12-15: the
   `parallel_within_kind` column, false on every row, and the gate
-  `parallel_without_idempotency` in `domain/kinds.rs`); O-F3–O-F5 not built; **O1–O6 all answered** on
+  `parallel_without_idempotency` in `domain/kinds.rs`); **O-F3 half built** (2026-12-15: the barrier
+  NAMES what it did not reach — see the addendum; the row-completes half is measured as not done);
+  O-F4–O-F5 not built; **O1–O6 all answered** on
   2026-12-14. The owner delegated them to the engineering judgement recorded below, and accepted
   it; each stays his to overturn.
 - **Date:** 2026-12-14
@@ -199,3 +201,55 @@ that cannot be reproduced.
   one most likely to be quietly broken by a later change. It is written as a gate for that reason.
 - This ADR deliberately adds **no** retry, no backoff and no supervisor. Self-healing stays
   repetition, and the only exception in the engine remains ADR-0132's watchdog.
+
+
+## Addendum, 2026-12-15 — the barrier names what it did not reach (O-F3, first half)
+
+O-F3 is two promises in one row, and only one of them could be kept without touching the apply of
+every Kind. Both are stated here with what was measured, so the next person does not have to
+re-measure to find out which is which.
+
+### Built: a stopped apply says what it did not reach
+
+`run_layers_inner` applied the layers with `?` on each: the first failure returned, and every Kind
+after it was simply not attempted and **not mentioned**. That is the silence this ADR named as the
+way «it converged» becomes untrue. It now reports, by name, every Kind after the failed one that had
+documents — with those documents, in document order — as unattempted:
+
+```
+warn: not reached, because the layer above stopped the apply — unattempted, not healthy: Container (1): web
+```
+
+Three decisions inside that line, each with the test that holds it:
+
+- **An empty Kind is not named.** A stack declaring two Kinds would otherwise report thirty rows of
+  zeros, and the two that matter would be buried. This is the same silence `output::Layers::run`
+  already keeps: it prints no line at all for a layer with nothing in it. The test asserts the
+  absence, not just the presence — a «list everything after the failure» implementation fails it.
+- **An `Ingress` is named under the `HTTPRoute` layer.** It folds there at load, it is counted there
+  by `Layers::run`, and the apply never runs a layer called `Ingress` — reporting it under its own
+  Kind would name a layer that does not exist in `apply_order_for`'s output. The test pins both:
+  the order contains `HTTPRoute` and does not contain `Ingress`.
+- **The journal gets one event per Kind, not per document** (`stack`/`apply-unattempted`), because
+  the count is what a later reader needs and `stack revision` already holds the documents.
+
+The failure itself passes through unchanged: nothing about which resources get applied moved in this
+slice, which is why it could be built at all without a live battery.
+
+### Not built, and why: the row does not yet complete
+
+«The row completes, then the apply stops at the barrier» needs every document of a Kind to get its
+attempt even when a sibling fails. Measured: `apply_layer` is a 32-arm dispatch, and each arm calls
+one `X::apply(docs)` that filters the documents by Kind and loops with `?` — so the row stops at the
+first failure inside 32 different functions, not in one place.
+
+The tempting shortcut is to keep those functions untouched and call each one with a single-document
+slice, which would make the row complete generically. **It is wrong**, and that is a measurement and
+not a taste: several of those applies do cross-document work (`httproute::apply` aggregates the
+hosts of every route into one proxy configuration), so applying them one document at a time would
+change what the engine produces. Making the row complete is therefore per-Kind work with a per-Kind
+answer to «what does this apply do across its documents», and it belongs in daylight, next to the
+idempotency column O-F2 already added.
+
+Until then the apply stops at the first failing document of a row — the behaviour it has always had
+— and says what it did not reach, which is the part of the promise that was costing honesty.

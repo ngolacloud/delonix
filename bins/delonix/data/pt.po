@@ -20030,6 +20030,9 @@ msgstr "{n} workload(s) abertos: a política deles está em vigor"
 msgid "stack: a reference cycle prevents ordering the apply: {path}"
 msgstr "stack: um ciclo de referências impede ordenar o apply: {path}"
 
+msgid "not reached, because the layer above stopped the apply — unattempted, not healthy: {left}"
+msgstr "não alcançado, porque a camada acima parou o apply — ficou por tentar, não está são: {left}"
+
 msgid "{kind} '{name}' → target '{target}' is a VirtualMachine — use `scope: vm`, which puts the policy on the provider's firewall"
 msgstr "{kind} '{name}' → o alvo '{target}' é uma VirtualMachine — usa `scope: vm`, que põe a política na firewall do provider"
 
