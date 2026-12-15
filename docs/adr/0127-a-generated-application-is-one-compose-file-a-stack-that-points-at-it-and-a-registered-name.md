@@ -273,6 +273,7 @@ table does not place.
 | `configs` | refused: a `kind: Secret` cannot yet hold a whole file under one key |
 | `shm_size` | refused: an emptyDir has no size here, and compose's /dev/shm has one |
 | `stop_grace_period` | spec.terminationGracePeriodSeconds |
+| `stop_signal` | refused: a Pod has no `lifecycle.stopSignal` yet (ADR-0135 F1, its Pod half) |
 | `expose` | checked and left out, as `compose up` does: every port of a service is reachable on its network |
 | `mem_limit` | containers[0].resources.limits.memory, in binary units (512m → 512Mi) |
 | `cpus` | containers[0].resources.limits.cpu, in millicores (0.5 → 500m) |

@@ -117,6 +117,10 @@ pub(crate) const SERVICE_DESTINATIONS: &[(&str, &str)] = &[
         "spec.terminationGracePeriodSeconds",
     ),
     (
+        "stop_signal",
+        "refused: a Pod has no `lifecycle.stopSignal` yet (ADR-0135 F1, its Pod half)",
+    ),
+    (
         "expose",
         "checked and left out, as `compose up` does: every port of a service is reachable on its network",
     ),
@@ -395,6 +399,13 @@ fn lower_service(
             "`{key}:` is not lowered — a `kind: Secret` cannot yet hold a whole file under one \
              key. Use `env_file:`, or run it with `delonix compose up`"
         ));
+    }
+    if svc.stop_signal.is_some() {
+        return refuse(
+            "`stop_signal:` is not lowered — a Pod has no `lifecycle.stopSignal` yet \
+             (ADR-0135 F1). Run it with `delonix compose up`"
+                .to_string(),
+        );
     }
     if svc.shm_size.is_some() {
         return refuse(
@@ -1216,6 +1227,7 @@ mod tests {
                 "tmpfs '/tmp:size=64m' carries options",
             ),
             ("shm_size: 64m", "`shm_size:` is not lowered"),
+            ("stop_signal: SIGQUIT", "`stop_signal:` is not lowered"),
             ("entrypoint: []", "an empty `entrypoint:`"),
             ("environment: [FOO]", "environment 'FOO' has no value"),
             (
