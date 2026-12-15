@@ -106,6 +106,7 @@ cli	gitops reconcile	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=15
 cli	gitops resume	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)
 cli	gitops status	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)
 cli	gitops suspend	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)
+cli	pipeline run	B	new leaf (ADR-0137 F2); proved live in an isolated DELONIX_ROOT on 2026-12-15 — three steps in needs order, the re-run 3 of 3 from the cache, a failing step skipping its dependant (rc=1), a secret redacted from the log, a killed run's Job and workspace swept by the next, a missing GitOpsSource refused (rc=4); the committed cli_exec trace predates it
 cli	hosts sync	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image apply	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image describe	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)

@@ -228,6 +228,7 @@ SOURCE_FILES = {
     "explain": "schema.rs",
     "init": "init.rs",
     "gitops": "gitops.rs",
+    "pipeline": "pipeline.rs",
     "backup": "rbackup.rs",
 }
 SOURCE_BASE_URL = (
@@ -1413,6 +1414,20 @@ um namespace que não é o da fonte.""",
             ('Deixar o próximo disparo obter outra vez', 'delonix gitops resume production -n production'),
         ],
     },
+    "pipeline": {
+        "title": "delonix pipeline",
+        "tagline": "Pipelines (ADR-0137): correr uma agora.",
+        "intro": """Uma pipeline declara-se com <code>kind: Pipeline</code> e <code>stack apply</code>; aplicar não corre nada.
+<code>pipeline run</code> faz o checkout da <code>source</code> para um workspace efémero, corre cada passo como um
+<code>kind: Job</code> com o nome <code>&lt;pipeline&gt;-&lt;corrida&gt;-&lt;passo&gt;</code>, pela ordem de <code>needs</code>,
+com o workspace em <code>/workspace</code>, regista a corrida e sai. Um passo cuja imagem, <code>run</code>, nomes de
+segredos e workspace de entrada não mudaram vem da cache. Uma pipeline nunca aplica: propõe a um GitOpsSource.""",
+        "subs": {},
+        "examples": [
+            ('Correr uma pipeline agora: os passos como Jobs, pela ordem de needs', 'delonix pipeline run web -n production'),
+            ('O que é, e como correu a última vez', 'delonix describe pipeline production/web'),
+        ],
+    },
     "system": {
         "title": "delonix system",
         "tagline": "O motor em si: events, info, df, prune, monitor, thermal.",
@@ -2570,6 +2585,14 @@ Kinds RuntimePolicy, Secret and App, an Image with <code>build:</code>, a contai
 host, a Volume beyond a plain local one, the source's own credential, another source, and a
 namespace other than the source's.""",
     },
+    "pipeline": {
+        "tagline": "Pipelines (ADR-0137): run one now.",
+        "intro": """A pipeline is declared with <code>kind: Pipeline</code> and <code>stack apply</code>; applying runs nothing.
+<code>pipeline run</code> checks the <code>source</code> out into an ephemeral workspace, runs each step as a
+<code>kind: Job</code> named <code>&lt;pipeline&gt;-&lt;run&gt;-&lt;step&gt;</code> in <code>needs</code> order with the
+workspace at <code>/workspace</code>, records the run and exits. A step whose image, <code>run</code>, secret names and
+incoming workspace did not change comes from the cache. A pipeline never applies: it proposes to a GitOpsSource.""",
+    },
     "api-resources": {
         "tagline": "Every Kind this engine serves: plural, shortnames, apiVersion and form.",
         "intro": """Read from the SAME registry the parser, the schema and the reconciler read —
@@ -3444,6 +3467,10 @@ EXAMPLES_EN = {
         "The commit each source saw, the one applied, and why",
         "Stop the passes during an incident, without a commit",
         "Let the next fire fetch again",
+    ],
+    ("pipeline", None): [
+        "Run a pipeline now: its steps as Jobs, in needs order",
+        "What it is, and how its last run went",
     ],
     ("httproute", None): [
         "Proxy state + active routes",

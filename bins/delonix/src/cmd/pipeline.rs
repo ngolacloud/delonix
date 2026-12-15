@@ -1,16 +1,13 @@
-//! `kind: Pipeline` — ADR-0137, phase **F1**: the Kind, with NO execution.
+//! `kind: Pipeline` — ADR-0137. **F1** is the Kind (this module): the facts
+//! row, the record, the validation and the generic verbs. **F2** is the
+//! executor, `delonix pipeline run`, in [`super::pipeline_run`]. Applying a
+//! Pipeline still runs nothing: a run happens when it is asked for, and the
+//! timer that asks on a schedule is F3.
 //!
-//! A Pipeline applies, is read back by the generic verbs, and runs **not one
-//! step**. That is deliberate: the Kind's shape and its refusals are what the
-//! review of F1 is about, and they are reviewable without an executor behind
-//! them. The executor is F2, the trigger F3.
-//!
-//! **No imperative `pipeline` verb in F1**, exactly as `kind: Config` has none:
 //! `delonix get pipelines`, `describe pipeline <name>` and `delete pipeline
-//! <name>` route into the helpers at the bottom of this module. So F1 adds no
-//! CLI leaf and owes the documentation gates no new records — `pipeline run`,
-//! `status`, `suspend`, `resume` and `import` arrive with the phases that give
-//! them something to do.
+//! <name>` route into the helpers at the bottom of this module. `pipeline run`
+//! is the one imperative leaf so far; `status`, `suspend`, `resume` and `import`
+//! arrive with the phases that give them something to do.
 //!
 //! What F1 *does* carry is the validation, because that is where the ADR's
 //! decisions become code that refuses:
@@ -60,9 +57,9 @@ pub(crate) enum Mode {
 /// not a copy of it: the ADR's claim is that a Pipeline borrows that shape, and
 /// a second struct with the same field names would be a second thing to keep in
 /// agreement — the defect `domain/kinds.rs` exists to have removed.
-// F1 PARSES and STORES this block and does not consume it: `workspace`, `safety` and `retention` are read by F2 (the executor)
-// The `dead_code` allow is scoped to the struct for that reason, and the phase
-// that reads it is the phase that removes the allow.
+// F2 reads `workspace`, `safety` and `retention`; `forge` is read by F6 and
+// `observe` by F5, so the struct keeps a `dead_code` allow until the last of
+// them is consumed.
 #[allow(dead_code)]
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct PipelineSpec {
@@ -102,13 +99,10 @@ pub(crate) struct ForgeSpec {
     pub(crate) report_steps: bool,
 }
 
-// F1 PARSES and STORES this block and does not consume it: F2 creates the run's volume
-// The `dead_code` allow is scoped to the struct for that reason, and the phase
-// that reads it is the phase that removes the allow.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct WorkspaceSpec {
-    /// The run's ephemeral volume, removed when the run ends.
+    /// The ceiling on the run's ephemeral workspace (`8Gi`), which is removed
+    /// when the run ends. A step that leaves it larger fails the run.
     pub(crate) size: String,
 }
 
@@ -116,10 +110,6 @@ pub(crate) struct WorkspaceSpec {
 /// `scan`, `admit`, `publish`, `release` and `uses` — arrive with F4 and F7, and
 /// an F1 binary that silently ignored one would run a pipeline whose author
 /// believed it was scanning. Refused by name, like everything else here.
-// F1 PARSES and STORES this block and does not consume it: `run`, `secretFiles` and `cache` are what F2 executes
-// The `dead_code` allow is scoped to the struct for that reason, and the phase
-// that reads it is the phase that removes the allow.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StepSpec {
@@ -187,9 +177,9 @@ fn observe_until_plan_empty() -> String {
 /// `#[serde(flatten)]` of it: the two diverge at `timeout` and
 /// `maxConcurrentRuns`, and a flatten would leave a reader unable to tell which
 /// Kind owns which field.
-// F1 PARSES and STORES this block and does not consume it: F2 and F3 enforce the ceiling a run may not cross
-// The `dead_code` allow is scoped to the struct for that reason, and the phase
-// that reads it is the phase that removes the allow.
+// F2 reads `timeout` (the run's deadline). `allow`, `prune`, `maximumDeletes`
+// and `protectedResources` bound what a PROPOSAL may cause, which is F4/F5;
+// `maxConcurrentRuns` is a ceiling F2 always meets by running one at a time.
 #[allow(dead_code)]
 #[derive(Debug, Default, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct SafetySpec {
@@ -207,15 +197,37 @@ pub(crate) struct SafetySpec {
     pub(crate) max_concurrent_runs: Option<u32>,
 }
 
-// F1 PARSES and STORES this block and does not consume it: F2 trims the run history D7 defines
-// The `dead_code` allow is scoped to the struct for that reason, and the phase
-// that reads it is the phase that removes the allow.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct RetentionSpec {
     /// D7: a COUNT of runs, never a number of days — a count is bounded on disk
     /// and a duration is not.
     pub(crate) runs: u32,
+}
+
+/// `delonix pipeline` — the imperative side of `kind: Pipeline` (ADR-0137).
+#[derive(clap::Subcommand)]
+pub enum PipelineCmd {
+    /// Run a pipeline now: check its source out, run its steps in `needs` order, record the run.
+    ///
+    /// Each step runs as a `kind: Job` named `<pipeline>-<run>-<step>` on an
+    /// ephemeral workspace mounted at /workspace; a step whose image, command,
+    /// secret names and incoming workspace are unchanged is answered from the
+    /// cache. The run is recorded under <root>/pipelines/<ns>.<name>/runs/ with
+    /// its log, secret values redacted. Nothing is applied (ADR-0137 D1).
+    Run {
+        /// The pipeline's name.
+        name: String,
+        /// The pipeline's namespace.
+        #[arg(short = 'n', long, default_value = "default")]
+        namespace: String,
+    },
+}
+
+/// Dispatches `delonix pipeline <action>`.
+pub fn run(action: PipelineCmd) -> Result<()> {
+    match action {
+        PipelineCmd::Run { name, namespace } => super::pipeline_run::run(&namespace, &name),
+    }
 }
 
 /// Names accepted in the `kind: Pipeline` `spec`, for the unknown-field warning.
@@ -233,7 +245,7 @@ pub(crate) const PIPELINE_SPEC_FIELDS: &[&str] = &[
 
 /// Everything F1 refuses, in one pass, so that a document that cannot run never
 /// reaches a record. Each refusal names the decision it comes from.
-fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
+pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
     let invalid = |msg: String| -> Error { Error::Invalid(msg) };
 
     // D11 — one ref, never a pattern.
@@ -393,7 +405,7 @@ pub fn apply(docs: &[ManifestDoc], _base: &Path) -> Result<()> {
             "{}",
             match previous {
                 None => super::po::tf(
-                    "pipeline/{name}: created, {steps} steps, nothing runs yet (ADR-0137 F1)",
+                    "pipeline/{name}: created, {steps} steps — applying runs nothing, `delonix pipeline run` does",
                     &[("name", &scoped), ("steps", &steps.to_string())],
                 ),
                 Some(_) => super::po::tf(
@@ -546,7 +558,24 @@ pub fn cmd_describe(names: &[String]) -> Result<()> {
         println!("Mode:        {}", p.mode);
         println!("Proposes to: {}", p.propose_to);
         println!("Steps:       {}", p.steps.join(" \u{2192} "));
-        println!("Runs:        none — F1 stores the Kind and runs nothing");
+        match super::pipeline_run::last_run(&p.namespace, &p.name) {
+            None => println!("Last run:    never — `delonix pipeline run` starts one"),
+            Some(r) => {
+                let hits = r
+                    .steps
+                    .iter()
+                    .filter(|s| s.cache == super::pipeline_run::CacheUse::Hit)
+                    .count();
+                println!(
+                    "Last run:    {} {} of {} ({} of {} step(s) from the cache)",
+                    r.run_id,
+                    r.result,
+                    &r.commit[..r.commit.len().min(12)],
+                    hits,
+                    r.steps.len()
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -631,9 +660,9 @@ pub(crate) fn remove_for_replace(plan: &str) -> Result<()> {
 /// tests that guard that column only cover `Presence::Declarative`, so a
 /// `Presence::Registry` row with no arm says «unsupported» in silence.
 ///
-/// The status is «never run» and never «idle»: ADR-0137 F1 stores the Kind and
-/// runs nothing, and a blank or zero-valued column would read as a pipeline that
-/// has been given work and had none to do.
+/// The status is the last run's result, or «never run» — never «idle»: a blank
+/// or zero-valued column would read as a pipeline that has been given work and
+/// had none to do.
 pub(crate) fn presence_of(doc: &ManifestDoc) -> (String, String) {
     let Ok(store) = PipelineStore::open(state_root()) else {
         return ("?".into(), "-".into());
@@ -647,10 +676,16 @@ pub(crate) fn presence_of(doc: &ManifestDoc) -> (String, String) {
         Err(_) => ("no".into(), "-".into()),
         Ok(rec) => (
             "yes".into(),
-            super::po::tf(
-                "never run, {n} step(s)",
-                &[("n", &rec.steps.len().to_string())],
-            ),
+            match super::pipeline_run::last_run(&namespace, &doc.metadata.name) {
+                Some(r) => super::po::tf(
+                    "last run {result}, {n} step(s)",
+                    &[("result", &r.result), ("n", &rec.steps.len().to_string())],
+                ),
+                None => super::po::tf(
+                    "never run, {n} step(s)",
+                    &[("n", &rec.steps.len().to_string())],
+                ),
+            },
         ),
     }
 }

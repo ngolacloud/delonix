@@ -7750,7 +7750,7 @@
     "WorkspaceSpec": {
       "properties": {
         "size": {
-          "description": "The run's ephemeral volume, removed when the run ends.",
+          "description": "The ceiling on the run's ephemeral workspace (`8Gi`), which is removed\nwhen the run ends. A step that leaves it larger fails the run.",
           "type": "string"
         }
       },

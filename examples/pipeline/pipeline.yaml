@@ -1,11 +1,20 @@
 # ============================================================================
-# kind: Pipeline — CI inside the engine (ADR-0137). **F1: nothing runs yet.**
+# kind: Pipeline — CI inside the engine (ADR-0137). **F2: run by hand.**
 #
-# Applying writes a record and validates the document. No timer is installed and
-#     no step is executed: the executor is F2 and the trigger is F3. What F1
-#     gives you is the Kind — it applies, `delonix get pipelines` lists it,
-#     `describe pipeline` prints the step graph, `delete pipeline` removes it —
-#     and the refusals, which are where the ADR's decisions became code.
+# Applying writes a record and validates the document; it runs nothing. A run is
+#     `delonix pipeline run <name> -n <namespace>`: the source is checked out
+#     into an ephemeral workspace, each step runs as a `kind: Job` named
+#     `<pipeline>-<run>-<step>` in `needs` order with the workspace at
+#     /workspace, and the run is recorded under
+#     <root>/pipelines/<ns>.<name>/runs/ with its log (secret values redacted).
+#     A step whose image, `run`, secret names and incoming workspace did not
+#     change comes from the cache. The timer that runs it on a schedule is F3;
+#     `delonix get pipelines`, `describe pipeline` (with the last run) and
+#     `delete pipeline` work as for any Kind.
+#
+# A run refuses to start when `propose.to` names no existing GitOpsSource (D1),
+#     and a step with no `image` or no `run` is refused: the default runner
+#     image is F7, the scan/admit/publish steps are F4.
 #
 # The pipeline NEVER applies (D1). It produces an admitted artefact and a
 #     PROPOSAL; what applies is the `kind: GitOpsSource` named in `propose.to`.

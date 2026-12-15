@@ -469,7 +469,8 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="commands/migrate.html">delonix migrate</a>
 <a href="commands/stack.html">delonix stack</a>
 <a href="commands/compose.html">delonix compose</a>
-<a href="commands/gitops.html">delonix gitops</a></details>
+<a href="commands/gitops.html">delonix gitops</a>
+<a href="commands/pipeline.html">delonix pipeline</a></details>
 <details><summary><span class='lang-pt'>Recursos</span><span class='lang-en'>Resources</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/get.html">delonix get</a>
 <a href="commands/describe.html">delonix describe</a>
 <a href="commands/delete.html">delonix delete</a></details>
@@ -1086,6 +1087,12 @@ in <code>delonix volume</code>.</p>
   the source is declared with <code>stack apply</code>, like any other Kind. The record and the
   state of each pass in <code>$DELONIX_ROOT/gitops/</code> are internal state (read
   with <code>gitops status -o json</code>, never from disk).
+* <strong><code>pipeline</code></strong> (<code>run</code>, ADR-0137 F2) — new group, NOT stable. Acts on a
+  <code>kind: Pipeline</code> that already exists; the pipeline is declared with <code>stack
+  apply</code>. The run records under <code>$DELONIX_ROOT/pipelines/&lt;ns&gt;.&lt;name&gt;/runs/</code> and
+  the step cache entries in <code>build-cache/</code> are internal state — their shape may
+  change while F3 (<code>status</code>, <code>suspend</code>, <code>resume</code>) and F4 (the release record)
+  are built.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the
   <code>runc</code>-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of <code>runc</code>/<code>crun</code>. New and EXPERIMENTAL surface — the

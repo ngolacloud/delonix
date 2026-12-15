@@ -5370,7 +5370,7 @@ pub(crate) fn workload_describe(name: &str) -> Result<()> {
 /// (they live on `reconcile_status` itself) and duplicate forensics/events would be
 /// wasted work, not wrong — the guard below only fires once per crash regardless of
 /// which caller happens to be first.
-fn reconcile_with_diagnostics(store: &Store, c: &mut Container) -> bool {
+pub(crate) fn reconcile_with_diagnostics(store: &Store, c: &mut Container) -> bool {
     let live_pid = c.pid;
     // The ONE reconciliation of this call: a single `/proc` read and a single
     // `now_unix()` for `crashed_at`. The lock-free probe also keeps the `ps`/`dash`

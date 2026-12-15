@@ -706,6 +706,16 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::gitops::GitopsCmd,
     },
+    /// Pipelines: run one now (ADR-0137).
+    ///
+    /// A pipeline is declared with `kind: Pipeline` and `stack apply`; `pipeline
+    /// run` checks its source out, runs its steps as Jobs in `needs` order on an
+    /// ephemeral workspace, records the run and exits. It never applies: what
+    /// it produces is proposed to a GitOpsSource, and that pass applies.
+    Pipeline {
+        #[command(subcommand)]
+        action: cmd::pipeline::PipelineCmd,
+    },
     /// Applications: generated from a template, registered on this node, deployed.
     ///
     /// `app new` writes a project and records it under its name; `app ls`,
@@ -2262,6 +2272,7 @@ fn run() -> Result<()> {
         Cmd::Builder { action } => cmd::builder::run(action),
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
+        Cmd::Pipeline { action } => cmd::pipeline::run(action),
         Cmd::App { action } => cmd::appdeploy::run(action),
         Cmd::Cluster {
             name,
@@ -3039,6 +3050,7 @@ mod cli_stability_classification_tests {
         "node-ca",
         "node-enroll",
         "oci-runtime",
+        "pipeline",
         "plan",
         "pod",
         "policy",
