@@ -52,16 +52,20 @@
 > measurement says 9 and 10 —, which is precisely the defect of a line whose
 > state lives in two files with nobody comparing them.
 >
-> **The `total` row is the exception, and it had drifted.** The gate reads the
-> rows whose first cell names a surface (`read_published_counts` skips every
-> other line), so the total was the one line in the table that nothing
-> compared — one line below a docstring about exactly that defect. Measured
-> 2026-12-15: it said `712 | 355 | 216 | 60 | 65 | 16` while the six surface
-> rows above it, which ARE checked and DO match the tsv, sum to
-> `721 | 429 | 154 | 63 | 65 | 10`. Corrected here by measurement
-> (`folhas_gate.py` prints `429 of 721`); teaching the gate to add the column
-> up needs a change to `scripts/folhas_gate.py`, which is outside the paths
-> this work may write to.
+> **The `total` row WAS the exception, and it had drifted.** Until 2026-12-15
+> the gate read only the rows whose first cell names a surface (`inventory_counts`
+> filtered on `surface not in SURFACES`), so the total was the one line in the
+> table that nothing compared — one line below a docstring about exactly that
+> defect. Measured 2026-12-15: it said `712 | 355 | 216 | 60 | 65 | 16` while
+> the six surface rows above it, which ARE checked and DO match the tsv, sum to
+> `721 | 429 | 154 | 63 | 65 | 10`. **Five of the six columns were adrift** —
+> `D` was the only one that matched. (This note first said "four"; the check,
+> run against those very numbers, named five.)
+>
+> **The gate now adds the column up**, and the absence of a `total` row is
+> itself a failure, so the bottom line cannot go unchecked by being deleted
+> either. Proven against these numbers: restoring the drifted row makes the
+> gate print one `FAIL` per wrong column and nothing for `D`.
 
 Three denominator notes, because the count above is the **gate**'s and there
 are legitimate different readings:
