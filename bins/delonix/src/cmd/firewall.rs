@@ -479,6 +479,36 @@ pub(crate) fn load_governed(store: &Store, target: &str) -> Result<Container> {
     }
 }
 
+/// The workloads a `spec.selector` resolves to, by NAME, sorted so the apply
+/// order and the plan read the same twice in a row (ADR-0024).
+///
+/// A container is governed when it carries EVERY pair of `matchLabels` — an AND
+/// of equalities, over the labels the record already persists. An empty
+/// `matchLabels` resolves to nothing, deliberately: a selector that governs
+/// every container on the node is not something to reach by leaving a field
+/// out.
+pub(crate) fn resolve_selector(store: &Store, sel: &FwSelector) -> Result<Vec<String>> {
+    if sel.match_labels.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out: Vec<String> = store
+        .list()?
+        .into_iter()
+        .filter(|c| {
+            sel.match_labels
+                .iter()
+                .all(|(k, v)| c.labels.get(k).is_some_and(|got| got == v))
+        })
+        .map(|c| governed_name(&c))
+        .collect();
+    // A pod's members all answer to the pod's name, so a selector matching three
+    // members of one pod must govern that pod ONCE, not three times with the
+    // last write winning.
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
 /// The key to hand [`update_locked`] for a record found by scanning: the pod's
 /// name for a pod member (its policy lives on the pod, not on the member), the
 /// container's id otherwise.
@@ -1699,7 +1729,20 @@ pub(crate) struct FwDocSpec {
     #[serde(default)]
     scope: Option<String>,
     /// `container` (default): container name. `network`: network name. `vm`: VM name.
+    ///
+    /// EMPTY means absent, and absent is legal only with a `selector`
+    /// (ADR-0024). It is `#[serde(default)]` rather than `Option<String>` on
+    /// purpose: sixteen call sites read `spec.target` for the one-workload case
+    /// that stays the common one, and turning all of them into an unwrap would
+    /// be a bigger change than the feature.
+    #[serde(default)]
     target: String,
+    /// `spec.selector` — the SET of workloads this policy governs, by the labels
+    /// a container already carries (ADR-0024). `target` and `selector` together
+    /// are refused: two answers to "which workloads" is a contradiction, and on
+    /// a firewall a contradiction is not something to resolve by precedence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selector: Option<FwSelector>,
     /// `allow` or `deny` when no rule matches. Default `deny` (allowlist).
     #[serde(default, rename = "defaultPolicy")]
     default_policy: Option<String>,
@@ -1720,6 +1763,22 @@ pub(crate) struct FwDocSpec {
     rate_limit: Option<RateLimitSpec>,
 }
 
+/// `spec.selector` — `matchLabels` only (ADR-0024).
+///
+/// No `matchExpressions`. `matchLabels` is an AND of equalities and it is what
+/// the overwhelming majority of real policies use; `In`/`NotIn`/`Exists` is a
+/// small language, and a small language in a firewall selector is a place where
+/// "I thought this matched" becomes a hole. It can be added later against a
+/// concrete need; it cannot be removed.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Clone)]
+pub(crate) struct FwSelector {
+    /// Every pair has to match for a workload to be governed. An EMPTY map
+    /// matches nothing rather than everything — a selector that governs every
+    /// container on the node is not something to reach by leaving a field out.
+    #[serde(default, rename = "matchLabels")]
+    match_labels: std::collections::BTreeMap<String, String>,
+}
+
 /// `spec.rateLimit` — the ingress L4 DDoS protection (global). `{connRate: 0,
 /// connMax: 0}` explicitly TURNS OFF the guard (clear_l4_guard).
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
@@ -1738,6 +1797,7 @@ pub(crate) const FW_SPEC_FIELDS: &[&str] = &[
     "direction",
     "scope",
     "target",
+    "selector",
     "defaultPolicy",
     "rules",
     "allowCidrs",
@@ -1826,8 +1886,61 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
 /// policy governs, so changing one leaves the old target's rules exactly where
 /// they were. That is a `Replace`, and the recreation clears the direction on
 /// the old target — which is the only way the change means what it reads like.
-pub(crate) const RECONCILED_FW_FIELDS: &[&str] =
-    &["target", "direction", "defaultPolicy", "rules", "scope"];
+pub(crate) const RECONCILED_FW_FIELDS: &[&str] = &[
+    "target",
+    "direction",
+    "defaultPolicy",
+    "rules",
+    "scope",
+    // ADR-0024. Captured for the same reason `direction` had to be: the
+    // `--dry-run` round-trip has to preserve it, or a plan shows drift on a
+    // document nobody touched.
+    "selector",
+];
+
+/// `matchLabels` as one comparable string, `k=v` pairs comma-separated. The map
+/// is a `BTreeMap`, so the order is the keys' and two equal selectors render
+/// equal (ADR-0024).
+fn selector_key(sel: &FwSelector) -> String {
+    sel.match_labels
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// [`agreed`]'s sibling for an `Option`: `Some` only when every workload of the
+/// set carries the SAME value. Disagreement answers `None`, which is the
+/// conservative reading for both callers — an unowned document is not claimed,
+/// and an absent fingerprint re-applies rather than reporting converged.
+fn agreed_opt(vals: &[Option<String>]) -> Option<String> {
+    let mut distinct: Vec<&Option<String>> = vals.iter().collect();
+    distinct.sort();
+    distinct.dedup();
+    match distinct.as_slice() {
+        [one] => (*one).clone(),
+        _ => None,
+    }
+}
+
+/// The one value `vals` all agree on, or a string that names the disagreement.
+///
+/// A selector governs N workloads with ONE document, and the reconciler reports
+/// one `Actual` per document. When the N disagree — half the set re-applied,
+/// half not — there is no honest single value to report, so this returns a
+/// string the desired side can never equal. The plan then says Update and the
+/// apply re-applies to all of them, which is the convergent answer; reporting
+/// the first workload's value instead would call the set converged while half
+/// of it was not.
+fn agreed(vals: &[String]) -> String {
+    let mut distinct: Vec<&String> = vals.iter().collect();
+    distinct.sort();
+    distinct.dedup();
+    match distinct.as_slice() {
+        [one] => (*one).clone(),
+        _ => format!("<{} workloads disagree>", distinct.len()),
+    }
+}
 
 /// One rule, rendered as one comparable string.
 ///
@@ -1864,7 +1977,20 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     let spec: FwDocSpec = manifest::spec_of(doc)?;
     let (_images, store) = open_stores()?;
     let mut f = std::collections::BTreeMap::new();
-    f.insert("target".into(), spec.target.clone());
+    // ADR-0024: with a selector the plan must show WHICH workloads it resolved
+    // to, because a plan that says `FirewallPolicy/p` without saying it will
+    // govern four containers is a plan that hides its blast radius. So `target`
+    // carries the resolved set, and `selector` carries what asked for it.
+    match &spec.selector {
+        Some(sel) => {
+            f.insert("selector".into(), selector_key(sel));
+            f.insert("target".into(), resolve_selector(&store, sel)?.join(","));
+        }
+        None => {
+            f.insert("selector".into(), String::new());
+            f.insert("target".into(), spec.target.clone());
+        }
+    }
     f.insert(
         "direction".into(),
         spec.direction.clone().unwrap_or_default(),
@@ -1961,17 +2087,47 @@ pub(crate) fn actual(docs: &[ManifestDoc]) -> Result<Vec<super::reconcile::Actua
             }
             continue;
         }
-        let Ok(c) = load_governed(&store, &spec.target) else {
-            continue; // target not created yet — the plan will say Create
-        };
-        let Some(fw) = &c.firewall else { continue };
         let dir = match spec.direction.as_deref() {
             Some("ingress") => "in",
             Some("egress") => "out",
             _ => continue,
         };
+        // ADR-0024: one document, one `Actual` — but a selector governs a SET.
+        // Every workload it resolved to is read, and what they agree on is what
+        // gets reported; see `agreed` for what happens when they do not.
+        let names: Vec<String> = match &spec.selector {
+            Some(sel) => resolve_selector(&store, sel)?,
+            None => vec![spec.target.clone()],
+        };
+        let governed: Vec<Container> = names
+            .iter()
+            .filter_map(|n| load_governed(&store, n).ok())
+            .filter(|c| c.firewall.is_some())
+            .collect();
+        if governed.is_empty() {
+            continue; // nothing created yet, or nothing matched — the plan will say Create
+        }
         let mut f = std::collections::BTreeMap::new();
-        f.insert("target".into(), spec.target.clone());
+        match &spec.selector {
+            Some(sel) => {
+                f.insert("selector".into(), selector_key(sel));
+                // The names ACTUALLY governed, which is what the desired side
+                // resolved too — so a workload that appeared or disappeared
+                // since the last apply shows up as drift on this very field.
+                f.insert(
+                    "target".into(),
+                    governed
+                        .iter()
+                        .map(governed_name)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
+            }
+            None => {
+                f.insert("selector".into(), String::new());
+                f.insert("target".into(), spec.target.clone());
+            }
+        }
         f.insert(
             "direction".into(),
             spec.direction.clone().unwrap_or_default(),
@@ -1980,37 +2136,71 @@ pub(crate) fn actual(docs: &[ManifestDoc]) -> Result<Vec<super::reconcile::Actua
             "scope".into(),
             spec.scope.clone().unwrap_or_else(|| "container".into()),
         );
-        let policy = if dir == "in" {
-            &fw.policy_in
-        } else {
-            &fw.policy_out
-        };
-        f.insert(
-            "defaultPolicy".into(),
-            if policy.is_empty() {
-                "deny".into()
-            } else {
-                policy.clone()
-            },
-        );
-        let mut keys: Vec<String> = fw
-            .rules
+        let fws: Vec<&delonix_model::records::ContainerFw> = governed
             .iter()
-            .filter(|r| r.dir == dir)
-            .map(stored_rule_key)
+            .filter_map(|c| c.firewall.as_ref())
             .collect();
-        keys.sort();
-        f.insert("rules".into(), keys.join(","));
+        let policies: Vec<String> = fws
+            .iter()
+            .map(|fw| {
+                let p = if dir == "in" {
+                    &fw.policy_in
+                } else {
+                    &fw.policy_out
+                };
+                if p.is_empty() {
+                    "deny".to_string()
+                } else {
+                    p.clone()
+                }
+            })
+            .collect();
+        f.insert("defaultPolicy".into(), agreed(&policies));
+        let rules: Vec<String> = fws
+            .iter()
+            .map(|fw| {
+                let mut keys: Vec<String> = fw
+                    .rules
+                    .iter()
+                    .filter(|r| r.dir == dir)
+                    .map(stored_rule_key)
+                    .collect();
+                keys.sort();
+                keys.join(",")
+            })
+            .collect();
+        f.insert("rules".into(), agreed(&rules));
+        // Ownership and the last-applied fingerprint are reported only when the
+        // whole set agrees: half a set owned by another stack is not this
+        // stack's to claim. `protect` goes the other way on purpose — ONE
+        // protected workload protects the document, because the fail-safe
+        // answer to "may this be destroyed" is no.
+        let owner = agreed_opt(
+            &governed
+                .iter()
+                .map(|c| c.labels.get(super::reconcile::STACK_LABEL).cloned())
+                .collect::<Vec<_>>(),
+        );
+        let last_applied = agreed_opt(
+            &governed
+                .iter()
+                .map(|c| {
+                    c.annotations
+                        .get(&format!("{}/{}", super::reconcile::LAST_APPLIED, dir))
+                        .cloned()
+                })
+                .collect::<Vec<_>>(),
+        )
+        .and_then(|raw| super::reconcile::decode_last_applied(&raw));
         out.push(super::reconcile::Actual {
             kind: k::FIREWALL_POLICY.into(),
             name: doc.metadata.name.clone(),
             fields: f,
-            owner: c.labels.get(super::reconcile::STACK_LABEL).cloned(),
-            last_applied: c
-                .annotations
-                .get(&format!("{}/{}", super::reconcile::LAST_APPLIED, dir))
-                .and_then(|raw| super::reconcile::decode_last_applied(raw)),
-            protect: c.labels.contains_key(super::reconcile::PROTECT),
+            owner,
+            last_applied,
+            protect: governed
+                .iter()
+                .any(|c| c.labels.contains_key(super::reconcile::PROTECT)),
         });
     }
     Ok(out)
@@ -2277,42 +2467,67 @@ fn apply_fw_doc(store: &Store, doc: &ManifestDoc, dir: &str) -> Result<()> {
             ..Default::default()
         });
     }
-    let mut n = 0usize;
-    update_locked(store, &spec.target, |c| {
-        // Guard only: rejects a container off the SDN. The addresses the firewall is
-        // keyed on come from `container_ips` (primary + every additional network).
-        require_sdn_ip(c)?;
-        let mut fw = super::container::firewall_or_new(c);
-        fw.enabled = true;
-        // Declarative: this direction is fully replaced by the document —
-        // but only the UNOWNED rules of it, and rules an imperative `net
-        // ingress`/`net egress allow`/`deny` added are NOT exempt (see
-        // `is_manifest_origin`: they carry an `origin` now too, since
-        // ADR-0029, but not one naming an independently-lifecycled document).
-        // A rule whose origin DOES name a `kind: NetworkAccessRule` document
-        // survives — wiping it here would be the exact "two policies, one
-        // silently erases the other while both report success" bug this
-        // module already refuses at the manifest level for two FirewallPolicy
-        // documents (see `stack.rs`'s duplicate (target,direction) check) —
-        // except this time between two DIFFERENT Kinds, which that check
-        // cannot see.
-        fw.rules
-            .retain(|r| r.dir != dir || r.origin.as_deref().is_some_and(is_manifest_origin));
-        if dir == "in" {
-            fw.policy_in = policy.to_string();
-        } else {
-            fw.policy_out = policy.to_string();
-        }
-        fw.rules.extend(new_rules.iter().cloned());
-        super::container::apply_firewall_everywhere(c, &fw)?;
-        n = fw.rules.iter().filter(|r| r.dir == dir).count();
-        c.firewall = Some(fw);
-        Ok(true)
-    })?;
-    println!(
-        "{kind}/{}: applied to {} ({n} rule(s), default {policy})",
-        doc.metadata.name, spec.target
-    );
+    // ADR-0024: one workload (`target`) or a SET of them (`selector`). The rule
+    // validation above is target-independent and runs ONCE; only the write
+    // below repeats. A selector that matches nothing applies to nothing, warns
+    // and SUCCEEDS — refusing would make the declarative order illegal (a stack
+    // that declares its policies before its workloads has a selector matching
+    // zero at the moment the policy is applied), and a typo in a label key
+    // would take down the whole fail-fast `apply` including the policies that
+    // DID match. A firewall that governs nothing is not a firewall that allows
+    // everything: the workloads it did not match keep the policy they had.
+    let targets = match &spec.selector {
+        Some(sel) => resolve_selector(store, sel)?,
+        None => vec![spec.target.clone()],
+    };
+    if targets.is_empty() {
+        println!(
+            "{}",
+            super::po::tf(
+                "{kind}/{name}: selector matched no workloads — this policy governs nothing",
+                &[("kind", kind), ("name", &doc.metadata.name)],
+            )
+        );
+        return Ok(());
+    }
+    for target in &targets {
+        let mut n = 0usize;
+        update_locked(store, target, |c| {
+            // Guard only: rejects a container off the SDN. The addresses the firewall is
+            // keyed on come from `container_ips` (primary + every additional network).
+            require_sdn_ip(c)?;
+            let mut fw = super::container::firewall_or_new(c);
+            fw.enabled = true;
+            // Declarative: this direction is fully replaced by the document —
+            // but only the UNOWNED rules of it, and rules an imperative `net
+            // ingress`/`net egress allow`/`deny` added are NOT exempt (see
+            // `is_manifest_origin`: they carry an `origin` now too, since
+            // ADR-0029, but not one naming an independently-lifecycled document).
+            // A rule whose origin DOES name a `kind: NetworkAccessRule` document
+            // survives — wiping it here would be the exact "two policies, one
+            // silently erases the other while both report success" bug this
+            // module already refuses at the manifest level for two FirewallPolicy
+            // documents (see `stack.rs`'s duplicate (target,direction) check) —
+            // except this time between two DIFFERENT Kinds, which that check
+            // cannot see.
+            fw.rules
+                .retain(|r| r.dir != dir || r.origin.as_deref().is_some_and(is_manifest_origin));
+            if dir == "in" {
+                fw.policy_in = policy.to_string();
+            } else {
+                fw.policy_out = policy.to_string();
+            }
+            fw.rules.extend(new_rules.iter().cloned());
+            super::container::apply_firewall_everywhere(c, &fw)?;
+            n = fw.rules.iter().filter(|r| r.dir == dir).count();
+            c.firewall = Some(fw);
+            Ok(true)
+        })?;
+        println!(
+            "{kind}/{}: applied to {} ({n} rule(s), default {policy})",
+            doc.metadata.name, target
+        );
+    }
     Ok(())
 }
 
@@ -2970,6 +3185,7 @@ spec: { target: web, direction: ingress, defaultPolicy: deny, rules: [] }
             direction: None,
             scope: Some("network".into()),
             target: "n".into(),
+            selector: None,
             default_policy: Some(policy.into()),
             rules,
             allow_cidrs: cidrs.iter().map(|s| s.to_string()).collect(),
@@ -3169,6 +3385,104 @@ spec: { target: web, direction: ingress, defaultPolicy: deny, rules: [] }
         // A `pod` that is not a pod netns is not a pod: the member's own name stands.
         c.pod = Some("something-else".into());
         assert_eq!(governed_name(&c), "web-sidecar");
+    }
+
+    /// ADR-0024: a selector is an AND of equalities over the labels a container
+    /// already carries, and an EMPTY `matchLabels` matches nothing.
+    ///
+    /// The last case is the one that matters: an empty map read as "matches
+    /// everything" would let a policy govern every container on the node by
+    /// leaving a field out, which is the opposite of what someone who forgot to
+    /// fill it in meant.
+    #[test]
+    fn a_selector_is_an_and_of_equalities_and_an_empty_one_matches_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(d.path()).unwrap();
+        let save = |name: &str, labels: &[(&str, &str)]| {
+            let mut c = Container::new(
+                name.into(),
+                name.into(),
+                "img".into(),
+                vec!["sh".to_string()],
+                "max".into(),
+            );
+            for (k, v) in labels {
+                c.labels.insert((*k).into(), (*v).into());
+            }
+            store.save(&c).unwrap();
+        };
+        save("both", &[("app", "web"), ("tier", "front")]);
+        save("one", &[("app", "web")]);
+        save("other", &[("app", "db"), ("tier", "front")]);
+        save("none", &[]);
+
+        let sel = |pairs: &[(&str, &str)]| FwSelector {
+            match_labels: pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+        };
+
+        // One pair: every container carrying it.
+        assert_eq!(
+            resolve_selector(&store, &sel(&[("app", "web")])).unwrap(),
+            vec!["both".to_string(), "one".to_string()]
+        );
+        // Two pairs: AND — `one` carries only the first, so it is out.
+        assert_eq!(
+            resolve_selector(&store, &sel(&[("app", "web"), ("tier", "front")])).unwrap(),
+            vec!["both".to_string()]
+        );
+        // A pair nobody carries resolves to nothing, which the apply turns into
+        // the warning rather than an error.
+        assert!(resolve_selector(&store, &sel(&[("app", "nope")]))
+            .unwrap()
+            .is_empty());
+        // THE case: empty matches NOTHING, not everything.
+        assert!(resolve_selector(&store, &sel(&[])).unwrap().is_empty());
+    }
+
+    /// ADR-0024: when a selector governs a set, the reconciler reports what the
+    /// set AGREES on — and names the disagreement when it does not, because a
+    /// half-applied set is not a converged one.
+    #[test]
+    fn a_set_that_disagrees_is_reported_as_drift_not_as_the_first_members_value() {
+        assert_eq!(agreed(&["deny".into(), "deny".into()]), "deny");
+        assert_eq!(agreed(&[]), "<0 workloads disagree>");
+        let mixed = agreed(&["deny".into(), "allow".into(), "deny".into()]);
+        assert_eq!(mixed, "<2 workloads disagree>");
+        // The point of the sentinel: it can never equal a legal desired value,
+        // so the plan says Update instead of calling the set converged.
+        assert_ne!(mixed, "deny");
+        assert_ne!(mixed, "allow");
+
+        assert_eq!(
+            agreed_opt(&[Some("s".into()), Some("s".into())]),
+            Some("s".into())
+        );
+        assert_eq!(agreed_opt(&[Some("s".into()), None]), None);
+        assert_eq!(agreed_opt(&[None, None]), None);
+    }
+
+    /// ADR-0024: `matchLabels` renders by key order, so two equal selectors
+    /// render equal and the `--dry-run` round-trip shows no drift on a document
+    /// nobody touched.
+    #[test]
+    fn a_selector_renders_by_key_order() {
+        let one = FwSelector {
+            match_labels: [("b", "2"), ("a", "1")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        let two = FwSelector {
+            match_labels: [("a", "1"), ("b", "2")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        assert_eq!(selector_key(&one), "a=1,b=2");
+        assert_eq!(selector_key(&one), selector_key(&two));
     }
 
     fn sdn_container(ns: &str) -> Container {

@@ -5325,13 +5325,49 @@ fn validate_graph_full(
                         ));
                     }
                 }
+                // ADR-0024: `target` names ONE workload, `selector` names a set.
+                // Both is a contradiction, and on a firewall a contradiction is
+                // not something to resolve by precedence; neither leaves the
+                // policy with nothing to govern, which is the silent-no-op
+                // shape this repo keeps finding.
+                let has_target = doc
+                    .spec
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|t| !t.is_empty());
+                let has_selector = doc.spec.get("selector").is_some();
+                if has_target && has_selector {
+                    issues.push(super::po::tf(
+                        "{kind} '{name}' → names both a target and a selector — pick one (ADR-0024)",
+                        &[("kind", &doc.kind), ("name", name)],
+                    ));
+                } else if !has_target && !has_selector {
+                    issues.push(super::po::tf(
+                        "{kind} '{name}' → names neither a target nor a selector — it would govern nothing",
+                        &[("kind", &doc.kind), ("name", name)],
+                    ));
+                } else if has_selector && scope != "container" {
+                    // A selector reads the labels a CONTAINER record carries. A
+                    // network, a VM and a system container have no such labels,
+                    // and a selector that silently matched nothing there would
+                    // be the no-op this ADR exists to avoid.
+                    issues.push(super::po::tf(
+                        "{kind} '{name}' → a selector only works with scope: container (got '{scope}'), because it reads a container's labels",
+                        &[("kind", &doc.kind), ("name", name), ("scope", scope)],
+                    ));
+                }
                 if !matches!(scope, "container" | "network" | "vm" | "systemcontainer") {
                     // Message consistent with the apply (which also rejects the scope).
                     issues.push(super::po::tf(
                         "{kind} '{name}' → invalid scope '{scope}' (use container|network|vm|systemcontainer)",
                         &[("kind", &doc.kind), ("name", name), ("scope", scope)],
                     ));
-                } else if let Some(target) = doc.spec.get("target").and_then(|v| v.as_str()) {
+                } else if let Some(target) = doc
+                    .spec
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .filter(|t| !t.is_empty())
+                {
                     // scope: network → the target is a NETWORK; otherwise, a Container.
                     if scope == "network" {
                         if !networks.contains(target) {
@@ -7422,6 +7458,66 @@ spec: { direction: ingress, target: nao-existe }
         );
         assert_eq!(issues.len(), 1);
         assert!(issues[0].contains("target 'nao-existe'"), "{issues:?}");
+    }
+
+    /// ADR-0024: `target` names one workload, `selector` a set — and the three
+    /// shapes that are not a policy.
+    ///
+    /// The case worth the test is the LAST one: a selector alone, with no
+    /// target, has to be ACCEPTED. A validation that refused it would make the
+    /// feature unreachable while every refusal test still passed.
+    #[test]
+    fn a_firewall_policy_names_a_target_or_a_selector_but_never_both_or_neither() {
+        let doc = |extra: &str| {
+            format!(
+                "\
+apiVersion: delonix.io/v1
+kind: Container
+metadata: {{ name: web }}
+spec: {{ image: alpine, labels: {{ app: web }} }}
+---
+apiVersion: delonix.io/v1
+kind: FirewallPolicy
+metadata: {{ name: p }}
+spec: {{ {extra}direction: ingress, defaultPolicy: deny, rules: [] }}
+"
+            )
+        };
+
+        let both = check(&doc(
+            "target: web, selector: { matchLabels: { app: web } }, ",
+        ));
+        assert_eq!(both.len(), 1, "{both:?}");
+        assert!(both[0].contains("both a target and a selector"), "{both:?}");
+
+        let neither = check(&doc(""));
+        assert_eq!(neither.len(), 1, "{neither:?}");
+        assert!(
+            neither[0].contains("neither a target nor a selector"),
+            "{neither:?}"
+        );
+
+        let bad_scope = check(&doc(
+            "scope: network, selector: { matchLabels: { app: web } }, ",
+        ));
+        assert!(
+            bad_scope
+                .iter()
+                .any(|i| i.contains("only works with scope: container")),
+            "{bad_scope:?}"
+        );
+
+        // A selector ALONE is a policy. This is the assertion the other three
+        // cannot make.
+        assert!(
+            check(&doc("selector: { matchLabels: { app: web } }, ")).is_empty(),
+            "a selector with no target is legal"
+        );
+        // And so is a bare target, exactly as before this ADR.
+        assert!(
+            check(&doc("target: web, ")).is_empty(),
+            "a target with no selector is legal"
+        );
     }
 
     #[test]
