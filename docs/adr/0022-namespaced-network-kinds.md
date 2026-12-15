@@ -1,7 +1,15 @@
 # ADR-0022: Network Kinds stay node-scoped; the collision is a NAME collision, and it gets a qualified form
 
-**Status: Accepted (2026-08-25).** Nothing here is implemented yet. It exists so the first line of
-code is written against a decided boundary rather than discovered halfway.
+**Status: Accepted (2026-08-25).** Three of the four cells are built; the qualified
+`<namespace>/<name>` form is not. It was written before any of them, so that the first line of code
+was written against a decided boundary rather than discovered halfway.
+
+| cell | state |
+|---|---|
+| the network Kinds stay `Namespaced::Never` | built — the `KindFacts` table says so |
+| the `metadata.namespace` warning derives its list from the table | built — `cmd/manifest.rs` |
+| the conflict message stops naming the other stack | built 2026-12-15 — see the addendum below |
+| the qualified `<namespace>/<name>` form | **not built**: a name with `/` is still refused by `validate_name` |
 
 ## Decision taken
 
@@ -111,3 +119,43 @@ this ADR is superseded, not argued with. The two that would do it:
 2. a second isolation mechanism that keys on the record rather than on the nftables sets.
 
 Neither exists today, and inventing the field before the consumer is the mistake ADR-0010 rejected.
+
+## Addendum, 2026-12-15 — the message stopped naming the holder, and what that cost
+
+The refusal now reads `the name is taken by another stack`. Measured before the change, with two
+stacks over one root:
+
+```
+$ delonix stack plan -f teamB.yaml
+  ✗   Network/web  — owned by the stack 'pilha-a'
+```
+
+Three surfaces carried the name, and only two of them were the message:
+
+| surface | before | after |
+|---|---|---|
+| `Change::reason` (English, `-o json`, ADR-0005) | `owned by stack 'pilha-a'` | `the name is taken by another stack` |
+| the printed line (`explain`, localized) | `owned by the stack 'pilha-a'` | `the name is taken by another stack` |
+| `Change::owner` (structured, `-o json`) | `pilha-a` | **kept** |
+
+The field is kept on purpose. `change_digest` hashes it, so dropping it would move every conflict's
+`plan_digest`; and the caller that reads the JSON is the one running both stacks — a platform that
+maps tenant to stack knows both names already. What fact 4 measured is the SENTENCE handed to the
+tenant, and that is what stopped carrying it.
+
+**Where the leak was real, measured.** The registry is `<root>/networks/<name>`, so two tenants that
+are two UIDs never see each other's networks at all: within one root, «the other tenant» is another
+manifest of the same operator, and nothing crosses a boundary. The case the change actually serves
+is the one above the engine — a platform running one stack per organization under a single root
+(ADR-0114 D1 puts the fleet above the engine) — where the engine's sentence is relayed to an end
+user who must not learn another organization's stack name.
+
+**The cost, stated plainly.** An operator who owns both stacks now has to look the holder up
+(`-o json`, or the `delonix.io/stack` label on the record) instead of reading it off the plan. That
+is the trade this ADR chose, and it is worth re-reading if the support load says otherwise.
+
+**The probe name matters.** The two regression tests assert with `pilha-alheia`, not `other`: the
+new sentence ends in «another stack», so `!reason.contains("other")` passes on a reason that still
+leaks. Reverting either site to interpolate the owner fails
+`a_conflict_does_not_name_the_stack_that_holds_it` with the leaked line in the message — proven by
+mutation, not assumed.

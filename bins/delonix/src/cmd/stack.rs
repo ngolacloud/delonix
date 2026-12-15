@@ -1251,10 +1251,12 @@ fn explain(c: &Change) -> Option<String> {
         // No owner: the conflict is a VM only the provider holds, and the
         // reason says so (English, as the JSON payload has it).
         Action::Conflict if c.owner.is_none() && c.reason.is_some() => c.reason.clone(),
-        Action::Conflict => Some(super::po::tf(
-            "owned by the stack '{owner}'",
-            &[("owner", c.owner.as_deref().unwrap_or("?"))],
-        )),
+        // The holder's stack is NOT named (ADR-0022): the reader has to choose
+        // another name, and that does not need to know whose name it is. The
+        // value is still in `-o json`'s `owner`, for the caller that owns both.
+        Action::Conflict => {
+            Some(super::po::t("the name is taken by another stack").to_string())
+        }
         Action::Adopt => {
             Some(super::po::t("exists and belongs to no stack — will be taken over").to_string())
         }
@@ -6465,6 +6467,40 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
         for bad in ["", "a/b/c", "/db", "vm/"] {
             assert!(!reboot_token_shape_ok(bad), "{bad}");
         }
+    }
+
+    /// The line a conflict prints does not carry the holder's stack name
+    /// (ADR-0022). The engine keeps one registry per node for the network
+    /// Kinds, so a platform running one stack per tenant over it would show
+    /// tenant B the name tenant A chose; what B has to do is pick another name.
+    ///
+    /// The probe name cannot appear by accident: the sentence ends in «another
+    /// stack», so a name like `other` would be a substring of the very message
+    /// that fixed the leak.
+    #[test]
+    fn a_conflict_does_not_name_the_stack_that_holds_it() {
+        let mut c = with_action(a_change("Network", "web"), Action::Conflict);
+        c.owner = Some("pilha-alheia".into());
+        c.reason = Some("the name is taken by another stack".into());
+        let line = explain(&c).expect("a conflict explains itself");
+        assert!(
+            !line.contains("pilha-alheia"),
+            "the plan names the other tenant's stack: {line}"
+        );
+        // And it still says enough to act on: the name, not the holder.
+        assert_eq!(line, "the name is taken by another stack");
+        // The structured field keeps it, for the caller that owns both sides.
+        assert_eq!(c.owner.as_deref(), Some("pilha-alheia"));
+    }
+
+    /// A conflict with no owner is the provider-held one, and that reason IS
+    /// printed as it stands — the arm above must not swallow it.
+    #[test]
+    fn a_provider_held_conflict_keeps_its_own_reason() {
+        let mut c = with_action(a_change("VirtualMachine", "db"), Action::Conflict);
+        c.owner = None;
+        c.reason = Some("exists only in the provider".into());
+        assert_eq!(explain(&c).as_deref(), Some("exists only in the provider"));
     }
 
     /// The plan says what a reboot is, in words, never a bare symbol.
