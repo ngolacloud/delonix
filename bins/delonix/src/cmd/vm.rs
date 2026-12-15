@@ -3717,7 +3717,10 @@ fn resolve_vm_defaults(
 /// refusal, not a VM booting someone else's kernel. A caller's `--cmdline`
 /// still wins over the image's. Anything the caller chose is left alone, and
 /// an image without `boot` changes nothing. An image whose kernel boots with
-/// no initrd (`KERNEL --file=`) gets none.
+/// no initrd (`KERNEL --file=`) gets none. The ONE thing not left alone is
+/// `--firmware` on an image whose bootloader was purged: that is refused by
+/// name rather than booted into a firmware with nothing to hand control to
+/// (ADR-0103).
 type BootFields = (Option<String>, Option<String>, Option<String>);
 
 fn image_boot_defaults(
@@ -3726,6 +3729,22 @@ fn image_boot_defaults(
     image: Option<&super::vmimage::VmImage>,
     store: &super::vmimage::VmImageStore,
 ) -> Result<BootFields> {
+    // ADR-0103 left this consequence written down and unenforced: an image
+    // built with `BOOT direct --purge-bootloader` has no grub, no shim and no
+    // boot partitions, so a firmware boot of it hands control to nothing. The
+    // ADR's own words — «Recording this in the image, so that `--firmware` is
+    // refused by name instead of reaching a firmware with no bootloader». The
+    // check comes FIRST, because every other branch of this function returns
+    // the caller's choice untouched.
+    let purged = image
+        .and_then(|i| i.boot.as_ref().map(|b| (i, b)))
+        .filter(|(_, b)| b.bootloader_purged);
+    if let (Some(_), Some((img, b))) = (firmware, purged) {
+        return Err(Error::Invalid(super::po::tf(
+            "--firmware: image '{name}' was built with `BOOT direct --purge-bootloader`, so it carries no bootloader for a firmware to hand control to — drop --firmware to boot its own kernel {kver}, or rebuild the image without --purge-bootloader",
+            &[("name", &img.name), ("kver", &b.kernel_version)],
+        )));
+    }
     let (Some(img), None, None) = (image, kernel.as_ref(), firmware) else {
         return Ok((kernel, initrd, cmdline));
     };
@@ -7786,6 +7805,7 @@ mod tests {
             kernel_sha256: sha(store.kernel_path("img:1")),
             initrd_sha256: Some(sha(store.initrd_path("img:1"))),
             cmdline: "root=UUID=abcd ro console=ttyS0".into(),
+            bootloader_purged: false,
         });
         let none = (None, None, None);
 
@@ -7842,6 +7862,59 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("cannot be read"), "{e}");
+    }
+
+    /// ADR-0103 `BOOT direct --purge-bootloader`: the image has no bootloader,
+    /// so `--firmware` is refused BY NAME instead of handing control to nothing.
+    ///
+    /// The test that MATTERS is the pair. The sibling above already proves
+    /// that `--firmware` on an ordinary direct-boot image is left alone
+    /// (`image_boot_defaults(none, Some("/fw"), …) == none`), and that is the
+    /// assertion this change could have broken: a refusal that fired on every
+    /// direct-boot image would still look «correct» on its own test. So the
+    /// same image is asked twice, with the flag the only difference.
+    #[test]
+    fn firmware_on_an_image_whose_bootloader_was_purged_is_refused_by_name() {
+        let (_tmp, store) = test_store();
+        std::fs::write(store.kernel_path("slim:1"), b"kernel").unwrap();
+        let sha = |p: std::path::PathBuf| super::super::vmimage::hex_sha256_file(&p).unwrap();
+        let mut img = test_image("slim:1");
+        img.boot = Some(super::super::vmimage::ImageBoot {
+            kernel_version: "6.12.41+deb13-cloud-amd64".into(),
+            kernel_sha256: sha(store.kernel_path("slim:1")),
+            initrd_sha256: None,
+            cmdline: "root=UUID=abcd ro console=ttyS0".into(),
+            bootloader_purged: true,
+        });
+        let none = (None, None, None);
+
+        let e = super::image_boot_defaults(none.clone(), Some("/fw"), Some(&img), &store)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("slim:1"), "names the image: {e}");
+        assert!(e.contains("--purge-bootloader"), "names the cause: {e}");
+        assert!(
+            e.contains("6.12.41+deb13-cloud-amd64"),
+            "names the kernel it would boot instead: {e}"
+        );
+
+        // Without the flag the SAME image boots its own kernel, as always.
+        let (k, i, c) = super::image_boot_defaults(none.clone(), None, Some(&img), &store).unwrap();
+        assert_eq!(
+            k.as_deref(),
+            Some(store.kernel_path("slim:1").to_str().unwrap())
+        );
+        assert_eq!(i, None);
+        assert_eq!(c.as_deref(), Some("root=UUID=abcd ro console=ttyS0"));
+
+        // And the refusal is the PURGE, not the firmware flag: the same image
+        // with its bootloader intact accepts `--firmware` untouched.
+        let mut kept = img.clone();
+        kept.boot.as_mut().unwrap().bootloader_purged = false;
+        assert_eq!(
+            super::image_boot_defaults(none, Some("/fw"), Some(&kept), &store).unwrap(),
+            (None, None, None)
+        );
     }
 
     #[test]

@@ -134,6 +134,19 @@ pub struct ImageBoot {
     /// the disk at build time, never guessed (`/dev/vda1` is a different name
     /// under virtio-scsi).
     pub cmdline: String,
+    /// `BOOT direct --purge-bootloader`: grub, shim and the boot partitions
+    /// left this image, so there is nothing inside the disk for a firmware to
+    /// hand control to. ADR-0103 wrote the consequence down and left it
+    /// unrecorded — `vm create --firmware` of such an image reached a firmware
+    /// with no bootloader and hung, which is the failure mode
+    /// `microvm-setup.md` already documents («CH VM "running" but never
+    /// answers»). Recorded here, that becomes a refusal BY NAME.
+    ///
+    /// `false` for every record written before this field and for every image
+    /// that kept its bootloader — which is what those images are, so nothing
+    /// about them changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bootloader_purged: bool,
 }
 
 impl VmImage {
@@ -2433,6 +2446,9 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
             put("boot.initrd-sha256", i.clone());
         }
         put("boot.cmdline", b.cmdline.clone());
+        if b.bootloader_purged {
+            put("boot.bootloader-purged", "true".into());
+        }
     }
     a
 }
@@ -2884,7 +2900,11 @@ pub(crate) fn direct_boot_files(
 /// error, not a guess — an image that says it boots directly but cannot say
 /// with what is not one `vm create` can boot. `initrd-sha256` is there exactly
 /// when the image has an initrd (a `KERNEL --file=` image has none); alone,
-/// with no kernel, it is a partial set too.
+/// with no kernel, it is a partial set too. So is `bootloader-purged`
+/// (ADR-0103): that key sits OUTSIDE the all-or-none set because it qualifies a
+/// direct boot rather than describing one — but an artifact that claims to have
+/// no bootloader and names no kernel is the same unbootable partial set, and is
+/// refused the same way.
 pub(crate) fn boot_from_annotations(
     a: &std::collections::BTreeMap<String, String>,
 ) -> Result<Option<ImageBoot>> {
@@ -2898,8 +2918,11 @@ pub(crate) fn boot_from_annotations(
         .iter()
         .map(|k| a.get(&format!("io.delonix.vmimage.boot.{k}")))
         .collect();
+    let purged = a
+        .get("io.delonix.vmimage.boot.bootloader-purged")
+        .is_some_and(|v| v == "true");
     match vals.as_slice() {
-        [None, None, None, None] => Ok(None),
+        [None, None, None, None] if !purged => Ok(None),
         [Some(v), Some(k), Some(c), i] => {
             let hex = |h: &str| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
             if !hex(k) || i.is_some_and(|i| !hex(i)) {
@@ -2912,6 +2935,7 @@ pub(crate) fn boot_from_annotations(
                 kernel_sha256: k.to_string(),
                 initrd_sha256: i.cloned(),
                 cmdline: c.to_string(),
+                bootloader_purged: purged,
             }))
         }
         _ => Err(Error::Invalid(
@@ -7954,6 +7978,7 @@ mod tests {
             kernel_sha256: hex_sha256_file(&store.kernel_path("db:1")).unwrap(),
             initrd_sha256: Some(hex_sha256_file(&store.initrd_path("db:1")).unwrap()),
             cmdline: "root=UUID=x ro".into(),
+            bootloader_purged: false,
         });
         let (k, i) = direct_boot_files(&store, &img).unwrap().unwrap();
         assert_eq!(
@@ -8000,6 +8025,7 @@ mod tests {
                 kernel_sha256: sha('a'),
                 initrd_sha256: Some(sha('b')),
                 cmdline: "root=UUID=x ro console=ttyS0".into(),
+                bootloader_purged: false,
             }),
             ..Default::default()
         };
@@ -8078,11 +8104,63 @@ mod tests {
         assert_eq!(old.initrd_sha256.as_deref(), Some("b"));
         let none = ImageBoot {
             initrd_sha256: None,
-            ..old
+            ..old.clone()
         };
         let json = serde_json::to_string(&none).unwrap();
         assert!(!json.contains("initrd"), "{json}");
         assert_eq!(serde_json::from_str::<ImageBoot>(&json).unwrap(), none);
+        // ADR-0103: a record written before `bootloader_purged` existed says
+        // `false`, which is what those images ARE — nobody purged them. And a
+        // `false` is not written at all, so no on-disk record grows a key.
+        assert!(!old.bootloader_purged);
+        assert!(!json.contains("bootloader"), "{json}");
+        let purged = ImageBoot {
+            bootloader_purged: true,
+            ..old.clone()
+        };
+        let j = serde_json::to_string(&purged).unwrap();
+        assert!(j.contains(r#""bootloader_purged":true"#), "{j}");
+        assert_eq!(serde_json::from_str::<ImageBoot>(&j).unwrap(), purged);
+    }
+
+    /// ADR-0103: the purge travels with the artifact, and alone it is the same
+    /// unbootable partial set as a kernel-less boot annotation.
+    #[test]
+    fn a_purged_bootloader_travels_as_an_annotation_and_never_alone() {
+        let sha = |c: char| c.to_string().repeat(64);
+        let img = VmImage {
+            boot: Some(ImageBoot {
+                kernel_version: "6.12.41+deb13-cloud-amd64".into(),
+                kernel_sha256: sha('a'),
+                initrd_sha256: None,
+                cmdline: "root=UUID=x ro console=ttyS0".into(),
+                bootloader_purged: true,
+            }),
+            ..Default::default()
+        };
+        let a = annotations_of(&img);
+        assert_eq!(
+            a.get("io.delonix.vmimage.boot.bootloader-purged")
+                .map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(boot_from_annotations(&a).unwrap(), img.boot);
+
+        // An image that kept its bootloader writes no key at all — the same
+        // rule `annotations_only_carry_what_is_known` holds for every field.
+        let mut kept = img.clone();
+        kept.boot.as_mut().unwrap().bootloader_purged = false;
+        assert!(!annotations_of(&kept).contains_key("io.delonix.vmimage.boot.bootloader-purged"));
+
+        // Alone, with no kernel to boot, it is refused rather than read as an
+        // image with no direct boot at all.
+        let mut alone = std::collections::BTreeMap::new();
+        alone.insert(
+            "io.delonix.vmimage.boot.bootloader-purged".to_string(),
+            "true".to_string(),
+        );
+        let e = boot_from_annotations(&alone).unwrap_err().to_string();
+        assert!(e.contains("only part of it"), "{e}");
     }
 
     /// `vm image init` writes a `Vmfile`; over an existing recipe it refuses,

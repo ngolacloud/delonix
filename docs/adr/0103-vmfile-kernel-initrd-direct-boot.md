@@ -4,8 +4,9 @@
   (`KERNEL`/`INITRD`, `BOOT direct`, push/pull of the kernel and initrd), and **`KERNEL --file=`
   built** (a kernel from outside the image, booted with no initrd), and the **`vm.yaml` fields**
   (`slim`, `autostart`, `budget`, `kernel`, `initrd`, `boot`), and **`BOOT direct
-  --purge-bootloader` built** (the recipe drops grub, shim and the boot partitions) — see the
-  addenda.
+  --purge-bootloader` built** (the recipe drops grub, shim and the boot partitions), and the
+  **purge recorded in the image so `--firmware` is refused by name** (2026-12-15) — see the
+  addenda. The one thing left open is not code: proving the dnf path on a real rpm guest.
 - **Date:** 2026-11-27
 - **Deciders:** Walter Angolar
 - **Relates to:** the first phase of small images (PR #1056: `SLIM`, `INSTALL`, `REMOVE`,
@@ -362,8 +363,45 @@ stated on the line that makes it safe — only a direct boot can lose its bootlo
   have nothing to boot from it: `vm create --firmware`, a client before P3 pulling the qcow2
   alone, and the qcow2 copied anywhere without its kernel. A P3-era client pulls the kernel and
   initrd with it. Recording this in the image, so that `--firmware` is refused by name instead
-  of reaching a firmware with no bootloader, is not built.
+  of reaching a firmware with no bootloader, **is built since 2026-12-15** — see the addendum
+  below.
 - **Not proven on a real rpm guest.** The dnf path (`rpm -e --test`, then `dnf remove` with
   `protected_packages=` cleared) is covered by the generated-shell tests only.
 - `vm.yaml`: `boot: {mode: direct, purge_bootloader: true}`, written as the same flag and read
   by `parse_boot`.
+
+## Addendum — the purge is recorded, and `--firmware` is refused by name (2026-12-15)
+
+The `--purge-bootloader` addendum above wrote the consequence down and left it unenforced: an
+image with no grub, no shim and no boot partitions still accepted `vm create --firmware`, and
+what the caller got was a firmware handing control to nothing — the exact failure
+`microvm-setup.md` already names («CH VM "running" but never answers»). A hang is the worst
+shape a refusal can take, because nothing on screen says which of the two choices was wrong.
+
+What was built:
+
+- **`ImageBoot.bootloader_purged`**, written by both extraction paths from the recipe's own
+  `BOOT direct --purge-bootloader` (`extract_boot` and the `KERNEL --file=` path), so the fact
+  comes from the declaration rather than from a probe of the disk.
+- **`io.delonix.vmimage.boot.bootloader-purged`**, so it travels with the pushed artifact and a
+  `vm image pull` elsewhere knows it too. The key is OUTSIDE the all-or-none set of the other
+  three boot annotations, because it QUALIFIES a direct boot rather than describing one — but an
+  artifact that claims no bootloader and names no kernel is the same unbootable partial set, and
+  is refused with the same message.
+- **The refusal**, in `image_boot_defaults`, before every branch that returns the caller's
+  choice untouched. It names the image, names `--purge-bootloader` as the cause, and names the
+  kernel the image would boot if `--firmware` were dropped.
+
+Two things deliberately NOT done:
+
+- **No new DX code.** The refusal reuses `Error::Invalid` (DX-1000), like both of its siblings in
+  the same function. A code of its own would be a dictionary entry for one call site.
+- **No escape hatch.** There is no `--firmware --force`: an image whose bootloader was removed by
+  its own recipe has nothing to boot through, and a flag that lets a person reach the hang anyway
+  is a flag that only ever produces the hang.
+
+Backward compatibility is the default: `#[serde(default)]` means every record written before this
+field says `false`, which is what those images are — nobody purged them — and `false` is not
+serialized, so no on-disk record grows a key. The test that matters is the pair: the same image
+is asked twice with the flag as the only difference, because a refusal that fired on every
+direct-boot image would still have passed a test of its own.
