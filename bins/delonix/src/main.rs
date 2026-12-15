@@ -428,7 +428,10 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::objectstorage::ObjectStorageCmd,
     },
-    /// User networks: ls/create/rm/inspect.
+    /// The networks and routes you declare: ls/create/rm/inspect/route.
+    ///
+    /// For the firewall, the proxy and the live dataplane — the plumbing that
+    /// carries these networks — see `delonix net` (ADR-0023).
     Network {
         #[command(subcommand)]
         action: cmd::network::NetworkCmd,
@@ -752,7 +755,12 @@ enum Cmd {
         #[command(subcommand)]
         action: Option<cmd::cluster::ClusterCmd>,
     },
-    /// Low-level network/infra plumbing, grouped: netns/flow/ingress/egress/httproute/tunnel.
+    /// The plumbing that carries the networks: firewall, proxy, tunnels, namespaces.
+    ///
+    /// To declare a network or a route, see `delonix network` (ADR-0023). The
+    /// line is RESOURCE versus PLUMBING: everything under `delonix network` has
+    /// a `kind:` and a registry record, everything here is a verb against the
+    /// live dataplane.
     Net {
         #[command(subcommand)]
         action: cmd::net::NetCmd,
@@ -3364,7 +3372,8 @@ mod dead_command_reference_tests {
     ///
     /// **The majority rule is what makes this usable.** The same punctuation
     /// carries prose that only LOOKS like a verb list — `Archives of ONE
-    /// resource (container/pod/vm/stack)`, `Low-level network/infra plumbing`,
+    /// resource (container/pod/vm/stack)`, ``The plumbing that carries the
+    /// networks: firewall, proxy, tunnels, namespaces`` (ADR-0023),
     /// ``Kubernetes clusters: `kubeadm` bootstrap, VM provisioning`` — and
     /// demanding those resolve would flood this test with noise until somebody
     /// deleted it. So a candidate list is JUDGED only when more than half of

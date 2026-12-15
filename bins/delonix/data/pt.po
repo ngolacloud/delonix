@@ -81,8 +81,11 @@ msgstr "microVMs declarativas: create/ls/start/stop/console.\n\n`describe`/`rm` 
 msgid "Named volumes and bind mounts: create/ls/rm/inspect."
 msgstr "Volumes nomeados e bind mounts: create/ls/rm/inspect."
 
-msgid "User networks: ls/create/rm/inspect."
-msgstr "Redes de utilizador: ls/create/rm/inspect."
+msgid "The networks and routes you declare: ls/create/rm/inspect/route."
+msgstr "As redes e as rotas que declaras: ls/create/rm/inspect/route."
+
+msgid "The networks and routes you declare: ls/create/rm/inspect/route.\n\nFor the firewall, the proxy and the live dataplane — the plumbing that carries these networks — see `delonix net` (ADR-0023)."
+msgstr "As redes e as rotas que declaras: ls/create/rm/inspect/route.\n\nPara a firewall, o proxy e o plano de dados vivo — a canalização que carrega estas redes — ver `delonix net` (ADR-0023)."
 
 msgid "Encrypted-at-rest secret vault — the producer of `run --secret`."
 msgstr "Cofre de segredos (cifrado em repouso) — o produtor do `run --secret`."
@@ -117,8 +120,14 @@ msgstr "Bootstrap `kubeadm` idempotente sobre SSH (`kind: KubernetesCluster`), p
 msgid "Generate a Kubernetes manifest from a container/pod already running locally (`kube generate`) — the \"ran it locally, now give me the YAML for k8s\" path (equivalent to `podman generate kube`)."
 msgstr "Gera um manifesto Kubernetes a partir de um container/pod já a correr localmente (`kube generate`) — o caminho \"correu localmente, agora dá-me o YAML para k8s\" (equivalente ao `podman generate kube`)."
 
-msgid "Low-level network/infra plumbing, grouped: netns/flow/ingress/egress/httproute/tunnel."
-msgstr "Plumbing de rede/infra de baixo nível, agrupada: netns/flow/ingress/egress/httproute/tunnel."
+msgid "The plumbing that carries the networks: firewall, proxy, tunnels, namespaces."
+msgstr "A canalização que carrega as redes: firewall, proxy, túneis, espaços de nomes."
+
+msgid "The plumbing that carries the networks: firewall, proxy, tunnels, namespaces.\n\nTo declare a network or a route, see `delonix network` (ADR-0023). The line is RESOURCE versus PLUMBING: everything under `delonix network` has a `kind:` and a registry record, everything here is a verb against the live dataplane."
+msgstr "A canalização que carrega as redes: firewall, proxy, túneis, espaços de nomes.\n\nPara declarar uma rede ou uma rota, ver `delonix network` (ADR-0023). A linha é RECURSO contra CANALIZAÇÃO: tudo o que está em `delonix network` tem um `kind:` e um registo, tudo o que está aqui é um verbo contra o plano de dados vivo."
+
+msgid "Alias for `delonix network`, where the networks you declare live (ADR-0023)."
+msgstr "Alias de `delonix network`, onde vivem as redes que declaras (ADR-0023)."
 
 msgid "Serve a protocol endpoint on a unix socket, grouped: cri/api/docker-api."
 msgstr "Serve um endpoint de protocolo num socket unix, agrupado: cri/api/docker-api."
