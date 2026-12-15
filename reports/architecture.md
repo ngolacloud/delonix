@@ -117,7 +117,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-cli | 26,700 | 24 |  |
 | delonix-docker-api | 3,800 | 1 |  |
 | delonix-engine | 3,500 | 5 |  |
-| delonix-l7proxy | 2,100 | 1 |  |
+| delonix-l7proxy | 2,200 | 1 |  |
 | delonix-linux | 1,400 | 1 |  |
 | delonix-sdn | 500 | 1 |  |
 | delonix-git | 400 | 1 |  |
