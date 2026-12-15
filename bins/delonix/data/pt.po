@@ -6026,11 +6026,11 @@ msgstr "Partilha a namespace IPC do host"
 msgid "Share the host's PID namespace (`--pid host`)"
 msgstr "Partilha a namespace de PID do host (`--pid host`)"
 
-msgid "Show only lines at or after this Unix timestamp (seconds). Same `--log-cri` requirement as `--tail`"
-msgstr "Mostra só as linhas a partir deste timestamp Unix (segundos). Mesma exigência de `--log-cri` que o `--tail`"
+msgid "Show only lines at or after this point: a duration back from now (`30s`, `5m`, `2h`, `3d`, `1h30m`), a UTC instant (`2026-12-15`, `2026-12-15T10:00:00Z`) or Unix seconds (`1700000000`). Requires the container to have been run with `--log-cri` — a plain log carries no per-line timestamp to compare against"
+msgstr "Mostra só as linhas a partir deste ponto: uma duração para trás a contar de agora (`30s`, `5m`, `2h`, `3d`, `1h30m`), um instante UTC (`2026-12-15`, `2026-12-15T10:00:00Z`) ou segundos Unix (`1700000000`). Exige que o container tenha sido corrido com `--log-cri` — um log simples não carrega timestamp por linha para comparar"
 
-msgid "Show only the last N lines. Requires the container to have been run with `--log-cri` (per-line timestamps needed to find \"the last N\" — see `--timestamps`'s doc for why)"
-msgstr "Mostra só as últimas N linhas. Exige que o container tenha sido corrido com `--log-cri` (são precisos timestamps por linha para encontrar «as últimas N» — ver a documentação do `--timestamps` para saber porquê)"
+msgid "Show only the last N lines. Works on either log format"
+msgstr "Mostra só as últimas N linhas. Funciona em qualquer um dos dois formatos de log"
 
 msgid "Signal name (`KILL`, `SIGKILL`, case-insensitive, `SIG` prefix optional) or number (`9`)"
 msgstr "Nome do sinal (`KILL`, `SIGKILL`, indiferente a maiúsculas, prefixo `SIG` opcional) ou número (`9`)"
@@ -6797,8 +6797,14 @@ msgstr "tudo o que o container escreveu"
 msgid "follow it live"
 msgstr "segui-lo ao vivo"
 
-msgid "the last 50 lines with timestamps (needs --log-cri at run time)"
-msgstr "as últimas 50 linhas com timestamps (exige --log-cri no `run`)"
+msgid "the last 50 lines, any container"
+msgstr "as últimas 50 linhas, de qualquer container"
+
+msgid "what it wrote in the last five minutes (needs --log-cri at run time)"
+msgstr "o que escreveu nos últimos cinco minutos (exige --log-cri no `run`)"
+
+msgid "with each line's timestamp (needs --log-cri at run time)"
+msgstr "com o timestamp de cada linha (exige --log-cri no `run`)"
 
 msgid "the full record as JSON, for a script"
 msgstr "o registo completo em JSON, para um script"

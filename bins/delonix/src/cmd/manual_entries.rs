@@ -132,7 +132,9 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("everything the container has written", "delonix logs web"),
             ("follow it live", "delonix logs -f web"),
-            ("the last 50 lines with timestamps (needs --log-cri at run time)", "delonix logs --tail 50 --timestamps web"),
+            ("the last 50 lines, any container", "delonix logs --tail 50 web"),
+            ("what it wrote in the last five minutes (needs --log-cri at run time)", "delonix logs --since 5m web"),
+            ("with each line's timestamp (needs --log-cri at run time)", "delonix logs --tail 50 -t web"),
         ],
         see_also: &["ps", "exec", "container logs"],
     },
@@ -938,7 +940,9 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("everything the container has written", "delonix container logs web"),
             ("follow it live", "delonix container logs -f web"),
-            ("the last 50 lines with timestamps (needs --log-cri at run time)", "delonix container logs --tail 50 --timestamps web"),
+            ("the last 50 lines, any container", "delonix container logs --tail 50 web"),
+            ("what it wrote in the last five minutes (needs --log-cri at run time)", "delonix container logs --since 5m web"),
+            ("with each line's timestamp (needs --log-cri at run time)", "delonix container logs --tail 50 -t web"),
         ],
         see_also: &["container attach", "container ps", "container describe"],
     },

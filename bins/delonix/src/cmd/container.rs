@@ -1872,21 +1872,28 @@ pub struct LogsArgs {
     /// Follow the log continuously (exits when the container stops).
     #[arg(short, long)]
     follow: bool,
-    /// Show only the last N lines. Requires the container to have been run
-    /// with `--log-cri` (per-line timestamps needed to find "the last N" —
-    /// see `--timestamps`'s doc for why).
-    #[arg(long)]
+    // Until 2026-12-15 this flag ALSO required `--log-cri`, and said so in its
+    // own help text: "per-line timestamps needed to find the last N". That
+    // premise is false — counting the last N lines needs newlines, nothing
+    // more — and it cost the engine a real parity gap: `scripts/e2e_grupos.sh`
+    // carried `parity-logs-tail` as an xfail because `logs --tail 1` on an
+    // ordinary container errored instead of printing the last line.
+    /// Show only the last N lines. Works on either log format.
+    #[arg(long, value_name = "N")]
     tail: Option<usize>,
-    /// Show only lines at or after this Unix timestamp (seconds). Same
-    /// `--log-cri` requirement as `--tail`.
-    #[arg(long)]
-    since: Option<u64>,
+    /// Show only lines at or after this point: a duration back from now
+    /// (`30s`, `5m`, `2h`, `3d`, `1h30m`), a UTC instant (`2026-12-15`,
+    /// `2026-12-15T10:00:00Z`) or Unix seconds (`1700000000`). Requires the
+    /// container to have been run with `--log-cri` — a plain log carries no
+    /// per-line timestamp to compare against.
+    #[arg(long, value_name = "WHEN")]
+    since: Option<String>,
     /// Prefix each line with its RFC3339 timestamp. Only available for
     /// containers run with `--log-cri` (`container run --log-cri`) — the
     /// plain log format is raw bytes with no per-line timestamp to show;
     /// a container without it gets a clear error naming the flag, not a
     /// silently-blank column.
-    #[arg(long)]
+    #[arg(short = 't', long)]
     timestamps: bool,
 }
 
@@ -2898,7 +2905,15 @@ pub fn run(action: ContainerCmd) -> Result<()> {
             tail,
             since,
             timestamps,
-        }) => cmd_logs(&images, &store, &id, follow, tail, since, timestamps),
+        }) => cmd_logs(
+            &images,
+            &store,
+            &id,
+            follow,
+            tail,
+            since.as_deref(),
+            timestamps,
+        ),
         ContainerCmd::Attach(AttachArgs { id, interactive }) => {
             cmd_attach(&images, &store, &id, interactive)
         }
@@ -10050,9 +10065,182 @@ pub(crate) fn unix_secs_to_rfc3339_prefix(secs: u64) -> String {
 
 fn cri_format_error(name: &str) -> Error {
     Error::Invalid(format!(
-        "--tail/--since/--timestamps require the container to have been run with --log-cri \
-         (per-line timestamps) — '{name}' logs aren't in that format"
+        "--since/--timestamps require the container to have been run with --log-cri \
+         (per-line timestamps) — '{name}' logs aren't in that format. --tail works on \
+         either format, so `logs --tail N '{name}'` on its own does work"
     ))
+}
+
+/// Is this backlog in the CRI per-line-timestamp format?
+///
+/// The question the whole of `--tail`'s fix turns on: it is asked of the LOG,
+/// not of the flags, because `--since`/`--timestamps` need a timestamp and
+/// `--tail` needs only newlines. One non-record line is enough to say no —
+/// a half-CRI log would make `--since` silently skip the lines it can't read.
+///
+/// An EMPTY log answers yes, which keeps `--timestamps` on a container that
+/// has written nothing printing nothing instead of erroring, exactly as it
+/// did before this split existed.
+fn backlog_is_cri(buf: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(buf);
+    text.lines()
+        .filter(|l| !l.is_empty())
+        .all(|l| parse_cri_log_line(l).is_some())
+}
+
+/// The last `n` lines of a plain log, as BYTES.
+///
+/// A plain log is whatever the process wrote — raw bytes, not necessarily
+/// valid UTF-8 — so `--tail` on one must NOT round-trip through the lossy
+/// `String` the CRI path uses, or a container that printed a binary blob
+/// would see it mangled by a flag that only claims to count lines.
+///
+/// Counts newlines from the end; a trailing newline closes the last line
+/// rather than opening an empty one, and fewer than `n` lines yields the
+/// whole log (what `docker logs --tail` does too).
+fn tail_raw_bytes(buf: &[u8], n: usize) -> &[u8] {
+    if n == 0 {
+        return &[];
+    }
+    let body = buf.strip_suffix(b"\n").unwrap_or(buf);
+    let mut seen = 0;
+    for (i, b) in body.iter().enumerate().rev() {
+        if *b == b'\n' {
+            seen += 1;
+            if seen == n {
+                return &buf[i + 1..];
+            }
+        }
+    }
+    buf
+}
+
+/// `30s` / `5m` / `2h` / `3d` / `1h30m` -> seconds.
+///
+/// `None` for anything else, including a bare number (which `--since` reads
+/// as Unix seconds instead), an unknown unit, and a trailing unitless number
+/// (`1h30` is a typo, not "30 of something").
+fn parse_duration(spec: &str) -> Option<u64> {
+    let mut total: u64 = 0;
+    let mut digits = String::new();
+    let mut saw_unit = false;
+    for ch in spec.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            continue;
+        }
+        let mult: u64 = match ch {
+            's' => 1,
+            'm' => 60,
+            'h' => 3_600,
+            'd' => 86_400,
+            _ => return None,
+        };
+        if digits.is_empty() {
+            return None;
+        }
+        total = total.checked_add(digits.parse::<u64>().ok()?.checked_mul(mult)?)?;
+        digits.clear();
+        saw_unit = true;
+    }
+    if !digits.is_empty() || !saw_unit {
+        return None;
+    }
+    Some(total)
+}
+
+/// An absolute UTC instant (`2026-12-15`, `2026-12-15T10:00`,
+/// `2026-12-15T10:00:00`, `2026-12-15T10:00:00.123Z`) -> the
+/// `YYYY-MM-DDTHH:MM:SS` prefix [`cmd_logs`] compares against.
+///
+/// Omitted fields default to the start of the period, so a bare date means
+/// that whole day. An out-of-range field is an ERROR, not a silent pass: a
+/// lexicographic comparison against `2026-99-99` would otherwise just filter
+/// the whole log away and report success.
+///
+/// A zone offset (`+01:00`) is refused rather than read as UTC: this file
+/// deliberately carries no zone arithmetic (see
+/// [`unix_secs_to_rfc3339_prefix`] on why there is no `chrono` here), and
+/// shifting someone's threshold by an hour in silence is worse than telling
+/// them to convert it.
+///
+/// `Err` carries WHICH of those it was, because the one error message for
+/// all of them named the zone offset and so lied about `2026-13-01`.
+fn rfc3339_threshold(spec: &str) -> std::result::Result<String, &'static str> {
+    let s = spec.strip_suffix('Z').unwrap_or(spec);
+    if s.len() > 10 && (s[10..].contains('+') || s[10..].contains('-')) {
+        return Err(
+            "carries a zone offset, and this engine does no zone arithmetic — convert it to UTC",
+        );
+    }
+    let (date, time) = s.split_once('T').unwrap_or((s, ""));
+    let mut dp = date.split('-');
+    let (y, mo, d) = match (dp.next(), dp.next(), dp.next(), dp.next()) {
+        (Some(y), Some(mo), Some(d), None) if y.len() == 4 && mo.len() == 2 && d.len() == 2 => {
+            (y, mo, d)
+        }
+        _ => return Err("the date isn't `YYYY-MM-DD`"),
+    };
+    let (y, mo, d): (u32, u32, u32) = match (y.parse(), mo.parse(), d.parse()) {
+        (Ok(y), Ok(mo), Ok(d)) => (y, mo, d),
+        _ => return Err("the date isn't `YYYY-MM-DD`"),
+    };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return Err("the month must be 01-12 and the day 01-31");
+    }
+    let mut hms = [0u32; 3];
+    let bare = time.split('.').next().unwrap_or("");
+    if !bare.is_empty() {
+        let parts: Vec<&str> = bare.split(':').collect();
+        if parts.len() > 3 || parts.iter().any(|p| p.len() != 2) {
+            return Err("the time isn't `HH:MM` or `HH:MM:SS`");
+        }
+        for (i, part) in parts.iter().enumerate() {
+            hms[i] = part
+                .parse()
+                .map_err(|_| "the time isn't `HH:MM` or `HH:MM:SS`")?;
+        }
+    }
+    if hms[0] > 23 || hms[1] > 59 || hms[2] > 59 {
+        return Err("the hour must be 00-23, the minute and second 00-59");
+    }
+    let (hh, mi, ss) = (hms[0], hms[1], hms[2]);
+    Ok(format!("{y:04}-{mo:02}-{d:02}T{hh:02}:{mi:02}:{ss:02}"))
+}
+
+/// Every spelling `--since` takes -> the threshold prefix.
+///
+/// Until 2026-12-15 the flag was an `Option<u64>`, so the spelling its own
+/// readers reach for first — `--since 1m`, the one `docker logs` documents —
+/// died in clap with "invalid digit found in string" before this engine saw
+/// it. Bare Unix seconds stay accepted: that is what used to work, and
+/// scripts were written against it.
+fn since_threshold(spec: &str, now: u64) -> Result<String> {
+    let bad = |why: &str| {
+        Error::Invalid(format!(
+            "--since '{spec}': {why} — expected a duration back from now (`30s`, `5m`, \
+             `2h`, `3d`, `1h30m`), a UTC instant (`2026-12-15`, `2026-12-15T10:00:00Z`) \
+             or Unix seconds (`1700000000`)"
+        ))
+    };
+    if spec.is_empty() {
+        return Err(bad("empty"));
+    }
+    if spec.bytes().all(|b| b.is_ascii_digit()) {
+        let secs: u64 = spec
+            .parse()
+            .map_err(|_| bad("too large for Unix seconds"))?;
+        return Ok(unix_secs_to_rfc3339_prefix(secs));
+    }
+    // A date starts `YYYY-`; anything else is read as a duration.
+    if spec.len() >= 5
+        && spec.as_bytes()[4] == b'-'
+        && spec[..4].bytes().all(|b| b.is_ascii_digit())
+    {
+        return rfc3339_threshold(spec).map_err(bad);
+    }
+    let secs = parse_duration(spec).ok_or_else(|| bad("not a duration"))?;
+    Ok(unix_secs_to_rfc3339_prefix(now.saturating_sub(secs)))
 }
 
 pub(crate) fn cmd_logs(
@@ -10061,7 +10249,7 @@ pub(crate) fn cmd_logs(
     id: &str,
     follow: bool,
     tail: Option<usize>,
-    since: Option<u64>,
+    since: Option<&str>,
     timestamps: bool,
 ) -> Result<()> {
     use std::io::{Read, Seek, Write};
@@ -10077,10 +10265,27 @@ pub(crate) fn cmd_logs(
     let (mut buf, mut f) = delonix_node::container_log::read_backlog(&p)
         .map_err(|e| super::util::no_logs_hint(&c.name, &p, &e))?;
     let mut out = std::io::stdout();
-    let needs_cri = tail.is_some() || since.is_some() || timestamps;
-    if needs_cri {
+    // WHICH FLAGS NEED WHAT. `--since`/`--timestamps` need a per-line
+    // timestamp, which only the CRI format carries, so a plain log earns a
+    // clear error. `--tail N` needs newlines only. The backlog is therefore
+    // rendered by what the log IS, read here, and not by which flag was
+    // asked for — a CRI log keeps being parsed (so `--tail` still strips the
+    // record prefix, as it always did), while a plain log with `--tail` is
+    // cut by bytes and handed over untouched.
+    let needs_timestamps = since.is_some() || timestamps;
+    let cri_backlog = backlog_is_cri(&buf);
+    if needs_timestamps && !cri_backlog {
+        return Err(cri_format_error(&c.name));
+    }
+    // Whether the CRI record prefix gets stripped at all: only when a flag
+    // asked for a view of the log rather than the log. Plain `logs` and
+    // plain `logs -f` keep writing the stored bytes through, CRI or not.
+    let strip_cri = cri_backlog && (needs_timestamps || tail.is_some());
+    if strip_cri {
         let text = String::from_utf8_lossy(&buf).into_owned();
-        let since_prefix = since.map(unix_secs_to_rfc3339_prefix);
+        let since_prefix = since
+            .map(|spec| since_threshold(spec, delonix_node::now_unix()))
+            .transpose()?;
         let mut lines: Vec<(&str, &str)> = Vec::new();
         for line in text.lines() {
             if line.is_empty() {
@@ -10103,6 +10308,8 @@ pub(crate) fn cmd_logs(
                 println!("{body}");
             }
         }
+    } else if let Some(n) = tail {
+        out.write_all(tail_raw_bytes(&buf, n))?;
     } else {
         out.write_all(&buf)?;
     }
@@ -10130,7 +10337,7 @@ pub(crate) fn cmd_logs(
             buf.clear();
             f.read_to_end(&mut buf)?;
             pos += buf.len() as u64;
-            if !needs_cri {
+            if !strip_cri {
                 out.write_all(&buf)?;
                 continue;
             }
@@ -11941,6 +12148,189 @@ ports: [\"0.0.0.0:8080:80\"]",
             unix_secs_to_rfc3339_prefix(1_753_547_686),
             "2025-07-26T16:34:46"
         );
+    }
+
+    /// `--tail N` used to refuse a plain log, and said so in its own help:
+    /// "per-line timestamps needed to find the last N". The premise is false,
+    /// and this is the test that says so — the last N lines of a log with no
+    /// timestamp at all are still the last N lines.
+    #[test]
+    fn tail_raw_bytes_counts_lines_without_any_timestamp() {
+        let log = b"line-1\nline-2\nline-3\nline-4\nline-5\n";
+        assert_eq!(super::tail_raw_bytes(log, 1), b"line-5\n");
+        assert_eq!(super::tail_raw_bytes(log, 2), b"line-4\nline-5\n");
+        // Fewer lines than asked for yields the whole log, as docker does.
+        assert_eq!(super::tail_raw_bytes(log, 99), log);
+        assert_eq!(super::tail_raw_bytes(log, 5), log);
+        // `--tail 0` shows nothing, not everything.
+        assert_eq!(super::tail_raw_bytes(log, 0), b"");
+        // A log whose last line has no newline yet (still being written).
+        assert_eq!(super::tail_raw_bytes(b"a\nb\nc", 2), b"b\nc");
+        assert_eq!(super::tail_raw_bytes(b"only-one", 1), b"only-one");
+        assert_eq!(super::tail_raw_bytes(b"", 3), b"");
+    }
+
+    /// WHY this returns bytes and not a `String`: a plain log is whatever the
+    /// process wrote. Passing it through `String::from_utf8_lossy` — which is
+    /// what the CRI path does — would turn each invalid byte into U+FFFD, so a
+    /// flag that only claims to count lines would corrupt the output. Proven
+    /// on the wire too: `logs --tail 2` on a container that printed `\xff\xfe`
+    /// gave back those two bytes, not `ef bf bd ef bf bd`.
+    #[test]
+    fn tail_raw_bytes_does_not_mangle_bytes_that_are_not_utf8() {
+        let log = b"primeira\n\xff\xfebinario\nultima\n";
+        let cut = super::tail_raw_bytes(log, 2);
+        assert_eq!(cut, b"\xff\xfebinario\nultima\n");
+        // The two bytes survive as themselves...
+        assert_eq!(&cut[..2], b"\xff\xfe");
+        // ...and this is what the CRI path would have done to them instead.
+        assert!(String::from_utf8_lossy(cut).contains('\u{fffd}'));
+    }
+
+    #[test]
+    fn backlog_is_cri_reads_the_log_and_not_the_flags() {
+        let cri = b"2026-12-15T16:17:07.427469523Z stdout F line-1\n\
+                    2026-12-15T16:17:08.430583120Z stdout F line-2\n";
+        assert!(super::backlog_is_cri(cri));
+        assert!(!super::backlog_is_cri(b"line-1\nline-2\n"));
+        // ONE non-record line is enough: a half-CRI log would make `--since`
+        // silently drop the lines it cannot read a timestamp from.
+        assert!(!super::backlog_is_cri(
+            b"2026-12-15T16:17:07.427469523Z stdout F line-1\nline-2\n"
+        ));
+        // An empty log answers yes, so `--timestamps` on a container that has
+        // written nothing keeps printing nothing instead of erroring.
+        assert!(super::backlog_is_cri(b""));
+        assert!(super::backlog_is_cri(b"\n"));
+    }
+
+    #[test]
+    fn parse_duration_takes_the_go_spellings_docker_documents() {
+        assert_eq!(super::parse_duration("30s"), Some(30));
+        assert_eq!(super::parse_duration("5m"), Some(300));
+        assert_eq!(super::parse_duration("2h"), Some(7_200));
+        assert_eq!(super::parse_duration("3d"), Some(259_200));
+        assert_eq!(super::parse_duration("1h30m"), Some(5_400));
+        assert_eq!(super::parse_duration("1d2h3m4s"), Some(93_784));
+        // A bare number is NOT a duration: `--since` reads it as Unix seconds,
+        // which is the only spelling that used to work.
+        assert_eq!(super::parse_duration("300"), None);
+        // A trailing unitless number is a typo, not "30 of something".
+        assert_eq!(super::parse_duration("1h30"), None);
+        assert_eq!(super::parse_duration("5x"), None);
+        assert_eq!(super::parse_duration("m5"), None);
+        assert_eq!(super::parse_duration(""), None);
+    }
+
+    #[test]
+    fn rfc3339_threshold_fills_omitted_fields_with_the_start_of_the_period() {
+        assert_eq!(
+            super::rfc3339_threshold("2026-12-15").unwrap(),
+            "2026-12-15T00:00:00"
+        );
+        assert_eq!(
+            super::rfc3339_threshold("2026-12-15T10:00").unwrap(),
+            "2026-12-15T10:00:00"
+        );
+        assert_eq!(
+            super::rfc3339_threshold("2026-12-15T10:20:30Z").unwrap(),
+            "2026-12-15T10:20:30"
+        );
+        assert_eq!(
+            super::rfc3339_threshold("2026-12-15T10:20:30.123456789Z").unwrap(),
+            "2026-12-15T10:20:30"
+        );
+    }
+
+    /// Each refusal has to name its OWN cause. The first cut of this had one
+    /// message for all of them, which told the reader of `--since 2026-13-01`
+    /// that their value "carries a zone offset" — it carries no such thing.
+    #[test]
+    fn rfc3339_threshold_names_the_actual_reason_it_refused() {
+        assert!(super::rfc3339_threshold("2026-12-15T10:00:00+01:00")
+            .unwrap_err()
+            .contains("zone offset"));
+        assert!(super::rfc3339_threshold("2026-12-15T10:00:00-03:00")
+            .unwrap_err()
+            .contains("zone offset"));
+        assert!(super::rfc3339_threshold("2026-13-01")
+            .unwrap_err()
+            .contains("01-12"));
+        assert!(super::rfc3339_threshold("2026-12-32")
+            .unwrap_err()
+            .contains("01-31"));
+        assert!(super::rfc3339_threshold("2026-12-15T25:00:00")
+            .unwrap_err()
+            .contains("00-23"));
+        assert!(super::rfc3339_threshold("2026-12-15T10:60:00")
+            .unwrap_err()
+            .contains("00-23"));
+        assert!(super::rfc3339_threshold("2026-12-15T1:00")
+            .unwrap_err()
+            .contains("HH:MM"));
+        assert!(super::rfc3339_threshold("2026-12")
+            .unwrap_err()
+            .contains("YYYY-MM-DD"));
+    }
+
+    /// The three families `--since` accepts, against a fixed `now` so the test
+    /// doesn't move with the clock. NOW is 2026-12-15T12:00:00Z.
+    #[test]
+    fn since_threshold_reads_durations_instants_and_unix_seconds() {
+        const NOW: u64 = 1_797_336_000;
+        assert_eq!(
+            super::unix_secs_to_rfc3339_prefix(NOW),
+            "2026-12-15T12:00:00"
+        );
+        // a duration back from now
+        assert_eq!(
+            super::since_threshold("5m", NOW).unwrap(),
+            "2026-12-15T11:55:00"
+        );
+        assert_eq!(
+            super::since_threshold("2h", NOW).unwrap(),
+            "2026-12-15T10:00:00"
+        );
+        assert_eq!(
+            super::since_threshold("1d", NOW).unwrap(),
+            "2026-12-14T12:00:00"
+        );
+        // an absolute UTC instant, which ignores `now` entirely
+        assert_eq!(
+            super::since_threshold("2026-12-15T09:30:00Z", NOW).unwrap(),
+            "2026-12-15T09:30:00"
+        );
+        // bare Unix seconds — the ONLY spelling that worked before 2026-12-15,
+        // kept because scripts were written against it.
+        assert_eq!(
+            super::since_threshold("1700000000", NOW).unwrap(),
+            "2023-11-14T22:13:20"
+        );
+        // A duration can't reach before the epoch.
+        assert_eq!(
+            super::since_threshold("3d", 60).unwrap(),
+            "1970-01-01T00:00:00"
+        );
+    }
+
+    /// The defect this flag had: `--since 1m` — the spelling `docker logs`
+    /// documents and the first one a reader reaches for — died in clap with
+    /// "invalid digit found in string", because the field was an `Option<u64>`.
+    #[test]
+    fn since_threshold_refuses_with_a_message_that_lists_what_it_takes() {
+        const NOW: u64 = 1_797_336_000;
+        let e = super::since_threshold("bogus", NOW)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not a duration"), "{e}");
+        for spelling in ["30s", "5m", "2h", "3d", "1h30m", "2026-12-15", "1700000000"] {
+            assert!(
+                e.contains(spelling),
+                "a mensagem não oferece {spelling}: {e}"
+            );
+        }
+        assert!(super::since_threshold("", NOW).is_err());
+        assert!(super::since_threshold("99999999999999999999", NOW).is_err());
     }
 
     #[test]
