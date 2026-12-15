@@ -788,11 +788,12 @@ impl Drop for TunnelGuard {
 
 /// Is there a StorageClass that a PVC with no `storageClassName` will bind to?
 ///
-/// This is not a nicety. `delonix cluster create` installs no storage
-/// provisioner and the cluster it makes has NO StorageClass at all — real
-/// `kind` installs `local-path-provisioner` and marks it default, and this
-/// engine does not. Measured: the chart's PostgreSQL StatefulSet sat `Pending`
-/// forever on "pod has unbound immediate PersistentVolumeClaims", the
+/// This is not a nicety. `delonix cluster create` now installs the node
+/// image's `local-path-provisioner` and marks it default, as real `kind` does
+/// (`kindmode::install_default_storage`), but a cluster made before that, one
+/// from a node image that ships no storage manifest, or any cluster someone
+/// else made can still have NO default class. Measured, on such a cluster:
+/// the chart's PostgreSQL StatefulSet sat `Pending` forever on "pod has unbound immediate PersistentVolumeClaims", the
 /// migration Job retried until its `backoffLimit` ran out, and `helm --wait`
 /// reported a timeout about the Deployment — three symptoms, none of them
 /// naming the cause.

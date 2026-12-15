@@ -28,6 +28,9 @@
 //! 5. **`conntrack.maxPerCore/min = 0`** in the kube-proxy — `nf_conntrack_max` is a
 //!    global sysctl, not writable from a userns (otherwise: CrashLoopBackOff).
 //! 6. **CNI** — the `/kind/manifests/default-cni.yaml` from the image itself.
+//! 7. **Default StorageClass** — the image's `/kind/manifests/default-storage.yaml`
+//!    (local-path-provisioner), as real `kind` installs it; see
+//!    [`install_default_storage`].
 
 use std::time::{Duration, Instant};
 
@@ -429,15 +432,77 @@ const CNI_APPLY_ATTEMPTS: u32 = 60;
 /// kubectl's last answer, which `node_must` puts in the error.
 fn kindnet_apply_script(manifest: &str, pod_subnet: &str, attempts: u32) -> String {
     format!(
-        "m=$(sed 's|{{{{ .PodSubnet }}}}|{pods}|g; s|{{{{.PodSubnet}}}}|{pods}|g' {manifest}) || exit 1; \
-         i=0; \
+        "m=$(sed 's|{{{{ .PodSubnet }}}}|{pods}|g; s|{{{{.PodSubnet}}}}|{pods}|g' {manifest}) || exit 1; {apply}",
+        pods = pod_subnet,
+        apply = apply_retrying(attempts),
+    )
+}
+
+/// The local-path-provisioner manifest the `kindest/node` image ships: its
+/// Deployment, its RBAC and the `standard` StorageClass marked default. Its
+/// two images (`kindest/local-path-provisioner`, `kindest/local-path-helper`)
+/// are already in the node's containerd, as kindnet's are, so applying it
+/// pulls nothing.
+const STORAGE_MANIFEST: &str = "/kind/manifests/default-storage.yaml";
+
+/// The in-node script that installs the default StorageClass. The manifest
+/// is applied as the image wrote it — unlike kindnet's it has no template
+/// field — with the same bounded retry as the CNI, for the same apiserver.
+fn storage_apply_script(manifest: &str, attempts: u32) -> String {
+    format!(
+        "m=$(cat {manifest}) || exit 1; {apply}",
+        apply = apply_retrying(attempts)
+    )
+}
+
+/// The tail both apply scripts share: `kubectl apply` the manifest held in
+/// `$m`, retrying `attempts` times 2 s apart, and on the last failure print
+/// kubectl's own answer to stderr so `node_must` can carry it.
+fn apply_retrying(attempts: u32) -> String {
+    format!(
+        "i=0; \
          while :; do \
            if out=$(printf '%s\\n' \"$m\" | KUBECONFIG=/etc/kubernetes/admin.conf kubectl apply -f - 2>&1); then exit 0; fi; \
            i=$((i+1)); [ \"$i\" -ge {attempts} ] && break; sleep 2; \
          done; \
-         printf '%s\\n' \"$out\" >&2; exit 1",
-        pods = pod_subnet,
+         printf '%s\\n' \"$out\" >&2; exit 1"
     )
+}
+
+/// Installs the default StorageClass, as real `kind` does right after the CNI.
+///
+/// Without it the cluster had NO StorageClass at all, and every
+/// PersistentVolumeClaim that names none sat `Pending` forever on «pod has
+/// unbound immediate PersistentVolumeClaims» (init audit 2026-12-04, B11):
+/// every stateful chart was untestable here, and `app deploy` had to fall
+/// back to an `emptyDir` database. The provisioner keeps the volumes under
+/// `/var/local-path-provisioner` on the node that runs the pod, so the data
+/// lives as long as the node does.
+///
+/// A node image that ships no manifest (a custom one) still makes a working
+/// cluster — only one without a default class — so that is a warning naming
+/// the consequence, not a failed create.
+fn install_default_storage(c: &Container, p: &mut super::output::Progress) -> Result<()> {
+    let (shipped, _) = node_exec_capture(c, &format!("[ -f {STORAGE_MANIFEST} ]"))?;
+    if shipped != 0 {
+        super::output::warn(&super::po::tf(
+            "node image ships no {manifest}: the cluster has no default StorageClass, \
+             so a PersistentVolumeClaim that names none stays Pending",
+            &[("manifest", STORAGE_MANIFEST)],
+        ));
+        return Ok(());
+    }
+    p.step(
+        super::po::t("Installing default StorageClass (local-path)"),
+        "💾",
+    );
+    node_must(
+        c,
+        "StorageClass",
+        &storage_apply_script(STORAGE_MANIFEST, CNI_APPLY_ATTEMPTS),
+    )?;
+    p.ok();
+    Ok(())
 }
 
 fn node_must(c: &Container, what: &str, script: &str) -> Result<()> {
@@ -906,6 +971,9 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
         )?;
         p.ok();
     }
+
+    // --- default StorageClass, once (cluster-scoped, like the CNI) ---
+    install_default_storage(leader, &mut p)?;
 
     // --- the other control-planes join (sequential: etcd membership changes) ---
     node_must(
@@ -1467,6 +1535,9 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
         )?;
         p.ok();
     }
+
+    // --- default StorageClass (otherwise every unnamed PVC stays Pending) ---
+    install_default_storage(&c, &mut p)?;
 
     // Single node: without removing the taint, nothing user (not even coredns) schedules.
     // With workers, the taint STAYS — that is what they exist for (it is what kind does).
@@ -3720,28 +3791,46 @@ mod tests {
     /// times (printing an apiserver error) before succeeding. Returns the exit
     /// code, the combined output and how many times kubectl ran.
     fn run_kindnet_script(fails: u32, attempts: u32) -> (i32, String, u32) {
+        let (code, out, ran, _) = run_apply_script(
+            "subnet: {{ .PodSubnet }}\n",
+            |m| kindnet_apply_script(m, "10.244.0.0/16", attempts),
+            fails,
+        );
+        (code, out, ran)
+    }
+
+    /// Runs an in-node apply script (built by `script` from the manifest's
+    /// path) against a fake `kubectl` that fails `fails` times before
+    /// succeeding, with `body` as the manifest. Returns the exit code, the
+    /// combined output, how many times kubectl ran, and what the last
+    /// `kubectl apply -f -` read on its stdin.
+    fn run_apply_script(
+        body: &str,
+        script: impl Fn(&str) -> String,
+        fails: u32,
+    ) -> (i32, String, u32, String) {
         let dir = tempfile::tempdir().unwrap();
-        let manifest = dir.path().join("default-cni.yaml");
-        std::fs::write(&manifest, "subnet: {{ .PodSubnet }}\n").unwrap();
+        let manifest = dir.path().join("manifest.yaml");
+        std::fs::write(&manifest, body).unwrap();
         let count = dir.path().join("count");
+        let applied = dir.path().join("applied");
         let kubectl = dir.path().join("kubectl");
         std::fs::write(
             &kubectl,
             format!(
                 "#!/bin/sh\nn=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}\n\
-                 cat >/dev/null\n\
+                 cat > {a}\n\
                  if [ \"$n\" -le {fails} ]; then echo 'The connection to the server 172.18.0.2:6443 was refused' >&2; exit 1; fi\n\
                  echo applied\n",
-                c = count.display()
+                c = count.display(),
+                a = applied.display()
             ),
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
         // The script sleeps 2 s between attempts; a test does not need to.
-        let script =
-            kindnet_apply_script(&manifest.display().to_string(), "10.244.0.0/16", attempts)
-                .replace("sleep 2", "sleep 0");
+        let script = script(&manifest.display().to_string()).replace("sleep 2", "sleep 0");
         let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!("{{ {script} ; }} 2>&1"))
@@ -3757,7 +3846,69 @@ mod tests {
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stdout).into_owned(),
             ran,
+            std::fs::read_to_string(&applied).unwrap_or_default(),
         )
+    }
+
+    /// B11: the storage manifest reaches `kubectl apply` exactly as the node
+    /// image wrote it — the StorageClass and its default-class annotation
+    /// included — after the same bounded retry the CNI gets.
+    #[test]
+    fn the_storage_manifest_is_applied_verbatim_after_a_refused_apiserver() {
+        let body = "kind: StorageClass\nmetadata:\n  name: standard\n  annotations:\n    \
+                    storageclass.kubernetes.io/is-default-class: \"true\"\n\
+                    provisioner: rancher.io/local-path\n";
+        let (code, _, ran, applied) = run_apply_script(body, |m| storage_apply_script(m, 60), 2);
+        assert_eq!(
+            code, 0,
+            "two refused applies then one that passes must succeed"
+        );
+        assert_eq!(ran, 3, "kubectl must have been retried until it passed");
+        assert_eq!(applied, body, "the manifest must be applied unchanged");
+    }
+
+    #[test]
+    fn a_storage_apply_that_never_passes_fails_with_kubectls_own_message() {
+        let (code, out, ran, _) = run_apply_script(
+            "kind: StorageClass\n",
+            |m| storage_apply_script(m, 3),
+            u32::MAX,
+        );
+        assert_ne!(code, 0);
+        assert_eq!(ran, 3, "bounded: exactly the attempts asked for");
+        assert!(
+            out.contains("connection to the server") && out.contains("was refused"),
+            "the reason must reach node_must's error, got: {out:?}"
+        );
+    }
+
+    /// Both create paths install it: a single control-plane and HA alike.
+    /// Without the call the cluster comes up with no StorageClass at all and
+    /// every unnamed PVC stays `Pending` — the defect this guards.
+    #[test]
+    fn both_create_paths_install_the_default_storage_class() {
+        let src = include_str!("kindmode.rs");
+        for f in ["fn create(", "fn create_ha("] {
+            let start = src.find(f).unwrap_or_else(|| panic!("{f} not found"));
+            let body = &src[start..];
+            // The function ends where the next top-level item starts.
+            let end = ["\nfn ", "\npub(crate) fn ", "\npub fn "]
+                .iter()
+                .filter_map(|next| body[1..].find(next))
+                .min()
+                .unwrap();
+            let body = &body[..=end];
+            assert!(
+                body.contains("install_default_storage("),
+                "{f} must install the default StorageClass"
+            );
+            let cni = body.find("kindnet_apply_script(").unwrap();
+            let sc = body.find("install_default_storage(").unwrap();
+            assert!(
+                cni < sc,
+                "{f}: the StorageClass goes in after the CNI, as kind does"
+            );
+        }
     }
 
     #[test]
