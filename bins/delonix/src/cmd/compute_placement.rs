@@ -39,6 +39,7 @@
 //! 2.0` is a policy that can never refuse anything, and a policy that cannot
 //! refuse reads as a policy that passed.
 
+use super::compute_placement_catalogue as cat;
 use super::compute_placement_eval as eval;
 use super::kinds as k;
 use std::collections::BTreeMap;
@@ -513,7 +514,14 @@ fn validate(name: &str, spec: &ComputePlacementSpec) -> Result<()> {
 /// memory requests, and it resolves the reference against the manifest it is
 /// given at that moment.
 pub fn apply(docs: &[ManifestDoc], base: &Path) -> Result<()> {
-    let store = ComputePlacementStore::open(state_root())?;
+    let root = state_root();
+    let store = ComputePlacementStore::open(root.clone())?;
+    // One parse of the shipped catalogue for the whole apply: it is
+    // `include_str!`'d, so a failure here is a build-time defect and the set it
+    // carries cannot change between two documents of one file.
+    let african: std::collections::BTreeSet<String> = cat::shipped()
+        .map(|c| c.african_countries)
+        .unwrap_or_default();
     for doc in manifest::of_kind(docs, k::COMPUTE_PLACEMENT) {
         let name = &doc.metadata.name;
         let spec: ComputePlacementSpec = manifest::spec_of(doc)?;
@@ -531,7 +539,37 @@ pub fn apply(docs: &[ManifestDoc], base: &Path) -> Result<()> {
         // compares a declaration and a probe inside it would make the same
         // manifest plan differently on two runs over one unchanged cluster.
         let ask = ask_of_target(base, &spec.target);
-        let facts = read_destinations(&spec, read_timeout);
+
+        // ADR-0141 F4a, D7: residency is «the intersection of the project's
+        // policy and the request's, applied before any consultation». So it is
+        // taken HERE, before a single destination is read: an intersection
+        // that admits nothing is not «no destination had room», and reading
+        // clusters to then say so would be asking a question whose answer
+        // cannot change the verdict.
+        let (project_residency, catalogue, sites) = read_residency_inputs(&root)?;
+        let residency = match cat::intersect(
+            project_residency.as_ref(),
+            spec.policy
+                .residency
+                .as_ref()
+                .and_then(|r| r.continent.as_deref()),
+            spec.policy
+                .residency
+                .as_ref()
+                .map(|r| r.allowed_countries.as_slice())
+                .unwrap_or(&[]),
+        ) {
+            cat::Intersection::Unconstrained => None,
+            cat::Intersection::Policy(r) => Some(r),
+            cat::Intersection::Empty(why) => {
+                return Err(Error::Invalid(format!(
+                    "computeplacement/{name}: the residency policy admits no destination: \
+                     {why}"
+                )))
+            }
+        };
+
+        let facts = read_destinations(&spec, read_timeout, &sites, catalogue.as_ref());
 
         // ADR-0141 F3: the round trip, D4 and D5. Only for a strategy that
         // orders by one — `MostHeadroom` refuses a latency block outright, so
@@ -595,7 +633,8 @@ pub fn apply(docs: &[ManifestDoc], base: &Path) -> Result<()> {
             strategy: spec.policy.strategy.as_str(),
             uses_latency,
             require_best_offer: spec.policy.require_best_offer,
-            residency_declared: spec.policy.residency.is_some(),
+            residency: residency.clone(),
+            african_countries: &african,
             ask: &ask,
             headroom,
             latency: latency.clone(),
@@ -612,6 +651,7 @@ pub fn apply(docs: &[ManifestDoc], base: &Path) -> Result<()> {
             strategy: spec.policy.strategy.as_str().to_string(),
             destinations: destinations.clone(),
             headroom: Some(headroom_field(spec.policy.headroom.as_ref())),
+            residency: Some(residency_field(spec.policy.residency.as_ref())),
             decided_unix: Some(evidence.taken_unix),
             decision: Some(serde_json::to_value(&evidence)?),
             labels: BTreeMap::new(),
@@ -620,8 +660,64 @@ pub fn apply(docs: &[ManifestDoc], base: &Path) -> Result<()> {
         })?;
 
         print!("{}", eval::render_table(&evidence));
+
+        // D7's order, and it is load-bearing: «the local decision is printed
+        // first, the suggestions after, and their absence is stated». An
+        // advisory offer is never promoted to executable, so it is printed
+        // after a blank line and under its own heading — never as a row of the
+        // table above, which is the table of destinations that are AUTHORIZED.
+        if spec.suggest.as_ref().is_some_and(|s| s.external_offers) {
+            println!();
+            print!(
+                "{}",
+                cat::offers_note(catalogue.as_ref(), evidence.taken_unix)
+            );
+        }
     }
     Ok(())
+}
+
+/// The three inputs residency needs: the project's half of the policy, the
+/// shipped catalogue, and the operator's own inventory.
+///
+/// A file that exists and cannot be parsed is an **error**, not an absent
+/// policy — the rule `policy.rs` already states for `policy.json`, and for the
+/// same reason: a residency policy that silently became «no policy» because of
+/// a trailing comma would place a workload in a country the operator forbade,
+/// and the operator would read «eligible» and believe it.
+///
+/// The shipped catalogue is the one exception, and deliberately: D7 says «a
+/// catalogue failure never changes the local result». It is returned as `None`,
+/// which makes a region it could have mapped resolve to *unknown* — so the
+/// destination goes indeterminate with the reason, never eligible on silence.
+fn read_residency_inputs(
+    root: &Path,
+) -> Result<(
+    Option<cat::ProjectResidency>,
+    Option<cat::Catalogue>,
+    cat::Sites,
+)> {
+    let project = match std::fs::read_to_string(root.join("compute-residency.json")) {
+        Ok(raw) => Some(cat::parse_project_residency(&raw).map_err(Error::Invalid)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(Error::Invalid(format!(
+                "compute-residency.json: {e} — a policy that cannot be read is not an absent \
+                 policy"
+            )))
+        }
+    };
+    let sites = match std::fs::read_to_string(root.join("compute-sites.json")) {
+        Ok(raw) => cat::parse_sites(&raw).map_err(Error::Invalid)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => cat::Sites::default(),
+        Err(e) => {
+            return Err(Error::Invalid(format!(
+                "compute-sites.json: {e} — an inventory that cannot be read is not an empty \
+                 inventory"
+            )))
+        }
+    };
+    Ok((project, cat::shipped().ok(), sites))
 }
 
 /// Every destination the request names, contexts first, in document order.
@@ -642,6 +738,7 @@ pub(crate) const RECONCILED_COMPUTE_PLACEMENT_FIELDS: &[&str] = &[
     "strategy",
     "destinations",
     "headroom",
+    "residency",
 ];
 
 pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
@@ -656,6 +753,7 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
             spec.policy.strategy.as_str(),
             &all_destinations(&spec),
             &headroom_field(spec.policy.headroom.as_ref()),
+            &residency_field(spec.policy.residency.as_ref()),
         ),
         converges: true,
         ownable: true,
@@ -678,6 +776,7 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
                 &rec.strategy,
                 &rec.destinations,
                 rec.headroom.as_deref().unwrap_or_default(),
+                rec.residency.as_deref().unwrap_or_default(),
             ),
             owner: rec.labels.get(super::reconcile::STACK_LABEL).cloned(),
             last_applied: rec
@@ -695,6 +794,7 @@ fn fields_of(
     strategy: &str,
     destinations: &[String],
     headroom: &str,
+    residency: &str,
 ) -> BTreeMap<String, String> {
     let mut f = BTreeMap::new();
     f.insert("targetKind".into(), target_kind.to_string());
@@ -702,7 +802,40 @@ fn fields_of(
     f.insert("strategy".into(), strategy.to_string());
     f.insert("destinations".into(), destinations.join(","));
     f.insert("headroom".into(), headroom.to_string());
+    f.insert("residency".into(), residency.to_string());
     f
+}
+
+/// `policy.residency` as ONE compared field (ADR-0141 F4a).
+///
+/// For exactly the reason `headroom_field` exists, and this is the THIRD time
+/// this ADR has met the defect: a constraint that is declared, validated and
+/// stored, and that nothing compares, lets a request whose residency changed
+/// from `[AO]` to `[ZA]` read as converged — so the workload stays where the
+/// old policy put it and `plan` reports nothing to do. It is HOT: a changed
+/// residency re-decides and rewrites the evidence, it does not invalidate the
+/// resource the evidence is about.
+///
+/// The project's half is NOT in this field, and deliberately: the field
+/// compares the DOCUMENT against what was applied from that document, and
+/// `<root>/compute-residency.json` is not part of it. A changed project policy
+/// is a changed decision, which is why the decision carries the effective
+/// intersection and `describe` prints it.
+pub(crate) fn residency_field(spec: Option<&ResidencySpec>) -> String {
+    match spec {
+        None => "none".to_string(),
+        Some(r) => format!(
+            "continent={},countries={}",
+            r.continent.as_deref().unwrap_or("any"),
+            if r.allowed_countries.is_empty() {
+                "any".to_string()
+            } else {
+                let mut c = r.allowed_countries.clone();
+                c.sort();
+                c.join("|")
+            }
+        ),
+    }
 }
 
 /// The figures of D6 as ONE compared field (ADR-0141 F2).
@@ -1489,6 +1622,11 @@ fn read_context(ctx: &str, timeout: u64) -> eval::DestinationFacts {
         taken_unix: now_unix(),
         nodes,
         quota,
+        // Resolved by `read_destinations` once the aliases are collapsed; a
+        // per-context answer would be taken twice for one destination.
+        country: cat::CountryOf::Unknown {
+            reason: "the country was not resolved".into(),
+        },
         read_error: read_error.or_else(|| (!bad.is_empty()).then(|| bad.join("; "))),
     }
 }
@@ -1525,7 +1663,12 @@ pub(crate) fn collapse_aliases(
 
 /// Reads every destination the request names, in parallel, each with its own
 /// bounded timeout (F2).
-fn read_destinations(spec: &ComputePlacementSpec, timeout: u64) -> Vec<eval::DestinationFacts> {
+fn read_destinations(
+    spec: &ComputePlacementSpec,
+    timeout: u64,
+    sites: &cat::Sites,
+    catalogue: Option<&cat::Catalogue>,
+) -> Vec<eval::DestinationFacts> {
     let contexts = &spec.destinations.kubeconfig_contexts;
     let mut facts: Vec<eval::DestinationFacts> = std::thread::scope(|s| {
         let handles: Vec<_> = contexts
@@ -1544,6 +1687,9 @@ fn read_destinations(spec: &ComputePlacementSpec, timeout: u64) -> Vec<eval::Des
                     taken_unix: now_unix(),
                     nodes: Vec::new(),
                     quota: None,
+                    country: cat::CountryOf::Unknown {
+                        reason: "the read panicked, so no node label was seen".into(),
+                    },
                     read_error: Some("the read panicked".into()),
                 })
             })
@@ -1569,10 +1715,29 @@ fn read_destinations(spec: &ComputePlacementSpec, timeout: u64) -> Vec<eval::Des
             taken_unix: now_unix(),
             nodes: Vec::new(),
             quota: None,
+            country: cat::CountryOf::Unknown {
+                reason: "an engine destination is read through the node contract of ADR-0116, \
+                         which this phase does not read, so it carries no region label here"
+                    .into(),
+            },
             read_error: None,
         });
     }
-    collapse_aliases(facts)
+
+    // The country is resolved AFTER the aliases are collapsed, and from the
+    // nodes of the destination as it ended up: two contexts of one cluster are
+    // one destination with one set of nodes, and resolving before the collapse
+    // would ask the same question twice and could answer it twice.
+    let mut facts = collapse_aliases(facts);
+    for f in &mut facts {
+        if f.nodes.is_empty() {
+            continue;
+        }
+        let labels: Vec<BTreeMap<String, String>> =
+            f.nodes.iter().map(|n| n.labels.clone()).collect();
+        f.country = cat::country_of(&labels, sites, catalogue);
+    }
+    facts
 }
 
 /// `policy.latency` as the evaluator needs it, in both of its shapes: the
@@ -2006,6 +2171,9 @@ spec:
             taken_unix: 1,
             nodes: Vec::new(),
             quota: None,
+            country: cat::CountryOf::Unknown {
+                reason: "no node carries a region label".into(),
+            },
             read_error: None,
         }
     }
@@ -2110,7 +2278,7 @@ policy: { strategy: MostHeadroom }
 "#,
         )
         .unwrap();
-        let read = read_destinations(&spec, 1);
+        let read = read_destinations(&spec, 1, &cat::Sites::default(), None);
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].names, vec!["n1".to_string()]);
         assert!(matches!(

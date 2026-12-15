@@ -33,11 +33,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The version of the JSON this module emits. **2 since ADR-0141 F3**, which is
-/// the reason the field exists: F3 adds a measured round trip beside each
-/// margin, and a version-1 document — with no `latency` key at all — would
-/// otherwise be indistinguishable from a version-2 one whose probes all failed.
-pub(crate) const EVIDENCE_VERSION: u32 = 2;
+use super::compute_placement_catalogue as cat;
+
+/// The version of the JSON this module emits. **3 since ADR-0141 F4a**, and
+/// this is the reason the field exists: each phase adds a key, and a reader
+/// cannot tell «the key is absent because the writer was older» from «the key
+/// is absent because every measurement failed» without being told which writer
+/// it is reading. 2 added `latency` (F3, the measured round trip); 3 adds
+/// `residency` and a per-destination `country` (F4a, D7).
+pub(crate) const EVIDENCE_VERSION: u32 = 3;
 
 /// What is being placed, in the units D6 subtracts in.
 ///
@@ -129,6 +133,9 @@ pub(crate) struct DestinationFacts {
     pub(crate) taken_unix: u64,
     pub(crate) nodes: Vec<NodeFacts>,
     pub(crate) quota: Option<QuotaFacts>,
+    /// Where this destination is, as F4a established it — or why it could not
+    /// be established. Never a default and never the reader's own country.
+    pub(crate) country: cat::CountryOf,
     /// A read that failed outright, with what failed.
     pub(crate) read_error: Option<String>,
 }
@@ -208,6 +215,10 @@ pub(crate) struct DestinationRow {
     /// The round trip to this destination, measured or not, with its reason
     /// either way (ADR-0141 F3, D4 and D5).
     pub(crate) latency: LatencyVerdict,
+    /// Where this destination is (ADR-0141 D7, F4a), carried into the record
+    /// so that a residency verdict can be checked against the country and the
+    /// file the country was read from.
+    pub(crate) country: cat::CountryOf,
     /// Every node, with its own verdict, so that «excluded for fragmentation»
     /// can be checked rather than believed.
     pub(crate) nodes: BTreeMap<String, NodeVerdict>,
@@ -260,6 +271,12 @@ pub(crate) struct Evidence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) latency_policy: Option<LatencyPolicyRecord>,
     pub(crate) ask: Ask,
+    /// The effective residency policy — the intersection of the project's and
+    /// the request's (D7) — as it was applied. `None` when neither half
+    /// declares one, which is «nothing was constrained», not «nothing was
+    /// checked».
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) residency: Option<cat::Residency>,
     pub(crate) outcome: Outcome,
     pub(crate) destinations: Vec<DestinationRow>,
 }
@@ -418,7 +435,16 @@ pub(crate) struct Request<'a> {
     pub(crate) strategy: &'a str,
     pub(crate) uses_latency: bool,
     pub(crate) require_best_offer: bool,
-    pub(crate) residency_declared: bool,
+    /// The effective residency policy (D7): the intersection of the project's
+    /// and the request's, already taken. `None` when neither half declares
+    /// one. An **empty** intersection never reaches here — the caller refuses
+    /// the request outright, because a policy that admits nothing is not the
+    /// same answer as «no destination had room».
+    pub(crate) residency: Option<cat::Residency>,
+    /// The 54 African states, from the shipped catalogue: what decides a
+    /// `continent: AF` policy. Borrowed rather than copied so the record and
+    /// the verdict are decided by the same set the release shipped.
+    pub(crate) african_countries: &'a BTreeSet<String>,
     pub(crate) ask: &'a Ask,
     pub(crate) headroom: Headroom,
     /// `None` for `MostHeadroom`, which needs no latency block and refuses one.
@@ -475,6 +501,7 @@ pub(crate) fn evaluate(now_unix: u64, req: &Request<'_>, facts: &[DestinationFac
             taken_unix: d.taken_unix,
             verdict,
             latency,
+            country: d.country.clone(),
             nodes,
         });
     }
@@ -542,6 +569,7 @@ pub(crate) fn evaluate(now_unix: u64, req: &Request<'_>, facts: &[DestinationFac
         inventory_max_age_seconds: headroom.inventory_max_age_seconds,
         latency_policy: req.latency.as_ref().map(|(_, rec)| rec.clone()),
         ask: ask.clone(),
+        residency: req.residency.clone(),
         outcome,
         destinations: rows,
     }
@@ -597,8 +625,16 @@ fn destination_verdict(
             ask.indeterminate.join("; ")
         ));
     }
-    if let Some(why) = residency_bar(req.residency_declared) {
-        return DestinationVerdict::Indeterminate(why);
+    // D7: residency is applied **before any consultation** — before the quota,
+    // before a node is scored, and (in F4b) before any operator is asked. A
+    // destination in a forbidden country is not «eligible but excluded later»;
+    // it never enters the ranking at all.
+    match cat::residency_bar(req.residency.as_ref(), &d.country, req.african_countries) {
+        Some(cat::ResidencyBar::Excluded(why)) => return DestinationVerdict::Excluded(why),
+        Some(cat::ResidencyBar::Indeterminate(why)) => {
+            return DestinationVerdict::Indeterminate(why)
+        }
+        None => {}
     }
     if let Some(q) = &d.quota {
         match quota_bar(q, ask) {
@@ -736,7 +772,7 @@ fn percent(score: f64) -> String {
 /// dropped for fragmentation rather than never read.
 pub(crate) fn render_table(evidence: &Evidence) -> String {
     let mut out = String::new();
-    out.push_str("DESTINATION\tNAMESPACE\tVERDICT\tMARGIN\tP95\tBINDING\tNODES\n");
+    out.push_str("DESTINATION\tNAMESPACE\tCOUNTRY\tVERDICT\tMARGIN\tP95\tBINDING\tNODES\n");
     for row in &evidence.destinations {
         let name = row.names.join(",");
         let (verdict, margin, binding, nodes) = match &row.verdict {
@@ -771,8 +807,17 @@ pub(crate) fn render_table(evidence: &Evidence) -> String {
             LatencyVerdict::Measured { p95_ms, .. } => format!("{p95_ms:.1} ms"),
             LatencyVerdict::Unknown { .. } => "unknown".to_string(),
         };
+        // The COUNTRY column prints the code, or `unknown` — for the same
+        // reason the P95 column does. The REASON a country is unknown is not
+        // repeated per row either: with no labelled node it is the same
+        // sentence for every destination, which is what made the first F3
+        // table unreadable. It is printed once below.
+        let country = match &row.country {
+            cat::CountryOf::Known { code, .. } => code.clone(),
+            cat::CountryOf::Unknown { .. } => "unknown".to_string(),
+        };
         out.push_str(&format!(
-            "{name}\t{}\t{verdict}\t{margin}\t{p95}\t{binding}\t{nodes}\n",
+            "{name}\t{}\t{country}\t{verdict}\t{margin}\t{p95}\t{binding}\t{nodes}\n",
             row.namespace
         ));
     }
@@ -793,6 +838,36 @@ pub(crate) fn render_table(evidence: &Evidence) -> String {
         for (reason, who) in &by_reason {
             out.push_str(&format!("p95 unknown for {}: {reason}\n", who.join(", ")));
         }
+    }
+
+    // The same grouping for the country, and for the same reason.
+    let mut country_reasons: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for row in &evidence.destinations {
+        if let cat::CountryOf::Unknown { reason } = &row.country {
+            country_reasons
+                .entry(reason.as_str())
+                .or_default()
+                .push(row.names.join(","));
+        }
+    }
+    if !country_reasons.is_empty() {
+        out.push('\n');
+        for (reason, who) in &country_reasons {
+            out.push_str(&format!(
+                "country unknown for {}: {reason}\n",
+                who.join(", ")
+            ));
+        }
+    }
+
+    // The effective policy, printed whenever there is one: «excluded by
+    // residency» is a sentence the reader can only act on next to the policy
+    // that excluded it, and the policy is an INTERSECTION of two documents —
+    // so «I did not ask for that» is answered here rather than in a support
+    // thread (ADR-0141 D7).
+    if let Some(r) = &evidence.residency {
+        out.push('\n');
+        out.push_str(&format!("residency in force: {}\n", r.sources.join("; ")));
     }
 
     out.push('\n');
@@ -1002,31 +1077,6 @@ pub(crate) fn judge_series(
         endpoint: series.endpoint.clone(),
         origin: series.origin.clone(),
     }
-}
-
-/// Why a residency policy could not be applied.
-///
-/// ADR-0141 F2 shipped with `policy.residency` **validated and never
-/// evaluated**: `validate` checks that `AO` is spelled as two upper-case
-/// letters and nothing then compares it to anything, so a destination in a
-/// country the policy forbids was reported as eligible. That is the same defect
-/// the `headroom` field had — a declared constraint that nothing honours must
-/// not read as satisfied — and F3 closes it the way D6 requires, by marking it
-/// indeterminate rather than by assuming it satisfiable.
-///
-/// The data is not here to close it any other way: measured on `develop`
-/// `4c18d9edc`, the engine records **no country at all**. ADR-0115 reserved
-/// `topology.delonix.io/region` and `/zone` and deliberately nothing else, and
-/// D5 forbids deriving one from the other — «group by those keys, never compute
-/// with them». A country comes from the catalogue of D7, which is F4.
-pub(crate) fn residency_bar(residency_declared: bool) -> Option<String> {
-    residency_declared.then(|| {
-        "policy.residency is declared and this phase cannot evaluate it: the engine records \
-         no country for a destination (ADR-0115 reserves region and zone and nothing else, \
-         and ADR-0141 D5 forbids deriving one from the other), so the data comes from the \
-         catalogue of D7 — ADR-0141 F4"
-            .to_string()
-    })
 }
 
 /// One candidate as the ranking sees it: a destination that already holds the
@@ -1308,8 +1358,36 @@ mod tests {
             taken_unix: 1_000,
             nodes,
             quota: None,
+            // Unknown by default, which is what the engine resolves to for an
+            // unlabelled cluster. Every F2/F3 test declares no residency, and
+            // with no policy in force an unknown country bars nothing.
+            country: cat::CountryOf::Unknown {
+                reason: "no node carries a region label".into(),
+            },
             read_error: None,
         }
+    }
+
+    /// The same destination, placed in a country.
+    fn dest_in(name: &str, country: &str, nodes: Vec<NodeFacts>) -> DestinationFacts {
+        DestinationFacts {
+            country: cat::CountryOf::Known {
+                code: country.into(),
+                source: "<root>/compute-sites.json, region 'r'".into(),
+            },
+            ..dest(name, nodes)
+        }
+    }
+
+    /// The 54 African states, read from the file the release ships, and leaked
+    /// once so a `Request` can borrow it for the whole test module.
+    fn african() -> &'static BTreeSet<String> {
+        static SET: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+        SET.get_or_init(|| {
+            cat::shipped()
+                .expect("the shipped catalogue")
+                .african_countries
+        })
     }
 
     fn headroom() -> Headroom {
@@ -1326,7 +1404,8 @@ mod tests {
             strategy: "MostHeadroom",
             uses_latency: false,
             require_best_offer: true,
-            residency_declared: false,
+            residency: None,
+            african_countries: african(),
             ask: a,
             headroom: headroom(),
             latency: None,
@@ -1881,7 +1960,8 @@ mod tests {
                 strategy: "LowestLatency",
                 uses_latency: true,
                 require_best_offer: req_best,
-                residency_declared: false,
+                residency: None,
+                african_countries: african(),
                 ask: a,
                 headroom: Headroom {
                     operational_margin_percent: 0.0,
@@ -1967,16 +2047,23 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
-        // 5. A residency policy, which this phase cannot evaluate at all: the
-        //    engine records no country. Every destination is indeterminate and
-        //    names ADR-0141 F4 as the phase that brings the data.
+        // 5. A residency policy over destinations whose country nobody has
+        //    mapped. F3 reported this as «ADR-0141 F4 brings the data»; F4a
+        //    brings it, and the answer is still indeterminate — but now because
+        //    THIS cluster carries no region label, which is a sentence the
+        //    operator can act on. What it must never become is eligible.
+        let cat::Intersection::Policy(policy) = cat::intersect(None, None, &["AO".to_string()])
+        else {
+            panic!("a request that lists AO is a policy");
+        };
         let mut r = lowest(&a, &fine, false);
-        r.residency_declared = true;
+        r.residency = Some(policy.clone());
         let ev = evaluate(1_000, &r, &facts);
         assert!(
             ev.destinations.iter().all(|d| matches!(
                 &d.verdict,
-                DestinationVerdict::Indeterminate(w) if w.contains("ADR-0141 F4")
+                DestinationVerdict::Indeterminate(w)
+                    if w.contains("is in force") && w.contains("region label")
             )),
             "{:?}",
             ev.destinations
@@ -1985,6 +2072,51 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(ev.outcome, Outcome::NoEligibleDestination);
+        assert_eq!(ev.residency, Some(policy), "the record carries the policy");
+
+        // 6. The same policy over destinations that ARE placed: AO is allowed
+        //    and ZA is not, so the decision is taken among what residency left,
+        //    and the excluded row names the country and the file it came from.
+        //    This is the half F2 and F3 could not do at all.
+        let placed = vec![
+            dest_in("a", "AO", vec![node("a-1", 1_000, GI)]),
+            dest_in("b", "ZA", vec![node("b-1", 500, GI)]),
+        ];
+        let series = BTreeMap::from([
+            ("a".to_string(), series_at(20.0, 30)),
+            ("b".to_string(), series_at(12.0, 30)),
+        ]);
+        let mut r = lowest(&a, &series, false);
+        r.residency = Some(
+            match cat::intersect(None, Some("AF"), &["AO".to_string()]) {
+                cat::Intersection::Policy(p) => p,
+                other => panic!("{other:?}"),
+            },
+        );
+        let ev = evaluate(1_000, &r, &placed);
+        assert_eq!(
+            chosen(&ev),
+            Some("a"),
+            "b is faster and in a forbidden country: {:?}",
+            ev.outcome
+        );
+        let b = ev
+            .destinations
+            .iter()
+            .find(|d| d.names[0] == "b")
+            .expect("b is still reported");
+        let DestinationVerdict::Excluded(why) = &b.verdict else {
+            panic!("expected b excluded, got {:?}", b.verdict);
+        };
+        assert!(why.contains("country ZA"), "{why}");
+        assert!(why.contains("compute-sites.json"), "{why}");
+        // And it still carries its measurement: «excluded, and it was the
+        // fastest» is the sentence an operator acts on.
+        assert!(
+            matches!(&b.latency, LatencyVerdict::Measured { p95_ms, .. } if *p95_ms == 12.0),
+            "{:?}",
+            b.latency
+        );
     }
 
     /// A series that is lossy past the policy's ratio is discarded, and the
