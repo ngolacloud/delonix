@@ -16,7 +16,10 @@
   the whole recovery protocol of the ask rather than leaving it unbuilt. F5 is **out of scope by
   that decision** and is kept below only as the record of what (b) would have cost. D2 to D10 are
   answered at the recommendation and confirmed by this Accept; each stays the owner's to
-  overturn. Two of them still carry a dependency, named in «What the owner still has to decide».
+  overturn. **No open dependency remains**: D2 was decided on 2026-12-15 — the name
+  `ComputePlacement` stays, see the last addendum — and the ADR-0115 dependency D5 carried was
+  closed by that ADR's Accept the same week (#1477). «What the owner still has to decide» is
+  empty, and says so.
 - **Date:** 2026-12-14
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0141, measured 2026-12-14 against `origin/main` (`f26d2aaf7`), `origin/develop`
@@ -489,9 +492,12 @@ created anywhere, under any flag**.
 
 ## What the owner still has to decide
 
-**D1 is decided — (a), 2026-12-14.** One dependency remains, and it does not block F1:
+**Nothing here is open.** D1 was decided (a) on 2026-12-14, and **D2 was decided on
+2026-12-15: the name `ComputePlacement` stays** — see the addendum at the foot of this
+document. The one dependency this section used to carry read:
 
-1. Whether D2 keeps the name `ComputePlacement` next to ADR-0133's `placement:` field.
+1. ~~Whether D2 keeps the name `ComputePlacement` next to ADR-0133's `placement:` field.~~
+   Decided 2026-12-15 by the owner: it keeps it.
 
 **The ADR-0115 dependency is closed.** It was accepted the same day (PR #1477) after its claim of
 being already built was re-measured rather than believed: one validator called by *both* writers,
@@ -938,3 +944,41 @@ Every step is a thing to **measure**, not to assert:
    and promoting them is the one thing D7 forbids outright.
 9. **No operator is ever favoured by name.** The order is local-first and then by id; there is no
    other ranking, and there is no field that could carry one.
+
+## Addendum, 2026-12-15 — D2 decided: the name `ComputePlacement` stays
+
+The owner decided it, and this is the record. Nothing in the Kind, the schema or the code
+changes: D2's answer was already `ComputePlacement`, and what was open was whether that
+answer survived contact with ADR-0133. It does.
+
+**Why the question existed.** ADR-0133 already owns the word `placement`, as a FIELD on a
+`DatabaseServer`: `placement.runtime` (container or VM) and `placement.node`. Two
+decisions wearing the same word invite a reader to think one is the other.
+
+**Why one word is enough for both.** They answer different questions, at different scopes,
+and the grammar keeps them apart:
+
+| | ADR-0133 `placement:` | ADR-0141 `kind: ComputePlacement` |
+|---|---|---|
+| what it is | a field inside another Kind | a Kind of its own |
+| what it chooses | runtime and node | the destination: cluster, region, provider |
+| scope | within ONE node's reach | which destination the resource goes to at all |
+| what it does with the answer | the `DatabaseServer` is placed | nothing — it decides and hands over (D1) |
+
+A reader meeting `placement:` is already inside a `DatabaseServer`; a reader meeting
+`kind: ComputePlacement` is reading a document whose whole subject is the choice. The
+collision D2 was written to avoid would need the two to compete for the same slot, and
+they never appear in the same position.
+
+**What this closes.** «What the owner still has to decide» above now holds nothing. With
+ADR-0115 accepted the same day (#1477), which D5 depended on, this ADR has **no open
+dependency of any kind**: F1 through F4b are built, F4 is complete, and F5 is out of scope
+by D1 rather than unbuilt.
+
+**Measured, not recalled (2026-12-15).** The modules are on `develop`:
+`compute_placement.rs` (2332 lines), `compute_placement_eval.rs` (2247),
+`compute_placement_catalogue.rs` (1238), `compute_placement_offers.rs` (1077) and
+`bins/delonix/data/africa-cloud-catalogue.json`. Two of them are **not on `main`** —
+closed here means closed on `develop`; promotion is its own act. No pull request and no
+remote branch mentions `compute`, `placement` or `0141`, so nothing is in flight that this
+addendum could contradict.
