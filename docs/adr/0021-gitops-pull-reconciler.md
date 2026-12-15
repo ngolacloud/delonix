@@ -1,6 +1,9 @@
 # ADR-0021: A pull reconciler (`delonix gitops`) — opt-in, and still daemonless
 
-- **Status:** Accepted (2026-10-10, by the owner) — to build (completion plan Sprint 24)
+- **Status:** Accepted (2026-10-10, by the owner) — to build (completion plan Sprint 24).
+  **Measured 2026-12-15:** «to build» is stale — `kind: GitOpsSource` is on `develop`
+  (`3861e884a`, #900) and `bins/delonix/src/cmd/gitops.rs` is 2 838 lines. What the completion
+  plan still lists is NOT re-measured here; only the claim that nothing exists is corrected.
 - **Date:** 2026-08-27
 - **Deciders:** Walter Angolar
 - **Related:** ADR-0010 (remote management API, **rejected**), ADR-0019 (stack
