@@ -55,7 +55,9 @@ pub(crate) struct KindCluster {
     /// (the node stays `NotReady` until the user applies theirs — behavior
     /// of plain `kubeadm`, deliberate and documented).
     pub cni: String,
-    /// Kubernetes version (e.g. "1.34"). `None` = whatever the image ships.
+    /// Kubernetes version (e.g. "1.34"). `None` = the version the node
+    /// image's tag names (`kindest/node:v1.34.0` -> `v1.34.0`), see
+    /// `kubeadm_version_line`.
     pub k8s_version: Option<String>,
     /// How many workers to join to the control-plane (0 = control-plane only, no taint).
     pub workers: u32,
@@ -836,11 +838,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
 
     // --- kubeadm config on the leader: controlPlaneEndpoint = the LB ---
     p.step(super::po::t("Writing configuration"), "📜");
-    let version = cfg
-        .k8s_version
-        .as_deref()
-        .map(|v| format!("kubernetesVersion: v{v}\n"))
-        .unwrap_or_default();
+    let version = kubeadm_version_line(cfg);
     let kubeadm_conf = format!(
         "apiVersion: kubeadm.k8s.io/v1beta4\n\
          kind: InitConfiguration\n\
@@ -1407,11 +1405,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
     // A config file carries the 3 tweaks BEFORE the kubelet boots —
     // a single pass, no patches. It is also what `kind` does (/kind/kubeadm.conf).
     p.step(super::po::t("Writing configuration"), "📜");
-    let version = cfg
-        .k8s_version
-        .as_deref()
-        .map(|v| format!("kubernetesVersion: v{v}\n"))
-        .unwrap_or_default();
+    let version = kubeadm_version_line(cfg);
     let kubeadm_conf = format!(
         "apiVersion: kubeadm.k8s.io/v1beta4\n\
          kind: InitConfiguration\n\
@@ -3188,6 +3182,27 @@ fn k8s_version_from_image(image: &str) -> Option<String> {
     version.starts_with('v').then(|| version.to_string())
 }
 
+/// The `kubernetesVersion:` line of the kubeadm config, or nothing.
+///
+/// Without that line `kubeadm init` does not use the binaries the node image
+/// ships: it resolves `stable-1` from `dl.k8s.io`, so creating a cluster
+/// needed the Internet and, on a slow link, took over 25 minutes pulling a
+/// version the image did not even carry. The `create` path never set
+/// `k8s_version`, so every `cluster create` hit it. An explicit version wins;
+/// otherwise the node image's tag pins it (the same source `cluster ls`
+/// reads); an image with no `v` tag keeps the old behaviour rather than
+/// inventing a version.
+fn kubeadm_version_line(cfg: &KindCluster) -> String {
+    cfg.k8s_version
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| {
+            k8s_version_from_image(&cfg.image).map(|v| v.trim_start_matches('v').to_string())
+        })
+        .map(|v| format!("kubernetesVersion: v{v}\n"))
+        .unwrap_or_default()
+}
+
 /// `all` = show clusters with every node stopped as well.
 ///
 /// The default hides them, the same split `docker ps` / `ps -a` makes. The
@@ -4415,6 +4430,37 @@ mod tests {
         // front — never fake a version that was not read.
         assert_eq!(k8s_version_from_image("sha256:abcdef"), None);
         assert_eq!(k8s_version_from_image("myregistry.local/node:custom"), None);
+    }
+
+    fn cluster_for(image: &str, k8s_version: Option<&str>) -> KindCluster {
+        KindCluster {
+            name: "c".into(),
+            image: image.into(),
+            api_port: None,
+            pod_subnet: "10.244.0.0/16".into(),
+            service_subnet: "10.96.0.0/12".into(),
+            control_planes: 1,
+            cni: "default".into(),
+            k8s_version: k8s_version.map(str::to_string),
+            workers: 0,
+        }
+    }
+
+    #[test]
+    fn kubeadm_version_comes_from_the_image_tag_when_create_gives_none() {
+        // `cluster create` passes `k8s_version: None`; without the line,
+        // kubeadm fetched stable-1 from the Internet instead of using the
+        // binaries in the node image.
+        let c = cluster_for("kindest/node:v1.34.0@sha256:7416a61b", None);
+        assert_eq!(kubeadm_version_line(&c), "kubernetesVersion: v1.34.0\n");
+    }
+
+    #[test]
+    fn kubeadm_version_explicit_wins_and_untagged_image_writes_nothing() {
+        let c = cluster_for("kindest/node:v1.34.0", Some("1.31"));
+        assert_eq!(kubeadm_version_line(&c), "kubernetesVersion: v1.31\n");
+        let c = cluster_for("myregistry.local/node:custom", None);
+        assert_eq!(kubeadm_version_line(&c), "");
     }
 }
 
