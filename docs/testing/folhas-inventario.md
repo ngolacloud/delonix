@@ -42,7 +42,7 @@
 | mcp | **18** | 0 | 5 | 13 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
 | kinds | **180** | 40 | 100 | 8 | 28 | 4 | `kinds.rs` `FACTS` — 36 kinds × 5 verbs |
-| **total** | **712** | **355** | **216** | **60** | **65** | **16** | — |
+| **total** | **721** | **429** | **154** | **63** | **65** | **10** | — |
 
 <!-- folhas:counts:end -->
 
@@ -51,6 +51,17 @@
 > diverged at the first review — the CLI said 7 `B` and 12 `E` where the
 > measurement says 9 and 10 —, which is precisely the defect of a line whose
 > state lives in two files with nobody comparing them.
+>
+> **The `total` row is the exception, and it had drifted.** The gate reads the
+> rows whose first cell names a surface (`read_published_counts` skips every
+> other line), so the total was the one line in the table that nothing
+> compared — one line below a docstring about exactly that defect. Measured
+> 2026-12-15: it said `712 | 355 | 216 | 60 | 65 | 16` while the six surface
+> rows above it, which ARE checked and DO match the tsv, sum to
+> `721 | 429 | 154 | 63 | 65 | 10`. Corrected here by measurement
+> (`folhas_gate.py` prints `429 of 721`); teaching the gate to add the column
+> up needs a change to `scripts/folhas_gate.py`, which is outside the paths
+> this work may write to.
 
 Three denominator notes, because the count above is the **gate**'s and there
 are legitimate different readings:
