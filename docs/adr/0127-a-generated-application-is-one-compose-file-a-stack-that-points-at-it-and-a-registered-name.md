@@ -5,7 +5,8 @@
   built» is stale.** On `develop`: F2 (`d6dd40f43` #1401, `b6210969b` #1405, `351ecc71e` #1408),
   F3 (`afd38923e` #1418, `9949ba2d5` #1413), F4 (`3054e0e8f` #1433), F5 (`bd4259efd` #1432),
   F6 (`ec8bc4dca` #1434, preview) and F7 (`9f343d06f` #1429). The phases at the end stay as the
-  order of the work; F4b and F5's `env_file` question are what remains open.
+  order of the work. F4b (`target: vm`, ADR-0130 P3) is built since 2026-12-15; F5's `env_file`
+  question is what remains open.
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar (owner)
 - **Supersedes:** in part, the owner decision of 2026-12-02 (#1116, «the stack comes
@@ -323,6 +324,36 @@ Following from D5's «today's default becomes `-e` with `target: cluster`»: an 
 cluster this engine made, or creates one (`--no-create-cluster` refuses that). Without `-e`,
 `--cluster <name>` still deploys into that cluster; every other cluster flag on a local deploy is
 refused by name. `target: vm` is refused until F4b builds it.
+
+## F4b (2026-12-15)
+
+`target: vm` is built, as ADR-0130 D4 lays it out — the native image the owner chose on
+2026-12-13, not the engine inside the VM, so D5's «applies the Stack inside it» does not hold:
+
+1. The image is the one the project's `vm.yaml` declares, by its `tag:` (with several images, the
+   one keyed by the application's name). `app deploy` builds it with `vm image build -f vm.yaml`
+   only when `vm image ls` does not hold it, and before building refuses, naming them, the paths
+   the image copies in that nothing has written yet — the `dist/` or `vmdist/` a toolchain step
+   (`make dist`, `pnpm vmdist`, `composer vmdist`) writes, which the deploy does not run.
+2. The VM is named after the application. Absent, it is created from the image with
+   `--publish 127.0.0.1:<port>:<port>` for the `containerPort` of the application's own Pod;
+   stopped, it is started; running, it is left alone. A VM of that name that boots another disk,
+   or does not publish the port, is refused by name with the command that fixes it — never
+   destroyed to make the deploy fit.
+3. The tunnel goes to `localhost:<port>`, the same step the local target takes.
+
+The cluster flags are refused by name, as on the local target. An image already built is not
+rebuilt: the deploy says so and names `vm image rm <tag>`.
+
+Measured in a throwaway VM (2026-12-15): the image is built, the VM created with
+`127.0.0.1:<port>` bound, a second deploy builds and creates nothing, a stopped VM is started, a VM
+that does not publish the port is refused and kept, and the tunnel comes up with a public URL. What
+does **not** answer is the guest's service, and the cause is outside this phase: the user-data
+`vm create` generates (`delonix-vm`'s `cloudinit::build_user_data`) carries its own `write_files`
+and `runcmd`, and cloud-init lets user-data replace those keys of the image's
+`/etc/cloud/cloud.cfg.d` — so the `runcmd` a template's `cloud_init:` bakes never runs. The same
+user-data passed with `--user-data` to a VM of the base image serves through the published port.
+It hits every application template's VM image booted by `vm create`, with or without `app deploy`.
 
 ## F5, first part (2026-12-14)
 
