@@ -1,7 +1,9 @@
 # ADR-0126: A VM image is pulled and pushed by root-filesystem layer, and the disk is assembled where it lands
 
-- **Status:** Accepted (2026-12-11, by the owner) — design only, nothing built. It builds on
-  ADR-0113 P1, which is not built either.
+- **Status:** Accepted (2026-12-11, by the owner) — design only, nothing built of THIS ADR.
+  **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
+  are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
+  either» was true when written and is not true now.
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:**

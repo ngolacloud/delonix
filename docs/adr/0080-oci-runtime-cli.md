@@ -1,6 +1,9 @@
 # ADR-0080: Expose the engine's own init as an OCI-runtime CLI (`delonix oci-runtime`)
 
-- **Status:** Proposed (2026-10-24, design only — no code). Awaiting the owner's GO. Grounded in the
+- **Status:** Proposed (2026-10-24). Awaiting the owner's GO. **Measured 2026-12-15:** «design only — no code»
+  is **false**: the command group is in the CLI surface and in `scripts/cli_baseline.tsv` —
+  `oci-runtime create`, `delete`, `kill`, `start`, `state`. The ADR stays `Proposed` because
+  accepting it is the owner's act, not because the code is absent. Grounded in the
   measured gap **GAP-RT-4** of `reports/conformance/B1-oci-runtime-baseline.md`.
 - **Date:** 2026-10-24
 - **Deciders:** Walter Angolar (owner)

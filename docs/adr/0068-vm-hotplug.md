@@ -1,6 +1,9 @@
 # ADR-0068: VM hotplug — CPU, memory, disk and NIC while the VM runs
 
-- **Status:** Accepted (2026-10-10, by the owner). Phase 1 is built on Cloud Hypervisor (#749); the rest is completion plan Sprint 18. The spike is in Annex A. The owner's
+- **Status:** Accepted (2026-10-10, by the owner). Phase 1 is built on Cloud Hypervisor (#749). **Measured 2026-12-15:** «the rest is completion plan Sprint 18»
+  is **stale**: phases 2–3 are on `develop` for libvirt (`ef73fca8e`) and proxmox (`ded784508`),
+  phases 4–5 as `vm update` add/remove of disks and NICs (`e2bf1bf4f`), phase 6 as libvirt live
+  hot-remove (`2c0883528`), plus hot CPU/memory add on Cloud Hypervisor (`e6c5026d0`). The spike is in Annex A. The owner's
   answers of 2026-10-02 are recorded as decisions (D2, D4, D8, D10); the questions he left open
   stay open, with a recommendation.
 - **Date:** 2026-10-02

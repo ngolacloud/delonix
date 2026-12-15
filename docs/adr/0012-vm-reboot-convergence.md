@@ -1,6 +1,11 @@
 # ADR-0012: A third convergence class for VMs — reboot, between update and replace
 
-- **Status:** **Accepted (2026-10-10, by the owner)** — decided together with ADR-0068's open question 1: a field that is neither hot nor hot-pluggable plans a reboot, not a replace (completion plan Sprint 18). The premise «no hotplug» below predates ADR-0068 Phase 1
+- **Status:** **Accepted (2026-10-10, by the owner)** — decided together with ADR-0068's open question 1: a field that is neither hot nor hot-pluggable plans a reboot, not a replace.
+  **Measured 2026-12-15:** **built** — `Action::Reboot` is in the planner
+  (`crates/contexts/delonix-stack/src/app/reconcile.rs:215`, `:227`, `:934`) and the plan prints
+  it as `~↻`. What is NOT measured here is the live proof on a running VM. The section header
+  «the four questions, answered pending the owner» (line 111) still reads as if the owner had not
+  answered; he did, on 2026-10-10, and this line is that answer. The premise «no hotplug» below predates ADR-0068 Phase 1
 - **Date:** 2026-08-12
 - **Deciders:** Walter Angolar
 

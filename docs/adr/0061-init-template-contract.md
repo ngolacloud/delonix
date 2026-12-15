@@ -1,7 +1,12 @@
 # ADR-0061: What a `delonix init` template promises, and how the generator keeps it
 
 - **Status:** Accepted (2026-10-06, by the owner) — the application-template contract, the lock policy and the generator
-  checks are in `main` (#642, and the edge/tunnel work that followed)
+  checks are in `main` (#642, and the edge/tunnel work that followed). **Measured 2026-12-15:** this line
+  stopped short of its own document: the **Addendum (2026-10-28)** brings `rust` and `wordpress`
+  under the contract (eleven templates measured here, **thirteen** embedded today) and records
+  that `rust` was NOT run through `scripts/init-ci.sh`'s clean room (D11) nor `--up`/VM build
+  (D10/D12); and the **Amendment (2026-12-02)** is an owner decision that removed the
+  `Delonixfile`, `delonix-manifest.yaml` and `delonix-tunnel.yaml` from every template.
 - **Date:** 2026-09-30
 - **Deciders:** Walter Angolar
 - **Relates to:** `bins/delonix-runtime-bin/src/cmd/{init,scaffold,build}.rs`, the templates
