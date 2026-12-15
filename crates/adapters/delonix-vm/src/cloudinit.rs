@@ -82,17 +82,32 @@ pub fn build_user_data(
     // enters directly, without asking for a password (user's choice — a dev VM's
     // serial console is local access, like in multipass/kind). Without this,
     // cloud-init reconfigures the getty and the console asks for login.
-    out.push_str("write_files:\n");
-    out.push_str("  - path: /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf\n");
-    out.push_str("    content: |\n");
-    out.push_str("      [Service]\n");
-    out.push_str("      ExecStart=\n");
+    //
+    // In `bootcmd`, and NEVER in `write_files`/`runcmd`. cloud-init merges this
+    // user-data OVER the image's own `/etc/cloud/cloud.cfg.d`, key by key, and a
+    // list in user-data replaces the image's list whole. So a `runcmd` here threw
+    // away the `runcmd` an image bakes with `vm.yaml`'s `cloud_init:` or a
+    // VMfile's `COPY … /etc/cloud/cloud.cfg.d/` — every application template's
+    // way to install and start its service. Measured 2026-12-15 in a throwaway
+    // VM: the guest came up, its network too, and the service never existed.
+    // The image keeps `write_files` and `runcmd`; the engine takes `bootcmd`.
+    //
+    // `bootcmd` runs on every boot, early: the drop-in is rewritten each time with
+    // the same bytes, and the restart is `--no-block` because a `systemctl` that
+    // waits for a job during boot can wait for the boot itself.
+    let dropin_dir = "/etc/systemd/system/serial-getty@ttyS0.service.d";
+    let exec = format!(
+        "ExecStart=-/sbin/agetty --autologin {ci_user} --keep-baud 115200,57600,38400,9600 - $TERM"
+    );
+    out.push_str("bootcmd:\n");
+    out.push_str(&format!("  - mkdir -p {dropin_dir}\n"));
+    out.push_str("  - |\n");
     out.push_str(&format!(
-        "      ExecStart=-/sbin/agetty --autologin {ci_user} --keep-baud 115200,57600,38400,9600 - $TERM\n",
+        "    printf '%s\\n' '[Service]' 'ExecStart=' {} > {dropin_dir}/autologin.conf\n",
+        shell_quote(&exec)
     ));
-    out.push_str("runcmd:\n");
     out.push_str("  - [ systemctl, daemon-reload ]\n");
-    out.push_str("  - [ systemctl, restart, serial-getty@ttyS0 ]\n");
+    out.push_str("  - [ systemctl, --no-block, restart, serial-getty@ttyS0 ]\n");
     // Mount each 9p volume shared by the domain's `<filesystem>`. The `_netdev`
     // avoids blocking the boot if the share isn't ready; `trans=virtio`
     // + `9p2000.L` is the dialect that libvirt/QEMU expose. This way the guest
@@ -110,6 +125,13 @@ pub fn build_user_data(
         }
     }
     out
+}
+
+/// `s` as ONE shell word, single-quoted: nothing inside is expanded (`$TERM`
+/// reaches the drop-in as written) and a `'` in a manifest-given account name
+/// cannot end the quote.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 fn build_meta_data(instance_id: &str, hostname: &str) -> String {
@@ -358,6 +380,67 @@ mod tests {
         // Without keys there is no `ssh_authorized_keys`, but the account is still created.
         assert!(!ud.contains("ssh_authorized_keys"), "{ud}");
         assert!(ud.contains("--autologin delonix "), "{ud}");
+    }
+
+    /// The seed leaves `runcmd` and `write_files` to the IMAGE. cloud-init lets
+    /// user-data replace those lists of `/etc/cloud/cloud.cfg.d` whole, so a seed
+    /// that wrote either one erased the service a template's baked `cloud_init:`
+    /// installs — measured in a throwaway VM on 2026-12-15.
+    #[test]
+    fn the_seed_leaves_runcmd_and_write_files_to_the_image() {
+        let vols = [VmVolume {
+            tag: "data".into(),
+            source: "/srv/data".into(),
+            mount_path: "/mnt/data".into(),
+            read_only: false,
+        }];
+        for ud in [
+            build_user_data("no1", DEFAULT_CI_USER, &[], &[]),
+            build_user_data("no1", "ops", &["ssh-ed25519 AAAA".into()], &vols),
+        ] {
+            let top: Vec<&str> = ud
+                .lines()
+                .filter(|l| !l.starts_with([' ', '#', '-']) && l.contains(':'))
+                .map(|l| l.split(':').next().unwrap())
+                .collect();
+            for key in ["runcmd", "write_files"] {
+                assert!(!top.contains(&key), "the seed claims `{key}`:\n{ud}");
+            }
+            assert!(top.contains(&"bootcmd"), "{ud}");
+        }
+    }
+
+    /// The `bootcmd` line, run by a real shell, writes the drop-in the getty
+    /// reads: `$TERM` as written (agetty's own argument, not the shell's), and an
+    /// account name with a quote kept inside its word.
+    #[test]
+    fn the_bootcmd_writes_the_autologin_dropin_byte_for_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        for user in ["delonix", "o'neil"] {
+            let ud = build_user_data("no1", user, &[], &[]);
+            let line = ud
+                .lines()
+                .find(|l| l.trim_start().starts_with("printf "))
+                .unwrap_or_else(|| panic!("no printf line:\n{ud}"))
+                .trim_start();
+            let out = dir.path().join("autologin.conf");
+            let cmd = line.replace(
+                "/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf",
+                &out.display().to_string(),
+            );
+            let st = std::process::Command::new("sh")
+                .args(["-c", &cmd])
+                .env("TERM", "SHELL-EXPANDED")
+                .status()
+                .unwrap();
+            assert!(st.success(), "{cmd}");
+            assert_eq!(
+                std::fs::read_to_string(&out).unwrap(),
+                format!(
+                    "[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin {user} --keep-baud 115200,57600,38400,9600 - $TERM\n"
+                )
+            );
+        }
     }
 
     /// The generated `users:` block does not break lines: the list entry comes
