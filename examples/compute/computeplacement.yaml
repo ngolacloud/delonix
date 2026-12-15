@@ -1,0 +1,125 @@
+# ============================================================================
+# kind: ComputePlacement — where a resource CAN run (ADR-0141).
+#     **F1: nothing is decided yet.**
+#
+# Applying writes a record and validates the document. No kubeconfig is read, no
+#     endpoint is probed and no destination is ranked: destinations and headroom
+#     are F2, latency is F3, the external catalogue is F4. What F1 gives you is
+#     the Kind — it applies, `delonix get computeplacements` lists it, `describe
+#     computeplacement` prints it, `delete computeplacement` removes it — and the
+#     refusals, which are where the ADR's decisions became code.
+#
+# It DECIDES and never CREATES (D1, decided (a) on 2026-12-14). The record is a
+#     recommendation with its evidence; the operator then applies the target
+#     manifest, at the destination the record names, with the commands that
+#     already exist. A `create:` or `actuate:` key is refused BY NAME, because
+#     branch (b) of D1 was considered and not taken — and a key that silently did
+#     nothing would read as that branch having been built.
+#
+# Destinations are only what the operator already authorized (D3). There is no
+#     discovery and no stored registry, and an EMPTY list is refused rather than
+#     read as «look everywhere»: that subtraction is what keeps this Kind on the
+#     right side of ADR-0114 D1, where the fleet lives one layer above the engine.
+#
+# Latency is MEASURED, never deduced from geography (D5). An origin must be
+#     stated: the location of the CLI is not one. `region` and `zone` come from
+#     ADR-0115's validated vocabulary and ADDRESS a vantage point — they never
+#     measure a distance. Group by those keys; never compute with them.
+#
+# `policy.runtime`, `policy.node` and a top-level `placement:` are refused by
+#     name (D2): they are ADR-0133's words on a `DatabaseServer`, where they say
+#     what a database runs ON. This Kind chooses WHICH DESTINATION.
+#
+# Apply:    delonix stack apply -f examples/compute/computeplacement.yaml
+# ============================================================================
+
+# ── 1. a database near the application — lowest latency ─────────────────────
+# The origin is the application that CONSUMES the database, not the management
+# portal: those are different network paths, and D5 refuses to treat one as a
+# stand-in for the other.
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: ComputePlacement
+metadata:
+  name: erp-db
+spec:
+  target:
+    # References ADR-0131's Kinds; this one contributes WHICH DESTINATION only.
+    kind: Database
+    manifestRef: ./db.yaml
+  destinations:
+    # Trusted contexts, named one by one. Resolved outside the manifest.
+    kubeconfigContexts: [prod-ao, prod-na]
+  policy:
+    residency:
+      continent: AF
+      # ISO 3166-1 alpha-2, upper case.
+      allowedCountries: [AO, NA, ZA]
+    strategy: LowestLatency
+    latency:
+      origin:
+        hostRef: luanda-app
+      maxMs: 25
+      windowSeconds: 300
+      minSamples: 30
+      maxAgeSeconds: 60
+      maxFailureRatio: 0.05
+
+# ── 2. a VM that must match today's latency — MatchBaseline ─────────────────
+# Faster destinations are accepted; anything above the baseline plus the
+# tolerance is excluded. The baseline has to have been measured under the same
+# conditions, which is why `baselineRef` names one rather than carrying a number.
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: ComputePlacement
+metadata:
+  name: erp-app
+spec:
+  target:
+    kind: VirtualMachine
+    manifestRef: ./virtualmachine.yaml
+  destinations:
+    kubeconfigContexts: [prod-ao]
+    nodes: [kaeso-sys-01]
+  policy:
+    residency:
+      continent: AF
+      allowedCountries: [AO, NA]
+    strategy: MatchBaseline
+    # The winner is never silently substituted for a runner-up.
+    requireBestOffer: true
+    latency:
+      origin:
+        # ADR-0115's validated vocabulary.
+        zoneRef: luanda-a
+      baselineRef: current-app
+      toleranceMs: 3
+      maxMs: 25
+      windowSeconds: 300
+      minSamples: 30
+      maxAgeSeconds: 60
+
+# ── 3. a Pod that wants room, not speed — MostHeadroom ──────────────────────
+# No `latency` block, and declaring one here is REFUSED: a limit that is never
+# applied reads as a limit that passed. One node has to hold the whole Pod —
+# fragmented capacity across nodes is never summed (D6).
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: ComputePlacement
+metadata:
+  name: batch
+spec:
+  target:
+    kind: Pod
+    manifestRef: ./pod.yaml
+  destinations:
+    kubeconfigContexts: [prod-ao, prod-na, prod-za]
+  policy:
+    residency:
+      continent: AF
+      allowedCountries: [AO]
+    strategy: MostHeadroom
+  suggest:
+    # Advisory only; a catalogue entry is never a write target and never
+    # confers authorization (D7).
+    externalOffers: true

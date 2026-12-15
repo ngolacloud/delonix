@@ -164,6 +164,12 @@ pub const GITOPS_SOURCE: &str = "GitOpsSource";
 /// each lower to a `kind: Job`, and a proposal to a `GitOpsSource`. It NEVER
 /// applies — D1 — so a document with no `propose` is refused at apply time.
 pub const PIPELINE: &str = "Pipeline";
+/// Where a resource CAN run (ADR-0141): the destinations the operator already
+/// authorized, a residency policy, a measured latency budget and an origin to
+/// measure it from. It DECIDES and never CREATES — D1(a) — so the record is a
+/// recommendation with its evidence, and a document carrying `create:` or
+/// `actuate:` is refused by name.
+pub const COMPUTE_PLACEMENT: &str = "ComputePlacement";
 /// The three Kinds a `Workload` becomes, in the slash spelling `lowers_to`
 /// splits on. A `const` and not a literal for the same reason as the names it
 /// joins: it stopped being true the moment `Vm` was renamed, and only a test
@@ -982,6 +988,59 @@ const FACTS: &[KindFacts] = &[
     // --- Not resources of the stack: they become one of the above, or are not
     // local resources at all. ---
     KindFacts {
+        // ADR-0141. `in_stack: true` and a `LAYERS` row, because F1's whole
+        // claim is that the document APPLIES: a `ComputePlacement` is written,
+        // read back and decides nothing. The alternative, `in_stack: false`
+        // like `Environment` and `KubernetesCluster`, was measured and refused
+        // — `apply` ignores such a document with a warning (stack.rs), so the
+        // ONE verb the ADR promises would not reach the Kind.
+        //
+        // Ordered LAST of the stack layers, after `GitOpsSource`: it names a
+        // target manifest and a set of destinations, and depends on nothing in
+        // the manifest that declares it. Nothing below it depends on it either
+        // — by D1(a) nothing is ever created from what it decides — so its
+        // position is the one place a new layer cannot reorder an old one.
+        kind: COMPUTE_PLACEMENT,
+        plural: "computeplacements",
+        // `cp` is the shell's copy and `pl` is already refused on `Pipeline`
+        // for colliding; `cpl` reads as neither. Kept sparse on purpose.
+        short: &["cpl"],
+        api_version: "compute.delonix.io/v1beta1",
+        // `v1beta1` and NOT `v1alpha1`, though F1 ships the Kind with no
+        // evaluation and its spec is still answerable by F2/F3/F4. The catalog
+        // leaves no choice: ADR-0086 D5 made `v1alpha1` the name of the
+        // PRE-catalog spelling, and `convert_api_version` rewrites
+        // `compute.delonix.io/v1alpha1` to `compute.delonix.io/v1beta1` for
+        // every Kind in the nine original domain groups. A Kind born at
+        // `v1alpha1` in `compute` is indistinguishable from a legacy file, so it
+        // loaded with a deprecation WARNING and then failed as an unknown
+        // apiVersion — measured 2026-12-14 against the real binary. A new
+        // alpha-level Kind would need its own group, which ADR-0086 D6 reserves
+        // for providers.
+        domain: Domain::Composition,
+        form: Form::Primary,
+        in_stack: true,
+        stack_group: "computePlacements",
+        // It converges on nothing it does not own: an apply writes the record
+        // and validates it. From F2 on, a re-apply re-measures — which is still
+        // convergence toward the document, not toward a destination.
+        converges: true,
+        teardown: true,
+        // `Namespaced::Never`: the destinations are this operator's own
+        // kubeconfig contexts. Two namespaces naming the same context would be
+        // making the same statement about the same places, and a placement
+        // scoped per namespace would invite a tenant to read a context list it
+        // was never shown.
+        namespaced: Namespaced::Never,
+        presence: Presence::Registry,
+        // ADR-0141 D9. A `Replace` throws away the measurements the previous
+        // decision rested on, and measurements are the only thing in the record
+        // that cannot be recomputed from the document. The destinations and the
+        // policy come straight back from the manifest; the p95 samples and the
+        // headroom readings were taken at a moment that has passed.
+        replace_loss: ReplaceLoss::Always("the measured evidence behind a past decision"),
+    },
+    KindFacts {
         // Deprecated by ADR-0123 (it was ADR-0086 D4's service Kind): a `Pod`
         // with `replicas` says the same. Still lowers at load into its
         // `replicas` `Pod` INSTANCES (`cmd::application`), so like `Workload`
@@ -1363,6 +1422,13 @@ mod tests {
                 // lose. Named in ADR-0120's addendum of 2026-12-14, which is
                 // what this assertion asks for.
                 "Pipeline",
+                // ADR-0141 D9: a `Replace` throws away the measurements the
+                // previous decision rested on. Everything else in the record —
+                // the destinations, the residency policy, the latency budget —
+                // comes straight back from the manifest; a p95 over a window
+                // that has passed does not. Named in ADR-0120's addendum of
+                // 2026-12-14, which is what this assertion asks for.
+                "ComputePlacement",
             ],
             "the set of Kinds whose `Replace` destroys unrebuildable data changed. \
              If a Kind was ADDED here, ADR-0120 D4's scope paragraph names the set \
@@ -1393,7 +1459,7 @@ mod tests {
         });
         // 19 tear down since `Pipeline` (ADR-0137); 14 of them rebuild, which is
         // the number that did NOT move — the new Kind declares a real loss.
-        assert_eq!((with_teardown, rebuilt), (19, 14));
+        assert_eq!((with_teardown, rebuilt), (20, 14));
     }
 
     /// `ReplaceLoss::Always`/`WhenPlanned` carry the object of «does not authorise

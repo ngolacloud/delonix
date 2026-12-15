@@ -277,6 +277,30 @@ member is declared BEFORE the loss can happen rather than after it was measured 
 stores the Kind and runs nothing, so there is no history to destroy yet, and the row is written now
 so that F2 cannot introduce one without the refusal already standing.
 
+## Addendum (2026-12-14): `kind: ComputePlacement` joins the set
+
+A **sixth** Kind belongs to the set D4's scope paragraph governs: `kind: ComputePlacement`
+(ADR-0141 D9). Written as a second addendum for the same reason as the first — an accepted decision
+is not rewritten, and the set it governs simply has one more member.
+
+What a `Replace` of a ComputePlacement destroys is **the measured evidence behind a past
+decision**: the latency samples, the p95 computed over a window that has closed, and the headroom
+readings taken at a moment that has passed. Everything else in the record comes straight back out
+of the document — the destinations, the residency policy, the strategy, the latency budget — which
+is exactly why those are not in the text. Hence
+`ReplaceLoss::Always("the measured evidence behind a past decision")`.
+
+The loss has a shape the five members above do not. A volume emptied by a `Replace` is gone and
+visibly gone. Measurements are not: a decision taken against evidence that is no longer there still
+LOOKS answered, because the record carries a destination and a ranking. ADR-0141 D4 answers that
+with expiry on the evidence itself, and this row answers the other half — destroying it is an act
+that has to be authorised rather than a side effect of re-applying a manifest.
+
+Like `Pipeline`, this member is declared **before** the loss can happen rather than after it was
+measured: ADR-0141 F1 stores the Kind and evaluates nothing, so `decided_unix` is `None` and there
+are no samples to destroy yet. The row is written now so that F3 — the phase that first takes a
+measurement — cannot introduce one without the refusal already standing.
+
 ## Alternatives considered
 
 - **Refuse outright, no escape (ADR-0117's shape).** Rejected in D1 for the reason above, and for a

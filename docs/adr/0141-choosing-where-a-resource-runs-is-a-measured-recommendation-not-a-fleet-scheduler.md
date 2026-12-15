@@ -530,3 +530,43 @@ true, and expiry is reported as expiry rather than as drift.
 **F1 may start**, with D9 fixing what the facts row's `replace_loss` states:
 `Always("the measured evidence behind a past decision")`, and not the target manifests, which
 are the operator's files and never this Kind's to lose.
+
+## Addendum (2026-12-14): F1 measured two cells of the row wrong
+
+Two facts this ADR asserts about the Kind's **registration** — not about any decision — were
+measured wrong when F1 built it. Corrected here as an addendum rather than as an edit above,
+because the ADR is accepted and an accepted decision is not rewritten. D1 to D10 are untouched.
+
+**`in_stack` is `true`, not `false`, and the row alone is not enough.** The table above said
+`false`, by analogy with `kind: Environment` and `kind: KubernetesCluster`, which are statements
+about somewhere else. The analogy does not survive F1's own acceptance criterion, which is that *a
+ComputePlacement applies*: a Kind with `in_stack: false` is ignored by `apply` with a warning, so
+the one verb this phase promises would never reach it. `in_stack: true` on its own is not enough
+either — the apply order is derived from `cmd::stack::LAYERS`, and a Kind absent from that slice is
+never a step.
+
+That second half was measured against `kind: Pipeline`, which is in exactly that state on develop
+(`in_stack: true`, `stack_group: "pipelines"`, an arm in `apply_layer` whose own comment claims
+«This match and LAYERS are the same list», and **no row in LAYERS**). Against the unmodified
+binary: `plan` promised `Summary: 2 to create`; `apply` printed **zero bytes**, exited 0 and wrote
+no `pipelines/` directory; and the stack revision it stored recorded
+`{"ok": true, "summary": {"create": 2}}`. A Kind can therefore be registered, planned and
+*reported as applied* while nothing is applied at all. F1 consequently registers `ComputePlacement`
+in three places — the facts row, the `LAYERS` row and the `apply_layer` arm — plus `stamp_all` and
+`destroy_one`, which the engine's own fail-closed checks demanded in turn. Its `LAYERS` row is
+**appended**, never inserted: a row moved inside that list changes the order live manifests are
+applied in, and a row at the end cannot.
+
+**`api_version` is `compute.delonix.io/v1beta1`, not `v1alpha1`.** The reason given above —
+`v1alpha1` because the shape will move — is not available in this catalog. ADR-0086 D5 made
+`v1alpha1` the name of the *pre-catalog* spelling, and `convert_api_version` rewrites
+`compute.delonix.io/v1alpha1` to `compute.delonix.io/v1beta1` for every Kind in the nine original
+domain groups. A Kind born at `v1alpha1` in `compute` is therefore indistinguishable from a legacy
+file: measured, the example manifest loaded with a deprecation warning and then failed as an
+unknown apiVersion. An alpha-level Kind would need a group of its own, which ADR-0086 D6 reserves
+for providers. `stack_group` is `"computePlacements"`, in the camelCase the other groups use.
+
+The example manifest promised by F1 lives at `examples/compute/computeplacement.yaml`, and the
+`kind: Stack` example gained a `computePlacements:` group, which is what
+`every_stack_group_loads` and `the_stack_example_names_every_group` require of any Kind that
+claims one.

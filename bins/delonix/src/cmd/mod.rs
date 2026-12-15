@@ -12,6 +12,7 @@ pub mod cni_plugins;
 pub mod compatibility;
 pub mod complete;
 pub mod compose;
+pub mod compute_placement;
 pub mod conditions;
 pub mod config;
 pub mod config_kind;
