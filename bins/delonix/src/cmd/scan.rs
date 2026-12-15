@@ -279,7 +279,7 @@ fn prov_label(prov: &Provenance) -> String {
 
 /// Why a scan's "no vulnerabilities" would mean nothing, in the operator's
 /// language.
-fn gap_text(gap: &Gap) -> String {
+pub(crate) fn gap_text(gap: &Gap) -> String {
     match gap {
         Gap::NoAdvisories { release } => super::po::tf(
             "the advisories database holds nothing for {release}",
@@ -521,6 +521,10 @@ fn scan_compare(images: &ImageStore, base_img: &Image, base: &str, target: &str)
     }
     Ok(())
 }
+
+/// How old a synced feed may be before a scan stops trusting it: the report
+/// warns past it, and a pipeline's `scan` step refuses (ADR-0137 D6).
+pub(crate) const FEED_STALE_AFTER_DAYS: u64 = 14;
 
 /// Scans an image and prints the dashboard. Reusable by scan-on-pull.
 pub fn scan_image(images: &ImageStore, image: &Image) -> Result<admission::Verdict> {
@@ -918,7 +922,7 @@ fn scan_report(
         delonix_scanner::distro::feed_url,
     );
     let synced_unix = feed_of_release.map(|f| f.synced_unix).or(prov.synced_unix);
-    let stale = delonix_scanner::db_is_stale(synced_unix, now_unix(), 14);
+    let stale = delonix_scanner::db_is_stale(synced_unix, now_unix(), FEED_STALE_AFTER_DAYS);
     let frozen = cov.frozen;
     let legacy_frozen = cov.legacy_frozen.clone();
     let gap = cov.gap.clone();

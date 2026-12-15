@@ -4,7 +4,9 @@
   (`27f264be2`, #1463: the Kind in the catalogue); **F2 is BUILT** (the executor,
   `delonix pipeline run`; the cache by the owner's addendum of 2026-12-15 below); **F3 is
   BUILT** (the timer, `pipeline status`, `suspend`, `resume`; its gate measured in the F3
-  addendum below); F4 to F7 are to build, with the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
+  addendum below); **F4a is BUILT** (the `scan` step and the recorded refusal — the first half
+  of F4's gate, measured in the F4a addendum below); F4b (building, `admit`, `publish`, the
+  release record) and F5 to F7 are to build, with the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
   answered: D1 to D6 and D10 decided by the owner as the design was written, and D7, D8, D9 and
   D11 confirmed by this Accept.
 - **Date:** 2026-12-14
@@ -563,3 +565,50 @@ that registers a pipeline without a timer is a spec change and the owner's to de
 network of a step leaves an empty `/tmp/delonix-net-<uid>-<id>/` directory behind it — no socket,
 no process; it predates this ADR.
 
+## Addendum 2026-12-16 — F4a: the `scan` step, and a refusal that is recorded
+
+F4 is two slices. **F4a** is the half of the gate that needs no new artefact: the `scan` step of
+D6, and a step whose image fails admission not running and saying which rule refused it. **F4b**
+is the rest — `image: {build}`, `admit`, `publish by digest` and the append-only release record
+with its unpinned-reference refusal (D4) — and waits on one question for the owner: how a
+manifest names a release, and what the pass refuses as «not pinned».
+
+**The step.** `scan: { image, failOn }` (`failOn` defaults to `high`, D6) judges an image
+against this node's advisories and runs nothing, so `image`, `run`, `cache` and `secretFiles`
+beside it are refused at apply by name, as is a `failOn` the scanner does not know and, in
+`mode: attached`, a tag (D8). The judgement fails the step, BEFORE the findings are read, on
+every database that could not have found one: the embedded placeholder; an image with no
+package inventory; a coverage gap (nothing for the image's release, a frozen feed, a frozen
+export); and a feed synced more than `FEED_STALE_AFTER_DAYS` (14) ago, or with no sync time.
+The threshold is the one the `image scan` report already warned at, now a single constant both
+read. Vulnerabilities are counted as the report counts them — one CVE in `musl` and
+`musl-utils` is one, not two (the first live run said «2 findings» against the report's «1
+vulnerability», and was corrected). A scan is never cached: the same image judged against
+tomorrow's feed is a different answer.
+
+**The refusal.** A step whose image the pull's admission refuses (`Invalid`) or whose container
+this node's RuntimePolicy refuses (`PermissionDenied`, DX-7802) is now a Failed step with the
+refusal as its reason; what needs it is skipped and the run is recorded. Before, the error
+propagated out of the executor and the run left no record, so with F3's `--if-moved` the next
+fire ran the same refused commit again, every interval. Any other error — a registry that does
+not answer, a full disk — still ends the run unrecorded, on purpose: that is the moment's
+failure, not the commit's, and the next fire retries it. A recorded failure is not retried by
+the timer (F3), which is right for a refusal and would be wrong for a timeout.
+
+**The gate, measured on 2026-12-16** in an isolated `DELONIX_ROOT`, a native pipeline
+`scan → test`, the user's real systemd:
+
+- With no feed synced, the timer's own first fire: `scan` failed with «the advisories database
+  is the embedded placeholder, not a synced feed — it cannot find anything in this image»,
+  naming the feed to sync; `test` was skipped; the run was recorded; the unit exited 1.
+- With the main root's feed copied in (synced 6 days before; Alpine and Debian): `alpine:3.20`
+  failed at `failOn: high` with «1 vulnerability(ies), the worst high» — the same
+  CVE-2026-107891 (musl, High 8.1) `delonix image scan alpine:3.20` reports. With
+  `failOn: critical` the step passed and `test` ran, exit 0.
+- The same feed with its sync time moved 30 days back, at `failOn: critical` — which otherwise
+  passes: «the advisories feed was synced 30 days ago, past the 14-day threshold», rc=1.
+- A RuntimePolicy with `denyLatestTag` and a step on `alpine:latest`: «refused before it ran:
+  permission denied: refused by this node's runtime policy (<root>/policy.json): image
+  'alpine:latest': this node's runtime policy refuses `:latest`…»; the step after it skipped;
+  the record reads `scan succeeded`, `test succeeded (cache hit)`, `latest failed`,
+  `after skipped`; `pipeline status` shows the run as failed; 0 containers left.
