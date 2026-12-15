@@ -1496,7 +1496,11 @@ mod tests {
     fn a_resource_of_another_stack_is_a_conflict_and_never_touched() {
         let p = plan(
             &[desired("web", &[("image", "nginx:1.27")])],
-            &[actual("web", &[("image", "nginx:1.24")], Some("pilha-alheia"))],
+            &[actual(
+                "web",
+                &[("image", "nginx:1.24")],
+                Some("pilha-alheia"),
+            )],
             "s",
         );
         assert_eq!(p[0].action, Action::Conflict);
