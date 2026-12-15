@@ -1,13 +1,32 @@
 # Architecture Decision Records
 
 Structural decisions for the Delonix Runtime — one file per decision, `NNNN-title.md`, English
-source (like the rest of the code documentation). Process and non-negotiable guardrails live in
-the `delonix-adr` skill (`skills/delonix-adr/`). A decision that violates a guardrail is
-wrong: daemonless by design · no tenant/licence/billing · no private-repo dependency · engine
-crates dependency-clean · GO/NO-GO spike before any new privilege boundary · no silent failure.
+source (like the rest of the code documentation).
 
-An ADR decides; `martin` draws (C4/sequence diagrams in `ARCHITECTURE.md`). Accepted ADRs are
-never rewritten — supersede them with a new one.
+The non-negotiable guardrails are **these, here**, and a decision that violates one is wrong:
+daemonless by design · no tenant/licence/billing · no private-repo dependency · engine crates
+dependency-clean · GO/NO-GO spike before any new privilege boundary · no silent failure.
+**`delonix-adr` is the name 11 accepted ADRs use for this set**, so a decision that cites
+«guard-rail 6 of `delonix-adr`» means the sixth item above. Until 2026-12-15 this paragraph sent
+the reader to `skills/delonix-adr/` to find them: there is no `skills/` directory in this
+repository and there never has been (measured against the whole history — `git log --diff-filter=A
+-- 'skills/*'` returns nothing), so the pointer went nowhere and this list was always the whole of
+it. `docs_path_gate.py` could not catch that: its directory check is anchored at `crates/` and
+`bins/` on purpose, because prose cites `agent/exec`, `actions/cache` and `alias/get`, which are
+API endpoints and action names rather than paths — widening it would drown the gate in those.
+
+An ADR decides; the C4 and sequence diagrams live in `ARCHITECTURE.md`. (This line used to read
+«an ADR decides; `martin` draws». `martin` names nothing in this tree — no file, directory, crate,
+binary, skill or command — and it has been in this README since its first commit, `7ab2ded03`. It
+is kept out of the sentence rather than deleted from the record, because it is the owner's word
+and only the owner knows what it refers to.)
+
+**An accepted ADR's decision is never rewritten** — supersede it with a new one. What an accepted
+ADR *does* take is a **dated addendum** recording what was built against it, what a phase
+measured, and any defect found while building: that is the established practice here, not an
+exception to the rule above, because an addendum adds evidence and changes no decision. Measured
+2026-12-15: of 130 ADRs, 84 are accepted and 12 of those carry dated addenda — ADR-0059 carries
+twenty-one.
 
 | ADR | Title | Status |
 |---|---|---|
