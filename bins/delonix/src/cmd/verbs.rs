@@ -49,6 +49,7 @@ pub(crate) const GET_ROUTES: &[&str] = &[
     kinds::SYSTEM_CONTAINER,
     kinds::GITOPS_SOURCE,
     kinds::COMPUTE_PLACEMENT,
+    kinds::PIPELINE,
 ];
 
 /// Kinds whose listing has no `-o json` today. Listed rather than discovered,
@@ -86,6 +87,7 @@ pub(crate) const DESCRIBE_ROUTES: &[&str] = &[
     kinds::SYSTEM_CONTAINER,
     kinds::GITOPS_SOURCE,
     kinds::COMPUTE_PLACEMENT,
+    kinds::PIPELINE,
 ];
 pub(crate) const DELETE_ROUTES: &[&str] = &[
     kinds::POD,
@@ -109,6 +111,7 @@ pub(crate) const DELETE_ROUTES: &[&str] = &[
     kinds::SYSTEM_CONTAINER,
     kinds::GITOPS_SOURCE,
     kinds::COMPUTE_PLACEMENT,
+    kinds::PIPELINE,
 ];
 
 /// A generic verb, as DATA — so the table below and its test can name one

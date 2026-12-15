@@ -21905,3 +21905,6 @@ msgstr "não avaliado"
 
 msgid "decided: {dest}"
 msgstr "decidido: {dest}"
+
+msgid "never run, {n} step(s)"
+msgstr "nunca correu, {n} passo(s)"
