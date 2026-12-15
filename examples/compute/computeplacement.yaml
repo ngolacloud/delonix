@@ -51,6 +51,14 @@ spec:
     # Trusted contexts, named one by one. Resolved outside the manifest.
     kubeconfigContexts: [prod-ao, prod-na]
   policy:
+    # ── residency: DECLARED, and not evaluable before ADR-0141 F4 ───────────
+    # The spelling is checked here; the rule is not applied, because the engine
+    # records no country for a destination — ADR-0115 reserves `region` and
+    # `zone` and deliberately nothing else, and D5 forbids deriving one from the
+    # other. So a request that declares residency has every destination reported
+    # as INDETERMINATE, naming F4 as the phase that brings the data, instead of
+    # being reported as eligible under a rule nothing honoured. Remove the block
+    # to get a decision from F3 today.
     residency:
       continent: AF
       # ISO 3166-1 alpha-2, upper case.

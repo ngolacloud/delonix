@@ -141,7 +141,7 @@ fn local_only(volumes: impl IntoIterator<Item = (String, String)>) -> Vec<String
 /// same two functions the `node/v1` surface calls. This used to be a second
 /// implementation of those three rules and it had already drifted — its damaged-record
 /// error named neither the path nor the way out.
-fn load() -> Result<NodeRecord> {
+pub(crate) fn load() -> Result<NodeRecord> {
     node_meta::decode_read(std::fs::read(path()), &path())
 }
 
