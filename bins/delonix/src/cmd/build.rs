@@ -500,7 +500,7 @@ fn clone_rootfs(images: &ImageStore, src_rootfs: &str, id: &str) -> Result<Strin
 /// Copies a rootfs tree with its owners, modes and links: inside the mapped
 /// user namespace when there is one (see `mapped::cptree` for why a plain
 /// `cp -a` lost the owners a `RUN chown` had written), directly otherwise.
-fn copy_tree(src: &Path, dst: &Path) -> bool {
+pub(crate) fn copy_tree(src: &Path, dst: &Path) -> bool {
     let (s, d) = (src.to_string_lossy(), dst.to_string_lossy());
     match runtime::reexec_mapped(&["__cptree", &s, &d]) {
         Some(ok) => ok,

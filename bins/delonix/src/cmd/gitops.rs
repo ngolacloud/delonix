@@ -1913,9 +1913,9 @@ pub(crate) fn decide(changes: &[Change], spec: &GitOpsSourceSpec, own: &str) -> 
 // ---------------------------------------------------------------------------
 
 /// An exclusive, non-blocking lock on one source. Dropped, it is released.
-struct PassLock(#[allow(dead_code)] std::fs::File);
+pub(crate) struct PassLock(#[allow(dead_code)] std::fs::File);
 
-fn try_lock(path: &Path) -> Result<Option<PassLock>> {
+pub(crate) fn try_lock(path: &Path) -> Result<Option<PassLock>> {
     use std::os::unix::io::AsRawFd;
     let f = std::fs::OpenOptions::new()
         .create(true)
@@ -2472,6 +2472,60 @@ fn fetch_and_resolve(root: &Path, git: &Git, dir: &Path, rec: &SourceRecord) -> 
     if rec.spec.source.signed_commits_required {
         verify_signature(root, git, &mirror, &commit, rec)?;
     }
+    Ok(commit)
+}
+
+/// Fetches a `kind: Pipeline`'s `source` and checks its commit out into
+/// `workspace` (ADR-0137 F2), returning the commit.
+///
+/// The same path a pass takes, not a copy of it: the Pipeline's `source` IS
+/// this Kind's [`SourceSpec`], so the pinned host keys, the private `HOME`, the
+/// size ceiling and the signature check of `signedCommitsRequired` all apply to
+/// a pipeline's checkout exactly as they do to a pass. Only the `source` block is
+/// read; the `sync`/`safety` of the record built here are never consulted.
+///
+/// `dir` holds the mirror between runs (a fetch with `--depth=1` into an
+/// existing mirror moves only what changed).
+pub(crate) fn checkout_source(
+    root: &Path,
+    dir: &Path,
+    source: &SourceSpec,
+    namespace: &str,
+    name: &str,
+    workspace: &Path,
+) -> Result<String> {
+    let rec = SourceRecord {
+        namespace: namespace.to_string(),
+        name: name.to_string(),
+        spec: GitOpsSourceSpec {
+            source: source.clone(),
+            sync: SyncSpec::default(),
+            safety: SafetySpec::default(),
+            stack: None,
+            drift_policy: None,
+        },
+        labels: BTreeMap::new(),
+        annotations: BTreeMap::new(),
+    };
+    std::fs::create_dir_all(dir)?;
+    let (git, _files) = prepare_git(root, dir, &rec)?;
+    let commit = fetch_and_resolve(root, &git, dir, &rec)?;
+    std::fs::create_dir_all(workspace)?;
+    let work_tree = workspace.to_string_lossy().into_owned();
+    git.in_repo(
+        &dir.join("mirror.git"),
+        &[
+            "--work-tree",
+            &work_tree,
+            "checkout",
+            "--quiet",
+            "--force",
+            &commit,
+            "--",
+            ".",
+        ],
+        1 << 16,
+    )?;
     Ok(commit)
 }
 

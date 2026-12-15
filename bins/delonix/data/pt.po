@@ -37,8 +37,8 @@ msgstr "Pipeline '{name}', passo '{step}': depende de si próprio"
 msgid "Pipeline '{name}': the steps form a cycle: {cycle}"
 msgstr "Pipeline '{name}': os passos formam um ciclo: {cycle}"
 
-msgid "pipeline/{name}: created, {steps} steps, nothing runs yet (ADR-0137 F1)"
-msgstr "pipeline/{name}: criado, {steps} passos, ainda não corre nada (ADR-0137 F1)"
+msgid "pipeline/{name}: created, {steps} steps — applying runs nothing, `delonix pipeline run` does"
+msgstr "pipeline/{name}: criado, {steps} passos — aplicar não corre nada, `delonix pipeline run` corre"
 
 msgid "pipeline/{name}: updated, {steps} steps"
 msgstr "pipeline/{name}: actualizado, {steps} passos"
@@ -21968,3 +21968,99 @@ msgstr "  a VM {name} já está a correr"
 
 msgid "not published: no Pod of '{name}' declares the port the application listens on"
 msgstr "não publicado: nenhum Pod de '{name}' declara a porta em que a aplicação escuta"
+
+msgid "GitOpsSource {ns}/{target}, which Pipeline '{name}' proposes to — a Pipeline never applies, so with nothing to propose to it does not run (ADR-0137 D1)"
+msgstr "GitOpsSource {ns}/{target}, a quem a Pipeline '{name}' propõe — uma Pipeline nunca aplica, por isso sem nada a quem propor não corre (ADR-0137 D1)"
+
+msgid "Pipeline '{name}', step '{step}': a step name is lowercase letters, digits and '-', because it becomes part of the Job's name"
+msgstr "Pipeline '{name}', passo '{step}': o nome de um passo leva letras minúsculas, algarismos e '-', porque passa a fazer parte do nome do Job"
+
+msgid "Pipeline '{name}', step '{step}': cache path '{path}' must be a relative path inside the workspace, without '..'"
+msgstr "Pipeline '{name}', passo '{step}': o caminho de cache '{path}' tem de ser relativo e dentro do workspace, sem '..'"
+
+msgid "Pipeline '{name}', step '{step}': no image — a default runner image arrives with phase F7, so every step names its image"
+msgstr "Pipeline '{name}', passo '{step}': sem imagem — uma imagem de runner por omissão chega com a fase F7, por isso cada passo nomeia a sua imagem"
+
+msgid "Pipeline '{name}', step '{step}': no run — F2 executes 'run:' steps; the image, scan, admit and publish steps arrive with F4"
+msgstr "Pipeline '{name}', passo '{step}': sem run — a F2 executa passos 'run:'; os passos image, scan, admit e publish chegam com a F4"
+
+msgid "Pipeline '{name}', step '{step}': the step's container would be named with {n} characters and a name takes at most 63 — shorten the pipeline or the step name"
+msgstr "Pipeline '{name}', passo '{step}': o contentor do passo ficaria com um nome de {n} caracteres e um nome leva no máximo 63 — encurta o nome da pipeline ou do passo"
+
+msgid "Pipeline '{name}': propose.to is '{to}' — it must name a GitOpsSource, as GitOpsSource/<name> (ADR-0137 D1)"
+msgstr "Pipeline '{name}': o propose.to é '{to}' — tem de nomear um GitOpsSource, como GitOpsSource/<nome> (ADR-0137 D1)"
+
+msgid "Pipeline '{name}': workspace.size '{size}' is not a size (e.g. 8Gi)"
+msgstr "Pipeline '{name}': o workspace.size '{size}' não é um tamanho (p. ex. 8Gi)"
+
+msgid "cache hit"
+msgstr "da cache"
+
+msgid "could not restore the cached workspace from {path}"
+msgstr "não foi possível repor o workspace em cache a partir de {path}"
+
+msgid "exited {code}"
+msgstr "saiu com {code}"
+
+msgid "last run {result}, {n} step(s)"
+msgstr "última corrida {result}, {n} passo(s)"
+
+msgid "pipeline {ns}/{name} is already running — one run at a time"
+msgstr "a pipeline {ns}/{name} já está a correr — uma corrida de cada vez"
+
+msgid "pipeline/{name}: removing {pod}, left by an earlier run that did not finish"
+msgstr "pipeline/{name}: a remover {pod}, deixado por uma corrida anterior que não terminou"
+
+msgid "pipeline/{ns}.{name}: run {run} failed at step '{step}': {why} — the log is {log}"
+msgstr "pipeline/{ns}.{name}: a corrida {run} falhou no passo '{step}': {why} — o log está em {log}"
+
+msgid "pipeline/{ns}.{name}: run {run} of {commit}, {n} step(s)"
+msgstr "pipeline/{ns}.{name}: corrida {run} de {commit}, {n} passo(s)"
+
+msgid "pipeline/{ns}.{name}: run {run} succeeded, {hits} of {n} step(s) from the cache — nothing was proposed to {to}: the release record arrives with phase F4"
+msgstr "pipeline/{ns}.{name}: a corrida {run} passou, {hits} de {n} passo(s) da cache — nada foi proposto a {to}: o registo de release chega com a fase F4"
+
+msgid "ran, exit 0"
+msgstr "correu, saída 0"
+
+msgid "secret '{name}', named in secretFiles"
+msgstr "segredo '{name}', nomeado em secretFiles"
+
+msgid "skipped: it needs {steps}, which did not succeed"
+msgstr "saltado: precisa de {steps}, que não passou"
+
+msgid "stopped at safety.timeout, before it exited"
+msgstr "parado no safety.timeout, antes de sair"
+
+msgid "the workspace grew past workspace.size ({limit} bytes)"
+msgstr "o workspace passou o workspace.size ({limit} bytes)"
+
+msgid "Pipelines: run one now (ADR-0137)"
+msgstr "Pipelines: correr uma agora (ADR-0137)"
+
+msgid "Pipelines: run one now (ADR-0137).\n\nA pipeline is declared with `kind: Pipeline` and `stack apply`; `pipeline run` checks its source out, runs its steps as Jobs in `needs` order on an ephemeral workspace, records the run and exits. It never applies: what it produces is proposed to a GitOpsSource, and that pass applies."
+msgstr "Pipelines: correr uma agora (ADR-0137).\n\nUma pipeline declara-se com `kind: Pipeline` e `stack apply`; `pipeline run` faz o checkout da fonte, corre os passos como Jobs pela ordem de `needs` num workspace efémero, regista a corrida e sai. Nunca aplica: o que produz é proposto a um GitOpsSource, e é essa passagem que aplica."
+
+msgid "Run a pipeline now: check its source out, run its steps in `needs` order, record the run"
+msgstr "Correr uma pipeline agora: checkout da fonte, os passos pela ordem de `needs`, a corrida registada"
+
+msgid "Run a pipeline now: check its source out, run its steps in `needs` order, record the run.\n\nEach step runs as a `kind: Job` named `<pipeline>-<run>-<step>` on an ephemeral workspace mounted at /workspace; a step whose image, command, secret names and incoming workspace are unchanged is answered from the cache. The run is recorded under <root>/pipelines/<ns>.<name>/runs/ with its log, secret values redacted. Nothing is applied (ADR-0137 D1)."
+msgstr "Correr uma pipeline agora: checkout da fonte, os passos pela ordem de `needs`, a corrida registada.\n\nCada passo corre como um `kind: Job` com o nome `<pipeline>-<run>-<step>` num workspace efémero montado em /workspace; um passo cuja imagem, comando, nomes de segredos e workspace de entrada não mudaram vem da cache. A corrida fica registada em <root>/pipelines/<ns>.<name>/runs/ com o seu log, com os valores dos segredos redigidos. Nada é aplicado (ADR-0137 D1)."
+
+msgid "The pipeline's name"
+msgstr "O nome da pipeline"
+
+msgid "The pipeline's namespace"
+msgstr "O namespace da pipeline"
+
+msgid "run a pipeline now: its steps as Jobs, in needs order"
+msgstr "corre uma pipeline agora: os passos como Jobs, pela ordem de needs"
+
+msgid "what it is, and how its last run went"
+msgstr "o que é, e como correu a última corrida"
+
+msgid "check the source out, run every step, record the run, then exit"
+msgstr "faz o checkout da fonte, corre cada passo, regista a corrida e sai"
+
+msgid "a pipeline in the default namespace"
+msgstr "uma pipeline no namespace default"

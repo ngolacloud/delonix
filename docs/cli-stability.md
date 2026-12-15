@@ -555,6 +555,12 @@ networkDefaults:
   the source is declared with `stack apply`, like any other Kind. The record and the
   state of each pass in `$DELONIX_ROOT/gitops/` are internal state (read
   with `gitops status -o json`, never from disk).
+* **`pipeline`** (`run`, ADR-0137 F2) — new group, NOT stable. Acts on a
+  `kind: Pipeline` that already exists; the pipeline is declared with `stack
+  apply`. The run records under `$DELONIX_ROOT/pipelines/<ns>.<name>/runs/` and
+  the step cache entries in `build-cache/` are internal state — their shape may
+  change while F3 (`status`, `suspend`, `resume`) and F4 (the release record)
+  are built.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
   `runc`-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of `runc`/`crun`. New and EXPERIMENTAL surface — the

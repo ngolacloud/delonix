@@ -275,7 +275,7 @@ help for every command, the Kinds and their fields, and a cheatsheet.
      - Networking
    * - ``app`` · ``cluster``
      - Clusters
-   * - ``explain`` · ``api-resources`` · ``apply`` · ``plan`` · ``wait`` · ``manifest`` · ``diff`` · ``drift`` · ``migrate`` · ``stack`` · ``compose`` · ``gitops``
+   * - ``explain`` · ``api-resources`` · ``apply`` · ``plan`` · ``wait`` · ``manifest`` · ``diff`` · ``drift`` · ``migrate`` · ``stack`` · ``compose`` · ``gitops`` · ``pipeline``
      - Declarative
    * - ``get`` · ``describe`` · ``delete``
      - Resources
