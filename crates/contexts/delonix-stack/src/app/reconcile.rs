@@ -370,6 +370,26 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // this arm the Kind would be create-only in SILENCE, which is the defect
         // `kind: Node` had and the parity test could not see.
         k::PIPELINE => &["mode", "proposeTo", "steps"],
+        // ADR-0141. Every reconciled field of a ComputePlacement is bookkeeping
+        // on the record for the same reason as a Pipeline's: the Kind decides
+        // and never creates (D1(a)), so there is nothing live anywhere for a
+        // changed field to reconfigure. An edited destination list or latency
+        // budget is answered by re-measuring at the next apply — from F3 on —
+        // and in F1 by rewriting the record. Without this arm the Kind would be
+        // create-only in SILENCE, which the parity test is there to catch.
+        //
+        // The names are the RECORD's compared fields
+        // (`RECONCILED_COMPUTE_PLACEMENT_FIELDS`), not the spec's blocks — a hot
+        // field has to be one of the compared ones or nothing ever reports it as
+        // changed, which `hot_fields_are_a_subset_of_the_compared` refuses.
+        //
+        // `targetKind` and `targetRef` are NOT hot. They name the resource the
+        // decision was made ABOUT; pointing them somewhere else makes the
+        // evidence in the record evidence about a different resource, with its
+        // own CPU and memory request, so a headroom reading taken for the old
+        // one would be reported as if it answered the new one. That is a
+        // `Replace`, and D9 is the text it has to print.
+        k::COMPUTE_PLACEMENT => &["strategy", "destinations"],
         k::VOLUME => &["quota", "alertPct", "reclaimPolicy", "labels"],
         // `objectstorage::converge_doc` re-materializes WHOLE, so the fields
         // that are bookkeeping on the record — the endpoint a consumer reads,

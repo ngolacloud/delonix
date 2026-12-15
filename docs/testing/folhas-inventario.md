@@ -41,7 +41,7 @@
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **18** | 0 | 5 | 13 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
-| kinds | **175** | 40 | 95 | 8 | 28 | 4 | `kinds.rs` `FACTS` — 35 kinds × 5 verbs |
+| kinds | **180** | 40 | 100 | 8 | 28 | 4 | `kinds.rs` `FACTS` — 36 kinds × 5 verbs |
 | **total** | **712** | **355** | **216** | **60** | **65** | **16** | — |
 
 <!-- folhas:counts:end -->

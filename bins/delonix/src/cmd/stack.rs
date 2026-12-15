@@ -447,6 +447,7 @@ pub(crate) fn desired_of(
                 k::SECRET => super::secret::desired(doc)?,
                 k::CONFIG => super::config_kind::desired(doc)?,
                 k::PIPELINE => super::pipeline::desired(doc)?,
+                k::COMPUTE_PLACEMENT => super::compute_placement::desired(doc)?,
                 k::SERVICE => super::service::desired(doc)?,
                 k::IPPOOL => super::ippool::desired(doc)?,
                 k::IP_ADDRESS => super::ipaddress::desired(doc)?,
@@ -513,6 +514,7 @@ pub(crate) fn actual_of(docs: &[manifest::ManifestDoc]) -> Result<Vec<reconcile:
     out.extend(super::secret::actual()?);
     out.extend(super::config_kind::actual()?);
     out.extend(super::pipeline::actual()?);
+    out.extend(super::compute_placement::actual()?);
     out.extend(super::service::actual()?);
     out.extend(super::ippool::actual()?);
     out.extend(super::ipaddress::actual()?);
@@ -996,6 +998,10 @@ pub(crate) fn compared_fields_table() -> Vec<(&'static str, &'static [&'static s
         (k::SECRET, super::secret::RECONCILED_SECRET_FIELDS),
         (k::CONFIG, super::config_kind::RECONCILED_CONFIG_FIELDS),
         (k::PIPELINE, super::pipeline::RECONCILED_PIPELINE_FIELDS),
+        (
+            k::COMPUTE_PLACEMENT,
+            super::compute_placement::RECONCILED_COMPUTE_PLACEMENT_FIELDS,
+        ),
         (k::SERVICE, super::service::RECONCILED_SERVICE_FIELDS),
         (k::IPPOOL, super::ippool::RECONCILED_IPPOOL_FIELDS),
         (
@@ -1924,6 +1930,7 @@ fn presence(
         // is status and deliberately not part of "is it there".
         k::GATEWAY => super::tunnel::presence_of(name),
         k::GITOPS_SOURCE => super::gitops::presence_of(doc),
+        k::COMPUTE_PLACEMENT => super::compute_placement::presence_of(doc),
         _ => ("?".into(), super::po::t("unsupported kind").into()),
     }
 }
@@ -2973,6 +2980,21 @@ const LAYERS: &[Layer] = &[
         kind: k::GITOPS_SOURCE,
         icon: "🔁",
     },
+    // ADR-0141, after even the pull source: a `ComputePlacement` DECIDES and
+    // never creates (D1(a)), so nothing in any layer above waits on it and it
+    // waits on nothing below. Its `target.manifestRef` points at a FILE, not at
+    // a document of this manifest, so it makes no reference edge either — which
+    // is why a row at the end cannot reorder an older one.
+    //
+    // This row is not optional decoration. `apply_order_for` derives the order
+    // from this slice alone, so a Kind with `in_stack: true` and no row here is
+    // never a step: `apply` prints nothing, exits 0, writes no record, and
+    // stores a revision saying `"ok": true`. Measured 2026-12-14 against
+    // `kind: Pipeline`, which is in exactly that state on develop.
+    Layer {
+        kind: k::COMPUTE_PLACEMENT,
+        icon: "🧭",
+    },
 ];
 
 /// The index of a layer in [`LAYERS`], or `None` for a Kind that is not a layer of
@@ -3233,6 +3255,7 @@ fn apply_layer(kind: &str, docs: &[manifest::ManifestDoc], base: &std::path::Pat
         k::SECRET => super::secret::apply(docs, base),
         k::CONFIG => super::config_kind::apply(docs, base),
         k::PIPELINE => super::pipeline::apply(docs, base),
+        k::COMPUTE_PLACEMENT => super::compute_placement::apply(docs),
         k::NETWORK => super::network::apply(docs),
         k::NETWORK_ROUTE => super::netroute::apply(docs),
         k::NETWORK_ZONE => super::network_zone::apply(docs),
@@ -3564,6 +3587,7 @@ fn destroy_one(kind: &str, name: &str) -> Result<()> {
         k::NETWORK_ACCESS_RULE => super::network_access_rule::remove_for_replace(name),
         k::NETWORK_GATEWAY => super::network_gateway::remove_for_replace(name),
         k::NETWORK_ZONE => super::network_zone::remove_for_replace(name),
+        k::COMPUTE_PLACEMENT => super::compute_placement::remove_for_replace(name),
         k::SYSTEM_CONTAINER => super::system_container::remove_for_replace(name),
         k::GITOPS_SOURCE => super::gitops::remove_for_replace(name),
         // Unreachable: the guard above already refused everything outside
@@ -4111,6 +4135,9 @@ fn stamp_all(
             k::NETWORK_ROUTE => super::netroute::stamp(&d.name, stack, &d.fields, protected),
             k::SERVICE => super::service::stamp(&d.name, stack, &d.fields, protected),
             k::GITOPS_SOURCE => super::gitops::stamp(&d.name, stack, &d.fields, protected),
+            k::COMPUTE_PLACEMENT => {
+                super::compute_placement::stamp(&d.name, stack, &d.fields, protected)
+            }
             k::NETWORK_GATEWAY => {
                 super::network_gateway::stamp(&d.name, stack, &d.fields, protected)
             }
@@ -5921,7 +5948,7 @@ mod tests {
         }
         // Asserted so the loop cannot pass by iterating nothing: a `filter` that
         // stopped matching would make every assertion above vacuous.
-        assert_eq!(seen, 5, "the table stopped declaring the measured losses");
+        assert_eq!(seen, 6, "the table stopped declaring the measured losses");
 
         // And the sentence that carries them. The `\` continuation in the literal
         // collapses to a single space, which is what the msgid has to spell.
@@ -7574,6 +7601,12 @@ spec: {}
             k::GATEWAY,
             k::NODE,
             k::GITOPS_SOURCE,
+            // ADR-0141, appended and never inserted: a row moved inside this
+            // list changes the order live manifests are applied in, and a row at
+            // the END cannot. A `ComputePlacement` makes no reference edge (its
+            // `target.manifestRef` names a file, not a document of the manifest),
+            // so nothing pulls it up and it pulls nothing down.
+            k::COMPUTE_PLACEMENT,
         ]
     }
 
