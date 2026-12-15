@@ -7,9 +7,11 @@
   examples above as its tests — see the second 2026-12-15 addendum; and **F4a built the catalogue
   as data and made residency evaluable** — the hole F2 left and F3 named is closed, a country now
   comes from the operator's inventory or from the catalogue of D7, and the intersection of the
-  project's policy and the request's is taken before any destination is read. **F4b (the read
-  adapter against a documented regional-capacity API) is to build**, and until it is, the external
-  offers answer states that no offer is verifiable rather than simulating one. **D1 decided: (a), the Kind decides and never creates**, which is
+  project's policy and the request's is taken before any destination is read. **F4b built the read adapter**: only
+  `GET` exists in it, nothing of the request crosses the wire because the comparison is local, an
+  operator in a forbidden country is excluded without being asked, and nothing the release ships
+  can be dialled at all — a test proves it by panicking if a call is made. **F4 is complete; F5 is
+  out of scope by D1.** **D1 decided: (a), the Kind decides and never creates**, which is
   what keeps ADR-0114 D1 and both guardrails intact with no successor needed, and what removes
   the whole recovery protocol of the ask rather than leaving it unbuilt. F5 is **out of scope by
   that decision** and is kept below only as the record of what (b) would have cost. D2 to D10 are
@@ -469,7 +471,7 @@ see. The row above is not complete until `hot_fields` has its entry.
 | **F2** | Destinations and headroom (D3, D6): trusted contexts, per-cluster and per-namespace authorization, alias collapsing by verified identity, parallel reads with bounded timeouts, the per-node residual-fraction score, every exclusion with its reason, in a table and in versioned JSON. | The ask's A/B/C example: A excluded for fragmentation, B chosen at 50 % against C's 25 %. Insufficient RBAC, an expired inventory, a changed quota and an indeterminate constraint each exclude with a named reason and never with a guess. |
 | **F3** | Latency (D4, D5): the probe, the p95 at `ceil(0.95 × N)`, the failure ratio, the window and the expiry, the three strategies, the origin resolved from ADR-0115's vocabulary. | The 12/20/22 ms scenario under both strategies. An unavailable origin, an expired baseline, insufficient samples, a tie, and the lowest latency sitting in a forbidden country each refuse selection-by-latency rather than degrading to an estimate. |
 | **F4a** | The catalogue as **data** (D7): the file, its provenance and validity, the operator-supplied inventory fallback, and residency evaluated from them — the intersection of the project's policy and the request's, taken before any destination is read. | A destination in a forbidden country is excluded with the country and the file it was read from, and still carries its measurement; a country that is not established is indeterminate, never eligible; an empty intersection refuses the request. A catalogue failure leaves the local decision unchanged, and where no offer is verifiable, it is stated. |
-| **F4b** | One read adapter against a documented regional-capacity API, the evidence grading of D7 over what it returns, and the written procedure for adding an operator. | Captured calls show zero writes and zero private data. Suggestions appear with no eligible destination present. |
+| **F4b** | One read adapter against a documented regional-capacity API, the evidence grading of D7 over what it returns, and the written procedure for adding an operator. | Captured calls show zero writes and zero private data — structurally: the fetch trait has no verb but `GET`, and the comparison against the ask is local, so no figure of the request leaves the machine. Suggestions appear with no eligible destination present, because the renderer does not read the local outcome. |
 | ~~**F5**~~ | **Out of scope: D1 was decided (a).** Kept as the record of what (b) would have required, not as work. The actuation and the whole recovery protocol of the ask — the intent, the request id, the hash and the idempotency key persisted atomically before the first write; reconciliation in the same tenant and region after an ambiguous answer, never a blind retry and never another cloud; partial resources reported and volumes with data preserved. The **automatic choosing** half needs its own ADR superseding ADR-0114 D1 first; the **writing** half does not, and a provider for a named cloud is its own ADR about that provider's contract. | Does not start before D1. A concurrent double apply, a restart and a timeout after acceptance each leave one logical instance or `UNKNOWN` until reconciliation — never two. |
 
 Each new CLI leaf needs its four records in the documentation gates, and `docs/testing/folhas.tsv`
@@ -804,3 +806,135 @@ names, so the same verdict governs them by construction. A **backup destination 
 bucket in another country, say — is not expressible in this document at all, so there is nothing
 here to intersect it with: it is reported as a gap, as the rule above the D7 bullets requires,
 and not as satisfied.
+
+## Addendum, 2026-12-15 — F4b: the read adapter, and the rung that stays empty
+
+**One design decision makes this phase's gate provable instead of promised.** The gate is
+«captured calls show zero writes and zero private data», which is a property of the protocol and
+not of care taken while writing it, so it is built in:
+
+- **Only `GET` exists.** The `Fetch` trait has no other method. There is no code path in the
+  adapter that can issue a `POST`, `PUT`, `PATCH` or `DELETE`, under any flag — D7's «no write
+  operation against any provider, under any flag» is enforced by the **absence of the verb**, not
+  by a branch that declines to use it. A reviewer checks one file, whole.
+- **Nothing of the request is sent.** The adapter reads the operator's *published* instance types
+  and compares them **locally** against the ask. Asking «do you have 500m of CPU and 512Mi» would
+  have been shorter, and the figures of a customer's workload would leave the machine. They do
+  not. What crosses the wire is one URL path, and the capture asserts that the manifest, the
+  image, the namespace, the context names and the figures appear in no call.
+- **Redirects are not followed.** A redirect is where a read turns into a request to somewhere
+  the catalogue never named; this tree already shipped that defect once, in the proxmox client.
+
+**What it reads, and why that grade and no higher.** The documented, unauthenticated half of an
+OpenStack-compatible compute API: the version document and `flavors/detail`. Those are *listed
+instance types*, which D7 grades **capacity unconfirmed** — a flavour that fits the ask proves the
+operator **sells** a shape that would hold it, and proves nothing about whether one is free. The
+suggestion is the **smallest** type that holds the **whole** request, for the reason D6 requires
+it of a node: a request is not satisfied by two instances that each hold half of it, and capacity
+spread across several is never summed. A resource the operator does not publish — a GPU against a
+list of vcpus and ram — is not a resource it has, so the type does not hold the request; the
+branch that ignores what it does not understand would recommend a CPU-only shape for a GPU
+workload.
+
+**The rung that was dead, and what made it live.** `clippy` reported `Grade::Recommended` as never
+constructed — the **sixth** instance of this ADR's recurring defect, and the same choice as every
+time before it: honour the thing rather than allow the warning. D7's `recommended` needs
+«explicit, recent, sufficient availability», and **no documented public endpoint serves that
+unauthenticated** — an account quota is a ceiling and a price list is a price list, and D7 grades
+both as unconfirmed. The one input that can be all of those things is an operator's own **dated
+availability declaration**, which is now a field of a catalogue entry with its `declaredOn`,
+`validUntil`, capacity and **source**. It reaches `recommended` only when it is all four things at
+once, and each one missing drops it a rung by name:
+
+| missing | grade | why it is not the rung below |
+|---|---|---|
+| recent (past `validUntil`, or a validity that is not a date) | **unknown**, with both dates | an expired figure must not read as «no offer», and must not read as if it still held |
+| explicit (no `source`) | **unknown** | a figure with no provenance is not explicit; it is a number |
+| sufficient | **excluded**, naming the figure | the operator answered, and the answer was no — that is not an unknown |
+| silent about a resource the request needs | **unknown**, naming the resource | a resource not declared is not a resource available, and it is not a zero either |
+
+A declaration is checked **before** the network read, because it is a declaration and not a
+measurement of ours — and because a figure the operator published makes the flavour list
+redundant. It is still not a reservation and still not an authorization, and the printed answer
+says so in as many words.
+
+**Nothing the release ships can be dialled, and a test holds that shut.** Every shipped operator
+has no endpoint and no declaration, so `consult_all` over the shipped catalogue reaches the
+network zero times — proved by a fetcher that *panics if it is called*. That assertion is what
+stops a future entry from quietly acquiring a URL nobody verified.
+
+**Residency still comes first.** D7 puts it «before any consultation», so an operator in a
+forbidden country — or one whose country was never determined, which is never read as an allowed
+one — is excluded **without being asked**, and the same panicking fetcher proves no call was made.
+
+**The suggestions appear with no eligible destination present**, which is the gate's other half.
+`render` does not read the local outcome at all, which is how that is guaranteed rather than
+remembered: a suggestion withheld because nothing local was eligible would be hidden in the one
+case the reader most needs it.
+
+**Captured on the wire, 2026-12-15.** A local server that records every request — and that
+answers `405` to any method but `GET`, so a write would show rather than fail quietly — was put
+behind a catalogue entry of its own, and the apply run against it:
+
+```
+pedidos capturados: 2
+   GET /v2.1/              | corpo: ''
+   GET /v2.1/flavors/detail | corpo: ''
+métodos: ['GET']
+fugas do pedido: nenhuma
+cabeçalhos: ['accept', 'host']
+```
+
+Two reads, no body, and none of `erp`, `nginx`, `apps`, `prod-ao`, `500`, `512`, `cpu`, `memory`,
+`ao-lda-1`, `Pod` or `AO` anywhere in the method, path or body. Two headers, neither of which
+names this machine or its operator.
+
+**The live run found a defect of this phase's own, and it is the kind that reads as a
+measurement.** The first run reported «no published instance type holds the whole request (3
+read)» for a request of 500m of CPU and 512Mi against three perfectly adequate flavours. The cause
+was `pods: 1` in the ask: `pods` is the engine's own count of a node's pod slots, which Kubernetes
+publishes in `allocatable` and which **no operator sells**, so comparing it against a flavour list
+is a category error. It is now named as *not compared*, with the reason, in the printed answer —
+and the extended-resource case is deliberately NOT folded into it: `nvidia.com/gpu` is a resource
+an operator can sell and does not publish here, so a type that cannot show it does not hold the
+request. The two must not collapse, and a test pins both.
+
+**The catalogue is configurable, which D7's own wording asked for and F4a did not deliver.** «A
+configurable catalogue», says the decision; F4a compiled one in and read nothing else. An
+operator's own `<root>/africa-cloud-catalogue.json` now wins over the shipped entries, a file that
+exists and does not parse is an **error** rather than a silent fall back to entries the operator
+did not choose, and the printed provenance names **which** file answered — a reader who cannot
+tell the shipped entries from their own cannot check either.
+
+### The procedure for adding an operator
+
+Required by the F4b row, and written here because `docs/` is not a path this work may add to.
+Every step is a thing to **measure**, not to assert:
+
+1. **Reach the endpoint from outside the operator's network** and record what happened, verbatim,
+   with the date — a connection refused, a TLS chain that does not verify, an HTTP status. The two
+   entries that ship today are exactly this, and nothing more.
+2. **Find the API contract in the operator's own documentation.** A landing page is not a
+   contract. If none is discoverable, the entry carries `PROVIDER_API_UNVERIFIED` with what is
+   missing, `endpoints: []`, and stops here — it will never be dialled.
+3. **Confirm the contract is readable unauthenticated** for the version document and
+   `flavors/detail`. If it is not, the entry stops at step 2: F4b holds no credential, because
+   authentication is by reference (D7) and there is nothing here to authenticate with.
+4. **Record the regions**, each with its country and the values a cluster's region label takes
+   (`clusterRegions`). This is what F4a resolves a country by, so an unmeasured guess here places
+   a workload in a country the policy was never shown.
+5. **Set `country` only from something measured** — the two shipped entries derive it from the
+   ccTLD of the endpoint that was checked, and say so in `countrySource`. An operator whose
+   country was not determined carries `null`, and a residency policy then excludes it rather than
+   assuming it local.
+6. **Distinguish an African operator from a multinational with a region in Africa** in
+   `multinational`. The order of the printed answer is the only place that distinction is visible
+   to a reader who does not read the JSON.
+7. **Set `validUntil`** and treat the file as expiring. Past it, every entry is reported unknown
+   and **nothing is dialled**: reading an endpoint recorded under figures nobody has rechecked
+   would treat the expiry as a formality.
+8. **Add an availability declaration only if the operator supplied one**, with its own date and
+   source. Never one derived from a price list, a quota or a flavour — those are the rung below,
+   and promoting them is the one thing D7 forbids outright.
+9. **No operator is ever favoured by name.** The order is local-first and then by id; there is no
+   other ranking, and there is no field that could carry one.
