@@ -477,6 +477,29 @@ pub(crate) fn no_logs_hint(name: &str, path: &std::path::Path, err: &std::io::Er
 /// sentence) and the CLASS (exit **4**, *does not exist* — a payload can read
 /// perfectly while the variant is `Invalid` and the exit is 1, which is what
 /// `net tunnel describe`/`rm` did).
+/// Reads a signature public key, saying WHICH flag and WHICH file when it
+/// cannot.
+///
+/// `std::fs::read_to_string(key)?` alone gave `I/O error: No such file or
+/// directory (os error 2)` — no path, no flag, rc=74 — for a path the user had
+/// just typed on the command line. Measured 2026-12-15 at all three CLI sites
+/// that read one (`image pull --verify`, `image verify <PEM>` — positional
+/// there, hence the free-form label — and the
+/// `vm image pull --verify` ADR-0017 added). `delonix-scanner`'s admission
+/// already did this properly (`TrustPolicyError::KeyUnreadable`), which is what
+/// made the bare reads read as an oversight rather than a convention.
+///
+/// Shared from here, parameterised by the flag's own spelling, so the three
+/// cannot drift — the rule `LogsArgs`/`KillArgs` follow for shared flags.
+pub(crate) fn read_verify_key(flag: &str, key: &std::path::Path) -> Result<String> {
+    std::fs::read_to_string(key).map_err(|e| {
+        Error::Invalid(format!(
+            "{flag} {}: cannot read the public key: {e}",
+            key.display()
+        ))
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn assert_reads_as_a_noun(e: &Error) {
     let rendered = e.to_string();

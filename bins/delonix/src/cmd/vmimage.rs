@@ -770,6 +770,17 @@ pub enum VmImageCmd {
         /// `delonix` engine, rootless-ready) instead of the Kubernetes one.
         #[arg(long)]
         no_k8s: bool,
+        // ADR-0017 writes this flag `--pubkey`. That name does not exist: the
+        // sibling it is meant to match is `image pull --verify <PEM>`, and
+        // following the ADR's letter would give the same idea two spellings on
+        // two commands. The ADR's decision — cosign, reusing the container
+        // check, opt-in — is what is honoured here.
+        /// Verify the cosign signature with this public key (PEM) AFTER the
+        /// pull, and fail if it does not match. Without this, a pull is not
+        /// authenticated beyond the registry's own digest — and a VM image is
+        /// the widest-blast-radius artefact this project publishes (ADR-0017).
+        #[arg(long, value_name = "PEM")]
+        verify: Option<std::path::PathBuf>,
     },
     /// List the tags available in a remote OCI repository.
     ///
@@ -933,6 +944,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             source,
             name,
             no_k8s,
+            verify,
         } => {
             // BUG FIXED HERE, found live, back when this was still two
             // separate CLI definitions: this is the shared engine command,
@@ -953,7 +965,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 Some(s) => resolve_official_ref(&s)?,
                 None => default_pull_source(no_k8s).to_string(),
             };
-            cmd_pull(&store, &src, name)
+            cmd_pull(&store, &src, name, verify.as_deref())
         }
         VmImageCmd::LsRemote { source, no_k8s } => match source {
             // A bare name resolves against the official catalogue, so
@@ -2541,7 +2553,12 @@ pub(crate) fn cmd_convert(
     Ok(())
 }
 
-pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>) -> Result<()> {
+pub(crate) fn cmd_pull(
+    store: &VmImageStore,
+    source: &str,
+    name: Option<String>,
+    verify: Option<&std::path::Path>,
+) -> Result<()> {
     // Per-layer progress (the golden is hundreds of MB), the container
     // pull's `docker pull`-style block: one line per layer of the artifact
     // — the qcow2, and the kernel and initrd of a direct-boot image — each
@@ -2581,6 +2598,22 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
             return Err(e.into());
         }
     };
+    // Verify AFTER the pull, exactly as `image pull --verify` does and for the
+    // same reason: the cosign signature lives in a tag ALONGSIDE the artefact in
+    // the registry, so it cannot be checked before fetching it. On failure the
+    // command fails and the image stays on disk — whoever asked for `--verify`
+    // now knows it is untrusted, and removing it would also remove the evidence.
+    if let Some(key) = verify {
+        let pem = super::util::read_verify_key("--verify", key)?;
+        let digest = delonix_oci::verify_signature_at(&state_root(), source, &pem)?;
+        println!(
+            "{}",
+            super::po::tf(
+                "valid signature for {reference} ({digest})",
+                &[("reference", source), ("digest", &digest)],
+            )
+        );
+    }
     let annotations = pulled.annotations;
     let boot = match pulled_boot(&annotations, &extras) {
         Ok(b) => b,

@@ -1831,9 +1831,23 @@ fn transfer_client() -> Result<reqwest::blocking::Client> {
 }
 
 pub fn registry_client(store: &ImageStore, reference: &str) -> Result<RegistryClient> {
+    // The store is read for ONE thing here — `auth::lookup(store.root(), …)` —
+    // so everything this client does works just as well from a bare root. VM
+    // images live in a `VmImageStore`, not this one, and they already reach the
+    // registry through root-taking entry points (`list_remote_tags`,
+    // `pull_oci_artifact_layers_to_files`). Hence the split, kept as ONE
+    // definition with this as its wrapper: ADR-0017 needs the signature check
+    // from the VM side, and `verify_signature`'s other callers (including
+    // `delonix-scanner`'s admission) still hold an `ImageStore`.
+    registry_client_at(store.root(), reference)
+}
+
+/// [`registry_client`] from a bare state root — the half that does not need an
+/// `ImageStore`, which is all of it. See that function on why the pair exists.
+pub fn registry_client_at(root: &std::path::Path, reference: &str) -> Result<RegistryClient> {
     let (host, repo, refr) = parse_reference(reference);
     let http = transfer_client()?;
-    let creds = crate::auth::lookup(store.root(), &host);
+    let creds = crate::auth::lookup(root, &host);
     Ok(RegistryClient {
         inner: Client {
             http,

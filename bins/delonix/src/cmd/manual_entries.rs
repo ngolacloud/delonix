@@ -1586,8 +1586,9 @@ pub static ENTRIES: &[Entry] = &[
             ("the Kubernetes-free golden instead: the same base with `delonix` on board and rootless already set up", "delonix vm image pull --no-k8s"),
             ("a specific published version", "delonix vm image pull ghcr.io/ngolacloud/delonix-vm-k8s:1.34"),
             ("under a local name of your own, so `vm create --disk base` finds it", "delonix vm image pull ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04 --name base"),
+            ("refuse the image unless it carries a cosign signature made by this key", "delonix vm image pull --verify cosign.pub ghcr.io/ngolacloud/delonix-vm-k8s:1.37"),
         ],
-        see_also: &["vm image ls-remote", "vm image ls", "vm create", "cluster kubeadm"],
+        see_also: &["vm image ls-remote", "vm image ls", "vm create", "cluster kubeadm", "image verify"],
     },
     Entry {
         path: "vm image push",
