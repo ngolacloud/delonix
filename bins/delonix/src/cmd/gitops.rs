@@ -1070,11 +1070,62 @@ pub fn spec_with_defaults(doc: &ManifestDoc) -> Result<serde_yaml::Value> {
 // The timer
 // ---------------------------------------------------------------------------
 
+/// Whose timer a pair of units is. A `kind: Pipeline` (ADR-0137 F3) borrows
+/// this timer's shape exactly — one oneshot pass, fired one interval after the
+/// previous one ended, nothing resident — so the two share the code that writes,
+/// arms and removes the units, and differ only in the command a fire runs, the
+/// unit names and what a missing systemd is told to do instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimerOwner {
+    /// A `kind: GitOpsSource` with `sync.automated` (ADR-0021).
+    GitOps,
+    /// A `kind: Pipeline` (ADR-0137 D3: the trigger is this timer, and only it).
+    Pipeline,
+}
+
+impl TimerOwner {
+    /// The word in the unit name and at the head of every message.
+    fn word(self) -> &'static str {
+        match self {
+            TimerOwner::GitOps => "gitops",
+            TimerOwner::Pipeline => "pipeline",
+        }
+    }
+
+    /// The unit `Description=`.
+    fn title(self) -> &'static str {
+        match self {
+            TimerOwner::GitOps => "GitOps",
+            TimerOwner::Pipeline => "pipeline",
+        }
+    }
+
+    /// What one fire runs: ONE pass, which exits.
+    ///
+    /// A pipeline's fire carries `--if-moved`: a timer that ran every step
+    /// again on every interval would fill `retention.runs` with runs of the
+    /// same commit within the hour, and push the run worth reading out of it.
+    fn exec_args(self, namespace: &str, name: &str) -> String {
+        match self {
+            TimerOwner::GitOps => format!("gitops reconcile {name} --namespace {namespace}"),
+            TimerOwner::Pipeline => {
+                format!("pipeline run {name} --namespace {namespace} --if-moved")
+            }
+        }
+    }
+
+    /// `delonix-<word>-<namespace>.<name>`, without the suffix.
+    pub(crate) fn unit_base(self, namespace: &str, name: &str) -> String {
+        format!("delonix-{}-{namespace}.{name}", self.word())
+    }
+}
+
 /// `delonix-gitops-<namespace>.<name>`. The prefix is the ADR's decision 6:
 /// `delonix-` alone once matched `delonix-cri.service`. The `.` cannot occur in
-/// either part (both are DNS labels), so two sources never share a unit.
+/// either part (both are DNS labels), so two sources never share a unit — and
+/// the `gitops-` word keeps a source and a pipeline of the same name apart.
 pub(crate) fn unit_base(namespace: &str, name: &str) -> String {
-    format!("delonix-gitops-{namespace}.{name}")
+    TimerOwner::GitOps.unit_base(namespace, name)
 }
 
 fn unit_dir() -> (PathBuf, bool) {
@@ -1094,18 +1145,22 @@ fn unit_dir() -> (PathBuf, bool) {
 
 /// A value placed inside a unit file: `%` is a systemd specifier, and a quote,
 /// a backslash or a newline would end the value early.
-fn unit_value(s: &str) -> Result<String> {
+fn unit_value(owner: TimerOwner, s: &str) -> Result<String> {
     if s.chars().any(|c| matches!(c, '"' | '\\' | '\n' | '\r')) {
         return Err(Error::Invalid(super::po::tf(
-            "gitops: '{value}' cannot be written into a systemd unit (quote, backslash or newline)",
-            &[("value", s)],
+            "{who}: '{value}' cannot be written into a systemd unit (quote, backslash or newline)",
+            &[("who", owner.word()), ("value", s)],
         )));
     }
     Ok(s.replace('%', "%%"))
 }
 
-/// The service a fire runs: one pass, then exit.
-pub(crate) fn service_unit(
+/// The service a fire runs: `Type=oneshot`, one pass, then exit. No
+/// `Restart=`, no socket unit beside it: between two fires nothing of it is
+/// running, which is the daemonless guardrail ADR-0021 and ADR-0137
+/// objection 1 both rest on.
+pub(crate) fn pass_service_unit(
+    owner: TimerOwner,
     exe: &Path,
     root: &Path,
     net_runtime: Option<&Path>,
@@ -1113,67 +1168,81 @@ pub(crate) fn service_unit(
     name: &str,
 ) -> Result<String> {
     if !exe.is_absolute() || !root.is_absolute() {
-        return Err(Error::Invalid(
-            super::po::t(
-                "gitops: refusing to write a timer with a relative path — a timer does not run from your current directory",
-            )
-            .into(),
-        ));
+        return Err(Error::Invalid(super::po::tf(
+            "{who}: refusing to write a timer with a relative path — a timer does not run from your current directory",
+            &[("who", owner.word())],
+        )));
     }
     let mut env = format!(
         "Environment=\"DELONIX_ROOT={}\"\n",
-        unit_value(&root.to_string_lossy())?
+        unit_value(owner, &root.to_string_lossy())?
     );
     if let Some(n) = net_runtime {
         env.push_str(&format!(
             "Environment=\"DELONIX_NET_RUNTIME_DIR={}\"\n",
-            unit_value(&n.to_string_lossy())?
+            unit_value(owner, &n.to_string_lossy())?
         ));
     }
     Ok(format!(
-        "[Unit]\nDescription=delonix GitOps pass — {namespace}/{name}\n\n\
+        "[Unit]\nDescription=delonix {title} pass — {namespace}/{name}\n\n\
          [Service]\nType=oneshot\n{env}\
-         ExecStart=\"{exe}\" gitops reconcile {name} --namespace {namespace}\n",
-        exe = unit_value(&exe.to_string_lossy())?,
+         ExecStart=\"{exe}\" {args}\n",
+        title = owner.title(),
+        exe = unit_value(owner, &exe.to_string_lossy())?,
+        args = owner.exec_args(namespace, name),
     ))
 }
 
 /// The timer: first fire one interval after boot, then one interval after the
 /// previous pass ENDED (never overlapping), with up to a tenth of the interval
 /// (at most 30 s) of jitter so a fleet does not fetch in lockstep.
-pub(crate) fn timer_unit(namespace: &str, name: &str, interval_secs: u64) -> String {
+pub(crate) fn pass_timer_unit(
+    owner: TimerOwner,
+    namespace: &str,
+    name: &str,
+    interval_secs: u64,
+) -> String {
     let jitter = (interval_secs / 10).min(30);
-    let base = unit_base(namespace, name);
+    let base = owner.unit_base(namespace, name);
     format!(
-        "[Unit]\nDescription=delonix GitOps timer — {namespace}/{name}\n\n\
+        "[Unit]\nDescription=delonix {title} timer — {namespace}/{name}\n\n\
          [Timer]\nOnBootSec={interval_secs}s\nOnUnitInactiveSec={interval_secs}s\n\
          RandomizedDelaySec={jitter}s\nAccuracySec=1s\nUnit={base}.service\n\n\
-         [Install]\nWantedBy=timers.target\n"
+         [Install]\nWantedBy=timers.target\n",
+        title = owner.title(),
     )
 }
 
-fn systemctl(user: bool, args: &[&str]) -> Result<()> {
+/// One `systemctl` call for `owner`'s timer. A GitOpsSource keeps its DX-6603
+/// and its way out (`sync.automated: false`); a Pipeline has no such switch —
+/// its trigger IS the timer (ADR-0137 D3) — so it is told what it needs.
+fn systemctl(owner: TimerOwner, user: bool, args: &[&str]) -> Result<()> {
     let mut c = std::process::Command::new("systemctl");
     if user {
         c.arg("--user");
     }
-    let st = c.args(args).status().map_err(|e| {
-        Error::coded(
+    let st = c.args(args).status().map_err(|e| match owner {
+        TimerOwner::GitOps => Error::coded(
             6603,
             Error::Unavailable(super::po::tf(
                 "gitops: systemctl is not available ({err}) — a source with sync.automated needs systemd; set it to false and run `delonix gitops reconcile` from your own scheduler",
                 &[("err", &e.to_string())],
             )),
-        )
+        ),
+        TimerOwner::Pipeline => Error::Unavailable(super::po::tf(
+            "pipeline: systemctl is not available ({err}) — a pipeline is fired by a systemd timer and by nothing else (ADR-0137 D3), so this node needs a systemd manager for it (`loginctl enable-linger` on a rootless node)",
+            &[("err", &e.to_string())],
+        )),
     })?;
     if !st.success() {
-        return Err(Error::coded(
-            6603,
-            Error::Unavailable(super::po::tf(
-                "gitops: `systemctl {args}` failed (see its output above)",
-                &[("args", &args.join(" "))],
-            )),
-        ));
+        let msg = super::po::tf(
+            "{who}: `systemctl {args}` failed (see its output above)",
+            &[("who", owner.word()), ("args", &args.join(" "))],
+        );
+        return Err(match owner {
+            TimerOwner::GitOps => Error::coded(6603, Error::Unavailable(msg)),
+            TimerOwner::Pipeline => Error::Unavailable(msg),
+        });
     }
     Ok(())
 }
@@ -1221,17 +1290,38 @@ fn timer_live(user: bool, unit: &str) -> bool {
 }
 
 fn install_timer(root: &Path, rec: &SourceRecord) -> Result<()> {
+    install_pass_timer(
+        TimerOwner::GitOps,
+        root,
+        &rec.namespace,
+        &rec.name,
+        parse_interval(&rec.spec.source.interval)?,
+    )
+}
+
+/// Whether systemd has `owner`'s timer for this name enabled AND active — the
+/// same oracle [`install_pass_timer`] asks, for a status column.
+pub(crate) fn pass_timer_live(owner: TimerOwner, namespace: &str, name: &str) -> bool {
+    let (_, user) = unit_dir();
+    timer_live(user, &format!("{}.timer", owner.unit_base(namespace, name)))
+}
+
+/// Writes `owner`'s two units for one name and arms the timer (see
+/// [`timer_live`] for why arming asks systemd and not the files).
+pub(crate) fn install_pass_timer(
+    owner: TimerOwner,
+    root: &Path,
+    namespace: &str,
+    name: &str,
+    interval_secs: u64,
+) -> Result<()> {
     let (dir, user) = unit_dir();
     let exe = delonix_node::own_exe()?;
     let root_abs = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let net = std::env::var_os("DELONIX_NET_RUNTIME_DIR").map(PathBuf::from);
-    let base = unit_base(&rec.namespace, &rec.name);
-    let service = service_unit(&exe, &root_abs, net.as_deref(), &rec.namespace, &rec.name)?;
-    let timer = timer_unit(
-        &rec.namespace,
-        &rec.name,
-        parse_interval(&rec.spec.source.interval)?,
-    );
+    let base = owner.unit_base(namespace, name);
+    let service = pass_service_unit(owner, &exe, &root_abs, net.as_deref(), namespace, name)?;
+    let timer = pass_timer_unit(owner, namespace, name, interval_secs);
     std::fs::create_dir_all(&dir)?;
     let mut changed = false;
     for (file, body) in [
@@ -1246,10 +1336,10 @@ fn install_timer(root: &Path, rec: &SourceRecord) -> Result<()> {
     }
     let unit = format!("{base}.timer");
     if changed {
-        systemctl(user, &["daemon-reload"])?;
+        systemctl(owner, user, &["daemon-reload"])?;
     }
     if changed || !timer_live(user, &unit) {
-        systemctl(user, &["enable", "--now", &unit])?;
+        systemctl(owner, user, &["enable", "--now", &unit])?;
         if user && !lingering() {
             println!(
                 "{}",
@@ -1263,8 +1353,14 @@ fn install_timer(root: &Path, rec: &SourceRecord) -> Result<()> {
 }
 
 fn remove_timer(namespace: &str, name: &str) -> Result<()> {
+    remove_pass_timer(TimerOwner::GitOps, namespace, name)
+}
+
+/// Disables `owner`'s timer for one name and removes both units. Nothing
+/// written, nothing to do — a name that never had a timer is not an error.
+pub(crate) fn remove_pass_timer(owner: TimerOwner, namespace: &str, name: &str) -> Result<()> {
     let (dir, user) = unit_dir();
-    let base = unit_base(namespace, name);
+    let base = owner.unit_base(namespace, name);
     let timer = dir.join(format!("{base}.timer"));
     let service = dir.join(format!("{base}.service"));
     if !timer.exists() && !service.exists() {
@@ -1272,10 +1368,10 @@ fn remove_timer(namespace: &str, name: &str) -> Result<()> {
     }
     // A timer that cannot be stopped is not left running behind a removed
     // record: the error stops the removal, and the record stays to say so.
-    systemctl(user, &["disable", "--now", &format!("{base}.timer")])?;
+    systemctl(owner, user, &["disable", "--now", &format!("{base}.timer")])?;
     let _ = std::fs::remove_file(&timer);
     let _ = std::fs::remove_file(&service);
-    systemctl(user, &["daemon-reload"])
+    systemctl(owner, user, &["daemon-reload"])
 }
 
 fn lingering() -> bool {
@@ -2475,8 +2571,8 @@ fn fetch_and_resolve(root: &Path, git: &Git, dir: &Path, rec: &SourceRecord) -> 
     Ok(commit)
 }
 
-/// Fetches a `kind: Pipeline`'s `source` and checks its commit out into
-/// `workspace` (ADR-0137 F2), returning the commit.
+/// A `kind: Pipeline`'s `source`, fetched and resolved to one commit, not yet
+/// checked out (ADR-0137 F2/F3).
 ///
 /// The same path a pass takes, not a copy of it: the Pipeline's `source` IS
 /// this Kind's [`SourceSpec`], so the pinned host keys, the private `HOME`, the
@@ -2484,16 +2580,26 @@ fn fetch_and_resolve(root: &Path, git: &Git, dir: &Path, rec: &SourceRecord) -> 
 /// a pipeline's checkout exactly as they do to a pass. Only the `source` block is
 /// read; the `sync`/`safety` of the record built here are never consulted.
 ///
-/// `dir` holds the mirror between runs (a fetch with `--depth=1` into an
-/// existing mirror moves only what changed).
-pub(crate) fn checkout_source(
+/// Fetching and checking out are two steps because the timer's pass (F3) asks
+/// a question in between: whether the ref moved since the last run. A pass that
+/// finds the same commit stops there, before a workspace exists.
+pub(crate) struct FetchedSource {
+    git: Git,
+    mirror: PathBuf,
+    /// The commit `source.ref` resolved to.
+    pub(crate) commit: String,
+}
+
+/// Fetches `source` into the mirror under `dir` and resolves its ref. `dir`
+/// holds the mirror between runs (a fetch with `--depth=1` into an existing
+/// mirror moves only what changed).
+pub(crate) fn fetch_source(
     root: &Path,
     dir: &Path,
     source: &SourceSpec,
     namespace: &str,
     name: &str,
-    workspace: &Path,
-) -> Result<String> {
+) -> Result<FetchedSource> {
     let rec = SourceRecord {
         namespace: namespace.to_string(),
         name: name.to_string(),
@@ -2510,23 +2616,34 @@ pub(crate) fn checkout_source(
     std::fs::create_dir_all(dir)?;
     let (git, _files) = prepare_git(root, dir, &rec)?;
     let commit = fetch_and_resolve(root, &git, dir, &rec)?;
-    std::fs::create_dir_all(workspace)?;
-    let work_tree = workspace.to_string_lossy().into_owned();
-    git.in_repo(
-        &dir.join("mirror.git"),
-        &[
-            "--work-tree",
-            &work_tree,
-            "checkout",
-            "--quiet",
-            "--force",
-            &commit,
-            "--",
-            ".",
-        ],
-        1 << 16,
-    )?;
-    Ok(commit)
+    Ok(FetchedSource {
+        git,
+        mirror: dir.join("mirror.git"),
+        commit,
+    })
+}
+
+impl FetchedSource {
+    /// Checks the fetched commit out into `workspace`.
+    pub(crate) fn checkout(&self, workspace: &Path) -> Result<()> {
+        std::fs::create_dir_all(workspace)?;
+        let work_tree = workspace.to_string_lossy().into_owned();
+        self.git.in_repo(
+            &self.mirror,
+            &[
+                "--work-tree",
+                &work_tree,
+                "checkout",
+                "--quiet",
+                "--force",
+                &self.commit,
+                "--",
+                ".",
+            ],
+            1 << 16,
+        )?;
+        Ok(())
+    }
 }
 
 fn verify_signature(

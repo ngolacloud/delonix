@@ -706,12 +706,14 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::gitops::GitopsCmd,
     },
-    /// Pipelines: run one now (ADR-0137).
+    /// Pipelines: run one now, status, suspend and resume (ADR-0137).
     ///
-    /// A pipeline is declared with `kind: Pipeline` and `stack apply`; `pipeline
-    /// run` checks its source out, runs its steps as Jobs in `needs` order on an
-    /// ephemeral workspace, records the run and exits. It never applies: what
-    /// it produces is proposed to a GitOpsSource, and that pass applies.
+    /// A pipeline is declared with `kind: Pipeline` and `stack apply`, which
+    /// arms a systemd timer that asks its ref every `interval`; `pipeline run`
+    /// checks the source out, runs its steps as Jobs in `needs` order on an
+    /// ephemeral workspace, records the run and exits. Nothing stays running
+    /// between runs. It never applies: what it produces is proposed to a
+    /// GitOpsSource, and that pass applies.
     Pipeline {
         #[command(subcommand)]
         action: cmd::pipeline::PipelineCmd,

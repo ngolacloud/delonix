@@ -1,16 +1,24 @@
 # ============================================================================
-# kind: Pipeline — CI inside the engine (ADR-0137). **F2: run by hand.**
+# kind: Pipeline — CI inside the engine (ADR-0137). **F3: run on a timer.**
 #
-# Applying writes a record and validates the document; it runs nothing. A run is
-#     `delonix pipeline run <name> -n <namespace>`: the source is checked out
-#     into an ephemeral workspace, each step runs as a `kind: Job` named
-#     `<pipeline>-<run>-<step>` in `needs` order with the workspace at
-#     /workspace, and the run is recorded under
+# Applying writes a record, validates the document and arms a systemd timer,
+#     `delonix-pipeline-<ns>.<name>.timer`; it runs no step. Every `interval`
+#     the timer fires ONE pass, `delonix pipeline run <name> -n <ns> --if-moved`,
+#     which fetches the ref and exits at once when the last run already ran
+#     that commit — a run per push, not per interval. Nothing stays running
+#     between two fires: the service is a oneshot, and nothing listens (D3).
+#
+# A run: the source is checked out into an ephemeral workspace, each step
+#     runs as a `kind: Job` named `<pipeline>-<run>-<step>` in `needs` order
+#     with the workspace at /workspace, and the run is recorded under
 #     <root>/pipelines/<ns>.<name>/runs/ with its log (secret values redacted).
 #     A step whose image, `run`, secret names and incoming workspace did not
-#     change comes from the cache. The timer that runs it on a schedule is F3;
-#     `delonix get pipelines`, `describe pipeline` (with the last run) and
-#     `delete pipeline` work as for any Kind.
+#     change comes from the cache.
+#
+# By hand:  delonix pipeline run web -n production       (now, moved or not)
+#           delonix pipeline status                      (timer and last run)
+#           delonix pipeline suspend web -n production   (the timer runs nothing)
+#           delonix pipeline resume web -n production
 #
 # A run refuses to start when `propose.to` names no existing GitOpsSource (D1),
 #     and a step with no `image` or no `run` is refused: the default runner
@@ -45,7 +53,8 @@ spec:
   source:                        # the GitOpsSource block, unchanged (ADR-0021)
     url: ssh://git@github.com/ngolacloud/web.git
     ref: refs/heads/main         # ONE ref — a pattern is refused (D11)
-    path: .
+                                 # no `path`: the steps start at the repository's
+                                 # root (`path: .` is refused, as in a GitOpsSource)
     interval: 60s                # 15s to 24h
     secretRef: web-deploy-key
     knownHostsRef: git-known-hosts

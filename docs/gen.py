@@ -1416,16 +1416,20 @@ um namespace que não é o da fonte.""",
     },
     "pipeline": {
         "title": "delonix pipeline",
-        "tagline": "Pipelines (ADR-0137): correr uma agora.",
-        "intro": """Uma pipeline declara-se com <code>kind: Pipeline</code> e <code>stack apply</code>; aplicar não corre nada.
-<code>pipeline run</code> faz o checkout da <code>source</code> para um workspace efémero, corre cada passo como um
+        "tagline": "Pipelines (ADR-0137): correr uma agora, estado, suspender e retomar.",
+        "intro": """Uma pipeline declara-se com <code>kind: Pipeline</code> e <code>stack apply</code>, que arma um temporizador
+systemd (<code>delonix-pipeline-&lt;ns&gt;.&lt;nome&gt;.timer</code>): a cada <code>interval</code> dispara UMA passagem,
+<code>pipeline run --if-moved</code>, que obtém o ref e sai logo se a última corrida já correu esse commit. Entre dois
+disparos não fica nada a correr nem nada à escuta. <code>pipeline run</code> faz o checkout da <code>source</code> para um workspace efémero, corre cada passo como um
 <code>kind: Job</code> com o nome <code>&lt;pipeline&gt;-&lt;corrida&gt;-&lt;passo&gt;</code>, pela ordem de <code>needs</code>,
 com o workspace em <code>/workspace</code>, regista a corrida e sai. Um passo cuja imagem, <code>run</code>, nomes de
 segredos e workspace de entrada não mudaram vem da cache. Uma pipeline nunca aplica: propõe a um GitOpsSource.""",
         "subs": {},
         "examples": [
             ('Correr uma pipeline agora: os passos como Jobs, pela ordem de needs', 'delonix pipeline run web -n production'),
-            ('O que é, e como correu a última vez', 'delonix describe pipeline production/web'),
+            ('O temporizador de cada pipeline, e a última corrida', 'delonix pipeline status'),
+            ('Parar as corridas do temporizador durante um incidente, sem um commit', 'delonix pipeline suspend web -n production'),
+            ('Deixar o próximo disparo obter o ref outra vez', 'delonix pipeline resume web -n production'),
         ],
     },
     "system": {
@@ -2586,9 +2590,11 @@ host, a Volume beyond a plain local one, the source's own credential, another so
 namespace other than the source's.""",
     },
     "pipeline": {
-        "tagline": "Pipelines (ADR-0137): run one now.",
-        "intro": """A pipeline is declared with <code>kind: Pipeline</code> and <code>stack apply</code>; applying runs nothing.
-<code>pipeline run</code> checks the <code>source</code> out into an ephemeral workspace, runs each step as a
+        "tagline": "Pipelines (ADR-0137): run one now, status, suspend and resume.",
+        "intro": """A pipeline is declared with <code>kind: Pipeline</code> and <code>stack apply</code>, which arms a systemd
+timer (<code>delonix-pipeline-&lt;ns&gt;.&lt;name&gt;.timer</code>): every <code>interval</code> it fires ONE pass,
+<code>pipeline run --if-moved</code>, which fetches the ref and exits at once when the last run already ran that
+commit. Between two fires nothing is running and nothing is listening. <code>pipeline run</code> checks the <code>source</code> out into an ephemeral workspace, runs each step as a
 <code>kind: Job</code> named <code>&lt;pipeline&gt;-&lt;run&gt;-&lt;step&gt;</code> in <code>needs</code> order with the
 workspace at <code>/workspace</code>, records the run and exits. A step whose image, <code>run</code>, secret names and
 incoming workspace did not change comes from the cache. A pipeline never applies: it proposes to a GitOpsSource.""",
@@ -3470,7 +3476,9 @@ EXAMPLES_EN = {
     ],
     ("pipeline", None): [
         "Run a pipeline now: its steps as Jobs, in needs order",
-        "What it is, and how its last run went",
+        "Each pipeline's timer, and its last run",
+        "Stop the timer's runs during an incident, without a commit",
+        "Let the next fire fetch the ref again",
     ],
     ("httproute", None): [
         "Proxy state + active routes",

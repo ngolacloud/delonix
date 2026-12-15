@@ -2,8 +2,9 @@
 
 - **Status:** **Accepted** (2026-12-14, by the owner) — F0 and F1 are BUILT on `develop`
   (`27f264be2`, #1463: the Kind in the catalogue); **F2 is BUILT** (the executor,
-  `delonix pipeline run`; the cache by the owner's addendum of 2026-12-15 below); F3 to F7 are
-  to build, with the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
+  `delonix pipeline run`; the cache by the owner's addendum of 2026-12-15 below); **F3 is
+  BUILT** (the timer, `pipeline status`, `suspend`, `resume`; its gate measured in the F3
+  addendum below); F4 to F7 are to build, with the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
   answered: D1 to D6 and D10 decided by the owner as the design was written, and D7, D8, D9 and
   D11 confirmed by this Accept.
 - **Date:** 2026-12-14
@@ -493,7 +494,7 @@ copied nothing.
 What F2 built besides, each against its gate:
 
 - `delonix pipeline run <name>` checks `source` out through the GitOpsSource's own fetch path
-  (`gitops::checkout_source`: pinned host keys, private `HOME`, size ceiling, signature check),
+  (`gitops::fetch_source`, split from `checkout_source` by F3: pinned host keys, private `HOME`, size ceiling, signature check),
   runs the steps one after another in `needs` order, and records
   `<root>/pipelines/<ns>.<name>/runs/<run-id>.json` with each step's name, image, image id, exit
   code, duration and hit or miss, the redacted log beside it. `retention.runs` (default 50) trims
@@ -509,4 +510,56 @@ What F2 built besides, each against its gate:
   that missed and saved after it succeeds, so a changed source still builds on a warm `target/`.
 - `safety.timeout` stops a step at the run's deadline; `workspace.size` fails a step that leaves
   the workspace larger.
+
+## Addendum 2026-12-15 — F3: the trigger, and its gate measured
+
+**What landed.** Applying a Pipeline writes the record and then arms
+`delonix-pipeline-<ns>.<name>.timer` beside a `Type=oneshot` service — the GitOpsSource's own
+timer code, shared through `gitops::TimerOwner` rather than copied: `OnUnitInactiveSec` (one
+interval after the previous pass ENDED, never overlapping), the same jitter, the same
+`is-enabled`-AND-`is-active` oracle before `enable --now`. A fire runs
+`delonix pipeline run <name> --namespace <ns> --if-moved`, which fetches the ref and exits at
+once when the last recorded run already ran that commit: a run per push, not per interval, so
+`retention.runs` is not filled with copies of one commit within the hour. A FAILED commit is not
+retried by the timer either — it is reported, and `pipeline run` without the flag runs it again.
+A suspended pipeline, a run already in progress and an unmoved ref each end a fire with exit 0 and
+a line that says which; a hand `pipeline run` of a suspended pipeline is refused (DX-5000),
+because exit 0 with nothing run would read as a green run. `suspend` is a marker beside the runs,
+outside the spec, as `gitops suspend` is. `pipeline status` reads TIMER from systemd (enabled AND
+active), never from the unit files. `delete pipeline`, `--prune`, `destroy` and a `Replace` remove
+the timer before the record. `interval` joins the compared and hot fields, so changing it is an
+`Update` that re-arms the timer.
+
+**The gate, measured on 2026-12-15** against the user's real systemd, in an isolated
+`DELONIX_ROOT` with a local repository and a 15 s interval:
+
+- The first fire ran the commit (one step, a `kind: Job`), the next fire logged «still at
+  4daab72b9cea, which run ecad8a3f already ran (succeeded) — nothing to do» and exited in 0.9 s;
+  a new commit was picked up and run by the next fire, 9 s after it was made.
+- **Between two fires, sampled six times over 24 s:** the service `inactive (dead)` with
+  `MainPID=0` and its cgroup gone; 0 processes on the host carrying the pipeline's
+  `DELONIX_ROOT`; of the 52 processes holding a listening socket on the host, 0 belong to it. The
+  five listeners matching `delonix` were all the main root's `delonix-boot-*` units, started a day
+  earlier.
+- Changing `interval` from 15s to 30s was planned as an `Update`, applied with rc=0, systemd read
+  `OnUnitInactiveSec=30s`, and the next `plan` was empty (`--detailed-exitcode` 0). `delete
+  pipeline` and `stack destroy` each left 0 units and 0 timers.
+
+**Three defects found while measuring, closed in the same change**, each one a pipeline that
+applied green and then failed — before F3 when asked, after F3 at EVERY fire:
+
+- `stack apply` of an edited Pipeline failed with «Pipeline/web: no live update path» (rc=1, on
+  `063f61756`) after the record had been rewritten: the Kind was hot and had no converge arm.
+- `source.path: .` — the example's own value — passed apply and failed every run with DX-1601.
+  The GitOpsSource's path check now runs at apply, and the example writes no `path` (the
+  repository root, as in a GitOpsSource).
+- `propose.to: web` passed apply and failed every run (D1 wants `GitOpsSource/<name>`). The FORM
+  is now checked at apply; whether that source exists stays the run's question, because the
+  GitOpsSource is applied in a later layer of the same stack.
+
+**What stays open, named.** A Pipeline has no equivalent of `sync.automated: false`: its trigger IS
+the timer (D3), so on a node with no systemd manager its apply is refused with that reason. A switch
+that registers a pipeline without a timer is a spec change and the owner's to decide. The pod
+network of a step leaves an empty `/tmp/delonix-net-<uid>-<id>/` directory behind it — no socket,
+no process; it predates this ADR.
 

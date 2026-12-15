@@ -368,8 +368,10 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // record — there is no live process to reconfigure, because a run is
         // short-lived by design (the daemonless guardrail, objection 1). Without
         // this arm the Kind would be create-only in SILENCE, which is the defect
-        // `kind: Node` had and the parity test could not see.
-        k::PIPELINE => &["mode", "proposeTo", "steps"],
+        // `kind: Node` had and the parity test could not see. `interval` (F3)
+        // rewrites the timer's unit, which systemd reloads; still nothing
+        // resident to restart.
+        k::PIPELINE => &["mode", "proposeTo", "steps", "interval"],
         // ADR-0141. Every reconciled field of a ComputePlacement is bookkeeping
         // on the record for the same reason as a Pipeline's: the Kind decides
         // and never creates (D1(a)), so there is nothing live anywhere for a
