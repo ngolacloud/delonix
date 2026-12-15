@@ -1,6 +1,7 @@
 # ADR-0017: Sign VM images with cosign, not with the release keypair
 
-- **Status:** Accepted
+- **Status:** Accepted; the VERIFICATION half built 2026-12-15 (`vm image pull --verify`), the
+  SIGNING half still open — see the addendum at the end.
 - **Date:** 2026-08-18
 - **Deciders:** walter, Claude
 
@@ -82,3 +83,42 @@ the standing rule for a new trust boundary.
   series added (`built_by`, `base_sha256`, the package inventory) reads like
   provenance and is not: it is self-reported by the image, and self-reported
   provenance is exactly what a signature exists to make trustworthy.
+
+## Addendum — the verification half is built (2026-12-15)
+
+`delonix vm image pull --verify <PEM>` verifies the cosign signature AFTER the pull and fails if
+it does not match. Until then a `vm image pull` proved only that the bytes matched the digest the
+registry itself served — integrity against a truncated download, not authenticity against a
+registry that lies.
+
+**The flag is `--verify`, not `--pubkey`.** This ADR writes `--pubkey`, and that name exists
+nowhere in the tree: the sibling it is meant to match is `image pull --verify <PEM>`, which has
+been there since the container half. Following the ADR's letter would have given one idea two
+spellings on two commands. The DECISION — cosign rather than the release keypair, reusing the
+container check, opt-in rather than on by default — is what was honoured.
+
+**What it cost in `delonix-oci`, and why.** `verify_signature` and `registry_client` take a
+container `ImageStore`, and a VM image has none. Their signatures could NOT change:
+`delonix-scanner/src/admission.rs` is one of four callers and sits outside this repo's edit
+policy for the session. So each grew a sibling that works from a root path —
+`verify_signature_at`, `registry_client_at` — and the originals became one-line delegations. The
+store was being read for exactly one thing anyway (`auth::lookup(store.root(), …)`), which is what
+made the split honest rather than a duplicate.
+
+`read_verify_key` unified the three places that read a public key — `image pull --verify`,
+`vm image pull --verify`, and the positional `<PEM>` of `image verify` — with the flag's own name
+in the error, so a missing file says which argument was wrong.
+
+Measured live against a local `registry:2` with a signed VM artifact: no signature → `DX-1413
+image not signed`; right key → `valid signature for … (sha256:…)`; wrong key → `DX-1414 invalid
+signature`; a PEM that does not exist → `DX-1000` naming `--verify`. Without the flag, an unsigned
+image still pulls, which is the opt-in this ADR chose.
+
+### Still open
+
+**Signing the published golden VM images in CI.** The workflow that pushes them is
+`.github/workflows/vm-image.yml` (not `release.yml` — this ADR says in its own words that minisign
+is NOT extended to cover them, and `release.yml` only appears here as where minisign lives). That
+workflow is `workflow_dispatch`-only and needs the cosign key as a secret, so the end-to-end
+rejection of a real bad signature cannot be proven from a developer machine. It is a separate
+slice, and it is the one that makes `--verify` worth typing.
