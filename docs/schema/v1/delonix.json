@@ -1522,6 +1522,33 @@
       ],
       "type": "object"
     },
+    "HeadroomSpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy.headroom` — the configured figures of D6 (F2).\n\n`operationalMarginPercent` defaults to **zero** and the evidence prints it\nanyway. A default of, say, ten would be a policy this document never decided,\nand silently reserving a tenth of every cluster is worse than reserving\nnothing: nothing is what the operator asked for, and the record says so.",
+      "properties": {
+        "inventoryMaxAgeSeconds": {
+          "default": 120,
+          "description": "How old an inventory may be and still decide. D3 reads destinations per\ninvocation, so in practice this bounds a stale answer from a cache or a\nproxy rather than a stored registry.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operationalMarginPercent": {
+          "default": 0.0,
+          "description": "Held back from each node's `allocatable` before anything is subtracted\n(D6's «configured operational margin»).",
+          "format": "double",
+          "type": "number"
+        },
+        "readTimeoutSeconds": {
+          "default": 15,
+          "description": "The bounded timeout of F2's parallel reads. A destination that does not\nanswer within it is INDETERMINATE and never «no capacity».",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "HostAlias": {
       "description": "k8s `hostAliases[]` entry: one IP, N hostnames.",
       "properties": {
@@ -4179,6 +4206,18 @@
       "additionalProperties": false,
       "description": "`spec.policy`.",
       "properties": {
+        "headroom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeadroomSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The figures of D6 (ADR-0141 F2). Absent means the defaults, which the\nevidence prints rather than assumes."
+        },
         "latency": {
           "anyOf": [
             {

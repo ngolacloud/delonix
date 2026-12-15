@@ -7,12 +7,14 @@
 //! that a namespace on the decision itself would be a second answer to a
 //! question the request already answers, free to disagree with it.
 //!
-//! **No decision is stored yet.** F1 writes the declaration and the moment it
-//! was written; the ranking, the evidence and its expiry are F2 and F3. The
-//! record carries [`ComputePlacementRecord::decided_unix`] as `None` for
-//! exactly that reason: an absent decision must read as «not evaluated», never
-//! as «evaluated and found nothing», which is the false negative ADR-0141 D4
-//! exists to keep out of the record.
+//! **F2 stores the decision.** F1 wrote the declaration and the moment it was
+//! written and nothing else; F2 adds [`ComputePlacementRecord::decision`], the
+//! versioned evidence document of ADR-0141 D3's «in a table and in versioned
+//! JSON». [`ComputePlacementRecord::decided_unix`] stays an `Option` and stays
+//! `None` on a record written before F2: an absent decision must read as «not
+//! evaluated», never as «evaluated and found nothing», which is the false
+//! negative ADR-0141 D4 exists to keep out of the record. The expiry of the
+//! latency evidence inside it is F3's.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -45,11 +47,27 @@ pub struct ComputePlacementRecord {
     /// rewritten by every apply and is authority for nothing.
     #[serde(default)]
     pub destinations: Vec<String>,
+    /// The figures of D6 as `plan` compares them, in one string
+    /// (`margin=10%,inventoryMaxAge=120s,readTimeout=15s`). Stored because the
+    /// reconciler's `actual` reads the RECORD and not the manifest: without it
+    /// a changed operational margin would read as converged.
+    #[serde(default)]
+    pub headroom: Option<String>,
     /// When a decision was last taken. **`None` in F1 and that is the point**:
     /// nothing has evaluated anything, and «not evaluated» must never be
     /// printed as «evaluated, no destination».
     #[serde(default)]
     pub decided_unix: Option<u64>,
+    /// The evidence behind that decision: every destination with its verdict,
+    /// every node with its own, and the figures the arithmetic used — the
+    /// versioned JSON of ADR-0141 F2, carried as an opaque value because this
+    /// crate holds the store and not the policy.
+    ///
+    /// This is the thing `replace_loss: Always("the measured evidence behind a
+    /// past decision")` promises a `Replace` destroys (D9). In F1 the promise
+    /// cost nothing because the field did not exist; from F2 it does.
+    #[serde(default)]
+    pub decision: Option<serde_json::Value>,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     #[serde(default)]
@@ -165,7 +183,9 @@ mod tests {
             target_ref: "./vm.yaml".into(),
             strategy: "LowestLatency".into(),
             destinations: vec!["prod-ao".into()],
+            headroom: None,
             decided_unix: None,
+            decision: None,
             labels: BTreeMap::new(),
             annotations: BTreeMap::new(),
             updated_unix: 1,
