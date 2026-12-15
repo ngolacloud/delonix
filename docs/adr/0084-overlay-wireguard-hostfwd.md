@@ -9,7 +9,11 @@ measured: **#1** this ADR's WireGuard hostfwd (without it nothing listened on
 `--subnet` (both nodes on the same `/16`+gateway); **#2B** the holder's firewall
 (`dlxinput`) accepting inbound VXLAN (`iifname "wgo*" udp dport 4789 accept`) —
 without it the frame reached `wgN` decrypted but the terminal `ct state new drop`
-ate it (`VXLAN RX=0`). Implemented on `feat/ipv6-gonogo`. Awaiting the owner's GO.
+ate it (`VXLAN RX=0`). Awaiting the owner's GO.
+**Measured 2026-12-15:** it is **no longer on a branch**: `feat/ipv6-gonogo` does not exist on `origin`,
+and all four artefacts are on `develop` — `create_overlay` (`delonix-sdn/src/lib.rs`,
+`cmd/network.rs`), the WireGuard port 51820 (`delonix-sdn/src/wg.rs`, `infra.rs`), the
+`udp dport 4789` accept and the `wgo*` interfaces (`infra.rs`).
 **Capabilities:** `net.overlay.vxlan`, `net.overlay.encrypted`
 **Relates to:** `reports/go-nogo-alta-criticidade-20261101/g4-overlay-forwarding.md`
 (the measurement that motivated it), ADR-0013 (inter-network routes), ADR-0082

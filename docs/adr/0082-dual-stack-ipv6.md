@@ -1,8 +1,15 @@
 # ADR-0082 — Dual-stack IPv6 (phased plan)
 
-**Status:** Proposed (Phase 1 — design). **Date:** 2026-11-01.
-**Relates to:** the current deliberate refusal in `delonix-sdn/src/infra.rs`
-(`ipv6_sdn_enabled`, `disable_ipv6_argv`, `ingress_v6_refusal_ruleset`).
+**Status:** Proposed. **Date:** 2026-11-01.
+**Measured 2026-12-15:** «Phase 1 — design» is **stale**: phases 3–4 are on `develop` (`2bc00caf2`), and
+phase 4 is what made v6 **default-on** — `infra.rs:4222` calls the old refusal «the
+`DELONIX_DISABLE_IPV6=1` opt-out». **That reverses ADR-0065's D8**, an owner decision of
+2026-10-02 that IPv6 would be opt-in per network and that «the default changes only in a major,
+after the gates». This ADR does not mention ADR-0065 anywhere, and ADR-0065 does not mention
+this one: the reversal is in the code and in no decision. **For the owner to settle.**
+**Relates to:** the former deliberate refusal in `delonix-sdn/src/infra.rs`. Of the three symbols
+this line used to name, `ipv6_sdn_enabled` no longer exists; `disable_ipv6_argv` and
+`ingress_v6_refusal_ruleset` do, and now serve the opt-out.
 
 ## Context
 

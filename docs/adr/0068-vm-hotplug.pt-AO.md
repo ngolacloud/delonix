@@ -1,6 +1,10 @@
 # ADR-0068: Hotplug de VM — CPU, memória, disco e NIC com a VM a correr
 
-- **Estado:** Accepted (2026-10-10, pelo dono). A Fase 1 está construída no Cloud Hypervisor (#749); o resto é a Sprint 18 do plano de conclusão. O spike está no Anexo A. As respostas do
+- **Estado:** Accepted (2026-10-10, pelo dono). A Fase 1 está construída no Cloud Hypervisor (#749). **Medido a 2026-12-15:** «o resto é a Sprint 18 do plano
+  de conclusão» está **desactualizado**: as fases 2–3 estão na `develop` para o libvirt
+  (`ef73fca8e`) e o proxmox (`ded784508`), as 4–5 como `vm update` a acrescentar e remover discos
+  e NICs (`e2bf1bf4f`), a 6 como remoção a quente no libvirt (`2c0883528`), e ainda o add a quente
+  de CPU/memória no Cloud Hypervisor (`e6c5026d0`). O spike está no Anexo A. As respostas do
   dono de 2026-10-02 estão registadas como decisões (D2, D4, D8, D10); as questões que deixou em
   aberto continuam abertas, com recomendação.
 - **Data:** 2026-10-02

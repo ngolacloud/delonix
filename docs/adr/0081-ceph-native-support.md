@@ -1,6 +1,9 @@
 # ADR-0081: Native Ceph support — four surfaces of one cluster, read and served over the node API
 
-- **Status:** Proposed (2026-10-27). Implemented on branch `feat/ceph-native-storage` and proved live
+- **Status:** Proposed (2026-10-27). **Measured 2026-12-15:** it is **not on a branch**:
+  `feat/ceph-native-storage` no longer exists on `origin`, and `delonix-provider-ceph` is a
+  workspace dependency of three binaries (`bins/delonix`, `bins/delonix-node-api-bin`,
+  `bins/delonix-storage-helper`). Originally implemented on that branch and proved live
   against a single-node MicroCeph (Ceph Squid 19.2.3) stood up on the test host — all four surfaces
   (`reports/ceph-live/`). Awaiting the owner's integration GO.
 - **Date:** 2026-10-27
