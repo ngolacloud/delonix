@@ -3,8 +3,11 @@
 - **Status:** **Accepted** (2026-12-14, by the owner) — **F1 and F2 are built**: F1 registered the
   Kind with no evaluation (`a0f644b18`, #1479, with the addendum below correcting two cells of the
   row it measured wrong), and F2 built destinations and headroom, D3 and D6, with its gate met —
-  see the 2026-12-15 addendum. **F3 (latency) and F4 (the catalogue) are to build**, and the three
-  latency strategies accordingly choose nothing yet and say so rather than approximating. **D1 decided: (a), the Kind decides and never creates**, which is
+  see the first 2026-12-15 addendum; and **F3 built latency, D4 and D5**, with both worked
+  examples above as its tests — see the second 2026-12-15 addendum, which also records the hole F2
+  left and F3 closes: `policy.residency` was validated and never evaluated. **F4 (the catalogue)
+  is to build**, and until it is, a request that declares residency gets no decision rather than
+  one taken under a rule nobody applied. **D1 decided: (a), the Kind decides and never creates**, which is
   what keeps ADR-0114 D1 and both guardrails intact with no successor needed, and what removes
   the whole recovery protocol of the ask rather than leaving it unbuilt. F5 is **out of scope by
   that decision** and is kept below only as the record of what (b) would have cost. D2 to D10 are
@@ -638,3 +641,72 @@ too and is compared against the target's *limits*; this phase carries one figure
 because the ask falls back from `requests` to `limits` and keeps a single number. Comparing a
 request against a limits quota would be right only while the two are equal, so a namespace that
 carries one is **indeterminate** and says so, instead of reading as a namespace with no quota.
+
+## Addendum (2026-12-15): F3 measured the round trip, and closed a hole F2 left
+
+F3 is built: latency, D4 and D5. Both worked examples above are its tests, in their own numbers.
+The **baseline example** — a baseline of 18 ms and a tolerance of 3, with A at 12, B at 20 and the
+larger margin, C at 22 — gives A under `LowestLatency` and B under `MatchBaseline`, with C outside
+the 21 ms that policy permits. The **`Balanced` example** — A at 12 ms with a 20 % margin, X at 14
+with 45 %, C at 16 with 70 % — gives X, with C out of the 15 ms group *despite having the largest
+margin*, and gives A once A drops to 10 ms and the group becomes A alone. `p95` is at
+`ceil(0.95 × N)` counting from 1, which for N = 20 is the 19th sample: proven by a test, because
+the off-by-one has three plausible spellings and the wrong one reports the slowest attempt as the
+95th percentile.
+
+**The hole F2 left, and F3 closes.** F2 shipped with `policy.residency` **validated and never
+evaluated**: `validate` checked that `AO` was two upper-case letters and nothing then compared it
+to anything, so a destination in a forbidden country was reported as eligible. That is the same
+defect the `headroom` field had — a declared constraint that nothing honours must not read as
+satisfied. It is now **indeterminate**, as D6 requires, and the row names F4 as the phase that
+brings the data: measured on `develop` `4c18d9edc`, the engine records **no country at all**,
+ADR-0115 reserves `region` and `zone` and deliberately nothing else, and D5 forbids deriving one
+from the other. The consequence is deliberate and visible in the example manifest: a request that
+declares residency gets no decision until F4, instead of a decision taken under a rule nobody
+applied.
+
+**Three readings this phase had to take, each the ADR's own rule applied:**
+
+- **`baselineRef` is probed by this same pass, and is not one of the destinations.** D5 requires
+  the baseline to be measured «under the same conditions», which is checkable only for a series
+  this invocation took, from one origin, with one metric and one window. It cannot be a
+  destination: in the worked example the baseline is 18 ms while the destinations measure 12, 20
+  and 22, so a reading that required it to be among them could not express the example it exists
+  for.
+- **The origin must resolve to this host.** D5 says the location of the CLI is not an origin
+  unless it is on the relevant network and says so, and this phase has no authenticated probe
+  elsewhere to ask. So `hostRef` must name this host, and `zoneRef`/`regionRef` must match what
+  **this node declares** under `topology.delonix.io/zone` and `/region`, read from the node record.
+  Anything else probes nothing, and every row carries that reason rather than «no series».
+- **The endpoint is the context's API server.** It is the one endpoint this phase can be sure is
+  authorized — the operator named the context, which is what D3 means by authorization — and it
+  sits on the region and path the destination is reached by. It is **not the service**, and the
+  record says which endpoint it is rather than implying otherwise. A per-destination service
+  endpoint would need a field this ADR's shape does not define.
+
+**Two measurement decisions, both about not lying with a number.** A timeout counts as a
+**failure**, never as a very slow sample: counted as a sample it would put the policy's own
+patience into the 95th percentile and make it look like the network's. And the probe **stops once
+the failure budget is spent**, because the series can no longer pass D5's ratio whatever the
+remaining attempts do — thirty attempts at a fifteen-second timeout against an unreachable
+endpoint is seven and a half minutes to learn what the fourth attempt already proved. `attempts`
+records what was made, not what was planned.
+
+**A tie does not read as a choice.** When the two fastest measure the same p95, the round trip
+selected neither, and the record says so — «2 destination(s) tied at p95 12.0 ms, so the round
+trip selected none of them and the larger margin did». The ordering still ends on a stable
+identifier, so two runs over one set of facts cannot disagree; what changes is that the record no
+longer claims latency decided something it did not. The test that proves it was **written
+expecting the wrong destination** and corrected by the run: `a` sorts first by name, `b` has the
+larger margin, and `b` is the answer.
+
+`evidenceVersion` is **2**. That is what the field is for: a version-1 document has no `latency`
+key at all, and without the version it would be indistinguishable from a version-2 one whose
+probes all failed.
+
+**A fourth figure that was declared and honoured by nothing.** `clippy` reported
+`LatencyPolicy::window_seconds` as never read, which is the same defect `headroom` and
+`policy.residency` had in F2. D5 makes the window part of what two figures must share to be
+comparable at all, so F3 now records how long each series took to collect and **discards one
+spread wider than the window**: a series collected over an hour is several measurements averaged,
+not one measurement of a path. The boundary is `>` and not `>=`, and a test pins both sides of it.

@@ -532,15 +532,77 @@ pub fn apply(docs: &[ManifestDoc], base: &Path) -> Result<()> {
         // manifest plan differently on two runs over one unchanged cluster.
         let ask = ask_of_target(base, &spec.target);
         let facts = read_destinations(&spec, read_timeout);
-        let evidence = eval::evaluate(
-            now_unix(),
-            spec.policy.strategy.as_str(),
-            spec.policy.strategy.uses_latency(),
-            spec.policy.require_best_offer,
-            &ask,
+
+        // ADR-0141 F3: the round trip, D4 and D5. Only for a strategy that
+        // orders by one — `MostHeadroom` refuses a latency block outright, so
+        // probing for it would be measuring something nothing reads.
+        let uses_latency = spec.policy.strategy.uses_latency();
+        let latency = uses_latency
+            .then(|| spec.policy.latency.as_ref().map(latency_policy))
+            .flatten();
+        let (series, origin_error) = match &latency {
+            None => (BTreeMap::new(), None),
+            Some((policy, _)) => {
+                let origin = spec
+                    .policy
+                    .latency
+                    .as_ref()
+                    .and_then(|l| l.origin.as_ref())
+                    .ok_or_else(|| "policy.latency declares no origin".to_string())
+                    .and_then(resolve_origin);
+                match origin {
+                    Err(why) => (BTreeMap::new(), Some(why)),
+                    Ok(origin) => {
+                        // Enough attempts that the allowed failures still leave
+                        // `minSamples` successes: asking for exactly
+                        // `minSamples` would make one lost packet fail a series
+                        // the policy says it tolerates.
+                        let budget = (f64::from(policy.min_samples) * policy.max_failure_ratio)
+                            .ceil() as u32;
+                        // The baseline is probed TOO, and by the same pass:
+                        // D5 compares only like with like, so a reference
+                        // measured in another invocation, from another origin
+                        // or in another window is not a baseline for these
+                        // figures. It is not a destination and never becomes a
+                        // candidate — it only contributes its own series.
+                        let mut probes = spec.destinations.kubeconfig_contexts.clone();
+                        if let Some(b) = spec
+                            .policy
+                            .latency
+                            .as_ref()
+                            .and_then(|l| l.baseline_ref.clone())
+                        {
+                            if !probes.contains(&b) {
+                                probes.push(b);
+                            }
+                        }
+                        (
+                            take_series(
+                                &probes,
+                                &origin,
+                                policy.min_samples + budget,
+                                budget,
+                                read_timeout,
+                            ),
+                            None,
+                        )
+                    }
+                }
+            }
+        };
+
+        let request = eval::Request {
+            strategy: spec.policy.strategy.as_str(),
+            uses_latency,
+            require_best_offer: spec.policy.require_best_offer,
+            residency_declared: spec.policy.residency.is_some(),
+            ask: &ask,
             headroom,
-            &facts,
-        );
+            latency: latency.clone(),
+            series: &series,
+            origin_error,
+        };
+        let evidence = eval::evaluate(now_unix(), &request, &facts);
 
         store.save(&ComputePlacementRecord {
             name: name.clone(),
@@ -1511,6 +1573,277 @@ fn read_destinations(spec: &ComputePlacementSpec, timeout: u64) -> Vec<eval::Des
         });
     }
     collapse_aliases(facts)
+}
+
+/// `policy.latency` as the evaluator needs it, in both of its shapes: the
+/// figures the arithmetic uses and the record they go into.
+///
+/// Built here and not in the evaluator so that the defaults a manifest did not
+/// write — the 300 s window, 30 samples, 60 s validity, 5 % failures — are the
+/// ones `serde` already filled in, rather than a second set of defaults free to
+/// drift from them.
+fn latency_policy(l: &LatencySpec) -> (eval::LatencyPolicy, eval::LatencyPolicyRecord) {
+    (
+        eval::LatencyPolicy {
+            max_ms: l.max_ms,
+            tolerance_ms: l.tolerance_ms,
+            window_seconds: l.window_seconds,
+            min_samples: l.min_samples,
+            max_age_seconds: l.max_age_seconds,
+            max_failure_ratio: l.max_failure_ratio,
+        },
+        eval::LatencyPolicyRecord {
+            metric: l.metric.clone(),
+            max_ms: l.max_ms,
+            tolerance_ms: l.tolerance_ms,
+            baseline_ref: l.baseline_ref.clone(),
+            window_seconds: l.window_seconds,
+            min_samples: l.min_samples,
+            max_age_seconds: l.max_age_seconds,
+            max_failure_ratio: l.max_failure_ratio,
+        },
+    )
+}
+
+// ===== ADR-0141 F3: the origin, the endpoint and the probe =====
+
+/// Where this invocation may claim to be measuring FROM (D5).
+///
+/// D5's rule is blunt and it is the whole of this function: **the location of
+/// the CLI is not an origin** unless it is on the relevant network and says so.
+/// So an origin is accepted only when it resolves to *this* host:
+///
+/// - `hostRef` names this host, by hostname or by the loopback spellings.
+/// - `zoneRef` or `regionRef` names the zone or region **this node declares**,
+///   in ADR-0115's validated vocabulary, read from the node record rather than
+///   from a flag. ADR-0115's open question 2 was answered for this, its first
+///   consumer: a region without a zone is a complete origin, because nothing is
+///   inferred from the hierarchy.
+///
+/// Anything else is not a refusal of the request — it is a refusal to pretend
+/// that a round trip taken here answers for a vantage point somewhere else.
+fn resolve_origin(origin: &OriginSpec) -> std::result::Result<String, String> {
+    // The node record is read through `cmd::node::load`, the reader that
+    // already exists, and not through a path and a decoder of this file's own.
+    // `node_record_one_writer_gate.py` caught the first attempt doing exactly
+    // that — ADR-0101 A6 and ADR-0115 §3 keep ONE decoder, which owns what an
+    // absent file means and what a damaged one says. An absent record here is
+    // «this node declares no zone», which is an answer the refusals below give
+    // by name.
+    let labels: BTreeMap<String, String> = super::node::load()
+        .map(|record| record.metadata.labels.into_iter().collect())
+        .unwrap_or_default();
+    let here = |key: &str| labels.get(key).cloned();
+
+    if let Some(host) = &origin.host_ref {
+        let mine = std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if host == &mine || host == "localhost" || host == "127.0.0.1" || host == "::1" {
+            return Ok(format!("host={host}"));
+        }
+        return Err(format!(
+            "origin.hostRef is '{host}' and this is '{mine}': ADR-0141 D5 does not accept the \
+             CLI's own location as a vantage point for somewhere else, and this phase has no \
+             authenticated probe in '{host}' to ask"
+        ));
+    }
+    if let Some(zone) = &origin.zone_ref {
+        let mine = here(delonix_model::node_meta::TOPOLOGY_ZONE);
+        return match mine.as_deref() {
+            Some(z) if z == zone => Ok(format!("zone={zone}")),
+            Some(z) => Err(format!(
+                "origin.zoneRef is '{zone}' and this node declares zone '{z}' \
+                 (topology.delonix.io/zone)"
+            )),
+            None => Err(format!(
+                "origin.zoneRef is '{zone}' and this node declares no \
+                 topology.delonix.io/zone, so there is nothing to match it against"
+            )),
+        };
+    }
+    if let Some(region) = &origin.region_ref {
+        let mine = here(delonix_model::node_meta::TOPOLOGY_REGION);
+        return match mine.as_deref() {
+            Some(r) if r == region => Ok(format!("region={region}")),
+            Some(r) => Err(format!(
+                "origin.regionRef is '{region}' and this node declares region '{r}' \
+                 (topology.delonix.io/region)"
+            )),
+            None => Err(format!(
+                "origin.regionRef is '{region}' and this node declares no \
+                 topology.delonix.io/region, so there is nothing to match it against"
+            )),
+        };
+    }
+    Err("policy.latency.origin names no host, zone or region".into())
+}
+
+/// The endpoint a destination is probed at: the API server of its kubeconfig
+/// context.
+///
+/// It is the one endpoint this phase can be sure is **authorized** — the
+/// operator named the context, which is what D3 means by authorization — and it
+/// sits on the region and the network path the destination is reached by. It is
+/// NOT the service, and the record says so rather than implying otherwise: the
+/// `endpoint` field carries the URL and the table prints it, so a reader can see
+/// what the figure is a figure of. A per-destination service endpoint would need
+/// a field ADR-0141's shape does not define, and inventing one here would be
+/// this phase deciding a thing the ADR did not.
+fn endpoint_of(ctx: &str, timeout: u64) -> std::result::Result<(String, u16), String> {
+    let raw = kubectl(
+        &[
+            "config",
+            "view",
+            "--minify",
+            "--context",
+            ctx,
+            "-o",
+            "jsonpath={.clusters[0].cluster.server}",
+        ],
+        timeout,
+    )?;
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err(format!("context '{ctx}' declares no cluster server"));
+    }
+    // No URL crate for this: the shape is `https://host:port` or `https://host`,
+    // and reaching for a parser would add a dependency ADR-0141 D8 refuses for
+    // the Kubernetes client and this is the same argument.
+    let after = url.split("://").nth(1).unwrap_or(url);
+    let hostport = after.split('/').next().unwrap_or(after);
+    // An IPv6 literal is bracketed, and splitting it on ':' would cut the
+    // address in half.
+    if let Some(rest) = hostport.strip_prefix('[') {
+        let (host, tail) = rest
+            .split_once(']')
+            .ok_or_else(|| format!("context '{ctx}': '{url}' has an unclosed IPv6 literal"))?;
+        let port = tail.strip_prefix(':').unwrap_or("443");
+        let port: u16 = port
+            .parse()
+            .map_err(|_| format!("context '{ctx}': '{url}' has no readable port"))?;
+        return Ok((host.to_string(), port));
+    }
+    match hostport.rsplit_once(':') {
+        Some((host, port)) => {
+            let port: u16 = port
+                .parse()
+                .map_err(|_| format!("context '{ctx}': '{url}' has no readable port"))?;
+            Ok((host.to_string(), port))
+        }
+        None => Ok((hostport.to_string(), 443)),
+    }
+}
+
+/// Takes one series of TCP connect times (D5's metric).
+///
+/// A connect is timed and then DROPPED: nothing is sent and nothing is read, so
+/// the figure is the round trip to the port and not the latency of any request.
+/// Each attempt carries the same per-attempt timeout, and a timeout counts as a
+/// failure rather than as a very slow sample — counting it as a sample would put
+/// the timeout itself into the 95th percentile and make the policy's own
+/// patience look like the network's.
+fn probe(
+    host: &str,
+    port: u16,
+    origin: &str,
+    attempts: u32,
+    failure_budget: u32,
+    per_attempt: std::time::Duration,
+) -> LatencySeriesOrError {
+    use std::net::ToSocketAddrs;
+    let endpoint = format!("{host}:{port}");
+    let addr = match endpoint.to_socket_addrs() {
+        Ok(mut it) => match it.next() {
+            Some(a) => a,
+            None => return Err(format!("'{endpoint}' resolved to no address")),
+        },
+        Err(e) => return Err(format!("'{endpoint}' did not resolve: {e}")),
+    };
+    let mut samples: Vec<f64> = Vec::with_capacity(attempts as usize);
+    let mut failures = 0u32;
+    let mut made = 0u32;
+    let series_started = std::time::Instant::now();
+    for _ in 0..attempts {
+        made += 1;
+        let started = std::time::Instant::now();
+        match std::net::TcpStream::connect_timeout(&addr, per_attempt) {
+            Ok(stream) => {
+                let elapsed = started.elapsed();
+                drop(stream);
+                samples.push(elapsed.as_secs_f64() * 1000.0);
+            }
+            Err(_) => failures += 1,
+        }
+        // Once the failure budget is spent the series can no longer pass the
+        // ratio of D5 whatever the remaining attempts do, so continuing is pure
+        // waiting: thirty attempts at a fifteen-second timeout against an
+        // unreachable endpoint is seven and a half minutes to learn what the
+        // fourth attempt already proved. `attempts` records what was actually
+        // made, not what was planned, because D5 requires attempts to be
+        // recorded and a planned number is not a measurement.
+        if failures > failure_budget {
+            break;
+        }
+    }
+    samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(eval::LatencySeries {
+        endpoint,
+        origin: origin.to_string(),
+        metric: "tcpConnectP95".into(),
+        attempts: made,
+        failures,
+        samples_ms: samples,
+        taken_unix: now_unix(),
+        span_seconds: series_started.elapsed().as_secs(),
+    })
+}
+
+type LatencySeriesOrError = std::result::Result<eval::LatencySeries, String>;
+
+/// Probes every destination, in parallel, once the origin has been accepted.
+///
+/// A destination whose probe could not even start gets a series of zero samples
+/// with its attempts counted as failures, so that `judge_series` reaches the
+/// same `Unknown` through the same arithmetic instead of through a second code
+/// path that could disagree with it.
+fn take_series(
+    contexts: &[String],
+    origin: &str,
+    attempts: u32,
+    failure_budget: u32,
+    timeout: u64,
+) -> BTreeMap<String, eval::LatencySeries> {
+    let per_attempt = std::time::Duration::from_secs(timeout.max(1));
+    std::thread::scope(|s| {
+        let handles: Vec<_> = contexts
+            .iter()
+            .map(|ctx| {
+                s.spawn(move || {
+                    let series = match endpoint_of(ctx, timeout) {
+                        Ok((host, port)) => {
+                            probe(&host, port, origin, attempts, failure_budget, per_attempt)
+                        }
+                        Err(e) => Err(e),
+                    };
+                    (
+                        ctx.clone(),
+                        series.unwrap_or_else(|e| eval::LatencySeries {
+                            endpoint: format!("<unreached: {e}>"),
+                            origin: origin.to_string(),
+                            metric: "tcpConnectP95".into(),
+                            attempts,
+                            failures: attempts,
+                            samples_ms: Vec::new(),
+                            taken_unix: now_unix(),
+                            span_seconds: 0,
+                        }),
+                    )
+                })
+            })
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    })
 }
 
 #[cfg(test)]
