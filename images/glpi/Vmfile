@@ -1,0 +1,61 @@
+# Vmfile — GLPI 11.0.9 (asset inventory and ITSM) with MariaDB, nginx/php-fpm,
+# the GLPI Agent and the GRC Manager plugin, on Ubuntu 24.04 (ADR-0147 D3).
+#
+#   delonix vm image build -f images/glpi/vm.yaml
+#
+# It starts FROM the published base (`delonix-vm-base:ubuntu-24.04`, pulled once
+# and reused, never rebuilt for this image) and adds only GLPI's packages and
+# files. The image carries NO database and NO password: `glpi-first-boot` makes
+# both on each VM, the first time it boots (ADR-0138 A2, ADR-0146 D1), so two
+# VMs from this image never share a login or a database password.
+#
+# Pinned. Read off the vendors, not remembered:
+#   * GLPI 11.0.9 and GLPI Agent 1.19 (2026-09-20). Each sha256 is the `digest`
+#     GitHub reports for the asset.
+#   * GRC Manager v2.110.0 (2026-12-14), github.com/parime/glpi-iso27001-management,
+#     GPL-3.0. Its setup.php accepts GLPI 11.0.0 to 12.99.99. The release ZIP
+#     bundles vendor/, so no composer runs here.
+# A version bump changes the line, its sha256, the record in /etc/delonix and
+# `tag:` in vm.yaml.
+
+FROM ubuntu:24.04
+SIZE 12G
+VCPUS 2
+MEMORY 4G
+
+# ── the packages ──────────────────────────────────────────────────────────
+# apt retries a failed download; the archive's mirrors sync in place, and a
+# fetch during a sync gets a file of the wrong size (measured on this build).
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99delonix-retries
+# GLPI 11 needs PHP >= 8.2 (Ubuntu 24.04 ships 8.3) and these extensions.
+INSTALL curl ca-certificates openssl cron unzip mariadb-server nginx php8.3-fpm php8.3-cli php8.3-mysql php8.3-curl php8.3-gd php8.3-intl php8.3-mbstring php8.3-xml php8.3-zip php8.3-bcmath php8.3-bz2 php8.3-ldap php8.3-opcache php8.3-apcu
+
+# ── GLPI, from the release tarball; nothing is extracted before it matches ─
+RUN curl -fsSL --retry 5 --max-time 900 -o /tmp/glpi.tgz https://github.com/glpi-project/glpi/releases/download/11.0.9/glpi-11.0.9.tgz && echo "5f0b52fee2661d14ff9ed6e106d98c6f28c2fc91c4aa89c852e4400c219775b9  /tmp/glpi.tgz" | sha256sum -c - && tar -xzf /tmp/glpi.tgz -C /var/www && rm -f /tmp/glpi.tgz && chown -R www-data:www-data /var/www/glpi
+
+# ── GRC Manager's files. Installing and activating it writes to the database,
+# so that happens in glpi-first-boot. ────────────────────────────────────
+RUN curl -fsSL --retry 5 --max-time 900 -o /tmp/grcmanager.zip https://github.com/parime/glpi-iso27001-management/releases/download/v2.110.0/glpi-iso27001-management-2.110.0.zip && echo "8af0d4603c07a8c4fbede95f8e73cf830b2c704e40c9cc190bf2e4a035e40b86  /tmp/grcmanager.zip" | sha256sum -c - && unzip -q /tmp/grcmanager.zip -d /var/www/glpi/plugins && rm -f /tmp/grcmanager.zip && test -f /var/www/glpi/plugins/grcmanager/setup.php && chown -R www-data:www-data /var/www/glpi/plugins/grcmanager
+
+# ── the GLPI Agent, pinned and held, pointed at the local GLPI so the
+# appliance inventories itself ────────────────────────────────────────────
+RUN curl -fsSL --retry 5 --max-time 300 -o /tmp/glpi-agent.deb https://github.com/glpi-project/glpi-agent/releases/download/1.19/glpi-agent_1.19-1_all.deb && echo "86e3ff59d27af43849601e8eba86d79324e452d011a5d25954eca322b5e73d36  /tmp/glpi-agent.deb" | sha256sum -c - && DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/glpi-agent.deb && rm -f /tmp/glpi-agent.deb && apt-mark hold glpi-agent && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# ── the files that come from this folder ──────────────────────────────────
+COPY 90-delonix /etc/sudoers.d/90-delonix
+COPY nginx-glpi.conf /etc/nginx/sites-available/glpi
+COPY nginx-after-first-boot.conf /etc/systemd/system/nginx.service.d/10-after-glpi-first-boot.conf
+COPY glpi-cron /etc/cron.d/glpi
+COPY glpi-agent.cfg /etc/glpi-agent/conf.d/00-delonix.cfg
+COPY glpi-first-boot /usr/local/sbin/glpi-first-boot
+COPY glpi-first-boot.service /etc/systemd/system/glpi-first-boot.service
+COPY grc-ao-lei-9-26.csv /usr/share/delonix/glpi/grc-ao-lei-9-26.csv
+RUN chmod 0440 /etc/sudoers.d/90-delonix && chmod 0755 /usr/local/sbin/glpi-first-boot && chmod 0644 /etc/cron.d/glpi /etc/systemd/system/glpi-first-boot.service /etc/systemd/system/nginx.service.d/10-after-glpi-first-boot.conf /usr/share/delonix/glpi/grc-ao-lei-9-26.csv && echo "a3dbb7eaae863ed51df2b5359e51e44e4cdfb2b1df8b50d9fbc587d041775e2e  /usr/share/delonix/glpi/grc-ao-lei-9-26.csv" | sha256sum -c -
+
+# ── nginx + php-fpm: GLPI 11's document root is public/ ──────────────────
+RUN rm -f /etc/nginx/sites-enabled/default && ln -sf /etc/nginx/sites-available/glpi /etc/nginx/sites-enabled/glpi && sed -i 's/^;\?session.cookie_httponly.*/session.cookie_httponly = On/' /etc/php/8.3/fpm/php.ini && sed -i 's/^;\?memory_limit.*/memory_limit = 256M/' /etc/php/8.3/fpm/php.ini && nginx -t
+
+# ── the record of what is in the image ────────────────────────────────────
+RUN mkdir -p /etc/delonix && printf '{\n  "glpi_version": "11.0.9",\n  "glpi_agent_version": "1.19",\n  "grc_manager_version": "2.110.0",\n  "grc_frameworks_on": ["nis2", "dl125_pt", "Angola, Lei n.º 9/26"],\n  "grc_ao_lei_9_26_csv_sha256": "a3dbb7eaae863ed51df2b5359e51e44e4cdfb2b1df8b50d9fbc587d041775e2e",\n  "database": "mariadb-local, made on first boot",\n  "web_port": 80,\n  "base": "delonix-vm-base:ubuntu-24.04"\n}\n' > /etc/delonix/glpi-image.json
+
+AUTOSTART mariadb nginx php8.3-fpm cron glpi-agent glpi-first-boot

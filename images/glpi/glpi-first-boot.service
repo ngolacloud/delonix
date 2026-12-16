@@ -1,0 +1,13 @@
+[Unit]
+Description=Give this VM its own GLPI database, admin login and frameworks
+After=mariadb.service
+Requires=mariadb.service
+Before=nginx.service glpi-agent.service
+ConditionPathExists=!/etc/delonix/glpi/initialised
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=1800
+ExecStart=/usr/local/sbin/glpi-first-boot
+[Install]
+WantedBy=multi-user.target
