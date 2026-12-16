@@ -15,7 +15,9 @@
 //! image digest (prevents reusing a signature on another image).
 
 use crate::cas::{sha256_hex, strip};
-use crate::registry::{parse_reference, registry_client_at, RegistryClient};
+use crate::registry::{
+    parse_reference, registry_client_at, verify_manifest_digest, RegistryClient,
+};
 use crate::ImageStore;
 use crate::{Error, Result};
 use base64::Engine;
@@ -128,6 +130,10 @@ pub fn verify_signature_at(
 
     // 1) digest of the image manifest (what cosign signs for the tag).
     let manifest_bytes = c.get_manifest(&c.reference())?;
+    // A reference pinned by digest is a promise about THESE bytes. Without the
+    // check, a registry that answers `@sha256:<X>` with another signed
+    // manifest got «valid signature» — for an image nobody asked about.
+    verify_manifest_digest(&c.reference(), &manifest_bytes)?;
     let hex = sha256_hex(&manifest_bytes);
     let digest = format!("sha256:{hex}");
 
@@ -182,6 +188,28 @@ registry did not answer for {sig_tag}: {}",
     Err(Error::Signature(format!(
         "invalid signature: no signature for {reference} matches the given key"
     )))
+}
+
+/// [`verify_signature_at`] for an artefact ALREADY PULLED: checks the manifest
+/// the pull read (`manifest_digest`, see `PulledArtifact::manifest_digest`),
+/// not whatever `source`'s tag names now.
+///
+/// Verifying by the tag after the pull fetched the tag TWICE: a registry (or a
+/// tag pushed in between) could serve an unsigned M1 to the pull and a signed
+/// M2 to the check, and `--verify` answered «valid signature» for bytes it
+/// never vouched for. Pinning the check to the pulled digest closes that.
+pub fn verify_pulled_signature_at(
+    root: &std::path::Path,
+    source: &str,
+    manifest_digest: &str,
+    pubkey_pem: &str,
+) -> Result<String> {
+    let (host, repo, _) = parse_reference(source);
+    verify_signature_at(
+        root,
+        &format!("{host}/{repo}@{manifest_digest}"),
+        pubkey_pem,
+    )
 }
 
 /// Wraps a PEM body (base64, 64 chars/line) between the given `label`'s

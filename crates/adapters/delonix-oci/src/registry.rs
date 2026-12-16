@@ -2265,7 +2265,7 @@ fn blob_cap(sizes: &std::collections::HashMap<String, u64>, digest: &str) -> u64
     }
 }
 
-fn verify_manifest_digest(reference: &str, manifest_bytes: &[u8]) -> Result<()> {
+pub(crate) fn verify_manifest_digest(reference: &str, manifest_bytes: &[u8]) -> Result<()> {
     // A digest in any other algorithm was passed to the registry and its
     // manifest never checked: `@sha512:…` was a pin in name only.
     if reference.contains(':') && !reference.to_ascii_lowercase().starts_with("sha256:") {
@@ -3511,6 +3511,11 @@ pub fn pull_oci_artifact_with_meta(
 pub struct PulledArtifact {
     /// `sha256:<hex>` of the blob — verified against the manifest.
     pub digest: String,
+    /// `sha256:<hex>` of the MANIFEST these bytes came from — what cosign
+    /// signs. A `--verify` after the pull checks THIS digest, never the tag
+    /// again: a tag fetched twice can name two manifests, and the second
+    /// fetch would vouch for bytes the first one did not deliver.
+    pub manifest_digest: String,
     /// Size in bytes.
     pub size: u64,
     /// The manifest annotations (see [`pull_oci_artifact_with_meta`]).
@@ -3600,6 +3605,7 @@ pub fn pull_oci_artifact_layers_to_files(
     // Same pin check as the in-memory path: a compromised registry must not be
     // able to swap the whole manifest under a `@sha256:` reference.
     verify_manifest_digest(&refr, &manifest_bytes)?;
+    let manifest_digest = format!("sha256:{}", sha256_hex(&manifest_bytes));
     let manifest: ImageManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|e| Error::Registry(format!("invalid artifact manifest: {e}")))?;
     let layer = manifest
@@ -3688,6 +3694,7 @@ pub fn pull_oci_artifact_layers_to_files(
     Ok((
         PulledArtifact {
             digest,
+            manifest_digest,
             size,
             annotations,
             downloaded,
@@ -3963,7 +3970,14 @@ pub(crate) fn serve_anon_registry() -> (
                             .push(desc);
                     }
                 }
-                manifests.lock().unwrap().insert(refr, body);
+                // A real registry serves a manifest pushed by tag under its
+                // digest too (`GET /v2/<name>/manifests/sha256:<hex>`): that is
+                // how a pull by tag is pinned afterwards. Without it, no test
+                // could check a pulled artefact by the digest it was pulled at.
+                let mut stored = manifests.lock().unwrap();
+                stored.insert(format!("sha256:{}", sha256_hex(&body)), body.clone());
+                stored.insert(refr, body);
+                drop(stored);
                 write_resp(&mut s, "201 Created", "", b"");
             } else if method == "GET" && path.contains("/referrers/") {
                 let subject = path.rsplit('/').next().unwrap_or("").to_string();
@@ -4200,9 +4214,11 @@ mod tests {
 
     use super::{
         layer_media_type, matches_insecure, parse_content_range, parse_reference,
-        pull_from_registry_with_creds, pull_oci_artifact, push_oci_artifact, scheme_for_with,
-        serve_anon_registry, sha256_hex, with_prefix, Client,
+        pull_from_registry_with_creds, pull_oci_artifact, pull_oci_artifact_to_file,
+        push_oci_artifact, registry_client_at, scheme_for_with, serve_anon_registry, sha256_hex,
+        with_prefix, Client,
     };
+    use crate::Error;
 
     fn insecure(entries: &[&str]) -> Vec<String> {
         entries.iter().map(|e| e.to_string()).collect()
@@ -6014,6 +6030,109 @@ mod tests {
         let store = crate::ImageStore::open(tmp.path()).unwrap();
         pull_from_registry_with_creds(&store, &target, None)
             .expect("a pull by the correct digest should pass manifest verification");
+    }
+
+    /// Security review 2026-12-16 (P2): `vm image pull --verify` pulled by tag
+    /// and then VERIFIED BY TAG, fetching it a second time. A tag that moves
+    /// between the two fetches — or a registry that answers the pull and the
+    /// check differently — handed over an unsigned disk and printed «valid
+    /// signature» for another one.
+    ///
+    /// The race is replayed for real: the pull gets the unsigned M1, the tag
+    /// then moves to a signed M2. The check by tag still says «valid» (that is
+    /// the defect, kept as an assertion so the test shows what it guards); the
+    /// check of the PULLED manifest is the verdict «not signed».
+    #[test]
+    fn a_tag_moved_after_the_pull_does_not_vouch_for_the_pulled_disk() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = format!("127.0.0.1:{port}/delonix-vm-k8s:1.37");
+        let disk = "application/vnd.delonix.vm.disk.qcow2";
+
+        push_oci_artifact(root, &source, disk, b"M1: unsigned, what the pull gets").unwrap();
+        let dest = root.join("k8s.qcow2");
+        let pulled = pull_oci_artifact_to_file(root, &source, &dest, None).unwrap();
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            b"M1: unsigned, what the pull gets"
+        );
+
+        // The tag moves on, and what it names now IS signed.
+        push_oci_artifact(root, &source, disk, b"M2: signed, never pulled").unwrap();
+        let store = crate::ImageStore::open(root).unwrap();
+        let key = root.join("keys").join("image-signing.key");
+        let (m2, pubkey_path) = crate::sign::sign_image(&store, &source, &key, false).unwrap();
+        let pem = std::fs::read_to_string(&pubkey_path).unwrap();
+        assert_ne!(pulled.manifest_digest, m2, "the tag must have moved");
+
+        // The defect: asking the tag again vouches for M2.
+        assert_eq!(
+            crate::sign::verify_signature_at(root, &source, &pem).unwrap(),
+            m2
+        );
+        // The fix: the check is about the manifest that was pulled.
+        let err =
+            crate::sign::verify_pulled_signature_at(root, &source, &pulled.manifest_digest, &pem)
+                .unwrap_err();
+        assert!(
+            matches!(err, Error::NotSigned(_)),
+            "the pulled, unsigned M1 must be the verdict «not signed», got {err:?}"
+        );
+        assert!(err.to_string().contains(&pulled.manifest_digest), "{err}");
+
+        // And the door still opens for the signed manifest when THAT is pulled.
+        let again = pull_oci_artifact_to_file(root, &source, &dest, None).unwrap();
+        assert_eq!(again.manifest_digest, m2);
+        assert_eq!(
+            crate::sign::verify_pulled_signature_at(root, &source, &again.manifest_digest, &pem)
+                .unwrap(),
+            m2
+        );
+    }
+
+    /// The other half of pinning the check: a reference pinned by digest is a
+    /// promise about those bytes. A registry that answers `@sha256:<X>` with a
+    /// DIFFERENT manifest that happens to be signed used to get «valid
+    /// signature» — the check hashed whatever came back and looked up the
+    /// signature of THAT. It is now the same refusal the pull gives.
+    #[test]
+    fn a_pinned_check_refuses_a_substituted_signed_manifest() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let signed = format!("127.0.0.1:{port}/golden:signed");
+        push_oci_artifact(root, &signed, "application/octet-stream", b"signed").unwrap();
+        let store = crate::ImageStore::open(root).unwrap();
+        let key = root.join("keys").join("image-signing.key");
+        let (_d, pubkey_path) = crate::sign::sign_image(&store, &signed, &key, false).unwrap();
+        let pem = std::fs::read_to_string(&pubkey_path).unwrap();
+
+        // The compromised registry stores the signed manifest's bytes under
+        // the digest the victim pinned.
+        let bytes = registry_client_at(root, &signed)
+            .unwrap()
+            .get_manifest("signed")
+            .unwrap();
+        let pinned = format!("sha256:{}", "b".repeat(64));
+        let mut c = test_client(&format!("127.0.0.1:{port}"), "golden");
+        c.push_manifest(
+            &pinned,
+            &bytes,
+            "application/vnd.oci.image.manifest.v1+json",
+        )
+        .unwrap();
+
+        let err = crate::sign::verify_signature_at(
+            root,
+            &format!("127.0.0.1:{port}/golden@{pinned}"),
+            &pem,
+        )
+        .expect_err("a substituted manifest must not earn «valid signature»");
+        assert!(
+            err.to_string().contains("manifest digest mismatch"),
+            "unexpected error: {err}"
+        );
     }
 
     /// Deterministic round-trip of the MANIFEST through the `oci_spec::image` types
