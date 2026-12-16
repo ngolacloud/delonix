@@ -4907,6 +4907,25 @@
       },
       "type": "object"
     },
+    "ScanStep": {
+      "additionalProperties": false,
+      "description": "`scan: { image, failOn }` (ADR-0137 D6).",
+      "properties": {
+        "failOn": {
+          "default": "high",
+          "description": "The lowest severity that fails the run: `low`, `medium`, `high` or\n`critical`. `high` when not written (D6).",
+          "type": "string"
+        },
+        "image": {
+          "description": "The image to judge, pulled the way a step's image is when it is not\nhere yet.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image"
+      ],
+      "type": "object"
+    },
     "SecretKeyRef": {
       "additionalProperties": false,
       "description": "A key of a `kind: Secret`.",
@@ -6423,7 +6442,7 @@
     },
     "StepSpec": {
       "additionalProperties": false,
-      "description": "`deny_unknown_fields` on purpose: the richer step types of the ADR —\n`scan`, `admit`, `publish`, `release` and `uses` — arrive with F4 and F7, and\nan F1 binary that silently ignored one would run a pipeline whose author\nbelieved it was scanning. Refused by name, like everything else here.",
+      "description": "`deny_unknown_fields` on purpose: the richer step types of the ADR —\n`admit`, `publish`, `release` and `uses` — arrive with F4b and F7, and a\nbinary that silently ignored one would run a pipeline whose author believed\nit was admitting. Refused by name, like everything else here. `scan` is\nhere since F4a.",
       "properties": {
         "cache": {
           "default": [],
@@ -6456,6 +6475,18 @@
             "string",
             "null"
           ]
+        },
+        "scan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScanStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "F4a (D6): a step that judges an image against this node's advisories\ninstead of running a command. It runs nothing, so it takes none of\n`image`, `run`, `cache` or `secretFiles`."
         },
         "secretFiles": {
           "default": [],

@@ -21,8 +21,17 @@
 #           delonix pipeline resume web -n production
 #
 # A run refuses to start when `propose.to` names no existing GitOpsSource (D1),
-#     and a step with no `image` or no `run` is refused: the default runner
-#     image is F7, the scan/admit/publish steps are F4.
+#     and a step with neither `image` + `run` nor `scan` is refused: the
+#     default runner image is F7, building/admit/publish are F4b.
+#
+# A `scan` step (F4a, D6) judges an image against this node's advisories and
+#     runs nothing. A vulnerability at or above `failOn` (default `high`) fails
+#     the run, and so does a database that could not have found one — the
+#     embedded placeholder, a feed with nothing for the image's release, or a
+#     feed synced more than 14 days ago: «no findings» and «nothing to find
+#     with» never read the same. A step whose image the pull's admission or
+#     this node's RuntimePolicy refuses is recorded as failed, with the rule
+#     that refused it, and the steps that need it are skipped.
 #
 # The pipeline NEVER applies (D1). It produces an admitted artefact and a
 #     PROPOSAL; what applies is the `kind: GitOpsSource` named in `propose.to`.
@@ -71,12 +80,12 @@ spec:
     size: 8Gi                    # the run's ephemeral volume
 
   steps:
-    # F1 accepts a step of `image` + `run` + `needs` + `secretFiles` + `cache`.
-    # The richer step types of ADR-0137 — `scan`, `admit`, `publish`, `release`
-    # and `uses: docker://…` — arrive with F4 and F7, and until then a step that
-    # declares one is REFUSED BY NAME rather than ignored: an F1 binary that
-    # quietly dropped a `scan:` would run a pipeline whose author believed it was
-    # scanning.
+    # A step is `image` + `run` (+ `needs`, `secretFiles`, `cache`), or a
+    # `scan`. The other step types of ADR-0137 — `admit`, `publish`, `release`
+    # and `uses: docker://…` — arrive with F4b and F7, and until then a step that
+    # declares one is REFUSED BY NAME rather than ignored: a binary that quietly
+    # dropped an `admit:` would run a pipeline whose author believed it was
+    # admitting.
     - name: test
       # A DIGEST, because this is mode: attached (D8). A tag here is refused.
       image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
@@ -134,12 +143,15 @@ spec:
     # No forge block: a native pipeline writes status nowhere, and declaring one
     # here is refused rather than ignored.
   steps:
+    - name: scan                 # D6: judges the image, runs nothing
+      scan: { image: 'alpine:3.20', failOn: high }
     - name: test
-      image: alpine:3.19         # a tag — tolerated in native
+      needs: [scan]              # a refused scan skips what needs it
+      image: alpine:3.20         # a tag — tolerated in native
       run: ./scripts/test.sh
     - name: build
       needs: [test]
-      image: alpine:3.19
+      image: alpine:3.20
       run: ./scripts/build.sh
   propose:
     to: GitOpsSource/local

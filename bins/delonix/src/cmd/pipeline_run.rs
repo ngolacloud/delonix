@@ -38,12 +38,29 @@
 //! hand is refused while it is there, because a person who typed `run` and got
 //! exit 0 with nothing run would read it as a green run.
 //!
-//! **What F3 does not do**, each named rather than skipped: `scan`, `admit`,
-//! `publish` and the release
-//! record are F4 (a step with any of those keys is already refused by the
-//! parser); `observe` is F5; the forge is F6. Steps run one after another, in a
-//! topological order — `needs` decides the order and what is skipped, not
-//! parallelism.
+//! **The scan step (F4a, D6)** judges an image against this node's advisories
+//! and runs nothing. A finding at or above `failOn` fails it, and so does a
+//! database that could not have found one: the embedded placeholder, a feed
+//! with nothing for the image's release or frozen upstream, and a feed synced
+//! longer ago than [`super::scan::FEED_STALE_AFTER_DAYS`]. *No findings* and
+//! *nothing to find with* never render the same, because under `failOn` the
+//! second would be a green run that deploys. A scan is never cached: the same
+//! image judged tomorrow, against tomorrow's feed, is a different answer.
+//!
+//! **A refused step is recorded, not thrown.** A step whose image the pull's
+//! admission refuses, or whose container this node's RuntimePolicy refuses, is
+//! a Failed step with the refusal as its reason; the steps that need it are
+//! skipped and the run is written like any other failed run. The refusal is
+//! the same on the next fire, so it is the commit's result, not an accident of
+//! the moment. Anything else that stops a step before it runs — a registry that
+//! does not answer, a full disk — still ends the run without a record, so the
+//! next fire of the timer tries the commit again.
+//!
+//! **What F4a does not do**, each named rather than skipped: building an image
+//! (`image: {build}`), `admit`, `publish` and the release record are F4b (a step
+//! with any of those keys is already refused by the parser); `observe` is F5;
+//! the forge is F6. Steps run one after another, in a topological order —
+//! `needs` decides the order and what is skipped, not parallelism.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -291,6 +308,11 @@ fn preflight(root: &Path, namespace: &str, name: &str, spec: &PipelineSpec) -> R
     }
     let run_len = 8;
     for s in &spec.steps {
+        if s.scan.is_some() {
+            // Checked at apply by `pipeline::validate`; a scan step makes no Job,
+            // so the name-length rule below does not reach it.
+            continue;
+        }
         if s.image.is_none() {
             return Err(Error::Invalid(super::po::tf(
                 "Pipeline '{name}', step '{step}': no image — a default runner image arrives with phase F7, so every step names its image",
@@ -299,7 +321,7 @@ fn preflight(root: &Path, namespace: &str, name: &str, spec: &PipelineSpec) -> R
         }
         if s.run.as_deref().is_none_or(|r| r.trim().is_empty()) {
             return Err(Error::Invalid(super::po::tf(
-                "Pipeline '{name}', step '{step}': no run — F2 executes 'run:' steps; the image, scan, admit and publish steps arrive with F4",
+                "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run) or judges an image (scan); building, admit and publish arrive with phase F4b",
                 &[("name", name), ("step", &s.name)],
             )));
         }
@@ -466,6 +488,184 @@ fn resolve_image(images: &delonix_oci::ImageStore, reference: &str) -> Result<St
     super::util::resolve_or_pull(images, reference).map(|img| img.id)
 }
 
+/// `true` for a refusal — the pull's admission (`Invalid`) or this node's
+/// RuntimePolicy (`PermissionDenied`, DX-7802). Those are the commit's result:
+/// the same image and the same policy refuse the same way on the next fire, so
+/// the step is recorded as Failed. Anything else (a registry that does not
+/// answer, a full disk) is the moment's, and ends the run unrecorded so that the
+/// next fire tries the commit again.
+///
+/// By variant, unwrapping [`Error::Coded`] (whose number the policy carries),
+/// and not by [`Error::code`]: `code()` files a local EACCES (`Error::Io`)
+/// under the same `DX_PERMISSION_DENIED`, and a directory the engine cannot
+/// write is the moment's failure, not the commit's.
+fn is_refusal(e: &Error) -> bool {
+    match e {
+        Error::Coded { inner, .. } => is_refusal(inner),
+        Error::PermissionDenied(_) | Error::Invalid(_) => true,
+        _ => false,
+    }
+}
+
+/// A refused step's reason, as its record and the run's failure line show it.
+fn refused(e: &Error) -> String {
+    super::po::tf("refused before it ran: {why}", &[("why", &e.to_string())])
+}
+
+/// A severity as the manifest writes it.
+fn severity_word(s: delonix_scanner::Severity) -> &'static str {
+    match s {
+        delonix_scanner::Severity::Low => "low",
+        delonix_scanner::Severity::Medium => "medium",
+        delonix_scanner::Severity::High => "high",
+        delonix_scanner::Severity::Critical => "critical",
+    }
+}
+
+/// What a scan step's database could vouch for, beside what it found — the
+/// inputs of [`judge`], kept apart from the image store so the rule is tested
+/// on its own.
+pub(crate) struct ScanFacts<'a> {
+    /// The database is the embedded placeholder, not a synced feed.
+    pub placeholder: bool,
+    /// No package inventory could be read from the image.
+    pub no_inventory: bool,
+    pub gap: Option<&'a delonix_scanner::admission::Gap>,
+    /// When the feed behind the image's release (or the database) was synced.
+    pub synced_unix: Option<u64>,
+    pub now_unix: u64,
+    /// Distinct vulnerabilities (advisory ids), as `image scan` counts them.
+    pub findings: usize,
+    pub worst: Option<delonix_scanner::Severity>,
+    pub fail_on: delonix_scanner::Severity,
+    /// The feed to sync, named in every refusal.
+    pub feed: &'a str,
+}
+
+/// D6: the scan step's result — `Ok` with its summary, `Err` with why it
+/// fails. Every way the database could not have found a finding fails BEFORE
+/// the findings are read, because under `failOn` «no findings» from a database
+/// that could not find any is a green run that deploys.
+pub(crate) fn judge(f: &ScanFacts) -> std::result::Result<String, String> {
+    let days = super::scan::FEED_STALE_AFTER_DAYS.to_string();
+    if f.placeholder {
+        return Err(super::po::tf(
+            "the advisories database is the embedded placeholder, not a synced feed — it cannot find anything in this image; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)",
+            &[("feed", f.feed)],
+        ));
+    }
+    if f.no_inventory {
+        return Err(super::po::t(
+            "no package inventory could be read from the image — nothing to judge it by, which is not the same as nothing found (ADR-0137 D6)",
+        )
+        .to_string());
+    }
+    if let Some(gap) = f.gap {
+        return Err(super::po::tf(
+            "{why} — this scan cannot vouch for the image; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)",
+            &[("why", &super::scan::gap_text(gap)), ("feed", f.feed)],
+        ));
+    }
+    if delonix_scanner::db_is_stale(
+        f.synced_unix,
+        f.now_unix,
+        super::scan::FEED_STALE_AFTER_DAYS,
+    ) {
+        return Err(match f.synced_unix {
+            Some(t) => super::po::tf(
+                "the advisories feed was synced {age} days ago, past the {days}-day threshold — the vulnerabilities published since are missing; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)",
+                &[
+                    ("age", &(f.now_unix.saturating_sub(t) / 86_400).to_string()),
+                    ("days", &days),
+                    ("feed", f.feed),
+                ],
+            ),
+            None => super::po::tf(
+                "the advisories database records no sync time, so its age cannot be held to the {days}-day threshold; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)",
+                &[("days", &days), ("feed", f.feed)],
+            ),
+        });
+    }
+    let n = f.findings.to_string();
+    let fail_on = severity_word(f.fail_on);
+    match f.worst {
+        Some(w) if w >= f.fail_on => Err(super::po::tf(
+            "{n} vulnerability(ies), the worst {worst} — at or above failOn {fail_on}",
+            &[("n", &n), ("worst", severity_word(w)), ("fail_on", fail_on)],
+        )),
+        _ => Ok(super::po::tf(
+            "scanned: {n} vulnerability(ies), none at or above failOn {fail_on}",
+            &[("n", &n), ("fail_on", fail_on)],
+        )),
+    }
+}
+
+/// Runs one scan step: the image (pulled if it is not here, through the pull's
+/// admission), its inventory, this node's advisories, and [`judge`]. The outer
+/// `Err` is the moment's failure (see [`is_refusal`]); the inner one is the
+/// step's.
+fn scan_step(
+    images: &delonix_oci::ImageStore,
+    root: &Path,
+    scan: &super::pipeline::ScanStep,
+    now: u64,
+) -> Result<(Option<String>, std::result::Result<String, String>)> {
+    use delonix_scanner::admission;
+    let img = match super::util::resolve_or_pull(images, &scan.image) {
+        Ok(img) => img,
+        Err(e) if is_refusal(&e) => return Ok((None, Err(refused(&e)))),
+        Err(e) => return Err(e),
+    };
+    // Checked at apply; a record written by an older binary is refused here
+    // rather than read as `high`.
+    let fail_on = delonix_scanner::Severity::parse(&scan.fail_on).ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "scan.failOn is '{value}' — one of low, medium, high, critical (ADR-0137 D6)",
+            &[("value", &scan.fail_on)],
+        ))
+    })?;
+    let (sbom, release) = match delonix_scanner::extract_sbom_with_release(images, &img) {
+        Ok(v) => v,
+        Err(e) => {
+            let e = Error::from(e);
+            if !admission::is_nothing_to_scan(&e) {
+                return Err(e);
+            }
+            (Vec::new(), None)
+        }
+    };
+    let (db, prov) = admission::load_advisories(root)?;
+    let findings = db.scan(&sbom, release.as_deref());
+    let cov = admission::coverage(
+        &db,
+        &prov,
+        release.as_deref(),
+        admission::has_distro_packages(&sbom),
+    );
+    let feed = release.as_deref().map_or_else(
+        || delonix_scanner::distro::feed_url("<Distro>"),
+        delonix_scanner::distro::feed_url,
+    );
+    let verdict = judge(&ScanFacts {
+        placeholder: prov.placeholder(),
+        no_inventory: sbom.is_empty(),
+        gap: cov.gap.as_ref(),
+        synced_unix: cov.feed.map(|f| f.synced_unix).or(prov.synced_unix),
+        now_unix: now,
+        // Counted as the report counts them: one CVE in two packages (musl and
+        // musl-utils) is one vulnerability, not two.
+        findings: findings
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect::<BTreeSet<_>>()
+            .len(),
+        worst: findings.iter().map(|f| f.severity).max(),
+        fail_on,
+        feed: &feed,
+    });
+    Ok((Some(img.id), verdict))
+}
+
 /// The values of every key of the named secrets — what [`redact`] removes.
 fn secret_values(root: &Path, names: &BTreeSet<&str>) -> Result<Vec<String>> {
     if names.is_empty() {
@@ -616,7 +816,6 @@ fn read_log(images: &delonix_oci::ImageStore, store: &delonix_state::Store, id: 
         .unwrap_or_default()
 }
 
-/// `delonix pipeline run <name>`: one run, start to finish.
 /// The marker `delonix pipeline suspend` leaves beside the runs. It is not in
 /// the spec on purpose (the same choice as `gitops suspend`): stopping the
 /// runs during an incident must not need a commit to the very repository whose
@@ -893,7 +1092,53 @@ fn execute(
         }
 
         let started = Instant::now();
-        let image_id = resolve_image(&images, &image)?;
+        if let Some(scan) = &step.scan {
+            let (image_id, verdict) = scan_step(&images, root, scan, now_unix())?;
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let (status, reason, word) = match verdict {
+                Ok(summary) => (StepStatus::Succeeded, None, summary),
+                Err(why) => (StepStatus::Failed, Some(why.clone()), why),
+            };
+            println!("  {}: {word} ({} ms)", step.name, duration_ms);
+            log.push_str(&format!(
+                "== step {} (scan {}) ==\n{word}\n",
+                step.name, scan.image
+            ));
+            if status == StepStatus::Succeeded {
+                ok.insert(step.name.clone());
+            }
+            records.push(StepRecord {
+                name: step.name.clone(),
+                image: scan.image.clone(),
+                image_id,
+                status,
+                exit_code: None,
+                duration_ms,
+                cache: CacheUse::Miss,
+                reason,
+            });
+            continue;
+        }
+        let image_id = match resolve_image(&images, &image) {
+            Ok(id) => id,
+            Err(e) if is_refusal(&e) => {
+                let why = refused(&e);
+                println!("  {}: {why}", step.name);
+                log.push_str(&format!("== step {} (refused) ==\n{why}\n", step.name));
+                records.push(StepRecord {
+                    name: step.name.clone(),
+                    image,
+                    image_id: None,
+                    status: StepStatus::Failed,
+                    exit_code: None,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    cache: CacheUse::None,
+                    reason: Some(why),
+                });
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         let ws_hash = super::build::hash_path_content(workspace, "", None)?;
         let key = step_key(
             &image_id,
@@ -917,45 +1162,58 @@ fn execute(
             let warm = warm_dir(root, namespace, name, &step.name);
             warm_restore(&warm, workspace, &paths);
             let doc = step_job(namespace, name, run_id, step, &image, &workdir, workspace)?;
-            let (code, raw) = run_job(&doc, deadline)?;
-            let redacted = redact(&raw, &secrets);
-            let over = size_limit.filter(|limit| tree_bytes(workspace) > *limit);
-            match (code, over) {
-                (Some(0), None) => {
-                    warm_save(&warm, workspace, &paths);
-                    publish_entry(&key, workspace, &redacted);
-                    (
-                        StepStatus::Succeeded,
-                        Some(0),
-                        CacheUse::Miss,
-                        None,
-                        redacted,
-                    )
-                }
-                (Some(0), Some(limit)) => (
-                    StepStatus::Failed,
-                    Some(0),
-                    CacheUse::Miss,
-                    Some(super::po::tf(
-                        "the workspace grew past workspace.size ({limit} bytes)",
-                        &[("limit", &limit.to_string())],
-                    )),
-                    redacted,
-                ),
-                (Some(n), _) => (
-                    StepStatus::Failed,
-                    Some(n),
-                    CacheUse::Miss,
-                    Some(super::po::tf("exited {code}", &[("code", &n.to_string())])),
-                    redacted,
-                ),
-                (None, _) => (
+            match run_job(&doc, deadline) {
+                Err(e) if is_refusal(&e) => (
                     StepStatus::Failed,
                     None,
                     CacheUse::Miss,
-                    Some(super::po::t("stopped at safety.timeout, before it exited").into()),
-                    redacted,
+                    Some(refused(&e)),
+                    String::new(),
                 ),
+                Err(e) => return Err(e),
+                Ok((code, raw)) => {
+                    let redacted = redact(&raw, &secrets);
+                    let over = size_limit.filter(|limit| tree_bytes(workspace) > *limit);
+                    match (code, over) {
+                        (Some(0), None) => {
+                            warm_save(&warm, workspace, &paths);
+                            publish_entry(&key, workspace, &redacted);
+                            (
+                                StepStatus::Succeeded,
+                                Some(0),
+                                CacheUse::Miss,
+                                None,
+                                redacted,
+                            )
+                        }
+                        (Some(0), Some(limit)) => (
+                            StepStatus::Failed,
+                            Some(0),
+                            CacheUse::Miss,
+                            Some(super::po::tf(
+                                "the workspace grew past workspace.size ({limit} bytes)",
+                                &[("limit", &limit.to_string())],
+                            )),
+                            redacted,
+                        ),
+                        (Some(n), _) => (
+                            StepStatus::Failed,
+                            Some(n),
+                            CacheUse::Miss,
+                            Some(super::po::tf("exited {code}", &[("code", &n.to_string())])),
+                            redacted,
+                        ),
+                        (None, _) => (
+                            StepStatus::Failed,
+                            None,
+                            CacheUse::Miss,
+                            Some(
+                                super::po::t("stopped at safety.timeout, before it exited").into(),
+                            ),
+                            redacted,
+                        ),
+                    }
+                }
             }
         };
         let duration_ms = started.elapsed().as_millis() as u64;
@@ -1288,5 +1546,124 @@ mod tests {
             },
             "a failed commit is reported, not retried every interval"
         );
+    }
+
+    /// D6: every way the database could not have found a finding fails the
+    /// step, and only a database that could have found one may say «none».
+    #[test]
+    fn a_scan_that_could_not_have_found_anything_fails_instead_of_passing() {
+        use delonix_scanner::admission::Gap;
+        use delonix_scanner::Severity;
+        let day = 86_400;
+        let now = 1_000 * day;
+        let fresh = |findings, worst| ScanFacts {
+            placeholder: false,
+            no_inventory: false,
+            gap: None,
+            synced_unix: Some(now - 2 * day),
+            now_unix: now,
+            findings,
+            worst,
+            fail_on: Severity::High,
+            feed: "https://feed.invalid/Alpine/all.zip",
+        };
+        assert!(judge(&fresh(0, None)).is_ok(), "a fresh feed, no findings");
+        assert!(
+            judge(&fresh(3, Some(Severity::Medium))).is_ok(),
+            "findings below failOn pass"
+        );
+        let worst = judge(&fresh(2, Some(Severity::High))).unwrap_err();
+        assert!(worst.contains("high"), "names the worst: {worst}");
+        assert!(
+            judge(&fresh(1, Some(Severity::Critical))).is_err(),
+            "above failOn"
+        );
+
+        // Each of these found NOTHING — and each must fail, not pass.
+        let gap = Gap::NoAdvisories {
+            release: "alpine:3.20".into(),
+        };
+        let cases: Vec<(&str, ScanFacts)> = vec![
+            (
+                "the embedded placeholder",
+                ScanFacts {
+                    placeholder: true,
+                    ..fresh(0, None)
+                },
+            ),
+            (
+                "an image with no inventory",
+                ScanFacts {
+                    no_inventory: true,
+                    ..fresh(0, None)
+                },
+            ),
+            (
+                "a feed with nothing for the release",
+                ScanFacts {
+                    gap: Some(&gap),
+                    ..fresh(0, None)
+                },
+            ),
+            (
+                "a feed synced 30 days ago",
+                ScanFacts {
+                    synced_unix: Some(now - 30 * day),
+                    ..fresh(0, None)
+                },
+            ),
+            (
+                "a database with no sync time",
+                ScanFacts {
+                    synced_unix: None,
+                    ..fresh(0, None)
+                },
+            ),
+        ];
+        for (what, facts) in cases {
+            let why = judge(&facts).expect_err(what);
+            assert!(why.contains("ADR-0137 D6"), "{what}: {why}");
+        }
+        // The threshold is the report's: 14 days passes, 15 does not.
+        let at = |age| ScanFacts {
+            synced_unix: Some(now - age * day),
+            ..fresh(0, None)
+        };
+        assert!(judge(&at(super::super::scan::FEED_STALE_AFTER_DAYS)).is_ok());
+        let stale = judge(&at(super::super::scan::FEED_STALE_AFTER_DAYS + 1)).unwrap_err();
+        assert!(stale.contains("15 days ago"), "names the age: {stale}");
+    }
+
+    /// A refusal is the commit's result and is recorded; a failure of the
+    /// moment is not, so the next fire retries it.
+    #[test]
+    fn a_refusal_is_recorded_and_a_failure_of_the_moment_is_not() {
+        let policy = Error::coded(
+            7802,
+            Error::PermissionDenied("refused by this node's runtime policy".into()),
+        );
+        assert!(is_refusal(&policy), "the RuntimePolicy (DX-7802)");
+        assert!(
+            is_refusal(&Error::Invalid(
+                "image REJECTED by the admission policy".into()
+            )),
+            "the pull's admission"
+        );
+        assert!(
+            refused(&policy).contains("runtime policy"),
+            "names the rule"
+        );
+        for transient in [
+            Error::Registry("connection reset".into()),
+            Error::Unavailable("registry down".into()),
+            Error::Timeout("pull".into()),
+            Error::Io(std::io::Error::other("disk full")),
+            Error::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+        ] {
+            assert!(
+                !is_refusal(&transient),
+                "{transient} is retried, not recorded"
+            );
+        }
     }
 }

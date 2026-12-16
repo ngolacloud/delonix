@@ -22011,8 +22011,8 @@ msgstr "Pipeline '{name}', passo '{step}': o caminho de cache '{path}' tem de se
 msgid "Pipeline '{name}', step '{step}': no image — a default runner image arrives with phase F7, so every step names its image"
 msgstr "Pipeline '{name}', passo '{step}': sem imagem — uma imagem de runner por omissão chega com a fase F7, por isso cada passo nomeia a sua imagem"
 
-msgid "Pipeline '{name}', step '{step}': no run — F2 executes 'run:' steps; the image, scan, admit and publish steps arrive with F4"
-msgstr "Pipeline '{name}', passo '{step}': sem run — a F2 executa passos 'run:'; os passos image, scan, admit e publish chegam com a F4"
+msgid "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run) or judges an image (scan); building, admit and publish arrive with phase F4b"
+msgstr "Pipeline '{name}', passo '{step}': sem run — um passo corre um comando (image + run) ou julga uma imagem (scan); a construção, o admit e o publish chegam com a fase F4b"
 
 msgid "Pipeline '{name}', step '{step}': the step's container would be named with {n} characters and a name takes at most 63 — shorten the pipeline or the step name"
 msgstr "Pipeline '{name}', passo '{step}': o contentor do passo ficaria com um nome de {n} caracteres e um nome leva no máximo 63 — encurta o nome da pipeline ou do passo"
@@ -22154,3 +22154,36 @@ msgstr "corre uma pipeline agora: os passos como Jobs, pela ordem de needs"
 
 msgid "check the source out, run every step, record the run, then exit"
 msgstr "faz o checkout da fonte, corre cada passo, regista a corrida e sai"
+
+msgid "Pipeline '{name}', step '{step}': a scan step runs nothing — drop '{field}' (its image is scan.image)"
+msgstr "Pipeline '{name}', passo '{step}': um passo scan não corre nada — tira o '{field}' (a imagem dele é o scan.image)"
+
+msgid "Pipeline '{name}', step '{step}': scan.failOn is '{value}' — one of low, medium, high, critical (ADR-0137 D6)"
+msgstr "Pipeline '{name}', passo '{step}': o scan.failOn é '{value}' — um de low, medium, high, critical (ADR-0137 D6)"
+
+msgid "scan.failOn is '{value}' — one of low, medium, high, critical (ADR-0137 D6)"
+msgstr "o scan.failOn é '{value}' — um de low, medium, high, critical (ADR-0137 D6)"
+
+msgid "refused before it ran: {why}"
+msgstr "recusado antes de correr: {why}"
+
+msgid "the advisories database is the embedded placeholder, not a synced feed — it cannot find anything in this image; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+msgstr "a base de avisos é o marcador embutido, não um feed sincronizado — não consegue achar nada nesta imagem; sincroniza: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+
+msgid "no package inventory could be read from the image — nothing to judge it by, which is not the same as nothing found (ADR-0137 D6)"
+msgstr "não se leu nenhum inventário de pacotes da imagem — não há com que a julgar, o que não é o mesmo que nada achado (ADR-0137 D6)"
+
+msgid "{why} — this scan cannot vouch for the image; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+msgstr "{why} — este scan não pode responder pela imagem; sincroniza: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+
+msgid "the advisories feed was synced {age} days ago, past the {days}-day threshold — the vulnerabilities published since are missing; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+msgstr "o feed de avisos foi sincronizado há {age} dias, para lá do limite de {days} dias — faltam as vulnerabilidades publicadas desde então; sincroniza: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+
+msgid "the advisories database records no sync time, so its age cannot be held to the {days}-day threshold; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+msgstr "a base de avisos não regista a hora da sincronização, por isso a idade dela não se pode medir contra o limite de {days} dias; sincroniza: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+
+msgid "{n} vulnerability(ies), the worst {worst} — at or above failOn {fail_on}"
+msgstr "{n} vulnerabilidade(s), a pior {worst} — no failOn {fail_on} ou acima"
+
+msgid "scanned: {n} vulnerability(ies), none at or above failOn {fail_on}"
+msgstr "analisado: {n} vulnerabilidade(s), nenhuma no failOn {fail_on} ou acima"

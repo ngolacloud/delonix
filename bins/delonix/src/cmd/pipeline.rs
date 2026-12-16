@@ -107,9 +107,10 @@ pub(crate) struct WorkspaceSpec {
 }
 
 /// `deny_unknown_fields` on purpose: the richer step types of the ADR —
-/// `scan`, `admit`, `publish`, `release` and `uses` — arrive with F4 and F7, and
-/// an F1 binary that silently ignored one would run a pipeline whose author
-/// believed it was scanning. Refused by name, like everything else here.
+/// `admit`, `publish`, `release` and `uses` — arrive with F4b and F7, and a
+/// binary that silently ignored one would run a pipeline whose author believed
+/// it was admitting. Refused by name, like everything else here. `scan` is
+/// here since F4a.
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StepSpec {
@@ -140,6 +141,28 @@ pub(crate) struct StepSpec {
     pub(crate) secret_env: Option<serde_yaml::Value>,
     #[serde(default)]
     pub(crate) cache: Vec<String>,
+    /// F4a (D6): a step that judges an image against this node's advisories
+    /// instead of running a command. It runs nothing, so it takes none of
+    /// `image`, `run`, `cache` or `secretFiles`.
+    #[serde(default)]
+    pub(crate) scan: Option<ScanStep>,
+}
+
+/// `scan: { image, failOn }` (ADR-0137 D6).
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ScanStep {
+    /// The image to judge, pulled the way a step's image is when it is not
+    /// here yet.
+    pub(crate) image: String,
+    /// The lowest severity that fails the run: `low`, `medium`, `high` or
+    /// `critical`. `high` when not written (D6).
+    #[serde(default = "scan_fail_on_high", rename = "failOn")]
+    pub(crate) fail_on: String,
+}
+
+fn scan_fail_on_high() -> String {
+    "high".into()
 }
 
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
@@ -533,6 +556,36 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
                 "Pipeline '{name}', step '{step}': secretEnv is refused — a secret reaches a step as a file under /run/secrets, named in secretFiles (ADR-0137 D5)",
                 &[("name", name), ("step", &s.name)],
             )));
+        }
+
+        // F4a — a scan step runs nothing, so what only a running step reads is
+        // refused by name rather than ignored: an author who wrote `run:` beside
+        // `scan:` believed something would run.
+        if let Some(scan) = &s.scan {
+            let extra = [
+                ("image", s.image.is_some()),
+                ("run", s.run.is_some()),
+                ("cache", !s.cache.is_empty()),
+                ("secretFiles", !s.secret_files.is_empty()),
+            ];
+            if let Some((field, _)) = extra.iter().find(|(_, set)| *set) {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': a scan step runs nothing — drop '{field}' (its image is scan.image)",
+                    &[("name", name), ("step", &s.name), ("field", field)],
+                )));
+            }
+            if delonix_scanner::Severity::parse(&scan.fail_on).is_none() {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': scan.failOn is '{value}' — one of low, medium, high, critical (ADR-0137 D6)",
+                    &[("name", name), ("step", &s.name), ("value", &scan.fail_on)],
+                )));
+            }
+            if spec.mode == Mode::Attached && !scan.image.contains("@sha256:") {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)",
+                    &[("name", name), ("step", &s.name), ("image", &scan.image)],
+                )));
+            }
         }
 
         // D8 — a digest in attached, a tag tolerated in native.
@@ -1076,6 +1129,70 @@ mod tests {
                 "{why} must be refused"
             );
         }
+    }
+
+    /// F4a: a scan step runs nothing, so what only a running step reads is
+    /// refused by name, and its threshold is one the scanner knows.
+    #[test]
+    fn a_scan_step_takes_only_what_a_scan_reads() {
+        let with = |mode: &str, step: &str| {
+            spec_of_yaml(&format!(
+                "  mode: {mode}\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: s, {step} }}]\n  propose: {{ to: GitOpsSource/web }}\n"
+            ))
+            .unwrap()
+        };
+        let ok = with("native", "scan: { image: 'alpine:3.20' }");
+        assert!(validate("web", &ok).is_ok());
+        assert_eq!(
+            ok.steps[0].scan.as_ref().unwrap().fail_on,
+            "high",
+            "D6: high when not written"
+        );
+        assert!(validate(
+            "web",
+            &with("native", "scan: { image: 'alpine:3.20', failOn: critical }")
+        )
+        .is_ok());
+        for (mode, step, why) in [
+            ("native", "scan: { image: a }, run: echo", "run beside scan"),
+            (
+                "native",
+                "scan: { image: a }, image: b",
+                "image beside scan",
+            ),
+            (
+                "native",
+                "scan: { image: a }, cache: [t/]",
+                "cache beside scan",
+            ),
+            (
+                "native",
+                "scan: { image: a }, secretFiles: [k]",
+                "secretFiles beside scan",
+            ),
+            (
+                "native",
+                "scan: { image: a, failOn: severe }",
+                "a severity the scanner does not know",
+            ),
+            (
+                "attached",
+                "scan: { image: 'a:1' }",
+                "a tag in attached (D8)",
+            ),
+        ] {
+            assert!(
+                validate("web", &with(mode, step)).is_err(),
+                "{why} must be refused"
+            );
+        }
+        assert!(
+            spec_of_yaml(
+                "  mode: native\n  source: { url: 'file:///r', ref: refs/heads/main }\n  steps: [{ name: s, scan: { image: a, admit: x } }]\n  propose: { to: GitOpsSource/web }\n"
+            )
+            .is_err(),
+            "an unknown key inside scan is refused by the parser"
+        );
     }
 
     #[test]
