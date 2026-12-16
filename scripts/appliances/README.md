@@ -166,6 +166,7 @@ untrusted network as-is.
 | Monitoring — Grafana | `admin` | `delonix-admin` | `http://<ip>:3000/` |
 | GLPI | `glpi` | `delonix-admin` | `http://<ip>/` (the vendor's `tech`, `normal` and `post-only` sample accounts are switched off) |
 | Wazuh | `admin` (indexer/dashboard), `wazuh` (API) | **generated on first boot** — in `/root/wazuh-passwords.txt` | `https://<ip>/` |
+| Ceph (MicroCeph) | `client.admin`, a **keyring**, not a password | **generated on first boot** — in `/root/ceph-node-bundle/` (0600) | no web UI; S3 at `http://<ip>:80`, monitor at `<ip>:3300` |
 | FreePBX 17 | `admin` | **given at creation or generated on first boot** — in `/root/freepbx-admin.txt` (0600); the AMI secret is regenerated too | `http://<ip>/admin/` |
 
 The monitoring image does not ship the vendor's own default (Zabbix's is
@@ -665,3 +666,81 @@ loopback check that did not recognise `[::ffff:127.0.0.1]`.
 vulnerability feeds (they need the internet) and cluster mode. The certificates
 are issued for `127.0.0.1`: for agents on other machines to verify the dashboard
 or the manager by name, they must be regenerated with the real address.
+
+## Ceph 19.2.3 (MicroCeph) — object storage for `backend: cephRgw`
+
+`build-ceph.sh` → `verify-ceph.sh`. A one-host Ceph cluster with RGW, the S3
+service, installed from the MicroCeph snap **by revision** (2136,
+`squid/stable`, Ceph 19.2.3) and held against refreshes.
+
+**Why this image exists, and why it is not optional.** `kind: Bucket` with
+`backend: cephRgw` provisions S3 identities and buckets through
+`radosgw-admin` (ADR-0081). That tool needs a cluster. Without one, the
+backend's whole path is unreachable, and the only Bucket a node could serve was
+`backend: external` — someone else's S3. This is the cluster, and it hands out
+the `/etc/ceph` the node needs to drive it.
+
+**Why MicroCeph and not cephadm.** ADR-0081 built the entire Ceph provider —
+RBD, CephFS, RADOS and RGW — against a one-node MicroCeph, and
+`reports/ceph-live/cluster-access.md` records what was proven against it. The
+pinned revision is the release that evidence covers. cephadm would pull a
+~1.3 GiB container image and run the cluster under podman inside the VM; the
+snap is one squashfs and the daemons are systemd units.
+
+**This image carries no cluster, and that is the difference that matters.** A
+cluster's identity is its fsid, its monitor keyring and its `client.admin` key.
+An image that brought them along would give every clone the same cluster and the
+same administrative key. `ceph-first-boot` (a `oneshot` unit) bootstraps the
+cluster on the VM itself, adds the OSDs, enables RGW, waits for the cluster to
+be usable, and leaves `/root/ceph-node-bundle/` (`ceph.conf` plus the admin
+keyring, mode 600) for the node that will drive it. The build itself **refuses
+to publish** a disk that contains a `ceph.conf` or an admin keyring.
+
+| Port | Service | Exposure |
+|---|---|---|
+| 80 | RGW — the S3 endpoint | network |
+| 3300 | monitor (msgr2) | network |
+| 6789 | monitor (msgr1) | network |
+
+Requirements: 4 vCPU, 8 GiB and a 60 GiB disk — by default the OSDs are three
+8 GiB **loop files** on the VM's root filesystem.
+
+### The four things that broke the cluster this was proven against
+
+`reports/ceph-live/cluster-access.md` lists four failures that had to be
+re-applied by hand after every host reboot. Each is handled in the image rather
+than left to the operator:
+
+| Measured failure | What the image does |
+|---|---|
+| the monitor could not bind when the host's address churned (`errno 99`) | the bootstrap address is pinned and re-anchored on `lo` as a `/32` at every boot, by `ceph-mon-address.service` |
+| the monitor died before reading centralized config, on a filesystem ~94% full | free space is **checked before** bootstrap, and the first boot refuses with the two numbers rather than bootstrap into it |
+| a snap auto-refresh tore the cluster down mid-bootstrap | installed by revision, refreshes held in the image, and the hold is re-asserted and reported before the cluster is touched |
+| services were down after a reboot | `ceph health` and the S3 endpoint are both **waited on**, not assumed |
+
+Anchoring the address keeps the monitor able to *bind*; it does not make a
+changed address reachable. A storage appliance wants a reservation or a static
+address, and the first boot's summary says so.
+
+### What `verify-ceph.sh` proves
+
+Against the disk BEFORE boot: that the image carries no `ceph.conf`, no admin
+keyring (in either `/etc/ceph` or the snap's tree), no `cluster.json` and no
+node bundle, and that its hostname is not the build VM's.
+
+After first boot: the pinned revision, the refresh hold, the Ceph release of the
+*unconfined* apt tools, the monitor anchored on `lo` with its unit enabled, the
+cluster healthy with its OSDs up and in, the recorded fsid matching the
+cluster's, and `/etc/ceph` laid down with the keyring at mode 600.
+
+Then the claim the script exists for — the exact path the backend takes:
+`radosgw-admin` authenticates from `/etc/ceph` and creates an S3 identity, that
+identity creates a bucket, stores an object and reads the same bytes back, and
+`radosgw-admin` sees the bucket with that identity as its owner. `boto3` is
+installed **by the check**: the image ships no S3 client, because the engine is
+the client.
+
+**Not proven:** durability — the OSDs are loop files on one host, so no replica
+survives a disk this cluster does not have. Nor multi-node clustering, nor
+RBD/CephFS (ADR-0081 covers those), nor a delonix node driving the cluster from
+outside the VM, which needs the bundle copied onto that node.
