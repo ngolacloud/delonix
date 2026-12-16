@@ -4650,6 +4650,7 @@ fn spec_problem_of(doc: &manifest::ManifestDoc) -> Option<String> {
         k::CONTAINER => super::container::container_spec_of(doc).err(),
         k::HTTP_ROUTE | k::INGRESS => return super::httproute::spec_problem(doc),
         k::STORAGE_POOL => super::storage_pool::spec_of(doc).err(),
+        k::PIPELINE => return super::pipeline::spec_problem(doc),
         // `GitOpsSource` is already covered, by `spec_problem`, and counted
         // separately in the summary line. Listing it here too would report one
         // problem twice.

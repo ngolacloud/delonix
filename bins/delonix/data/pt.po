@@ -22205,3 +22205,18 @@ msgstr "VirtualMachine '{name}': o bus '{bus}' de extraDisks não é nenhum de {
 
 msgid "VirtualMachine '{name}': extraNics type '{kind}' is not one of {kinds} — an unknown type used to become a NIC on the libvirt network of that name, or on 'default' when no source was given, instead of the attachment that was asked for"
 msgstr "VirtualMachine '{name}': o type '{kind}' de extraNics não é nenhum de {kinds} — um type desconhecido passava a ser uma NIC na rede libvirt com esse nome, ou na 'default' quando não se dava source, em vez da ligação que foi pedida"
+
+msgid "Pipeline '{name}', step '{step}': an admit step runs nothing — drop '{field}' (its image is admit.image)"
+msgstr "Pipeline '{name}', passo '{step}': um passo admit não corre nada — retire '{field}' (a imagem dele é admit.image)"
+
+msgid "admitted by {path}"
+msgstr "admitido por {path}"
+
+msgid "no runtime policy on this node ({path}) — an admit step cannot report a pass when nothing judged the image (ADR-0137 F4b)"
+msgstr "não há política de execução neste nó ({path}) — um passo admit não pode reportar aprovação quando nada julgou a imagem (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': admit.against is '{against}' — it must name RuntimePolicy, as RuntimePolicy/<name> (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': admit.against é '{against}' — tem de nomear RuntimePolicy, como RuntimePolicy/<nome> (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': a step is a scan or an admit, not both — they answer different questions and only one of them could report its verdict"
+msgstr "Pipeline '{name}', passo '{step}': um passo é um scan ou um admit, não os dois — respondem a perguntas diferentes e só um deles poderia reportar o seu veredicto"

@@ -81,11 +81,11 @@ spec:
 
   steps:
     # A step is `image` + `run` (+ `needs`, `secretFiles`, `cache`), or a
-    # `scan`. The other step types of ADR-0137 — `admit`, `publish`, `release`
-    # and `uses: docker://…` — arrive with F4b and F7, and until then a step that
-    # declares one is REFUSED BY NAME rather than ignored: a binary that quietly
-    # dropped an `admit:` would run a pipeline whose author believed it was
-    # admitting.
+    # `scan`, or an `admit`. The remaining step types of ADR-0137 — `publish`,
+    # `release` and `uses: docker://…` — arrive with the rest of F4b and with
+    # F7, and until then a step that declares one is REFUSED BY NAME rather
+    # than ignored: a binary that quietly dropped a `publish:` would run a
+    # pipeline whose author believed it was publishing.
     - name: test
       # A DIGEST, because this is mode: attached (D8). A tag here is refused.
       image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
@@ -145,8 +145,23 @@ spec:
   steps:
     - name: scan                 # D6: judges the image, runs nothing
       scan: { image: 'alpine:3.20', failOn: high }
+
+    # F4b: the REAL admission, before any apply. Judged by this node's
+    # `gate::decide` — the SAME point the node API and the CRI go through — so
+    # a pipeline cannot be told «admitted» here and refused at apply.
+    #
+    # `against` names the KIND that judges and not a choice among policies:
+    # `RuntimePolicy` is a node-wide singleton (one `<state>/policy.json`, and
+    # `SecurityPolicy` has no name field), so the verdict line prints the PATH
+    # that judged. A node with no policy at all FAILS this step rather than
+    # passing it: a step whose whole purpose is to say «this image passed
+    # admission» must not report success when nothing judged it.
+    - name: admit
+      needs: [scan]
+      admit: { image: 'alpine:3.20', against: RuntimePolicy/production }
+
     - name: test
-      needs: [scan]              # a refused scan skips what needs it
+      needs: [admit]             # a refused scan or admission skips what needs it
       image: alpine:3.20         # a tag — tolerated in native
       run: ./scripts/test.sh
     - name: build
