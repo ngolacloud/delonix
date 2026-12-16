@@ -2370,6 +2370,35 @@ pub fn pull_from_registry_with_events(
     requested_arch: Option<&str>,
     events: Option<PullEventCb>,
 ) -> Result<Image> {
+    pull_image_with_events(store, reference, creds_override, requested_arch, events)
+        .map(|pulled| pulled.image)
+}
+
+/// What [`pull_image_with_events`] stored, and which manifest it came from.
+#[derive(Debug)]
+pub struct PulledImage {
+    /// The image as stored (keyed by its CONFIG digest).
+    pub image: Image,
+    /// `sha256:<hex>` of the TOP-LEVEL manifest the pull read: the multi-arch
+    /// index when the reference names one, else the single manifest. It is
+    /// what cosign signs, and what a `--verify` after the pull must check:
+    /// asking the tag again fetches it a second time, and a tag that moved in
+    /// between (or a registry that answers the two fetches differently) would
+    /// vouch for a manifest the pull never delivered. The `Image` cannot say
+    /// it: its id is the config digest, and its `name@sha256:` names
+    /// accumulate across pulls.
+    pub manifest_digest: String,
+}
+
+/// [`pull_from_registry_with_events`], also returning the digest of the
+/// manifest it read (see [`PulledImage::manifest_digest`]).
+pub fn pull_image_with_events(
+    store: &ImageStore,
+    reference: &str,
+    creds_override: Option<(String, String)>,
+    requested_arch: Option<&str>,
+    events: Option<PullEventCb>,
+) -> Result<PulledImage> {
     let (host, repo, refr) = parse_reference(reference);
     let http = transfer_client()?;
     let creds = creds_override.or_else(|| crate::auth::lookup(store.root(), &host));
@@ -2680,7 +2709,10 @@ pub fn pull_from_registry_with_events(
         created_unix: now_unix(),
     };
     store.save_if_changed(&image)?;
-    Ok(image)
+    Ok(PulledImage {
+        image,
+        manifest_digest: top_manifest_digest,
+    })
 }
 
 /// Publishes a local image to an OCI registry (Docker Registry HTTP API V2).
@@ -4002,12 +4034,24 @@ pub(crate) fn serve_anon_registry() -> (
             } else if method == "GET" && path.contains("/manifests/") {
                 let refr = path.rsplit('/').next().unwrap_or("").to_string();
                 match manifests.lock().unwrap().get(&refr) {
-                    Some(data) => write_resp(
-                        &mut s,
-                        "200 OK",
-                        "content-type: application/vnd.oci.image.manifest.v1+json\r\n",
-                        data,
-                    ),
+                    Some(data) => {
+                        // The media type the manifest declares, as a real
+                        // registry serves the one it was pushed with: a
+                        // multi-arch index served as a plain manifest would
+                        // never reach the pull's platform selection.
+                        let media_type = serde_json::from_slice::<serde_json::Value>(data)
+                            .ok()
+                            .and_then(|m| m.get("mediaType")?.as_str().map(str::to_string))
+                            .unwrap_or_else(|| {
+                                "application/vnd.oci.image.manifest.v1+json".to_string()
+                            });
+                        write_resp(
+                            &mut s,
+                            "200 OK",
+                            &format!("content-type: {media_type}\r\n"),
+                            data,
+                        )
+                    }
                     None => write_resp(&mut s, "404 Not Found", "", b""),
                 }
             } else {
@@ -4214,9 +4258,9 @@ mod tests {
 
     use super::{
         layer_media_type, matches_insecure, parse_content_range, parse_reference,
-        pull_from_registry_with_creds, pull_oci_artifact, pull_oci_artifact_to_file,
-        push_oci_artifact, registry_client_at, scheme_for_with, serve_anon_registry, sha256_hex,
-        with_prefix, Client,
+        pull_from_registry_with_creds, pull_image_with_events, pull_oci_artifact,
+        pull_oci_artifact_to_file, push_oci_artifact, registry_client_at, scheme_for_with,
+        serve_anon_registry, sha256_hex, target_arch, with_prefix, Client,
     };
     use crate::Error;
 
@@ -6088,6 +6132,140 @@ mod tests {
             crate::sign::verify_pulled_signature_at(root, &source, &again.manifest_digest, &pem)
                 .unwrap(),
             m2
+        );
+    }
+
+    /// Pushes a layerless container image under `refr` (a tag, or its own
+    /// digest), its config carrying `marker` so two pushes are two manifests.
+    /// Returns the manifest bytes.
+    fn push_layerless_image(c: &mut Client, refr: &str, marker: &str) -> Vec<u8> {
+        let config_bytes = serde_json::to_vec(&serde_json::json!({
+            "architecture": target_arch(),
+            "os": "linux",
+            "rootfs": {"type": "layers", "diff_ids": []},
+            "config": {"Labels": {"marker": marker}},
+        }))
+        .unwrap();
+        let config_digest = format!("sha256:{}", sha256_hex(&config_bytes));
+        c.push_blob(&config_digest, &config_bytes).unwrap();
+        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "size": config_bytes.len(),
+                "digest": config_digest,
+            },
+            "layers": [],
+        }))
+        .unwrap();
+        c.push_manifest(
+            refr,
+            &manifest_bytes,
+            "application/vnd.oci.image.manifest.v1+json",
+        )
+        .unwrap();
+        manifest_bytes
+    }
+
+    /// The container side of the same review (plan item 25d): `image pull
+    /// --verify` pulled by tag and then verified by tag, fetching it a second
+    /// time. Replayed for real: the pull gets the unsigned M1, the tag moves
+    /// to a signed M2. The check by tag still says «valid» (the defect, kept
+    /// as an assertion); the check of the manifest the pull READ says «not
+    /// signed».
+    #[test]
+    fn a_tag_moved_after_an_image_pull_does_not_vouch_for_the_pulled_image() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = format!("127.0.0.1:{port}/app:1");
+        let mut c = test_client(&format!("127.0.0.1:{port}"), "app");
+        let store = crate::ImageStore::open(root).unwrap();
+
+        let m1 = push_layerless_image(&mut c, "1", "M1: unsigned, what the pull gets");
+        let pulled = pull_image_with_events(&store, &source, None, None, None).unwrap();
+        assert_eq!(
+            pulled.manifest_digest,
+            format!("sha256:{}", sha256_hex(&m1))
+        );
+
+        // The tag moves on, and what it names now IS signed.
+        push_layerless_image(&mut c, "1", "M2: signed, never pulled");
+        let key = root.join("keys").join("image-signing.key");
+        let (m2, pubkey_path) = crate::sign::sign_image(&store, &source, &key, false).unwrap();
+        let pem = std::fs::read_to_string(&pubkey_path).unwrap();
+        assert_ne!(pulled.manifest_digest, m2, "the tag must have moved");
+
+        // The defect: asking the tag again vouches for M2.
+        assert_eq!(
+            crate::sign::verify_signature(&store, &source, &pem).unwrap(),
+            m2
+        );
+        // The fix: the check is about the manifest that was pulled.
+        let err =
+            crate::sign::verify_pulled_signature_at(root, &source, &pulled.manifest_digest, &pem)
+                .unwrap_err();
+        assert!(
+            matches!(err, Error::NotSigned(_)),
+            "the pulled, unsigned M1 must be the verdict «not signed», got {err:?}"
+        );
+        assert!(err.to_string().contains(&pulled.manifest_digest), "{err}");
+
+        // And the signed manifest passes when THAT is what the pull read.
+        let again = pull_image_with_events(&store, &source, None, None, None).unwrap();
+        assert_eq!(again.manifest_digest, m2);
+        assert_eq!(
+            crate::sign::verify_pulled_signature_at(root, &source, &again.manifest_digest, &pem)
+                .unwrap(),
+            m2
+        );
+    }
+
+    /// A tag can name a multi-arch INDEX, and cosign signs the index. The
+    /// digest a pull reports is the index's, never the platform entry it
+    /// picked inside it: pinned to the entry, the check would look for a
+    /// signature nobody attached and refuse every signed multi-arch image.
+    #[test]
+    fn an_image_pull_of_an_index_names_the_index_not_the_platform_entry() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = format!("127.0.0.1:{port}/multi:1");
+        let mut c = test_client(&format!("127.0.0.1:{port}"), "multi");
+        let store = crate::ImageStore::open(root).unwrap();
+
+        // The platform entry, pushed by its own digest as a real index's are.
+        let probe = push_layerless_image(&mut c, "probe", "this host's entry");
+        let entry = format!("sha256:{}", sha256_hex(&probe));
+        push_layerless_image(&mut c, &entry, "this host's entry");
+        let index = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [{
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": entry,
+                "size": probe.len(),
+                "platform": {"os": "linux", "architecture": target_arch()},
+            }],
+        }))
+        .unwrap();
+        c.push_manifest("1", &index, "application/vnd.oci.image.index.v1+json")
+            .unwrap();
+        let index_digest = format!("sha256:{}", sha256_hex(&index));
+
+        let pulled = pull_image_with_events(&store, &source, None, None, None).unwrap();
+        assert_eq!(pulled.manifest_digest, index_digest);
+        assert_ne!(pulled.manifest_digest, entry);
+
+        let key = root.join("keys").join("image-signing.key");
+        let (signed, pubkey_path) = crate::sign::sign_image(&store, &source, &key, false).unwrap();
+        let pem = std::fs::read_to_string(&pubkey_path).unwrap();
+        assert_eq!(signed, index_digest, "cosign signs what the tag names");
+        assert_eq!(
+            crate::sign::verify_pulled_signature_at(root, &source, &pulled.manifest_digest, &pem)
+                .unwrap(),
+            index_digest
         );
     }
 

@@ -222,8 +222,35 @@ what the test guards — and the check of the pulled manifest says «not signed�
 mutant: verifying by `source` again, and dropping the digest check. The test registry learned to
 serve a manifest pushed by tag under its digest as well, as a real registry does.
 
-**Still open:** `image pull --verify` for CONTAINER images has the same shape (pull, then
-`verify_signature` by the reference again). It is not fixed here because the container image
-record keeps the config digest, not the manifest digest, and a tag can name an index; binding the
-check there is its own slice.
+~~**Still open:** `image pull --verify` for CONTAINER images has the same shape~~ — **fixed
+2026-12-16**, see the next addendum.
+
+## Addendum — container `image pull --verify` checks the manifest that was pulled (2026-12-16)
+
+`image pull --verify` pulled by tag and then called `verify_signature` with the reference again:
+the same two fetches the VM half had. The container pull now says which manifest it read
+(`registry::pull_image_with_events` returns a `PulledImage` with `manifest_digest`), and the
+command checks that digest through the same `verify_pulled_signature_at`.
+
+**The digest is the TOP-LEVEL manifest's.** The stored `Image` could not supply it: its id is
+the CONFIG digest, and its `name@sha256:` names accumulate across pulls. And a tag can name a
+multi-arch index, which is what cosign signs when given the tag: pinned to the platform entry
+the pull picked inside the index, the check would look for a signature nobody attached and refuse
+every signed multi-arch image. The digest is hashed from the bytes the pull fetched first,
+before the platform is picked.
+
+Proven in `delonix-oci`: `a_tag_moved_after_an_image_pull_does_not_vouch_for_the_pulled_image`
+replays the race with container images (the check by tag still says «valid»; the check of the
+pulled manifest says «not signed»), and `an_image_pull_of_an_index_names_the_index_not_the_platform_entry`
+signs an index and verifies it by the digest the pull reported. The latter is killed by its
+mutant, reporting the platform entry's digest. The test registry now serves each manifest with
+the media type it declares, as a real registry serves the one it was pushed with; before, an
+index came back labelled as a plain manifest and no test could pull one.
+
+**Still open, same shape:** the signature-trust admission (`trust.json`, GAP-0017) that every
+pull passes through. `delonix_scanner::admission::check_trust` verifies with `verify_signature`
+by the reference after the pull, so an enforced policy can be answered by a manifest other than
+the one stored. The fix is the same (hand it the pulled digest), but it lives in
+`delonix-scanner`, and through `admit_unattended` reaches the CRI and the node API too: its own
+slice.
 
