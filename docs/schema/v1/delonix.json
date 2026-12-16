@@ -817,7 +817,7 @@
     },
     "DependencySpec": {
       "additionalProperties": false,
-      "description": "`spec` of `kind: Dependency`.",
+      "description": "`spec` of `kind: Dependency`.\n`to` is REQUIRED in the published schema even though serde defaults it.\n\nMeasured on `54f78a81c`: the schema said `required: [\"from\"]`, so an editor\ngreen-ticked `{from: a}` — and the engine refused that exact document with\n«Dependency 'x': `to` cannot be empty». The default exists for\n`string_or_vec`, which needs one to accept `to: db` as well as `to: [db]`;\nit is not a statement that a Dependency without a target is a Dependency.\nA document is what the schema describes, so the schema names both ends.",
       "properties": {
         "from": {
           "description": "Container/VM that INITIATES the connection (the one that \"knows\"). Gains access to `to`.",
@@ -856,7 +856,8 @@
         }
       },
       "required": [
-        "from"
+        "from",
+        "to"
       ],
       "type": "object"
     },
@@ -2921,7 +2922,11 @@
       "description": "`spec` of `kind: ObjectStorage`.",
       "properties": {
         "backend": {
-          "description": "Which store backs this: `cephRgw` (the engine provisions an S3 identity\non the node's Ceph gateway) or `external` (bring your own S3).",
+          "description": "Which store backs this: `cephRgw` (the engine provisions an S3 identity\non the node's Ceph gateway) or `external` (bring your own S3).\n\nPublished as an `enum` so an editor refuses `cephRGW` too, and not only\n`check`'s refusal at apply. The set is closed by that refusal — «unknown\nbackend '{backend}' — use `cephRgw` or `external`» — which is what makes\npublishing it safe (ADR-0007): the schema states a rule something\nalready imposes, instead of inventing one.",
+          "enum": [
+            "cephRgw",
+            "external"
+          ],
           "type": "string",
           "x-delonix-update": "replace"
         },
@@ -4856,6 +4861,17 @@
         },
         "continent": {
           "default": null,
+          "description": "The continent the destination must sit in, as the catalogue spells it.\n\nPublished as an `enum` (with `null`, for the `Option`) because `validate`\ncloses the set by name: «residency.continent '{c}' is not one of AF, AN,\nAS, EU, NA, OC, SA». Before this the field was a bare\n`\"type\": [\"string\",\"null\"]` with no description at all, so an editor had\nnothing to check and nothing to offer.",
+          "enum": [
+            "AF",
+            "AN",
+            "AS",
+            "EU",
+            "NA",
+            "OC",
+            "SA",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -5028,7 +5044,12 @@
         },
         "mode": {
           "default": null,
-          "description": "`enforce` (refuse) or `warn` (allow and report). Omitted = `enforce`.",
+          "description": "`enforce` (refuse) or `warn` (allow and report). Omitted = `enforce`.\n\nPublished as an `enum`, with `null` in the set: schemars emits\n`\"type\": [\"string\", \"null\"]` for an `Option`, and a validator wants enum\nand type to agree — without the `null` the schema would refuse the\nexplicitly-empty field the engine takes. The set is closed by\n`to_security_policy`'s «mode '{value}' is neither 'enforce' nor 'warn'».",
+          "enum": [
+            "enforce",
+            "warn",
+            null
+          ],
           "type": [
             "string",
             "null"

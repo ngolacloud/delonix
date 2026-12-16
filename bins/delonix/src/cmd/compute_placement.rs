@@ -143,7 +143,15 @@ pub(crate) struct DestinationsSpec {
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct ResidencySpec {
+    /// The continent the destination must sit in, as the catalogue spells it.
+    ///
+    /// Published as an `enum` (with `null`, for the `Option`) because `validate`
+    /// closes the set by name: «residency.continent '{c}' is not one of AF, AN,
+    /// AS, EU, NA, OC, SA». Before this the field was a bare
+    /// `"type": ["string","null"]` with no description at all, so an editor had
+    /// nothing to check and nothing to offer.
     #[serde(default)]
+    #[schemars(extend("enum" = ["AF", "AN", "AS", "EU", "NA", "OC", "SA", null]))]
     pub(crate) continent: Option<String>,
     /// ISO 3166-1 alpha-2, upper case. Validated here because a lowercase or
     /// three-letter code would match no destination and read as «no eligible
@@ -317,6 +325,21 @@ pub(crate) const COMPUTE_PLACEMENT_SPEC_FIELDS: &[&str] = &[
 
 /// Every refusal F1 carries. Called by `apply` AND by `desired`, so a plan can
 /// never be greener than the apply that follows it.
+/// The spec check the apply runs, for `stack validate` (ADR-0069).
+///
+/// Measured on `54f78a81c`: a `residency.continent` outside the seven codes,
+/// and an empty `destinations`, both answered `stack validate: OK` rc 0 and
+/// were refused by `stack plan`.
+pub(crate) fn spec_problem(doc: &crate::cmd::manifest::ManifestDoc) -> Option<String> {
+    let spec: ComputePlacementSpec = match crate::cmd::manifest::spec_of(doc) {
+        Ok(s) => s,
+        Err(e) => return Some(e.to_string()),
+    };
+    validate(&doc.metadata.name, &spec)
+        .err()
+        .map(|e| e.to_string())
+}
+
 fn validate(name: &str, spec: &ComputePlacementSpec) -> Result<()> {
     let bad = |m: String| Err(Error::Invalid(format!("ComputePlacement/{name}: {m}")));
 

@@ -461,7 +461,14 @@ pub(crate) fn sync_private_egress(root: &Path) -> Result<()> {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimePolicySpec {
     /// `enforce` (refuse) or `warn` (allow and report). Omitted = `enforce`.
+    ///
+    /// Published as an `enum`, with `null` in the set: schemars emits
+    /// `"type": ["string", "null"]` for an `Option`, and a validator wants enum
+    /// and type to agree — without the `null` the schema would refuse the
+    /// explicitly-empty field the engine takes. The set is closed by
+    /// `to_security_policy`'s «mode '{value}' is neither 'enforce' nor 'warn'».
     #[serde(default)]
+    #[schemars(extend("enum" = ["enforce", "warn", null]))]
     pub mode: Option<String>,
     /// Refuse `--privileged`.
     #[serde(default)]
@@ -556,6 +563,19 @@ pub const RECONCILED_RUNTIME_POLICY_FIELDS: &[&str] = RUNTIME_POLICY_SPEC_FIELDS
 
 /// Turns the manifest-facing mirror into the real, engine-side
 /// [`SecurityPolicy`] — direct field construction, not a second validator.
+/// The spec check the apply runs, for `stack validate` (ADR-0069).
+///
+/// Measured on `54f78a81c`: `mode: naoexiste` answered `stack validate: OK`,
+/// rc 0, while `stack plan` refused it with «mode 'naoexiste' is neither
+/// 'enforce' nor 'warn'».
+pub(crate) fn spec_problem(doc: &crate::cmd::manifest::ManifestDoc) -> Option<String> {
+    let spec: RuntimePolicySpec = match crate::cmd::manifest::spec_of(doc) {
+        Ok(s) => s,
+        Err(e) => return Some(e.to_string()),
+    };
+    to_security_policy(&spec).err().map(|e| e.to_string())
+}
+
 pub(crate) fn to_security_policy(spec: &RuntimePolicySpec) -> Result<SecurityPolicy> {
     let mode = match spec.mode.as_deref() {
         None | Some("enforce") => srt::policy::Mode::Enforce,
