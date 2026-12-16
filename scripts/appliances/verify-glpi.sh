@@ -9,7 +9,7 @@
 #
 # The image is booted TWICE, from two overlays of the same disk (ADR-0138 M3):
 #   * VM "a" is given its admin password through cloud-init `write_files`, at
-#     /etc/delonix/admin-password, the way `delonix appliance` gives it
+#     /etc/delonix/admin-password, the way the appliance verb of ADR-0144 will give it
 #     (ADR-0146 D1). It must log in with exactly that, and the file must be gone;
 #   * VM "b" is given none. It must generate one and keep it in
 #     /root/glpi-admin.txt (0600);

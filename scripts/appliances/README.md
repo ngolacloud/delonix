@@ -608,7 +608,8 @@ What each VM gets of its own. The database password, GLPI's encryption key
 (`config/glpicrypt.key`) and the admin password are made on the VM's **first
 boot**, so no two VMs from one image share them. The admin password is the one
 the VM's creator wrote to `/etc/delonix/admin-password` (cloud-init
-`write_files`; `delonix appliance` does this, ADR-0146), which is then deleted,
+`write_files`, today through `vm create --user-data`; the appliance verb of
+ADR-0144 will do it for you, ADR-0146), which is then deleted,
 or else one generated on the VM and kept in `/root/glpi-admin.txt` (0600). The
 installer's other three sample accounts are inactive. nginx starts only after
 the first boot has succeeded, so GLPI's web installer is never reachable.

@@ -29,8 +29,8 @@ The image carries **no database and no password**. `glpi-first-boot` makes them
 on each VM, the first time it boots (ADR-0138 A2):
 - the database, its user and its password, and GLPI's encryption key;
 - the admin login `glpi`, with the password written to `/etc/delonix/admin-password`
-  through cloud-init (`delonix appliance` does this, ADR-0146), which is then
-  deleted, or else one generated on the VM and kept in `/root/glpi-admin.txt` (0600);
+  through cloud-init (today with `vm create --user-data`; the appliance verb of
+  ADR-0144 will do it for you, ADR-0146), which is then deleted, or else one generated on the VM and kept in `/root/glpi-admin.txt` (0600);
 - GRC Manager installed and activated, Lei n.º 9/26 imported, and NIS2,
   DL 125/2025 and Lei n.º 9/26 switched on.
 
