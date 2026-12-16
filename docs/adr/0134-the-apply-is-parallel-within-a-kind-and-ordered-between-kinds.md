@@ -253,3 +253,69 @@ idempotency column O-F2 already added.
 
 Until then the apply stops at the first failing document of a row — the behaviour it has always had
 — and says what it did not reach, which is the part of the promise that was costing honesty.
+
+## Addendum, 2026-12-16 — the 28 applies measured, and the shortcut was wrong for a narrower reason
+
+The first half of O-F3 left the second half with one prescription: making the row complete «is
+per-Kind work with a per-Kind answer to *what does this apply do across its documents*», and it
+«belongs in daylight». This is that measurement, read function by function on `develop c3c15a52d`,
+so the next person does not spend an evening on `apply_layer`'s 28 arms to find out.
+
+### The count
+
+**One** apply genuinely acts across its documents. `httproute::apply` parses every route
+(`parse_and_validate(docs)`), resolves them together, collects their names, and merges the whole
+set into **one** proxy configuration (`merge_with_existing(…, &names, cfg)`), for the holder and
+for the host. Applied one document at a time it would produce a different configuration, which is
+exactly the claim the first-half addendum made — measured and confirmed.
+
+**Three** read the sibling documents to decide a per-document action, and act per document:
+
+| Kind | what it reads the others for |
+|---|---|
+| `Container` | `firewall::policy_targets(docs)` — which containers a policy document governs, so they are created closed (ADR-0069 D6) |
+| `Pod` | the same, plus `dependency_order(&pods)` and `wait_pod_condition(docs, …)` for `dependsOn` (ADR-0127) |
+| `SystemContainer` | `firewall::guest_policy_targets(docs, "systemcontainer")`, the same hold |
+
+**Twenty-four** are purely per-document: the body is `for doc in of_kind(docs, K) { apply_one(doc)? }`
+or that loop written out. Several hoist a read outside the loop — `vm::apply` takes
+`delonix_vm::list(&base)` once, `service::apply` the container store, `compute_placement::apply` the
+`include_str!`'d catalogue — but every one of those is **live state or a build-time constant, not a
+sibling document**, so a per-document call would merely repeat the read and get the same answer.
+
+### The correction, which is the useful part
+
+The first-half addendum called the shortcut — «keep those functions untouched and call each one
+with a single-document slice» — wrong, and it is. But the reason is narrower than «several of those
+applies do cross-document work», and the narrower reason is what makes the row completable:
+
+**A single-document slice changes two things at once.** It changes which documents are *acted on*,
+which is what the barrier wants, and it also changes which documents *inform* the action, which is
+what breaks `Container`, `Pod` and `SystemContainer` — their `policy_targets(docs)` would see one
+document and stop holding the workloads a policy governs. That is not cross-document *work*; it is
+a cross-document *read*, and the two need separating.
+
+**The engine already separates them**, in a function that exists for another reason entirely.
+`pod::apply_only(docs, only)` takes the WHOLE manifest and a list of which pods to act on, and its
+own doc comment states the property: «the WHOLE manifest still decides which pods a policy governs,
+so an instance replaced on its own is created closed exactly when the full apply would have created
+it closed.» It was built for ADR-0123 D2's rolling replace. It is also, unchanged, the shape that
+makes a row complete.
+
+So O-F3's second half is **not** 28 per-Kind answers. It is:
+
+1. the `apply_only(docs, only)` shape for the three that read their siblings and the twenty-four
+   that do not — twenty-seven Kinds, one mechanical change each, with `pod` already done;
+2. **one** real per-Kind answer, for `httproute`, where completing the row means deciding what a
+   partially-valid route set should produce — and that is a decision about the proxy's contract,
+   not a refactor.
+
+That is a materially smaller piece of work than the first-half addendum estimated, and the estimate
+was honest: it was made before the 28 were read, which is why reading them was worth doing.
+
+### What this does not do
+
+No code changed in this slice. The apply still stops at the first failing document of a row, and
+still says what it did not reach. The `parallel_within_kind` column stays `false` on every row.
+Naming the shape is what O-F4 needs before it can be built; building it is the next slice, and the
+`httproute` decision in (2) is the owner's, not an implementer's.
