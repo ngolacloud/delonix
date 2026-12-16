@@ -8,8 +8,11 @@
   - an appliance is built from a VM image that is already published, and no other image is
     rebuilt for it.
 
-  The spelling (D1) was defined at the owner's request, "following Docker's tag model". Nothing is
-  built yet.
+  The spelling (D1) was defined at the owner's request, "following Docker's tag model".
+  **T0–T2 done (2026-12-16):** T1 was #1545, and T2 pushed the 11 new manifests, deleted 33
+  versions from the appliance repository and `debian-bookworm` and `rocky-9` from the base one.
+  Measured after it: the appliance repository lists exactly the 11 tags of D4, the base one
+  exactly 5, and each kept tag's blob still answers 200. T3–T5 are still to do.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0147, measured 2026-12-16 against every local and remote ref, every worktree and
