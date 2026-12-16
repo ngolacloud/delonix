@@ -516,3 +516,28 @@ order matters for whoever repeats this:
 The control that kept step 1 from being written up as a defect of `--purge-bootloader` was building
 the image **without** the flag and booting it the same way: it failed identically. A measurement of
 a flag needs the same image without it, or the flag gets blamed for the recipe.
+
+### And the engine now refuses the recipe that cost those two builds
+
+Steps 1 and 2 above were accepted by the build: a clean qcow2, a reported footprint, an exit 0 — and
+an image that stops at `Failed to mount /sysroot`. Both generators take an **exact** list
+(`MODULES=list` for initramfs-tools, `--drivers` for dracut), so whatever is not named is not
+there; nothing told the author that the one driver the boot cannot do without was missing.
+
+`INITRD` now checks inside the guest, before building the initrd, and **refuses by name**:
+
+```
+INITRD: the root filesystem is ext4 and --modules= does not name it, and this kernel carries it
+as a module rather than built in — the image would build and then boot into emergency mode with
+'Failed to mount /sysroot'. Add ext4 to --modules=.
+```
+
+It is not a heuristic. It fires only when the filesystem is neither in the list **nor** built into
+this kernel (`modules.builtin`), which is exactly the condition under which the mount cannot work —
+so a kernel that carries the filesystem needs no mention of it, and a build that produced a working
+image can never start failing. Where `findmnt` is absent the check is skipped rather than guessed:
+it asserts a necessary condition, never a sufficient one, so failing open is the correct direction.
+
+Proved as a pair, because a gate that only ever says «no» proves nothing: the same recipe without
+`ext4` is refused (rc 1, the message above) and with `ext4` builds (rc 0, 255 packages, initrd
+21.8 MiB), on the same base, minutes apart.
