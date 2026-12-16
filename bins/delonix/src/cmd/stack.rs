@@ -2556,6 +2556,13 @@ fn refuse_invalid_graph(docs: &[manifest::ManifestDoc]) -> Result<()> {
                 shape_issue_count(docs),
                 spec_issue_count(docs),
                 name_issue_count(docs),
+                // Zero, and not `unreadable_spec_count`: this gate's `issues`
+                // are reference problems, so an unreadable spec is not among
+                // them — the apply refuses that further down, by the same
+                // validators, with the error the validator itself wrote.
+                // Counting it here would subtract it from `refs` and report a
+                // reference problem that is not there.
+                0,
             ),
         )],
     )))
@@ -4547,6 +4554,9 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
     let self_targets = super::gitops::self_target_problems(&docs, &stack_name(&path, None));
     let self_target_count = self_targets.len();
     issues.extend(self_targets);
+    // The spec validators `plan` and `apply` run. Before this, `validate` said
+    // OK to a spec `plan` refuses — see `spec_problem_of`.
+    issues.extend(docs.iter().filter_map(spec_problem_of));
     // Fields the load has just warned about. Saying `OK` on the line after
     // `unknown field 'resources.ram' — ignored` was the engine contradicting
     // itself inside two lines: the reference graph WAS fine, and the manifest
@@ -4587,6 +4597,7 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
             shape_issue_count(&docs),
             spec_issue_count(&docs) + self_target_count,
             name_issue_count(&docs),
+            unreadable_spec_count(&docs),
         )))
     }
 }
@@ -4609,6 +4620,49 @@ pub(crate) fn spec_issue_count(docs: &[manifest::ManifestDoc]) -> usize {
         .count()
 }
 
+/// The per-Kind spec validators that `plan` and `apply` run, applied to one
+/// document.
+///
+/// `validate` used to run the reference graph plus exactly two narrow probes —
+/// a VM's `shape_problem` and a `GitOpsSource`'s `spec_problem` — and none of
+/// the validators that decide whether the spec itself is readable. The result,
+/// measured: `restartPolicy: alway` on a `kind: VirtualMachine` and on a
+/// `kind: Container`, and `extraNics: [{ type: brige }]` on a VM, all printed
+/// `stack validate: OK` and then `stack plan` refused every one of them with
+/// `DX-1000`.
+///
+/// That is the wrong way round for the command a pipeline runs as its gate.
+/// `--strict` exists on this subcommand «for CI», and the help calls it a
+/// dry-run of the manifest; a dry-run that green-ticks what the next step
+/// refuses is not a safety net, it is a second opinion nobody asked for.
+///
+/// Calling the SAME functions rather than re-deriving the rules is the point:
+/// a second list of what a spec may hold is the thing that drifts, and the
+/// refusals these carry (ADR-0007's published sets, the `credentials` block,
+/// the restart policy) were each written once, at the chokepoint `plan` and
+/// `apply` already share.
+///
+/// Nothing here touches a store or a node: every one of these takes a document
+/// and returns a spec, so `validate` stays the command that touches nothing.
+fn spec_problem_of(doc: &manifest::ManifestDoc) -> Option<String> {
+    let e = match doc.kind.as_str() {
+        k::VM => super::vm::vm_spec_of(doc).err(),
+        k::CONTAINER => super::container::container_spec_of(doc).err(),
+        k::HTTP_ROUTE | k::INGRESS => return super::httproute::spec_problem(doc),
+        k::STORAGE_POOL => super::storage_pool::spec_of(doc).err(),
+        // `GitOpsSource` is already covered, by `spec_problem`, and counted
+        // separately in the summary line. Listing it here too would report one
+        // problem twice.
+        _ => None,
+    }?;
+    Some(e.to_string())
+}
+
+/// How many of the validation issues are specs the apply would refuse.
+pub(crate) fn unreadable_spec_count(docs: &[manifest::ManifestDoc]) -> usize {
+    docs.iter().filter(|d| spec_problem_of(d).is_some()).count()
+}
+
 /// How many of the validation issues are container names `run` would refuse.
 pub(crate) fn name_issue_count(docs: &[manifest::ManifestDoc]) -> usize {
     docs.iter()
@@ -4620,8 +4674,14 @@ pub(crate) fn name_issue_count(docs: &[manifest::ManifestDoc]) -> usize {
 /// The count line under a failed validation, naming each kind of problem by
 /// what it is: a shape, a spec or a name problem is not an «unresolved
 /// reference». Pure.
-pub(crate) fn issues_summary(total: usize, shapes: usize, specs: usize, names: usize) -> String {
-    let refs = total.saturating_sub(shapes + specs + names);
+pub(crate) fn issues_summary(
+    total: usize,
+    shapes: usize,
+    specs: usize,
+    names: usize,
+    unreadable: usize,
+) -> String {
+    let refs = total.saturating_sub(shapes + specs + names + unreadable);
     let mut parts = Vec::new();
     if refs > 0 {
         parts.push(super::po::tf(
@@ -4645,6 +4705,12 @@ pub(crate) fn issues_summary(total: usize, shapes: usize, specs: usize, names: u
         parts.push(super::po::tf(
             "{n} invalid container name(s)",
             &[("n", &names.to_string())],
+        ));
+    }
+    if unreadable > 0 {
+        parts.push(super::po::tf(
+            "{n} spec(s) the apply would refuse",
+            &[("n", &unreadable.to_string())],
         ));
     }
     parts.join("; ")
@@ -6313,14 +6379,96 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
 
     #[test]
     fn a_shape_problem_is_not_counted_as_a_reference() {
-        assert_eq!(issues_summary(1, 1, 0, 0), "1 invalid VM shape(s)");
-        assert_eq!(issues_summary(2, 0, 0, 0), "2 unresolved reference(s)");
-        assert_eq!(issues_summary(1, 0, 1, 0), "1 invalid GitOpsSource spec(s)");
-        assert_eq!(issues_summary(1, 0, 0, 1), "1 invalid container name(s)");
+        assert_eq!(issues_summary(1, 1, 0, 0, 0), "1 invalid VM shape(s)");
+        assert_eq!(issues_summary(2, 0, 0, 0, 0), "2 unresolved reference(s)");
         assert_eq!(
-            issues_summary(3, 1, 0, 0),
+            issues_summary(1, 0, 1, 0, 0),
+            "1 invalid GitOpsSource spec(s)"
+        );
+        assert_eq!(issues_summary(1, 0, 0, 1, 0), "1 invalid container name(s)");
+        assert_eq!(
+            issues_summary(3, 1, 0, 0, 0),
             "2 unresolved reference(s); 1 invalid VM shape(s)"
         );
+        // An unreadable spec is its own category and is subtracted from the
+        // reference count like the other three.
+        assert_eq!(
+            issues_summary(1, 0, 0, 0, 1),
+            "1 spec(s) the apply would refuse"
+        );
+        assert_eq!(
+            issues_summary(2, 0, 0, 0, 1),
+            "1 unresolved reference(s); 1 spec(s) the apply would refuse"
+        );
+    }
+
+    /// `stack validate` ran the reference graph and two narrow probes, and NOT
+    /// the validators that decide whether the spec itself reads. Measured on
+    /// `develop` before this: every one of these printed
+    /// `stack validate: OK — 1 document(s)` and was then refused by
+    /// `stack plan` with `DX-1000`.
+    ///
+    /// Each case is a refusal that already existed and was simply invisible
+    /// from this door: the restart policy on both Kinds (ADR-0007, 2026-12-16),
+    /// a NIC `type` (ADR-0068), and the legacy snake_case spelling, which goes
+    /// to the same field and so has to answer the same.
+    #[test]
+    fn validate_refuses_the_specs_the_apply_refuses() {
+        let cases = [
+            (
+                "VirtualMachine, canonical spelling",
+                "apiVersion: compute.delonix.io/v1beta1\nkind: VirtualMachine\nmetadata:\n  name: t\nspec:\n  disk: d\n  restartPolicy: alway\n",
+                "not a restart policy",
+            ),
+            (
+                "VirtualMachine, legacy spelling of the same field",
+                "apiVersion: compute.delonix.io/v1beta1\nkind: VirtualMachine\nmetadata:\n  name: t\nspec:\n  disk: d\n  restart_policy: alway\n",
+                "not a restart policy",
+            ),
+            (
+                "VirtualMachine, an extra NIC type",
+                "apiVersion: compute.delonix.io/v1beta1\nkind: VirtualMachine\nmetadata:\n  name: t\nspec:\n  disk: d\n  extraNics: [{ type: brige }]\n",
+                "is not one of network, bridge, user",
+            ),
+            (
+                "Container",
+                "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata:\n  name: c\nspec:\n  image: alpine:3\n  restartPolicy: alway\n",
+                "not a restart policy",
+            ),
+        ];
+        for (what, yaml, needle) in cases {
+            let docs = manifest::load_str(yaml, what).unwrap_or_else(|e| panic!("{what}: {e}"));
+            let p = spec_problem_of(&docs[0])
+                .unwrap_or_else(|| panic!("{what}: the spec has to be a validation issue"));
+            assert!(p.contains(needle), "{what}: names the problem: {p}");
+            assert_eq!(unreadable_spec_count(&docs), 1, "{what}");
+        }
+    }
+
+    /// The other half of the same change, and the half that caught a real
+    /// mistake: the first version of the probe sent a `kind: HTTPRoute`
+    /// through the `kind: Ingress` door and turned
+    /// `examples/gateway/httproute.yaml` — a published example `plan` accepts
+    /// — red with «invalid type: map, expected a sequence».
+    ///
+    /// A validator that refuses what the engine accepts is worse than the gap
+    /// it closes, so the readable spec of each Kind this probe touches is
+    /// asserted to be a NON-issue.
+    #[test]
+    fn a_readable_spec_is_not_a_validation_issue() {
+        let good = [
+            "apiVersion: compute.delonix.io/v1beta1\nkind: VirtualMachine\nmetadata:\n  name: t\nspec:\n  disk: d\n  restartPolicy: always\n",
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata:\n  name: c\nspec:\n  image: alpine:3\n  restartPolicy: on-failure:3\n",
+            "apiVersion: networking.delonix.io/v1beta1\nkind: HTTPRoute\nmetadata:\n  name: r\nspec:\n  entrypoints: [{ port: 80 }]\n  rules:\n    - host: a.exemplo.ao\n      paths: [{ path: /, backend: { service: web, port: 80 } }]\n",
+        ];
+        for yaml in good {
+            let docs = manifest::load_str(yaml, "test").unwrap();
+            assert_eq!(
+                spec_problem_of(&docs[0]),
+                None,
+                "a readable spec is not an issue: {yaml}"
+            );
+        }
     }
 
     /// A VM shape the reshape would refuse is a validation issue, so neither
