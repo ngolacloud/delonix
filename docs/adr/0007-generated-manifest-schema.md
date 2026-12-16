@@ -306,3 +306,40 @@ the editor was wrong. There are 19 such aliases (16 on `VmSpec`, one each on `Co
 - **Two nested aliases nobody had listed** join `NESTED_ALIASES`. One is `ExtraNicSpec.kind`: the
   `type` field is required, so the schema refused a NIC written as `{kind: bridge}`, a spelling serde
   takes. The other is `ExtraDiskSpec.read_only`.
+
+## Addendum 2026-12-16, part five — the two VM fields part two left open are closed
+
+Part two left `ExtraDiskSpec.bus` and `VmSpec.video` as `"type": "string"` because nothing on the
+manifest path refused them: publishing an enum would have made the schema refuse what the engine
+accepted. That reason no longer holds for either.
+
+- **`bus`** was closed by ADR-0068's addendum (#1526): `check_extra_device_enums` refuses it by name
+  against `EXTRA_DISK_BUSES`, the CLI's `--disk-add` now takes the `ide` it used to omit, and the
+  enum was published. Its doc comment named a parity test,
+  `the_published_schema_offers_the_same_extra_device_sets_as_the_code`, that **did not exist**: the
+  literal `enum` in the `#[schemars]` attribute was kept in step with the constant by nothing.
+- **`video`** is now refused by name in `check_video_model`, called from `vm_spec_of` (the door
+  both the apply and `stack validate` go through), against `VM_VIDEO_MODELS` —
+  `virtio`, `qxl`, `vga`, `none`. Only libvirt reads the field, and it reads it twice, in ways that
+  disagree about an unknown name. `libvirt_domain_xml` passes it straight into
+  `<video><model type='…'/>`, so `bochs` reached the domain. But `pcie_devices_at_boot` counts a
+  root port only for `virtio` and `qxl`, so a PCI model it does not know was counted as taking none:
+  the ports reserved for hotplug were counted for a machine that was not the one being defined.
+  A typo (`virito`) failed at libvirt, after the apply had done other work. Proxmox refuses the field
+  whatever its value and cloud-hypervisor does not read it, so the four documented models are every
+  value a backend handled correctly, and closing the set refuses nothing that worked.
+
+### What was done
+
+- `check_video_model` and `VM_VIDEO_MODELS` in `cmd/vm.rs`; absent stays absent (the provider picks
+  `virtio` with VNC, `vga` without). The refusal names the value, the field and the four models, in
+  English and in `pt.po`.
+- `VmSpec.video` publishes `["virtio", "qxl", "vga", "none", null]`.
+- The parity test now exists, in `cmd/schema.rs`, and covers the three closed device sets of a VM —
+  `ExtraDiskSpec.bus`, `ExtraNicSpec.kind`, `VmSpec.video` — each against its constant, with `null`
+  in the set exactly when the field is optional.
+- `an_unknown_video_model_is_refused_and_the_four_documented_pass` writes each value flat and inside
+  the `libvirt:` group, because the grouped form is hoisted before the struct is read.
+
+The providers are not touched: the slot count already agrees with the four names, and the XML is
+unchanged for every value that still passes.

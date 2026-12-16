@@ -7943,7 +7943,14 @@
           "x-delonix-update": "replace"
         },
         "video": {
-          "description": "Video model (`virtio`|`qxl`|`vga`|`none`).",
+          "description": "Video model (`virtio`|`qxl`|`vga`|`none`).\n\nPublished as an `enum` because `check_video_model` refuses anything\nelse; kept in step with `VM_VIDEO_MODELS` by\n`the_published_schema_offers_the_same_extra_device_sets_as_the_code`.",
+          "enum": [
+            "virtio",
+            "qxl",
+            "vga",
+            "none",
+            null
+          ],
           "type": [
             "string",
             "null"
