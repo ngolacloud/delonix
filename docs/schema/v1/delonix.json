@@ -6845,7 +6845,12 @@
       "additionalProperties": false,
       "properties": {
         "effect": {
-          "description": "`NoSchedule`, `PreferNoSchedule` or `NoExecute`.",
+          "description": "`NoSchedule`, `PreferNoSchedule` or `NoExecute`.\n\nPublished as an `enum` so an editor refuses `NoScheduel` too, not just\n`validate_node`'s `node_meta::TAINT_EFFECTS` check at apply; kept in\nstep with that constant by\n`the_published_schema_offers_the_same_taint_effects_as_the_code`.",
+          "enum": [
+            "NoSchedule",
+            "PreferNoSchedule",
+            "NoExecute"
+          ],
           "type": "string"
         },
         "key": {
@@ -7676,8 +7681,14 @@
       "description": "`spec` of `kind: Volume` — mirrors the fields of `VolumeCmd::Create`.",
       "properties": {
         "accessModes": {
-          "description": "How the volume may be mounted, with Kubernetes' names (ADR-0123 D4):\n`ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` or `ReadWriteOncePod`.\nAbsent, `ReadWriteMany` for `nfs:`/`cifs:`/`share:` and `ReadWriteOnce`\notherwise. On one node `ReadWriteOnce` and `ReadWriteMany` mount alike;\n`ReadOnlyMany` refuses a mount without `readOnly: true`, and\n`ReadWriteOncePod` refuses a second Pod mounting it.",
+          "description": "How the volume may be mounted, with Kubernetes' names (ADR-0123 D4):\n`ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` or `ReadWriteOncePod`.\nAbsent, `ReadWriteMany` for `nfs:`/`cifs:`/`share:` and `ReadWriteOnce`\notherwise. On one node `ReadWriteOnce` and `ReadWriteMany` mount alike;\n`ReadOnlyMany` refuses a mount without `readOnly: true`, and\n`ReadWriteOncePod` refuses a second Pod mounting it.\n\nPublished as an `enum` on the ITEM, so an editor refuses\n`ReadWriteOncePid` where `check_modes_and_reclaim` already does; kept in\nstep with `ACCESS_MODES` by\n`the_published_schema_offers_the_same_volume_sets_as_the_code`.",
           "items": {
+            "enum": [
+              "ReadWriteOnce",
+              "ReadOnlyMany",
+              "ReadWriteMany",
+              "ReadWriteOncePod"
+            ],
             "type": "string"
           },
           "type": "array"
@@ -7766,7 +7777,12 @@
           "x-delonix-update": "live"
         },
         "reclaimPolicy": {
-          "description": "What happens to the data when the volume leaves the manifest: `Retain`\n(the default) keeps it — `--prune` and `stack destroy` leave the volume\nand say so, and `delonix volume rm` removes it —; `Delete` lets them\nremove it with its data.",
+          "description": "What happens to the data when the volume leaves the manifest: `Retain`\n(the default) keeps it — `--prune` and `stack destroy` leave the volume\nand say so, and `delonix volume rm` removes it —; `Delete` lets them\nremove it with its data.\n\nPublished as an `enum`, with `null` for the absent case the engine reads\nas `Retain`; kept in step with `RECLAIM_POLICIES` by\n`the_published_schema_offers_the_same_volume_sets_as_the_code`.",
+          "enum": [
+            "Retain",
+            "Delete",
+            null
+          ],
           "type": [
             "string",
             "null"

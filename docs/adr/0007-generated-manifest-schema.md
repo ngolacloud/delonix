@@ -143,3 +143,58 @@ without a store.
 
 Measured on 2026-12-16: `cargo test -p delonix-bin -- cmd::schema` **26 passed, 0 failed** (24
 before, 2 added), `the_published_schema_is_up_to_date_with_the_code` among them.
+
+## Addendum 2026-12-16, part two — the rest of the sweep, and what it is honest NOT to publish
+
+The firewall and gateway family was the first eleven. The sweep that found them also flagged
+sixteen other fields whose description names a closed set, and working through them one by one
+produced a result worth recording in full, because **most of them must not get an enum**.
+
+Three more were published, each against the constant that already enforces it:
+
+| Definition | Field | Published set | Enforced by |
+|---|---|---|---|
+| `TaintSpec` | `effect` | `NoSchedule`, `PreferNoSchedule`, `NoExecute` | `node_meta::TAINT_EFFECTS`, in `validate_node` |
+| `VolumeSpec` | `accessModes` | the four Kubernetes names | `ACCESS_MODES`, in `check_modes_and_reclaim` |
+| `VolumeSpec` | `reclaimPolicy` | `Retain`, `Delete` | `RECLAIM_POLICIES`, same function |
+
+`accessModes` is a LIST, so the enum lands on `items` and not on the array — a validator then
+checks each entry, which is what the engine does too (it refuses the first entry outside the set).
+The parity tests compare against the constants themselves rather than re-typing the names, so a
+value added to either side without the other fails.
+
+The rest were measured and deliberately left as `"type": "string"`:
+
+- **In a closed source path, but with NO refusal in the engine.** `ExtraDiskSpec.bus` and
+  `VmSpec.video` are documented as closed (`virtio|sata|scsi|ide`, `virtio|qxl|vga|none`) and are
+  passed STRAIGHT to the provider: nothing on the manifest path refuses `bus: idee`. Publishing an
+  enum would make the schema refuse what the engine accepts, which is the one failure mode this
+  work exists to avoid. **They are a real finding, not a non-issue** — the CLI's `--disk-add` does
+  refuse (`bus=virtio|sata|scsi`, and note it omits the `ide` the manifest documents), so the two
+  entry points to the same field disagree. Adding the manifest refusal is a behaviour change on a
+  path that reaches libvirt and Proxmox, so it is the owner's call, not a hygiene slice's.
+- **`IngressPath.pathType`** names three values and refuses none: `Exact` draws a warning that it
+  is served as a prefix, and an unknown value is simply not read. Same reason, same referral.
+- **`SnapshotSpec.targetKind`** IS refused (`resolve_target`), but through
+  `manifest::canonical_kind`, so the accepted set is the Kind's aliases and not the two names the
+  description shows. An enum of two would refuse `targetKind: vm`, which works today.
+- **`restartPolicy` on `JobSpec` and `ReplicatedPodSpec`** says «k8s values also accepted», and the
+  union of the k8s and delonix spellings is not written down anywhere to publish.
+  `ContainerSpec.restartPolicy` carries a parameter (`on-failure[:max]`), so it needs a `pattern`
+  rather than an `enum` if it is ever published.
+- **Six fields of `kind: Pod` are unreachable from here**: `PodSpec.restartPolicy`,
+  `PodToleration.effect`, `PodContainer.gpus`, `PodResources.cpuset`, and the `type` of
+  `PodSeccompProfile` and `PodAppArmorProfile` all live in
+  `crates/contexts/delonix-compute/src/domain/pod.rs`, which is outside this project's opened
+  `allowedPaths`. The two security-profile ones are the most worth doing — their own doc comments
+  say «anything else is refused by name» and a typo'd `Unconfied` on a syscall filter is the worst
+  case in the whole sweep — and they are **parked, not dismissed**, waiting on one line in
+  `.reversa/reversa-config.json` that only the owner adds.
+
+The through-line, which is the part worth keeping: **publishing a closed set is only safe where
+something already enforces it.** Checking each field against its refusal rather than against its
+own documentation is what separated the three that were published from the thirteen that were not,
+and the documentation was wrong about the engine more often than it was right.
+
+Measured on 2026-12-16: `cargo test -p delonix-bin -- cmd::schema` **28 passed, 0 failed** (26
+after part one, 2 added).

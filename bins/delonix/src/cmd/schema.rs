@@ -1706,6 +1706,58 @@ mod tests {
         }
     }
 
+    /// The node's taint effects, published and kept in step with the constant
+    /// that enforces them — not a second copy of the three names.
+    #[test]
+    fn the_published_schema_offers_the_same_taint_effects_as_the_code() {
+        let schema = manifest_schema(None).unwrap();
+        let from_schema = schema["$defs"]["TaintSpec"]["properties"]["effect"]["enum"]
+            .as_array()
+            .expect("TaintSpec.effect has to carry an enum")
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            from_schema,
+            delonix_model::node_meta::TAINT_EFFECTS.to_vec(),
+            "the schema and `node_meta::TAINT_EFFECTS` disagree"
+        );
+    }
+
+    /// The volume's two closed sets, each against the constant
+    /// `check_modes_and_reclaim` refuses by. `accessModes` is a LIST, so the
+    /// enum lands on the item: a validator checks each entry, which is what the
+    /// engine does too (it refuses the first entry outside the set).
+    #[test]
+    fn the_published_schema_offers_the_same_volume_sets_as_the_code() {
+        let schema = manifest_schema(None).unwrap();
+        let modes = schema["$defs"]["VolumeSpec"]["properties"]["accessModes"]["items"]["enum"]
+            .as_array()
+            .expect("accessModes publishes its enum on the item, not on the array")
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(modes, super::super::volume::ACCESS_MODES.to_vec());
+
+        let reclaim = schema["$defs"]["VolumeSpec"]["properties"]["reclaimPolicy"]["enum"]
+            .as_array()
+            .expect("reclaimPolicy has to carry an enum")
+            .clone();
+        // `null` is the absent case `reclaim_policy()` reads as `Retain`; the
+        // named values are the constant, in its order (the first IS the
+        // default, which `RECLAIM_POLICIES[0]` relies on).
+        let named = reclaim
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect::<Vec<_>>();
+        assert_eq!(named, super::super::volume::RECLAIM_POLICIES.to_vec());
+        assert!(
+            reclaim.iter().any(serde_json::Value::is_null),
+            "an optional field's enum has to carry null, or the schema refuses \
+             an explicitly empty `reclaimPolicy:` the engine accepts"
+        );
+    }
+
     /// A value this schema publishes has to be one the engine accepts, or the
     /// schema is a second authority that disagrees with the first. Proved
     /// against the real `scope` refusal, the only one of the eleven reachable
