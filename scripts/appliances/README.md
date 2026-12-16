@@ -164,7 +164,7 @@ untrusted network as-is.
 | TrueNAS SCALE | `truenas_admin` | `delonix-admin` | `http://<ip>/` — API at `https://<ip>/api/v2.0` |
 | Monitoring — Zabbix | `Admin` | `delonix-admin` | `http://<ip>/` |
 | Monitoring — Grafana | `admin` | `delonix-admin` | `http://<ip>:3000/` |
-| GLPI | `glpi` | `delonix-admin` | `http://<ip>/` (the vendor's `tech`, `normal` and `post-only` sample accounts are switched off) |
+| GLPI | `glpi` | **given at creation or generated on first boot**: `/etc/delonix/admin-password` through cloud-init, otherwise in `/root/glpi-admin.txt` (0600) | `http://<ip>/` (the vendor's `tech`, `normal` and `post-only` sample accounts are switched off) |
 | Wazuh | `admin` (indexer/dashboard), `wazuh` (API) | **generated on first boot** — in `/root/wazuh-passwords.txt` | `https://<ip>/` |
 | FreePBX 17 | `admin` | **given at creation or generated on first boot** — in `/root/freepbx-admin.txt` (0600); the AMI secret is regenerated too | `http://<ip>/admin/` |
 
@@ -547,8 +547,12 @@ bare "passed".
 
 ## GLPI 11 + GLPI Agent + GRC Manager — asset inventory, ITSM and risk/compliance, also not an appliance
 
-`build-glpi.sh` → `verify-glpi.sh`, same shape as the monitoring image: a cloud
-image, one provisioning script run once inside QEMU, a guest-reported verdict.
+[`images/glpi/Vmfile`](../../images/glpi/Vmfile) → `verify-glpi.sh` (ADR-0147 D3). The
+Vmfile starts `FROM ubuntu:24.04`, the published `delonix-vm-base:ubuntu-24.04`,
+and adds GLPI's packages and files; no floor is built for it. Everything that
+needs the database runs on each VM's first boot, in `glpi-first-boot`
+(ADR-0138 A2): the database and its password, GLPI's schema and its encryption
+key, the admin login, the GRC Manager plugin and the Lei n.º 9/26 import.
 
 | Component | Version | Listens on |
 |---|---|---|
@@ -576,7 +580,7 @@ switches on, and what it leaves to the operator:
 - **Angola's Lei n.º 9/26 (Lei da Cibersegurança) is on**, as a custom framework
   named *Angola – Lei n.º 9/26*. There is no NIS2 in Angola and the plugin has no
   Angolan framework, so the image brings its own:
-  [`glpi-grc-ao-lei-9-26.csv`](glpi-grc-ao-lei-9-26.csv), one requirement per
+  [`grc-ao-lei-9-26.csv`](../../images/glpi/grc-ao-lei-9-26.csv), one requirement per
   obligation, grouped by the kind of entity the law names (critical
   infrastructure, essential, digital, data centre, cloud, cybersecurity and
   electronic communications providers), with the article as the code. Each
@@ -584,9 +588,10 @@ switches on, and what it leaves to the operator:
   article, number and alínea, not retyped; the short titles and the Annex A
   mapping are ours and indicative. Requirements that do not apply to an
   organisation's kind are marked *not applicable* in the register. Only the
-  text in the Diário da República is authentic. The build validates the CSV
-  with the plugin's own reader (an unknown Annex A code or a duplicate code
-  fails the build) and imports it as the plugin's import screen does;
+  text in the Diário da República is authentic. The first boot validates the
+  CSV with the plugin's own reader (an unknown Annex A code or a duplicate code
+  fails it, and nginx then stays down) and imports it as the plugin's import
+  screen does;
 - each entity's NIS2 category (essential, important, or public entity of group
   A or B) is **not** set: it is the operator's legal classification. The
   entity's DL 125/2025 register is created when its category is saved; the
@@ -599,17 +604,23 @@ Controls v8 under CC BY-NC-ND 4.0, which its README says is not covered by its
 GPL and may not be reused for commercial purposes. It also ships only the
 references and short titles of ISO/IEC 27001 Annex A, not the standard's text.
 
-Two things a deployer should know. The database password and GLPI's encryption
-key (`config/glpicrypt.key`) are generated at **build** time, so every clone of
-one image shares them — the database only listens on loopback, but if you store
-secrets in GLPI (LDAP or mail-collector passwords) rebuild the image or re-key
-it first. And the installer's four sample accounts use the vendor's well-known
-passwords; here `glpi` is `delonix-admin` and the other three are inactive.
+What each VM gets of its own. The database password, GLPI's encryption key
+(`config/glpicrypt.key`) and the admin password are made on the VM's **first
+boot**, so no two VMs from one image share them. The admin password is the one
+the VM's creator wrote to `/etc/delonix/admin-password` (cloud-init
+`write_files`; `delonix appliance` does this, ADR-0146), which is then deleted,
+or else one generated on the VM and kept in `/root/glpi-admin.txt` (0600). The
+installer's other three sample accounts are inactive. nginx starts only after
+the first boot has succeeded, so GLPI's web installer is never reachable.
 
-`verify-glpi.sh` (33 checks) boots the image and proves: the schema is 11.0.9;
-the login page answers; `config/config_db.php` is **not** served; the database is
-loopback-only; GLPI's own `system:check_requirements` passes; `glpi/delonix-admin`
-verifies and `glpi/glpi` does not; the agent is 1.19 and held; GRC Manager's files
+`verify-glpi.sh` reads the disk before booting it (no database, no
+`config_db.php`), then boots it twice, as VM *a* with a password given through
+cloud-init and as VM *b* with none, and proves on each: the first boot finished;
+the schema is 11.0.9; the login page answers; `config/config_db.php` is **not**
+served; the database is loopback-only; GLPI's own `system:check_requirements`
+passes; *a* logs in with the given password and the file is gone, *b* with the
+one in `/root/glpi-admin.txt` (0600); `glpi/delonix-admin` and `glpi/glpi` are
+refused; the two VMs' database passwords differ; the agent is 1.19 and held; GRC Manager's files
 and its row in GLPI are 2.110.0 and active, its risk register redirects to the
 login (302), NIS2 and DL 125/2025 are on while DORA stays off, the Lei n.º 9/26
 framework is there with every row of the CSV and is on, and its five public

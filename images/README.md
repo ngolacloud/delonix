@@ -14,7 +14,8 @@ delonix vm image build -f images/<folder>/vm.yaml -t <version>
 | [`ubuntu`](ubuntu/README.md) · [`debian`](debian/README.md) · [`rocky`](rocky/README.md) · [`fedora`](fedora/README.md) | built from an empty disk (floor, kernel, grub for BIOS and UEFI) with a user, a file, an env var, removals and cleanup | custom recipe, **from scratch**, needs network |
 | [`opnsense`](opnsense/README.md) · [`proxmox`](proxmox/README.md) · [`truenas`](truenas/README.md) | vendor appliances (no cloud-init) | runs a builder from `scripts/appliances/` |
 | [`samba`](samba/README.md) | a minimal Samba file server: `SLIM`, `INSTALL`, `REMOVE`, `AUTOSTART --only` and a `BUDGET` | `Vmfile`, needs `--network` |
-| [`openstack`](openstack/README.md) · [`monitoring`](monitoring/README.md) · [`carbonio`](carbonio/README.md) · [`glpi`](glpi/README.md) · [`wazuh`](wazuh/README.md) · [`freepbx`](freepbx/README.md) | software installed on a base built from scratch (`scratch-base.sh`), cloud-init kept | runs a builder from `scripts/appliances/` |
+| [`openstack`](openstack/README.md) · [`monitoring`](monitoring/README.md) · [`carbonio`](carbonio/README.md) · [`wazuh`](wazuh/README.md) · [`freepbx`](freepbx/README.md) | software installed on a base built from scratch (`scratch-base.sh`), cloud-init kept | runs a builder from `scripts/appliances/` |
+| [`glpi`](glpi/README.md) | GLPI on the published `delonix-vm-base:ubuntu-24.04`; database and logins made on each VM's first boot | `Vmfile` `FROM ubuntu:24.04` (ADR-0147 D3), needs network |
 
 `vm.yaml` is to `vm image build` what a `compose.yaml` is to `docker compose`; a
 `VMfile` is the `Dockerfile`. The schema and its rules are in
