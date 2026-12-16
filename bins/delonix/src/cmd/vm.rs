@@ -217,6 +217,11 @@ pub(crate) struct VmSpec {
     #[serde(default)]
     tpm: bool,
     /// Video model (`virtio`|`qxl`|`vga`|`none`).
+    ///
+    /// Published as an `enum` because `check_video_model` refuses anything
+    /// else; kept in step with `VM_VIDEO_MODELS` by
+    /// `the_published_schema_offers_the_same_extra_device_sets_as_the_code`.
+    #[schemars(extend("enum" = ["virtio", "qxl", "vga", "none", null]))]
     video: Option<String>,
     /// OS boot device order, e.g. `[cdrom, hd]`.
     #[serde(default, rename = "bootOrder", alias = "boot_order")]
@@ -415,6 +420,7 @@ pub(crate) fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
             .map_err(|e| Error::Invalid(format!("VirtualMachine '{}': {e}", doc.metadata.name)))?;
     }
     check_extra_device_enums(&doc.metadata.name, &spec)?;
+    check_video_model(&doc.metadata.name, &spec)?;
     // A VM's `restartPolicy` reached NO validator at all. The consequence is
     // double silence, measured: libvirt's `<on_crash>` matches `always` and
     // `on-failure` and its `_` arm emits **`destroy`**, so `alway` means the
@@ -501,6 +507,44 @@ fn check_extra_device_enums(name: &str, spec: &VmSpec) -> Result<()> {
 /// slots by exactly these four; libvirt passes the value into
 /// `<target bus='…'/>`.
 pub(crate) const EXTRA_DISK_BUSES: &[&str] = &["virtio", "sata", "scsi", "ide"];
+
+/// A VM's `video` is refused by NAME, for the same reason as the two sets
+/// above: only libvirt reads it, and it reads it twice, in ways that disagree
+/// about an unknown name.
+///
+/// `libvirt_domain_xml` passes the value straight into
+/// `<video><model type='…'/>`, so `bochs` or `cirrus` reached the domain —
+/// and libvirt may well take them. But the PCI root-port count in the same
+/// provider (`matches!(cfg.video, Some("virtio" | "qxl"))`) only knows the
+/// documented names, so a PCI model it does not know (`bochs` is one) is
+/// counted as taking no root port: the ports reserved for hotplug are counted
+/// for a machine that is not the one being defined. A typo (`virito`) fails at libvirt, far from the
+/// manifest and after the apply has done other work.
+///
+/// Proxmox refuses the field whatever its value and cloud-hypervisor does not
+/// read it, so closing the set to the four documented models refuses nothing
+/// that any backend handled correctly. Absent stays absent: the default
+/// (`virtio` with VNC, `vga` without) is chosen by the provider, not here.
+fn check_video_model(name: &str, spec: &VmSpec) -> Result<()> {
+    let Some(video) = spec.video.as_deref() else {
+        return Ok(());
+    };
+    if VM_VIDEO_MODELS.contains(&video) {
+        return Ok(());
+    }
+    Err(Error::Invalid(super::po::tf(
+        "VirtualMachine '{name}': video '{video}' is not one of {models}",
+        &[
+            ("name", name),
+            ("video", video),
+            ("models", &VM_VIDEO_MODELS.join(", ")),
+        ],
+    )))
+}
+
+/// The video models a VM can ask for: the four `VmSpec.video` documents, and
+/// the only names the libvirt provider's PCI slot count reasons about.
+pub(crate) const VM_VIDEO_MODELS: &[&str] = &["virtio", "qxl", "vga", "none"];
 
 /// The three attachments an extra NIC can have, the same three
 /// `parse_nic_add` takes. The manifest spells the field `type` (`kind` is kept
@@ -7899,7 +7943,7 @@ mod tests {
         parse_disk_add, parse_ip_gateways, parse_proc_net_binds, ports_delta, ports_field,
         resolve_vm_defaults, unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of,
         ManifestDoc, VmSpec, EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, RECONCILED_VM_FIELDS,
-        VM_SPEC_FIELDS,
+        VM_SPEC_FIELDS, VM_VIDEO_MODELS,
     };
     use delonix_model::records::Status;
 
@@ -8318,6 +8362,44 @@ delonix0         UNKNOWN        10.200.0.1/16";
         ))
         .unwrap();
         assert_eq!(spec.extra_disks[0].bus, None);
+    }
+
+    /// A VM's `video` is refused by name, whether written flat or in the
+    /// `libvirt:` group, and the four documented models still pass through
+    /// both. `bochs` and `cirrus` are in the list on purpose: libvirt itself
+    /// may take them, but the provider's PCI slot count does not know them.
+    #[test]
+    fn an_unknown_video_model_is_refused_and_the_four_documented_pass() {
+        for bad in ["bochs", "cirrus", "virito", "VGA", ""] {
+            for body in [
+                format!("disk: d\nvideo: '{bad}'\n"),
+                format!("disk: d\nlibvirt: {{ video: '{bad}' }}\n"),
+            ] {
+                let e = vm_spec_of(&vm_doc(&body))
+                    .expect_err(&format!("video '{bad}' has to be refused: {body}"))
+                    .to_string();
+                assert!(
+                    e.contains(&format!("'{bad}'")),
+                    "names the refused value: {e}"
+                );
+                assert!(e.contains("video"), "names the field: {e}");
+                for good in VM_VIDEO_MODELS {
+                    assert!(e.contains(good), "lists '{good}': {e}");
+                }
+            }
+        }
+        for good in VM_VIDEO_MODELS {
+            for body in [
+                format!("disk: d\nvideo: {good}\n"),
+                format!("disk: d\nlibvirt: {{ video: {good} }}\n"),
+            ] {
+                let spec = vm_spec_of(&vm_doc(&body))
+                    .unwrap_or_else(|e| panic!("video {good} is a model: {e}"));
+                assert_eq!(spec.video.as_deref(), Some(*good));
+            }
+        }
+        // No video at all is still fine — the provider picks the default.
+        assert_eq!(vm_spec_of(&vm_doc("disk: d\n")).unwrap().video, None);
     }
 
     /// The two entry points to one field answer the same. `--disk-add bus=`

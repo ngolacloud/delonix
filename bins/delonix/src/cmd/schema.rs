@@ -1996,6 +1996,46 @@ mod tests {
         );
     }
 
+    /// The VM's three closed device sets, each against the constant its
+    /// refusal reads. The `bus` and `video` comments named this test before it
+    /// existed, so the `enum` in their `#[schemars]` attributes — literals, the
+    /// attribute takes no expressions — was kept in step by nothing.
+    ///
+    /// `bus` and `video` are optional, so their sets carry `null` (the engine
+    /// accepts an explicitly empty field and lets the provider pick); a NIC's
+    /// `type` is the attachment itself and carries none.
+    #[test]
+    fn the_published_schema_offers_the_same_extra_device_sets_as_the_code() {
+        use super::super::vm::{EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, VM_VIDEO_MODELS};
+        let schema = manifest_schema(None).unwrap();
+        let set = |defn: &str, field: &str| -> (Vec<String>, bool) {
+            let values = schema["$defs"][defn]["properties"][field]["enum"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{defn}.{field} has to carry an enum"));
+            let named = values
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            (named, values.iter().any(serde_json::Value::is_null))
+        };
+        for (defn, field, want, optional) in [
+            ("ExtraDiskSpec", "bus", EXTRA_DISK_BUSES, true),
+            ("ExtraNicSpec", "kind", EXTRA_NIC_KINDS, false),
+            ("VmSpec", "video", VM_VIDEO_MODELS, true),
+        ] {
+            let (named, has_null) = set(defn, field);
+            assert_eq!(
+                named,
+                want.to_vec(),
+                "{defn}.{field} and its constant disagree"
+            );
+            assert_eq!(
+                has_null, optional,
+                "{defn}.{field}: null in the set iff the field is optional"
+            );
+        }
+    }
+
     /// A value this schema publishes has to be one the engine accepts, or the
     /// schema is a second authority that disagrees with the first. Proved
     /// against the real `scope` refusal, the only one of the eleven reachable
