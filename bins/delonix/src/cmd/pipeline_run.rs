@@ -1977,6 +1977,7 @@ mod tests {
             commit: Some("deadbeef".into()),
             applied: Some("deadbeef".into()),
             changed,
+            attested: None,
             at_unix,
             message: "whatever the pass said".into(),
         };

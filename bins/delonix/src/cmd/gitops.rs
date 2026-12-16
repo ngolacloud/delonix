@@ -87,6 +87,45 @@ pub enum DriftPolicy {
     Correct,
 }
 
+/// What a pass does about an image digest the node holds **no release record**
+/// for — ADR-0143 D7.
+///
+/// D7 chose the market pattern: a manifest carries a pinned OCI reference and
+/// nothing else, so there is no release name for the node to resolve. What is
+/// left of D4's second guard is the useful half, and it is an **attestation**:
+/// the pass asks its own release store "was this built here, and by what", and
+/// records the answer whether or not it is yes.
+///
+/// Absent (the `Option` is `None`) reads as [`Record`], which is why adding the
+/// field changes no existing source's behaviour: before it, every pass applied
+/// every pinned digest without asking.
+///
+/// [`Record`]: AttestationPolicy::Record
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AttestationPolicy {
+    /// Apply it, and record what the node could and could not attest. The
+    /// default, because a node that has never run a pipeline attests nothing,
+    /// and refusing there would refuse every commit.
+    Record,
+    /// Refuse the commit when any pinned digest it names has no release record.
+    /// Nothing is applied — a partial apply is the one outcome a guard must not
+    /// produce.
+    Require,
+}
+
+impl AttestationPolicy {
+    /// The lowercase spelling, as it is written in the manifest.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AttestationPolicy::Record => "record",
+            AttestationPolicy::Require => "require",
+        }
+    }
+}
+
 impl DriftPolicy {
     /// The lowercase spelling, as it is written in the manifest and stored on the
     /// record — the one place the two must agree.
@@ -168,6 +207,13 @@ pub struct SafetySpec {
     /// could mount any credential on the node into a container of its own.
     #[serde(default)]
     pub secrets: Vec<String>,
+    /// Whether a pinned image digest must have a release record on this node
+    /// (ADR-0143 D7). Absent: `record` — the pass applies it and writes down
+    /// what it could attest, so `delonix describe gitopssources` can be asked
+    /// "was this built here". `require`: a digest with no record is refused and
+    /// nothing is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation: Option<AttestationPolicy>,
 }
 
 impl Default for SafetySpec {
@@ -179,6 +225,7 @@ impl Default for SafetySpec {
             protected_resources: Vec::new(),
             kinds: Vec::new(),
             secrets: Vec::new(),
+            attestation: None,
         }
     }
 }
@@ -687,8 +734,48 @@ pub(crate) struct PassStatus {
     /// same.
     #[serde(default)]
     pub changed: Option<bool>,
+    /// Every **pinned** image digest that pass's commit named, and the release
+    /// record this node holds for it — ADR-0143 D7's attestation.
+    ///
+    /// `None` is unknown (a status written before the field existed), and an
+    /// EMPTY list is "the commit named no pinned digest", which is a different
+    /// answer from "none of them was attested". An entry whose `release` is
+    /// `None` is the unattested case the decision says to record rather than
+    /// refuse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attested: Option<Vec<ImageAttestation>>,
     pub at_unix: u64,
     pub message: String,
+}
+
+/// One pinned image digest a commit named, and what the node knows about it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ImageAttestation {
+    /// `Kind/name` of the document that named it — an operator reading an
+    /// unattested digest needs to know which workload carries it.
+    pub id: String,
+    /// The reference exactly as the commit wrote it.
+    pub image: String,
+    pub digest: String,
+    /// The release the record was published under, as `<namespace>/<release>`.
+    /// `None`: this node has no record of that digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+    /// The commit the release was built from — the answer D4 guard 3 wants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The pipeline that released it, as `<namespace>/<name>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+}
+
+impl ImageAttestation {
+    /// Whether the node answered for it.
+    pub fn attested(&self) -> bool {
+        self.release.is_some()
+    }
 }
 
 fn gitops_root(root: &Path) -> PathBuf {
@@ -1827,6 +1914,123 @@ pub(crate) fn guard_documents(
     reasons
 }
 
+/// Every **pinned** image reference the documents name, as
+/// `(Kind/name, reference, digest)`. PURE.
+///
+/// Only the workloads that PULL are walked — `Container` and `Pod`. An `Image`
+/// document is either built here (refused without `Build` in `safety.allow`) or
+/// pulled by whatever mounts it, and in both cases the reference that reaches a
+/// registry is the one on the workload.
+///
+/// A reference with no `@<algorithm>:<hex>` is not pinned and is not an
+/// attestation subject: ADR-0143 D7 says a manifest carries a pinned reference,
+/// and a tag names something that can move, which no record could answer for.
+/// Such a reference is left alone rather than reported unattested, so the count
+/// an operator reads means what it says.
+///
+/// A document whose spec does not parse is skipped: `guard_documents` has
+/// already refused that commit by name, and nothing here would be applied.
+fn pinned_images(docs: &[ManifestDoc]) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let mut push = |id: &str, image: &str| {
+        if let Some((_, digest)) = image.rsplit_once('@') {
+            if delonix_state::release::is_digest(digest) {
+                out.push((id.to_string(), image.to_string(), digest.to_string()));
+            }
+        }
+    };
+    for d in docs {
+        let id = format!("{}/{}", d.kind, d.metadata.name);
+        match d.kind.as_str() {
+            k::CONTAINER => {
+                if let Ok(o) = super::container::doc_run_opts(d) {
+                    push(&id, &o.image);
+                }
+            }
+            k::POD => {
+                if let Ok(members) = pod_members(d) {
+                    for o in &members {
+                        push(&id, &o.image);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Asks this node's release store about every pinned digest the commit names —
+/// ADR-0143 D7's attestation.
+///
+/// The store is opened ONCE and with [`open_existing`], so a node that never
+/// released anything neither creates a `releases` directory nor is treated as
+/// having lost one: every digest simply comes back unattested, which is the
+/// honest answer there.
+///
+/// [`open_existing`]: delonix_state::release::ReleaseStore::open_existing
+fn attest_images(root: &Path, docs: &[ManifestDoc]) -> Vec<ImageAttestation> {
+    let pinned = pinned_images(docs);
+    if pinned.is_empty() {
+        return Vec::new();
+    }
+    let store = delonix_state::release::ReleaseStore::open_existing(root)
+        .ok()
+        .flatten();
+    pinned
+        .into_iter()
+        .map(|(id, image, digest)| {
+            let found = store.as_ref().and_then(|s| s.find_by_digest(&digest));
+            ImageAttestation {
+                id,
+                image,
+                release: found
+                    .as_ref()
+                    .map(|r| format!("{}/{}", r.namespace, r.release)),
+                commit: found.as_ref().map(|r| r.commit.clone()),
+                pipeline: found.as_ref().map(|r| r.pipeline.clone()),
+                run_id: found.as_ref().map(|r| r.run_id.clone()),
+                digest,
+            }
+        })
+        .collect()
+}
+
+/// Why a commit is refused under `safety.attestation: require` — one reason per
+/// unattested digest, each naming the document that carries it. PURE.
+fn attestation_reasons(found: &[ImageAttestation]) -> Vec<String> {
+    found
+        .iter()
+        .filter(|a| !a.attested())
+        .map(|a| {
+            super::po::tf(
+                "{id}: this node holds no release record for {digest} — it cannot say what built it (spec.safety.attestation: record applies it and writes that down instead)",
+                &[("id", &a.id), ("digest", short_digest(&a.digest))],
+            )
+        })
+        .collect()
+}
+
+/// One line for `describe`: how many pinned digests the last pass carried and
+/// how many of them this node answered for. PURE.
+fn attestation_summary(found: &[ImageAttestation]) -> String {
+    if found.is_empty() {
+        return super::po::t("no pinned digest").to_string();
+    }
+    let ok = found.iter().filter(|a| a.attested()).count();
+    super::po::tf(
+        "{ok} of {n} pinned digest(s) attested by a release record on this node",
+        &[("ok", &ok.to_string()), ("n", &found.len().to_string())],
+    )
+}
+
+/// A digest shortened for a message: the algorithm, and enough hex to be
+/// recognised against the full one. PURE.
+fn short_digest(digest: &str) -> &str {
+    let keep = digest.find(':').map_or(19, |i| i + 13);
+    digest.get(..keep).unwrap_or(digest)
+}
+
 fn push_host_access(reasons: &mut Vec<String>, id: &str, o: &RunOpts) {
     let found = host_access_reasons(o);
     if !found.is_empty() {
@@ -2125,6 +2329,9 @@ enum Outcome {
     Synced {
         commit: String,
         changed: bool,
+        /// What ADR-0143 D7 could attest about the pinned digests that commit
+        /// named. Empty: it named none.
+        attested: Vec<ImageAttestation>,
     },
     Refused {
         commit: Option<String>,
@@ -2164,7 +2371,11 @@ pub(crate) fn reconcile(namespace: &str, name: &str) -> Result<()> {
     let previous = load_status(&root, namespace, name).and_then(|s| s.applied);
     let outcome = pass(&root, &dir, &rec);
     let (status, result) = match outcome {
-        Outcome::Synced { commit, changed } => {
+        Outcome::Synced {
+            commit,
+            changed,
+            attested,
+        } => {
             let msg = if changed {
                 super::po::t("applied").to_string()
             } else {
@@ -2184,6 +2395,7 @@ pub(crate) fn reconcile(namespace: &str, name: &str) -> Result<()> {
                     commit: Some(commit.clone()),
                     applied: Some(commit),
                     changed: Some(changed),
+                    attested: Some(attested),
                     at_unix: now(),
                     message: msg,
                 },
@@ -2213,6 +2425,10 @@ pub(crate) fn reconcile(namespace: &str, name: &str) -> Result<()> {
                     // that is not «the plan is empty»: the plan was never
                     // reached. `None` keeps the two apart.
                     changed: None,
+                    // A refused pass applied nothing, so it attests nothing —
+                    // and `None` is right rather than an empty list: «the
+                    // commit named no pinned digest» is not what happened.
+                    attested: None,
                     at_unix: now(),
                     message,
                 },
@@ -2282,6 +2498,31 @@ fn pass(root: &Path, dir: &Path, rec: &SourceRecord) -> Outcome {
             )),
             "rejected",
         );
+    }
+    // ADR-0143 D7: the attestation. The guards above have refused everything
+    // they refuse, so the documents here are the ones that would be applied —
+    // which is why the question is asked now and not earlier: an unattested
+    // digest in a commit that is refused for another reason would be a second
+    // complaint about something that was never going to run.
+    let attested = attest_images(root, &docs);
+    if rec.spec.safety.attestation == Some(AttestationPolicy::Require) {
+        let reasons = attestation_reasons(&attested);
+        if !reasons.is_empty() {
+            for r in &reasons {
+                eprintln!("  ✗ {r}");
+            }
+            return refused(
+                Some(commit.clone()),
+                rejected(super::po::tf(
+                    "gitops: commit {commit} refused — {n} image(s) this node cannot attest, nothing was applied",
+                    &[
+                        ("commit", short(&commit)),
+                        ("n", &reasons.len().to_string()),
+                    ],
+                )),
+                "rejected",
+            );
+        }
     }
     let stack = target_stack(&rec.spec, &rec.namespace, &rec.name);
     let own = manifest::scoped_plan_name(&rec.namespace, &rec.name);
@@ -2363,6 +2604,7 @@ fn pass(root: &Path, dir: &Path, rec: &SourceRecord) -> Outcome {
                     Ok(()) => Outcome::Synced {
                         commit,
                         changed: true,
+                        attested,
                     },
                     Err(e) => refused(Some(commit), e, "failed"),
                 };
@@ -2371,6 +2613,7 @@ fn pass(root: &Path, dir: &Path, rec: &SourceRecord) -> Outcome {
         return Outcome::Synced {
             commit,
             changed: false,
+            attested,
         };
     }
     // The plan the policy weighed is the plan that runs: a machine that moved
@@ -2403,6 +2646,7 @@ fn pass(root: &Path, dir: &Path, rec: &SourceRecord) -> Outcome {
             Outcome::Synced {
                 commit,
                 changed: true,
+                attested,
             }
         }
         Err(e) => refused(Some(commit), e, "failed"),
@@ -2912,6 +3156,10 @@ struct StatusRow {
     at_unix: Option<u64>,
     message: Option<String>,
     stack: Option<String>,
+    /// ADR-0143 D7. Omitted when the last pass recorded nothing about it, so a
+    /// reader can tell «not asked» from «asked, and nothing was pinned».
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attested: Option<Vec<ImageAttestation>>,
 }
 
 fn rows(root: &Path, name: Option<&str>, namespace: Option<&str>) -> Vec<StatusRow> {
@@ -2930,6 +3178,7 @@ fn rows(root: &Path, name: Option<&str>, namespace: Option<&str>) -> Vec<StatusR
                 commit: st.as_ref().and_then(|s| s.commit.clone()),
                 applied: st.as_ref().and_then(|s| s.applied.clone()),
                 at_unix: st.as_ref().map(|s| s.at_unix),
+                attested: st.as_ref().and_then(|s| s.attested.clone()),
                 message: st.map(|s| s.message),
                 stack: r.labels.get(super::reconcile::STACK_LABEL).cloned(),
                 namespace: r.namespace,
@@ -3037,11 +3286,34 @@ pub(crate) fn cmd_describe(names: &[String]) -> Result<()> {
                 rec.spec.safety.prune, rec.spec.safety.maximum_deletes
             ),
         );
+        d.field(
+            "Attestation",
+            match rec.spec.safety.attestation {
+                Some(p) => p.as_str().to_string(),
+                None => format!(
+                    "{} ({})",
+                    AttestationPolicy::Record.as_str(),
+                    super::po::t("default")
+                ),
+            },
+        );
         d.field("Stack", target_stack(&rec.spec, &rec.namespace, &rec.name));
         d.field("State", status_word(&root, &ns, &name));
         if let Some(st) = st {
             d.field_opt("Applied", st.applied.as_deref());
             d.field("Last pass", st.message);
+            // ADR-0143 D7: what the last pass could say about the digests it
+            // applied. Absent is NOT «none» — a status written before the
+            // attestation existed says nothing, and is left unsaid here too.
+            if let Some(found) = st.attested.as_deref() {
+                d.field("Images", attestation_summary(found));
+                for a in found.iter().filter(|a| !a.attested()) {
+                    d.field(
+                        "  unattested",
+                        format!("{} ({})", short_digest(&a.digest), a.id),
+                    );
+                }
+            }
         }
         d.print();
     }

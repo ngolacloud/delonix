@@ -22322,3 +22322,18 @@ msgstr "o que este nó lançou, e de que commit"
 
 msgid "one release's history, for a script"
 msgstr "o histórico de um lançamento, para um script"
+
+msgid "default"
+msgstr "omissão"
+
+msgid "no pinned digest"
+msgstr "nenhum digest fixado"
+
+msgid "{ok} of {n} pinned digest(s) attested by a release record on this node"
+msgstr "{ok} de {n} digest(s) fixado(s) atestado(s) por um registo de release neste nó"
+
+msgid "{id}: this node holds no release record for {digest} — it cannot say what built it (spec.safety.attestation: record applies it and writes that down instead)"
+msgstr "{id}: este nó não tem registo de release para {digest} — não sabe dizer o que o construiu (spec.safety.attestation: record aplica-o e escreve isso em vez de recusar)"
+
+msgid "gitops: commit {commit} refused — {n} image(s) this node cannot attest, nothing was applied"
+msgstr "gitops: commit {commit} recusado — {n} imagem(ns) que este nó não consegue atestar, nada foi aplicado"
