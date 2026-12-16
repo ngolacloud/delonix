@@ -1394,3 +1394,96 @@ of shapes that are still not references.
 
 A soak time before promotion (Kargo's `requiredSoakTime`). Then F6, still gated on the egress spike,
 and F7.
+
+## Addendum 2026-12-16, part eleven — `observe.soak`, the cheapest remaining guard
+
+ADR-0143 lists four things that protect production, in the order they actually work, and names the
+second as **not built**: a soak time, Kargo's `requiredSoakTime` — "the minimum duration (following a
+successful promotion), for which the requested `Freight` must have continuously occupied ('soaked
+in') in an upstream `Stage`". This builds it.
+
+### It attaches to `observe:`, and needs no new state
+
+There is no promotion verb yet (that is D4 of ADR-0143, still a question for the owner), so the only
+place a soak can attach is the thing that already waits: F5's `observe:`. Until now it went green on
+the **first** pass with an empty plan. With `soak:` it keeps reading, and the plan must have been
+empty **continuously** for that long.
+
+Continuity is measured **by the observer itself**, in the run that is already polling. That matters,
+because the alternative needs history the node does not keep: a `GitOpsSource`'s status holds ONE
+pass, and a synced pass with an empty plan writes no stack revision at all (ADR-0019 stopped
+spending a revision on an entirely `NoOp` apply). So there is nothing to ask «was it empty five
+minutes ago?» — the observer has to watch. It is still a one-shot run, so guardrail 1 holds: no
+resident process.
+
+Anything that is not «synced with an empty plan» **restarts** the window. A soak that merely totalled
+up empty moments would go green for a source that flapped, which is the opposite of what the word
+means.
+
+### Refused at apply, not at the run
+
+`soak` must be shorter than `observe.timeout`, which bounds the whole wait — and when no timeout is
+written, shorter than the 15m default. A soak at least as long as its window can never elapse inside
+it: the run would wait out the entire timeout and then report that the plan was not empty, about a
+plan that was empty the whole time. The refusal names **both** values, because «the soak must be
+shorter» without them sends the author looking for the other one.
+
+### Two failures, two sentences — and the second one was wrong twice
+
+A run that ends without going green can fail for two different reasons, and one sentence for both
+was a lie, caught twice:
+
+1. **By a test.** A plan that was empty throughout, with a soak that had not elapsed, was told «did
+   not reach an empty plan» — which sends the operator to look at a plan that was fine. It now reads
+   «reached an empty plan but did not hold it for 20s within 60s».
+2. **By running it.** With the first fix in, a run whose source had no pass at all since the run
+   began was told «plan empty, soak 20s not met (empty for 0s at the end, restarted 0 time(s))» —
+   three claims, of which the only true one was that nothing qualified. When no qualifying pass was
+   ever seen the soak is **beside the point**, and naming it sends the reader to shorten a window
+   that was never the obstacle. The soak is now named only when it is what failed.
+
+The second one is the reason this addendum exists in the shape it does: the first fix was written
+from a unit test and looked finished.
+
+### A soak over a source with no timer says so
+
+A soak measures that a state **persisted**. If the `GitOpsSource` has `sync.automated: false`,
+nothing re-checks it, so what persisted is one observation rather than a reconciled state. The run
+says that out loud instead of leaving the operator to work it out from a green result.
+
+### Measured
+
+Unit, without sleeping: a soak that cannot have elapsed is not green and says which of the two
+failures it is; a soak of zero is the old behaviour byte for byte; and a soak set over a pass that
+**predates** the run is not blamed for a run nothing qualified for.
+
+Live, in an isolated `DELONIX_ROOT`, with a real build step and a real `GitOpsSource`:
+
+```
+corrida começa 22:41:22
+reconcile       22:41:34      ← the qualifying pass
+run rc=0        22:41:57      ← 23s later, with soak: 20s and a 5s poll
+  gitops/default/production: plan empty at c6766693f883…
+  gitops/default/production: it stayed empty for 20s
+```
+
+And the restart, with a change pushed into the middle of the window:
+
+```
+corrida começa 22:42:18
+  [t+10s] an empty pass          → the window starts filling
+  [t+20s] a pass WITH a change   → "the plan is no longer empty — the soak restarts"
+  [t+26s] empty again            → the window starts again
+run rc=0        22:43:08         ← 20s after the SECOND empty pass, not the first
+```
+
+Without the restart it would have gone green around `:48`. It went green at `:08` of the next
+minute, which is what «continuously occupied» has to mean.
+
+`cmd::pipeline::tests` 29 passed and `cmd::pipeline_run::tests` 19 (2 added each). The schema
+publishes `observe.soak`.
+
+### What remains, restated again
+
+F6, still gated on the egress spike, and F7. Progressive delivery with automatic abort is ADR-0143's
+third mitigation and an ADR of its own.

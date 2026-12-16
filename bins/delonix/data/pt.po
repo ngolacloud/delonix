@@ -22355,3 +22355,21 @@ msgstr "Pipeline '{name}', passo '{step}': {field} refere o artefacto '{artefact
 
 msgid "Pipeline '{name}': steps '{first}' and '{step}' both produce '{artefact}' — a name refers to ONE artefact, or a later step cannot say which it meant"
 msgstr "Pipeline '{name}': os passos '{first}' e '{step}' produzem ambos '{artefact}' — um nome refere UM artefacto, ou um passo posterior não consegue dizer qual queria"
+
+msgid "Pipeline '{name}': observe.soak is '{soak}' and observe.timeout is '{timeout}' — the soak must be shorter, or the wait it lives in ends before it can elapse (ADR-0143)"
+msgstr "Pipeline '{name}': observe.soak é '{soak}' e observe.timeout é '{timeout}' — o repouso tem de ser mais curto, ou a espera onde vive acaba antes de ele poder decorrer (ADR-0143)"
+
+msgid "and until it has stayed empty for {soak}s without interruption (ADR-0143)"
+msgstr "e até ter ficado vazio {soak}s sem interrupção (ADR-0143)"
+
+msgid "gitops/{ns}/{who} has no timer: the soak watches a state nothing is re-checking (sync.automated is false)"
+msgstr "gitops/{ns}/{who} não tem temporizador: o repouso vigia um estado que nada está a reverificar (sync.automated é false)"
+
+msgid "gitops/{who}: it stayed empty for {soak}s"
+msgstr "gitops/{who}: ficou vazio {soak}s"
+
+msgid "gitops/{who}: the plan is no longer empty — the soak restarts"
+msgstr "gitops/{who}: o plano já não está vazio — o repouso reinicia"
+
+msgid "pipeline/{ns}.{name}: gitops/{who} reached an empty plan but did not hold it for {soak}s within {timeout}s — empty for {held}s at the end, restarted {restarts} time(s)"
+msgstr "pipeline/{ns}.{name}: gitops/{who} chegou a um plano vazio mas não o segurou {soak}s dentro de {timeout}s — vazio {held}s no fim, reiniciado {restarts} vez(es)"
