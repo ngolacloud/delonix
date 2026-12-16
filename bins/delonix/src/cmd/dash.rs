@@ -2013,6 +2013,8 @@ mod tui {
             privileged: false,
             // The shell draws on the dashboard's own terminal.
             output_fd: None,
+            // A pty is the shell's stdin (`tty: true` below).
+            stdin_null: false,
         };
         let _code = delonix_linux::exec_with(&c, &command, true, &overrides)?;
         Ok(())
