@@ -72,17 +72,31 @@ pub(crate) struct VolumeSpec {
     /// otherwise. On one node `ReadWriteOnce` and `ReadWriteMany` mount alike;
     /// `ReadOnlyMany` refuses a mount without `readOnly: true`, and
     /// `ReadWriteOncePod` refuses a second Pod mounting it.
+    ///
+    /// Published as an `enum` on the ITEM, so an editor refuses
+    /// `ReadWriteOncePid` where `check_modes_and_reclaim` already does; kept in
+    /// step with `ACCESS_MODES` by
+    /// `the_published_schema_offers_the_same_volume_sets_as_the_code`.
     #[serde(default, rename = "accessModes", skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("items" = {
+        "type": "string",
+        "enum": ["ReadWriteOnce", "ReadOnlyMany", "ReadWriteMany", "ReadWriteOncePod"]
+    }))]
     access_modes: Vec<String>,
     /// What happens to the data when the volume leaves the manifest: `Retain`
     /// (the default) keeps it — `--prune` and `stack destroy` leave the volume
     /// and say so, and `delonix volume rm` removes it —; `Delete` lets them
     /// remove it with its data.
+    ///
+    /// Published as an `enum`, with `null` for the absent case the engine reads
+    /// as `Retain`; kept in step with `RECLAIM_POLICIES` by
+    /// `the_published_schema_offers_the_same_volume_sets_as_the_code`.
     #[serde(
         default,
         rename = "reclaimPolicy",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(extend("enum" = ["Retain", "Delete", null]))]
     reclaim_policy: Option<String>,
 }
 
