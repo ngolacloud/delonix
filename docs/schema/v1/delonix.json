@@ -6778,6 +6778,14 @@
           },
           "type": "array"
         },
+        "produces": {
+          "default": null,
+          "description": "F4b: the artefact this step produced, as `<name>@${digest}` — the ADR's\nown spelling.\n\nA later step refers to it by writing the SAME token, and the engine\nresolves the whole thing to what the build actually produced. It is a\nreference to an artefact, not a string template: `${digest}` is never\nsubstituted into text, because `<name>@<the digest>` is not a reference\nthis node's image store can resolve — only the digest is.\n\nOnly beside `image: { build: … }`. A step that does not build produced\nno digest, so there is nothing for the name to stand for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "publish": {
           "anyOf": [
             {

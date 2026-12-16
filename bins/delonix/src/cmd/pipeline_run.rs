@@ -332,9 +332,24 @@ fn preflight(root: &Path, namespace: &str, name: &str, spec: &PipelineSpec) -> R
                 &[("name", name), ("step", &s.name)],
             )));
         }
-        if s.run.as_deref().is_none_or(|r| r.trim().is_empty()) {
+        // A BUILD needs no `run:`. Building IS the step's work, and running what
+        // was just built is an option beside it, not a requirement — the ADR's
+        // own example has a build step that only builds and a later step that
+        // scans what it produced.
+        //
+        // This guard refused that step until phase F4b's `produces:` slice,
+        // and its sentence still said «building, admit and publish arrive with
+        // phase F4b» long after all three had. A guard that names a feature as
+        // absent has to be revisited by whoever makes it present; this one was
+        // found by writing the ADR's own example and watching it be refused.
+        let builds = s
+            .image
+            .as_ref()
+            .and_then(super::pipeline::StepImage::build)
+            .is_some();
+        if !builds && s.run.as_deref().is_none_or(|r| r.trim().is_empty()) {
             return Err(Error::Invalid(super::po::tf(
-                "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run) or judges an image (scan); building, admit and publish arrive with phase F4b",
+                "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run), builds one (image.build), or judges one (scan, admit, publish)",
                 &[("name", name), ("step", &s.name)],
             )));
         }
@@ -622,9 +637,10 @@ fn scan_step(
     root: &Path,
     scan: &super::pipeline::ScanStep,
     now: u64,
+    image: &str,
 ) -> Result<(Option<String>, std::result::Result<String, String>)> {
     use delonix_scanner::admission;
-    let img = match super::util::resolve_or_pull(images, &scan.image) {
+    let img = match super::util::resolve_or_pull(images, image) {
         Ok(img) => img,
         Err(e) if is_refusal(&e) => return Ok((None, Err(refused(&e)))),
         Err(e) => return Err(e),
@@ -700,6 +716,27 @@ pub(crate) fn substitute(text: &str, commit: &str) -> String {
 /// refuses `/` and `..`; this is the second half of the same rule, where it
 /// cannot be bypassed by a spec that reached the store before the rule
 /// existed.
+/// Resolves `<name>@${digest}` to what the producing step actually built.
+///
+/// The WHOLE token becomes the digest, not `<name>@<digest>`: this node's image
+/// store resolves a tag or an id, and `web@sha256:<id>` is neither — the `@`
+/// form a registry uses names a MANIFEST digest, and a local build has produced
+/// a config digest. So `produces:` names an artefact and the engine hands the
+/// later step the identifier that resolves, which is the whole reason
+/// `${digest}` is not substituted into text.
+///
+/// Anything that is not that shape comes back unchanged. A reference to an
+/// artefact whose step did not record a digest also comes back unchanged, and
+/// that cannot happen through `needs` — the dependent step is skipped before it
+/// runs — so the fallback is the honest one: the step fails on a reference it
+/// cannot resolve rather than on an empty string.
+fn resolve_produced(text: &str, produced: &std::collections::BTreeMap<String, String>) -> String {
+    super::pipeline::produced_artefact(text)
+        .and_then(|a| produced.get(a))
+        .cloned()
+        .unwrap_or_else(|| text.to_string())
+}
+
 fn build_step(
     workspace: &Path,
     build: &super::pipeline::BuildStep,
@@ -773,9 +810,9 @@ fn build_step(
 fn admit_step(
     images: &delonix_oci::ImageStore,
     root: &Path,
-    admit: &super::pipeline::AdmitStep,
+    image: &str,
 ) -> Result<(Option<String>, std::result::Result<String, String>)> {
-    let img = match super::util::resolve_or_pull(images, &admit.image) {
+    let img = match super::util::resolve_or_pull(images, image) {
         Ok(img) => img,
         Err(e) if is_refusal(&e) => return Ok((None, Err(refused(&e)))),
         Err(e) => return Err(e),
@@ -791,7 +828,7 @@ fn admit_step(
     }
     // The same request shape the node builds for a container run, so the
     // pipeline's answer and the apply's answer come from one evaluation.
-    let req = super::policy::Request::container(&admit.image, false, false);
+    let req = super::policy::Request::container(image, false, false);
     let verdict = match super::policy::enforce(root, "pipeline", &req) {
         Ok(()) => Ok(super::po::tf(
             "admitted by {path}",
@@ -838,8 +875,9 @@ fn publish_step(
     images: &delonix_oci::ImageStore,
     publish: &super::pipeline::PublishStep,
     commit: &str,
+    image: &str,
 ) -> Result<Published> {
-    let img = match super::util::resolve_or_pull(images, &publish.image) {
+    let img = match super::util::resolve_or_pull(images, image) {
         Ok(img) => img,
         Err(e) if is_refusal(&e) => {
             return Ok(Published {
@@ -851,7 +889,7 @@ fn publish_step(
         Err(e) => return Err(e),
     };
     let to = substitute(&publish.to, commit);
-    match delonix_oci::registry::push_to_registry(images, &publish.image, &to) {
+    match delonix_oci::registry::push_to_registry(images, image, &to) {
         Ok(digest) => {
             let summary = super::po::tf(
                 "published {to} ({digest})",
@@ -1518,6 +1556,12 @@ fn execute(
     let mut log = String::new();
     let mut records: Vec<StepRecord> = Vec::new();
     let mut ok: BTreeSet<String> = BTreeSet::new();
+    // F4b: artefact name -> the digest the step that declared it produced. Only
+    // a build fills it, and only on success, so a step that refers to an
+    // artefact whose build failed is already skipped by `needs` before it could
+    // read a stale entry.
+    let mut produced: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
     for i in run_order(&spec.steps) {
         let step = &spec.steps[i];
         // A build names the image it will MAKE; a reference names one that
@@ -1533,6 +1577,10 @@ fn execute(
             },
             None => String::new(),
         };
+        // The record keeps what the AUTHOR wrote; what runs is the resolved
+        // reference. A history that showed the id would have lost the one thing
+        // a reader needs to match a step against the manifest.
+        let resolved = resolve_produced(&image, &produced);
         let blocked: Vec<&str> = step
             .needs
             .iter()
@@ -1578,6 +1626,14 @@ fn execute(
             ));
             if status == StepStatus::Succeeded {
                 ok.insert(step.name.clone());
+                if let (Some(artefact), Some(id)) = (
+                    step.produces
+                        .as_deref()
+                        .and_then(super::pipeline::produced_artefact),
+                    image_id.as_deref(),
+                ) {
+                    produced.insert(artefact.to_string(), id.to_string());
+                }
             }
             records.push(StepRecord {
                 name: step.name.clone(),
@@ -1597,7 +1653,12 @@ fn execute(
                 image_id,
                 digest: published,
                 verdict,
-            } = publish_step(&images, publish, commit)?;
+            } = publish_step(
+                &images,
+                publish,
+                commit,
+                &resolve_produced(&publish.image, &produced),
+            )?;
             let duration_ms = started.elapsed().as_millis() as u64;
             let (status, reason, word) = match verdict {
                 Ok(summary) => (StepStatus::Succeeded, None, summary),
@@ -1625,7 +1686,8 @@ fn execute(
             continue;
         }
         if let Some(admit) = &step.admit {
-            let (image_id, verdict) = admit_step(&images, root, admit)?;
+            let (image_id, verdict) =
+                admit_step(&images, root, &resolve_produced(&admit.image, &produced))?;
             let duration_ms = started.elapsed().as_millis() as u64;
             let (status, reason, word) = match verdict {
                 Ok(summary) => (StepStatus::Succeeded, None, summary),
@@ -1653,7 +1715,13 @@ fn execute(
             continue;
         }
         if let Some(scan) = &step.scan {
-            let (image_id, verdict) = scan_step(&images, root, scan, now_unix())?;
+            let (image_id, verdict) = scan_step(
+                &images,
+                root,
+                scan,
+                now_unix(),
+                &resolve_produced(&scan.image, &produced),
+            )?;
             let duration_ms = started.elapsed().as_millis() as u64;
             let (status, reason, word) = match verdict {
                 Ok(summary) => (StepStatus::Succeeded, None, summary),
@@ -1680,7 +1748,7 @@ fn execute(
             });
             continue;
         }
-        let image_id = match resolve_image(&images, &image) {
+        let image_id = match resolve_image(&images, &resolved) {
             Ok(id) => id,
             Err(e) if is_refusal(&e) => {
                 let why = refused(&e);
@@ -1723,7 +1791,9 @@ fn execute(
             let paths = cache_paths(name, step)?;
             let warm = warm_dir(root, namespace, name, &step.name);
             warm_restore(&warm, workspace, &paths);
-            let doc = step_job(namespace, name, run_id, step, &image, &workdir, workspace)?;
+            let doc = step_job(
+                namespace, name, run_id, step, &resolved, &workdir, workspace,
+            )?;
             match run_job(&doc, deadline) {
                 Err(e) if is_refusal(&e) => (
                     StepStatus::Failed,
