@@ -822,6 +822,18 @@ pub(crate) const CONTAINER_SPEC_FIELDS: &[&str] = &[
 /// (`spec.containers[]`) already mirrors k8s's own grouping
 /// (`resources.limits`/`securityContext`/...), nothing to improve there.
 pub(crate) fn container_spec_of(doc: &ManifestDoc) -> Result<ContainerSpec> {
+    // Before the hoist, because the hoist is what hides this: `hoist` opens
+    // with `if m.contains_key(to) { return; }`, so a field written BOTH in its
+    // group and flat kept the flat value and threw the grouped one away
+    // without a word, whichever came first in the file. Measured on
+    // `develop` 7ae9c7702: `memory: 256M` beside `resources: { memory: 1G }`
+    // validated clean, planned clean, and ran with 256M.
+    if let Some(collisions) = group_and_flat_collisions(&doc.spec) {
+        return Err(Error::Invalid(format!(
+            "Container '{}': {collisions}",
+            doc.metadata.name
+        )));
+    }
     let normalized = normalize_container_spec(doc.spec.clone());
     let spec: ContainerSpec = serde_yaml::from_value(normalized).map_err(|e| {
         Error::Invalid(format!(
@@ -850,6 +862,58 @@ pub(crate) fn container_spec_of(doc: &ManifestDoc) -> Result<ContainerSpec> {
     parse_restart_policy(&spec.restart)
         .map_err(|e| Error::Invalid(format!("Container '{}': {e}", doc.metadata.name)))?;
     Ok(spec)
+}
+
+/// A field written in its GROUP and flat at the same time, named rather than
+/// silently resolved.
+///
+/// `hoist` begins with `if m.contains_key(to) { return; }`. That line is the
+/// whole defect: the flat spelling wins and the grouped one is discarded with
+/// no warning, in either file order. On a memory ceiling that is not a
+/// cosmetic difference — the author who moved to the grouped shape and left a
+/// stale flat field runs with the stale one and is told nothing.
+///
+/// It is the same failure mode the comment inside `normalize_container_spec`
+/// already names for the `env:` bug: «Accepted-then-ignored is the failure
+/// mode this repo has removed everywhere else; it survived here because
+/// nothing ever compared the parsed spec against the file.»
+///
+/// **Refused even when the two values are equal**, on purpose and for
+/// consistency: serde already refuses a field written under both its canonical
+/// name and its alias with `duplicate field`, equal values included (measured
+/// on `restartPolicy`/`restart_policy`, `sshKeys`/`ssh_keys`,
+/// `extraNics`/`extra_nics`, `cpuModel`/`cpu_model`, `vcpusMax`/`vcpus_max`).
+/// Two doors to one field answering differently would be the ambiguity this
+/// removes, by another name. Equal today also means one of them is edited
+/// tomorrow and the other is not.
+///
+/// Returns `None` when there is nothing to say, so the caller reads as a
+/// refusal and not as a check that always runs.
+pub(crate) fn group_and_flat_collisions(spec: &serde_yaml::Value) -> Option<String> {
+    let m = spec.as_mapping()?;
+    let mut hits: Vec<String> = Vec::new();
+    for (group, pairs) in CONTAINER_GROUPS {
+        let Some(g) = m
+            .get(serde_yaml::Value::from(*group))
+            .and_then(|g| g.as_mapping())
+        else {
+            continue;
+        };
+        for (from, to) in pairs.iter() {
+            if g.contains_key(serde_yaml::Value::from(*from))
+                && m.contains_key(serde_yaml::Value::from(*to))
+            {
+                hits.push(format!("`{group}.{from}` and `{to}`"));
+            }
+        }
+    }
+    if hits.is_empty() {
+        return None;
+    }
+    Some(super::po::tf(
+        "{what} name the same field twice — the grouped value was discarded in silence, so write one or the other",
+        &[("what", &hits.join(", "))],
+    ))
 }
 
 /// The grouped form's tables: group name -> (sub-key, flat field it becomes).
@@ -12879,6 +12943,73 @@ restartPolicy: OnFailure
         assert_eq!(opts.cap_drop, vec!["ALL"]);
         assert_eq!(opts.net, "mynet");
         assert_eq!(opts.restart, "on-failure");
+    }
+
+    /// A field written in its group AND flat kept the flat value and threw the
+    /// grouped one away without a word, in either file order, because `hoist`
+    /// opens with `if m.contains_key(to) { return; }`.
+    ///
+    /// Measured on `develop` 7ae9c7702: `memory: 256M` beside
+    /// `resources: { memory: 1G }` validated clean, planned clean, and
+    /// `manifest render` printed `memory: 256M` — whichever of the two came
+    /// first in the file. On a memory ceiling that is not cosmetic.
+    ///
+    /// Equal values are refused too, and that is the point rather than an
+    /// oversight: serde already answers `duplicate field` for a field written
+    /// under both its canonical name and its alias, equal values included, so
+    /// the two doors to one field now answer the same.
+    #[test]
+    fn a_field_written_grouped_and_flat_is_refused_instead_of_silently_resolved() {
+        use super::super::manifest::{self, ManifestDoc};
+        let doc = |body: &str| ManifestDoc {
+            api_version: "delonix.io/v1".into(),
+            kind: "Container".into(),
+            metadata: manifest::Metadata {
+                name: "web".into(),
+                namespace: None,
+                labels: Default::default(),
+                annotations: Default::default(),
+            },
+            spec: serde_yaml::from_str(body).unwrap(),
+        };
+        // Both orders, different values: the silent winner used to be the flat
+        // one in BOTH, which is why the order is asserted and not assumed.
+        for body in [
+            "image: alpine\nmemory: 256M\nresources: { memory: 1G }\n",
+            "image: alpine\nresources: { memory: 1G }\nmemory: 256M\n",
+            // Equal values: still two writes of one field.
+            "image: alpine\nmemory: 1G\nresources: { memory: 1G }\n",
+            // A second group, so this is not one hard-coded pair.
+            "image: alpine\nreadOnly: true\nsecurity: { readOnly: false }\n",
+        ] {
+            let e = super::container_spec_of(&doc(body))
+                .map(|_| ())
+                .expect_err(&format!("a double write has to be refused: {body}"))
+                .to_string();
+            assert!(e.contains("twice"), "says what is wrong: {e}");
+        }
+        // Named by BOTH spellings, so the author can find them in the file.
+        let e = super::container_spec_of(&doc(
+            "image: alpine\nmemory: 256M\nresources: { memory: 1G }\n",
+        ))
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("resources.memory"), "names the grouped key: {e}");
+        assert!(e.contains("`memory`"), "names the flat key: {e}");
+
+        // And neither form ALONE is touched: this refuses a double write, not
+        // the grouped shape the documentation recommends.
+        for body in [
+            "image: alpine\nresources: { memory: 1G }\n",
+            "image: alpine\nmemory: 1G\n",
+            // A group whose OTHER sub-key collides must not condemn this one.
+            "image: alpine\nresources: { memory: 1G }\ncpus: '2'\n",
+        ] {
+            let spec = super::container_spec_of(&doc(body))
+                .unwrap_or_else(|e| panic!("one spelling is not a collision: {body}: {e}"));
+            assert_eq!(spec.memory.as_deref(), Some("1G"), "{body}");
+        }
     }
 
     /// The same misspelling, by the OTHER door. `parse_restart_policy` was
