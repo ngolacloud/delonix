@@ -13588,8 +13588,8 @@ pub fn live_cgroup(container: &Container) -> String {
 
 /// Whether the kernel enforces this container's recorded limits
 /// (`memory_max`, `cpus`, `pids`): `Some(true)` when its init runs in a cgroup
-/// leaf of its own, `Some(false)` when it stayed in the caller's cgroup,
-/// `None` when it is not running (nothing to ask the kernel).
+/// leaf of its own, or below one, `Some(false)` when it stayed in the caller's
+/// cgroup, `None` when it is not running (nothing to ask the kernel).
 ///
 /// BUG FIXED HERE: without cgroup delegation `run` warns once that the limits
 /// are NOT enforced and goes on, and the record keeps the requested values,
@@ -13601,7 +13601,25 @@ pub fn limits_enforced(container: &Container) -> Option<bool> {
     if !container.is_live() {
         return None;
     }
-    Some(is_own_leaf(&live_cgroup(container), &container.id))
+    Some(limits_enforced_at(&live_cgroup(container), &container.id))
+}
+
+/// The path half of [`limits_enforced`], pure so it can be tested without a
+/// kernel: whether `live` (the init's cgroup) is this container's own leaf or
+/// sits below it.
+///
+/// The knobs are written on the leaf, and cgroup v2 limits are hierarchical:
+/// `memory.max`, `cpu.max` and `pids.max` on `…/dlx-<id>` hold every process
+/// in its subtree. So the question is the one [`accounting_cgroup`] already
+/// answers, not «is the init's own cgroup the leaf».
+///
+/// BUG FIXED HERE: the check asked [`is_own_leaf`] of the init's cgroup, and a
+/// container running systemd — `kind` nodes, this engine's `SystemContainer` —
+/// moves its init into `…/dlx-<id>/init.scope`, so `container inspect` said
+/// `limits_enforced: false` for a container the kernel was capping. Same root
+/// cause as the 0,25 % CPU reading of ADR-0129 F1.
+fn limits_enforced_at(live: &str, id: &str) -> bool {
+    is_own_leaf(&accounting_cgroup_path(live, id), id)
 }
 
 /// The leaf names the engine gives a container's cgroup: `delonix-<id>` (root
@@ -13786,6 +13804,52 @@ mod container_usage_tests {
     fn accounting_without_a_leaf_measures_where_the_process_actually_is() {
         let live = "/sys/fs/cgroup/user.slice/user-1000.slice/session-3.scope";
         assert_eq!(accounting_cgroup_path(live, "deadbeef"), live);
+    }
+
+    /// The defect `limits_enforced` carried after the accounting fix: a
+    /// systemd container's init sits in `init.scope`, one level below the leaf
+    /// that holds `memory.max`/`cpu.max`/`pids.max`, and the old check judged
+    /// `init.scope` — `false` for a container the kernel was capping.
+    #[test]
+    fn limits_hold_for_a_systemd_container_whose_init_is_below_its_leaf() {
+        let id = "0df0ec3f035cbc58";
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/user.slice/app.slice/dlx-{id}/init.scope"),
+            id
+        ));
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/app.slice/dlx-{id}/kubelet.slice/kubelet.service"),
+            id
+        ));
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/delonix.slice/web/delonix-{id}/init.scope"),
+            id
+        ));
+    }
+
+    /// And the fix must not turn the honest `false` into a `true`: a plain
+    /// container and the CRI scope are their own leaf, and a process left in
+    /// the session's scope — or in ANOTHER container's leaf — is capped by
+    /// nothing of this container's.
+    #[test]
+    fn limits_enforced_still_says_false_without_a_leaf_of_this_container() {
+        let id = "2475904bff219b82";
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/user.slice/dlx-containers/dlx-{id}"),
+            id
+        ));
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/kubepods.slice/delonix-{id}-4242.scope"),
+            id
+        ));
+        assert!(!limits_enforced_at(
+            "/sys/fs/cgroup/user.slice/user-1000.slice/session-3.scope",
+            id
+        ));
+        assert!(!limits_enforced_at(
+            &format!("/sys/fs/cgroup/delonix.slice/dlx-{id}ff/init.scope"),
+            id
+        ));
     }
 
     #[test]
