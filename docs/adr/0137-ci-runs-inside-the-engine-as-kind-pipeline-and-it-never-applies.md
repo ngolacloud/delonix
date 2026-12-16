@@ -1082,3 +1082,49 @@ pipeline …») would send them looking for the wrong thing.
 within one, the provenance fields are asserted on the row rather than in the store, and the filters
 are checked in all four combinations. `docs_cli_gate` resolves 2652 citations with the new verb
 cited in the published example. The not-found path answers `DX-4000` and names the release.
+
+## Addendum 2026-12-16, part seven — D4 no longer resolves: the record attests
+
+**The owner decided (2026-12-16) to follow the market pattern**, and that changes what D4's first
+sentence means. The decision, with the measurement behind it, is **ADR-0143 D7**; this addendum
+records the consequence here, where the contradicted text lives.
+
+D4 reads: "the manifest in the repository names a release and the node's release record resolves it
+to a digest", and it names its own cost — "**the git tree no longer fully determines what is
+applied**". Measured against the tools this engine is held to:
+
+* **Flux** commits the resolved image reference **back to git**, and its automation credential needs
+  write access for exactly that.
+* **Kargo** builds a `Freight` whose name is a SHA-1 of a canonical representation of its artefacts
+  — "a unique 'fingerprint' of the collection of artifacts" — and a promotion **writes those
+  references into git**.
+* **Argo CD** reads the plain pinned digest already in the repository.
+
+**None of them resolves a release name on the node.** They pay the commit loop, with all of its
+noise, precisely so the tree keeps determining the artefact. The cost D4 was prepared to pay is the
+one the market refuses.
+
+So, from this decision:
+
+* A manifest carries a **pinned OCI reference and nothing else**. There is no `release://`, no
+  `releaseRef`, no new field — and therefore no migration. D8 already requires a digest in
+  `mode: attached`.
+* `propose.as: release` means the run **records** the release; the promotion writes the digest. It
+  does not mean the node looks a name up at apply.
+* **Guard 2 becomes structural.** "The pass refuses an unpinned release reference. There is no
+  `latest`" has no subject any more: there is no release reference to be unpinned. A check that
+  cannot have a subject beats a check that always passes.
+* **Guard 3 is unaffected and still owed**: the resolved digest written into the stack revision
+  history (ADR-0019). `delonix pipeline releases` is its reading half, built in part six.
+* The record keeps its whole value, because what was worth having was never the indirection — it was
+  the **provenance**. A bare digest cannot answer «from which commit»; the record can.
+
+What replaces the resolution is **attestation**: at apply, a digest with no release record is
+accepted and recorded as unattested, and refused under policy. That adds an answer to «was this
+built here, and by what» without adding a way to write a manifest.
+
+### What remains, restated
+
+`produces:` with `${digest}`; the attestation above; guard 3's write into the revision history; a
+soak time before promotion (Kargo's `requiredSoakTime`, the cheapest remaining guard). Then F6, still
+gated on the egress spike, and F7.
