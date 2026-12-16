@@ -185,7 +185,7 @@ spec:
 
     - name: publish
       needs: [admit]
-      publish: { to: registry.internal/ngolacloud/web, by: digest }
+      publish: { image: web@${digest}, to: 'registry.internal/ngolacloud/web:${commit}', by: digest }
       release: web               # digest + commit + provenance
 
   propose:                       # D1: the pipeline does not apply
@@ -812,3 +812,79 @@ test → build → scan → admit.
 ### What remains of F4b
 
 `publish by digest`, the append-only release record, and `produces:` with `${digest}`. Then F5.
+
+## Addendum 2026-12-16, part three — F4b: `publish by digest`
+
+A step can now put an image in a registry and report the digest the registry stored it under:
+
+```yaml
+- name: publish
+  needs: [admit]
+  publish:
+    image: 'web:abc1234'
+    to: 'registry.internal/ngolacloud/web:${commit}'
+    by: digest
+```
+
+The push is `registry::push_to_registry`, the function `delonix image push` calls — credentials
+from `delonix login`, blob mounting, the OCI manifest twin and all. A second upload path would be a
+second set of answers to «which manifest shape does this registry get», and that question has
+already cost this engine one measured incompatibility (GAP-OCI-IMG-1, `podman`/`skopeo` rejecting a
+Docker v2s2 manifest carrying OCI layer types).
+
+### The step names its own image
+
+`publish.image` is required, as `scan.image` and `admit.image` are, and is **not** taken from the
+step this one `needs`. The example in this ADR omits it because the step before it happens to build
+the image, but «the image of the step I need» is a coupling that cannot be read off the step, and a
+step with two `needs` would have made it undefined.
+
+### `to` must carry a reference — the example in this ADR did not
+
+Measured, and it corrects this ADR's own example: `registry::parse_reference` resolves a target
+with no reference to **`latest`**. So `to: registry.internal/ngolacloud/web`, exactly as written at
+the top of this document, would publish every run of every commit over one moving tag — the mutable
+reference D4 spends three guards avoiding, introduced by the step whose job is to make the artefact
+pinnable.
+
+A bare repository is therefore **refused by name**, and the refusal shows the reference to write
+(`'<to>:${commit}'`). The engine knows which tag the author meant no better than the author does,
+so it asks instead of choosing. The example above is corrected to carry `:${commit}`.
+
+### `by` names the identifier, not whether a tag is written
+
+A registry publishes under a reference or it does not publish; `to` carries that reference, so `by`
+cannot be read as «write no tag». What it names is **which identifier the run records**, and
+`digest` is the only answer: a tag can move under a release, which is what D4 guard 1 exists to
+prevent. `by: tag` is refused by name rather than accepted and then contradicted by the record, and
+`digest` is published in the schema as an `enum` of one — safe to publish because `validate`
+already refuses everything else, proven by the refusal and not by the comment.
+
+### The record carries the manifest digest, which is not the image id
+
+`StepRecord` gains `published`. It is **not** `image_id`: the id is the config digest, which
+identifies the image to this node, and `push_to_registry` builds the OCI manifest at push time
+(`to_oci_manifest` keeps the same blobs, so «the image id is unchanged; only the manifest digest
+differs»). They are different strings, and a release record naming the id would name something no
+registry can serve. The field is `#[serde(default)]`, so run records written before this slice
+still load.
+
+`${digest}` stays refused by name. It gets a meaning when the release record arrives, which is the
+thing that needs it; substituting it now would mean inventing a consumer to justify the producer.
+
+### Measured
+
+`cmd::pipeline` 21 passed (19 before, 2 added); the whole `delonix` suite green. Each of the five
+refusals — a bare `to`, `by: tag`, `run:` beside `publish:`, a second verdict in one step, and
+`${digest}` in `publish.to` — answers rc=1 from **both** `stack validate` and `stack plan`, and the
+valid document rc=0 from both. The 37 delonix manifests under `examples/` stay clean, the published
+native example gains the step, and five message pairs were added to `pt.po`.
+
+One defect found while writing, by the test that asserts on the sentence an author reads: the
+refusal printed `${{commit}}`. `po::tf` substitutes `{key}` from its pairs and is not a format
+macro, so braces doubled for Rust's sake survive into the message. The example is now passed as a
+parameter. A test asserting only that the refusal *happened* would not have seen it.
+
+### What remains of F4b
+
+The append-only release record, and `produces:` with `${digest}`. Then F5.

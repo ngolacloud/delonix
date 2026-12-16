@@ -137,6 +137,18 @@ pub(crate) struct StepRecord {
     /// The local image id the step ran on — what the cache key holds.
     #[serde(default)]
     pub image_id: Option<String>,
+    /// F4b: the registry MANIFEST digest a `publish` step reported, and the
+    /// reference it published under. `None` for every other kind of step.
+    ///
+    /// Not `image_id`: that is the config digest, which identifies the image to
+    /// this node, and the manifest digest is what identifies it to anything
+    /// that pulls it. `push_to_registry` builds the OCI manifest at push time
+    /// (`to_oci_manifest` keeps the same blobs, so the id is unchanged and
+    /// «only the manifest digest differs»), so the two are different strings
+    /// and a release record that named the id would name something no registry
+    /// can serve.
+    #[serde(default)]
+    pub published: Option<String>,
     pub status: StepStatus,
     /// `None` when the step never ran, or when its code is unknown (it timed
     /// out and was stopped).
@@ -308,10 +320,10 @@ fn preflight(root: &Path, namespace: &str, name: &str, spec: &PipelineSpec) -> R
     }
     let run_len = 8;
     for s in &spec.steps {
-        if s.scan.is_some() || s.admit.is_some() {
-            // Checked at apply by `pipeline::validate`; neither a scan nor an
-            // admit step makes a Job, so the name-length rule below does not
-            // reach them.
+        if s.scan.is_some() || s.admit.is_some() || s.publish.is_some() {
+            // Checked at apply by `pipeline::validate`; none of a scan, an
+            // admit or a publish step makes a Job, so the name-length rule
+            // below does not reach them.
             continue;
         }
         if s.image.is_none() {
@@ -796,6 +808,85 @@ fn admit_step(
     Ok((Some(img.id), verdict))
 }
 
+/// F4b `publish by digest`: puts `publish.image` in a registry at `publish.to`
+/// and reports the **manifest digest** the registry stored it under.
+///
+/// The push is `registry::push_to_registry`, the same function `image push`
+/// calls — credentials from `delonix login`, blob mounting, the OCI manifest
+/// twin and all. A second upload path would be a second set of answers to
+/// «which manifest shape does this registry get», and that question already
+/// cost this engine a measured incompatibility (GAP-OCI-IMG-1).
+///
+/// It returns the digest in the step's summary AND as the record's
+/// `published`, so the release record that arrives next reads it from the run
+/// rather than from a log line.
+/// What a `publish` step reports back to the run loop.
+///
+/// A struct and not a tuple: with three fields, two of them `Option<String>`,
+/// the positional form was both unreadable at the call site and refused by
+/// `clippy::type_complexity`. Naming them is the fix the lint asks for.
+struct Published {
+    /// The local image id the push read. `None` when the image did not resolve.
+    image_id: Option<String>,
+    /// The registry's manifest digest. `None` unless the push succeeded.
+    digest: Option<String>,
+    /// The step's verdict: its summary, or the sentence that says why it failed.
+    verdict: std::result::Result<String, String>,
+}
+
+fn publish_step(
+    images: &delonix_oci::ImageStore,
+    publish: &super::pipeline::PublishStep,
+    commit: &str,
+) -> Result<Published> {
+    let img = match super::util::resolve_or_pull(images, &publish.image) {
+        Ok(img) => img,
+        Err(e) if is_refusal(&e) => {
+            return Ok(Published {
+                image_id: None,
+                digest: None,
+                verdict: Err(refused(&e)),
+            })
+        }
+        Err(e) => return Err(e),
+    };
+    let to = substitute(&publish.to, commit);
+    match delonix_oci::registry::push_to_registry(images, &publish.image, &to) {
+        Ok(digest) => {
+            let summary = super::po::tf(
+                "published {to} ({digest})",
+                &[("to", &to), ("digest", &digest)],
+            );
+            Ok(Published {
+                image_id: Some(img.id),
+                digest: Some(digest),
+                verdict: Ok(summary),
+            })
+        }
+        // A registry that refuses the upload is this step's verdict, not the
+        // run's crash: the step failed, the record says why, and the steps that
+        // need it are skipped. An error that is NOT a refusal (no route to the
+        // host, a broken store) still stops the run — it is not a judgement
+        // about this image.
+        //
+        // `push_to_registry` answers with `delonix_oci::Error`; it is converted
+        // FIRST, because `is_refusal` reads the engine's own error kinds and
+        // the two enums are distinct types with the same name.
+        Err(e) => {
+            let e: Error = e.into();
+            if is_refusal(&e) {
+                Ok(Published {
+                    image_id: Some(img.id),
+                    digest: None,
+                    verdict: Err(e.to_string()),
+                })
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
 /// The values of every key of the named secrets — what [`redact`] removes.
 fn secret_values(root: &Path, names: &BTreeSet<&str>) -> Result<Vec<String>> {
     if names.is_empty() {
@@ -1226,6 +1317,7 @@ fn execute(
                 name: step.name.clone(),
                 image,
                 image_id: None,
+                published: None,
                 status: StepStatus::Skipped,
                 exit_code: None,
                 duration_ms: 0,
@@ -1259,6 +1351,39 @@ fn execute(
                 name: step.name.clone(),
                 image: image.clone(),
                 image_id,
+                published: None,
+                status,
+                exit_code: None,
+                duration_ms,
+                cache: CacheUse::Miss,
+                reason,
+            });
+            continue;
+        }
+        if let Some(publish) = &step.publish {
+            let Published {
+                image_id,
+                digest: published,
+                verdict,
+            } = publish_step(&images, publish, commit)?;
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let (status, reason, word) = match verdict {
+                Ok(summary) => (StepStatus::Succeeded, None, summary),
+                Err(why) => (StepStatus::Failed, Some(why.clone()), why),
+            };
+            println!("  {}: {word} ({} ms)", step.name, duration_ms);
+            log.push_str(&format!(
+                "== step {} (publish {}) ==\n{word}\n",
+                step.name, publish.image
+            ));
+            if status == StepStatus::Succeeded {
+                ok.insert(step.name.clone());
+            }
+            records.push(StepRecord {
+                name: step.name.clone(),
+                image: publish.image.clone(),
+                image_id,
+                published,
                 status,
                 exit_code: None,
                 duration_ms,
@@ -1286,6 +1411,7 @@ fn execute(
                 name: step.name.clone(),
                 image: admit.image.clone(),
                 image_id,
+                published: None,
                 status,
                 exit_code: None,
                 duration_ms,
@@ -1313,6 +1439,7 @@ fn execute(
                 name: step.name.clone(),
                 image: scan.image.clone(),
                 image_id,
+                published: None,
                 status,
                 exit_code: None,
                 duration_ms,
@@ -1331,6 +1458,7 @@ fn execute(
                     name: step.name.clone(),
                     image,
                     image_id: None,
+                    published: None,
                     status: StepStatus::Failed,
                     exit_code: None,
                     duration_ms: started.elapsed().as_millis() as u64,
@@ -1444,6 +1572,7 @@ fn execute(
             name: step.name.clone(),
             image,
             image_id: Some(image_id),
+            published: None,
             status,
             exit_code,
             duration_ms,
