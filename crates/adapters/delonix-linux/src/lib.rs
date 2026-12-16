@@ -11183,6 +11183,32 @@ pub struct ExecOverrides<'a> {
     /// step fails. Redirecting inside the `RUN`'s shell instead would write a
     /// file into the rootfs being built, which is part of the image.
     pub output_fd: Option<i32>,
+    /// The exec'd command reads `/dev/null` instead of the caller's stdin —
+    /// `container exec` without `-i`, as docker and podman do. `false` keeps
+    /// the inherited stdin, which every other caller needs or never reads: the
+    /// kind-mode `kubectl` relay reads a piped manifest through it. Ignored
+    /// with a pty, whose slave is the command's stdin.
+    pub stdin_null: bool,
+}
+
+/// Points fd 0 at `/dev/null`, for a forked child about to exec — what
+/// [`ExecOverrides::stdin_null`] asks. A failed open keeps the inherited stdin,
+/// as the `exec -d` redirect does.
+fn stdin_to_devnull() {
+    if let Ok(devnull) = open(
+        "/dev/null",
+        OFlag::O_RDONLY | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    ) {
+        // SAFETY: `devnull` is the fd just opened; `dup2` onto 0 is valid and
+        // `devnull` is closed once when it is not 0 itself.
+        unsafe {
+            libc::dup2(devnull, 0);
+            if devnull > 0 {
+                libc::close(devnull);
+            }
+        }
+    }
 }
 
 pub fn exec(container: &Container, argv: &[String], tty: bool) -> Result<i32> {
@@ -11443,6 +11469,13 @@ pub fn exec_with(
                                 }
                             }
                         }
+                    }
+                    // `stdin_null`: an `exec` without `-i` reads nothing from the
+                    // operator. Without it the command inherited the terminal, so
+                    // `exec c cat` waited on the keyboard and a piped stdin was
+                    // consumed by a command that was never asked to read it.
+                    if overrides.stdin_null && pty_sock.is_none() {
+                        stdin_to_devnull();
                     }
                     // `output_fd`: the caller's pipe as this command's stdout and
                     // stderr. The pipe's own fd is O_CLOEXEC, so only the two
@@ -14781,6 +14814,37 @@ mod limit_update_tests {
 
 #[cfg(test)]
 mod tests {
+    /// `exec` without `-i`: the command reads `/dev/null`, so data waiting on
+    /// the caller's stdin never reaches it. The control half is the same `cat`
+    /// without the redirect, which prints what it was given.
+    #[test]
+    fn a_child_whose_stdin_is_pointed_at_dev_null_reads_nothing() {
+        use std::io::Write;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let run = |redirect: bool| {
+            let mut cmd = Command::new("cat");
+            cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+            if redirect {
+                // SAFETY: `stdin_to_devnull` only opens, dup2s and closes, all
+                // async-signal-safe after fork.
+                unsafe {
+                    cmd.pre_exec(|| {
+                        super::stdin_to_devnull();
+                        Ok(())
+                    });
+                }
+            }
+            let mut child = cmd.spawn().unwrap();
+            // With the redirect `cat` may have exited before this write, and
+            // the pipe then has no reader (EPIPE) — which is the point.
+            let _ = child.stdin.take().unwrap().write_all(b"hello");
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
+        assert_eq!(run(false), "hello", "the control: cat reads its stdin");
+        assert_eq!(run(true), "", "pointed at /dev/null, it reads nothing");
+    }
+
     /// A policy restart takes the record's mounts, not the first start's.
     #[test]
     fn a_policy_restart_starts_with_the_records_mounts() {

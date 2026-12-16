@@ -550,6 +550,9 @@ root      run  create  ps  start  stop  restart  kill  rm  exec  logs  attach  s
   and stderr, and with <code>-i</code> its stdin too, so the interactive shell,
   <code>test -t 0</code> and the exit code match <code>docker run -it</code>. Without <code>-i</code> the
   process's stdin is <code>/dev/null</code>: <code>echo x | run … cat</code> prints nothing.
+  <code>exec</code> follows the same rule: without <code>-i</code> (and without <code>-t</code>) the command
+  reads <code>/dev/null</code>, so <code>echo x | exec &lt;c&gt; cat</code> prints nothing and
+  <code>echo x | exec -i &lt;c&gt; cat</code> prints <code>x</code>.
   <code>-t</code> also changes behaviour: a foreground <code>run -t</code> synthesizes a pty (the same
   <code>setup_console</code> machinery as PID 1's console), connects it to the
   process's stdio (<code>setsid</code> + <code>TIOCSCTTY</code> + <code>dup2</code>) and pumps from the

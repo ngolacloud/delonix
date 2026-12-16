@@ -52,6 +52,9 @@ Specifically, what is guaranteed:
   and stderr, and with `-i` its stdin too, so the interactive shell,
   `test -t 0` and the exit code match `docker run -it`. Without `-i` the
   process's stdin is `/dev/null`: `echo x | run … cat` prints nothing.
+  `exec` follows the same rule: without `-i` (and without `-t`) the command
+  reads `/dev/null`, so `echo x | exec <c> cat` prints nothing and
+  `echo x | exec -i <c> cat` prints `x`.
   `-t` also changes behaviour: a foreground `run -t` synthesizes a pty (the same
   `setup_console` machinery as PID 1's console), connects it to the
   process's stdio (`setsid` + `TIOCSCTTY` + `dup2`) and pumps from the

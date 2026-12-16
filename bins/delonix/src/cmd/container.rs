@@ -4038,6 +4038,25 @@ mod io_device_preflight_tests {
     }
 }
 
+/// `container exec`'s stdin, as docker's: the operator's with `-i`, the pty's
+/// with `-t`, and `/dev/null` with neither — `echo x | exec <c> cat` prints
+/// nothing, where it used to print `x`.
+fn exec_stdin_is_null(interactive: bool, tty: bool) -> bool {
+    !interactive && !tty
+}
+
+#[cfg(test)]
+mod exec_stdin_tests {
+    #[test]
+    fn only_an_exec_with_neither_i_nor_t_reads_dev_null() {
+        use super::exec_stdin_is_null as null;
+        assert!(null(false, false), "exec <c> cat: /dev/null");
+        assert!(!null(true, false), "exec -i: the operator's stdin");
+        assert!(!null(false, true), "exec -t: the pty");
+        assert!(!null(true, true), "exec -it: the pty");
+    }
+}
+
 #[cfg(test)]
 mod controller_limits_preflight_tests {
     use super::{controller_limits_decision, controllers_wanted, RunOpts};
@@ -7827,16 +7846,15 @@ pub(crate) fn cmd_exec(
     } else {
         command
     };
-    let _ = interactive; // stdin is inherited; the flag keeps CLI parity
-                         // `container_fs_root` and not a path built here: an `exec` targets a RUNNING
-                         // container, so it resolves to `/proc/<pid>/root` — the merged tree as the
-                         // container itself sees it, which is the only view that works whether the
-                         // rootfs is an overlay or the legacy flat copy. A numeric `-u` never reaches
-                         // this at all.
-                         // `-u` resolves BOTH the uid/gid and the supplementary groups the image's
-                         // `/etc/group` grants that user (getgrouplist), so `exec -u` matches
-                         // docker/podman — which list a dozen groups for `exec -u 0` where delonix
-                         // showed none. The rootfs is read once (it is the same `/proc/<pid>/root`).
+    // `container_fs_root` and not a path built here: an `exec` targets a RUNNING
+    // container, so it resolves to `/proc/<pid>/root` — the merged tree as the
+    // container itself sees it, which is the only view that works whether the
+    // rootfs is an overlay or the legacy flat copy. A numeric `-u` never reaches
+    // this at all.
+    // `-u` resolves BOTH the uid/gid and the supplementary groups the image's
+    // `/etc/group` grants that user (getgrouplist), so `exec -u` matches
+    // docker/podman — which list a dozen groups for `exec -u 0` where delonix
+    // showed none. The rootfs is read once (it is the same `/proc/<pid>/root`).
     let (user_override, user_groups) = match user {
         Some(u) => {
             let root = container_fs_root(images, &c)?;
@@ -7899,6 +7917,9 @@ pub(crate) fn cmd_exec(
         privileged,
         // `container exec` writes to the user's terminal, as docker's does.
         output_fd: None,
+        // Without `-i` the command reads `/dev/null`, as docker's does; with
+        // `-t` the pty is its stdin either way.
+        stdin_null: exec_stdin_is_null(interactive, tty),
     };
     // Full capabilities without seccomp or AppArmor, in a running container:
     // the node's policy decides this as it decides `run --privileged`. It was
