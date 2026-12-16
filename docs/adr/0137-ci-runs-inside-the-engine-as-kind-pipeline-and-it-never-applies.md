@@ -612,3 +612,37 @@ the timer (F3), which is right for a refusal and would be wrong for a timeout.
   'alpine:latest': this node's runtime policy refuses `:latest`…»; the step after it skipped;
   the record reads `scan succeeded`, `test succeeded (cache hit)`, `latest failed`,
   `after skipped`; `pipeline status` shows the run as failed; 0 containers left.
+
+## Addendum 2026-12-16 — the two closed enums of the spec, refused rather than stored
+
+Found while reading F4b's own surface: **D4 names two values and the parser accepted any
+string.** `propose.as` is a free `String` with `release` as its serde default, so a manifest
+saying `as: comit` parsed, passed every check, and reached a stored record. It then read back as
+neither of the two things the author could have meant — and, worse, the phase that consumes it
+would have taken the default and proposed a *release* to someone who had written the word
+«commit». That is the silent divergence guardrail #6 forbids, in the one field whose whole
+purpose is to say what a run proposes.
+
+`forge.kind` had the same hole, one phase earlier than it is read: the ADR says `github` or
+`gitlab`, the struct said `String`. `kind: githb` is stored today and consumed by F6, so the
+defect would surface as a pipeline that writes its status nowhere, on the day F6 lands, in a
+manifest that was accepted months before.
+
+Both are now closed sets — `PROPOSE_AS_CHOICES` and `FORGE_KIND_CHOICES` — refused by name in
+`validate`, before the document reaches a record, with the offending value in the message (a
+sentence that only lists the good names leaves the author hunting for which field was wrong).
+
+The refusal is published as well as enforced: both fields carry a `#[schemars(extend("enum" =
+…))]` literal, so `docs/schema/v1/delonix.json` offers the same pair and an editor validating the
+manifest gives the same answer as the engine, instead of calling the typo fine and leaving the
+engine to be the only one that noticed. `the_published_schema_offers_the_same_propose_as_values_as_the_code`
+is what keeps the literal and the constant from drifting — the same guard
+`the_published_schema_offers_the_same_cni_values_as_the_code` provides for `cluster`'s `cni`,
+added after exactly this defect cost an operator a DX-1701 on `cni: cilum`.
+
+Measured on 2026-12-16: `cargo test -p delonix-bin -- cmd::pipeline` **24 passed, 0 failed** (21
+before, 3 added); `examples/pipeline/pipeline.yaml`, which sets `kind: github` and `as: release`,
+still validates (`stack validate: OK — 2 document(s)`); the regenerated schema differs only by
+the two `enum` arrays and the two descriptions. This closes no phase of its own — it is the field
+hygiene F4b builds on, and F4b (`building`, `admit`, `publish by digest`, the append-only release
+record) is still to build.

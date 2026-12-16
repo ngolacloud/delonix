@@ -88,7 +88,8 @@ pub(crate) struct PipelineSpec {
 #[allow(dead_code)]
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct ForgeSpec {
-    /// `github` or `gitlab`.
+    /// `github` or `gitlab` — and nothing else; see `FORGE_KIND_CHOICES`.
+    #[schemars(extend("enum" = ["github", "gitlab"]))]
     pub(crate) kind: String,
     /// A `kind: Secret` holding a token whose only scope writes status.
     #[serde(rename = "statusRef")]
@@ -169,14 +170,36 @@ fn scan_fail_on_high() -> String {
 pub(crate) struct ProposeSpec {
     /// The `GitOpsSource` that applies what this pipeline produces.
     pub(crate) to: String,
-    /// D4: `release` by default, `commit` by explicit opt-in.
+    /// D4: `release` by default, `commit` by explicit opt-in — and those two
+    /// names are the whole set. A third value used to be STORED: the field is a
+    /// free `String`, so `as: comit` parsed, reached a record, and then read
+    /// back as neither of the two things the author could have meant. D4 is a
+    /// decision about what a run PROPOSES, so a value outside the pair is a
+    /// pipeline whose proposal is undefined, not a typo to round off; the
+    /// default would quietly make it `release`, which is exactly the silent
+    /// divergence guardrail #6 forbids. Refused by name, like `secretEnv`.
+    ///
+    /// The `#[schemars]` literal publishes the same pair, so a client
+    /// validating the manifest gets the same answer as the engine — kept in
+    /// step with `PROPOSE_AS_CHOICES` by
+    /// `the_published_schema_offers_the_same_propose_as_values_as_the_code`.
     #[serde(default = "propose_as_release")]
+    #[schemars(extend("enum" = ["release", "commit"]))]
     pub(crate) r#as: String,
 }
 
 fn propose_as_release() -> String {
     "release".into()
 }
+
+/// The two names `propose.as` accepts (D4). A closed set, not a hint.
+pub(crate) const PROPOSE_AS_CHOICES: &[&str] = &["release", "commit"];
+
+/// The two forges F6 can write a status to. A closed set for the same reason:
+/// `forge` is PARSED and STORED now and READ by F6, so an unknown name stored
+/// today becomes a pipeline that silently writes its status nowhere the day F6
+/// lands.
+pub(crate) const FORGE_KIND_CHOICES: &[&str] = &["github", "gitlab"];
 
 // F1 PARSES and STORES this block and does not consume it: F5 reads it — the single end-to-end state
 // The `dead_code` allow is scoped to the struct for that reason, and the phase
@@ -524,6 +547,27 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
             "Pipeline '{name}': propose.to is '{to}' — it must name a GitOpsSource, as GitOpsSource/<name> (ADR-0137 D1)",
             &[("name", name), ("to", &spec.propose.to)],
         )));
+    }
+
+    // D4 — `propose.as` is the pair, not a prefix of it. Refused before the
+    // document reaches a record, so no stored pipeline ever carries a proposal
+    // nobody can resolve.
+    if !PROPOSE_AS_CHOICES.contains(&spec.propose.r#as.as_str()) {
+        return Err(invalid(super::po::tf(
+            "Pipeline '{name}': propose.as '{as}' is not one of release, commit — a run proposes a release record by default and a commit by explicit opt-in, and nothing else (ADR-0137 D4)",
+            &[("name", name), ("as", &spec.propose.r#as)],
+        )));
+    }
+
+    // The same rule for the forge's name, for the same reason: stored now, read
+    // by F6, and an unknown name would be a status written nowhere.
+    if let Some(forge) = &spec.forge {
+        if !FORGE_KIND_CHOICES.contains(&forge.kind.as_str()) {
+            return Err(invalid(super::po::tf(
+                "Pipeline '{name}': forge.kind '{kind}' is not one of github, gitlab — a forge this engine cannot write a status to is refused, not stored (ADR-0137 D6 objection 4)",
+                &[("name", name), ("kind", &forge.kind)],
+            )));
+        }
     }
 
     // `forge` belongs to `attached` alone.
@@ -1233,6 +1277,68 @@ mod tests {
         .unwrap();
         let e = validate("web", &s).unwrap_err().to_string();
         assert!(e.contains("tset"), "names the missing step: {e}");
+    }
+
+    /// D4: the pair is the whole set. The defect this closes is NOT a bad
+    /// error message — it is that `as: comit` used to PARSE, reach a record,
+    /// and read back as a proposal nobody can resolve, while the author
+    /// believed they had opted into a commit.
+    #[test]
+    fn propose_as_outside_the_pair_is_refused_by_name() {
+        for bad in ["comit", "releases", "tag", "Release", ""] {
+            let s = spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: t, run: echo ok }}]\n  propose: {{ to: GitOpsSource/production, as: '{bad}' }}\n"
+            ))
+            .unwrap();
+            let e = validate("web", &s)
+                .expect_err(&format!("propose.as '{bad}' has to be refused, not stored"))
+                .to_string();
+            // The message has to carry the REFUSED value: a sentence that only
+            // lists the two good names leaves the author hunting for which of
+            // their fields was wrong.
+            assert!(e.contains(bad), "names the refused value '{bad}': {e}");
+            assert!(e.contains("release") && e.contains("commit"), "{e}");
+        }
+        // And the two good names still pass, or the check is a wall.
+        for good in PROPOSE_AS_CHOICES {
+            let s = spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: t, run: echo ok }}]\n  propose: {{ to: GitOpsSource/production, as: {good} }}\n"
+            ))
+            .unwrap();
+            validate("web", &s).unwrap_or_else(|e| panic!("'{good}' is a D4 name: {e}"));
+        }
+    }
+
+    /// The forge's name is closed for the same reason, one phase earlier than
+    /// it is read: `forge` is PARSED and STORED today and consumed by F6, so an
+    /// unknown name stored now is a pipeline that silently writes its status
+    /// nowhere the day F6 lands.
+    #[test]
+    fn an_unknown_forge_kind_is_refused_rather_than_stored() {
+        let s = spec_of_yaml(
+            "  mode: attached\n  source: { url: 'file:///r', ref: refs/heads/main }\n  steps: [{ name: t, image: 'alpine@sha256:aa', run: echo ok }]\n  propose: { to: GitOpsSource/production }\n  forge: { kind: githb, statusRef: Secret/forge }\n",
+        )
+        .unwrap();
+        let e = validate("web", &s).unwrap_err().to_string();
+        assert!(e.contains("githb"), "names the refused forge: {e}");
+        assert!(e.contains("github") && e.contains("gitlab"), "{e}");
+    }
+
+    /// The published schema and the code answer the same question, so an editor
+    /// validating the manifest does not call a typo fine and leave the engine
+    /// to be the only one that noticed.
+    #[test]
+    fn the_published_schema_offers_the_same_propose_as_values_as_the_code() {
+        let schema = serde_json::to_value(schemars::schema_for!(PipelineSpec)).unwrap();
+        // `propose` is published by reference, so the enum lives under the
+        // definition, not under `properties` of the spec.
+        let from_schema = schema["$defs"]["ProposeSpec"]["properties"]["as"]["enum"]
+            .as_array()
+            .expect("propose.as has to carry an enum, or an editor validates a typo as fine")
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(from_schema, PROPOSE_AS_CHOICES.to_vec());
     }
 
     /// D4: `propose.as` defaults to `release`, and the dry-run shows it, so

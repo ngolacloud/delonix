@@ -1078,7 +1078,11 @@
           ]
         },
         "kind": {
-          "description": "`github` or `gitlab`.",
+          "description": "`github` or `gitlab` — and nothing else; see `FORGE_KIND_CHOICES`.",
+          "enum": [
+            "github",
+            "gitlab"
+          ],
           "type": "string"
         },
         "reportSteps": {
@@ -4282,7 +4286,11 @@
       "properties": {
         "as": {
           "default": "release",
-          "description": "D4: `release` by default, `commit` by explicit opt-in.",
+          "description": "D4: `release` by default, `commit` by explicit opt-in — and those two\nnames are the whole set. A third value used to be STORED: the field is a\nfree `String`, so `as: comit` parsed, reached a record, and then read\nback as neither of the two things the author could have meant. D4 is a\ndecision about what a run PROPOSES, so a value outside the pair is a\npipeline whose proposal is undefined, not a typo to round off; the\ndefault would quietly make it `release`, which is exactly the silent\ndivergence guardrail #6 forbids. Refused by name, like `secretEnv`.\n\nThe `#[schemars]` literal publishes the same pair, so a client\nvalidating the manifest gets the same answer as the engine — kept in\nstep with `PROPOSE_AS_CHOICES` by\n`the_published_schema_offers_the_same_propose_as_values_as_the_code`.",
+          "enum": [
+            "release",
+            "commit"
+          ],
           "type": "string"
         },
         "to": {
