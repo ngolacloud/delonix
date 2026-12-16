@@ -17649,8 +17649,8 @@ msgstr "spec.source.ref '{ref}': esperava-se refs/heads/<ramo> ou refs/tags/<tag
 msgid "spec.source.path '{path}': a relative directory of plain components (no '..', no leading '/' or '-')"
 msgstr "spec.source.path '{path}': um directório relativo de componentes simples (sem '..', sem '/' ou '-' no início)"
 
-msgid "spec.source.interval '{value}': a number of seconds, minutes or hours (30s, 5m, 1h), from 15s to 24h"
-msgstr "spec.source.interval '{value}': um número de segundos, minutos ou horas (30s, 5m, 1h), de 15s a 24h"
+msgid "{field} '{value}': a number of seconds, minutes or hours (30s, 5m, 1h), from 15s to 24h"
+msgstr "{field} '{value}': um número de segundos, minutos ou horas (30s, 5m, 1h), de 15s a 24h"
 
 msgid "GitOpsSource '{ns}/{name}': the name and namespace are lowercase letters, digits and '-' (at most 63)"
 msgstr "GitOpsSource '{ns}/{name}': o nome e o namespace são letras minúsculas, dígitos e '-' (no máximo 63)"
@@ -22271,3 +22271,36 @@ msgstr "já lançados: {releases} — nada foi proposto a {to}"
 
 msgid "proposed {releases} to {to}; already released: {known}"
 msgstr "propostos {releases} a {to}; já lançados: {known}"
+
+msgid "Pipeline '{name}': observe.until is '{value}' — this engine waits for {known}, the state the run's own proposal reaches (ADR-0137 F5)"
+msgstr "Pipeline '{name}': observe.until é '{value}' — este motor espera por {known}, o estado a que a própria proposta da execução chega (ADR-0137 F5)"
+
+msgid "Pipeline '{name}': observe.gitopsSource is '{observed}' but propose.to is '{to}' — a run waits on what it proposed, so these name one source (ADR-0137 F5)"
+msgstr "Pipeline '{name}': observe.gitopsSource é '{observed}' mas propose.to é '{to}' — uma execução espera por aquilo que propôs, portanto estes nomeiam uma só fonte (ADR-0137 F5)"
+
+msgid "observing gitops/{who} until its plan is empty (up to {timeout}s)"
+msgstr "a observar gitops/{who} até o plano dela ficar vazio (até {timeout}s)"
+
+msgid "gitops/{who}: plan empty at {commit}"
+msgstr "gitops/{who}: plano vazio em {commit}"
+
+msgid "pipeline/{ns}.{name}: gitops/{who} {result} what this run proposed: {why}"
+msgstr "pipeline/{ns}.{name}: gitops/{who} deu {result} àquilo que esta execução propôs: {why}"
+
+msgid "pipeline/{ns}.{name}: gitops/{who} did not reach an empty plan within {timeout}s — last pass {seen}, plan {plan}"
+msgstr "pipeline/{ns}.{name}: gitops/{who} não chegou a um plano vazio em {timeout}s — último passo {seen}, plano {plan}"
+
+msgid "no pass recorded"
+msgstr "nenhum passo registado"
+
+msgid "{result} at {at}"
+msgstr "{result} em {at}"
+
+msgid "it applied a change"
+msgstr "aplicou uma alteração"
+
+msgid "empty"
+msgstr "vazio"
+
+msgid "unknown (the pass predates the field)"
+msgstr "desconhecido (o passo é anterior ao campo)"

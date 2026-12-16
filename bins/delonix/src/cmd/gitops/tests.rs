@@ -119,6 +119,32 @@ fn an_interval_has_a_floor_and_a_ceiling() {
     }
 }
 
+/// The duration RULE is shared; the field name and the error code are the
+/// caller's. Both used to be the GitOpsSource's for everybody, so a Pipeline's
+/// `safety.timeout: 5s` was refused as `spec.source.interval` with DX-1601,
+/// «an invalid GitOpsSource» — about a field it does not have and a Kind it is
+/// not. ADR-0137 F5 would have added `observe.timeout` to the same mistake.
+#[test]
+fn a_duration_is_refused_by_the_name_of_its_own_field() {
+    assert_eq!(parse_duration("30s", "observe.timeout").unwrap(), 30);
+
+    let e = parse_duration("5s", "observe.timeout").unwrap_err();
+    assert!(e.to_string().contains("observe.timeout"), "{e}");
+    assert!(
+        !e.to_string().contains("source.interval"),
+        "not another field's name: {e}"
+    );
+    assert_eq!(number(&e), 1000, "a plain invalid argument, not DX-1601");
+
+    let e = parse_interval("5s").unwrap_err();
+    assert!(e.to_string().contains("spec.source.interval"), "{e}");
+    assert_eq!(
+        number(&e),
+        1601,
+        "a GitOpsSource's own interval still is one"
+    );
+}
+
 // --- the registration -------------------------------------------------------
 
 #[test]

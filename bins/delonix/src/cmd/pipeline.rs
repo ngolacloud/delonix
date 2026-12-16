@@ -413,19 +413,39 @@ pub(crate) const PROPOSE_AS_CHOICES: &[&str] = &["release", "commit"];
 /// lands.
 pub(crate) const FORGE_KIND_CHOICES: &[&str] = &["github", "gitlab"];
 
-// F1 PARSES and STORES this block and does not consume it: F5 reads it — the single end-to-end state
-// The `dead_code` allow is scoped to the struct for that reason, and the phase
-// that reads it is the phase that removes the allow.
-#[allow(dead_code)]
+/// F5 — the single end-to-end state. The `dead_code` allow is GONE, because the
+/// phase that reads a block is the phase that removes it, and this is that
+/// phase.
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ObserveSpec {
+    /// The `GitOpsSource` to watch, as a BARE name — the spelling the ADR
+    /// writes, and deliberately not `propose.to`'s `GitOpsSource/<name>`: this
+    /// field names a source to read, while `propose.to` names a Kind and a
+    /// name because a proposal has to say what sort of thing it is addressed
+    /// to. It must resolve to the SAME source: observing one source while
+    /// proposing to another is a run waiting on something it did not cause,
+    /// which would go green or red for reasons that have nothing to do with it.
     #[serde(rename = "gitopsSource")]
     pub(crate) gitops_source: String,
+    /// `plan-empty`, and nothing else. The state the ADR's gate names: green
+    /// only once that stack's plan is empty.
     #[serde(default = "observe_until_plan_empty")]
+    #[schemars(extend("enum" = ["plan-empty"]))]
     pub(crate) until: String,
+    /// How long to wait for it. The run's own `safety.timeout` bounds the
+    /// steps; this bounds the wait after them.
     #[serde(default)]
     pub(crate) timeout: Option<String>,
 }
+
+/// The closed set `observe.until` draws from. One value: a run is green only
+/// when the plan is empty, and a value outside the set is a pipeline whose
+/// author expected a different definition of «landed».
+pub(crate) const OBSERVE_UNTIL: &[&str] = &["plan-empty"];
+
+/// How long `observe` waits when the block names no timeout.
+pub(crate) const OBSERVE_DEFAULT_TIMEOUT: &str = "15m";
 
 fn observe_until_plan_empty() -> String {
     "plan-empty".into()
@@ -777,6 +797,43 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
             "Pipeline '{name}': propose.to is '{to}' — it must name a GitOpsSource, as GitOpsSource/<name> (ADR-0137 D1)",
             &[("name", name), ("to", &spec.propose.to)],
         )));
+    }
+
+    // F5 — `observe:` watches what the run PROPOSED to. Checked at apply, so a
+    // pipeline never gets stored waiting on a source it does not propose to.
+    if let Some(obs) = &spec.observe {
+        if !OBSERVE_UNTIL.contains(&obs.until.as_str()) {
+            return Err(invalid(super::po::tf(
+                "Pipeline '{name}': observe.until is '{value}' — this engine waits for {known}, the state the run's own proposal reaches (ADR-0137 F5)",
+                &[
+                    ("name", name),
+                    ("value", &obs.until),
+                    ("known", &OBSERVE_UNTIL.join(", ")),
+                ],
+            )));
+        }
+        if let Some(t) = &obs.timeout {
+            super::gitops::parse_duration(t, "observe.timeout")?;
+        }
+        // The bare name has to be the same source `propose.to` names. A run
+        // that observes a DIFFERENT source goes green or red for reasons that
+        // have nothing to do with it — the worst shape a status can take,
+        // because it is wrong while looking answered.
+        let proposed = spec
+            .propose
+            .to
+            .strip_prefix("GitOpsSource/")
+            .unwrap_or_default();
+        if obs.gitops_source != proposed {
+            return Err(invalid(super::po::tf(
+                "Pipeline '{name}': observe.gitopsSource is '{observed}' but propose.to is '{to}' — a run waits on what it proposed, so these name one source (ADR-0137 F5)",
+                &[
+                    ("name", name),
+                    ("observed", &obs.gitops_source),
+                    ("to", &spec.propose.to),
+                ],
+            )));
+        }
     }
 
     // D4 — `propose.as` is the pair, not a prefix of it. Refused before the
@@ -1660,6 +1717,64 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("bye"), "names the unknown key: {e}");
+    }
+
+    /// F5: `observe:` watches what the run PROPOSED to, waits for one state,
+    /// and its timeout is refused by the name of its own field.
+    #[test]
+    fn observe_watches_the_source_the_run_proposes_to() {
+        let with = |observe: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: t, image: alpine:3, run: echo ok }}]\n  propose: {{ to: GitOpsSource/production }}\n  observe: {observe}\n"
+            ))
+        };
+        let ok = with("{ gitopsSource: production }").unwrap();
+        let obs = ok.observe.as_ref().expect("an observe block");
+        assert_eq!(obs.until, "plan-empty", "the default is the only value");
+        validate("web", &ok).unwrap();
+        validate(
+            "web",
+            &with("{ gitopsSource: production, timeout: 15m }").unwrap(),
+        )
+        .unwrap();
+
+        // Watching a source the run does not propose to.
+        let e = validate("web", &with("{ gitopsSource: staging }").unwrap())
+            .expect_err("a run waits on what it proposed")
+            .to_string();
+        assert!(e.contains("staging"), "names what is observed: {e}");
+        assert!(
+            e.contains("GitOpsSource/production"),
+            "names what is proposed to: {e}"
+        );
+
+        // `until` is a closed set of one.
+        let e = validate(
+            "web",
+            &with("{ gitopsSource: production, until: applied }").unwrap(),
+        )
+        .expect_err("only plan-empty")
+        .to_string();
+        assert!(e.contains("applied") && e.contains("plan-empty"), "{e}");
+
+        // The timeout is refused by the name of ITS OWN field, which is the
+        // defect this slice fixed: every caller of the shared parser used to be
+        // told about `spec.source.interval`.
+        let e = validate(
+            "web",
+            &with("{ gitopsSource: production, timeout: 5s }").unwrap(),
+        )
+        .expect_err("under the floor")
+        .to_string();
+        assert!(e.contains("observe.timeout"), "names its own field: {e}");
+        assert!(!e.contains("source.interval"), "not another field's: {e}");
+
+        // An unknown key inside `observe:` is refused, not ignored.
+        let e = with("{ gitopsSource: production, untl: plan-empty }")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("untl"), "names the unknown key: {e}");
     }
 
     /// D4: `release:` records the digest a publish reports, so it is refused

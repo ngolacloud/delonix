@@ -1243,8 +1243,160 @@ pub fn run(namespace: &str, name: &str, if_moved: bool) -> Result<()> {
             ],
         )
     );
-    Ok(())
+    observe(&root, namespace, name, &spec, started_unix)
 }
+
+/// F5 — the single end-to-end state: waits until the `GitOpsSource` the run
+/// proposed to reports a pass that **changed nothing**, which is the plan being
+/// empty.
+///
+/// It READS what the source recorded and never runs a pass of its own: a second
+/// writer on one stack is exactly what `DX-1601` exists to prevent, and a
+/// pipeline that reconciled the source it is watching would be applying, which
+/// D1 forbids outright.
+///
+/// Three states and three different answers, because the whole point of the
+/// phase is that «landed» and «we cannot tell» must not read the same:
+///
+/// * a `synced` pass with `changed: Some(false)` that ran after this one — the
+///   plan is empty and the run is green;
+/// * a pass that refused — the run is red, carrying the pass's own sentence,
+///   which already names the resource;
+/// * nothing conclusive before the timeout — the run is red and says what the
+///   last pass was, including `changed: None`, which is «that pass predates the
+///   field» and not «nothing changed».
+fn observe(
+    root: &Path,
+    namespace: &str,
+    name: &str,
+    spec: &PipelineSpec,
+    // The run's own start: a pass that finished BEFORE the run began cannot be
+    // the pass that applied what this run proposed.
+    started_unix: u64,
+) -> Result<()> {
+    let Some(obs) = &spec.observe else {
+        return Ok(());
+    };
+    let timeout = super::gitops::parse_duration(
+        obs.timeout
+            .as_deref()
+            .unwrap_or(super::pipeline::OBSERVE_DEFAULT_TIMEOUT),
+        "observe.timeout",
+    )?;
+    observe_until(
+        root,
+        namespace,
+        name,
+        &obs.gitops_source,
+        timeout,
+        started_unix,
+    )
+}
+
+/// [`observe`]'s wait, with the window already in seconds.
+///
+/// Split out so the three outcomes can be tested without sleeping: the bounds
+/// `parse_duration` enforces start at 15s, which is right for a real wait and
+/// far too long for a test of what the wait CONCLUDES.
+fn observe_until(
+    root: &Path,
+    namespace: &str,
+    name: &str,
+    source: &str,
+    timeout: u64,
+    started_unix: u64,
+) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(timeout);
+    let who = format!("{namespace}/{source}");
+    println!(
+        "  {}",
+        super::po::tf(
+            "observing gitops/{who} until its plan is empty (up to {timeout}s)",
+            &[("who", &who), ("timeout", &timeout.to_string())],
+        )
+    );
+    let mut last: Option<super::gitops::PassStatus>;
+    loop {
+        let st = super::gitops::last_pass(root, namespace, source);
+        if let Some(st) = &st {
+            if st.at_unix >= started_unix {
+                if st.result == "synced" && st.changed == Some(false) {
+                    println!(
+                        "  {}",
+                        super::po::tf(
+                            "gitops/{who}: plan empty at {commit}",
+                            &[
+                                ("who", &who),
+                                ("commit", st.commit.as_deref().unwrap_or("-")),
+                            ],
+                        )
+                    );
+                    return Ok(());
+                }
+                if st.result != "synced" {
+                    return Err(Error::Runtime {
+                        context: "pipeline",
+                        message: super::po::tf(
+                            "pipeline/{ns}.{name}: gitops/{who} {result} what this run proposed: {why}",
+                            &[
+                                ("ns", namespace),
+                                ("name", name),
+                                ("who", &who),
+                                ("result", &st.result),
+                                ("why", &st.message),
+                            ],
+                        ),
+                    });
+                }
+            }
+        }
+        last = st;
+        if Instant::now() >= deadline {
+            break;
+        }
+        // A file read, so the interval costs nothing worth saving; the pass it
+        // waits for runs on the GitOpsSource's own timer, not on this one.
+        std::thread::sleep(Duration::from_secs(OBSERVE_POLL_SECS));
+    }
+    let (seen, plan) = match &last {
+        None => (
+            super::po::t("no pass recorded").to_string(),
+            super::po::t("unknown").to_string(),
+        ),
+        Some(st) => (
+            super::po::tf(
+                "{result} at {at}",
+                &[("result", &st.result), ("at", &st.at_unix.to_string())],
+            ),
+            match st.changed {
+                Some(true) => super::po::t("it applied a change").to_string(),
+                Some(false) => super::po::t("empty").to_string(),
+                // The field arrived with F5: a status written before it says
+                // nothing about its plan, and silence is not «empty».
+                None => super::po::t("unknown (the pass predates the field)").to_string(),
+            },
+        ),
+    };
+    Err(Error::Runtime {
+        context: "pipeline",
+        message: super::po::tf(
+            "pipeline/{ns}.{name}: gitops/{who} did not reach an empty plan within {timeout}s — last pass {seen}, plan {plan}",
+            &[
+                ("ns", namespace),
+                ("name", name),
+                ("who", &who),
+                ("timeout", &timeout.to_string()),
+                ("seen", &seen),
+                ("plan", &plan),
+            ],
+        ),
+    })
+}
+
+/// How often `observe` reads the GitOpsSource's recorded status. A file read,
+/// so this is not a cost worth tuning; it is short enough that a run is not
+/// still sleeping long after the pass landed.
+const OBSERVE_POLL_SECS: u64 = 5;
 
 /// D4: appends the run's release records, and returns the sentence that says
 /// what was proposed.
@@ -1342,7 +1494,10 @@ fn execute(
         .collect();
     let secrets = secret_values(root, &secret_names)?;
     let deadline = match spec.safety.as_ref().and_then(|s| s.timeout.as_deref()) {
-        Some(t) => Some(Instant::now() + Duration::from_secs(super::gitops::parse_interval(t)?)),
+        Some(t) => Some(
+            Instant::now()
+                + Duration::from_secs(super::gitops::parse_duration(t, "safety.timeout")?),
+        ),
         None => None,
     };
     let size_limit = match spec.workspace.as_ref() {
@@ -1811,6 +1966,86 @@ mod tests {
                 "no record was written"
             );
         }
+    }
+
+    /// Writes the status a GitOpsSource pass would have written.
+    fn pass_status(root: &Path, source: &str, result: &str, changed: Option<bool>, at_unix: u64) {
+        let dir = root.join("gitops").join("production").join(source);
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = super::super::gitops::PassStatus {
+            result: result.into(),
+            commit: Some("deadbeef".into()),
+            applied: Some("deadbeef".into()),
+            changed,
+            at_unix,
+            message: "whatever the pass said".into(),
+        };
+        std::fs::write(dir.join("status.json"), serde_json::to_vec(&st).unwrap()).unwrap();
+    }
+
+    /// F5: green ONLY when the plan is empty, and the three outcomes are three
+    /// different answers — «landed», «refused» and «we cannot tell» never read
+    /// the same.
+    #[test]
+    fn observe_is_green_only_on_a_pass_that_changed_nothing() {
+        // Nothing recorded at all.
+        let tmp = tempfile::tempdir().unwrap();
+        let e = observe_until(tmp.path(), "production", "web", "production", 0, 100)
+            .expect_err("no pass is not a pass")
+            .to_string();
+        assert!(e.contains("did not reach an empty plan"), "{e}");
+        assert!(e.contains("no pass recorded"), "says what it saw: {e}");
+
+        // A pass that applied a change: the plan was NOT empty.
+        let tmp = tempfile::tempdir().unwrap();
+        pass_status(tmp.path(), "production", "synced", Some(true), 200);
+        let e = observe_until(tmp.path(), "production", "web", "production", 0, 100)
+            .expect_err("it applied something, so the plan was not empty")
+            .to_string();
+        assert!(e.contains("it applied a change"), "{e}");
+
+        // A pass that changed nothing: green.
+        let tmp = tempfile::tempdir().unwrap();
+        pass_status(tmp.path(), "production", "synced", Some(false), 200);
+        observe_until(tmp.path(), "production", "web", "production", 0, 100)
+            .expect("an empty plan after the run started is the green state");
+
+        // The same pass, but BEFORE the run began: it cannot be the pass that
+        // applied what this run proposed.
+        let tmp = tempfile::tempdir().unwrap();
+        pass_status(tmp.path(), "production", "synced", Some(false), 50);
+        let e = observe_until(tmp.path(), "production", "web", "production", 0, 100)
+            .expect_err("a pass older than the run proves nothing about it")
+            .to_string();
+        assert!(e.contains("did not reach an empty plan"), "{e}");
+
+        // A refused pass is the run's failure, carrying the pass's own
+        // sentence, which already names the resource.
+        for result in ["rejected", "blocked", "failed"] {
+            let tmp = tempfile::tempdir().unwrap();
+            pass_status(tmp.path(), "production", result, None, 200);
+            let e = observe_until(tmp.path(), "production", "web", "production", 0, 100)
+                .expect_err("a refused pass fails the run")
+                .to_string();
+            assert!(e.contains(result), "names the result: {e}");
+            assert!(e.contains("whatever the pass said"), "carries the why: {e}");
+        }
+    }
+
+    /// `changed: None` is a status written before the field existed. It says
+    /// NOTHING about that pass's plan, and must never read as «empty».
+    #[test]
+    fn a_pass_without_the_field_is_unknown_and_not_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        pass_status(tmp.path(), "production", "synced", None, 200);
+        let e = observe_until(tmp.path(), "production", "web", "production", 0, 100)
+            .expect_err("silence is not an empty plan")
+            .to_string();
+        assert!(e.contains("predates the field"), "{e}");
+        assert!(
+            !e.contains("plan empty"),
+            "never claims the plan was empty: {e}"
+        );
     }
 
     /// A run with no `release:` anywhere says so, instead of the older line
