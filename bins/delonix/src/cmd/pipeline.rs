@@ -482,6 +482,20 @@ pub(crate) struct ObserveSpec {
     /// steps; this bounds the wait after them.
     #[serde(default)]
     pub(crate) timeout: Option<String>,
+    /// How long the plan must stay empty **continuously** before the run is
+    /// green — ADR-0143's second mitigation, Kargo's `requiredSoakTime`.
+    ///
+    /// Absent is zero, which is byte-for-byte the behaviour before this field:
+    /// green at the first pass with an empty plan. With a value, the observer
+    /// keeps reading, and anything that is not «synced with an empty plan»
+    /// **restarts** the window — that is what «continuously occupied» has to
+    /// mean, and a soak that merely totalled up empty moments would go green
+    /// for a source that flapped.
+    ///
+    /// It must be shorter than `timeout`, which bounds the whole wait: a soak
+    /// at least as long as the window it lives in could never elapse inside it.
+    #[serde(default)]
+    pub(crate) soak: Option<String>,
 }
 
 /// The closed set `observe.until` draws from. One value: a run is green only
@@ -1001,8 +1015,30 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
                 ],
             )));
         }
-        if let Some(t) = &obs.timeout {
-            super::gitops::parse_duration(t, "observe.timeout")?;
+        let window = match &obs.timeout {
+            Some(t) => super::gitops::parse_duration(t, "observe.timeout")?,
+            None => super::gitops::parse_duration(OBSERVE_DEFAULT_TIMEOUT, "observe.timeout")?,
+        };
+        // ADR-0143's soak. Refused here rather than at the run, because a soak
+        // at least as long as the window it lives in can NEVER elapse inside
+        // it: the run would wait out the whole timeout and then report «did not
+        // reach an empty plan», which is a lie about a plan that was empty the
+        // entire time.
+        if let Some(t) = &obs.soak {
+            let soak = super::gitops::parse_duration(t, "observe.soak")?;
+            if soak >= window {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}': observe.soak is '{soak}' and observe.timeout is '{timeout}' — the soak must be shorter, or the wait it lives in ends before it can elapse (ADR-0143)",
+                    &[
+                        ("name", name),
+                        ("soak", t),
+                        (
+                            "timeout",
+                            obs.timeout.as_deref().unwrap_or(OBSERVE_DEFAULT_TIMEOUT),
+                        ),
+                    ],
+                )));
+            }
         }
         // The bare name has to be the same source `propose.to` names. A run
         // that observes a DIFFERENT source goes green or red for reasons that
@@ -2155,6 +2191,71 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("untl"), "names the unknown key: {e}");
+    }
+
+    /// ADR-0143's soak. It lives INSIDE `observe.timeout`, so a soak at least
+    /// as long as the window can never elapse there — refused at apply rather
+    /// than at a run that would wait out the whole timeout and then report a
+    /// plan that was empty the entire time.
+    #[test]
+    fn a_soak_must_be_shorter_than_the_window_it_lives_in() {
+        let with = |observe: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: t, image: alpine:3, run: echo ok }}]\n  propose: {{ to: GitOpsSource/production }}\n  observe: {observe}\n"
+            ))
+        };
+
+        // Shorter: accepted.
+        validate(
+            "web",
+            &with("{ gitopsSource: production, timeout: 15m, soak: 5m }").unwrap(),
+        )
+        .expect("a soak inside the window");
+        // Absent: accepted, and that is the behaviour before the field.
+        validate(
+            "web",
+            &with("{ gitopsSource: production, timeout: 15m }").unwrap(),
+        )
+        .unwrap();
+
+        // Equal and longer: both refused, and the sentence names BOTH values,
+        // because «the soak must be shorter» without them makes the author go
+        // looking for the other one.
+        for (soak, timeout) in [("15m", "15m"), ("20m", "15m")] {
+            let e = validate(
+                "web",
+                &with(&format!(
+                    "{{ gitopsSource: production, timeout: {timeout}, soak: {soak} }}"
+                ))
+                .unwrap(),
+            )
+            .expect_err("a soak that cannot elapse")
+            .to_string();
+            assert!(e.contains(soak) && e.contains(timeout), "{e}");
+            assert!(e.contains("must be shorter"), "{e}");
+        }
+
+        // Against the DEFAULT window, not against «no timeout at all»: the
+        // default is 15m, so a 20m soak is refused with nothing written.
+        let e = validate(
+            "web",
+            &with("{ gitopsSource: production, soak: 20m }").unwrap(),
+        )
+        .expect_err("a soak longer than the default window")
+        .to_string();
+        assert!(
+            e.contains(OBSERVE_DEFAULT_TIMEOUT),
+            "names the default: {e}"
+        );
+
+        // And it is refused by the name of its own field.
+        let e = validate(
+            "web",
+            &with("{ gitopsSource: production, soak: 5s }").unwrap(),
+        )
+        .expect_err("under the floor")
+        .to_string();
+        assert!(e.contains("observe.soak"), "names its own field: {e}");
     }
 
     /// D4: `release:` records the digest a publish reports, so it is refused
