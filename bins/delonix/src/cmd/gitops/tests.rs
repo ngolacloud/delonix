@@ -1181,3 +1181,184 @@ fn a_pulled_workload_cannot_reach_node_secrets_or_foreign_volumes() {
     assert!(!why.contains("appdata"), "its own volume: {why}");
     assert!(why.contains("--volumes-from"), "{why}");
 }
+
+// --- the attestation (ADR-0143 D7) -----------------------------------------
+
+const PINNED: &str = "sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12";
+const OTHER: &str = "sha256:cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34";
+
+fn pinned_container(name: &str, image: &str) -> String {
+    format!(
+        "apiVersion: delonix.io/v1\nkind: Container\nmetadata: {{name: {name}}}\nspec: {{image: {image}}}\n"
+    )
+}
+
+/// Only a PINNED reference is a subject. A tag names something that can move,
+/// so no record could answer for it, and reporting it unattested would make the
+/// count an operator reads mean something else.
+#[test]
+fn only_a_pinned_digest_is_an_attestation_subject() {
+    let docs: Vec<ManifestDoc> = [
+        pinned_container("web", &format!("registry.internal/apps/web@{PINNED}")),
+        pinned_container("api", "registry.internal/apps/api:v3"),
+        pinned_container("db", "postgres"),
+        VOLUME.to_string(),
+    ]
+    .iter()
+    .map(|y| doc(y))
+    .collect();
+
+    let found = pinned_images(&docs);
+    assert_eq!(found.len(), 1, "only the digest: {found:?}");
+    assert_eq!(found[0].0, "Container/web");
+    assert_eq!(found[0].2, PINNED);
+}
+
+/// A `Pod` pulls too, and each member carries its own reference — a pod with
+/// one pinned member and one tagged one reports exactly one subject.
+#[test]
+fn a_pods_members_are_each_a_subject() {
+    let y = format!(
+        "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: {{name: app}}\nspec:\n  containers:\n    - name: web\n      image: registry.internal/apps/web@{PINNED}\n    - name: side\n      image: registry.internal/apps/side:v1\n"
+    );
+    let found = pinned_images(&[doc(&y)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "Pod/app");
+    assert_eq!(found[0].2, PINNED);
+}
+
+/// The attestation answers from the node's OWN release store: a digest a
+/// pipeline released here carries its release, commit, pipeline and run; one
+/// that was never released here comes back unattested rather than refused.
+#[test]
+fn the_node_attests_what_it_released_and_says_so_when_it_cannot() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    let store = delonix_state::release::ReleaseStore::open(root).unwrap();
+    store
+        .append(&delonix_state::release::ReleaseRecord {
+            namespace: "production".into(),
+            release: "web".into(),
+            digest: PINNED.into(),
+            image: "registry.internal/apps/web:abc1234".into(),
+            commit: "abc1234def56".into(),
+            pipeline: "production/web".into(),
+            run_id: "r-00007".into(),
+            step: "publish".into(),
+            source_url: "ssh://git@example.com/apps/web.git".into(),
+            source_ref: "refs/heads/main".into(),
+            created_unix: 1_765_900_000,
+        })
+        .unwrap();
+
+    let docs: Vec<ManifestDoc> = [
+        pinned_container("web", &format!("registry.internal/apps/web@{PINNED}")),
+        pinned_container("api", &format!("registry.internal/apps/api@{OTHER}")),
+    ]
+    .iter()
+    .map(|y| doc(y))
+    .collect();
+
+    let found = attest_images(root, &docs);
+    assert_eq!(found.len(), 2);
+    assert!(found[0].attested(), "{:?}", found[0]);
+    assert_eq!(found[0].release.as_deref(), Some("production/web"));
+    assert_eq!(found[0].commit.as_deref(), Some("abc1234def56"));
+    assert_eq!(found[0].pipeline.as_deref(), Some("production/web"));
+    assert_eq!(found[0].run_id.as_deref(), Some("r-00007"));
+    assert!(!found[1].attested(), "{:?}", found[1]);
+    assert_eq!(found[1].commit, None, "nothing is invented for it");
+
+    // One reason, naming the document that carries it and no other.
+    let why = attestation_reasons(&found);
+    assert_eq!(why.len(), 1, "{why:?}");
+    assert!(why[0].starts_with("Container/api:"), "{}", why[0]);
+    assert!(why[0].contains("sha256:cd34ef56ab12"), "{}", why[0]);
+    assert!(
+        !why[0].contains("Container/web"),
+        "the attested one is not complained about: {}",
+        why[0]
+    );
+}
+
+/// A node that never released anything attests nothing — and is not treated as
+/// having LOST a store: `open_existing` returns `None` and every digest comes
+/// back unattested, which is the honest answer there. It also creates no
+/// `releases` directory, because reading must not write.
+#[test]
+fn a_node_that_released_nothing_attests_nothing_and_creates_nothing() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    let docs = vec![doc(&pinned_container(
+        "web",
+        &format!("registry.internal/apps/web@{PINNED}"),
+    ))];
+
+    let found = attest_images(root, &docs);
+    assert_eq!(found.len(), 1);
+    assert!(!found[0].attested());
+    assert!(
+        !root.join("releases").exists(),
+        "asking must not create the store"
+    );
+}
+
+/// The summary distinguishes «no pinned digest» from «none attested»: a count
+/// of zero out of zero and a count of zero out of two are not the same answer.
+#[test]
+fn the_summary_keeps_nothing_pinned_apart_from_nothing_attested() {
+    assert_eq!(attestation_summary(&[]), "no pinned digest");
+    let unattested = ImageAttestation {
+        id: "Container/api".into(),
+        image: format!("registry.internal/apps/api@{OTHER}"),
+        digest: OTHER.into(),
+        release: None,
+        commit: None,
+        pipeline: None,
+        run_id: None,
+    };
+    let s = attestation_summary(std::slice::from_ref(&unattested));
+    assert!(s.contains("0 of 1"), "{s}");
+    assert!(attestation_reasons(std::slice::from_ref(&unattested)).len() == 1);
+    assert!(
+        attestation_reasons(&[]).is_empty(),
+        "nothing pinned refuses nothing, even under require"
+    );
+}
+
+/// `require` is opt-in and absent reads as `record`: the field is added without
+/// changing what any existing source does.
+#[test]
+fn attestation_defaults_to_record_and_is_spelled_in_the_manifest() {
+    assert_eq!(base_spec().safety.attestation, None);
+    assert_eq!(
+        spec("source:\n  url: file:///srv/repo.git\nsafety:\n  attestation: require\n")
+            .safety
+            .attestation,
+        Some(AttestationPolicy::Require)
+    );
+    assert_eq!(
+        spec("source:\n  url: file:///srv/repo.git\nsafety:\n  attestation: record\n")
+            .safety
+            .attestation,
+        Some(AttestationPolicy::Record)
+    );
+    assert!(
+        serde_yaml::from_str::<GitOpsSourceSpec>(
+            "source:\n  url: file:///srv/repo.git\nsafety:\n  attestation: whatever\n"
+        )
+        .is_err(),
+        "an unknown policy is not silently ignored"
+    );
+}
+
+/// A digest in a message is shortened to the algorithm plus enough hex to be
+/// recognised against the full one — and a short or malformed string is never
+/// sliced into a panic.
+#[test]
+fn a_digest_in_a_message_is_shortened_without_panicking() {
+    assert_eq!(short_digest(PINNED), "sha256:ab12cd34ef56");
+    assert_eq!(short_digest("sha256:ab"), "sha256:ab");
+    assert_eq!(short_digest("nope"), "nope");
+    assert_eq!(short_digest(""), "");
+}

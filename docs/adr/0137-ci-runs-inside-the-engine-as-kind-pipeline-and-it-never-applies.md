@@ -1128,3 +1128,86 @@ built here, and by what» without adding a way to write a manifest.
 `produces:` with `${digest}`; the attestation above; guard 3's write into the revision history; a
 soak time before promotion (Kargo's `requiredSoakTime`, the cheapest remaining guard). Then F6, still
 gated on the egress spike, and F7.
+
+## Addendum 2026-12-16, part eight — the attestation, built
+
+Part seven said what replaces D4's resolution. This is it, built: a pass asks its **own** release
+store about every pinned digest the commit names, and records the answer whether or not it is yes.
+
+### The question is asked without knowing the release
+
+A manifest carries the digest and nothing else — that is the whole point of D7 — so the store needed
+a lookup that takes only a digest. `ReleaseStore::find_by_digest` is that, and it is cheap for the
+same reason guard 1 is simple: **the digest is the file name**, so the answer costs one read per
+release rather than a parse of every record. It crosses namespaces, because a digest released under
+`staging/api` is still attested when `production/web` applies it. A digest published under two names
+is attested either way, and the sorted order of `releases()` decides which record answers, so the
+answer never depends on directory order.
+
+An **unreadable** record is skipped rather than failing the lookup. The alternative is the false
+negative the image store's `(unreadable)` bug had (#1237): a node answering «never released» about
+something it did release. There is a test for exactly that, with the corrupt record placed where the
+sort reads it first.
+
+### Only a pinned reference is a subject
+
+A reference with no `@<algorithm>:<hex>` is **left alone** — not reported unattested. A tag names
+something that can move, so no record could answer for it, and counting it would make «1 of 2
+attested» mean something other than what it says. The workloads walked are the ones that PULL,
+`Container` and `Pod`, each `Pod` member on its own.
+
+### Where the question is asked, and why there
+
+After the guards, before the plan. An unattested digest inside a commit that is going to be refused
+for host access or an undeclared volume would be a **second complaint about something that was never
+going to run**. The guards are also what make the documents here the ones that would be applied, so
+the count means «what this commit would put on the node».
+
+### `spec.safety.attestation`, and the default that changes nothing
+
+`record` — apply it, write down what could and could not be attested. `require` — refuse the commit,
+apply **nothing**, and name each digest with the document that carries it. Absent reads as `record`,
+which is why the field changes no existing source's behaviour: before it, every pass applied every
+pinned digest without asking anything.
+
+`record` is the default rather than `require` because a node that has never run a pipeline attests
+nothing, and a `require` default would refuse every commit on every node that pulls images built
+elsewhere — which is most of them. An operator who wants the guard says so.
+
+### Three states, not two
+
+The status keeps them apart, because collapsing them is how a reader learns the wrong thing:
+
+| the status says | it means |
+| --- | --- |
+| field absent | **not asked** — the pass was refused, or the status predates the field |
+| empty list | asked, and **the commit named no pinned digest** |
+| entries, some without a `release` | asked, and **those** are unattested |
+
+`describe` reads it back as one line plus a line per unattested digest; `-o json` carries the
+release, the commit, the pipeline and the run, which is the provenance D4 guard 3 wanted answerable
+from the node alone.
+
+### Measured
+
+Proved live in an isolated `DELONIX_ROOT` with one release record planted and a commit naming two
+pinned digests, one of them released here:
+
+* under `require`, the pass **refuses at rc=1** with `DX-1602`, names `Container/api` and the digest
+  it cannot attest, and does **not** name `Container/web`; the status reads `rejected` and carries
+  **no** `attested` field, because nothing was applied;
+* under `record`, the same commit passes the attestation and fails later at the pull (`DX-9401`),
+  which proves the policy is not what refused it;
+* `describe` renders «1 of 2 pinned digest(s) attested by a release record on this node» and the one
+  unattested digest with the document that carries it;
+* a status written **without** the field prints no `Images` line at all, and an **empty** list prints
+  «no pinned digest».
+
+`cmd::gitops::tests` 56 passed (49 before, 7 added) and `delonix-state` 62 (60 before, 2 added).
+The schema publishes
+`AttestationPolicy` as a closed set of `record` and `require`.
+
+### What remains, restated again
+
+`produces:` with `${digest}`; guard 3's write into the revision history; a soak time before promotion.
+Then F6, still gated on the egress spike, and F7.

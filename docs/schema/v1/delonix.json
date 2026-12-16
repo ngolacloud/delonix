@@ -49,6 +49,21 @@
       ],
       "type": "object"
     },
+    "AttestationPolicy": {
+      "description": "What a pass does about an image digest the node holds **no release record**\nfor — ADR-0143 D7.\n\nD7 chose the market pattern: a manifest carries a pinned OCI reference and\nnothing else, so there is no release name for the node to resolve. What is\nleft of D4's second guard is the useful half, and it is an **attestation**:\nthe pass asks its own release store \"was this built here, and by what\", and\nrecords the answer whether or not it is yes.\n\nAbsent (the `Option` is `None`) reads as [`Record`], which is why adding the\nfield changes no existing source's behaviour: before it, every pass applied\nevery pinned digest without asking.\n\n[`Record`]: AttestationPolicy::Record",
+      "oneOf": [
+        {
+          "const": "record",
+          "description": "Apply it, and record what the node could and could not attest. The\ndefault, because a node that has never run a pipeline attests nothing,\nand refusing there would refuse every commit.",
+          "type": "string"
+        },
+        {
+          "const": "require",
+          "description": "Refuse the commit when any pinned digest it names has no release record.\nNothing is applied — a partial apply is the one outcome a guard must not\nproduce.",
+          "type": "string"
+        }
+      ]
+    },
     "Backend": {
       "description": "The destination of a path: a container (by name) and the port it listens on.",
       "properties": {
@@ -5064,6 +5079,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "attestation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttestationPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether a pinned image digest must have a release record on this node\n(ADR-0143 D7). Absent: `record` — the pass applies it and writes down\nwhat it could attest, so `delonix describe gitopssources` can be asked\n\"was this built here\". `require`: a digest with no record is refused and\nnothing is applied."
         },
         "kinds": {
           "default": [],

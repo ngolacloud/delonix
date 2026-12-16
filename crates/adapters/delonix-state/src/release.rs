@@ -178,6 +178,32 @@ impl ReleaseStore {
         out
     }
 
+    /// The record for a digest, whatever release it was published under, or
+    /// `None` when this node released nothing with that digest.
+    ///
+    /// ADR-0143 D7 needs exactly this and nothing more: at apply, a manifest
+    /// carries a **pinned digest** and the question is "was this built here, and
+    /// by what". The digest is the file name, so the answer costs one `stat`
+    /// per release rather than a parse of every record — a directory holding a
+    /// thousand records of other digests is not read at all.
+    ///
+    /// A digest published under TWO release names is attested either way; the
+    /// first in [`releases`]'s sorted order is returned, so the answer does not
+    /// depend on directory order. A record that does not parse is skipped, like
+    /// everywhere else here: an unreadable file must not make the node answer
+    /// "never released" about something it did release.
+    ///
+    /// [`releases`]: ReleaseStore::releases
+    pub fn find_by_digest(&self, digest: &str) -> Option<ReleaseRecord> {
+        if !is_digest(digest) {
+            return None;
+        }
+        self.releases().into_iter().find_map(|(ns, release)| {
+            let raw = fs::read(self.path(&ns, &release, digest)).ok()?;
+            serde_json::from_slice(&raw).ok()
+        })
+    }
+
     /// The releases this node holds, as `(namespace, release)`.
     pub fn releases(&self) -> Vec<(String, String)> {
         let Ok(entries) = fs::read_dir(&self.root) else {
@@ -197,10 +223,15 @@ impl ReleaseStore {
     }
 }
 
-/// `<algorithm>:<hex>`, with a non-empty hex half. The shape a registry
-/// returns, checked so that a file is never named after something that is not a
-/// digest at all.
-fn is_digest(s: &str) -> bool {
+/// `<algorithm>:<hex>`, with a hex half of at least 32 characters. The shape a
+/// registry returns, checked so that a file is never named after something that
+/// is not a digest at all.
+///
+/// Public because the attestation of ADR-0143 D7 asks the same question of an
+/// image reference a manifest wrote, and two implementations of "is this a
+/// digest" would be two chances to disagree about `sha256:` with nothing after
+/// it.
+pub fn is_digest(s: &str) -> bool {
     match s.split_once(':') {
         Some((alg, hex)) => {
             !alg.is_empty()
@@ -348,5 +379,67 @@ mod tests {
                 ("staging".to_string(), "web".to_string())
             ]
         );
+    }
+
+    /// ADR-0143 D7: a digest is looked up WITHOUT knowing its release, because
+    /// a manifest carries the digest and nothing else. The lookup crosses
+    /// namespaces, answers `None` for a digest this node never released, and
+    /// refuses to treat something that is not a digest as one.
+    #[test]
+    fn a_digest_is_found_without_being_told_its_release() {
+        let (_t, root) = tmp();
+        let store = ReleaseStore::open(&root).unwrap();
+        let mut staging = record("run-9");
+        staging.namespace = "staging".into();
+        staging.release = "api".into();
+        staging.digest = DIGEST.replace("ab12", "cd34");
+        staging.commit = "f00dbabe".into();
+        store.append(&record("run-1")).unwrap();
+        store.append(&staging).unwrap();
+
+        let found = store.find_by_digest(DIGEST).expect("the production record");
+        assert_eq!(found.release, "web");
+        assert_eq!(found.commit, "abc1234");
+        let found = store
+            .find_by_digest(&staging.digest)
+            .expect("the staging record, in another namespace");
+        assert_eq!(found.namespace, "staging");
+        assert_eq!(found.release, "api");
+        assert_eq!(found.commit, "f00dbabe");
+
+        assert!(
+            store
+                .find_by_digest(&DIGEST.replace("ab12", "9999"))
+                .is_none(),
+            "a digest this node never released is not attested"
+        );
+        assert!(
+            store.find_by_digest("web:latest").is_none(),
+            "a tag is not a digest and is never looked up as one"
+        );
+        assert!(
+            store.find_by_digest("sha256:").is_none(),
+            "an empty hex half is not a digest"
+        );
+    }
+
+    /// An unreadable record must not make the node answer "never released"
+    /// about a digest it did release — the same false negative the image
+    /// store's `(unreadable)` bug had (#1237).
+    #[test]
+    fn an_unreadable_record_does_not_answer_never_released() {
+        let (_t, root) = tmp();
+        let store = ReleaseStore::open(&root).unwrap();
+        let mut good = record("run-1");
+        good.namespace = "staging".into();
+        store.append(&good).unwrap();
+        store.append(&record("run-2")).unwrap();
+        // `production` sorts before `staging`, so the corrupt one is read first.
+        fs::write(store.path("production", "web", DIGEST), b"{ not json").unwrap();
+
+        let found = store
+            .find_by_digest(DIGEST)
+            .expect("the readable record, past the corrupt one");
+        assert_eq!(found.namespace, "staging");
     }
 }
