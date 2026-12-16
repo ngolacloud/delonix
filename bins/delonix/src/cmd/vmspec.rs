@@ -1515,8 +1515,8 @@ fn plan_golden(name: &str, img: &Image, profile: &str, mut p: Plan) -> Result<Pl
     let mut g = Golden {
         distro: distro.clone(),
         ubuntu_release: "26.04".into(),
-        debian_release: "bookworm".into(),
-        rocky_release: "9".into(),
+        debian_release: "trixie".into(),
+        rocky_release: "10".into(),
         fedora_release: "42-1.1".into(),
         k8s_version: None,
         offline: false,

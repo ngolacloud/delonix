@@ -57,15 +57,15 @@ done
 
 # ── recipe facts the checks compare against ────────────────────────────────
 # distro : release : family : admin group : packages the recipe REMOVES : base image (local store name)
-declare -A REL=( [ubuntu]=26.04 [debian]=bookworm [rocky]=9 [fedora]=44 )
+declare -A REL=( [ubuntu]=26.04 [debian]=trixie [rocky]=10 [fedora]=44 )
 declare -A FAM=( [ubuntu]=dpkg [debian]=dpkg [rocky]=rpm [fedora]=rpm )
 declare -A GRP=( [ubuntu]=adm [debian]=adm [rocky]=wheel [fedora]=wheel )
 # The recipes are built from scratch (ADR-0110): the floor never had a package for them to take out.
 declare -A GONE=( [ubuntu]="" [debian]="" [rocky]="" [fedora]="" )
-declare -A BASE=( [ubuntu]=delonix-vm-base_ubuntu-26.04 [debian]=delonix-vm-base_debian-bookworm [rocky]=delonix-vm-base_rocky-9 [fedora]=delonix-vm-base_fedora-44 )
+declare -A BASE=( [ubuntu]=delonix-vm-base_ubuntu-26.04 [debian]=delonix-vm-base_debian-trixie [rocky]=delonix-vm-base_rocky-10 [fedora]=delonix-vm-base_fedora-44 )
 # The release as the cloud-image path takes it (Fedora wants release AND build): the probe,
 # packages and golden recipes start from the distro cloud image, the custom ones bootstrap.
-declare -A CLOUD_REL=( [ubuntu]=26.04 [debian]=bookworm [rocky]=9 [fedora]=44-1.7 )
+declare -A CLOUD_REL=( [ubuntu]=26.04 [debian]=trixie [rocky]=10 [fedora]=44-1.7 )
 # appliance : min RAM GiB : min free disk GiB : needs KVM (1/0) : --target : verifier
 declare -A APP=(
   [opnsense]="0:4:0::"

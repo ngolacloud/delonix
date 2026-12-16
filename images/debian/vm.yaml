@@ -1,6 +1,6 @@
 # Debian from an empty disk (`FROM scratch`, ADR-0110), built by `delonix vm image build`.
 #
-#   delonix vm image build -f images/debian/vm.yaml -t bookworm
+#   delonix vm image build -f images/debian/vm.yaml -t trixie
 #
 # `-t` is the name of the result AND `${TAG}` below, which this file uses as
 # the codename of the base (`bookworm`, `trixie`). Every relative path in this file
@@ -13,11 +13,11 @@ version: 1
 
 images:
   debian:
-    tag: debian-${TAG:-bookworm}
+    tag: debian-${TAG:-trixie}
 
     # ── base ──────────────────────────────────────────────────────────────
     distro: debian
-    release: "${TAG:-bookworm}"
+    release: "${TAG:-trixie}"
     size: 10G                     # the empty disk's size
     # Only what is declared goes in: no docs, no Recommends, two locales.
     slim: {docs: false, recommends: false, locales: [pt, en]}

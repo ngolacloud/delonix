@@ -127,10 +127,10 @@ guest.
 ## Registering and publishing
 
 ```bash
-delonix vm image import opnsense-26.1.2.qcow2 -t opnsense:26.1 --appliance \
+delonix vm image import opnsense-26.1.2.qcow2 -t opnsense:26.1.2 --appliance \
     --distro opnsense --release 26.1.2 --default-vcpus 2 --default-memory 3G
 
-delonix vm image push opnsense:26.1 ghcr.io/angolardevops/delonix-vm-appliances:opnsense-26.1
+delonix vm image push opnsense:26.1.2 ghcr.io/ngolacloud/delonix-vm-appliances:opnsense-26.1.2
 ```
 
 `push` stamps the metadata onto the OCI manifest as annotations and `pull`
@@ -142,10 +142,10 @@ The monitoring image registers WITHOUT `--appliance` — see "Monitoring" below
 for why it still wants the NoCloud seed:
 
 ```bash
-delonix vm image import monitoring-zabbix7.0-grafana13.2.2-r4.qcow2 -t monitoring:7.0-r4 \
+delonix vm image import monitoring-zabbix7.0-grafana13.2.2-r4.qcow2 -t monitoring:7.0 \
     --distro ubuntu --release 24.04 --default-vcpus 2 --default-memory 4G
 
-delonix vm image push monitoring:7.0-r4 ghcr.io/angolardevops/delonix-vm-appliances:monitoring-7.0-r4
+delonix vm image push monitoring:7.0 ghcr.io/ngolacloud/delonix-vm-appliances:monitoring-7.0
 ```
 
 ## Credentials
