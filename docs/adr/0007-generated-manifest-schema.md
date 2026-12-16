@@ -263,3 +263,46 @@ down is a decision about what `kind: Job` promises, not a hygiene slice.
 Measured on 2026-12-16: `cargo test -p delonix-bin -- cmd::vm cmd::container cmd::schema cmd::stack`
 **679 passed, 0 failed** (676 before, 3 added); no example, image recipe, doc or script in the tree
 carries a `restartPolicy` outside the pattern.
+
+## Addendum 2026-12-16, part four — the second spelling walked around every closed form
+
+Parts one to three gave canonical field names a shape: an `enum`, a `pattern`, a `minimum`. The
+alias of each of those fields kept none of it. schemars sees `#[serde(rename)]` and not
+`#[serde(alias)]`, and the strictness loop filled every accept-list key the struct did not describe
+with `{}`. That was written off as costing nothing at the top of a Kind, because the accept list
+already carried both spellings. That held only while the canonical names were untyped too:
+
+| canonical, refused by the schema | alias, green-ticked |
+|---|---|
+| `restartPolicy: alway` (`pattern`) | `restart: alway`, `restart_policy: alway` |
+| `extraNics: [{type: brige}]` (`enum`) | `extra_nics: [{type: brige}]` |
+| `extraDisks: [{bus: nvme}]` (`enum`) | `extra_disks: [{bus: nvme}]` |
+| `vcpusMax: -1` (`minimum`) | `vcpus_max: -1` |
+
+The engine refused every right-hand cell, because both spellings deserialize into one field. Only
+the editor was wrong. There are 19 such aliases (16 on `VmSpec`, one each on `ContainerSpec`,
+`NetworkSpec` and `VolumeSpec`), and every one lost at least its `type`.
+
+### What was done
+
+- **`TOP_ALIASES`** names the 19 aliases, and they go through the door the nested aliases already
+  used (`NESTED_ALIASES`). The alias gets the canonical field's subschema verbatim, and writing both
+  is refused. Several optional aliases on one type share a single
+  `not: {anyOf: [{required: [a, a']}, …]}`. A test checks that two different aliased fields still
+  sit side by side.
+- **«Never both» describes the load; it does not tighten it.** The ambiguity this item was parked on
+  («the engine takes both spellings at once, and which one wins was not measured») was measured
+  again for #1531: serde answers `duplicate field` on every pair tried. The earlier reading came
+  through a `stack validate` that ran no spec validator yet (#1529).
+  `the_load_refuses_a_top_level_field_written_under_both_spellings` now holds the engine to it, for
+  a VM and a Container.
+- **`OPEN_TOP_KEYS`** names the 13 keys that are open on purpose, each for a stated reason. Some
+  are grouped forms hoisted before the struct is read. Two are a `provider` read from the raw
+  document. Three are the `ComputePlacement` actuation fields, which are refused by name with a
+  directed message. Every other unclassified key makes `manifest_schema` fail instead of publishing
+  `{}`. `every_key_published_without_a_shape_is_open_on_purpose` checks the published `{}` keys
+  against the table in both directions, so a row cannot keep a field open after the struct has
+  learned to describe it.
+- **Two nested aliases nobody had listed** join `NESTED_ALIASES`. One is `ExtraNicSpec.kind`: the
+  `type` field is required, so the schema refused a NIC written as `{kind: bridge}`, a spelling serde
+  takes. The other is `ExtraDiskSpec.read_only`.
