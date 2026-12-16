@@ -1717,6 +1717,7 @@ pub(crate) struct FwDocSpec {
     /// from the Kind for the legacy `Egress`). Captured so the dry-run round-trip
     /// preserves it; `apply` reads it directly from `doc.spec`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = ["ingress", "egress", null]))]
     direction: Option<String>,
     /// `container` (default), `network`, `vm` or `systemcontainer`. In `network`
     /// (only `Egress`), the `target` is a NETWORK NAME and the per-network egress
@@ -1727,6 +1728,7 @@ pub(crate) struct FwDocSpec {
     /// `SystemContainer` and the rules land on its own firewall on the node, the
     /// same way (ADR-0058).
     #[serde(default)]
+    #[schemars(extend("enum" = ["container", "network", "vm", "systemcontainer", null]))]
     scope: Option<String>,
     /// `container` (default): container name. `network`: network name. `vm`: VM name.
     ///
@@ -1745,6 +1747,7 @@ pub(crate) struct FwDocSpec {
     selector: Option<FwSelector>,
     /// `allow` or `deny` when no rule matches. Default `deny` (allowlist).
     #[serde(default, rename = "defaultPolicy")]
+    #[schemars(extend("enum" = ["allow", "deny", null]))]
     default_policy: Option<String>,
     #[serde(default)]
     rules: Vec<FwDocRule>,
@@ -1808,6 +1811,7 @@ pub(crate) const FW_SPEC_FIELDS: &[&str] = &[
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
 struct FwDocRule {
     /// `tcp`/`udp`/`any` (default `any`).
+    #[schemars(extend("enum" = ["any", "tcp", "udp", "icmp", null]))]
     #[serde(default)]
     proto: Option<String>,
     /// Port, range `n-m`, or `*`.
@@ -1838,6 +1842,7 @@ struct FwDocRule {
     #[serde(default, rename = "toWorkload")]
     to_workload: Option<String>,
     /// `allow` (default) or `deny`.
+    #[schemars(extend("enum" = ["allow", "deny", null]))]
     #[serde(default)]
     action: Option<String>,
     #[serde(default)]

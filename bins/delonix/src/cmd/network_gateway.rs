@@ -87,6 +87,7 @@ pub struct GatewayNatSpec {
     /// The rule's identity on the appliance, as a filter rule's is.
     pub description: String,
     /// `snat` (source NAT) or `dnat` (destination NAT, a port forward).
+    #[schemars(extend("enum" = ["snat", "dnat"]))]
     pub kind: String,
     /// The appliance's own name for the interface (`lan`, `wan`, `opt1`).
     pub interface: String,
@@ -97,6 +98,7 @@ pub struct GatewayNatSpec {
     pub source: Option<String>,
     /// `dnat` only: `tcp` or `udp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = ["tcp", "udp", null]))]
     pub protocol: Option<String>,
     /// `dnat` only: the port on the interface's address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,9 +125,11 @@ pub struct GatewayPolicySpec {
     pub name: String,
     pub target: String,
     /// `ingress` (traffic to the target) or `egress` (traffic from it).
+    #[schemars(extend("enum" = ["ingress", "egress"]))]
     pub direction: String,
     /// `allow` or `deny`; `deny` when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = ["allow", "deny", null]))]
     pub default_policy: Option<String>,
     /// The first rule's position among the appliance's filter rules.
     pub sequence: u32,
@@ -141,6 +145,7 @@ pub struct GatewayPolicyRuleSpec {
     /// `tcp`, `udp` or `any`; `any` when omitted. With a port, `any` is TCP
     /// and UDP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = ["any", "tcp", "udp", null]))]
     pub proto: Option<String>,
     /// A port, an `n-m` range, or `*` (every port, the default).
     #[serde(default = "every_port")]
@@ -153,6 +158,7 @@ pub struct GatewayPolicyRuleSpec {
     pub to: Option<String>,
     /// `allow` or `deny`; `allow` when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = ["allow", "deny", null]))]
     pub action: Option<String>,
     /// Logs every match.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -175,6 +181,7 @@ pub struct GatewayAliasSpec {
     pub name: String,
     /// `host` or `network` — the two shapes `delonix_sdn::gateway::AliasKind`
     /// knows (ADR-0051 Phase 1: the only two a v1 client needs).
+    #[schemars(extend("enum" = ["host", "network"]))]
     pub kind: String,
     pub content: Vec<String>,
     #[serde(default)]

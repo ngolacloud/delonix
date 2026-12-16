@@ -1122,6 +1122,11 @@
         "action": {
           "default": null,
           "description": "`allow` (default) or `deny`.",
+          "enum": [
+            "allow",
+            "deny",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1157,6 +1162,13 @@
         "proto": {
           "default": null,
           "description": "`tcp`/`udp`/`any` (default `any`).",
+          "enum": [
+            "any",
+            "tcp",
+            "udp",
+            "icmp",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1199,6 +1211,11 @@
         "defaultPolicy": {
           "default": null,
           "description": "`allow` or `deny` when no rule matches. Default `deny` (allowlist).",
+          "enum": [
+            "allow",
+            "deny",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1207,6 +1224,11 @@
         },
         "direction": {
           "description": "`ingress`|`egress` — only for `kind: NetworkPolicy` (the direction comes\nfrom the Kind for the legacy `Egress`). Captured so the dry-run round-trip\npreserves it; `apply` reads it directly from `doc.spec`.",
+          "enum": [
+            "ingress",
+            "egress",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1244,6 +1266,13 @@
         "scope": {
           "default": null,
           "description": "`container` (default), `network`, `vm` or `systemcontainer`. In `network`\n(only `Egress`), the `target` is a NETWORK NAME and the per-network egress\npolicy + CIDR/FQDN allowlist + L4 rate-limit apply — not per-container L4\nrules. In `vm`, the `target` is a VM NAME and the rules land on the\nfirewall of the node the VM runs on — today a Proxmox node; any other\nbackend refuses (ADR-0052). In `systemcontainer`, the `target` is a\n`SystemContainer` and the rules land on its own firewall on the node, the\nsame way (ADR-0058).",
+          "enum": [
+            "container",
+            "network",
+            "vm",
+            "systemcontainer",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1299,6 +1328,10 @@
         },
         "kind": {
           "description": "`host` or `network` — the two shapes `delonix_sdn::gateway::AliasKind`\nknows (ADR-0051 Phase 1: the only two a v1 client needs).",
+          "enum": [
+            "host",
+            "network"
+          ],
           "type": "string"
         },
         "name": {
@@ -1325,6 +1358,10 @@
         },
         "kind": {
           "description": "`snat` (source NAT) or `dnat` (destination NAT, a port forward).",
+          "enum": [
+            "snat",
+            "dnat"
+          ],
           "type": "string"
         },
         "port": {
@@ -1339,6 +1376,11 @@
         },
         "protocol": {
           "description": "`dnat` only: `tcp` or `udp`.",
+          "enum": [
+            "tcp",
+            "udp",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1381,6 +1423,11 @@
       "properties": {
         "action": {
           "description": "`allow` or `deny`; `allow` when omitted.",
+          "enum": [
+            "allow",
+            "deny",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1404,6 +1451,12 @@
         },
         "proto": {
           "description": "`tcp`, `udp` or `any`; `any` when omitted. With a port, `any` is TCP\nand UDP.",
+          "enum": [
+            "any",
+            "tcp",
+            "udp",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1429,6 +1482,11 @@
       "properties": {
         "defaultPolicy": {
           "description": "`allow` or `deny`; `deny` when omitted.",
+          "enum": [
+            "allow",
+            "deny",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1436,6 +1494,10 @@
         },
         "direction": {
           "description": "`ingress` (traffic to the target) or `egress` (traffic from it).",
+          "enum": [
+            "ingress",
+            "egress"
+          ],
           "type": "string"
         },
         "name": {
