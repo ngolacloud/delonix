@@ -192,6 +192,13 @@ rather than subtracted across.
   *does* carry the knobs, one level up. The first is fixed by the same change. The second is a
   separate report and a separate decision.
 
+  **The second is fixed too (2026-12-16):** `limits_enforced` now asks `is_own_leaf` of the same
+  accounting cgroup, because cgroup v2 limits are hierarchical — `memory.max`, `cpu.max` and
+  `pids.max` on `…/dlx-<id>` hold every process in its subtree, `init.scope` included. A container
+  with no leaf of its own still reads `false`, since the walk returns the live cgroup unchanged
+  when it finds none. Pinned by `limits_hold_for_a_systemd_container_whose_init_is_below_its_leaf`
+  and `limits_enforced_still_says_false_without_a_leaf_of_this_container`.
+
 - **A record, not a source of truth**, in the spirit of ADR-0019's revision history and ADR-0025's
   audit log. Losing the ledger loses recommendations, never state. It is swept the way
   `regulate::forget_gone` sweeps memos: a workload that no longer exists stops being metered.
