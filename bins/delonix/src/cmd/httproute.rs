@@ -631,6 +631,30 @@ pub fn validate_spec(name: &str, spec: &HttpRouteSpec) -> Result<()> {
     Ok(())
 }
 
+/// One document's spec problem, for `stack validate`, or `None` when it reads.
+///
+/// The two Kinds take DIFFERENT doors and that is the whole reason this exists:
+/// `kind: HTTPRoute` deserializes straight into `HttpRouteSpec`, while
+/// `kind: Ingress` is the k8s spelling and goes through `ingress_spec_of`,
+/// which converts before validating. Pointing a published `kind: HTTPRoute`
+/// document at the Ingress door is not a near miss — it fails with
+/// «invalid type: map, expected a sequence», which is how this function came
+/// to be written: the first version of the `validate` probe did exactly that
+/// and turned `examples/gateway/httproute.yaml`, a working example `plan`
+/// accepts, red.
+///
+/// Both arms run `validate_spec`, so `validate` refuses what `apply` refuses
+/// and not one thing more.
+pub(crate) fn spec_problem(doc: &ManifestDoc) -> Option<String> {
+    let r = if doc.kind == k::INGRESS {
+        ingress_spec_of(doc).and_then(|spec| validate_spec(&doc.metadata.name, &spec))
+    } else {
+        manifest::spec_of(doc)
+            .and_then(|spec: HttpRouteSpec| validate_spec(&doc.metadata.name, &spec))
+    };
+    r.err().map(|e| e.to_string())
+}
+
 /// Deserializes + validates each `kind: HTTPRoute` of the manifest. Applies
 /// nothing itself — that is `apply`, below, which brings the proxy up. Warns per
 /// unknown field.

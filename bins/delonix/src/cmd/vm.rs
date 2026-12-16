@@ -389,7 +389,7 @@ pub(crate) const VM_SPEC_FIELDS: &[&str] = &[
 /// `Value` — see `normalize_vm_spec` — BEFORE the strongly-typed `VmSpec`
 /// (unchanged) ever sees it, so every existing field/alias/default keeps
 /// working exactly as before for both shapes.
-fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
+pub(crate) fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
     let normalized = normalize_vm_spec(doc.spec.clone());
     let spec: VmSpec = serde_yaml::from_value(normalized).map_err(|e| {
         Error::Invalid(format!(
