@@ -3141,6 +3141,15 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["pipeline suspend", "pipeline run"],
     },
     Entry {
+        path: "pipeline releases",
+        group: "Inspect",
+        examples: &[
+            ("what this node released, and from which commit", "delonix pipeline releases"),
+            ("one release's history, for a script", "delonix pipeline releases web -n production -o json"),
+        ],
+        see_also: &["pipeline status", "gitops status", "stack history"],
+    },
+    Entry {
         path: "gitops",
         group: "Declarative",
         examples: &[

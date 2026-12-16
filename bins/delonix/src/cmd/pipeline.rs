@@ -529,6 +529,22 @@ pub enum PipelineCmd {
         #[arg(short = 'n', long, default_value = "default")]
         namespace: String,
     },
+    /// Show what this node has released: each digest, the commit it came from and the run that published it.
+    ///
+    /// Reads the append-only release records a publish step's `release:` writes
+    /// (ADR-0137 D4). The newest is first, and nothing here is live by itself:
+    /// a release is applied by the `GitOpsSource` the pipeline proposes to, so
+    /// `gitops status` is what says which of these is running.
+    Releases {
+        /// One release; omitted, every release this node holds.
+        name: Option<String>,
+        /// Only this namespace.
+        #[arg(short = 'n', long)]
+        namespace: Option<String>,
+        /// Output format: `table` (default) or `json` (ADR-0005).
+        #[arg(short = 'o', long = "output", value_enum, default_value_t)]
+        output: output::OutputFormat,
+    },
 }
 
 /// Dispatches `delonix pipeline <action>`.
@@ -546,6 +562,11 @@ pub fn run(action: PipelineCmd) -> Result<()> {
         } => status(name.as_deref(), namespace.as_deref(), output),
         PipelineCmd::Suspend { name, namespace } => suspend(&namespace, &name, true),
         PipelineCmd::Resume { name, namespace } => suspend(&namespace, &name, false),
+        PipelineCmd::Releases {
+            name,
+            namespace,
+            output,
+        } => releases(name.as_deref(), namespace.as_deref(), output),
     }
 }
 
@@ -629,6 +650,129 @@ struct LastRunRow {
     result: String,
     commit: String,
     finished_unix: u64,
+}
+
+#[derive(serde::Serialize)]
+struct ReleaseRow {
+    namespace: String,
+    release: String,
+    digest: String,
+    image: String,
+    commit: String,
+    pipeline: String,
+    run_id: String,
+    step: String,
+    source_url: String,
+    source_ref: String,
+    created_unix: u64,
+}
+
+/// The rows `releases` prints, gathered and ordered. Separate from the command
+/// so the filtering and the ordering can be tested against a store in a
+/// temporary directory, without an environment variable deciding
+/// `state_root()` under a parallel test run.
+fn release_rows(
+    store: &delonix_state::release::ReleaseStore,
+    name: Option<&str>,
+    namespace: Option<&str>,
+) -> Vec<ReleaseRow> {
+    let mut rows: Vec<ReleaseRow> = Vec::new();
+    for (ns, rel) in store.releases() {
+        if name.is_some_and(|n| rel != n) || namespace.is_some_and(|n| ns != n) {
+            continue;
+        }
+        rows.extend(store.list(&ns, &rel).into_iter().map(|r| ReleaseRow {
+            namespace: r.namespace,
+            release: r.release,
+            digest: r.digest,
+            image: r.image,
+            commit: r.commit,
+            pipeline: r.pipeline,
+            run_id: r.run_id,
+            step: r.step,
+            source_url: r.source_url,
+            source_ref: r.source_ref,
+            created_unix: r.created_unix,
+        }));
+    }
+    // Newest first ACROSS releases too, not only within one: the store orders
+    // a single release's records and this merges several.
+    rows.sort_by(|a, b| {
+        b.created_unix.cmp(&a.created_unix).then_with(|| {
+            (a.namespace.as_str(), a.release.as_str()).cmp(&(&b.namespace, &b.release))
+        })
+    });
+    rows
+}
+
+/// `delonix pipeline releases` — ADR-0137 D4 guard 3.
+///
+/// The guard says «what is live, and from which commit» must stay answerable
+/// **from the node alone**. The records have held the answer since the release
+/// store landed and nothing could read them, which is a guard met on paper. This
+/// is the reading side.
+///
+/// It says *released*, never *live*: a release is applied by the `GitOpsSource`
+/// the pipeline proposes to (D1), so a record here is what was offered, and
+/// `gitops status` is what took it.
+fn releases(
+    name: Option<&str>,
+    namespace: Option<&str>,
+    format: output::OutputFormat,
+) -> Result<()> {
+    let root = state_root();
+    let rows = match delonix_state::release::ReleaseStore::open_existing(root.clone())? {
+        Some(store) => release_rows(&store, name, namespace),
+        None => Vec::new(),
+    };
+    // A name that matches nothing is NOT an empty table: an operator asking
+    // about `web` and shown a header has no way to tell «released nothing yet»
+    // from «misspelled it».
+    if let (Some(n), true) = (name, rows.is_empty()) {
+        // NOT `NoSuchPipeline`: a release is not a pipeline, and the sentence
+        // that enum writes («no such pipeline …») would send an operator to
+        // look for the wrong thing.
+        return Err(Error::NotFound(super::po::tf(
+            "release '{release}'{ns} — no run has published one under that name (delonix pipeline releases lists them)",
+            &[
+                ("release", n),
+                (
+                    "ns",
+                    &namespace
+                        .map(|x| format!(" in namespace '{x}'"))
+                        .unwrap_or_default(),
+                ),
+            ],
+        )));
+    }
+    let format = super::config::resolve_output(&root, format);
+    if format == output::OutputFormat::Json {
+        return output::print_json(&rows);
+    }
+    let mut t = output::Table::new(&[
+        "NAMESPACE",
+        "RELEASE",
+        "DIGEST",
+        "COMMIT",
+        "PIPELINE",
+        "RUN",
+        "AGE",
+    ]);
+    for r in rows {
+        t.row(vec![
+            r.namespace,
+            r.release,
+            // The algorithm and enough hex to be recognised; the whole digest is
+            // in `-o json`, which is what a script reads.
+            r.digest[..r.digest.len().min(19)].to_string(),
+            r.commit[..r.commit.len().min(12)].to_string(),
+            r.pipeline,
+            r.run_id,
+            output::fmt_age(r.created_unix),
+        ]);
+    }
+    t.print();
+    Ok(())
 }
 
 /// `delonix pipeline status`.
@@ -1717,6 +1861,59 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("bye"), "names the unknown key: {e}");
+    }
+
+    /// D4 guard 3: «what is live, and from which commit» has to be answerable
+    /// FROM THE NODE ALONE. The records have held the answer since the release
+    /// store landed and nothing could read them, which is a guard met on paper.
+    #[test]
+    fn the_releases_a_node_holds_are_readable_newest_first() {
+        use delonix_state::release::{ReleaseRecord, ReleaseStore};
+        let tmp = tempfile::tempdir().unwrap();
+        let store = ReleaseStore::open(tmp.path()).unwrap();
+        let rec = |ns: &str, rel: &str, hex: &str, at: u64| ReleaseRecord {
+            namespace: ns.into(),
+            release: rel.into(),
+            digest: format!("sha256:{}", hex.repeat(8)),
+            image: format!("registry.internal/apps/{rel}:abc1234"),
+            commit: "abc1234def567890".into(),
+            pipeline: format!("{ns}/{rel}"),
+            run_id: format!("r-{at}"),
+            step: "publish".into(),
+            source_url: "ssh://git@example.com/apps/r.git".into(),
+            source_ref: "refs/heads/main".into(),
+            created_unix: at,
+        };
+        store
+            .append(&rec("production", "web", "ab12cd34", 100))
+            .unwrap();
+        store
+            .append(&rec("production", "web", "cd34ef56", 300))
+            .unwrap();
+        store
+            .append(&rec("staging", "api", "ef56ab12", 200))
+            .unwrap();
+
+        // Newest first ACROSS releases, not only within one.
+        let all = release_rows(&store, None, None);
+        assert_eq!(
+            all.iter().map(|r| r.created_unix).collect::<Vec<_>>(),
+            vec![300, 200, 100],
+            "newest first across releases"
+        );
+        // The provenance the guard asks for is on every row.
+        assert_eq!(all[0].commit, "abc1234def567890");
+        assert_eq!(all[0].pipeline, "production/web");
+        assert_eq!(all[0].source_ref, "refs/heads/main");
+
+        // One release, and one namespace.
+        assert_eq!(release_rows(&store, Some("web"), None).len(), 2);
+        assert_eq!(release_rows(&store, None, Some("staging")).len(), 1);
+        assert_eq!(release_rows(&store, Some("web"), Some("staging")).len(), 0);
+        // A name that matches nothing gives NO rows, which is what the command
+        // turns into a named refusal: an empty table cannot be told apart from
+        // «released nothing yet».
+        assert!(release_rows(&store, Some("nope"), None).is_empty());
     }
 
     /// F5: `observe:` watches what the run PROPOSED to, waits for one state,

@@ -521,14 +521,15 @@ incoming workspace did not change comes from the cache. A pipeline never applies
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix pipeline &lt;COMMAND&gt;
 
 Lifecycle Commands:
-  run      Run a pipeline now: check its source out, run its steps in `needs` order, record the run
+  run       Run a pipeline now: check its source out, run its steps in `needs` order, record the run
 
 Inspect Commands:
-  status   Show each pipeline&#x27;s timer and last run: the commit it ran, the result and when
+  releases  Show what this node has released: each digest, the commit it came from and the run that published it
+  status    Show each pipeline&#x27;s timer and last run: the commit it ran, the result and when
 
 Configure Commands:
-  resume   Lift a suspend: the next fire fetches the ref again
-  suspend  Stop a pipeline&#x27;s timed runs without a commit (a local marker outside the spec)
+  resume    Lift a suspend: the next fire fetches the ref again
+  suspend   Stop a pipeline&#x27;s timed runs without a commit (a local marker outside the spec)
 
 Options:
   -h, --help

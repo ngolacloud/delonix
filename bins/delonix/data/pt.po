@@ -22304,3 +22304,21 @@ msgstr "vazio"
 
 msgid "unknown (the pass predates the field)"
 msgstr "desconhecido (o passo é anterior ao campo)"
+
+msgid "release '{release}'{ns} — no run has published one under that name (delonix pipeline releases lists them)"
+msgstr "lançamento '{release}'{ns} — nenhuma execução publicou um com esse nome (delonix pipeline releases lista-os)"
+
+msgid "Show what this node has released: each digest, the commit it came from and the run that published it"
+msgstr "Mostra o que este nó lançou: cada digest, o commit de que veio e a corrida que o publicou"
+
+msgid "Show what this node has released: each digest, the commit it came from and the run that published it.\n\nReads the append-only release records a publish step's `release:` writes (ADR-0137 D4). The newest is first, and nothing here is live by itself: a release is applied by the `GitOpsSource` the pipeline proposes to, so `gitops status` is what says which of these is running."
+msgstr "Mostra o que este nó lançou: cada digest, o commit de que veio e a corrida que o publicou.\n\nLê os registos de lançamento append-only que o `release:` de um passo de publicação escreve (ADR-0137 D4). O mais recente vem primeiro, e nada aqui está vivo por si só: um lançamento é aplicado pelo `GitOpsSource` a que a pipeline propõe, por isso é o `gitops status` que diz qual destes está a correr."
+
+msgid "One release; omitted, every release this node holds"
+msgstr "Um lançamento; omitido, todos os lançamentos que este nó tem"
+
+msgid "what this node released, and from which commit"
+msgstr "o que este nó lançou, e de que commit"
+
+msgid "one release's history, for a script"
+msgstr "o histórico de um lançamento, para um script"
