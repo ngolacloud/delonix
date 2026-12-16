@@ -692,6 +692,17 @@ pub(crate) fn purge_all_kernels_op() -> CustomizeOp {
 /// - dracut (Fedora/RHEL): `hostonly="no"` and `drivers+=` — dracut's exclusive
 ///   list, so the generic image's hundreds of drivers do not come along.
 pub(crate) fn initrd_op(modules: &[String]) -> CustomizeOp {
+    // Both generators take an EXACT list — `MODULES=list` for initramfs-tools,
+    // `--drivers` for dracut — so a list that does not name the ROOT
+    // filesystem's driver produces an image that builds cleanly, boots, and
+    // then stops at «Failed to mount /sysroot» in emergency mode. Measured
+    // twice on 2026-12-16 while proving `--purge-bootloader` on Rocky 9: once
+    // with no filesystem at all in the list, once with `xfs` because the distro
+    // suggested it when the base is `ext4`. The refusal below is not a
+    // heuristic: it fires only when the filesystem is neither in the list NOR
+    // built into this kernel, which is exactly when the mount cannot work.
+    // `fsck` «finishing OK» earlier in the boot proves nothing — `fsck.xfs` is
+    // a script that exits 0 without reading anything.
     let lines = modules
         .iter()
         .map(|m| format!("'{m}'"))
@@ -700,6 +711,12 @@ pub(crate) fn initrd_op(modules: &[String]) -> CustomizeOp {
     let spaced = modules.join(" ");
     CustomizeOp::RunCommand(format!(
         "{kver}; v=$(kver); if [ -z \"$v\" ]; then echo 'INITRD: the image has no kernel' >&2; exit 1; fi; \
+         rootfs=$(findmnt -no FSTYPE / 2>/dev/null || true); \
+         if [ -n \"$rootfs\" ] && ! printf '%s\\n' {lines} | grep -qx \"$rootfs\"; then \
+           if ! grep -q \"/$rootfs[.]ko\" \"/lib/modules/$v/modules.builtin\" 2>/dev/null; then \
+             echo \"INITRD: the root filesystem is $rootfs and --modules= does not name it, and this kernel carries it as a module rather than built in — the image would build and then boot into emergency mode with 'Failed to mount /sysroot'. Add $rootfs to --modules=.\" >&2; exit 1; \
+           fi; \
+         fi; \
          if command -v update-initramfs >/dev/null 2>&1; then \
            mkdir -p /etc/initramfs-tools/conf.d && printf 'MODULES=list\\n' > /etc/initramfs-tools/conf.d/90-delonix.conf \
            && printf '%s\\n' {lines} > /etc/initramfs-tools/modules \
@@ -994,6 +1011,34 @@ mod tests {
 
         let keep = cmd(kernel_op(&parse_kernel("kernel-core").unwrap()).unwrap());
         assert!(!keep.contains("purge -y $others") && !keep.contains("remove -y $others"));
+    }
+
+    /// An `INITRD --modules=` list that does not name the root filesystem's
+    /// driver is refused INSIDE the guest, before the initrd is built.
+    ///
+    /// The refusal is conditional on the driver not being built in, so a kernel
+    /// that carries the filesystem needs no mention of it; and it is ordered
+    /// before both generators, because an image that cannot mount its root must
+    /// not be produced at all.
+    #[test]
+    fn initrd_refuses_a_list_without_the_root_filesystem_driver() {
+        let c = cmd(initrd_op(&["virtio_blk".into(), "ext4".into()]));
+        assert!(c.contains("findmnt -no FSTYPE /"), "{c}");
+        assert!(c.contains("modules.builtin"), "{c}");
+        assert!(c.contains("Failed to mount /sysroot"), "{c}");
+        // Before the build, not after it: both generators come later.
+        let check = c.find("findmnt -no FSTYPE").expect("the check is there");
+        assert!(
+            check < c.find("update-initramfs").expect("apt branch"),
+            "{c}"
+        );
+        assert!(check < c.find("dracut").expect("dnf branch"), "{c}");
+        // The membership test is against the SAME quoted list the generators
+        // get, so the two can never disagree about what was asked for.
+        assert!(
+            c.contains("printf '%s\\n' 'virtio_blk' 'ext4' | grep -qx"),
+            "{c}"
+        );
     }
 
     #[test]
