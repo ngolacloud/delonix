@@ -22250,3 +22250,24 @@ msgstr "Pipeline '{name}', passo '{step}': publish.to é '{to}', um repositório
 
 msgid "published {to} ({digest})"
 msgstr "publicado {to} ({digest})"
+
+msgid "Pipeline '{name}', step '{step}': release '{release}' needs a publish step — a release record is named by the digest a publish reports, and this step reports none (ADR-0137 D4)"
+msgstr "Pipeline '{name}', passo '{step}': o lançamento '{release}' precisa de um passo de publicação — um registo de lançamento tem o nome do digest que uma publicação reporta, e este passo não reporta nenhum (ADR-0137 D4)"
+
+msgid "Pipeline '{name}', step '{step}': release '{release}' is not a name — lowercase letters, digits and '-', at most 63, not starting or ending with '-' (ADR-0137 D4)"
+msgstr "Pipeline '{name}', passo '{step}': o lançamento '{release}' não é um nome — minúsculas, dígitos e '-', no máximo 63, sem começar nem acabar em '-' (ADR-0137 D4)"
+
+msgid "pipeline/{ns}.{name}: run {run} succeeded, {hits} of {n} step(s) from the cache — {proposed}"
+msgstr "pipeline/{ns}.{name}: a execução {run} teve êxito, {hits} de {n} passo(s) vieram da cache — {proposed}"
+
+msgid "nothing was proposed to {to}: no step carries 'release:', so this run released nothing"
+msgstr "nada foi proposto a {to}: nenhum passo traz 'release:', portanto esta execução não lançou nada"
+
+msgid "proposed {releases} to {to} — the GitOpsSource applies it (ADR-0137 D1)"
+msgstr "propostos {releases} a {to} — é o GitOpsSource que os aplica (ADR-0137 D1)"
+
+msgid "already released: {releases} — nothing was proposed to {to}"
+msgstr "já lançados: {releases} — nada foi proposto a {to}"
+
+msgid "proposed {releases} to {to}; already released: {known}"
+msgstr "propostos {releases} a {to}; já lançados: {known}"

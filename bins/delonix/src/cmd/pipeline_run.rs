@@ -1228,21 +1228,98 @@ pub fn run(namespace: &str, name: &str, if_moved: bool) -> Result<()> {
         });
     }
     let hits = steps.iter().filter(|s| s.cache == CacheUse::Hit).count();
+    let released = record_releases(&root, &spec, &record)?;
     println!(
         "{}",
         super::po::tf(
-            "pipeline/{ns}.{name}: run {run} succeeded, {hits} of {n} step(s) from the cache — nothing was proposed to {to}: the release record arrives with phase F4",
+            "pipeline/{ns}.{name}: run {run} succeeded, {hits} of {n} step(s) from the cache — {proposed}",
             &[
                 ("ns", namespace),
                 ("name", name),
                 ("run", &run_id),
                 ("hits", &hits.to_string()),
                 ("n", &steps.len().to_string()),
-                ("to", &spec.propose.to),
+                ("proposed", &released),
             ],
         )
     );
     Ok(())
+}
+
+/// D4: appends the run's release records, and returns the sentence that says
+/// what was proposed.
+///
+/// A release is recorded only for a step that **published a digest**: the
+/// record is named by that digest (guard 1), so a step whose publish failed, or
+/// that carries `release:` without one, has nothing to record. `validate`
+/// already refuses `release:` away from a publish step, so reaching here with
+/// none means the publish did not succeed, and the run would have failed first.
+///
+/// Writing the record IS the proposal (D1: the pipeline never applies). What
+/// the named `GitOpsSource` does with it — resolving a pinned release reference
+/// at apply, and writing the digest into the stack revision history, D4's
+/// guards 2 and 3 — is the next phase, and the sentence says so rather than
+/// implying the artefact is live.
+fn record_releases(root: &Path, spec: &PipelineSpec, run: &RunRecord) -> Result<String> {
+    let mut done: Vec<String> = Vec::new();
+    let mut again: Vec<String> = Vec::new();
+    for step in &spec.steps {
+        let Some(release) = step.release.as_deref() else {
+            continue;
+        };
+        let Some(sr) = run.steps.iter().find(|r| r.name == step.name) else {
+            continue;
+        };
+        let (Some(digest), StepStatus::Succeeded) = (sr.published.as_deref(), sr.status) else {
+            continue;
+        };
+        let rec = delonix_state::release::ReleaseRecord {
+            namespace: run.namespace.clone(),
+            release: release.to_string(),
+            digest: digest.to_string(),
+            image: step
+                .publish
+                .as_ref()
+                .map(|p| substitute(&p.to, &run.commit))
+                .unwrap_or_else(|| sr.image.clone()),
+            commit: run.commit.clone(),
+            pipeline: format!("{}/{}", run.namespace, run.pipeline),
+            run_id: run.run_id.clone(),
+            step: step.name.clone(),
+            source_url: spec.source.url.clone(),
+            source_ref: spec.source.git_ref.clone(),
+            created_unix: run.finished_unix,
+        };
+        match delonix_state::release::ReleaseStore::open(root)?.append(&rec)? {
+            None => done.push(format!("{release}@{digest}")),
+            // Already released: the artefact is the same bytes, so the release
+            // of it happened the first time and nothing was mutated. Saying
+            // «proposed» here would claim a change this run did not make.
+            Some(prev) => again.push(format!("{release}@{digest} (run {})", prev.run_id)),
+        }
+    }
+    Ok(match (done.is_empty(), again.is_empty()) {
+        (true, true) => super::po::tf(
+            "nothing was proposed to {to}: no step carries 'release:', so this run released nothing",
+            &[("to", &spec.propose.to)],
+        ),
+        (false, true) => super::po::tf(
+            "proposed {releases} to {to} — the GitOpsSource applies it (ADR-0137 D1)",
+            &[("releases", &done.join(", ")), ("to", &spec.propose.to)],
+        ),
+        (true, false) => super::po::tf(
+            "already released: {releases} — nothing was proposed to {to}",
+            &[("releases", &again.join(", ")), ("to", &spec.propose.to)],
+        ),
+        (false, false) => super::po::tf(
+            "proposed {releases} to {to}; already released: {known}",
+            &[
+                ("releases", &done.join(", ")),
+                ("to", &spec.propose.to),
+                ("known", &again.join(", ")),
+            ],
+        ),
+    })
 }
 
 /// Runs the graph in [`run_order`], returning each step's record and the run's
@@ -1635,6 +1712,120 @@ mod tests {
 
     fn steps(yaml: &str) -> Vec<StepSpec> {
         serde_yaml::from_str(yaml).unwrap()
+    }
+
+    const DIGEST: &str = "sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12";
+
+    /// A spec with one publish step carrying `release:`, and a run record in
+    /// which that step published `DIGEST`.
+    fn released_run(status: StepStatus, published: Option<&str>) -> (PipelineSpec, RunRecord) {
+        let spec: PipelineSpec = serde_yaml::from_str(
+            "mode: native\nsource: { url: 'file:///srv/r', ref: refs/heads/main }\nsteps: [{ name: publish, publish: { image: 'web:1', to: 'reg.io/apps/web:${commit}' }, release: web }]\npropose: { to: GitOpsSource/production }\n",
+        )
+        .unwrap();
+        let run = RunRecord {
+            run_id: "run-1".into(),
+            namespace: "production".into(),
+            pipeline: "web".into(),
+            commit: "abc1234".into(),
+            started_unix: 1_765_900_000,
+            finished_unix: 1_765_900_060,
+            result: "succeeded".into(),
+            steps: vec![StepRecord {
+                name: "publish".into(),
+                image: "web:1".into(),
+                image_id: Some("sha256:local".into()),
+                published: published.map(str::to_string),
+                status,
+                exit_code: None,
+                duration_ms: 10,
+                cache: CacheUse::Miss,
+                reason: None,
+            }],
+        };
+        (spec, run)
+    }
+
+    /// D4 guard 1: a successful publish writes an append-only record named by
+    /// the digest, and a second run of the same artefact changes nothing.
+    #[test]
+    fn a_published_digest_becomes_an_append_only_release_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (spec, run) = released_run(StepStatus::Succeeded, Some(DIGEST));
+
+        let said = record_releases(root, &spec, &run).unwrap();
+        assert!(said.contains("proposed"), "{said}");
+        assert!(said.contains(DIGEST), "names the digest: {said}");
+        assert!(
+            said.contains("GitOpsSource/production"),
+            "names who applies it: {said}"
+        );
+
+        let store = delonix_state::release::ReleaseStore::open(root).unwrap();
+        let rec = store.load("production", "web", DIGEST).unwrap();
+        // The provenance a node can answer «what is live, and from which
+        // commit» with, without reaching the forge.
+        assert_eq!(rec.commit, "abc1234");
+        assert_eq!(rec.pipeline, "production/web");
+        assert_eq!(rec.run_id, "run-1");
+        assert_eq!(rec.source_ref, "refs/heads/main");
+        // `to` carries `${commit}`, and the record keeps the reference as it
+        // was PUBLISHED, not as it was written.
+        assert_eq!(rec.image, "reg.io/apps/web:abc1234");
+
+        // The same artefact again: already released, nothing mutated.
+        let (spec2, mut run2) = released_run(StepStatus::Succeeded, Some(DIGEST));
+        run2.run_id = "run-2".into();
+        let said = record_releases(root, &spec2, &run2).unwrap();
+        assert!(said.contains("already released"), "{said}");
+        assert!(said.contains("run-1"), "says which run released it: {said}");
+        assert_eq!(
+            store.load("production", "web", DIGEST).unwrap().run_id,
+            "run-1",
+            "nothing was mutated in place"
+        );
+        assert_eq!(store.list("production", "web").len(), 1);
+    }
+
+    /// Nothing is recorded without a digest to name the record with: a failed
+    /// publish, or a step that reported none.
+    #[test]
+    fn nothing_is_released_without_a_digest() {
+        for (status, published) in [
+            (StepStatus::Failed, Some(DIGEST)),
+            (StepStatus::Succeeded, None),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (spec, run) = released_run(status, published);
+            let said = record_releases(tmp.path(), &spec, &run).unwrap();
+            assert!(
+                said.contains("nothing was proposed"),
+                "for {status:?}/{published:?}: {said}"
+            );
+            assert!(
+                delonix_state::release::ReleaseStore::open(tmp.path())
+                    .unwrap()
+                    .list("production", "web")
+                    .is_empty(),
+                "no record was written"
+            );
+        }
+    }
+
+    /// A run with no `release:` anywhere says so, instead of the older line
+    /// that promised the record «arrives with phase F4».
+    #[test]
+    fn a_run_without_a_release_says_it_released_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let spec: PipelineSpec = serde_yaml::from_str(
+            "mode: native\nsource: { url: 'file:///srv/r', ref: refs/heads/main }\nsteps: [{ name: test, image: alpine:3, run: echo ok }]\npropose: { to: GitOpsSource/production }\n",
+        )
+        .unwrap();
+        let (_, mut run) = released_run(StepStatus::Succeeded, Some(DIGEST));
+        run.steps[0].name = "test".into();
+        let said = record_releases(tmp.path(), &spec, &run).unwrap();
+        assert!(said.contains("no step carries 'release:'"), "{said}");
     }
 
     /// `needs` decides the order, and the document order breaks ties — a

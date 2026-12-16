@@ -9,6 +9,7 @@ pub mod config;
 pub mod cred_vault;
 mod error;
 pub mod pipeline;
+pub mod release;
 pub mod secret;
 mod store;
 

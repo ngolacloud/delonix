@@ -888,3 +888,80 @@ parameter. A test asserting only that the refusal *happened* would not have seen
 ### What remains of F4b
 
 The append-only release record, and `produces:` with `${digest}`. Then F5.
+
+## Addendum 2026-12-16, part four — F4b: the append-only release record (D4 guard 1)
+
+A publish step can now carry `release:`, and a successful run records the digest it published:
+
+```yaml
+- name: publish
+  needs: [admit]
+  publish: { image: 'web:abc1234', to: 'registry.internal/apps/web:${commit}', by: digest }
+  release: web
+```
+
+The record lands at `<root>/releases/<namespace>.<release>/<algorithm>-<hex>.json`. **The digest is
+the file name**, which is what makes guard 1 structural rather than a promise: a release is not a
+row that moves, it is a set of artefacts each named by what it is. There is no `current` file and no
+symlink, because there is nothing a later run could repoint without mutating the answer to «what was
+released».
+
+### A rerun of the same artefact changes nothing
+
+`append` writes only when the file is absent, and otherwise hands back the record already there so
+the caller can say which run released it. That is what append-only has to mean here: two runs of one
+commit, or two commits that build reproducibly to the same bytes, are **the same artefact**, and the
+release of it happened the first time. Overwriting would mutate in place; refusing would fail a
+rerun that did nothing wrong. The run prints `already released: web@sha256:… (run …)` rather than
+claiming a proposal it did not make.
+
+A file that does not parse is reported and **not** overwritten. Treating it as absent would
+overwrite it, which is the one thing the store promises not to do.
+
+### What the record carries, and why each field is in it
+
+Guard 3 wants «what is live, and from which commit» answerable **from the node alone**. Reading one
+file answers it without reaching the forge: the digest says what, `commit` with `source_url` and
+`source_ref` say from where, and `pipeline`, `run_id` and `step` say which run of which pipeline put
+it there. `image` keeps the reference as it was **published** — with `${commit}` already substituted
+— and is informative only: the digest is what resolves, and a tag can move under it.
+
+Ordering lives in `created_unix` inside each record, not in the directory. Nothing needs it to
+resolve a reference, because guard 2 is that a release reference is pinned and «there is no
+`latest`»; the field is there for an operator reading the history.
+
+### `release:` only beside `publish:`
+
+A release record is named by a digest, and only a publish step reports one. `release:` anywhere else
+is **refused by name** — on a `run` step, a `scan` or an `admit` — because the author expected
+something recorded that cannot be. The name is also checked against the segment rule, since it
+becomes a path component, and the refusal names the field rather than surfacing later as an
+invalid-name error from the store.
+
+### Writing the record is the proposal
+
+D1 says the pipeline never applies, and D4 says a run proposes a release record. Writing it **is**
+the proposal, so the line a successful run used to print — «nothing was proposed to {to}: the release
+record arrives with phase F4» — is replaced by what actually happened, and a run with no `release:`
+anywhere now says it released nothing instead of blaming an unbuilt phase.
+
+### What is NOT in this slice, and why
+
+Guards 2 and 3 belong to the **consumer**, not the producer: resolving a pinned release reference at
+apply, and writing the resolved digest into the stack revision history (ADR-0019). Nothing resolves
+a release reference yet, so guard 2 has nothing to guard — shipping a refusal for an unpinned
+reference now would be a check on a path no manifest can take. They arrive with the `GitOpsSource`
+side, which is also where `produces:` with `${digest}` acquires a consumer.
+
+### Measured
+
+`cmd::pipeline` 35 passed (32 before, 3 added) and `delonix-state` gains 4 store tests. The
+append-only property is proved by content and not by inspection: a second `append` of the same
+digest leaves `run_id` at the first run, the listing stays at one entry, and a corrupted file is
+still byte-identical after the call that refused it. `release:` beside a `run` step, a `scan` and an
+`admit` each refuse by name, and five bad release names refuse with «is not a name». Seven message
+pairs were added to `pt.po`.
+
+### What remains of F4b
+
+`produces:` with `${digest}`, which needs the consumer side. Then F5.

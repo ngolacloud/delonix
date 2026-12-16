@@ -160,6 +160,16 @@ pub(crate) struct StepSpec {
     /// nothing, like `scan` and `admit`.
     #[serde(default)]
     pub(crate) publish: Option<PublishStep>,
+    /// F4b (D4): the release this step's published digest is recorded under —
+    /// the append-only record a run PROPOSES, in place of a commit back to the
+    /// configuration repository.
+    ///
+    /// Only beside `publish:`. A `release:` on any other step is refused by
+    /// name: nothing there produced a digest, and a release record is named by
+    /// digest, so the step is one whose author expected something to be
+    /// recorded that cannot be.
+    #[serde(default)]
+    pub(crate) release: Option<String>,
 }
 
 /// `scan: { image, failOn }` (ADR-0137 D6).
@@ -354,6 +364,19 @@ fn publish_by_digest() -> String {
 /// reason the other closed sets here are: a value outside it is a step whose
 /// author expected a different identifier.
 pub(crate) const PUBLISH_BY: &[&str] = &["digest"];
+
+/// A release name, which becomes a path component of the record
+/// (`<root>/releases/<ns>.<release>/`). The same rule `delonix-state` applies
+/// to a pipeline's name, checked here so the refusal names the field and the
+/// decision instead of surfacing as an invalid-name error from the store.
+fn is_release_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 63
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+}
 
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct ProposeSpec {
@@ -946,6 +969,24 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
                 return Err(invalid(super::po::tf(
                     "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)",
                     &[("name", name), ("step", &s.name), ("image", &publish.image)],
+                )));
+            }
+        }
+
+        // D4 — `release:` records a DIGEST, and only a publish step has one.
+        if let Some(release) = &s.release {
+            if s.publish.is_none() {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': release '{release}' needs a publish step — a release record is named by the digest a publish reports, and this step reports none (ADR-0137 D4)",
+                    &[("name", name), ("step", &s.name), ("release", release)],
+                )));
+            }
+            // The name becomes a path component of the record, so it follows
+            // the same segment rule the pipeline store uses for a pipeline's.
+            if !is_release_name(release) {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': release '{release}' is not a name — lowercase letters, digits and '-', at most 63, not starting or ending with '-' (ADR-0137 D4)",
+                    &[("name", name), ("step", &s.name), ("release", release)],
                 )));
             }
         }
@@ -1619,6 +1660,47 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("bye"), "names the unknown key: {e}");
+    }
+
+    /// D4: `release:` records the digest a publish reports, so it is refused
+    /// anywhere there is no digest to record.
+    #[test]
+    fn a_release_needs_a_publish_step() {
+        let with = |step: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: p, {step} }}]\n  propose: {{ to: GitOpsSource/production }}\n"
+            ))
+            .unwrap()
+        };
+        let ok = with("publish: { image: 'web:1', to: 'reg.io/apps/web:1' }, release: web");
+        assert_eq!(ok.steps[0].release.as_deref(), Some("web"));
+        validate("web", &ok).unwrap();
+
+        // A release beside anything that reports no digest.
+        for step in [
+            "image: alpine:3, run: echo ok",
+            "scan: { image: 'web:1' }",
+            "admit: { image: 'web:1', against: RuntimePolicy/p }",
+        ] {
+            let e = validate("web", &with(&format!("{step}, release: web")))
+                .expect_err("nothing there reports a digest")
+                .to_string();
+            assert!(e.contains("publish"), "names what is missing: {e}");
+            assert!(e.contains("web"), "names the release: {e}");
+        }
+
+        // The name becomes a path component of the record.
+        for bad in ["../escape", "Web", "-web", "web-", ""] {
+            let e = validate(
+                "web",
+                &with(&format!(
+                    "publish: {{ image: 'web:1', to: 'reg.io/apps/web:1' }}, release: '{bad}'"
+                )),
+            )
+            .expect_err("not a name")
+            .to_string();
+            assert!(e.contains("is not a name"), "for {bad:?}: {e}");
+        }
     }
 
     /// A target with no reference is resolved to `latest` by `parse_reference`

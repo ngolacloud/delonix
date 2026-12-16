@@ -6756,6 +6756,14 @@
           "default": null,
           "description": "F4b: `publish by digest` — the step that puts an image in a registry and\nreports the **manifest digest** the registry stored it under. Runs\nnothing, like `scan` and `admit`."
         },
+        "release": {
+          "default": null,
+          "description": "F4b (D4): the release this step's published digest is recorded under —\nthe append-only record a run PROPOSES, in place of a commit back to the\nconfiguration repository.\n\nOnly beside `publish:`. A `release:` on any other step is refused by\nname: nothing there produced a digest, and a release record is named by\ndigest, so the step is one whose author expected something to be\nrecorded that cannot be.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "run": {
           "default": null,
           "type": [
