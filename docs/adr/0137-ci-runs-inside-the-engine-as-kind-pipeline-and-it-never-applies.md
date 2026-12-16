@@ -1042,3 +1042,43 @@ names `observe.timeout`, while a GitOpsSource's `interval: 5s` still reports `DX
 `produces:` with `${digest}`, and D4's guards 2 and 3 — resolving a pinned release reference at apply
 and writing the digest into the stack revision history (ADR-0019). Both are the consumer side. Then
 F6, which stays gated on the egress spike, and F7.
+
+## Addendum 2026-12-16, part six — `delonix pipeline releases`, and a guard met on paper
+
+D4 guard 3 says «what is live, and from which commit» must stay answerable **from the node alone**.
+Measured after the release store landed: **nothing read it.** The only references to `ReleaseStore`
+outside the module were the writer and its own tests, so the records held the answer and no operator
+could ask for it. A guard whose data exists and cannot be read is met on paper.
+
+```
+$ delonix pipeline releases
+NAMESPACE    RELEASE   DIGEST                COMMIT         PIPELINE         RUN       AGE
+staging      api       sha256:cd34ef56ab12   f00dbabe1234   staging/api      r-00007   2 hours ago
+production   web       sha256:ab12cd34ef56   abc1234def56   production/web   r-00001   3 days ago
+```
+
+It rides the existing `pipeline` verb group rather than opening a `delonix release` one: the records
+belong to a pipeline's phase F4b and nothing else writes them, so a new group would be a surface
+with one reader. `-o json` carries every field, including the whole digest, the published reference
+and the source URL — the table shows the algorithm and enough hex to be recognised, because a script
+reads the JSON.
+
+### It says *released*, never *live*
+
+A release record is **what was offered**. D1 keeps the pipeline from applying, so what is running is
+whatever the `GitOpsSource` took, and `gitops status` is the verb that answers that. Printing
+«live» here would claim the thing this ADR spent D1 refusing to do.
+
+### Two smaller decisions
+
+A name that matches nothing is a **named refusal**, not an empty table: an operator who asks about
+`web` and is shown a bare header cannot tell «released nothing yet» from «misspelled it». And it is
+not `NoSuchPipeline` — a release is not a pipeline, and that variant's own sentence («no such
+pipeline …») would send them looking for the wrong thing.
+
+### Measured
+
+`cmd::pipeline` 39 passed (38 before, 1 added). The ordering is tested across releases and not only
+within one, the provenance fields are asserted on the row rather than in the store, and the filters
+are checked in all four combinations. `docs_cli_gate` resolves 2652 citations with the new verb
+cited in the published example. The not-found path answers `DX-4000` and names the release.
