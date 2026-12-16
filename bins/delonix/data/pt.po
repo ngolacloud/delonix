@@ -22187,3 +22187,9 @@ msgstr "{n} vulnerabilidade(s), a pior {worst} — no failOn {fail_on} ou acima"
 
 msgid "scanned: {n} vulnerability(ies), none at or above failOn {fail_on}"
 msgstr "analisado: {n} vulnerabilidade(s), nenhuma no failOn {fail_on} ou acima"
+
+msgid "Pipeline '{name}': propose.as '{as}' is not one of release, commit — a run proposes a release record by default and a commit by explicit opt-in, and nothing else (ADR-0137 D4)"
+msgstr "Pipeline '{name}': propose.as '{as}' não é nenhum de release, commit — por omissão uma corrida propõe um registo de release, e um commit só por adesão explícita, e nada mais (ADR-0137 D4)"
+
+msgid "Pipeline '{name}': forge.kind '{kind}' is not one of github, gitlab — a forge this engine cannot write a status to is refused, not stored (ADR-0137 D6 objection 4)"
+msgstr "Pipeline '{name}': forge.kind '{kind}' não é nenhum de github, gitlab — uma forja a que este motor não sabe escrever um estado é recusada, não guardada (ADR-0137 D6, objecção 4)"
