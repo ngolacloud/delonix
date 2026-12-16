@@ -1,0 +1,189 @@
+# ADR-0144: `delonix appliance` boots a catalogued appliance, ready to use, in one command
+
+- **Status:** **Proposed** (2026-12-16, asked by the owner: "`delonix appliance` with
+  `--image`/`--name` already brings up a VM appliance ready to use, an alias to bring up
+  appliances"). Nothing is built. A1–A5 are the owner's to decide.
+- **Date:** 2026-12-16
+- **Deciders:** Walter Angolar (owner)
+- **Number:** 0144, measured with 0145 and 0146 (see ADR-0145).
+- **Depends on:**
+  - ADR-0145. The image says how to run it, so the verb holds no table of products.
+  - ADR-0146. The image says how its login is set, and the verb fills it in or points at it.
+- **Relates to:** ADR-0130 (`vm create --publish`), ADR-0048 D4 (`credentials:` and
+  `vm ls --credentials`), ADR-0138 (appliances built as tree layers, with first-boot units),
+  ADR-0017 (cosign signatures on VM images).
+
+## Context
+
+The repository publishes 32 appliance tags in `ghcr.io/ngolacloud/delonix-vm-appliances`
+(measured 2026-12-16). Today, to get a GLPI a person can log into, they must:
+
+1. know the repository and the tag: `vm image ls-remote ghcr.io/ngolacloud/delonix-vm-appliances`;
+2. pull it: `vm image pull ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9-r1`;
+3. create the VM. The image's own `default-vcpus` and `default-memory` already apply. The backend
+   is right only by luck: OPNsense needs `--backend libvirt --net-mode nat`, and the manifest does
+   not say so (ADR-0145 Context);
+4. publish the web port: `--publish 8443:443`, after reading the README to learn it is 443;
+5. wait. `--wait` returns when the guest answers on its address, not when GLPI answers. A
+   first boot that makes certificates (wazuh) is still running at that point;
+6. find the login, which is in the README, or `/root/...` on the VM, or a shared default
+   (ADR-0146 Context).
+
+Steps 3 to 6 each need something the person has to know about the product. None of it is in the
+engine. All of it is a fact about the image.
+
+## Decision
+
+**`delonix appliance` is a thin verb over `vm create`. It resolves an appliance by its short
+name, and then pulls, sizes, boots and waits for the product, not just the guest. It prints the
+URL and the login.** It holds no knowledge of any product. Everything it knows, it reads from
+the manifest (ADR-0145).
+
+### D1 — the grammar
+
+```
+delonix appliance --image <product>[:<version>[-rN]] [--name <vm>] [vm create flags]
+delonix appliance ls
+```
+
+- `--image glpi` resolves to a tag of the official repository (A2). A full reference
+  (`ghcr.io/…:tag` or `@sha256:…`) is taken as is.
+- `--name` defaults to the product (`glpi`).
+- These `vm create` flags pass through unchanged: `--vcpus`, `--memory`, `--disk-size`,
+  `--backend`, `--network`, `--namespace`, `--net-mode`, `--bridge`, `--ip`, `--publish`,
+  `--ssh-key`, `--boot-timeout`, `--rm`. An explicit flag always beats the image's contract,
+  which is the rule `vm create` already follows for `default-vcpus`.
+- The VM it creates is a plain VM. `vm ls`, `vm stop`, `vm rm`, `vm console` and `vm ssh` manage
+  it, and no `appliance rm` is added. The record keeps `appliance: <product>@<digest>`, and
+  `vm describe` shows it.
+
+### D2 — what one run does, in order
+
+1. **Resolve.** It reads the manifest, and only the manifest. If the registry cannot be reached,
+   an image already in the store whose `product` matches is used, and the summary says so.
+2. **Preflight, before any download.** It refuses when the store's free disk is less than the
+   download, and names both numbers. It warns when `MemAvailable` is less than the image's
+   memory. It refuses a backend that cannot boot the image's `firmware`, and refuses a host port
+   that is already held. All of this is read from the manifest, so a 10 GiB download is never the
+   way a person learns that it does not fit.
+3. **Pull,** if the digest is not in the store. The pull is by digest, so a tag that moves during
+   the run cannot change what is booted.
+4. **Create,** through the same handler as `vm create`, with the contract's defaults and the
+   login seed of ADR-0146 D1.
+5. **Wait for `ready`** (ADR-0145 D2), up to `ready-timeout`, or `--boot-timeout` if given.
+   - The spinner says which step it is on: `booting`, then `waiting for https:web`.
+   - A timeout exits 124 with DX-8503, as `vm create --wait` already does, and leaves the VM
+     running.
+   - An image with no `ready` key gets `vm create --wait`, and the summary says the product
+     itself was not checked.
+6. **Summary.** It prints the URL, the login (ADR-0146) and the next commands. Every line is a
+   fact measured in this run. A field with nothing to say is left out, not printed as `-`. The
+   output below is illustrative:
+
+```
+$ delonix appliance --image glpi --name itsm
+✓ glpi 11.0.9-r2   ghcr.io/ngolacloud/delonix-vm-appliances@sha256:3f1c…   1.9 GiB pulled
+✓ itsm             cloud-hypervisor · 2 vCPU · 4G · ready in 1m42s
+
+  url      https://127.0.0.1:8443/
+  login    glpi  (secret itsm-admin)    delonix vm ls --credentials --reveal
+  console  delonix vm console itsm
+```
+
+### D3 — `--dry-run` and re-runs
+
+- `--dry-run` prints the resolved digest, the preflight's numbers and the `vm create` line the run
+  would amount to. It pulls nothing and creates nothing.
+- **A re-run is safe.**
+  - The same `--name` with the same product starts the VM if it is stopped, waits for `ready` and
+    prints the summary again. This is `vm create`'s "create (or auto-recover)".
+  - The same `--name` with a different image is refused, and the message names both.
+
+### D4 — `appliance ls`
+
+It lists one row per product of the official repository: the newest tag, its title, cloud-init
+yes or no, vCPU and memory, firmware, whether `ready` is declared, and whether the image is
+already in the store. It is read from the manifests. The products are never listed in the
+binary's code.
+
+## Open questions for the owner
+
+### A1. The spelling
+
+- **Recommended:** the owner's spelling, `delonix appliance --image glpi --name itsm`, with `ls` as
+  its only subcommand (clap's `args_conflicts_with_subcommands`). Everything else stays under
+  `vm`.
+- Alternatives:
+  - `delonix appliance run --image glpi --name itsm`, which reads like `container run`. It costs
+    one more word on the command this ADR exists to shorten.
+  - `delonix vm create itsm --appliance glpi`, with no new top-level verb. It does not shorten
+    anything: the gain is that the appliance becomes the subject.
+
+### A2. Which version `--image glpi` means
+
+- **Recommended:** the newest tag for that product: the highest version, then the highest `-rN`.
+  It is resolved to a digest, and that digest is recorded on the VM. `--image glpi:11.0.9` pins
+  the version, and `--image glpi:11.0.9-r1` pins one build.
+- Alternative: always require a version. This is reproducible from the command line alone, but it
+  loses the one-word form the owner asked for.
+
+### A3. How the host reaches the product
+
+The host reaches a guest's own address differently by backend and network mode. `--publish`
+(ADR-0130) is the one form built and proved on all three of its mechanisms.
+
+- **Recommended:** publish only the first port in `ports` (the UI), on `127.0.0.1`, on the same
+  port number if it is ≥ 1024 and free, and otherwise on a free one. The URL printed is the host
+  one. The other ports are listed with the `vm update --publish-add` line that publishes them.
+  - `--publish` given: exactly those are published.
+  - `--no-publish`: nothing is published, and the URL is the guest's address.
+  - Binding anywhere but `127.0.0.1` stays an explicit `--publish 0.0.0.0:…`, as ADR-0130 decided.
+- Alternative: publish every declared port. For wazuh, that is three agent and API ports on
+  loopback, where the agents that need them cannot reach them anyway.
+
+### A4. A declarative twin
+
+- **Recommended:** later, and as a source of the disk, not as a new Kind. `kind: VirtualMachine`
+  gains `pull:` next to `disk:` and `build:`, a third answer to "where does the disk come from",
+  in the same shape as `kind: Image`. `--dry-run -o yaml` then prints the document the run is
+  equal to. It is phase P6, after the imperative path has been measured.
+- Alternative: no declarative form. A document keeps naming a disk already pulled.
+
+### A5. Signatures
+
+ADR-0017 signs the Kubernetes golden image. Whether any appliance tag is signed is not measured.
+ADR-0138 A3 leaves the publication of appliances to a later decision.
+
+- **Recommended:** the summary prints the signature state: `signed by <key>`, or `unsigned`. Until
+  the appliances are signed by CI, nothing is refused for it. `--verify <key>` refuses an unsigned
+  appliance, as `vm image pull --verify` already does.
+- Alternative: refuse unsigned appliances from day one. Nothing published today would then run.
+
+## Plan
+
+Each row is one PR to `develop`. Each PR carries its own manual entry, `pt.po` lines and CLI
+baseline, because the docs gates check commands, not paths.
+
+| Phase | ADR | What | Done when |
+|---|---|---|---|
+| P0 | 0145 C0 | measure every published appliance: firmware, the backends it boots on, ports, time to ready, management address, signature | the table is in ADR-0145, each cell measured or marked *not measured* |
+| P1 | 0145 C1 | `firmware` in the image keys, and `vm create` obeys it | the pulled OPNsense lands on libvirt by itself, and `--backend cloud-hypervisor` is refused by name |
+| P2 | 0145 C2–C3 | the `appliance.*` keys, and new revision tags with the measured contract | `vm image describe` of each new tag shows its contract, and the old digests are unchanged |
+| P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts |
+| P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running |
+| P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases |
+| P6 | 0144 A4 | `pull:` on `kind: VirtualMachine`, if A4 is accepted | `stack apply` of the `--dry-run -o yaml` output gives the same VM |
+
+P1 is worth shipping alone. It fixes a default that does not boot, whatever happens to the verb.
+
+## Consequences
+
+- One command and one word give a product, not a guest: `delonix appliance --image wazuh`.
+  Everything that made the six steps above hard is now read from the image.
+- No product's name is in the engine. A new appliance, or a new revision of one, reaches every
+  installed `delonix` through a push.
+- `delonix appliance` adds a top-level group. `docs/cli-stability.md` lists it as unstable until
+  P4 has been measured on both backends.
+- The verb is only as honest as the contract it reads. ADR-0145 D3 and C4 are what keep the
+  contract true, and without them `ready` would be a claim the engine repeats without checking.
+- The VM is a plain VM. There is no second lifecycle to learn, to document, or to keep in step.
