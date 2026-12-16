@@ -390,6 +390,16 @@ pub(crate) const VM_SPEC_FIELDS: &[&str] = &[
 /// (unchanged) ever sees it, so every existing field/alias/default keeps
 /// working exactly as before for both shapes.
 pub(crate) fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
+    // Same defect, same door, same `hoist`: see
+    // `container::group_and_flat_collisions`. A VM carries it on `resources`,
+    // `boot`, `cloudInit` and `libvirt`, which is where `memoryMax` and the
+    // kernel `cmdline` live.
+    if let Some(collisions) = group_and_flat_collisions(&doc.spec) {
+        return Err(Error::Invalid(format!(
+            "VirtualMachine '{}': {collisions}",
+            doc.metadata.name
+        )));
+    }
     let normalized = normalize_vm_spec(doc.spec.clone());
     let spec: VmSpec = serde_yaml::from_value(normalized).map_err(|e| {
         Error::Invalid(format!(
@@ -502,6 +512,40 @@ pub(crate) const EXTRA_NIC_KINDS: &[&str] = &["network", "bridge", "user"];
 /// ONE source for both the hoist and the unknown-sub-key check below —
 /// two copies would drift, and the drift would be silent in exactly the way
 /// this check exists to stop.
+/// A VM field written in its GROUP and flat at once — the same refusal the
+/// Container carries, over `VM_GROUPS`.
+///
+/// The reasoning is written once, on `container::group_and_flat_collisions`.
+/// What differs here is only which groups exist, and that is read from
+/// `VM_GROUPS` rather than retyped, so a group added there is covered by this
+/// without anybody remembering to come back.
+fn group_and_flat_collisions(spec: &serde_yaml::Value) -> Option<String> {
+    let m = spec.as_mapping()?;
+    let mut hits: Vec<String> = Vec::new();
+    for (group, pairs) in VM_GROUPS {
+        let Some(g) = m
+            .get(serde_yaml::Value::from(*group))
+            .and_then(|g| g.as_mapping())
+        else {
+            continue;
+        };
+        for (from, to) in pairs.iter() {
+            if g.contains_key(serde_yaml::Value::from(*from))
+                && m.contains_key(serde_yaml::Value::from(*to))
+            {
+                hits.push(format!("`{group}.{from}` and `{to}`"));
+            }
+        }
+    }
+    if hits.is_empty() {
+        return None;
+    }
+    Some(super::po::tf(
+        "{what} name the same field twice — the grouped value was discarded in silence, so write one or the other",
+        &[("what", &hits.join(", "))],
+    ))
+}
+
 const VM_GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "resources",
@@ -8289,6 +8333,45 @@ delonix0         UNKNOWN        10.200.0.1/16";
         }
         let e = parse_disk_add("/a,bus=nvme").unwrap_err().to_string();
         assert!(e.contains("ide"), "the help lists every bus it takes: {e}");
+    }
+
+    /// The VM half of the grouped-and-flat refusal. Reads `VM_GROUPS`, so a
+    /// group added there is covered without anyone coming back to this test.
+    #[test]
+    fn a_vm_field_written_grouped_and_flat_is_refused() {
+        // One case per group, to prove the walk is over the table and not over
+        // a hard-coded pair.
+        for (body, grouped) in [
+            (
+                "disk: d\nmemoryMax: 8G\nresources: { memoryMax: 16G }\n",
+                "resources.memoryMax",
+            ),
+            (
+                "disk: d\ncmdline: quiet\nboot: { cmdline: 'console=ttyS0' }\n",
+                "boot.cmdline",
+            ),
+        ] {
+            let e = vm_spec_of(&vm_doc(body))
+                .expect_err(&format!("a double write has to be refused: {body}"))
+                .to_string();
+            assert!(e.contains("twice"), "says what is wrong: {e}");
+            assert!(e.contains(grouped), "names the grouped key: {e}");
+        }
+        // Every group of the table is walked: none of them may be a group the
+        // refusal silently skips.
+        for (group, pairs) in super::VM_GROUPS {
+            let (from, to) = pairs[0];
+            let e = vm_spec_of(&vm_doc(&format!(
+                "disk: d\n{to}: a\n{group}: {{ {from}: b }}\n"
+            )));
+            assert!(
+                e.is_err(),
+                "group '{group}' is walked too (`{group}.{from}` beside `{to}`)"
+            );
+        }
+        // The grouped shape ALONE still reads, and still wins over nothing.
+        let spec = vm_spec_of(&vm_doc("disk: d\nresources: { memoryMax: 16G }\n")).unwrap();
+        assert_eq!(spec.memory_max.as_deref(), Some("16G"));
     }
 
     /// A VM's `restartPolicy` reached NO validator at all, and the consequence
