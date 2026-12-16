@@ -155,6 +155,11 @@ pub(crate) struct StepSpec {
     /// code path and «refused» by another at apply. Runs nothing, like `scan`.
     #[serde(default)]
     pub(crate) admit: Option<AdmitStep>,
+    /// F4b: `publish by digest` — the step that puts an image in a registry and
+    /// reports the **manifest digest** the registry stored it under. Runs
+    /// nothing, like `scan` and `admit`.
+    #[serde(default)]
+    pub(crate) publish: Option<PublishStep>,
 }
 
 /// `scan: { image, failOn }` (ADR-0137 D6).
@@ -305,6 +310,50 @@ pub(crate) struct AdmitStep {
 /// the same reason every other closed set here is: a name outside it is a step
 /// whose author expected a different judgement.
 pub(crate) const ADMIT_AGAINST_KIND: &str = "RuntimePolicy";
+
+/// `publish: { image, to, by }` (ADR-0137 F4b).
+///
+/// The image is named EXPLICITLY, as `scan.image` and `admit.image` are, and
+/// not taken from whatever step this one `needs`. The ADR's example omits it
+/// because the step before happens to build the image; "the image of the step
+/// I need" is a coupling that cannot be read off the step, and a pipeline with
+/// two `needs` would have made it undefined.
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PublishStep {
+    /// The image to publish, resolved or pulled the way a `scan` step's is.
+    pub(crate) image: String,
+    /// Where it goes, **reference included**: `registry/repo:tag`. `${commit}`
+    /// is substituted.
+    ///
+    /// A bare repository is refused by name. `parse_reference` resolves a
+    /// reference-less target to **`latest`** (measured), so `to:
+    /// registry.internal/apps/web` would publish every run of every
+    /// commit over one moving tag — the mutable reference D4 spends three
+    /// guards avoiding. The engine knows which tag the author meant no better
+    /// than the author does, so it asks instead of picking.
+    pub(crate) to: String,
+    /// What the step REPORTS: `digest`, the registry's manifest digest.
+    ///
+    /// `by` does not choose whether a tag is written — a registry publishes
+    /// under a reference or not at all, and `to` carries it. It names which
+    /// identifier the run records and the release record will name, and
+    /// `digest` is the only answer this engine gives: a tag can move under a
+    /// release, which is the thing D4 guard 1 exists to prevent. `by: tag` is
+    /// therefore refused by name rather than accepted and then contradicted.
+    #[serde(default = "publish_by_digest")]
+    #[schemars(extend("enum" = ["digest"]))]
+    pub(crate) by: String,
+}
+
+fn publish_by_digest() -> String {
+    "digest".into()
+}
+
+/// The closed set `publish.by` draws from. One value, published, for the same
+/// reason the other closed sets here are: a value outside it is a step whose
+/// author expected a different identifier.
+pub(crate) const PUBLISH_BY: &[&str] = &["digest"];
 
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct ProposeSpec {
@@ -836,6 +885,71 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
             }
         }
 
+        // F4b — a publish step runs nothing either. Same four fields, same
+        // reason, and the same refusal of a second verdict in one step.
+        if let Some(publish) = &s.publish {
+            let extra = [
+                ("image", s.image.is_some()),
+                ("run", s.run.is_some()),
+                ("cache", !s.cache.is_empty()),
+                ("secretFiles", !s.secret_files.is_empty()),
+            ];
+            if let Some((field, _)) = extra.iter().find(|(_, set)| *set) {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': a publish step runs nothing — drop '{field}' (its image is publish.image)",
+                    &[("name", name), ("step", &s.name), ("field", field)],
+                )));
+            }
+            if let Some(other) = [("scan", s.scan.is_some()), ("admit", s.admit.is_some())]
+                .iter()
+                .find(|(_, set)| *set)
+                .map(|(n, _)| *n)
+            {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': a step is a publish or a {other}, not both — each reports one verdict and only one of them could be this step's",
+                    &[("name", name), ("step", &s.name), ("other", other)],
+                )));
+            }
+            if !PUBLISH_BY.contains(&publish.by.as_str()) {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': publish.by is '{value}' — this engine publishes {known}, because a tag can move under a release (ADR-0137 D4)",
+                    &[
+                        ("name", name),
+                        ("step", &s.name),
+                        ("value", &publish.by),
+                        ("known", &PUBLISH_BY.join(", ")),
+                    ],
+                )));
+            }
+            // A target with no reference is resolved to `latest` by
+            // `parse_reference`, so it is refused here instead of publishing a
+            // moving tag that nobody wrote.
+            let last = publish.to.rsplit('/').next().unwrap_or("");
+            if !last.contains(':') && !last.contains('@') {
+                // The example is a PARAMETER and not part of the msgid:
+                // `po::tf` substitutes `{key}` from the pairs, so a literal
+                // `${commit}` written in the text would be read as a key named
+                // `commit`. Found by the test below, which asserted on the
+                // sentence an author reads and got `${{commit}}`.
+                let example = format!("{}:${{commit}}", publish.to);
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': publish.to is '{to}', a repository with no reference — it would publish as ':latest'; write the reference, e.g. '{example}' (ADR-0137 D4)",
+                    &[
+                        ("name", name),
+                        ("step", &s.name),
+                        ("to", &publish.to),
+                        ("example", &example),
+                    ],
+                )));
+            }
+            if spec.mode == Mode::Attached && !publish.image.contains("@sha256:") {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)",
+                    &[("name", name), ("step", &s.name), ("image", &publish.image)],
+                )));
+            }
+        }
+
         // D8 — a digest in attached, a tag tolerated in native. A rule about
         // REFERENCES: a build produces the digest rather than naming one, so
         // there is nothing here for it to be pinned to.
@@ -904,6 +1018,11 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
             ("scan.image", s.scan.as_ref().map(|x| x.image.as_str())),
             ("admit.image", s.admit.as_ref().map(|x| x.image.as_str())),
             ("image", s.image.as_ref().and_then(StepImage::reference)),
+            (
+                "publish.image",
+                s.publish.as_ref().map(|x| x.image.as_str()),
+            ),
+            ("publish.to", s.publish.as_ref().map(|x| x.to.as_str())),
         ] {
             if let Some(t) = text {
                 placeholders(t, field)?;
@@ -1435,6 +1554,103 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("fil"), "names the unknown key: {e}");
+    }
+
+    /// F4b `publish by digest`: a publish step runs nothing, names its own
+    /// image, and takes `by: digest` and nothing else.
+    #[test]
+    fn a_publish_step_runs_nothing_and_reports_a_digest() {
+        let with = |step: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: p, {step} }}]\n  propose: {{ to: GitOpsSource/production }}\n"
+            ))
+        };
+        let ok = with("publish: { image: 'web:1', to: 'reg.io/apps/web:1' }").unwrap();
+        let publish = ok.steps[0].publish.as_ref().expect("a publish");
+        assert_eq!(publish.by, "digest", "digest when it is not written");
+        validate("web", &ok).unwrap();
+
+        // The four fields only a RUNNING step reads, each refused by name.
+        for field in ["image: x", "run: echo", "cache: [t/]", "secretFiles: [s]"] {
+            let e = validate(
+                "web",
+                &with(&format!(
+                    "publish: {{ image: 'web:1', to: 'reg.io/w:1' }}, {field}"
+                ))
+                .unwrap(),
+            )
+            .expect_err("a publish step runs nothing")
+            .to_string();
+            let key = field.split(':').next().unwrap();
+            assert!(e.contains(key), "names {key}: {e}");
+        }
+
+        // One step, one verdict.
+        for other in [
+            "scan: { image: 'web:1' }",
+            "admit: { image: 'web:1', against: RuntimePolicy/p }",
+        ] {
+            let e = validate(
+                "web",
+                &with(&format!(
+                    "publish: {{ image: 'web:1', to: 'reg.io/w:1' }}, {other}"
+                ))
+                .unwrap(),
+            )
+            .expect_err("a publish is not also a scan or an admit")
+            .to_string();
+            let key = other.split(':').next().unwrap();
+            assert!(e.contains(key), "names the other verdict {key}: {e}");
+        }
+
+        // `by` is a closed set of one, and a value outside it is refused by
+        // name rather than rounded off to the default.
+        let e = validate(
+            "web",
+            &with("publish: { image: 'web:1', to: 'reg.io/w:1', by: tag }").unwrap(),
+        )
+        .expect_err("a tag can move under a release")
+        .to_string();
+        assert!(e.contains("tag") && e.contains("digest"), "{e}");
+
+        // An unknown key inside `publish:` is refused, not ignored.
+        let e = with("publish: { image: 'web:1', to: 'reg.io/w:1', bye: digest }")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("bye"), "names the unknown key: {e}");
+    }
+
+    /// A target with no reference is resolved to `latest` by `parse_reference`
+    /// (measured), so publishing `registry/repo` would put every run of every
+    /// commit behind one moving tag — the thing D4 spends three guards
+    /// avoiding. It is refused, and the refusal shows the reference to write.
+    #[test]
+    fn a_publish_target_without_a_reference_is_refused() {
+        let with = |to: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: p, publish: {{ image: 'web:1', to: '{to}' }} }}]\n  propose: {{ to: GitOpsSource/production }}\n"
+            ))
+            .unwrap()
+        };
+        let e = validate("web", &with("registry.internal/apps/web"))
+            .expect_err("a bare repository publishes ':latest'")
+            .to_string();
+        assert!(e.contains("latest"), "names what it would publish as: {e}");
+        assert!(
+            e.contains("registry.internal/apps/web:${commit}"),
+            "shows the reference to write: {e}"
+        );
+
+        // A tag is a reference; so is a digest. Both pass.
+        validate("web", &with("registry.internal/apps/web:1.2.3")).unwrap();
+        validate("web", &with("registry.internal/apps/web@sha256:aa")).unwrap();
+        // The `:` has to be in the LAST path component: a port on the host is
+        // not a reference.
+        let e = validate("web", &with("registry.internal:5000/apps/web"))
+            .expect_err("a host port is not a reference")
+            .to_string();
+        assert!(e.contains("latest"), "{e}");
     }
 
     /// `${digest}` is in the ADR's example beside `produces:`, and neither is

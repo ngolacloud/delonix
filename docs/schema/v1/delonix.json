@@ -4522,6 +4522,33 @@
       },
       "type": "object"
     },
+    "PublishStep": {
+      "additionalProperties": false,
+      "description": "`publish: { image, to, by }` (ADR-0137 F4b).\n\nThe image is named EXPLICITLY, as `scan.image` and `admit.image` are, and\nnot taken from whatever step this one `needs`. The ADR's example omits it\nbecause the step before happens to build the image; \"the image of the step\nI need\" is a coupling that cannot be read off the step, and a pipeline with\ntwo `needs` would have made it undefined.",
+      "properties": {
+        "by": {
+          "default": "digest",
+          "description": "What the step REPORTS: `digest`, the registry's manifest digest.\n\n`by` does not choose whether a tag is written — a registry publishes\nunder a reference or not at all, and `to` carries it. It names which\nidentifier the run records and the release record will name, and\n`digest` is the only answer this engine gives: a tag can move under a\nrelease, which is the thing D4 guard 1 exists to prevent. `by: tag` is\ntherefore refused by name rather than accepted and then contradicted.",
+          "enum": [
+            "digest"
+          ],
+          "type": "string"
+        },
+        "image": {
+          "description": "The image to publish, resolved or pulled the way a `scan` step's is.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Where it goes, **reference included**: `registry/repo:tag`. `${commit}`\nis substituted.\n\nA bare repository is refused by name. `parse_reference` resolves a\nreference-less target to **`latest`** (measured), so `to:\nregistry.internal/apps/web` would publish every run of every\ncommit over one moving tag — the mutable reference D4 spends three\nguards avoiding. The engine knows which tag the author meant no better\nthan the author does, so it asks instead of picking.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "to"
+      ],
+      "type": "object"
+    },
     "QuotaBlock": {
       "description": "`spec.cephRgw.quota` — a user quota on the gateway.",
       "properties": {
@@ -6716,6 +6743,18 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "publish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublishStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "F4b: `publish by digest` — the step that puts an image in a registry and\nreports the **manifest digest** the registry stored it under. Runs\nnothing, like `scan` and `admit`."
         },
         "run": {
           "default": null,

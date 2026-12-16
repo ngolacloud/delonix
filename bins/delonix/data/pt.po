@@ -22235,3 +22235,18 @@ msgstr "Pipeline '{name}', passo '{step}': {field} escreve '{ph}', que este moto
 
 msgid "built {tag} ({id})"
 msgstr "construída {tag} ({id})"
+
+msgid "Pipeline '{name}', step '{step}': a publish step runs nothing — drop '{field}' (its image is publish.image)"
+msgstr "Pipeline '{name}', passo '{step}': um passo de publicação não corre nada — tire '{field}' (a imagem dele é publish.image)"
+
+msgid "Pipeline '{name}', step '{step}': a step is a publish or a {other}, not both — each reports one verdict and only one of them could be this step's"
+msgstr "Pipeline '{name}', passo '{step}': um passo é uma publicação ou um {other}, não ambos — cada um dá um veredicto e só um deles podia ser o deste passo"
+
+msgid "Pipeline '{name}', step '{step}': publish.by is '{value}' — this engine publishes {known}, because a tag can move under a release (ADR-0137 D4)"
+msgstr "Pipeline '{name}', passo '{step}': publish.by é '{value}' — este motor publica {known}, porque uma etiqueta pode mudar debaixo de um lançamento (ADR-0137 D4)"
+
+msgid "Pipeline '{name}', step '{step}': publish.to is '{to}', a repository with no reference — it would publish as ':latest'; write the reference, e.g. '{example}' (ADR-0137 D4)"
+msgstr "Pipeline '{name}', passo '{step}': publish.to é '{to}', um repositório sem referência — publicaria como ':latest'; escreva a referência, por exemplo '{example}' (ADR-0137 D4)"
+
+msgid "published {to} ({digest})"
+msgstr "publicado {to} ({digest})"

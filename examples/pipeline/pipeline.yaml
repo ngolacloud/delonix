@@ -21,8 +21,9 @@
 #           delonix pipeline resume web -n production
 #
 # A run refuses to start when `propose.to` names no existing GitOpsSource (D1),
-#     and a step with neither `image` + `run` nor `scan` is refused: the
-#     default runner image is F7, building/admit/publish are F4b.
+#     and a step with neither `image` + `run` nor one of `scan`/`admit`/
+#     `publish` is refused: the default runner image is F7, the release record
+#     is the rest of F4b.
 #
 # A `scan` step (F4a, D6) judges an image against this node's advisories and
 #     runs nothing. A vulnerability at or above `failOn` (default `high`) fails
@@ -81,12 +82,13 @@ spec:
 
   steps:
     # A step is `image` + `run` (+ `needs`, `secretFiles`, `cache`), or a
-    # `scan`, or an `admit`. `image:` takes TWO shapes: a reference, or a
-    # `build:` block that makes one (F4b, below). The remaining step types of
-    # ADR-0137 — `publish`, `release` and `uses: docker://…` — arrive with the
+    # `scan`, or an `admit`, or a `publish`. `image:` takes TWO shapes: a
+    # reference, or a `build:` block that makes one (F4b, below). The step
+    # types still to come — `release` and `uses: docker://…` — arrive with the
     # rest of F4b and with F7, and until then a step that declares one is
     # REFUSED BY NAME rather than ignored: a binary that quietly dropped a
-    # `publish:` would run a pipeline whose author believed it was publishing.
+    # `release:` would run a pipeline whose author believed it was recording
+    # one.
     #
     # The only placeholder substituted today is ${commit}. ${digest} belongs to
     # `publish by digest` and is REFUSED by name until it arrives — left alone
@@ -183,6 +185,26 @@ spec:
     - name: admit
       needs: [scan]
       admit: { image: 'alpine:3.20', against: RuntimePolicy/production }
+
+    # F4b: `publish by digest`. The push is the SAME `push_to_registry` that
+    # `delonix image push` calls, and what the step REPORTS is the registry's
+    # manifest digest — recorded as the run's `published`, not only printed.
+    #
+    # `to` carries the REFERENCE, tag included. A bare repository is refused by
+    # name: `parse_reference` resolves a reference-less target to `:latest`
+    # (measured), so `to: reg.io/ngolacloud/web` would put every run of every
+    # commit behind one moving tag, which is what D4 spends three guards
+    # avoiding.
+    #
+    # `by` names which identifier is recorded, not whether a tag is written — a
+    # registry publishes under a reference or not at all, and `to` carries it.
+    # `digest` is the only value: a tag can move under a release.
+    - name: publish
+      needs: [admit]
+      publish:
+        image: 'alpine:3.20'
+        to: 'registry.internal/ngolacloud/web:${commit}'
+        by: digest               # the only value; `by: tag` is refused by name
   propose:
     to: GitOpsSource/local
   retention:
