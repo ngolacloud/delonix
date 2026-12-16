@@ -1,8 +1,8 @@
 # ADR-0144: `delonix appliance` boots a catalogued appliance, ready to use, in one command
 
-- **Status:** **Proposed** (2026-12-16, asked by the owner: "`delonix appliance` with
-  `--image`/`--name` already brings up a VM appliance ready to use, an alias to bring up
-  appliances"). Nothing is built. A1–A5 are the owner's to decide.
+- **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation; A2 as amended by
+  ADR-0147). Asked by the owner: "`delonix appliance` with `--image`/`--name` already brings up a
+  VM appliance ready to use, an alias to bring up appliances". Nothing is built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0144, measured with 0145 and 0146 (see ADR-0145).
@@ -106,7 +106,19 @@ yes or no, vCPU and memory, firmware, whether `ready` is declared, and whether t
 already in the store. It is read from the manifests. The products are never listed in the
 binary's code.
 
-## Open questions for the owner
+## Decided (2026-12-16)
+
+The owner accepted every recommendation below:
+- **A1:** the owner's spelling, with `ls` as the only subcommand.
+- **A3:** only the UI port is published, on `127.0.0.1`.
+- **A4:** `pull:` on `kind: VirtualMachine`, later (P6).
+- **A5:** the summary prints the signature state, and `--verify` refuses an unsigned image.
+
+**A2 is amended by ADR-0147.** Each product has one tag, so `--image glpi` resolves to that tag.
+`--image glpi:11.0.9` must match it, and `--image glpi@sha256:…` pins one build. The VM records the
+digest, as before.
+
+## Open questions for the owner (answered above)
 
 ### A1. The spelling
 
