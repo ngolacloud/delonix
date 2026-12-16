@@ -1,0 +1,66 @@
+# Vmfile — Ceph 19.2.3 object storage (MicroCeph), a one-host cluster with RGW,
+# on Ubuntu 24.04 (ADR-0147 D3).
+#
+#   delonix vm image build -f images/ceph/vm.yaml
+#
+# It starts FROM the published base (`delonix-vm-base:ubuntu-24.04`, pulled once
+# and reused, never rebuilt for this image) and adds only what the cluster needs.
+# The image carries NO cluster: no fsid, no monitor keyring, no `client.admin`
+# key. `ceph-first-boot` makes all three on each VM, the first time it boots
+# (ADR-0138 A2), so two VMs from this image never share a cluster identity.
+#
+# Pinned. Read off api.snapcraft.io on 2026-12-16, not remembered:
+#   * microceph revision 2136 (`squid/stable`, 19.2.3+snapc58b401554, released
+#     2026-10-30) = Ceph 19.2.3, the release ADR-0081's live evidence was
+#     gathered against (reports/ceph-live/cluster-access.md).
+#   * tentacle/stable (revision 1904, Ceph 20.2.1) is newer and is NOT what that
+#     evidence covers.
+#   * ceph-common 19.2.3-0ubuntu0.24.04.3 in noble-updates: the SAME release, and
+#     the check below refuses the build when the archive has moved past it
+#     (19.2.6 was already in noble-proposed on that date). The node's unconfined
+#     tools and the cluster must be the same release.
+#
+# WHY MicroCeph is installed at FIRST BOOT and not here. A Vmfile's `RUN` and
+# `INSTALL` are executed by `virt-customize`, against the mounted filesystem,
+# with no systemd running. snapd cannot install a snap there: a strict snap
+# needs a seeded snapd and a mounted squashfs, which need PID 1. The honest
+# consequence is stated and not hidden: **a VM from this image needs the snap
+# store on its first boot.** Carrying the 123.5 MiB snap in the image would
+# remove that, and is not done here because installing it offline needs the
+# snap-revision assertion, which the public store does not serve by digest
+# (measured, 404); without it the install would be `--dangerous`, which drops
+# the snap's identity and defeats the pin.
+
+FROM ubuntu:24.04
+SIZE 60G
+VCPUS 4
+MEMORY 8G
+
+# ── the packages ──────────────────────────────────────────────────────────
+# apt retries a failed download; the archive's mirrors sync in place, and a
+# fetch during a sync gets a file of the wrong size.
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99delonix-retries
+# snapd: MicroCeph is a snap, installed on the first boot (see the note above).
+# ceph-common: the UNCONFINED native tools (ceph, rbd, rados, radosgw-admin) the
+# provider calls. The snap's own are confined, with a private /tmp, and
+# reports/ceph-live/cluster-access.md used the apt ones for exactly that reason.
+# Not here for this VM's sake: this is the copy an operator mirrors onto the
+# delonix node.
+INSTALL snapd ceph-common jq curl ca-certificates
+
+# ── the pin is checked against what it is a pin FOR ───────────────────────
+# A pin nobody checks is a comment. `ceph --version` prints `ceph version X …`.
+RUN GOT=$(ceph --version | awk '{print $3}'); [ "$GOT" = 19.2.3 ] || { echo "ceph-common is $GOT, the pinned MicroCeph carries 19.2.3 — the node's tools and the cluster must be the same release. Move the snap pin (revision 2136) to what the archive now has, or install ceph-common=<apt version of 19.2.3>."; exit 1; }
+RUN apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# ── the files that come from this folder ──────────────────────────────────
+COPY 90-delonix /etc/sudoers.d/90-delonix
+COPY defaults /etc/delonix/ceph/defaults
+COPY ceph-first-boot /usr/local/sbin/ceph-first-boot
+COPY ceph-first-boot.service /etc/systemd/system/ceph-first-boot.service
+RUN chmod 0440 /etc/sudoers.d/90-delonix && chmod 0755 /usr/local/sbin/ceph-first-boot && chmod 0644 /etc/systemd/system/ceph-first-boot.service /etc/delonix/ceph/defaults
+
+# ── the record of what is in the image ────────────────────────────────────
+RUN mkdir -p /etc/delonix && printf '{\n  "ceph_release": "19.2.3",\n  "microceph_channel": "squid/stable",\n  "microceph_revision": 2136,\n  "microceph_installed": "at first boot, from the snap store (see images/ceph/Vmfile)",\n  "state": "cluster-bootstrapped-at-first-boot",\n  "s3_port": 80,\n  "mon_ports": "tcp 3300 (msgr2), tcp 6789 (msgr1)",\n  "osd_default": "3 loop file(s) of 8 GiB",\n  "node_bundle": "/root/ceph-node-bundle (ceph.conf + client.admin keyring)",\n  "base": "delonix-vm-base:ubuntu-24.04"\n}\n' > /etc/delonix/ceph-image.json
+
+AUTOSTART snapd ceph-first-boot

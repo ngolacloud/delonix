@@ -681,9 +681,9 @@ or the manager by name, they must be regenerated with the real address.
 
 ## Ceph 19.2.3 (MicroCeph) — object storage for `backend: cephRgw`
 
-`build-ceph.sh` → `verify-ceph.sh`. A one-host Ceph cluster with RGW, the S3
-service, installed from the MicroCeph snap **by revision** (2136,
-`squid/stable`, Ceph 19.2.3) and held against refreshes.
+`images/ceph/Vmfile` → `verify-ceph.sh`. A one-host Ceph cluster with RGW, the
+S3 service, on the published `delonix-vm-base:ubuntu-24.04` (ADR-0147 D3). It is
+not a builder in this directory: only its check lives here.
 
 **Why this image exists, and why it is not optional.** `kind: Bucket` with
 `backend: cephRgw` provisions S3 identities and buckets through
@@ -699,14 +699,24 @@ pinned revision is the release that evidence covers. cephadm would pull a
 ~1.3 GiB container image and run the cluster under podman inside the VM; the
 snap is one squashfs and the daemons are systemd units.
 
+**The snap is installed on the VM, not in the image, and that is measured, not
+preferred.** A Vmfile's `RUN` and `INSTALL` are executed by `virt-customize`
+against the mounted filesystem, with no systemd running; a strict snap needs a
+seeded snapd and a mounted squashfs, and both need PID 1. So the image carries
+`snapd` and the unconfined `ceph-common` tools, and `ceph-first-boot` installs
+MicroCeph **by revision**. The cost is stated rather than hidden: **a VM from
+this image needs the snap store on its first boot.** Carrying the 123.5 MiB snap
+offline would need the snap-revision assertion, which the public store does not
+serve by digest (HTTP 404, measured 2026-12-16); without it the install would be
+`--dangerous`, which drops the snap's identity and defeats the pin.
+
 **This image carries no cluster, and that is the difference that matters.** A
 cluster's identity is its fsid, its monitor keyring and its `client.admin` key.
 An image that brought them along would give every clone the same cluster and the
-same administrative key. `ceph-first-boot` (a `oneshot` unit) bootstraps the
-cluster on the VM itself, adds the OSDs, enables RGW, waits for the cluster to
-be usable, and leaves `/root/ceph-node-bundle/` (`ceph.conf` plus the admin
-keyring, mode 600) for the node that will drive it. The build itself **refuses
-to publish** a disk that contains a `ceph.conf` or an admin keyring.
+same administrative key. `ceph-first-boot` (a `oneshot` unit) makes the cluster
+on the VM itself, adds the OSDs, enables RGW, waits for the cluster to be
+usable, and leaves `/root/ceph-node-bundle/` (`ceph.conf` plus the admin
+keyring, mode 600) for the node that will drive it.
 
 | Port | Service | Exposure |
 |---|---|---|
@@ -720,14 +730,14 @@ Requirements: 4 vCPU, 8 GiB and a 60 GiB disk — by default the OSDs are three
 ### The four things that broke the cluster this was proven against
 
 `reports/ceph-live/cluster-access.md` lists four failures that had to be
-re-applied by hand after every host reboot. Each is handled in the image rather
+re-applied by hand after every host reboot. Each is handled in the recipe rather
 than left to the operator:
 
-| Measured failure | What the image does |
+| Measured failure | What the recipe does |
 |---|---|
 | the monitor could not bind when the host's address churned (`errno 99`) | the bootstrap address is pinned and re-anchored on `lo` as a `/32` at every boot, by `ceph-mon-address.service` |
 | the monitor died before reading centralized config, on a filesystem ~94% full | free space is **checked before** bootstrap, and the first boot refuses with the two numbers rather than bootstrap into it |
-| a snap auto-refresh tore the cluster down mid-bootstrap | installed by revision, refreshes held in the image, and the hold is re-asserted and reported before the cluster is touched |
+| a snap auto-refresh tore the cluster down mid-bootstrap | installed by revision, and refreshes are held **before the cluster exists** |
 | services were down after a reboot | `ceph health` and the S3 endpoint are both **waited on**, not assumed |
 
 Anchoring the address keeps the monitor able to *bind*; it does not make a
@@ -736,14 +746,20 @@ address, and the first boot's summary says so.
 
 ### What `verify-ceph.sh` proves
 
-Against the disk BEFORE boot: that the image carries no `ceph.conf`, no admin
-keyring (in either `/etc/ceph` or the snap's tree), no `cluster.json` and no
-node bundle, and that its hostname is not the build VM's.
+It reads the pins out of `images/ceph/Vmfile` and `images/ceph/defaults`, so no
+version is written twice.
 
-After first boot: the pinned revision, the refresh hold, the Ceph release of the
-*unconfined* apt tools, the monitor anchored on `lo` with its unit enabled, the
-cluster healthy with its OSDs up and in, the recorded fsid matching the
-cluster's, and `/etc/ceph` laid down with the keyring at mode 600.
+Against the disk BEFORE boot: that the image carries no `ceph.conf`, no admin
+keyring (in either `/etc/ceph` or the snap's tree), no `cluster.json` and no node
+bundle; that it DOES carry its own record, the unconfined tools, the first-boot
+script, its unit and the defaults; and that it carries no microceph snap, which
+is what the recipe says.
+
+After first boot: that the first boot installed the pinned revision, that
+refreshes are held, the Ceph release of the unconfined apt tools, the monitor
+anchored on `lo` with its unit enabled, the cluster healthy with its OSDs up and
+in, the recorded fsid matching the cluster's, and `/etc/ceph` laid down with the
+keyring at mode 600.
 
 Then the claim the script exists for — the exact path the backend takes:
 `radosgw-admin` authenticates from `/etc/ceph` and creates an S3 identity, that

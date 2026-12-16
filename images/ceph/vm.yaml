@@ -1,38 +1,27 @@
-# Ceph object storage (MicroCeph) — built by the repository's appliance builder.
+# Ceph object storage (MicroCeph) — a Vmfile on top of the published Ubuntu base.
 #
 #   delonix vm image build -f images/ceph/vm.yaml
 #
-# This image is not described as edits to a cloud image: the cluster's own
-# installer has to RUN. So the recipe names a BUILDER, not a script path —
-# `builder: X` runs scripts/appliances/build-X.sh from this repository, with an
-# isolated OUT_DIR, and registers the disk it leaves there. Nothing outside that
-# directory can be reached from this file.
+# The recipe is the Vmfile next to this file. It starts FROM ubuntu:24.04, the
+# published `delonix-vm-base:ubuntu-24.04`, so no floor is built here
+# (ADR-0147 D3). The versions are pinned in the Vmfile, and the tag is the
+# product's own version with no build number (ADR-0147 D1): a rebuild replaces
+# the tag, and the digest names the build.
 #
 # What this image is FOR: the node-side half of `kind: Bucket` with
 # `backend: cephRgw`. That backend provisions S3 identities and buckets through
 # `radosgw-admin` (ADR-0081), which needs a Ceph cluster to talk to. This image
 # is that cluster, on one host, and it hands out the `/etc/ceph` the node needs.
 #
-# What it deliberately does NOT carry: the cluster's fsid, its monitor keyring or
-# any S3 credential. A golden image that baked them would hand every clone the
-# same cluster identity and the same admin key. `ceph-first-boot` bootstraps the
-# cluster on the VM the first time it boots, which takes a few minutes.
+# The image carries NO cluster: no fsid, no monitor keyring, no `client.admin`
+# key. `ceph-first-boot` makes the cluster on each VM, the first time it boots
+# (ADR-0138 A2), so two VMs from this image never share a cluster identity.
 version: 1
 
 images:
   ceph:
-    tag: "ceph-${CEPH_RELEASE:-19.2.3}"
-    distro: ubuntu
-    release: "24.04"
-    vcpus: 4
-    memory: 8G
-    appliance:
-      builder: ceph
-      env:
-        MICROCEPH_CHANNEL: "${MICROCEPH_CHANNEL:-squid/stable}"
-        MICROCEPH_REVISION: "${MICROCEPH_REVISION:-2136}"
-        IMAGE_REV: "${IMAGE_REV:-1}"
-      # false: a true appliance, no cloud-init. true: a cloud image with software installed.
-      # true here: the OSD layout and the monitor's address are per-deployment,
-      # and cloud-init is how an operator states them (see images/ceph/README.md).
-      cloud_init: true
+    tag: "ceph-19.2.3"
+    build:
+      file: Vmfile
+    # The packages come from the Ubuntu archive during the build.
+    network: true

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Give THIS VM its own Ceph cluster, then enable RGW and leave behind the
-# `/etc/ceph` a delonix node needs to drive it.
+# Install MicroCeph at the pinned revision, give THIS VM its own Ceph cluster,
+# enable RGW, and leave behind the `/etc/ceph` a delonix node needs to drive it.
 #
 # Run once, by ceph-first-boot.service, guarded by /etc/delonix/ceph/initialised.
 # Nothing here is in the golden image on purpose: a cluster's fsid, its monitor
@@ -15,9 +15,8 @@
 #   2. the monitor died before reading centralized config because its
 #      filesystem was ~94% full -- free space is CHECKED before bootstrap and
 #      this refuses rather than bootstrap into that;
-#   3. a snap auto-refresh tore the cluster down mid-bootstrap -- the image
-#      installs microceph by revision and holds refreshes, and this verifies
-#      the hold is still in place before touching the cluster;
+#   3. a snap auto-refresh tore the cluster down mid-bootstrap -- microceph is
+#      installed BY REVISION and refreshes are held before the cluster exists;
 #   4. services were down after a reboot -- the snap's own daemons are
 #      enabled, and `ceph -s` is waited on rather than assumed.
 set -uo pipefail
@@ -50,6 +49,32 @@ echo "==> /var has ${FREE_GB} GiB free; this layout needs ${NEED_GB} GiB"
 [ "${FREE_GB:-0}" -ge "$NEED_GB" ] || fail "only ${FREE_GB} GiB free on /var, ${NEED_GB} GiB needed. Grow the disk (the image expects 60 GiB), or lower CEPH_OSD_LOOP_COUNT/CEPH_OSD_LOOP_SIZE_GB in $STATE/defaults."
 
 # --------------------------------------------------------------------------
+#  MicroCeph, at the pinned revision
+# --------------------------------------------------------------------------
+# Not in the image: a Vmfile's RUN is `virt-customize` against the mounted
+# filesystem, with no systemd, and a strict snap cannot install there. So this
+# VM fetches it, once, on its first boot -- which is the one thing here that
+# needs the network. BY REVISION, so the channel's moving head cannot change
+# what gets installed.
+MICROCEPH_REVISION=${MICROCEPH_REVISION:-2136}
+CEPH_RELEASE_PINNED=${CEPH_RELEASE_PINNED:-19.2.3}
+if snap list microceph >/dev/null 2>&1; then
+  echo "==> microceph is already installed"
+else
+  echo "==> snap install microceph --revision=$MICROCEPH_REVISION"
+  snap wait system seed.loaded || fail "snapd never finished seeding"
+  n=0
+  until snap install microceph --revision="$MICROCEPH_REVISION"; do
+    n=$((n + 1))
+    [ "$n" -ge 5 ] && fail "could not install microceph revision $MICROCEPH_REVISION. This VM's first boot needs the snap store; see images/ceph/Vmfile for why the snap is not in the image."
+    echo "==> attempt $n failed, retrying in $((n * 15))s"
+    sleep $((n * 15))
+  done
+fi
+GOT_REV=$(snap list microceph | awk 'NR==2{print $3}')
+[ "$GOT_REV" = "$MICROCEPH_REVISION" ] || fail "microceph installed as revision $GOT_REV, expected $MICROCEPH_REVISION"
+
+# --------------------------------------------------------------------------
 #  3. The refresh hold, before the cluster exists
 # --------------------------------------------------------------------------
 snap refresh --hold microceph >/dev/null 2>&1 || snap refresh --hold=forever microceph >/dev/null 2>&1 || true
@@ -59,6 +84,13 @@ else
   echo "==> WARNING: could not confirm a refresh hold; an auto-refresh during"
   echo "    bootstrap has torn a cluster down before. Continuing."
 fi
+
+# The cluster and the node's tools must be the same release; the image checked
+# the apt side at build time, and this is the snap side, on the real thing.
+GOT_SNAP_CEPH=$(microceph.ceph --version 2>/dev/null | awk '{print $3}')
+[ "$GOT_SNAP_CEPH" = "$CEPH_RELEASE_PINNED" ] \
+  || fail "revision $MICROCEPH_REVISION carries Ceph $GOT_SNAP_CEPH, the image was built for $CEPH_RELEASE_PINNED"
+echo "==> microceph revision $GOT_REV, Ceph $GOT_SNAP_CEPH"
 
 # --------------------------------------------------------------------------
 #  1. The address the monitor will own

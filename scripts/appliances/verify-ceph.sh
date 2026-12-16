@@ -17,13 +17,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
 IMG=${1:-$(ls -1t "$OUT"/ceph*.qcow2 2>/dev/null | grep -v -- '-check' | head -1)}
 [ -f "${IMG:-}" ] || { echo "!! no ceph image found (looked in $OUT)"; exit 1; }
-read_pin() { sed -n "s/^$1=\${$1:-\(.*\)}\$/\1/p" "$HERE/build-ceph.sh"; }
-CEPH_RELEASE=$(read_pin CEPH_RELEASE)
-MICROCEPH_REVISION=$(read_pin MICROCEPH_REVISION)
-OSD_LOOP_COUNT=$(read_pin OSD_LOOP_COUNT)
+# The pins are read out of the recipe, never repeated here: a second copy of a
+# version is a second thing to forget.
+RECIPE=$(cd "$HERE/../../images/ceph" && pwd)
+CEPH_RELEASE=$(sed -n 's/.*"ceph_release": "\([^"]*\)".*/\1/p' "$RECIPE/Vmfile" | head -1)
+MICROCEPH_REVISION=$(sed -n 's/.*"microceph_revision": \([0-9]*\).*/\1/p' "$RECIPE/Vmfile" | head -1)
+OSD_LOOP_COUNT=$(sed -n 's/^CEPH_OSD_LOOP_COUNT=\([0-9]*\)$/\1/p' "$RECIPE/defaults" | head -1)
 for v in CEPH_RELEASE MICROCEPH_REVISION OSD_LOOP_COUNT; do
-  [ -n "${!v}" ] || { echo "!! could not read $v from build-ceph.sh"; exit 1; }
+  [ -n "${!v}" ] || { echo "!! could not read $v out of $RECIPE"; exit 1; }
 done
+echo "==> recipe pins: Ceph $CEPH_RELEASE, microceph revision $MICROCEPH_REVISION, $OSD_LOOP_COUNT OSD(s)"
 
 OVL="$OUT/ceph-verify-check.qcow2"; SEED="$OUT/.ceph-verify-seed.iso"
 LOG="$OUT/ceph-verify-serial.log"
@@ -42,21 +45,36 @@ fi
 # Read from the disk BEFORE boot: inside the guest the first boot has already
 # run, so an in-guest check would pass against an image that shipped a cluster.
 PRE_FAILS=0
-IMG_HOST=$(printf 'cat /etc/hostname\n' | guestfish --ro -a "$OVL" -i 2>/dev/null | tr -d '[:space:]')
-if [ -n "$IMG_HOST" ] && [ "$IMG_HOST" != ceph-build ]; then
-  echo "CEPH-VERIFY OK   the image's /etc/hostname is neutral ($IMG_HOST), not the build VM's"
+pre_ok()  { echo "CEPH-VERIFY OK   $1"; }
+pre_bad() { echo "CEPH-VERIFY FAIL $1"; PRE_FAILS=$((PRE_FAILS+1)); }
+in_image() { printf 'exists %s\n' "$1" | guestfish --ro -a "$OVL" -i 2>/dev/null | grep -q true; }
+
+if in_image /etc/delonix/ceph-image.json; then
+  pre_ok "the image carries its own record (/etc/delonix/ceph-image.json)"
 else
-  echo "CEPH-VERIFY FAIL the image's /etc/hostname is '${IMG_HOST:-unreadable}'"; PRE_FAILS=$((PRE_FAILS+1))
+  pre_bad "the image has no /etc/delonix/ceph-image.json -- it was not built by this recipe"
 fi
 for f in /etc/ceph/ceph.conf /etc/ceph/ceph.client.admin.keyring \
          /var/snap/microceph/current/conf/ceph.conf /etc/delonix/ceph/initialised \
          /etc/delonix/ceph/cluster.json /root/ceph-node-bundle/ceph.client.admin.keyring; do
-  if printf 'exists %s\n' "$f" | guestfish --ro -a "$OVL" -i 2>/dev/null | grep -q true; then
-    echo "CEPH-VERIFY FAIL the image already contains $f -- every clone would share this cluster"; PRE_FAILS=$((PRE_FAILS+1))
+  if in_image "$f"; then
+    pre_bad "the image already contains $f -- every clone would share this cluster"
   else
-    echo "CEPH-VERIFY OK   the image does not carry $f"
+    pre_ok "the image does not carry $f"
   fi
 done
+# The first boot is what installs MicroCeph (a Vmfile's RUN has no systemd, so
+# a snap cannot be installed at build time). The image must therefore carry
+# snapd and the unconfined apt tools, and no snap of its own.
+for f in /usr/bin/ceph /usr/bin/radosgw-admin /usr/local/sbin/ceph-first-boot \
+         /etc/systemd/system/ceph-first-boot.service /etc/delonix/ceph/defaults; do
+  if in_image "$f"; then pre_ok "the image carries $f"; else pre_bad "the image is missing $f"; fi
+done
+if in_image /snap/microceph/current; then
+  pre_bad "the image carries a microceph snap -- the recipe says it is installed at first boot"
+else
+  pre_ok "the image carries no microceph snap, as the recipe says"
+fi
 
 cat > "$TMP/user-data" <<'EOF'
 #cloud-config
@@ -92,7 +110,8 @@ runcmd:
     chk() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
 
     chk "the image record says the cluster is bootstrapped at first boot" "grep -q cluster-bootstrapped-at-first-boot /etc/delonix/ceph-image.json"
-    chk "microceph is revision @MICROCEPH_REVISION@" "[ \"\$(snap list microceph | awk 'NR==2{print \$3}')\" = @MICROCEPH_REVISION@ ]"
+    chk "the image record names the published base it was built on" "grep -q 'delonix-vm-base:ubuntu-24.04' /etc/delonix/ceph-image.json"
+    chk "the first boot installed microceph at revision @MICROCEPH_REVISION@" "[ \"\$(snap list microceph | awk 'NR==2{print \$3}')\" = @MICROCEPH_REVISION@ ]"
     # `snap refresh --time` prints a `hold:` line when one is set, and `snap
     # info` repeats it; neither wording is a stable interface, so both are
     # accepted rather than fail an image that IS held.

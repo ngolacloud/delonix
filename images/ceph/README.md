@@ -1,31 +1,36 @@
 # Ceph object storage (MicroCeph) — build a qcow2 image
 
-This folder builds a **one-host Ceph cluster with RGW**, the S3 service, installed on Ubuntu. It is a cloud image with the software installed, and its first boot bootstraps the cluster.
+This folder builds a **one-host Ceph cluster with RGW**, the S3 service, on Ubuntu 24.04. It is a Vmfile on top of the published base, and its first boot makes the cluster.
 
 It exists for the node-side half of `kind: Bucket` with `backend: cephRgw`. That backend provisions S3 identities and buckets with `radosgw-admin` (ADR-0081), which needs a cluster to talk to; this image is that cluster, and it hands out the `/etc/ceph` a delonix node needs to drive it.
 
-It is **a cloud image with software installed**: it still runs cloud-init, so `vm create --ssh-key/--hostname/--user-data` work — and `--user-data` is how the OSD layout and the monitor's address are stated (section 5).
+It still runs cloud-init, so `vm create --ssh-key/--hostname/--user-data` work — and `--user-data` is how the OSD layout and the monitor's address are stated (section 5).
 
 ```
 images/ceph/
-├── vm.yaml     the recipe: which builder, its arguments, what to record in the image
-└── README.md   this file
+├── vm.yaml                  the recipe: the tag, the Vmfile, the network
+├── Vmfile                   FROM ubuntu:24.04, the packages, the pins
+├── ceph-first-boot          installs MicroCeph and makes the cluster, on the VM
+├── ceph-first-boot.service  the oneshot unit that runs it
+├── defaults                 the OSD layout and the monitor's address
+├── 90-delonix               passwordless sudo for the `delonix` user
+└── README.md                this file
 ```
 
-The builder scripts stay in `scripts/appliances/`. `vm.yaml` selects the script
-by **name**; it never contains a path, so a `vm.yaml` cannot make your host run
-a file of its choosing.
+The check that proves it serves lives in
+[`scripts/appliances/verify-ceph.sh`](../../scripts/appliances/verify-ceph.sh),
+with the other appliance checks. It reads the pinned versions out of the
+`Vmfile` and `defaults`, so there is one copy of each.
 
 ## 1. What you need
 
 - `qemu-system-x86_64` with **KVM**, `qemu-img`, `cloud-localds` or `xorriso`, `curl`
 - ~6 GiB of RAM and 4 vCPUs for the build
 - 60 GiB disk ceiling — the deployed cluster's OSDs are files on this disk
+- network, for the Ubuntu archive during the build
 
-Build from a **checkout of this repository**: the builder is looked up as
-`scripts/appliances/build-<name>.sh` in the folder of `vm.yaml` or any folder
-above it. The base is assembled from an empty disk (`scratch-base.sh`,
-ADR-0110), not downloaded as a cloud image.
+The base is the published `delonix-vm-base:ubuntu-24.04`, pulled once and never
+rebuilt for this image (ADR-0147 D3). No floor is built here.
 
 ## 2. Build it
 
@@ -35,27 +40,40 @@ From the repository root:
 delonix vm image build -f images/ceph/vm.yaml
 ```
 
-Expect under half an hour (the build allows 30 minutes).
-
-**Note.** The cluster is bootstrapped on the **first boot of each VM**, not in
-this image. A cluster's identity is its fsid, its monitor keyring and its
+**Note.** The cluster is made on the **first boot of each VM**, not in this
+image. A cluster's identity is its fsid, its monitor keyring and its
 `client.admin` key; an image carrying them would hand every clone the same
-cluster and the same administrative key. The build refuses to publish a disk
-that contains a `ceph.conf` or an admin keyring.
+cluster and the same administrative key.
 
-Another release (MicroCeph is installed **by revision**, so a pin is a pin):
+### A VM from this image needs the snap store on its first boot
 
-```bash
-MICROCEPH_CHANNEL=tentacle/stable MICROCEPH_REVISION=1904 CEPH_RELEASE=20.2.1 \
-  delonix vm image build -f images/ceph/vm.yaml
-```
+MicroCeph is a snap, and a Vmfile's `RUN` and `INSTALL` are executed by
+`virt-customize` against the mounted filesystem, with **no systemd running**.
+snapd cannot install a snap there: a strict snap needs a seeded snapd and a
+mounted squashfs, and both need PID 1. So the image carries `snapd` and the
+unconfined `ceph-common` tools, and `ceph-first-boot` installs MicroCeph —
+**by revision**, so the channel's moving head cannot change what lands.
 
-The pinned default is MicroCeph revision 2136 — Ceph **19.2.3**, which is the
-release the Ceph provider's live evidence was gathered against
-(`reports/ceph-live/cluster-access.md`). The build **fails** if the Ubuntu
-archive's `ceph-common` is not that same release: the node's tools and the
-cluster must match, and `CEPH_APT_VERSION` holds the tools back when the
-archive moves on.
+Carrying the 123.5 MiB snap inside the image would remove that dependency. It
+is not done here: installing it offline needs the snap-revision assertion,
+which the public store does not serve by digest (measured on 2026-12-16: HTTP
+404). Without it the install would have to be `--dangerous`, which drops the
+snap's identity and defeats the pin.
+
+### The pins
+
+| What | Value | Where it is read from |
+|---|---|---|
+| MicroCeph | revision **2136**, `squid/stable`, `19.2.3+snapc58b401554`, released 2026-10-30 | `api.snapcraft.io`, 2026-12-16 |
+| Ceph | **19.2.3** | the release ADR-0081's live evidence covers (`reports/ceph-live/cluster-access.md`) |
+| `ceph-common` | `19.2.3-0ubuntu0.24.04.3`, noble-updates | the Ubuntu archive, 2026-12-16 |
+
+`tentacle/stable` (revision 1904, Ceph 20.2.1) is newer and is **not** what that
+evidence covers.
+
+The build **fails** if the archive's `ceph-common` is not 19.2.3: the node's
+tools and the cluster must be the same release, and `19.2.6` was already in
+`noble-proposed` on that date. The failure says what to do.
 
 ## 3. Check the result
 
@@ -81,8 +99,9 @@ identity creates a bucket, stores an object and reads it back:
 delonix vm create ceph1 --disk ceph-19.2.3 --wait
 ```
 
-The first boot takes a few minutes: it bootstraps the cluster, adds the OSDs,
-enables RGW and waits for the cluster to be usable. Watch it with
+The first boot takes a few minutes: it installs MicroCeph from the snap store,
+bootstraps the cluster, adds the OSDs, enables RGW and waits for the cluster to
+be usable. **It needs the network** (see section 2). Watch it with
 `delonix vm console ceph1`; it ends in a `DELONIX-CEPH-FIRSTBOOT-OK` summary
 naming the fsid, the monitor and the S3 endpoint.
 
@@ -146,7 +165,14 @@ That keyring is full administrative access to every pool, every CephFS and
 every S3 identity in the cluster. Move it as a secret, and do not leave it in a
 manifest.
 
-## 7. Publish it
+## 7. Another release
+
+The pin lives in two places that have to agree, both in the `Vmfile`: the
+`--revision` the first boot installs and the `ceph_release` the record names.
+Moving to Tentacle means changing both, and re-measuring that the archive's
+`ceph-common` is that release.
+
+## 8. Publish it
 
 ```bash
 delonix vm image push ceph-19.2.3 ghcr.io/ngolacloud/delonix-vm-appliances:<tag>
@@ -154,17 +180,24 @@ delonix vm image push ceph-19.2.3 ghcr.io/ngolacloud/delonix-vm-appliances:<tag>
 
 ## Troubleshooting
 
-- **`no builder 'ceph'`** — you are not inside a checkout of the
-  repository, or `scripts/appliances/build-ceph.sh` is missing.
-- **`builder … failed`** — the builder's own output is printed above that line;
-  the scratch directory is already removed.
-- **`ceph-common is 19.2.6, the snap carries 19.2.3`** — the Ubuntu archive
-  moved. Either move the snap pin, or set `CEPH_APT_VERSION` to the apt version
-  of 19.2.3.
+- **`ceph-common is 19.2.6, the pinned MicroCeph carries 19.2.3`** — the Ubuntu
+  archive moved past the snap. Either move the snap pin (section 7), or install
+  `ceph-common=<the apt version of 19.2.3>` in the `Vmfile`.
+- **`could not install microceph revision 2136`** — the VM's first boot could
+  not reach the snap store (section 2), or that revision was withdrawn. Check
+  the VM's network first; `snap info microceph` names the revisions that exist.
 - **`DELONIX-CEPH-FIRSTBOOT-FAIL only N GiB free on /var`** — the VM's disk is
   too small for the OSD files. Grow it, or lower
-  `CEPH_OSD_LOOP_COUNT`/`CEPH_OSD_LOOP_SIZE_GB`.
+  `CEPH_OSD_LOOP_COUNT`/`CEPH_OSD_LOOP_SIZE_GB` in `defaults`.
 - **`no IPv4 address to put the monitor on`** — the VM has no default route
   yet. Set `CEPH_MON_IP` (section 5).
-- **`No space left on device`** — see the disk figure in section 1; the scratch
-  directory is created next to your image store (`$DELONIX_ROOT`), not in `/tmp`.
+- **`revision 2136 carries Ceph X, the image was built for 19.2.3`** — the snap
+  store served a different release under that revision. Do not bootstrap a
+  cluster the node's tools do not match; re-measure and move both pins.
+- **the first boot never finishes** — `delonix vm console <name>` shows it, and
+  the whole log is `/var/log/delonix-ceph-first-boot.log` inside the VM. The
+  unit is `ceph-first-boot.service`; it is guarded by
+  `/etc/delonix/ceph/initialised` and will not run twice.
+- **`No space left on device` during the build** — see the disk figure in
+  section 1; the scratch directory is created next to your image store
+  (`$DELONIX_ROOT`), not in `/tmp`.
