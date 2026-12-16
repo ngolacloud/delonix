@@ -153,6 +153,61 @@
       ],
       "type": "object"
     },
+    "BuildStep": {
+      "additionalProperties": false,
+      "description": "`image: { build: { … } }` (ADR-0137 F4b) — «reusing `kind: Image`».\n\nThe fields are the ones `kind: Image`'s `BuildSpec` already carries and the\nexecution is `build::build_from_spec`, the same function `image::apply`\ncalls. A second build path would be a second set of answers to «what does\n`noCache` mean here», which is the kind of divergence this engine spends\nits tests preventing.\n\n`context` and `file` are resolved INSIDE the run's ephemeral workspace, so\na pipeline cannot build from a path on the node that the checked-out source\ndoes not contain.",
+      "properties": {
+        "buildArgs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "context": {
+          "default": null,
+          "description": "Relative to the run's workspace. Defaults to the workspace root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "default": null,
+          "description": "The build file, relative to `context`. Defaults the way\n`kind: Image` defaults it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "noCache": {
+          "default": false,
+          "type": "boolean"
+        },
+        "platform": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "description": "The tag the built image gets. `${commit}` is substituted with the\ncommit the run is building.",
+          "type": "string"
+        },
+        "target": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tag"
+      ],
+      "type": "object"
+    },
     "Buildpack": {
       "additionalProperties": false,
       "description": "`kind: Image`'s `build.buildpack` (ADR-0123 D1): the Cloud Native\nBuildpacks build a `kind: App` ran, moved to the Kind that owns «how an\nimage is made». The source is the build's `context` and the tag its `tag`;\nthe build itself is this module's, record and fingerprint included, so an\nApp converted under the same name is not rebuilt.",
@@ -6596,6 +6651,27 @@
       },
       "type": "object"
     },
+    "StepImage": {
+      "anyOf": [
+        {
+          "description": "`image: ghcr.io/x@sha256:…`",
+          "type": "string"
+        },
+        {
+          "description": "`image: { build: { … } }`",
+          "properties": {
+            "build": {
+              "$ref": "#/$defs/BuildStep"
+            }
+          },
+          "required": [
+            "build"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A step's `image:` — one of two shapes, which is why it is an enum and not\ntwo fields.\n\nThe ADR writes the build NESTED under `image:`\n(`image: { build: { tag, file } }`) rather than as a sibling `build:`, and\nthat is the shape built here: a step has one image, obtained one of two\nways, and two sibling fields would have made «both at once» expressible and\nthen needed a refusal for it.\n\n`untagged` is kept for SERIALIZING and for the published schema (which\nbecomes an `anyOf`, the honest description of a field with two shapes), and\n`Deserialize` is written by hand instead of derived.\n\nThe reason is a message, and it was found by the test below rather than\nreasoned about: with a derived untagged enum, `build: { tag: 'x', fil: D }`\nis refused with **«data did not match any variant of untagged enum\nStepImage»**. serde tries each variant, discards each variant's error, and\nreports only that nothing matched. An author who typed `fil` is told about\nan enum they never wrote and never learns which key is wrong.\n\nDeciding on the YAML shape first — a string is a reference, anything else\nis the build block — means the build block's own error is the one that\nreaches the author, naming the key."
+    },
     "StepSpec": {
       "additionalProperties": false,
       "description": "`deny_unknown_fields` on purpose: the richer step types of the ADR —\n`admit`, `publish`, `release` and `uses` — arrive with F4b and F7, and a\nbinary that silently ignored one would run a pipeline whose author believed\nit was admitting. Refused by name, like everything else here. `scan` is\nhere since F4a.",
@@ -6620,12 +6696,16 @@
           "type": "array"
         },
         "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "The image the step runs. D8: a digest in `attached`, a tag tolerated in\n`native`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The image the step runs: a REFERENCE, or a `build:` block that makes\none. D8: a digest in `attached`, a tag tolerated in `native` — a rule\nabout references, so it does not reach a build, which produces the\ndigest rather than naming it."
         },
         "name": {
           "type": "string"

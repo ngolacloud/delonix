@@ -22223,3 +22223,15 @@ msgstr "Pipeline '{name}', passo '{step}': admit.against é '{against}' — tem 
 
 msgid "Pipeline '{name}', step '{step}': a step is a scan or an admit, not both — they answer different questions and only one of them could report its verdict"
 msgstr "Pipeline '{name}', passo '{step}': um passo é um scan ou um admit, não os dois — respondem a perguntas diferentes e só um deles poderia reportar o seu veredicto"
+
+msgid "Pipeline '{name}', step '{step}': image.build.tag is empty — the built image needs a name to be scanned, admitted or run"
+msgstr "Pipeline '{name}', passo '{step}': image.build.tag está vazio — a imagem construída precisa de um nome para ser analisada, admitida ou corrida"
+
+msgid "Pipeline '{name}', step '{step}': image.build.{field} is '{path}' — it must be a relative path inside the run's workspace, without '..'"
+msgstr "Pipeline '{name}', passo '{step}': image.build.{field} é '{path}' — tem de ser um caminho relativo dentro do workspace da execução, sem '..'"
+
+msgid "Pipeline '{name}', step '{step}': {field} writes '{ph}', which this engine does not substitute — the ones it does: {known} (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': {field} escreve '{ph}', que este motor não substitui — os que substitui: {known} (ADR-0137 F4b)"
+
+msgid "built {tag} ({id})"
+msgstr "construída {tag} ({id})"
