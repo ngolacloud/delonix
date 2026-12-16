@@ -1808,6 +1808,13 @@ fn resolve_base(store: &VmImageStore, from: &str, built: &Built) -> Result<PathB
 /// copied into a scratch directory and moved by the guest's own shell. Deciding
 /// it here would have to guess — and guessing «a file path» for `COPY app.conf
 /// /etc` would have put a file named `etc` over a directory.
+///
+/// What lands is owned by root (`0:0`), as a Dockerfile's `COPY` without
+/// `--chown` leaves it. `--copy-in` keeps the HOST owner, so before this every
+/// copied file belonged to uid 1000 in the guest, and sudo then IGNORED a
+/// copied `/etc/sudoers.d/90-delonix` ("is owned by uid 1000, should be 0"):
+/// the `delonix` user had no sudo on the glpi image published on 2026-12-16
+/// (measured on the monitoring image built the same night).
 fn copy_ops(src: &std::path::Path, dst: &str, step: usize) -> Result<Vec<CustomizeOp>> {
     let q = super::remote::shell_quote;
     let dir_of = |d: &str| {
@@ -1825,28 +1832,46 @@ fn copy_ops(src: &std::path::Path, dst: &str, step: usize) -> Result<Vec<Customi
             .collect::<std::io::Result<Vec<_>>>()?;
         kids.sort();
         let mut ops = vec![CustomizeOp::RunCommand(format!("mkdir -p {}", q(&to)))];
-        ops.extend(kids.into_iter().map(|k| CustomizeOp::CopyIn(k, to.clone())));
+        let mut landed = Vec::new();
+        for k in kids {
+            if let Some(n) = k.file_name() {
+                landed.push(q(&format!(
+                    "{}/{}",
+                    to.trim_end_matches('/'),
+                    n.to_string_lossy()
+                )));
+            }
+            ops.push(CustomizeOp::CopyIn(k, to.clone()));
+        }
+        if !landed.is_empty() {
+            ops.push(CustomizeOp::RunCommand(format!(
+                "chown -R 0:0 {}",
+                landed.join(" ")
+            )));
+        }
         return Ok(ops);
-    }
-    if dst.ends_with('/') {
-        let to = dir_of(dst);
-        return Ok(vec![
-            CustomizeOp::RunCommand(format!("mkdir -p {}", q(&to))),
-            CustomizeOp::CopyIn(src.to_path_buf(), to),
-        ]);
     }
     let name = src
         .file_name()
         .ok_or_else(|| Error::Invalid(format!("COPY: bad source '{}'", src.display())))?
         .to_string_lossy()
         .into_owned();
+    if dst.ends_with('/') {
+        let to = dir_of(dst);
+        let landed = format!("{}/{name}", to.trim_end_matches('/'));
+        return Ok(vec![
+            CustomizeOp::RunCommand(format!("mkdir -p {}", q(&to))),
+            CustomizeOp::CopyIn(src.to_path_buf(), to),
+            CustomizeOp::RunCommand(format!("chown -R 0:0 {}", q(&landed))),
+        ]);
+    }
     let scratch = format!("/tmp/.delonix-copy-{step}");
     let landed = format!("{scratch}/{name}");
     Ok(vec![
         CustomizeOp::RunCommand(format!("mkdir -p {}", q(&scratch))),
         CustomizeOp::CopyIn(src.to_path_buf(), scratch.clone()),
         CustomizeOp::RunCommand(format!(
-            "if [ -d {d} ]; then mv -f {f} {d}/; else mkdir -p \"$(dirname {d})\" && mv -f {f} {d}; fi && rmdir {s}",
+            "chown -R 0:0 {f} && if [ -d {d} ]; then mv -f {f} {d}/; else mkdir -p \"$(dirname {d})\" && mv -f {f} {d}; fi && rmdir {s}",
             d = q(dst),
             f = q(&landed),
             s = q(&scratch),
@@ -2476,7 +2501,14 @@ mod tests {
             matches!(&ops[0], CustomizeOp::RunCommand(c) if c == "mkdir -p '/tmp/repo'"),
             "{ops:?}"
         );
-        let into: Vec<_> = ops[1..]
+        // The last op hands what landed to root, and names each entry that
+        // landed (not the directory, which may hold the guest's own files).
+        assert!(
+            matches!(ops.last(), Some(CustomizeOp::RunCommand(c))
+                if c == "chown -R 0:0 '/tmp/repo/README' '/tmp/repo/main'"),
+            "{ops:?}"
+        );
+        let into: Vec<_> = ops[1..ops.len() - 1]
             .iter()
             .map(|o| match o {
                 CustomizeOp::CopyIn(s, d) => (
@@ -2500,6 +2532,11 @@ mod tests {
             matches!(&ops[1], CustomizeOp::CopyIn(s, d) if s == &app && d == "/opt/bin"),
             "{ops:?}"
         );
+        assert!(
+            matches!(&ops[2], CustomizeOp::RunCommand(c) if c == "chown -R 0:0 '/opt/bin/app'"),
+            "{ops:?}"
+        );
+        assert_eq!(ops.len(), 3, "{ops:?}");
 
         // A file to a path: the guest decides, so a directory is never overwritten.
         let ops = copy_ops(&app, "/usr/local/bin/app", 5).unwrap();
@@ -2509,7 +2546,8 @@ mod tests {
         );
         match &ops[2] {
             CustomizeOp::RunCommand(c) => {
-                assert!(c.starts_with("if [ -d '/usr/local/bin/app' ]; then mv -f '/tmp/.delonix-copy-5/app' '/usr/local/bin/app'/;"), "{c}");
+                // Root owns it BEFORE it moves: `--copy-in` kept the host uid.
+                assert!(c.starts_with("chown -R 0:0 '/tmp/.delonix-copy-5/app' && if [ -d '/usr/local/bin/app' ]; then mv -f '/tmp/.delonix-copy-5/app' '/usr/local/bin/app'/;"), "{c}");
                 assert!(c.contains("else mkdir -p \"$(dirname '/usr/local/bin/app')\" && mv -f '/tmp/.delonix-copy-5/app' '/usr/local/bin/app';"), "{c}");
             }
             other => panic!("{other:?}"),
