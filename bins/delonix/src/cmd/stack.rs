@@ -2270,6 +2270,7 @@ fn apply(
         do_prune,
         None,
         super::gitops::Applier::Operator,
+        None,
     )
 }
 
@@ -2583,6 +2584,10 @@ fn refuse_invalid_graph(docs: &[manifest::ManifestDoc]) -> Result<()> {
 ///
 /// `by` says who applies: only a pull source's own pass may apply a manifest
 /// declaring a source whose passes land in this very stack (ADR-0021).
+///
+/// `provenance` is ADR-0137 D4 guard 3: a pass hands over the commit it
+/// resolved and the attestation it computed, and both go on the revision. A
+/// hand-run apply passes `None`, because there was no commit and no pass.
 #[allow(clippy::too_many_arguments)] // each argument is one flag of `stack apply`, `rollback` or the pass
 pub(crate) fn apply_docs(
     docs: &[manifest::ManifestDoc],
@@ -2593,6 +2598,7 @@ pub(crate) fn apply_docs(
     do_prune: bool,
     rollback_of: Option<u32>,
     by: super::gitops::Applier,
+    provenance: Option<super::revision::Provenance<'_>>,
 ) -> Result<()> {
     let stack = stack_name(path, stack_override);
     // One apply of a stack at a time (ADR-0088 A5). Two concurrent applies of the
@@ -2680,6 +2686,7 @@ pub(crate) fn apply_docs(
                     error: Some(&e.to_string()),
                     summary: counts,
                     rollback_of,
+                    provenance,
                 },
             );
         }
@@ -2710,6 +2717,7 @@ pub(crate) fn apply_docs(
                 error: None,
                 summary: counts,
                 rollback_of,
+                provenance,
             },
         );
     }
@@ -4436,6 +4444,7 @@ fn rollback(
         do_prune,
         Some(to),
         super::gitops::Applier::Operator,
+        None,
     )
 }
 
@@ -4485,7 +4494,13 @@ fn history(
         );
         return Ok(());
     }
-    let mut t = super::output::Table::new(&["REV", "WHEN", "RESULT", "MANIFEST", "CHANGES"]);
+    // COMMIT is ADR-0137 D4 guard 3, which wants «what is live, and from which
+    // commit» answerable from the node alone. A hand-run apply has none and
+    // prints `-`; the digests that commit carried come out whole under
+    // `-o json`, because one more column of 71-character references would wreck
+    // the table the way a registry error does.
+    let mut t =
+        super::output::Table::new(&["REV", "WHEN", "RESULT", "COMMIT", "MANIFEST", "CHANGES"]);
     for r in revs.iter().rev() {
         let changes = if r.summary.is_empty() {
             "-".to_string()
@@ -4529,10 +4544,27 @@ fn history(
                 None => "failed".to_string(),
             }
         };
+        // The attested count rides the COMMIT cell rather than taking a column
+        // of its own: it is only ever asked about alongside the commit, and an
+        // apply with no pinned digest says nothing instead of «0 of 0».
+        let commit = match &r.commit {
+            Some(c) => {
+                let short: String = c.chars().take(12).collect();
+                let pinned = r.images.len();
+                if pinned == 0 {
+                    short
+                } else {
+                    let ok = r.images.iter().filter(|a| a.attested()).count();
+                    format!("{short} ({ok}/{pinned})")
+                }
+            }
+            None => "-".to_string(),
+        };
         t.row(vec![
             r.number.to_string(),
             delonix_node::fmt_local_ts(r.ts),
             result,
+            commit,
             r.manifest.clone(),
             changes,
         ]);
@@ -6620,6 +6652,7 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
                 true,
                 None,
                 super::super::gitops::Applier::Operator,
+                None,
             )),
             1601
         );
