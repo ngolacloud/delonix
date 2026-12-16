@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use delonix_compute::RunOpts;
+use delonix_model::records::ImageAttestation;
 use delonix_model::{Error, Result};
 
 use super::gitops_git::{Git, SshFiles};
@@ -746,36 +747,6 @@ pub(crate) struct PassStatus {
     pub attested: Option<Vec<ImageAttestation>>,
     pub at_unix: u64,
     pub message: String,
-}
-
-/// One pinned image digest a commit named, and what the node knows about it.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ImageAttestation {
-    /// `Kind/name` of the document that named it — an operator reading an
-    /// unattested digest needs to know which workload carries it.
-    pub id: String,
-    /// The reference exactly as the commit wrote it.
-    pub image: String,
-    pub digest: String,
-    /// The release the record was published under, as `<namespace>/<release>`.
-    /// `None`: this node has no record of that digest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release: Option<String>,
-    /// The commit the release was built from — the answer D4 guard 3 wants.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit: Option<String>,
-    /// The pipeline that released it, as `<namespace>/<name>`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pipeline: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
-}
-
-impl ImageAttestation {
-    /// Whether the node answered for it.
-    pub fn attested(&self) -> bool {
-        self.release.is_some()
-    }
 }
 
 fn gitops_root(root: &Path) -> PathBuf {
@@ -2600,6 +2571,10 @@ fn pass(root: &Path, dir: &Path, rec: &SourceRecord) -> Outcome {
                     false,
                     None,
                     Applier::Pass,
+                    Some(super::revision::Provenance {
+                        commit: &commit,
+                        images: &attested,
+                    }),
                 ) {
                     Ok(()) => Outcome::Synced {
                         commit,
@@ -2633,6 +2608,10 @@ fn pass(root: &Path, dir: &Path, rec: &SourceRecord) -> Outcome {
                 false,
                 None,
                 Applier::Pass,
+                Some(super::revision::Provenance {
+                    commit: &commit,
+                    images: &attested,
+                }),
             )
         })
         .and_then(|()| super::stack::prune(&decision.prune));

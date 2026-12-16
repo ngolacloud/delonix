@@ -2982,6 +2982,14 @@
           "description": "The `GitOpsSource` to watch, as a BARE name — the spelling the ADR\nwrites, and deliberately not `propose.to`'s `GitOpsSource/<name>`: this\nfield names a source to read, while `propose.to` names a Kind and a\nname because a proposal has to say what sort of thing it is addressed\nto. It must resolve to the SAME source: observing one source while\nproposing to another is a run waiting on something it did not cause,\nwhich would go green or red for reasons that have nothing to do with it.",
           "type": "string"
         },
+        "soak": {
+          "default": null,
+          "description": "How long the plan must stay empty **continuously** before the run is\ngreen — ADR-0143's second mitigation, Kargo's `requiredSoakTime`.\n\nAbsent is zero, which is byte-for-byte the behaviour before this field:\ngreen at the first pass with an empty plan. With a value, the observer\nkeeps reading, and anything that is not «synced with an empty plan»\n**restarts** the window — that is what «continuously occupied» has to\nmean, and a soak that merely totalled up empty moments would go green\nfor a source that flapped.\n\nIt must be shorter than `timeout`, which bounds the whole wait: a soak\nat least as long as the window it lives in could never elapse inside it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "timeout": {
           "default": null,
           "description": "How long to wait for it. The run's own `safety.timeout` bounds the\nsteps; this bounds the wait after them.",
@@ -6777,6 +6785,14 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "produces": {
+          "default": null,
+          "description": "F4b: the artefact this step produced, as `<name>@${digest}` — the ADR's\nown spelling.\n\nA later step refers to it by writing the SAME token, and the engine\nresolves the whole thing to what the build actually produced. It is a\nreference to an artefact, not a string template: `${digest}` is never\nsubstituted into text, because `<name>@<the digest>` is not a reference\nthis node's image store can resolve — only the digest is.\n\nOnly beside `image: { build: … }`. A step that does not build produced\nno digest, so there is nothing for the name to stand for.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "publish": {
           "anyOf": [

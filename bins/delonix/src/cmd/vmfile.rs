@@ -1021,8 +1021,13 @@ pub(crate) fn build_parsed_with(
     let file_kernel = final_kernel_file(vf)
         .map(|f| read_kernel_file(context, f))
         .transpose()?;
-    let work_dir = std::env::temp_dir().join(format!("delonix-vmfile-{}", std::process::id()));
-    std::fs::create_dir_all(&work_dir)?;
+    // Removed when this function returns, by any path: a failed step returns
+    // through `?`, and each stage's disk is GiBs (a failed wazuh build left
+    // 2.5 GiB in /tmp, measured 2026-12-16).
+    let scratch = ScratchDir::new(
+        std::env::temp_dir().join(format!("delonix-vmfile-{}", std::process::id())),
+    )?;
+    let work_dir = scratch.path().to_path_buf();
     // Every stage's disk, by name, so `COPY --from=` can reach it. Unnamed
     // stages are not addressable and so are not kept — matching the Dockerfile
     // rule, and avoiding a directory that grows with every anonymous stage.
@@ -1266,7 +1271,7 @@ pub(crate) fn build_parsed_with(
             std::fs::rename(from, &to).or_else(|_| std::fs::copy(from, &to).map(|_| ()))?;
         }
     }
-    let _ = std::fs::remove_dir_all(&work_dir);
+    drop(scratch);
 
     let img = VmImage {
         name: tag.to_string(),
@@ -2349,6 +2354,28 @@ fn expand_tilde(p: &str) -> String {
 /// same and it is not obvious: this image becomes the read-only backing file
 /// of every VM made from it, so decompression speed is a runtime property, not
 /// a build one. zstd over zlib for that.
+/// A build's scratch directory, removed when it goes out of scope, whatever the
+/// exit path. It holds every stage's disk, so a build that fails half-way must
+/// not leave it behind.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new(path: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn finalize(work_dir: &std::path::Path, disk: &std::path::Path, compress: bool) -> Result<PathBuf> {
     if !compress {
         return Ok(disk.to_path_buf());
@@ -2659,6 +2686,22 @@ mod tests {
     fn instruction_before_from_is_an_error() {
         let e = parse("RUN echo oi\nFROM ubuntu:24.04\n").unwrap_err();
         assert!(e.to_string().contains("before any FROM"), "{e}");
+    }
+
+    #[test]
+    fn a_failed_build_leaves_no_scratch_dir_behind() {
+        // A step that fails returns through `?`; the stage disks it already
+        // wrote must go with it, not stay in /tmp (2.5 GiB per failed wazuh
+        // build, measured 2026-12-16).
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("delonix-vmfile-test");
+        let failing_build = |dir: PathBuf| -> Result<()> {
+            let scratch = ScratchDir::new(dir)?;
+            std::fs::write(scratch.path().join("stage-1.qcow2"), b"disk")?;
+            Err(Error::Invalid("a step failed".into()))
+        };
+        assert!(failing_build(dir.clone()).is_err());
+        assert!(!dir.exists(), "the scratch dir outlived a failed build");
     }
 
     #[test]

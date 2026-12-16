@@ -3,6 +3,48 @@
 
 use serde::{Deserialize, Serialize};
 
+/// One **pinned** image digest a commit named, and what the node knows about
+/// it — ADR-0143 D7's attestation.
+///
+/// It lives in the foundation because two persisted records carry it: the
+/// `GitOpsSource`'s pass status, where it answers "what did the last pass
+/// apply", and the stack revision (ADR-0019), where it answers the same about
+/// every apply that is still retained. Two copies of this shape would be two
+/// chances for the two answers to disagree.
+///
+/// An entry whose `release` is `None` is the **unattested** case: the digest was
+/// applied and this node holds no release record for it, which D7 says to record
+/// rather than refuse.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageAttestation {
+    /// `Kind/name` of the document that named it — an operator reading an
+    /// unattested digest needs to know which workload carries it.
+    pub id: String,
+    /// The reference exactly as the commit wrote it.
+    pub image: String,
+    pub digest: String,
+    /// The release the record was published under, as `<namespace>/<release>`.
+    /// `None`: this node has no record of that digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+    /// The commit the release was built from — the answer ADR-0137 D4 guard 3
+    /// wants from the node alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The pipeline that released it, as `<namespace>/<name>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+}
+
+impl ImageAttestation {
+    /// Whether the node answered for it.
+    pub fn attested(&self) -> bool {
+        self.release.is_some()
+    }
+}
+
 /// An L4 per-container firewall rule (shape from the Console UI). It is the
 /// CANONICAL type: persisted in the `Container` record and (de)serialized both on write
 /// (`POST .../firewall`) and on read (`GET .../firewall`). `delonix-sdn`

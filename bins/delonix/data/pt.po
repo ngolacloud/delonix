@@ -22017,8 +22017,8 @@ msgstr "Pipeline '{name}', passo '{step}': o caminho de cache '{path}' tem de se
 msgid "Pipeline '{name}', step '{step}': no image — a default runner image arrives with phase F7, so every step names its image"
 msgstr "Pipeline '{name}', passo '{step}': sem imagem — uma imagem de runner por omissão chega com a fase F7, por isso cada passo nomeia a sua imagem"
 
-msgid "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run) or judges an image (scan); building, admit and publish arrive with phase F4b"
-msgstr "Pipeline '{name}', passo '{step}': sem run — um passo corre um comando (image + run) ou julga uma imagem (scan); a construção, o admit e o publish chegam com a fase F4b"
+msgid "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run), builds one (image.build), or judges one (scan, admit, publish)"
+msgstr "Pipeline '{name}', passo '{step}': sem run — um passo corre um comando (image + run), constrói uma imagem (image.build) ou julga uma (scan, admit, publish)"
 
 msgid "Pipeline '{name}', step '{step}': the step's container would be named with {n} characters and a name takes at most 63 — shorten the pipeline or the step name"
 msgstr "Pipeline '{name}', passo '{step}': o contentor do passo ficaria com um nome de {n} caracteres e um nome leva no máximo 63 — encurta o nome da pipeline ou do passo"
@@ -22343,3 +22343,39 @@ msgstr "{kind} '{name}': campo desconhecido '{key}' no topo do documento (verifi
 
 msgid "{kind} '{name}': unknown field '{key}' in metadata (check the spelling)"
 msgstr "{kind} '{name}': campo desconhecido '{key}' em metadata (verifique a grafia)"
+
+msgid "Pipeline '{name}', step '{step}': produces '{produces}', but the step does not build an image — only a build makes a digest for a name to stand for (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': produces '{produces}', mas o passo não constrói nenhuma imagem — só uma construção faz um digest para um nome representar (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': produces is '{produces}' — it must be written '<name>{suffix}', the form a later step repeats to refer to it (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': produces é '{produces}' — tem de ser escrito '<nome>{suffix}', a forma que um passo posterior repete para lhe fazer referência (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': produces the artefact '{artefact}', which is not a name an image can be pushed under — lowercase letters, digits, '-', '_', '.' and '/' (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': produz o artefacto '{artefact}', que não é um nome sob o qual uma imagem possa ser empurrada — minúsculas, dígitos, '-', '_', '.' e '/' (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': {field} refers to '{artefact}', produced by step '{producer}', which this step does not need — add '{producer}' to its needs, or nothing orders the two (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': {field} refere '{artefact}', produzido pelo passo '{producer}', de que este passo não precisa — acrescente '{producer}' ao seu needs, ou nada ordena os dois (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': {field} refers to the artefact '{artefact}', which no step of this pipeline produces — a step that builds it writes `produces: {artefact}{suffix}` (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': {field} refere o artefacto '{artefact}', que nenhum passo deste pipeline produz — o passo que o constrói escreve `produces: {artefact}{suffix}` (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}': steps '{first}' and '{step}' both produce '{artefact}' — a name refers to ONE artefact, or a later step cannot say which it meant"
+msgstr "Pipeline '{name}': os passos '{first}' e '{step}' produzem ambos '{artefact}' — um nome refere UM artefacto, ou um passo posterior não consegue dizer qual queria"
+
+msgid "Pipeline '{name}': observe.soak is '{soak}' and observe.timeout is '{timeout}' — the soak must be shorter, or the wait it lives in ends before it can elapse (ADR-0143)"
+msgstr "Pipeline '{name}': observe.soak é '{soak}' e observe.timeout é '{timeout}' — o repouso tem de ser mais curto, ou a espera onde vive acaba antes de ele poder decorrer (ADR-0143)"
+
+msgid "and until it has stayed empty for {soak}s without interruption (ADR-0143)"
+msgstr "e até ter ficado vazio {soak}s sem interrupção (ADR-0143)"
+
+msgid "gitops/{ns}/{who} has no timer: the soak watches a state nothing is re-checking (sync.automated is false)"
+msgstr "gitops/{ns}/{who} não tem temporizador: o repouso vigia um estado que nada está a reverificar (sync.automated é false)"
+
+msgid "gitops/{who}: it stayed empty for {soak}s"
+msgstr "gitops/{who}: ficou vazio {soak}s"
+
+msgid "gitops/{who}: the plan is no longer empty — the soak restarts"
+msgstr "gitops/{who}: o plano já não está vazio — o repouso reinicia"
+
+msgid "pipeline/{ns}.{name}: gitops/{who} reached an empty plan but did not hold it for {soak}s within {timeout}s — empty for {held}s at the end, restarted {restarts} time(s)"
+msgstr "pipeline/{ns}.{name}: gitops/{who} chegou a um plano vazio mas não o segurou {soak}s dentro de {timeout}s — vazio {held}s no fim, reiniciado {restarts} vez(es)"
