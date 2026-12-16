@@ -83,3 +83,63 @@ rather than discovered.
 the public manifest, no tenant) · engine crates untouched ✅ (measured) · no silent failure ✅
 (a Kind without a typed spec is listed as such rather than omitted) · **new dependency ⚠️ —
 accepted deliberately, documented here, second exception after `ratatui`.**
+
+## Addendum 2026-12-16 — a generated schema still has to publish the closed sets
+
+The guarantee this ADR bought is that the schema cannot drift from the structs. It does not by
+itself buy that the schema says everything the structs know, and a sweep of the published file on
+2026-12-16 found where the gap falls: **a field whose value set is closed, held in a `match` or a
+`matches!`, is published as `"type": "string"` and nothing more.**
+
+The engine refuses each of them by name — `scope: netowrk`, `defaultPolicy: dney`, `action: alow`,
+`kind: hots` all fail, each with its own sentence naming the field and the value. But an editor
+validating the manifest against `docs/schema/v1/delonix.json` called every one of those fine, so
+the operator found out at apply. That is exactly the defect `cluster`'s `cni` paid for: `cni: cilum`
+validated as a string, and the operator learned it from DX-1701 after writing the manifest, which
+is why that field carries a `#[schemars(extend("enum" = …))]` literal and the guard
+`the_published_schema_offers_the_same_cni_values_as_the_code`.
+
+Eleven more fields had the same hole, **all of them on a security surface** — a firewall's
+direction, a default verdict, a rule's action, an alias's shape:
+
+| Definition | Field | Published set |
+|---|---|---|
+| `FwDocSpec` | `direction` | `ingress`, `egress` |
+| `FwDocSpec` | `scope` | `container`, `network`, `vm`, `systemcontainer` |
+| `FwDocSpec` | `defaultPolicy` | `allow`, `deny` |
+| `FwDocRule` | `proto` | `any`, `tcp`, `udp`, `icmp` |
+| `FwDocRule` | `action` | `allow`, `deny` |
+| `GatewayNatSpec` | `kind` | `snat`, `dnat` |
+| `GatewayNatSpec` | `protocol` | `tcp`, `udp` |
+| `GatewayPolicySpec` | `direction` | `ingress`, `egress` |
+| `GatewayPolicySpec` | `defaultPolicy` | `allow`, `deny` |
+| `GatewayPolicyRuleSpec` | `proto` | `any`, `tcp`, `udp` |
+| `GatewayPolicyRuleSpec` | `action` | `allow`, `deny` |
+| `GatewayAliasSpec` | `kind` | `host`, `network` |
+
+Each set is the one that field's own doc comment already named, and each was checked against the
+refusal that enforces it before being published — `apply_fw_doc`'s `matches!` for `scope` and
+`defaultPolicy`, the apply loop's `match` for `direction`, `policy::rule_of` for a rule's `action`
+and `proto`, `NatRule::validate` for the NAT `protocol`, `alias_kind` and `to_nat` for the two
+`kind`s. **Nothing changed in what the engine accepts.** This publishes what it already enforced.
+
+`GatewayRuleSpec.protocol` was deliberately LEFT OUT, and that is the point of checking each one
+against its refusal rather than against its doc comment: that field's own documentation says it is
+"never validated client-side against the full protocol list", so an enum there would be the
+schema refusing what the engine accepts.
+
+**`null` is in every optional field's set on purpose.** `schemars` emits `"type": ["string",
+"null"]` for an `Option`, and a validator requires `enum` and `type` to hold together, so an enum
+without `null` would make the schema refuse an explicitly empty `scope:` — which the engine reads
+as «absent, take the default». A schema that refuses what the engine accepts is worse than one
+that publishes nothing, so the absent case is published as a value.
+
+`the_published_schema_names_every_closed_set_of_the_firewall_and_the_gateway` is the table, and
+the table is the test: there is no reflection for this, so a dropped literal or a set that grows
+past its doc comment fails there. Beside it,
+`every_scope_the_schema_publishes_is_a_scope_the_engine_knows` asserts the direction that matters —
+every value the schema offers is one `apply_fw_doc` accepts — on the one of the eleven reachable
+without a store.
+
+Measured on 2026-12-16: `cargo test -p delonix-bin -- cmd::schema` **26 passed, 0 failed** (24
+before, 2 added), `the_published_schema_is_up_to_date_with_the_code` among them.

@@ -1562,6 +1562,178 @@ mod tests {
         );
     }
 
+    /// Every closed set of the firewall and the perimeter gateway is PUBLISHED
+    /// as an `enum`, not merely refused at apply time.
+    ///
+    /// The engine already refuses each of these by name — `scope: netowrk`,
+    /// `defaultPolicy: dney`, `action: alow`, `kind: hots` all fail, each with
+    /// its own sentence. What the schema published was `"type": "string"`, so
+    /// an editor validating the manifest called the typo fine and the operator
+    /// found out from the apply. That is the defect `cluster`'s `cni` paid for
+    /// in DX-1701 (`cni: cilum`), and
+    /// `the_published_schema_offers_the_same_cni_values_as_the_code` is the
+    /// guard that was added for it; these are the same hole in eleven more
+    /// fields, all of them on a SECURITY surface — a firewall direction, a
+    /// default verdict, a rule's action.
+    ///
+    /// The table is the test, because there is no reflection for it: a field
+    /// whose `#[schemars]` literal is dropped, or whose set gains a value the
+    /// doc comment does not name, fails here.
+    ///
+    /// `null` is in every optional field's set ON PURPOSE. `schemars` emits
+    /// `"type": ["string", "null"]` for an `Option`, and a validator requires
+    /// `enum` AND `type` to hold together — so an enum without `null` would
+    /// make the schema refuse an explicitly empty `scope:`, which the engine
+    /// accepts as "absent, take the default". A schema that refuses what the
+    /// engine accepts is worse than one that publishes nothing.
+    #[test]
+    fn the_published_schema_names_every_closed_set_of_the_firewall_and_the_gateway() {
+        // (definition, field, the values the field's own doc comment names)
+        let table: &[(&str, &str, &[serde_json::Value])] = &[
+            (
+                "FwDocSpec",
+                "direction",
+                &[
+                    serde_json::json!("ingress"),
+                    serde_json::json!("egress"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "FwDocSpec",
+                "scope",
+                &[
+                    serde_json::json!("container"),
+                    serde_json::json!("network"),
+                    serde_json::json!("vm"),
+                    serde_json::json!("systemcontainer"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "FwDocSpec",
+                "defaultPolicy",
+                &[
+                    serde_json::json!("allow"),
+                    serde_json::json!("deny"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "FwDocRule",
+                "proto",
+                &[
+                    serde_json::json!("any"),
+                    serde_json::json!("tcp"),
+                    serde_json::json!("udp"),
+                    serde_json::json!("icmp"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "FwDocRule",
+                "action",
+                &[
+                    serde_json::json!("allow"),
+                    serde_json::json!("deny"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayNatSpec",
+                "kind",
+                &[serde_json::json!("snat"), serde_json::json!("dnat")],
+            ),
+            (
+                "GatewayNatSpec",
+                "protocol",
+                &[
+                    serde_json::json!("tcp"),
+                    serde_json::json!("udp"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayPolicySpec",
+                "direction",
+                &[serde_json::json!("ingress"), serde_json::json!("egress")],
+            ),
+            (
+                "GatewayPolicySpec",
+                "defaultPolicy",
+                &[
+                    serde_json::json!("allow"),
+                    serde_json::json!("deny"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayPolicyRuleSpec",
+                "proto",
+                &[
+                    serde_json::json!("any"),
+                    serde_json::json!("tcp"),
+                    serde_json::json!("udp"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayPolicyRuleSpec",
+                "action",
+                &[
+                    serde_json::json!("allow"),
+                    serde_json::json!("deny"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayAliasSpec",
+                "kind",
+                &[serde_json::json!("host"), serde_json::json!("network")],
+            ),
+        ];
+        let schema = manifest_schema(None).unwrap();
+        for (defn, field, want) in table {
+            let got = schema["$defs"][defn]["properties"][field]["enum"]
+                .as_array()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{defn}.{field} publishes no enum — an editor validates a typo on a \
+                         security field as fine"
+                    )
+                });
+            assert_eq!(got, &want.to_vec(), "{defn}.{field}");
+        }
+    }
+
+    /// A value this schema publishes has to be one the engine accepts, or the
+    /// schema is a second authority that disagrees with the first. Proved
+    /// against the real `scope` refusal, the only one of the eleven reachable
+    /// without a store: every published value passes, and a typo on either
+    /// side of it does not.
+    #[test]
+    fn every_scope_the_schema_publishes_is_a_scope_the_engine_knows() {
+        let schema = manifest_schema(None).unwrap();
+        let published = schema["$defs"]["FwDocSpec"]["properties"]["scope"]["enum"]
+            .as_array()
+            .expect("scope publishes an enum")
+            .clone();
+        for v in &published {
+            // `null` is the absent case, which the engine reads as `container`.
+            let scope = v.as_str().unwrap_or("container");
+            assert!(
+                matches!(scope, "container" | "network" | "vm" | "systemcontainer"),
+                "the schema publishes scope '{scope}', which `apply_fw_doc` refuses"
+            );
+        }
+        for typo in ["netowrk", "containers", "systemContainer", "VM"] {
+            assert!(
+                !published.iter().any(|v| v.as_str() == Some(typo)),
+                "the schema must not publish '{typo}'"
+            );
+        }
+    }
+
     /// A Kind with two accepted spellings is an `anyOf` in the schema — a
     /// validator handles that, a human reading `explain` does not: the union has
     /// no `properties` of its own, so the answer came back EMPTY and
