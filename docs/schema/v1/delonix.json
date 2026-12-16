@@ -1,5 +1,24 @@
 {
   "$defs": {
+    "AdmitStep": {
+      "additionalProperties": false,
+      "description": "`admit: { image, against }` (ADR-0137 F4b).\n\n`against` names the Kind doing the judging and **not a choice among\npolicies**: `RuntimePolicy` is a node-wide singleton — `cmd/policy.rs`\nresolves it to one `<root>/policy.json`, and `SecurityPolicy` carries no\nname field at all, so there is nothing for a name to select. It is still\nrequired, and still checked for its form, because a step that wrote\n`against: NetworkPolicy/x` meant something this does not do.",
+      "properties": {
+        "against": {
+          "description": "`RuntimePolicy/<name>`. The prefix is the part that is enforced.",
+          "type": "string"
+        },
+        "image": {
+          "description": "The image to judge, resolved or pulled the way a `scan` step's is.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "against"
+      ],
+      "type": "object"
+    },
     "AppSpec": {
       "additionalProperties": false,
       "properties": {
@@ -6581,6 +6600,18 @@
       "additionalProperties": false,
       "description": "`deny_unknown_fields` on purpose: the richer step types of the ADR —\n`admit`, `publish`, `release` and `uses` — arrive with F4b and F7, and a\nbinary that silently ignored one would run a pipeline whose author believed\nit was admitting. Refused by name, like everything else here. `scan` is\nhere since F4a.",
       "properties": {
+        "admit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdmitStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "F4b: «the REAL admission, before any apply». Judges an image against\nthis node's runtime policy, through the same `gate::decide` the node\nAPI and the CRI share — so a pipeline cannot be told «admitted» by one\ncode path and «refused» by another at apply. Runs nothing, like `scan`."
+        },
         "cache": {
           "default": [],
           "items": {

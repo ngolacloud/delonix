@@ -308,9 +308,10 @@ fn preflight(root: &Path, namespace: &str, name: &str, spec: &PipelineSpec) -> R
     }
     let run_len = 8;
     for s in &spec.steps {
-        if s.scan.is_some() {
-            // Checked at apply by `pipeline::validate`; a scan step makes no Job,
-            // so the name-length rule below does not reach it.
+        if s.scan.is_some() || s.admit.is_some() {
+            // Checked at apply by `pipeline::validate`; neither a scan nor an
+            // admit step makes a Job, so the name-length rule below does not
+            // reach them.
             continue;
         }
         if s.image.is_none() {
@@ -663,6 +664,64 @@ fn scan_step(
         fail_on,
         feed: &feed,
     });
+    Ok((Some(img.id), verdict))
+}
+
+/// The `admit` step (ADR-0137 F4b): «the REAL admission, before any apply».
+///
+/// Judged by `policy::enforce`, which is the CLI's door onto `gate::decide` —
+/// **the single point `delonix-node-api` and `delonix-cri` already share**.
+/// Reusing it rather than re-deriving the rules is the whole value of the
+/// step: a pipeline that said «admitted» from its own copy of the rules and
+/// was then refused at apply would be worse than having no step at all,
+/// because it would be a green run that lied.
+///
+/// A node with NO runtime policy **refuses the step** instead of passing it.
+/// `enforce` is deliberately permissive there — «no policy = no ceiling» is
+/// right for a `container run`, which the operator typed — but a pipeline step
+/// whose entire purpose is to say «this image passed admission» cannot report
+/// success when nothing judged it. That is the accepted-then-meaningless shape
+/// this engine keeps removing, and here it would be printed as a pass.
+///
+/// `admit.against` names the Kind and not a choice: there is one
+/// `<root>/policy.json` per node and `SecurityPolicy` carries no name, so the
+/// verdict line prints the path that judged, which is the only honest answer
+/// to «admitted against what?».
+fn admit_step(
+    images: &delonix_oci::ImageStore,
+    root: &Path,
+    admit: &super::pipeline::AdmitStep,
+) -> Result<(Option<String>, std::result::Result<String, String>)> {
+    let img = match super::util::resolve_or_pull(images, &admit.image) {
+        Ok(img) => img,
+        Err(e) if is_refusal(&e) => return Ok((None, Err(refused(&e)))),
+        Err(e) => return Err(e),
+    };
+    if super::policy::load(root)?.is_none() {
+        return Ok((
+            Some(img.id),
+            Err(super::po::tf(
+                "no runtime policy on this node ({path}) — an admit step cannot report a pass when nothing judged the image (ADR-0137 F4b)",
+                &[("path", &super::policy::path(root).display().to_string())],
+            )),
+        ));
+    }
+    // The same request shape the node builds for a container run, so the
+    // pipeline's answer and the apply's answer come from one evaluation.
+    let req = super::policy::Request::container(&admit.image, false, false);
+    let verdict = match super::policy::enforce(root, "pipeline", &req) {
+        Ok(()) => Ok(super::po::tf(
+            "admitted by {path}",
+            &[("path", &super::policy::path(root).display().to_string())],
+        )),
+        // NOT `refused()`: that reads «refused before it ran», which is right
+        // for a step whose image could not be resolved and wrong for this one
+        // — the admission IS the step's work, and it ran. The policy's own
+        // text already names the rule that refused, which is the sentence the
+        // phase gate asks for.
+        Err(e) if is_refusal(&e) => Err(e.to_string()),
+        Err(e) => return Err(e),
+    };
     Ok((Some(img.id), verdict))
 }
 
@@ -1092,6 +1151,33 @@ fn execute(
         }
 
         let started = Instant::now();
+        if let Some(admit) = &step.admit {
+            let (image_id, verdict) = admit_step(&images, root, admit)?;
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let (status, reason, word) = match verdict {
+                Ok(summary) => (StepStatus::Succeeded, None, summary),
+                Err(why) => (StepStatus::Failed, Some(why.clone()), why),
+            };
+            println!("  {}: {word} ({} ms)", step.name, duration_ms);
+            log.push_str(&format!(
+                "== step {} (admit {}) ==\n{word}\n",
+                step.name, admit.image
+            ));
+            if status == StepStatus::Succeeded {
+                ok.insert(step.name.clone());
+            }
+            records.push(StepRecord {
+                name: step.name.clone(),
+                image: admit.image.clone(),
+                image_id,
+                status,
+                exit_code: None,
+                duration_ms,
+                cache: CacheUse::Miss,
+                reason,
+            });
+            continue;
+        }
         if let Some(scan) = &step.scan {
             let (image_id, verdict) = scan_step(&images, root, scan, now_unix())?;
             let duration_ms = started.elapsed().as_millis() as u64;

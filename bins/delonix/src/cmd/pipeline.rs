@@ -147,6 +147,12 @@ pub(crate) struct StepSpec {
     /// `image`, `run`, `cache` or `secretFiles`.
     #[serde(default)]
     pub(crate) scan: Option<ScanStep>,
+    /// F4b: «the REAL admission, before any apply». Judges an image against
+    /// this node's runtime policy, through the same `gate::decide` the node
+    /// API and the CRI share — so a pipeline cannot be told «admitted» by one
+    /// code path and «refused» by another at apply. Runs nothing, like `scan`.
+    #[serde(default)]
+    pub(crate) admit: Option<AdmitStep>,
 }
 
 /// `scan: { image, failOn }` (ADR-0137 D6).
@@ -165,6 +171,28 @@ pub(crate) struct ScanStep {
 fn scan_fail_on_high() -> String {
     "high".into()
 }
+
+/// `admit: { image, against }` (ADR-0137 F4b).
+///
+/// `against` names the Kind doing the judging and **not a choice among
+/// policies**: `RuntimePolicy` is a node-wide singleton — `cmd/policy.rs`
+/// resolves it to one `<root>/policy.json`, and `SecurityPolicy` carries no
+/// name field at all, so there is nothing for a name to select. It is still
+/// required, and still checked for its form, because a step that wrote
+/// `against: NetworkPolicy/x` meant something this does not do.
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AdmitStep {
+    /// The image to judge, resolved or pulled the way a `scan` step's is.
+    pub(crate) image: String,
+    /// `RuntimePolicy/<name>`. The prefix is the part that is enforced.
+    pub(crate) against: String,
+}
+
+/// The one Kind `admit.against` may name. A closed set of one, published, for
+/// the same reason every other closed set here is: a name outside it is a step
+/// whose author expected a different judgement.
+pub(crate) const ADMIT_AGAINST_KIND: &str = "RuntimePolicy";
 
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct ProposeSpec {
@@ -512,6 +540,24 @@ pub(crate) const PIPELINE_SPEC_FIELDS: &[&str] = &[
 
 /// Everything F1 refuses, in one pass, so that a document that cannot run never
 /// reaches a record. Each refusal names the decision it comes from.
+/// One document's spec problem, for `stack validate` (ADR-0069, addendum
+/// 2026-12-16).
+///
+/// Written in the same slice that added the `admit` step, on purpose:
+/// `validate` ran no spec validator at all until that addendum, and adding
+/// refusals a `validate` cannot see would be repeating the defect it closed.
+/// Parses and then runs the same `validate` the apply runs, so the two cannot
+/// answer differently.
+pub(crate) fn spec_problem(doc: &ManifestDoc) -> Option<String> {
+    let spec: PipelineSpec = match super::manifest::spec_of(doc) {
+        Ok(s) => s,
+        Err(e) => return Some(e.to_string()),
+    };
+    validate(&doc.metadata.name, &spec)
+        .err()
+        .map(|e| e.to_string())
+}
+
 pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
     let invalid = |msg: String| -> Error { Error::Invalid(msg) };
 
@@ -628,6 +674,52 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
                 return Err(invalid(super::po::tf(
                     "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)",
                     &[("name", name), ("step", &s.name), ("image", &scan.image)],
+                )));
+            }
+        }
+
+        // F4b — an admit step runs nothing either, and the same four fields
+        // are refused for the same reason: an author who wrote `run:` beside
+        // `admit:` believed something would run.
+        if let Some(admit) = &s.admit {
+            let extra = [
+                ("image", s.image.is_some()),
+                ("run", s.run.is_some()),
+                ("cache", !s.cache.is_empty()),
+                ("secretFiles", !s.secret_files.is_empty()),
+            ];
+            if let Some((field, _)) = extra.iter().find(|(_, set)| *set) {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': an admit step runs nothing — drop '{field}' (its image is admit.image)",
+                    &[("name", name), ("step", &s.name), ("field", field)],
+                )));
+            }
+            if s.scan.is_some() {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': a step is a scan or an admit, not both — they answer different questions and only one of them could report its verdict",
+                    &[("name", name), ("step", &s.name)],
+                )));
+            }
+            // `against` names the Kind that judges. The name after the slash
+            // selects NOTHING — `RuntimePolicy` is a node-wide singleton and
+            // `SecurityPolicy` has no name field — but the Kind is enforced,
+            // because `against: NetworkPolicy/x` is a step whose author
+            // expected a judgement this does not make.
+            let kind = admit.against.split('/').next().unwrap_or("");
+            if kind != ADMIT_AGAINST_KIND || !admit.against.contains('/') {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': admit.against is '{against}' — it must name RuntimePolicy, as RuntimePolicy/<name> (ADR-0137 F4b)",
+                    &[
+                        ("name", name),
+                        ("step", &s.name),
+                        ("against", &admit.against),
+                    ],
+                )));
+            }
+            if spec.mode == Mode::Attached && !admit.image.contains("@sha256:") {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)",
+                    &[("name", name), ("step", &s.name), ("image", &admit.image)],
                 )));
             }
         }
@@ -1127,6 +1219,91 @@ mod tests {
         ))
         .unwrap();
         validate("web", &native).expect("a tag is tolerated in native");
+    }
+
+    /// F4b: «the REAL admission, before any apply». The step is judged by the
+    /// node's own `gate::decide`, which is the point `delonix-node-api` and
+    /// `delonix-cri` already share — a pipeline that said «admitted» from its
+    /// own copy of the rules and was then refused at apply would be a green
+    /// run that lied.
+    #[test]
+    fn an_admit_step_is_judged_by_the_node_and_takes_only_what_it_reads() {
+        let with = |step: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: a, {step} }}]\n  propose: {{ to: GitOpsSource/production }}\n"
+            ))
+        };
+        // The shape the ADR writes.
+        let ok =
+            with("admit: { image: 'web@sha256:aa', against: RuntimePolicy/production }").unwrap();
+        validate("web", &ok).unwrap();
+        let a = ok.steps[0].admit.as_ref().unwrap();
+        assert_eq!(a.image, "web@sha256:aa");
+        assert_eq!(a.against, "RuntimePolicy/production");
+
+        // `against` names the KIND, and the Kind is enforced even though the
+        // name after it selects nothing: `RuntimePolicy` is a node-wide
+        // singleton and `SecurityPolicy` has no name field, so a step saying
+        // `NetworkPolicy/x` expected a judgement this does not make.
+        for bad in ["NetworkPolicy/x", "RuntimePolicy", "production", ""] {
+            let s = with(&format!(
+                "admit: {{ image: 'web@sha256:aa', against: '{bad}' }}"
+            ))
+            .unwrap();
+            let e = validate("web", &s)
+                .expect_err(&format!("against '{bad}' has to be refused"))
+                .to_string();
+            assert!(e.contains("RuntimePolicy"), "names what it must be: {e}");
+        }
+
+        // An admit step runs nothing, so what only a running step reads is
+        // refused by name rather than ignored — the same rule `scan` carries.
+        for (field, extra) in [
+            ("image", "image: alpine"),
+            ("run", "run: echo ok"),
+            ("cache", "cache: ['/x']"),
+            ("secretFiles", "secretFiles: ['t']"),
+        ] {
+            let s = with(&format!(
+                "admit: {{ image: 'web@sha256:aa', against: RuntimePolicy/p }}, {extra}"
+            ))
+            .unwrap();
+            let e = validate("web", &s)
+                .expect_err(&format!("'{field}' beside admit has to be refused"))
+                .to_string();
+            assert!(e.contains(field), "names the field to drop: {e}");
+        }
+
+        // A step is one or the other: both would have two verdicts and one
+        // record to report them in.
+        let both = with(
+            "admit: { image: 'web@sha256:aa', against: RuntimePolicy/p }, scan: { image: 'web@sha256:aa' }",
+        )
+        .unwrap();
+        let e = validate("web", &both).unwrap_err().to_string();
+        assert!(e.contains("not both"), "says they are exclusive: {e}");
+
+        // D8 reaches it like every other step: a tag in `attached` is refused.
+        let tagged = spec_of_yaml(
+            "  mode: attached\n  source: { url: 'file:///r', ref: refs/heads/main }\n  steps: [{ name: a, admit: { image: 'web:1', against: RuntimePolicy/p } }]\n  propose: { to: GitOpsSource/production }\n  forge: { kind: github, statusRef: Secret/f }\n",
+        )
+        .unwrap();
+        let e = validate("web", &tagged).unwrap_err().to_string();
+        assert!(e.contains("digest"), "D8 reaches an admit step too: {e}");
+    }
+
+    /// An unknown key inside `admit:` is refused rather than ignored, like
+    /// every other block here — an author who wrote `agains:` believed they
+    /// had named the policy.
+    #[test]
+    fn an_unknown_key_inside_admit_is_refused() {
+        let e = spec_of_yaml(
+            "  mode: native\n  source: { url: 'file:///r', ref: refs/heads/main }\n  steps: [{ name: a, admit: { image: 'x', agains: RuntimePolicy/p } }]\n  propose: { to: GitOpsSource/production }\n",
+        )
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("agains"), "names the unknown key: {e}");
     }
 
     /// D5: `secretEnv` is refused BY NAME, so the message says what to write

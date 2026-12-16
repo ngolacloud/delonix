@@ -646,3 +646,81 @@ still validates (`stack validate: OK — 2 document(s)`); the regenerated schema
 the two `enum` arrays and the two descriptions. This closes no phase of its own — it is the field
 hygiene F4b builds on, and F4b (`building`, `admit`, `publish by digest`, the append-only release
 record) is still to build.
+
+## Addendum 2026-12-16 — F4b, first part: the `admit` step
+
+### Why this and not F5
+
+ADR-0143 placed F5 first, and building it showed that order is impossible. `pipeline_run.rs` says
+so in the engine's own output: a successful run prints «nothing was proposed to {to}: **the release
+record arrives with phase F4**». F5 waits until what a run proposed has been applied; a run
+proposes nothing until F4b writes the release record, so F5 would be a wait on an event that cannot
+occur.
+
+Inside F4b the parts are ordered too. `release` names a digest that `publish by digest` produces
+from what `image: {build}` built, so the record is last of the three, not first. **`admit` is the
+one part with no such dependency**: it judges an image reference that already exists. So F4b starts
+there.
+
+ADR-0143's D5 is right about the property — a pipeline that proposes and cannot tell whether it
+landed is not a GitOps pipeline — and wrong about the build order. The property arrives with F5;
+F5 arrives after the release record.
+
+### What `admit` is
+
+`admit: { image, against }`, and the phase gate's sentence is the whole specification: «a step
+whose image fails admission does not run and says which rule refused it».
+
+It is judged by `policy::enforce`, the CLI's door onto `gate::decide` — **the single point
+`delonix-node-api` and `delonix-cri` already share**. Reusing it rather than re-deriving the rules
+is the entire value of the step. A pipeline that said «admitted» from its own copy of the rules and
+was then refused at apply would be worse than having no step at all, because it would be a green
+run that lied. This is the same reasoning D2 and D5 used to pay no new code: the Job, the secret
+projection and now the admission are each borrowed whole.
+
+Like `scan`, an `admit` step runs nothing, so `image`, `run`, `cache` and `secretFiles` beside it
+are refused by name. A step may be a `scan` or an `admit` and not both: two verdicts and one
+`StepRecord` to report them in.
+
+### A node with no policy FAILS the step
+
+`enforce` is permissive when the node has no policy — «no policy = no ceiling» — and that is right
+for a `container run`, which an operator typed. It is wrong here. A step whose entire purpose is to
+say «this image passed admission» must not report success when **nothing judged it**. That is the
+accepted-then-meaningless shape this engine keeps removing, and on this path it would be printed as
+a pass and recorded as one.
+
+### `against` names the Kind, not a choice — measured
+
+The ADR's example writes `against: RuntimePolicy/production`, which reads as a selection. It is
+not one, and the code says why: `cmd/stack.rs` calls `RuntimePolicy` «a node-wide singleton — the
+document's name never selects among several, there is only ever `<root>/policy.json`», and
+`SecurityPolicy` in `delonix-security` **carries no name field at all**.
+
+So there is nothing for the name after the slash to select. Two honest options were available —
+refuse `against` entirely, or pretend the name selects — and both are wrong. What is built instead:
+the **Kind** is enforced (`against: NetworkPolicy/x` is refused, because its author expected a
+judgement this does not make), the name is accepted and selects nothing, and the verdict line
+prints **the path that judged**, which is the only truthful answer to «admitted against what?».
+
+Recording the policy's name at apply, so `against` could select, is a real follow-up and is **not**
+done here. It would change what `kind: RuntimePolicy` means on a node, which is more than a step
+needs.
+
+### `stack validate` sees these refusals
+
+Written in this slice on purpose. ADR-0069's addendum of the same day closed the door through which
+`validate` ran no spec validator at all, and explicitly left «Kinds whose validation lives inside
+their apply» outside the probe. `kind: Pipeline` was one of them, so the three refusals above would
+have been invisible from `validate` and visible only from `plan`.
+
+Adding refusals that `validate` cannot see would be repeating the defect that addendum closed in
+the same week. `pipeline::spec_problem` parses and runs the same `validate` the apply runs, and
+`spec_problem_of` gains the `k::PIPELINE` arm. Measured: all three refusals now answer rc=1 from
+**both** `stack validate` and `stack plan`, the valid document rc=0 from both, and the 49 manifests
+under `examples/` stay clean.
+
+### Measured
+
+`cmd::pipeline` 26 passed (24 before). The published example gains the step, with its `needs`
+rewired so a refused scan or admission skips what follows.
