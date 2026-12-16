@@ -4,7 +4,7 @@
 #
 #   build-freepbx.sh
 #
-# Same shape as build-glpi.sh: a cloud image, one provisioning script run once
+# Same shape as build-monitoring.sh: a cloud image, one provisioning script run once
 # inside QEMU, a guest-reported verdict, a read-back before publishing.
 #
 # FreePBX has no release tarball: the vendor's supported path is its own
@@ -127,7 +127,7 @@ fi
 #  Read back what is actually inside
 # --------------------------------------------------------------------------
 export LIBGUESTFS_BACKEND=${LIBGUESTFS_BACKEND:-direct}
-# See build-glpi.sh: supermin needs a readable host kernel.
+# See build-monitoring.sh: supermin needs a readable host kernel.
 if [ -z "${SUPERMIN_KERNEL:-}" ] && [ ! -r "/boot/vmlinuz-$(uname -r)" ]; then
   for k in $(ls -1r /boot/vmlinuz-* 2>/dev/null); do
     v=${k#/boot/vmlinuz-}

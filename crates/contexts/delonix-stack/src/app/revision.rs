@@ -73,6 +73,20 @@ pub struct Revision {
     /// tell that the second was a deliberate step backwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback_of: Option<u32>,
+    /// The git commit a GitOps pass applied — ADR-0137 D4 guard 3, which wants
+    /// "what is live, and from which commit" answerable **from the node alone**.
+    ///
+    /// `None` for a hand-run `stack apply`: there was no commit. The
+    /// `GitOpsSource`'s own status carries the commit of the LAST pass; this
+    /// carries it for every apply the retention still holds, which is what makes
+    /// "when did that digest arrive" answerable at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The pinned image digests this apply put on the node, each with the
+    /// release record that answered for it — or none, for the unattested case
+    /// ADR-0143 D7 says to record rather than refuse.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<delonix_model::records::ImageAttestation>,
 }
 
 /// `<root>/stacks/<stack>/revisions`.
@@ -136,6 +150,21 @@ pub struct Outcome<'a> {
     pub summary: std::collections::BTreeMap<String, usize>,
     /// The revision this one replayed, for a `stack rollback`.
     pub rollback_of: Option<u32>,
+    /// The commit a GitOps pass applied, and the pinned digests it carried.
+    /// Empty for a hand-run apply (ADR-0137 D4 guard 3).
+    pub provenance: Option<Provenance<'a>>,
+}
+
+/// What a GitOps pass knows about the commit it is applying — the subject of
+/// ADR-0137 D4 guard 3.
+///
+/// Borrowed rather than owned because the pass already holds both: the commit it
+/// resolved and the attestation it computed before planning. Copying them to
+/// record them would be a second place for them to drift.
+#[derive(Clone, Copy, Debug)]
+pub struct Provenance<'a> {
+    pub commit: &'a str,
+    pub images: &'a [delonix_model::records::ImageAttestation],
 }
 
 /// Records one revision. **Best-effort and infallible by design.**
@@ -152,6 +181,7 @@ pub fn record(root: &Path, stack: &str, rendered: &str, what: Outcome<'_>) {
         error,
         summary,
         rollback_of,
+        provenance,
     } = what;
     let d = dir(root, stack);
     if std::fs::create_dir_all(&d).is_err() {
@@ -197,6 +227,8 @@ pub fn record(root: &Path, stack: &str, rendered: &str, what: Outcome<'_>) {
         }),
         summary,
         rollback_of,
+        commit: provenance.map(|p| p.commit.to_string()),
+        images: provenance.map(|p| p.images.to_vec()).unwrap_or_default(),
     };
     // The manifest goes FIRST: a header on disk claims a revision exists, so
     // writing it before its content would leave `history show` pointing at
@@ -288,6 +320,7 @@ mod tests {
                 error: None,
                 summary: Default::default(),
                 rollback_of: None,
+                provenance: None,
             },
         );
         let l = list(root, "s");
@@ -313,6 +346,7 @@ mod tests {
                 error: Some("boom"),
                 summary: Default::default(),
                 rollback_of: None,
+                provenance: None,
             },
         );
         let l = list(root, "s");
@@ -338,6 +372,7 @@ mod tests {
                     error: None,
                     summary: Default::default(),
                     rollback_of: None,
+                    provenance: None,
                 },
             );
         }
@@ -370,6 +405,7 @@ mod tests {
                 error: None,
                 summary: Default::default(),
                 rollback_of: None,
+                provenance: None,
             },
         );
         assert!(
@@ -400,6 +436,7 @@ mod tests {
                             error: None,
                             summary: Default::default(),
                             rollback_of: None,
+                            provenance: None,
                         },
                     )
                 });
@@ -411,5 +448,115 @@ mod tests {
         nums.sort_unstable();
         nums.dedup();
         assert_eq!(nums.len(), 8, "two writers claimed the same number");
+    }
+
+    /// ADR-0137 D4 guard 3: «what is live, and from which commit» answerable
+    /// from the node alone. A pass's revision carries the commit and the
+    /// attestation; a hand-run apply carries neither, and the record does not
+    /// pretend otherwise — the two fields are OMITTED rather than written as
+    /// null and an empty list, so an old revision and a hand-run one read the
+    /// same way.
+    #[test]
+    fn a_passs_revision_carries_the_commit_and_what_it_attested() {
+        use delonix_model::records::ImageAttestation;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let images = vec![
+            ImageAttestation {
+                id: "Container/web".into(),
+                image: "registry.internal/apps/web@sha256:ab12".into(),
+                digest: "sha256:ab12".into(),
+                release: Some("production/web".into()),
+                commit: Some("abc1234def56".into()),
+                pipeline: Some("production/web".into()),
+                run_id: Some("r-00007".into()),
+            },
+            ImageAttestation {
+                id: "Container/api".into(),
+                image: "registry.internal/apps/api@sha256:cd34".into(),
+                digest: "sha256:cd34".into(),
+                release: None,
+                commit: None,
+                pipeline: None,
+                run_id: None,
+            },
+        ];
+        record(
+            root,
+            "s",
+            "a: 1\n",
+            Outcome {
+                manifest_path: "m.yaml",
+                ok: true,
+                error: None,
+                summary: Default::default(),
+                rollback_of: None,
+                provenance: Some(Provenance {
+                    commit: "f00dbabe1234",
+                    images: &images,
+                }),
+            },
+        );
+        record(
+            root,
+            "s",
+            "a: 2\n",
+            Outcome {
+                manifest_path: "m.yaml",
+                ok: true,
+                error: None,
+                summary: Default::default(),
+                rollback_of: None,
+                provenance: None,
+            },
+        );
+
+        let l = list(root, "s");
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].commit.as_deref(), Some("f00dbabe1234"));
+        assert_eq!(l[0].images.len(), 2);
+        assert!(l[0].images[0].attested());
+        assert_eq!(l[0].images[0].commit.as_deref(), Some("abc1234def56"));
+        assert!(!l[0].images[1].attested(), "the unattested one is KEPT");
+
+        assert_eq!(l[1].commit, None, "a hand-run apply has no commit");
+        assert!(l[1].images.is_empty());
+
+        // Omitted, not null: the second revision's JSON must not carry the keys
+        // at all, so «no pass» and «a pass that attested nothing» stay apart.
+        let raw = std::fs::read_to_string(dir(root, "s").join("0002.json")).unwrap();
+        assert!(!raw.contains("commit"), "{raw}");
+        assert!(!raw.contains("images"), "{raw}");
+        let raw = std::fs::read_to_string(dir(root, "s").join("0001.json")).unwrap();
+        assert!(raw.contains("\"commit\": \"f00dbabe1234\""), "{raw}");
+        assert!(raw.contains("Container/api"), "{raw}");
+    }
+
+    /// A FAILED apply records its provenance too: after an incident the question
+    /// is what the machine was asked to do, and «which commit asked» is the
+    /// first half of that.
+    #[test]
+    fn a_failed_pass_still_records_which_commit_asked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        record(
+            root,
+            "s",
+            "a: 1\n",
+            Outcome {
+                manifest_path: "m.yaml",
+                ok: false,
+                error: Some("the registry refused it"),
+                summary: Default::default(),
+                rollback_of: None,
+                provenance: Some(Provenance {
+                    commit: "f00dbabe1234",
+                    images: &[],
+                }),
+            },
+        );
+        let l = list(root, "s");
+        assert_eq!(l[0].commit.as_deref(), Some("f00dbabe1234"));
+        assert!(!l[0].ok);
     }
 }

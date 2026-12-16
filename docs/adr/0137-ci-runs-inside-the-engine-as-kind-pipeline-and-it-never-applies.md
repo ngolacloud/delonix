@@ -1211,3 +1211,186 @@ The schema publishes
 
 `produces:` with `${digest}`; guard 3's write into the revision history; a soak time before promotion.
 Then F6, still gated on the egress spike, and F7.
+
+## Addendum 2026-12-16, part nine — guard 3, written into the revision history
+
+D4 guard 3 wants «what is live, and from which commit» answerable **from the node alone**. Part six
+built the reading half for releases and part eight built the attestation; what was still missing is
+the half that makes the answer survive the next pass.
+
+### Why the pass status was not enough
+
+A `GitOpsSource`'s status holds **one** pass. The next reconcile overwrites it, so «when did that
+digest arrive» had no answer the moment a second pass ran — and a second pass runs every interval.
+The stack revision history (ADR-0019) is the record that already keeps one entry per apply, with
+retention, so guard 3's write belongs there and nowhere new. No new state, which is what ADR-0019
+asks of anything that wants to be a record.
+
+### One type, in the foundation
+
+`ImageAttestation` moved from the CLI into `delonix-model::records`, because two persisted records
+now carry it: the pass status and the revision. Two copies of that shape would be two chances for the
+two answers to disagree about the same digest. The move is also the only one the layer table allows
+— `delonix-stack` is a context and may not reach the state adapter where `ReleaseRecord` lives, so
+the shared shape has to sit in the foundation both can see.
+
+### What a revision carries now
+
+`commit` and `images`, both **omitted** from the JSON when there is nothing to say. A hand-run
+`stack apply` has no commit and no pass, and its revision reads exactly like one written before these
+fields existed — which is the point: «no pass» and «a pass that attested nothing» must not collapse
+into the same record. A **failed** apply records them too, for the reason ADR-0019 already gives
+about failures: after an incident the question is what the machine was asked to do, and «which commit
+asked» is the first half of that.
+
+The pass hands them over as a borrowed `Provenance`, not a copy. It already holds the commit it
+resolved and the attestation it computed before planning; copying both to record them would be a
+second place for them to drift.
+
+### `stack history` gains one column
+
+`COMMIT`, with the attested count folded into the same cell — `c9ddfdc3dc85 (1/2)`. The count rides
+the commit rather than taking a column of its own because it is only ever asked about alongside it,
+and an apply with no pinned digest says nothing instead of «0 of 0». A hand-run apply prints `-`.
+
+The digests themselves stay out of the table and come out whole under `-o json`, for the reason the
+error column already documents: one more column of 71-character references wrecks the table to carry
+one cell.
+
+### Measured
+
+Proved live in the same isolated `DELONIX_ROOT` as part eight, with one release record planted:
+
+```
+$ delonix stack history --name gitops.default.prod
+REV   WHEN                  RESULT                        COMMIT               …   CHANGES
+1     2026-12-16 21:20:52   failed: registry error: …     c9ddfdc3dc85 (1/2)   …   2 create
+```
+
+* the revision of a pass carries the commit **and** `1/2` — one of the two pinned digests attested;
+* `-o json` carries each digest with its release, the commit it was built from and the run that
+  published it, and the unattested one with none of those;
+* a hand-run `delonix apply` on the same node prints `-` in `COMMIT`, and its revision JSON carries
+  neither key.
+
+`delonix-stack`'s revision tests 7 passed (5 before, 2 added). One of the two asserts on the **bytes**
+of the record rather than the parsed struct, because `skip_serializing_if` is the whole mechanism
+keeping «no pass» and «nothing attested» apart and a parsed `None` cannot tell them apart.
+
+A `cargo build` does **not** compile `#[cfg(test)]` call sites: the ninth argument broke one inside
+`stack.rs`'s own tests and only `cargo clippy --all-targets` found it.
+
+### What remains, restated again
+
+`produces:` with `${digest}`, and a soak time before promotion. Then F6, still gated on the egress
+spike, and F7.
+
+## Addendum 2026-12-16, part ten — `produces:` with `${digest}`, and what it is NOT
+
+The ADR's own example has had this in it since the beginning:
+
+```yaml
+    - name: build
+      image: { build: { tag: "web:${commit}", file: Delonixfile } }
+      produces: web@${digest}
+
+    - name: scan
+      needs: [build]
+      scan: { image: web@${digest}, failOn: high }
+```
+
+Both lines were refused by name until now. This builds them.
+
+### It is a reference, not a template
+
+`${digest}` is **not substituted into text**, and that is a decision rather than an omission.
+Measured: this node's image store resolves a tag or an id, and `web@sha256:<id>` is **neither** — the
+`@` form a registry uses names a *manifest* digest, while a local build has produced a *config*
+digest, and `ImageStore::resolve` strips `sha256:` only from the front of the whole string. A
+textual substitution would therefore have produced a reference that cannot resolve, and the author
+would have been told «no such image» about a feature that had in fact arrived.
+
+So `<name>@${digest}` is one token: a **reference to a produced artefact**, which the engine resolves
+in full to the identifier that does resolve. `produced_artefact` requires the whole text to be the
+token — `web@${digest}:1` and `web:${digest}` are an author writing something else, and come back as
+unsubstituted-placeholder refusals exactly as before.
+
+`publish.to` is deliberately **not** exempt. It is a registry reference, not a local one, and an
+artefact name says nothing about where the image should be pushed.
+
+### Four rules, each refusing by name
+
+1. **Only a build may produce.** A `scan`, an `admit`, a plain `run:` step and a step naming an image
+   reference made no digest, so there is nothing for the name to stand for.
+2. **The form is `<name>@${digest}`**, and the name must be one an image can be pushed under —
+   lowercase, digits, `-`, `_`, `.`, `/`. A name that cannot become a repository is a name that
+   cannot leave the node, and refusing it here is cheaper than refusing it at `publish`.
+3. **One name, one artefact.** Two producing steps leave a later step unable to say which it meant.
+4. **The producer must be in the transitive `needs`.** `needs` is the only thing that orders steps,
+   so «produced somewhere in this pipeline» is not enough. Declaring the producer *later in the
+   document* is fine — the order of the list is not the order of the run — and there is a test for
+   that, because it is the case a reader expects to be refused and should not be.
+
+### The check that was written and then removed
+
+A fifth rule was written first: a step may not refer to its **own** artefact, because the digest does
+not exist until the step has run. It cannot fire. `produces:` requires a build, and a build is
+already refused beside `scan:`, `admit:`, `publish:` and an `image:` reference — the four fields a
+reference can appear in. So the rule has no subject, and it was removed rather than kept as a check
+that always passes, which is the rule D7 applied to guard 2. A test proves the shape cannot be
+written, naming the refusals that already cover it, so the absence stays justified if those rules
+move.
+
+### A guard that named a feature as absent, and outlived it
+
+Writing the ADR's own example and running it found this:
+
+```
+Pipeline 'web', step 'build': no run — a step runs a command (image + run) or judges
+an image (scan); building, admit and publish arrive with phase F4b
+```
+
+A build-only step was refused at the run's preflight, by a sentence still announcing that building
+«arrives with phase F4b» — three slices after it arrived. Building **is** a step's work, and running
+what was just built is an option beside it. Fixed, and the sentence now lists what a step may do
+instead of what the engine cannot yet do.
+
+The lesson is general: **a guard that names a feature as absent has to be revisited by whoever makes
+it present.** Nothing failed when `build:`, `admit:` and `publish:` landed, because no test ran the
+ADR's own example end to end.
+
+### Measured
+
+Run live in an isolated `DELONIX_ROOT`, with the example above built from a real `Delonixfile`:
+
+```
+build:  built web:fd3adcd5803a… (148d68a8f112)
+scan:   image=web@${digest}   image_id=sha256:148d68a8f112
+```
+
+The scan step's record keeps `web@${digest}` **as the author wrote it**, and ran on
+`sha256:148d68a8f112` — the exact id the build produced. (It then failed on the embedded placeholder
+advisory feed, which is D6's own known condition and not this slice's subject; a reference that had
+not resolved would have failed earlier, with «no such image».)
+
+The three refusals, live:
+
+```
+scan.image refers to the artefact 'web', which no step of this pipeline produces —
+  a step that builds it writes `produces: web@${digest}`
+scan.image refers to 'web', produced by step 'build', which this step does not need —
+  add 'build' to its needs, or nothing orders the two
+produces 'web@${digest}', but the step does not build an image —
+  only a build makes a digest for a name to stand for
+```
+
+`cmd::pipeline` 45 passed (39 before, 6 added). One existing test changed meaning rather than
+breaking: `an_unsubstituted_placeholder_is_refused_by_name` used `web@${digest}` as its example of a
+refused placeholder, and that is now a legal reference — it was rewritten to use a **bare**
+`${digest}` (whose name half is empty), a `:` instead of an `@`, and `publish.to`, which is the set
+of shapes that are still not references.
+
+### What remains, restated again
+
+A soak time before promotion (Kargo's `requiredSoakTime`). Then F6, still gated on the egress spike,
+and F7.
