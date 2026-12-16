@@ -1,7 +1,7 @@
 # ADR-0145: An appliance image carries its own run contract in its manifest
 
-- **Status:** **Proposed** (2026-12-16, written at the owner's request). Nothing is built.
-  B1–B3 are the owner's to decide.
+- **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation; B1 as amended
+  by ADR-0147). Nothing is built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0145, measured 2026-12-16 against every local and remote ref, every worktree, the
@@ -103,7 +103,17 @@ the run that measured it on both backends. The run goes in the PR body. `verify-
 check that reads the annotations of the image it verified and fails if a declared port does not
 answer. A contract that cannot fail is not a contract.
 
-## Open questions for the owner
+## Decided (2026-12-16)
+
+The owner accepted every recommendation below:
+- **B2:** only the official repository is listed by `appliance ls`.
+- **B3:** OPNsense is rebuilt with LAN by DHCP, and is marked `management: static:…` until then.
+
+**B1 is amended by ADR-0147.** Each product has one tag (Docker's model), so a fix is a new
+manifest over the same blobs, pushed to the **same** tag. It is not a new `-rN` tag. The previous
+digest is deleted. A VM keeps the digest it booted.
+
+## Open questions for the owner (answered above)
 
 ### B1. How the published images get the keys
 

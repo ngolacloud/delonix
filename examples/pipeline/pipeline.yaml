@@ -17,6 +17,7 @@
 #
 # By hand:  delonix pipeline run web -n production       (now, moved or not)
 #           delonix pipeline status                      (timer and last run)
+#           delonix pipeline releases                    (what was released, and from which commit)
 #           delonix pipeline suspend web -n production   (the timer runs nothing)
 #           delonix pipeline resume web -n production
 #

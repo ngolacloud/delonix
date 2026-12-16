@@ -1,7 +1,7 @@
 # ADR-0146: An appliance VM gets its own admin login, and the engine says where it is
 
-- **Status:** **Proposed** (2026-12-16, written at the owner's request). Nothing is built.
-  L1–L3 are the owner's to decide.
+- **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation). Nothing is
+  built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0146, measured with 0144 and 0145 (see ADR-0145).
@@ -74,7 +74,14 @@ default is never printed as if it were this VM's own login.
 The summary prints `login: not declared by this image`. The engine never invents a login. This is
 ADR-0048 rule 3.
 
-## Open questions for the owner
+## Decided (2026-12-16)
+
+The owner accepted every recommendation below:
+- **L1:** one path, `/etc/delonix/admin-password`.
+- **L2:** the engine points at a password the appliance generated, and does not copy it.
+- **L3:** wazuh keeps generating its own.
+
+## Open questions for the owner (answered above)
 
 ### L1. One path in the guest, or one per product
 

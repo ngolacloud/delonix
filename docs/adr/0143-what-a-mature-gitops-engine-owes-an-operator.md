@@ -3,7 +3,9 @@
 - **Status:** **Proposed** — written 2026-12-16 at the owner's request, asked in
   Portuguese, for help charting the best path to a mature GitOps solution. D1, D2 and D5 are recommendations with the work
   sized; **D3, D4 and D6 are the owner's to decide** and are written as questions, not as
-  decisions already taken.
+  decisions already taken. **D7 was asked and decided the same day** — «follow the market pattern» —
+  and is the only decision here that is the owner's own; the status stays *Proposed* because the
+  other three questions are still open.
 - **Number:** 0143, measured 2026-12-16 against every local and remote ref (minus `refs/pull/*`)
   and every worktree: the highest in use is 0142, and 0143, 0144 and 0145 appear nowhere.
 - **Supersedes:** nothing. **Depends on:** ADR-0021 (the pull reconciler), ADR-0019 (revision
@@ -174,10 +176,91 @@ differ is the `Open / Update PR` arrow, which needs the forge credential F6 is s
 credential of F6 get authorised, and under what scope?** Everything else in this family is
 downstream of that one answer.
 
+## D7 — A release is named by its digest, and the record attests it (decided 2026-12-16, by the owner)
+
+**Decided: follow the market pattern.** A manifest carries a **pinned OCI reference**
+(`registry/app@sha256:…`) and nothing else. The release record ADR-0137 D4 writes is an
+**attestation**, not an indirection: it says that this digest was built by a pipeline, scanned,
+admitted, and from which commit — it does not stand in for the digest.
+
+### What the mature tools actually do, measured
+
+The question was which syntax a manifest should use to name a release. The answer found by reading
+the tools is that **none of them has one**:
+
+* **Flux** writes `image: repo:tag` with a marker comment (`# {"$imagepolicy": "ns:name"}`) and its
+  automation controller **commits the resolved value back to git**. The digest reaches
+  `.status.latestRef.digest` only when `.spec.digestReflectionPolicy` is set — its default is
+  `Never`. The automation's git credential needs **write** access.
+* **Kargo** is the closest thing to what this engine already built. A `Freight` is "a set of
+  references to one or more versioned artifacts", and its name is **derived from its contents**: the
+  Warehouse "will compute a canonical representation of the artifacts referenced by that resource
+  and use that, in turn, to compute a SHA-1 hash. This becomes the value of the `metadata.name`
+  field" — "a unique 'fingerprint' of the collection of artifacts". A promotion then **writes those
+  references into git** and Argo CD syncs.
+* **Argo CD** reads the plain pinned digest that is already in the repository.
+
+In every case the indirection lives in the **promotion layer**, and the manifest holds a reference
+that fully determines the artefact.
+
+### Why this changes what ADR-0137 D4 said
+
+D4 reads: "the manifest in the repository names a release and the node's release record resolves it
+to a digest", and names its own cost — "**the git tree no longer fully determines what is
+applied**". That cost is exactly the one the market **refuses to pay**: Flux and Kargo accept the
+commit loop, with all its noise, specifically so the tree keeps determining the artefact.
+
+So `as: release` stops meaning *resolution*. It means the run records the release and the
+**promotion writes the pinned digest**. Three consequences, all of them simplifications:
+
+1. **No new manifest syntax**, and therefore no migration. The engine already understands a pinned
+   digest and D8 already requires one in `mode: attached`.
+2. **D4 guard 2 — "the pass refuses an unpinned release reference. There is no `latest`" — becomes
+   structural.** There is no release reference to be unpinned. A check that cannot have a subject is
+   better than a check that passes.
+3. **The record keeps its whole value.** What was worth having was never the indirection; it was the
+   provenance. A bare digest cannot answer "from which commit"; `delonix pipeline releases` can.
+
+### The attestation, which is what replaces the resolution
+
+At apply, a digest that has **no** release record is accepted and **recorded as unattested**; under
+policy, refused. That is the useful half of guard 2 and it is additive: it adds an answer to "was
+this built here, and by what", without adding a way to write a manifest.
+
+### Kept out, with the reason
+
+This decision does **not** adopt Kargo's manual approval. The docs are explicit that it "makes it
+immediately available to that `Stage` _regardless_ of whether any required soak time has elapsed",
+and that "verification (and the entire Pipeline for that matter) can be bypassed by manually
+approving". An approval that can bypass a scan and an admission is a new authorisation path, and
+this engine does not grow one without the owner deciding its scope.
+
+Two things the official Kargo documentation does **not** state, and which are therefore not claimed
+here: the **pinned form** of a Freight's artefacts (whether images are pinned by digest at all), and
+any **rollback procedure** — "re-promote an older Freight" appears in third-party write-ups, not in
+the pages read.
+
+### What protects production, in the order it actually works
+
+Rollback is the last line, not the first, and D2 of this ADR already says why: **a rollback reverts
+a digest, it does not revert data.** No tool measured here solves that. The mitigation is to abort
+before full exposure, which means:
+
+1. **A verification gate before production.** Kargo blocks Freight "which have not passed
+   verification in a `Stage` … from continuing further downstream". ADR-0137 **F5 is this**, and it
+   is built.
+2. **A soak time.** Kargo's `requiredSoakTime` is "the minimum duration (following a successful
+   promotion), for which the requested `Freight` must have continuously occupied ('soaked in') in an
+   upstream `Stage`", and it blocks automated *and* manual promotion. **Not built here** — the
+   cheapest remaining guard.
+3. **Progressive delivery with automatic abort**, as Argo Rollouts and Flagger do on failing metric
+   analysis. **Not built, and an ADR of its own.**
+4. **Re-applying the previous digest**, which `stack rollback --to N` already does.
+
 ## The order
 
-F5 (ADR-0137) → D1 → D2 → D4 → D6, with D3 answered before D1 is built and the F6 credential
-answered before anything in D6.
+F5 (ADR-0137, **built**) → D7 → D1 → D2 → D4 → D6, with D3 answered before D1 is built and the F6
+credential answered before anything in D6.
 
 That order is not the order of difficulty. It is the order in which each piece stops an operator
 from being lied to: first the pipeline learns whether it landed, then the engine stops being silent
@@ -191,6 +274,8 @@ only then does the engine try to fix things by itself.
    written as a question for that reason.
 3. **No silent divergence.** A probe that cannot answer reports «unknown», never a guess — the same
    rule that made `stack validate` refuse rather than round off (ADR-0069, addendum 2026-12-16).
+4. **The tree determines the artefact.** D7 restores this one, which `as: release` had been about to
+   spend: a manifest's reference is pinned, and nothing on the node decides which image it meant.
 
 ## What was NOT measured
 

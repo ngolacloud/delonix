@@ -860,7 +860,7 @@ pub struct BuildArgs {
     pub debian_release: String,
     /// Rocky Linux major version (`8`, `9`, `10`) — only used with `--distro
     /// rocky`. Rocky currently only supports `--no-k8s` builds.
-    #[arg(long, default_value = "9")]
+    #[arg(long, default_value = "10")]
     pub rocky_release: String,
     /// Fedora release AND build, as shown on Fedora's download page
     /// (e.g. `42-1.1`) — only used with `--distro fedora`. The build
@@ -1731,7 +1731,7 @@ pub(crate) fn resolve_official_ref_local(reference: &str) -> Option<String> {
     for r in OFFICIAL_REPOS {
         if r.key == name || r.repo.rsplit('/').next() == Some(name) {
             // A tag that was written is kept even where the repository has
-            // no default: `delonix-vm-appliances:opnsense-26.1` is what
+            // no default: `delonix-vm-appliances:opnsense-26.1.2` is what
             // `vm image ls` prints for a pulled appliance.
             return Some(
                 match reference.split_once(':').map(|(_, t)| t).or(r.default_tag) {

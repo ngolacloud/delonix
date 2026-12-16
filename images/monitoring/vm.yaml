@@ -11,7 +11,7 @@ version: 1
 
 images:
   monitoring:
-    tag: "monitoring-${ZABBIX_SERIES:-7.0}-r${IMAGE_REV:-5}"
+    tag: "monitoring-${ZABBIX_SERIES:-7.0}"
     distro: ubuntu
     release: "24.04"
     vcpus: 2

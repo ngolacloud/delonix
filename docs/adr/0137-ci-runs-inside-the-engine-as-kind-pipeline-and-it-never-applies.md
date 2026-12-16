@@ -1042,3 +1042,172 @@ names `observe.timeout`, while a GitOpsSource's `interval: 5s` still reports `DX
 `produces:` with `${digest}`, and D4's guards 2 and 3 — resolving a pinned release reference at apply
 and writing the digest into the stack revision history (ADR-0019). Both are the consumer side. Then
 F6, which stays gated on the egress spike, and F7.
+
+## Addendum 2026-12-16, part six — `delonix pipeline releases`, and a guard met on paper
+
+D4 guard 3 says «what is live, and from which commit» must stay answerable **from the node alone**.
+Measured after the release store landed: **nothing read it.** The only references to `ReleaseStore`
+outside the module were the writer and its own tests, so the records held the answer and no operator
+could ask for it. A guard whose data exists and cannot be read is met on paper.
+
+```
+$ delonix pipeline releases
+NAMESPACE    RELEASE   DIGEST                COMMIT         PIPELINE         RUN       AGE
+staging      api       sha256:cd34ef56ab12   f00dbabe1234   staging/api      r-00007   2 hours ago
+production   web       sha256:ab12cd34ef56   abc1234def56   production/web   r-00001   3 days ago
+```
+
+It rides the existing `pipeline` verb group rather than opening a `delonix release` one: the records
+belong to a pipeline's phase F4b and nothing else writes them, so a new group would be a surface
+with one reader. `-o json` carries every field, including the whole digest, the published reference
+and the source URL — the table shows the algorithm and enough hex to be recognised, because a script
+reads the JSON.
+
+### It says *released*, never *live*
+
+A release record is **what was offered**. D1 keeps the pipeline from applying, so what is running is
+whatever the `GitOpsSource` took, and `gitops status` is the verb that answers that. Printing
+«live» here would claim the thing this ADR spent D1 refusing to do.
+
+### Two smaller decisions
+
+A name that matches nothing is a **named refusal**, not an empty table: an operator who asks about
+`web` and is shown a bare header cannot tell «released nothing yet» from «misspelled it». And it is
+not `NoSuchPipeline` — a release is not a pipeline, and that variant's own sentence («no such
+pipeline …») would send them looking for the wrong thing.
+
+### Measured
+
+`cmd::pipeline` 39 passed (38 before, 1 added). The ordering is tested across releases and not only
+within one, the provenance fields are asserted on the row rather than in the store, and the filters
+are checked in all four combinations. `docs_cli_gate` resolves 2652 citations with the new verb
+cited in the published example. The not-found path answers `DX-4000` and names the release.
+
+## Addendum 2026-12-16, part seven — D4 no longer resolves: the record attests
+
+**The owner decided (2026-12-16) to follow the market pattern**, and that changes what D4's first
+sentence means. The decision, with the measurement behind it, is **ADR-0143 D7**; this addendum
+records the consequence here, where the contradicted text lives.
+
+D4 reads: "the manifest in the repository names a release and the node's release record resolves it
+to a digest", and it names its own cost — "**the git tree no longer fully determines what is
+applied**". Measured against the tools this engine is held to:
+
+* **Flux** commits the resolved image reference **back to git**, and its automation credential needs
+  write access for exactly that.
+* **Kargo** builds a `Freight` whose name is a SHA-1 of a canonical representation of its artefacts
+  — "a unique 'fingerprint' of the collection of artifacts" — and a promotion **writes those
+  references into git**.
+* **Argo CD** reads the plain pinned digest already in the repository.
+
+**None of them resolves a release name on the node.** They pay the commit loop, with all of its
+noise, precisely so the tree keeps determining the artefact. The cost D4 was prepared to pay is the
+one the market refuses.
+
+So, from this decision:
+
+* A manifest carries a **pinned OCI reference and nothing else**. There is no `release://`, no
+  `releaseRef`, no new field — and therefore no migration. D8 already requires a digest in
+  `mode: attached`.
+* `propose.as: release` means the run **records** the release; the promotion writes the digest. It
+  does not mean the node looks a name up at apply.
+* **Guard 2 becomes structural.** "The pass refuses an unpinned release reference. There is no
+  `latest`" has no subject any more: there is no release reference to be unpinned. A check that
+  cannot have a subject beats a check that always passes.
+* **Guard 3 is unaffected and still owed**: the resolved digest written into the stack revision
+  history (ADR-0019). `delonix pipeline releases` is its reading half, built in part six.
+* The record keeps its whole value, because what was worth having was never the indirection — it was
+  the **provenance**. A bare digest cannot answer «from which commit»; the record can.
+
+What replaces the resolution is **attestation**: at apply, a digest with no release record is
+accepted and recorded as unattested, and refused under policy. That adds an answer to «was this
+built here, and by what» without adding a way to write a manifest.
+
+### What remains, restated
+
+`produces:` with `${digest}`; the attestation above; guard 3's write into the revision history; a
+soak time before promotion (Kargo's `requiredSoakTime`, the cheapest remaining guard). Then F6, still
+gated on the egress spike, and F7.
+
+## Addendum 2026-12-16, part eight — the attestation, built
+
+Part seven said what replaces D4's resolution. This is it, built: a pass asks its **own** release
+store about every pinned digest the commit names, and records the answer whether or not it is yes.
+
+### The question is asked without knowing the release
+
+A manifest carries the digest and nothing else — that is the whole point of D7 — so the store needed
+a lookup that takes only a digest. `ReleaseStore::find_by_digest` is that, and it is cheap for the
+same reason guard 1 is simple: **the digest is the file name**, so the answer costs one read per
+release rather than a parse of every record. It crosses namespaces, because a digest released under
+`staging/api` is still attested when `production/web` applies it. A digest published under two names
+is attested either way, and the sorted order of `releases()` decides which record answers, so the
+answer never depends on directory order.
+
+An **unreadable** record is skipped rather than failing the lookup. The alternative is the false
+negative the image store's `(unreadable)` bug had (#1237): a node answering «never released» about
+something it did release. There is a test for exactly that, with the corrupt record placed where the
+sort reads it first.
+
+### Only a pinned reference is a subject
+
+A reference with no `@<algorithm>:<hex>` is **left alone** — not reported unattested. A tag names
+something that can move, so no record could answer for it, and counting it would make «1 of 2
+attested» mean something other than what it says. The workloads walked are the ones that PULL,
+`Container` and `Pod`, each `Pod` member on its own.
+
+### Where the question is asked, and why there
+
+After the guards, before the plan. An unattested digest inside a commit that is going to be refused
+for host access or an undeclared volume would be a **second complaint about something that was never
+going to run**. The guards are also what make the documents here the ones that would be applied, so
+the count means «what this commit would put on the node».
+
+### `spec.safety.attestation`, and the default that changes nothing
+
+`record` — apply it, write down what could and could not be attested. `require` — refuse the commit,
+apply **nothing**, and name each digest with the document that carries it. Absent reads as `record`,
+which is why the field changes no existing source's behaviour: before it, every pass applied every
+pinned digest without asking anything.
+
+`record` is the default rather than `require` because a node that has never run a pipeline attests
+nothing, and a `require` default would refuse every commit on every node that pulls images built
+elsewhere — which is most of them. An operator who wants the guard says so.
+
+### Three states, not two
+
+The status keeps them apart, because collapsing them is how a reader learns the wrong thing:
+
+| the status says | it means |
+| --- | --- |
+| field absent | **not asked** — the pass was refused, or the status predates the field |
+| empty list | asked, and **the commit named no pinned digest** |
+| entries, some without a `release` | asked, and **those** are unattested |
+
+`describe` reads it back as one line plus a line per unattested digest; `-o json` carries the
+release, the commit, the pipeline and the run, which is the provenance D4 guard 3 wanted answerable
+from the node alone.
+
+### Measured
+
+Proved live in an isolated `DELONIX_ROOT` with one release record planted and a commit naming two
+pinned digests, one of them released here:
+
+* under `require`, the pass **refuses at rc=1** with `DX-1602`, names `Container/api` and the digest
+  it cannot attest, and does **not** name `Container/web`; the status reads `rejected` and carries
+  **no** `attested` field, because nothing was applied;
+* under `record`, the same commit passes the attestation and fails later at the pull (`DX-9401`),
+  which proves the policy is not what refused it;
+* `describe` renders «1 of 2 pinned digest(s) attested by a release record on this node» and the one
+  unattested digest with the document that carries it;
+* a status written **without** the field prints no `Images` line at all, and an **empty** list prints
+  «no pinned digest».
+
+`cmd::gitops::tests` 56 passed (49 before, 7 added) and `delonix-state` 62 (60 before, 2 added).
+The schema publishes
+`AttestationPolicy` as a closed set of `record` and `require`.
+
+### What remains, restated again
+
+`produces:` with `${digest}`; guard 3's write into the revision history; a soak time before promotion.
+Then F6, still gated on the egress spike, and F7.

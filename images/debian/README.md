@@ -56,7 +56,7 @@ cd images/debian && delonix vm image build .
 
 `vm image build .` looks for a `vm.yaml` in the folder (then a `VMfile`, then falls back
 to the built-in golden recipe). With `-t` omitted, the image's own `tag:` is used
-(`debian-bookworm` here). To name the image differently from the codename, read the
+(`debian-trixie` here). To name the image differently from the codename, read the
 codename from another variable: change `release:` to `"${RELEASE:-bookworm}"` and run
 `RELEASE=trixie delonix vm image build … -t debian-trixie`. Any `${NAME}` other than
 `TAG` is read from the environment.
