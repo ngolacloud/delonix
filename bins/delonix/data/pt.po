@@ -17186,11 +17186,11 @@ msgstr "Remove um disco extra pelo seu alvo (`vdc`) ou caminho de origem — des
 msgid "Remove an extra NIC by its MAC — hot-detached on a running VM where the backend proves it, else at the next boot (ADR-0068 D10)"
 msgstr "Remove uma NIC extra pelo seu MAC — desligada a quente numa VM a correr onde o backend o prova, senão no próximo arranque (ADR-0068 D10)"
 
-msgid "--disk-add '{value}': expected `<path>[,bus=virtio|sata|scsi][,format=qcow2|raw][,ro]`"
-msgstr "--disk-add '{value}': esperava `<caminho>[,bus=virtio|sata|scsi][,format=qcow2|raw][,ro]`"
+msgid "--disk-add '{value}': expected `<path>[,bus=virtio|sata|scsi|ide][,format=qcow2|raw][,ro]`"
+msgstr "--disk-add '{value}': esperava `<caminho>[,bus=virtio|sata|scsi|ide][,format=qcow2|raw][,ro]`"
 
-msgid "--disk-add '{value}': '{part}' is not one of bus=virtio|sata|scsi, format=qcow2|raw, ro"
-msgstr "--disk-add '{value}': '{part}' não é um de bus=virtio|sata|scsi, format=qcow2|raw, ro"
+msgid "--disk-add '{value}': '{part}' is not one of bus=virtio|sata|scsi|ide, format=qcow2|raw, ro"
+msgstr "--disk-add '{value}': '{part}' não é um de bus=virtio|sata|scsi|ide, format=qcow2|raw, ro"
 
 msgid "--nic-add '{value}': expected `network:<name>`, `bridge:<name>` or `user`, then `[,model=…][,mac=…]`"
 msgstr "--nic-add '{value}': esperava `network:<nome>`, `bridge:<nome>` ou `user`, e depois `[,model=…][,mac=…]`"
@@ -22193,3 +22193,9 @@ msgstr "Pipeline '{name}': propose.as '{as}' não é nenhum de release, commit �
 
 msgid "Pipeline '{name}': forge.kind '{kind}' is not one of github, gitlab — a forge this engine cannot write a status to is refused, not stored (ADR-0137 D6 objection 4)"
 msgstr "Pipeline '{name}': forge.kind '{kind}' não é nenhum de github, gitlab — uma forja a que este motor não sabe escrever um estado é recusada, não guardada (ADR-0137 D6, objecção 4)"
+
+msgid "VirtualMachine '{name}': extraDisks bus '{bus}' is not one of {buses}"
+msgstr "VirtualMachine '{name}': o bus '{bus}' de extraDisks não é nenhum de {buses}"
+
+msgid "VirtualMachine '{name}': extraNics type '{kind}' is not one of {kinds} — an unknown type used to become a NIC on the libvirt network of that name, or on 'default' when no source was given, instead of the attachment that was asked for"
+msgstr "VirtualMachine '{name}': o type '{kind}' de extraNics não é nenhum de {kinds} — um type desconhecido passava a ser uma NIC na rede libvirt com esse nome, ou na 'default' quando não se dava source, em vez da ligação que foi pedida"

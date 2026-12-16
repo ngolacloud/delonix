@@ -255,6 +255,11 @@ struct ExtraDiskSpec {
     /// `disk` (default) or `cdrom`.
     device: Option<String>,
     /// Bus: `virtio` (default), `sata`, `scsi`, `ide`.
+    ///
+    /// Published as an `enum` because `check_extra_device_enums` now refuses
+    /// anything else; kept in step with `EXTRA_DISK_BUSES` by
+    /// `the_published_schema_offers_the_same_extra_device_sets_as_the_code`.
+    #[schemars(extend("enum" = ["virtio", "sata", "scsi", "ide", null]))]
     bus: Option<String>,
     /// Format: `qcow2` (default) or `raw`.
     format: Option<String>,
@@ -271,6 +276,11 @@ struct ExtraNicSpec {
     /// Stable name of this NIC: what `provider.spec.devices.<name>` refers to.
     name: Option<String>,
     /// `network` (libvirt network), `bridge` (host bridge) or `user`.
+    ///
+    /// Published as an `enum`, and REQUIRED (no `null`): the field has no
+    /// default here — it is the attachment itself. See
+    /// `check_extra_device_enums` for what an unknown value used to become.
+    #[schemars(extend("enum" = ["network", "bridge", "user"]))]
     #[serde(rename = "type", alias = "kind")]
     kind: String,
     /// Network/bridge name.
@@ -389,8 +399,82 @@ fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
         c.validate()
             .map_err(|e| Error::Invalid(format!("VirtualMachine '{}': {e}", doc.metadata.name)))?;
     }
+    check_extra_device_enums(&doc.metadata.name, &spec)?;
     Ok(spec)
 }
+
+/// The two closed sets of an extra device, refused by NAME here rather than
+/// reinterpreted by a provider.
+///
+/// Both were passed straight through. The NIC one is the worse of the two and
+/// is not a «fails later» defect at all: `libvirt_extra_nic_xml` matches
+/// `bridge` and `user` and its `_` arm falls back to **`network`**, so
+/// `kind: brige` becomes `<interface type='network'>` with
+/// `<source network='brige'/>` — and with `source` omitted it defaults to
+/// `default`, which means a typo'd `bridge` silently attaches the VM to the
+/// `default` libvirt network instead of to the host bridge that was asked for.
+/// That is a silent reinterpretation of a network attachment, the thing this
+/// engine refuses to do on a security surface (see `FwDocRule::from_workload`,
+/// which refuses the same guess for the same reason).
+///
+/// `bus` fails rather than lies — libvirt interpolates it into
+/// `<target bus='…'/>` (escaped, so nothing is injected) and refuses the
+/// domain — but it refuses it far from the manifest, after the apply has
+/// already done other work.
+///
+/// **Which list is the true one was measured, not chosen.** The CLI's
+/// `--disk-add bus=` accepted only three, OMITTING the `ide` this field's own
+/// documentation names. The providers settle it: `delonix-provider-proxmox`
+/// indexes its slots by exactly `["scsi", "virtio", "sata", "ide"]`, and
+/// libvirt passes the value through. So the documented four is the set, and the
+/// CLI's three was the defect; `parse_disk_add` now takes `ide` too, and both
+/// entry points answer the same.
+///
+/// `format` and `device` on a disk, and `model` on a NIC, are deliberately NOT
+/// closed here: libvirt's `<driver type=>` takes more than `qcow2|raw` (vmdk,
+/// vdi, qed), its `device=` more than `disk|cdrom` (floppy, lun), and `model`'s
+/// own doc comment ends in «…». Closing those would refuse what the engine
+/// accepts today, which is worse than publishing nothing.
+fn check_extra_device_enums(name: &str, spec: &VmSpec) -> Result<()> {
+    for d in &spec.extra_disks {
+        if let Some(bus) = d.bus.as_deref() {
+            if !EXTRA_DISK_BUSES.contains(&bus) {
+                return Err(Error::Invalid(super::po::tf(
+                    "VirtualMachine '{name}': extraDisks bus '{bus}' is not one of {buses}",
+                    &[
+                        ("name", name),
+                        ("bus", bus),
+                        ("buses", &EXTRA_DISK_BUSES.join(", ")),
+                    ],
+                )));
+            }
+        }
+    }
+    for n in &spec.extra_nics {
+        if !EXTRA_NIC_KINDS.contains(&n.kind.as_str()) {
+            return Err(Error::Invalid(super::po::tf(
+                "VirtualMachine '{name}': extraNics type '{kind}' is not one of {kinds} — an unknown type used to become a NIC on the libvirt network of that name, or on 'default' when no source was given, instead of the attachment that was asked for",
+                &[
+                    ("name", name),
+                    ("kind", &n.kind),
+                    ("kinds", &EXTRA_NIC_KINDS.join(", ")),
+                ],
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The buses an extra disk can sit on. `delonix-provider-proxmox` indexes its
+/// slots by exactly these four; libvirt passes the value into
+/// `<target bus='…'/>`.
+pub(crate) const EXTRA_DISK_BUSES: &[&str] = &["virtio", "sata", "scsi", "ide"];
+
+/// The three attachments an extra NIC can have, the same three
+/// `parse_nic_add` takes. The manifest spells the field `type` (`kind` is kept
+/// as an alias), so the refusal names `type` — naming the Rust field would send
+/// the author looking for a key their document does not have.
+pub(crate) const EXTRA_NIC_KINDS: &[&str] = &["network", "bridge", "user"];
 
 /// The grouped form's tables: group name -> (sub-key, flat field it becomes).
 /// ONE source for both the hoist and the unknown-sub-key check below —
@@ -2307,7 +2391,7 @@ fn parse_disk_add(spec: &str) -> Result<delonix_vm::ExtraDisk> {
     let path = parts.next().unwrap_or("").trim();
     if path.is_empty() {
         return Err(Error::Invalid(super::po::tf(
-            "--disk-add '{value}': expected `<path>[,bus=virtio|sata|scsi][,format=qcow2|raw][,ro]`",
+            "--disk-add '{value}': expected `<path>[,bus=virtio|sata|scsi|ide][,format=qcow2|raw][,ro]`",
             &[("value", spec)],
         )));
     }
@@ -2320,12 +2404,14 @@ fn parse_disk_add(spec: &str) -> Result<delonix_vm::ExtraDisk> {
     };
     for p in parts {
         match p.trim().split_once('=') {
-            Some(("bus", v)) if matches!(v, "virtio" | "sata" | "scsi") => d.bus = v.into(),
+            // `ide` was missing here while the manifest documented it and both
+            // providers take it: the two entry points to one field disagreed.
+            Some(("bus", v)) if EXTRA_DISK_BUSES.contains(&v) => d.bus = v.into(),
             Some(("format", v)) if matches!(v, "qcow2" | "raw") => d.format = v.into(),
             None if p.trim() == "ro" => d.read_only = true,
             _ => {
                 return Err(Error::Invalid(super::po::tf(
-                    "--disk-add '{value}': '{part}' is not one of bus=virtio|sata|scsi, \
+                    "--disk-add '{value}': '{part}' is not one of bus=virtio|sata|scsi|ide, \
                      format=qcow2|raw, ro",
                     &[("value", spec), ("part", p.trim())],
                 )))
@@ -7744,9 +7830,10 @@ mod tests {
     use super::{
         allowed_sources_describe, antispoof_describe, created_spec_of, fmt_vm_gpu, fmt_vm_status,
         fmt_vm_uptime, looks_like_address, manifest, manifest_passthrough, normalize_vm_spec,
-        parse_ip_gateways, parse_proc_net_binds, ports_delta, ports_field, resolve_vm_defaults,
-        unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of, ManifestDoc, VmSpec,
-        RECONCILED_VM_FIELDS, VM_SPEC_FIELDS,
+        parse_disk_add, parse_ip_gateways, parse_proc_net_binds, ports_delta, ports_field,
+        resolve_vm_defaults, unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of,
+        ManifestDoc, VmSpec, EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, RECONCILED_VM_FIELDS,
+        VM_SPEC_FIELDS,
     };
     use delonix_model::records::Status;
 
@@ -8105,6 +8192,81 @@ delonix0         UNKNOWN        10.200.0.1/16";
         assert_eq!(canon.restart_policy.as_deref(), Some("always"));
         assert_eq!(canon.cpu_affinity.as_deref(), Some("0-3"));
         assert_eq!(canon.net_mode.as_deref(), Some("nat"));
+    }
+
+    /// A NIC's `type` is refused by name. The defect this closes is NOT «it
+    /// fails later»: `libvirt_extra_nic_xml` matches `bridge` and `user` and
+    /// its `_` arm falls back to **`network`**, so `type: brige` became
+    /// `<interface type='network'><source network='brige'/>`, and with no
+    /// `source` it defaulted to `default` — a typo'd `bridge` silently put the
+    /// VM on the `default` libvirt network instead of the host bridge asked
+    /// for. The message names `type`, which is what the manifest writes.
+    #[test]
+    fn an_unknown_extra_nic_type_is_refused_rather_than_becoming_a_network() {
+        for bad in ["brige", "bridges", "Bridge", "netowrk", ""] {
+            let e = vm_spec_of(&vm_doc(&format!(
+                "disk: d\nextraNics: [{{ type: '{bad}' }}]\n"
+            )))
+            .expect_err(&format!("extraNics type '{bad}' has to be refused"))
+            .to_string();
+            assert!(e.contains(bad), "names the refused value '{bad}': {e}");
+            assert!(e.contains("type"), "names the field as written: {e}");
+            for good in EXTRA_NIC_KINDS {
+                assert!(e.contains(good), "lists '{good}': {e}");
+            }
+        }
+        // The three still pass, through BOTH spellings of the key.
+        for good in EXTRA_NIC_KINDS {
+            for key in ["type", "kind"] {
+                vm_spec_of(&vm_doc(&format!(
+                    "disk: d\nextraNics: [{{ {key}: {good}, source: br0 }}]\n"
+                )))
+                .unwrap_or_else(|e| panic!("{key}: {good} is an attachment: {e}"));
+            }
+        }
+    }
+
+    /// A disk's `bus` is refused by name, and the set is the one the PROVIDERS
+    /// use — `delonix-provider-proxmox` indexes its slots by exactly these
+    /// four. Absent stays absent: the default is applied downstream, not here.
+    #[test]
+    fn an_unknown_extra_disk_bus_is_refused_and_ide_is_accepted() {
+        for bad in ["idee", "nvme", "VirtIO", "virtio-scsi"] {
+            let e = vm_spec_of(&vm_doc(&format!(
+                "disk: d\nextraDisks: [{{ name: data, source: /a, bus: '{bad}' }}]\n"
+            )))
+            .expect_err(&format!("bus '{bad}' has to be refused"))
+            .to_string();
+            assert!(e.contains(bad), "names the refused value: {e}");
+        }
+        for good in EXTRA_DISK_BUSES {
+            let spec = vm_spec_of(&vm_doc(&format!(
+                "disk: d\nextraDisks: [{{ name: data, source: /a, bus: {good} }}]\n"
+            )))
+            .unwrap_or_else(|e| panic!("bus {good} is a bus: {e}"));
+            assert_eq!(spec.extra_disks[0].bus.as_deref(), Some(*good));
+        }
+        // No bus at all is still fine — `virtio` is applied by the provider.
+        let spec = vm_spec_of(&vm_doc(
+            "disk: d\nextraDisks: [{ name: data, source: /a }]\n",
+        ))
+        .unwrap();
+        assert_eq!(spec.extra_disks[0].bus, None);
+    }
+
+    /// The two entry points to one field answer the same. `--disk-add bus=`
+    /// used to omit the `ide` the manifest documented and both providers take,
+    /// so the same value was accepted in a manifest and refused on the command
+    /// line.
+    #[test]
+    fn the_cli_and_the_manifest_accept_the_same_disk_buses() {
+        for good in EXTRA_DISK_BUSES {
+            let d = parse_disk_add(&format!("/a,bus={good}"))
+                .unwrap_or_else(|e| panic!("--disk-add bus={good}: {e}"));
+            assert_eq!(&d.bus, good);
+        }
+        let e = parse_disk_add("/a,bus=nvme").unwrap_err().to_string();
+        assert!(e.contains("ide"), "the help lists every bus it takes: {e}");
     }
 
     /// ADR-0055: the opt-out is off unless written, both spellings read, and a

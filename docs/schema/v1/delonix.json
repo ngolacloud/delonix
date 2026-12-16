@@ -978,7 +978,14 @@
       "description": "One entry of `spec.extraDisks`.",
       "properties": {
         "bus": {
-          "description": "Bus: `virtio` (default), `sata`, `scsi`, `ide`.",
+          "description": "Bus: `virtio` (default), `sata`, `scsi`, `ide`.\n\nPublished as an `enum` because `check_extra_device_enums` now refuses\nanything else; kept in step with `EXTRA_DISK_BUSES` by\n`the_published_schema_offers_the_same_extra_device_sets_as_the_code`.",
+          "enum": [
+            "virtio",
+            "sata",
+            "scsi",
+            "ide",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1059,7 +1066,12 @@
           ]
         },
         "type": {
-          "description": "`network` (libvirt network), `bridge` (host bridge) or `user`.",
+          "description": "`network` (libvirt network), `bridge` (host bridge) or `user`.\n\nPublished as an `enum`, and REQUIRED (no `null`): the field has no\ndefault here — it is the attachment itself. See\n`check_extra_device_enums` for what an unknown value used to become.",
+          "enum": [
+            "network",
+            "bridge",
+            "user"
+          ],
           "type": "string"
         }
       },
