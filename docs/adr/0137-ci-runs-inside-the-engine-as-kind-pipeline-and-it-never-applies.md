@@ -1211,3 +1211,76 @@ The schema publishes
 
 `produces:` with `${digest}`; guard 3's write into the revision history; a soak time before promotion.
 Then F6, still gated on the egress spike, and F7.
+
+## Addendum 2026-12-16, part nine — guard 3, written into the revision history
+
+D4 guard 3 wants «what is live, and from which commit» answerable **from the node alone**. Part six
+built the reading half for releases and part eight built the attestation; what was still missing is
+the half that makes the answer survive the next pass.
+
+### Why the pass status was not enough
+
+A `GitOpsSource`'s status holds **one** pass. The next reconcile overwrites it, so «when did that
+digest arrive» had no answer the moment a second pass ran — and a second pass runs every interval.
+The stack revision history (ADR-0019) is the record that already keeps one entry per apply, with
+retention, so guard 3's write belongs there and nowhere new. No new state, which is what ADR-0019
+asks of anything that wants to be a record.
+
+### One type, in the foundation
+
+`ImageAttestation` moved from the CLI into `delonix-model::records`, because two persisted records
+now carry it: the pass status and the revision. Two copies of that shape would be two chances for the
+two answers to disagree about the same digest. The move is also the only one the layer table allows
+— `delonix-stack` is a context and may not reach the state adapter where `ReleaseRecord` lives, so
+the shared shape has to sit in the foundation both can see.
+
+### What a revision carries now
+
+`commit` and `images`, both **omitted** from the JSON when there is nothing to say. A hand-run
+`stack apply` has no commit and no pass, and its revision reads exactly like one written before these
+fields existed — which is the point: «no pass» and «a pass that attested nothing» must not collapse
+into the same record. A **failed** apply records them too, for the reason ADR-0019 already gives
+about failures: after an incident the question is what the machine was asked to do, and «which commit
+asked» is the first half of that.
+
+The pass hands them over as a borrowed `Provenance`, not a copy. It already holds the commit it
+resolved and the attestation it computed before planning; copying both to record them would be a
+second place for them to drift.
+
+### `stack history` gains one column
+
+`COMMIT`, with the attested count folded into the same cell — `c9ddfdc3dc85 (1/2)`. The count rides
+the commit rather than taking a column of its own because it is only ever asked about alongside it,
+and an apply with no pinned digest says nothing instead of «0 of 0». A hand-run apply prints `-`.
+
+The digests themselves stay out of the table and come out whole under `-o json`, for the reason the
+error column already documents: one more column of 71-character references wrecks the table to carry
+one cell.
+
+### Measured
+
+Proved live in the same isolated `DELONIX_ROOT` as part eight, with one release record planted:
+
+```
+$ delonix stack history --name gitops.default.prod
+REV   WHEN                  RESULT                        COMMIT               …   CHANGES
+1     2026-12-16 21:20:52   failed: registry error: …     c9ddfdc3dc85 (1/2)   …   2 create
+```
+
+* the revision of a pass carries the commit **and** `1/2` — one of the two pinned digests attested;
+* `-o json` carries each digest with its release, the commit it was built from and the run that
+  published it, and the unattested one with none of those;
+* a hand-run `delonix apply` on the same node prints `-` in `COMMIT`, and its revision JSON carries
+  neither key.
+
+`delonix-stack`'s revision tests 7 passed (5 before, 2 added). One of the two asserts on the **bytes**
+of the record rather than the parsed struct, because `skip_serializing_if` is the whole mechanism
+keeping «no pass» and «nothing attested» apart and a parsed `None` cannot tell them apart.
+
+A `cargo build` does **not** compile `#[cfg(test)]` call sites: the ninth argument broke one inside
+`stack.rs`'s own tests and only `cargo clippy --all-targets` found it.
+
+### What remains, restated again
+
+`produces:` with `${digest}`, and a soak time before promotion. Then F6, still gated on the egress
+spike, and F7.
