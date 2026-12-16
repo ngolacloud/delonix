@@ -821,7 +821,7 @@ pub(crate) const CONTAINER_SPEC_FIELDS: &[&str] = &[
 /// Only the FLAT spec gets this treatment — the Pod-shaped form
 /// (`spec.containers[]`) already mirrors k8s's own grouping
 /// (`resources.limits`/`securityContext`/...), nothing to improve there.
-fn container_spec_of(doc: &ManifestDoc) -> Result<ContainerSpec> {
+pub(crate) fn container_spec_of(doc: &ManifestDoc) -> Result<ContainerSpec> {
     let normalized = normalize_container_spec(doc.spec.clone());
     let spec: ContainerSpec = serde_yaml::from_value(normalized).map_err(|e| {
         Error::Invalid(format!(
