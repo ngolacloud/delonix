@@ -81,11 +81,17 @@ spec:
 
   steps:
     # A step is `image` + `run` (+ `needs`, `secretFiles`, `cache`), or a
-    # `scan`, or an `admit`. The remaining step types of ADR-0137 — `publish`,
-    # `release` and `uses: docker://…` — arrive with the rest of F4b and with
-    # F7, and until then a step that declares one is REFUSED BY NAME rather
-    # than ignored: a binary that quietly dropped a `publish:` would run a
-    # pipeline whose author believed it was publishing.
+    # `scan`, or an `admit`. `image:` takes TWO shapes: a reference, or a
+    # `build:` block that makes one (F4b, below). The remaining step types of
+    # ADR-0137 — `publish`, `release` and `uses: docker://…` — arrive with the
+    # rest of F4b and with F7, and until then a step that declares one is
+    # REFUSED BY NAME rather than ignored: a binary that quietly dropped a
+    # `publish:` would run a pipeline whose author believed it was publishing.
+    #
+    # The only placeholder substituted today is ${commit}. ${digest} belongs to
+    # `publish by digest` and is REFUSED by name until it arrives — left alone
+    # it would reach the image resolver as a literal and come back as «no such
+    # image», sending you to a registry for a problem that is not there.
     - name: test
       # A DIGEST, because this is mode: attached (D8). A tag here is refused.
       image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
@@ -143,7 +149,25 @@ spec:
     # No forge block: a native pipeline writes status nowhere, and declaring one
     # here is refused rather than ignored.
   steps:
+    - name: test
+      image: alpine:3.20         # a tag — tolerated in native
+      run: ./scripts/test.sh
+
+    # F4b: `image: { build: … }` — the SAME `build_from_spec` that a
+    # `kind: Image` with a `build:` block calls, so `noCache`, `platform` and
+    # `target` cannot come to mean one thing here and another there.
+    #
+    # `context` and `file` are joined onto the run's EPHEMERAL WORKSPACE and
+    # are refused if absolute or climbing out with `..`: a build whose context
+    # could be a path on the node would build from something the checked-out
+    # source does not contain.
+    - name: build
+      needs: [test]
+      image:
+        build: { tag: 'web:${commit}', file: Delonixfile }
+
     - name: scan                 # D6: judges the image, runs nothing
+      needs: [build]
       scan: { image: 'alpine:3.20', failOn: high }
 
     # F4b: the REAL admission, before any apply. Judged by this node's
@@ -159,15 +183,6 @@ spec:
     - name: admit
       needs: [scan]
       admit: { image: 'alpine:3.20', against: RuntimePolicy/production }
-
-    - name: test
-      needs: [admit]             # a refused scan or admission skips what needs it
-      image: alpine:3.20         # a tag — tolerated in native
-      run: ./scripts/test.sh
-    - name: build
-      needs: [test]
-      image: alpine:3.20
-      run: ./scripts/build.sh
   propose:
     to: GitOpsSource/local
   retention:

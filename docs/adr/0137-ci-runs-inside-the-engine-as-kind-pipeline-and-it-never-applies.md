@@ -724,3 +724,91 @@ under `examples/` stay clean.
 
 `cmd::pipeline` 26 passed (24 before). The published example gains the step, with its `needs`
 rewired so a refused scan or admission skips what follows.
+
+## Addendum 2026-12-16, part two — F4b: `image: { build: … }`
+
+The second part of F4b, and the one the ADR's own phrasing already decided: «reusing `kind: Image`».
+
+### Reusing means calling the same function
+
+A build step calls `build::build_from_spec` — the function `image::apply` calls for a `kind: Image`
+carrying a `build:` block. Not a copy of it, and not a second implementation with the same field
+names. `noCache`, `platform` and `target` have exactly one meaning on this node, and a pipeline
+cannot drift from the Kind without something failing to compile.
+
+This is the same economy D2 and D5 relied on: the Job, the secret projection, the admission and now
+the build are each borrowed whole, so F4b costs a wiring change rather than a subsystem.
+
+### `image:` has two shapes, and that is one field
+
+The ADR writes the build **nested** under `image:`:
+
+```yaml
+    - name: build
+      image:
+        build: { tag: "web:${commit}", file: Delonixfile }
+```
+
+Built as written, rather than as a sibling `build:` field. A step has one image, obtained one of two
+ways; two sibling fields would have made «both at once» expressible and then needed a refusal for
+the state they allowed.
+
+**D8 reaches the reference and not the build.** `mode: attached` demands a digest because a tag can
+move under a run. A build *produces* the digest, so there is nothing for the rule to pin — demanding
+one of it would be demanding something that cannot exist until the step has run.
+
+### `untagged` swallowed the error, and a test found it
+
+The enum was first derived with `#[serde(untagged)]`, which is the obvious way to accept a string
+or a mapping. The test for an unknown key inside `build:` is what showed the cost:
+
+```
+build: { tag: 'x', fil: D }
+  → data did not match any variant of untagged enum StepImage
+```
+
+serde tries each variant, **discards each variant's error**, and reports only that nothing matched.
+An author who typed `fil` is told about an enum they never wrote and never learns which key is
+wrong — the accepted-then-unexplained shape, wearing a different hat.
+
+`Deserialize` is therefore written by hand: a string is a reference, anything else is the build
+block, and the build block's **own** error reaches the author. Measured after the change:
+
+```
+unknown field `fil`, expected one of `tag`, `file`, `context`, `buildArgs`, `noCache`, `platform`, `target`
+```
+
+`#[serde(untagged)]` stays on the type for serializing and for the published schema, where it
+becomes an `anyOf` — the honest description of a field with two shapes.
+
+### A build cannot reach outside the workspace
+
+`context` and `file` are joined onto the run's ephemeral workspace and never used as given. An
+absolute `context`, or one climbing out with `..`, would build from something **the checked-out
+source does not contain** — a supply-chain hole dressed as a convenience, on the one path in this
+engine whose output is meant to be proposed and applied.
+
+Refused at `validate` by name, and the join in `build_step` is the second half of the same rule,
+where a spec that reached the store before the rule existed cannot bypass it.
+
+### `${commit}` is substituted; everything else is refused by name
+
+`${commit}` is the only placeholder this engine substitutes. `${digest}` appears in the example
+above beside `produces:`, and **neither is built** — both belong to `publish by digest`.
+
+They are refused by name rather than left to fail later, and the reason is the error an author would
+otherwise get: an unsubstituted `${digest}` reaches the image resolver as a literal and comes back
+as «no such image `web@${digest}`» — an error about a registry lookup, for someone whose actual
+mistake was using a feature that has not arrived. The refusal names the placeholder, the field it is
+in, and the ones the engine does know.
+
+### Measured
+
+`cmd::pipeline` 29 passed (26 before, 3 added). The 49 manifests under `examples/` stay clean. The
+published example's `build` step, which used to run `./scripts/build.sh` under alpine, **becomes**
+the image build rather than gaining a second step beside it, with the graph reordered to
+test → build → scan → admit.
+
+### What remains of F4b
+
+`publish by digest`, the append-only release record, and `produces:` with `${digest}`. Then F5.

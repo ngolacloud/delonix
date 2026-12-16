@@ -116,10 +116,12 @@ pub(crate) struct WorkspaceSpec {
 #[serde(deny_unknown_fields)]
 pub(crate) struct StepSpec {
     pub(crate) name: String,
-    /// The image the step runs. D8: a digest in `attached`, a tag tolerated in
-    /// `native`.
+    /// The image the step runs: a REFERENCE, or a `build:` block that makes
+    /// one. D8: a digest in `attached`, a tag tolerated in `native` — a rule
+    /// about references, so it does not reach a build, which produces the
+    /// digest rather than naming it.
     #[serde(default)]
-    pub(crate) image: Option<String>,
+    pub(crate) image: Option<StepImage>,
     #[serde(default)]
     pub(crate) run: Option<String>,
     #[serde(default)]
@@ -171,6 +173,116 @@ pub(crate) struct ScanStep {
 fn scan_fail_on_high() -> String {
     "high".into()
 }
+
+/// A step's `image:` — one of two shapes, which is why it is an enum and not
+/// two fields.
+///
+/// The ADR writes the build NESTED under `image:`
+/// (`image: { build: { tag, file } }`) rather than as a sibling `build:`, and
+/// that is the shape built here: a step has one image, obtained one of two
+/// ways, and two sibling fields would have made «both at once» expressible and
+/// then needed a refusal for it.
+///
+/// `untagged` is kept for SERIALIZING and for the published schema (which
+/// becomes an `anyOf`, the honest description of a field with two shapes), and
+/// `Deserialize` is written by hand instead of derived.
+///
+/// The reason is a message, and it was found by the test below rather than
+/// reasoned about: with a derived untagged enum, `build: { tag: 'x', fil: D }`
+/// is refused with **«data did not match any variant of untagged enum
+/// StepImage»**. serde tries each variant, discards each variant's error, and
+/// reports only that nothing matched. An author who typed `fil` is told about
+/// an enum they never wrote and never learns which key is wrong.
+///
+/// Deciding on the YAML shape first — a string is a reference, anything else
+/// is the build block — means the build block's own error is the one that
+/// reaches the author, naming the key.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum StepImage {
+    /// `image: ghcr.io/x@sha256:…`
+    Reference(String),
+    /// `image: { build: { … } }`
+    Build { build: BuildStep },
+}
+
+impl<'de> Deserialize<'de> for StepImage {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let v = serde_yaml::Value::deserialize(d)?;
+        if let Some(r) = v.as_str() {
+            return Ok(StepImage::Reference(r.to_string()));
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wrap {
+            build: BuildStep,
+        }
+        let w = Wrap::deserialize(v).map_err(serde::de::Error::custom)?;
+        Ok(StepImage::Build { build: w.build })
+    }
+}
+
+impl StepImage {
+    /// The reference, when the step names one. `None` for a build, whose
+    /// reference does not exist until it has run.
+    pub(crate) fn reference(&self) -> Option<&str> {
+        match self {
+            StepImage::Reference(r) => Some(r),
+            StepImage::Build { .. } => None,
+        }
+    }
+
+    pub(crate) fn build(&self) -> Option<&BuildStep> {
+        match self {
+            StepImage::Build { build } => Some(build),
+            StepImage::Reference(_) => None,
+        }
+    }
+}
+
+/// `image: { build: { … } }` (ADR-0137 F4b) — «reusing `kind: Image`».
+///
+/// The fields are the ones `kind: Image`'s `BuildSpec` already carries and the
+/// execution is `build::build_from_spec`, the same function `image::apply`
+/// calls. A second build path would be a second set of answers to «what does
+/// `noCache` mean here», which is the kind of divergence this engine spends
+/// its tests preventing.
+///
+/// `context` and `file` are resolved INSIDE the run's ephemeral workspace, so
+/// a pipeline cannot build from a path on the node that the checked-out source
+/// does not contain.
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BuildStep {
+    /// The tag the built image gets. `${commit}` is substituted with the
+    /// commit the run is building.
+    pub(crate) tag: String,
+    /// The build file, relative to `context`. Defaults the way
+    /// `kind: Image` defaults it.
+    #[serde(default)]
+    pub(crate) file: Option<String>,
+    /// Relative to the run's workspace. Defaults to the workspace root.
+    #[serde(default)]
+    pub(crate) context: Option<String>,
+    #[serde(default, rename = "buildArgs")]
+    pub(crate) build_args: Vec<String>,
+    #[serde(default, rename = "noCache")]
+    pub(crate) no_cache: bool,
+    #[serde(default)]
+    pub(crate) platform: Option<String>,
+    #[serde(default)]
+    pub(crate) target: Option<String>,
+}
+
+/// The one placeholder a step may write today, and what it means.
+///
+/// `${digest}` appears in the ADR's example beside `produces:`, and neither is
+/// built: both belong to `publish by digest`. They are refused BY NAME rather
+/// than left to fail later, because an unsubstituted `${digest}` reaches the
+/// image resolver as a literal and comes back as «no such image
+/// `web@${digest}`» — an error about a registry lookup, for an author whose
+/// mistake was using a feature that has not arrived.
+pub(crate) const STEP_PLACEHOLDERS: &[&str] = &["${commit}"];
 
 /// `admit: { image, against }` (ADR-0137 F4b).
 ///
@@ -724,13 +836,77 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
             }
         }
 
-        // D8 — a digest in attached, a tag tolerated in native.
-        if let Some(image) = &s.image {
+        // D8 — a digest in attached, a tag tolerated in native. A rule about
+        // REFERENCES: a build produces the digest rather than naming one, so
+        // there is nothing here for it to be pinned to.
+        if let Some(image) = s.image.as_ref().and_then(StepImage::reference) {
             if spec.mode == Mode::Attached && !image.contains("@sha256:") {
                 return Err(invalid(super::po::tf(
                     "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)",
                     &[("name", name), ("step", &s.name), ("image", image)],
                 )));
+            }
+        }
+
+        // F4b — a build step builds and then runs what it built, so `run:` is
+        // allowed beside it; what is NOT allowed is a placeholder that has no
+        // meaning yet. `${digest}` is in the ADR's example beside `produces:`
+        // and both belong to `publish by digest`: left alone, an
+        // unsubstituted `${digest}` reaches the image resolver as a literal
+        // and returns «no such image», which sends the author to look at a
+        // registry when the answer is that the feature has not arrived.
+        let placeholders = |text: &str, field: &str| -> Result<()> {
+            let mut rest = text;
+            while let Some(i) = rest.find("${") {
+                let Some(j) = rest[i..].find('}') else { break };
+                let ph = &rest[i..i + j + 1];
+                if !STEP_PLACEHOLDERS.contains(&ph) {
+                    return Err(invalid(super::po::tf(
+                        "Pipeline '{name}', step '{step}': {field} writes '{ph}', which this engine does not substitute — the ones it does: {known} (ADR-0137 F4b)",
+                        &[
+                            ("name", name),
+                            ("step", &s.name),
+                            ("field", field),
+                            ("ph", ph),
+                            ("known", &STEP_PLACEHOLDERS.join(", ")),
+                        ],
+                    )));
+                }
+                rest = &rest[i + j + 1..];
+            }
+            Ok(())
+        };
+        if let Some(b) = s.image.as_ref().and_then(StepImage::build) {
+            placeholders(&b.tag, "image.build.tag")?;
+            if b.tag.trim().is_empty() {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': image.build.tag is empty — the built image needs a name to be scanned, admitted or run",
+                    &[("name", name), ("step", &s.name)],
+                )));
+            }
+            for (field, path) in [("context", &b.context), ("file", &b.file)] {
+                if let Some(v) = path {
+                    if v.starts_with('/') || v.split('/').any(|c| c == "..") {
+                        return Err(invalid(super::po::tf(
+                            "Pipeline '{name}', step '{step}': image.build.{field} is '{path}' — it must be a relative path inside the run's workspace, without '..'",
+                            &[
+                                ("name", name),
+                                ("step", &s.name),
+                                ("field", field),
+                                ("path", v),
+                            ],
+                        )));
+                    }
+                }
+            }
+        }
+        for (field, text) in [
+            ("scan.image", s.scan.as_ref().map(|x| x.image.as_str())),
+            ("admit.image", s.admit.as_ref().map(|x| x.image.as_str())),
+            ("image", s.image.as_ref().and_then(StepImage::reference)),
+        ] {
+            if let Some(t) = text {
+                placeholders(t, field)?;
             }
         }
     }
@@ -1219,6 +1395,107 @@ mod tests {
         ))
         .unwrap();
         validate("web", &native).expect("a tag is tolerated in native");
+    }
+
+    /// F4b: a step's `image:` is a REFERENCE or a `build:` block, and both
+    /// shapes parse into one field, so «both at once» is not expressible.
+    #[test]
+    fn a_step_image_is_a_reference_or_a_build() {
+        let with = |step: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: b, {step} }}]\n  propose: {{ to: GitOpsSource/production }}\n"
+            ))
+        };
+        let r = with("image: alpine:3, run: echo ok").unwrap();
+        assert_eq!(
+            r.steps[0].image.as_ref().unwrap().reference(),
+            Some("alpine:3")
+        );
+        assert!(r.steps[0].image.as_ref().unwrap().build().is_none());
+
+        let b = with("image: { build: { tag: 'web:${commit}', file: Delonixfile } }").unwrap();
+        let build = b.steps[0].image.as_ref().unwrap().build().expect("a build");
+        assert_eq!(build.tag, "web:${commit}");
+        assert_eq!(build.file.as_deref(), Some("Delonixfile"));
+        assert_eq!(b.steps[0].image.as_ref().unwrap().reference(), None);
+        validate("web", &b).unwrap();
+
+        // D8 is a rule about REFERENCES. A build produces the digest rather
+        // than naming one, so `attached` does not demand of it something it
+        // cannot have until it has run.
+        let attached = spec_of_yaml(
+            "  mode: attached\n  source: { url: 'file:///r', ref: refs/heads/main }\n  steps: [{ name: b, image: { build: { tag: 'web:1' } } }]\n  propose: { to: GitOpsSource/production }\n  forge: { kind: github, statusRef: Secret/f }\n",
+        )
+        .unwrap();
+        validate("web", &attached).unwrap();
+
+        // An unknown key inside `build:` is refused, not ignored.
+        let e = with("image: { build: { tag: 'x', fil: D } }")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("fil"), "names the unknown key: {e}");
+    }
+
+    /// `${digest}` is in the ADR's example beside `produces:`, and neither is
+    /// built — both belong to `publish by digest`. Left alone, an
+    /// unsubstituted `${digest}` reaches the image resolver as a literal and
+    /// returns «no such image», which sends the author to look at a registry
+    /// when the answer is that the feature has not arrived.
+    #[test]
+    fn an_unsubstituted_placeholder_is_refused_by_name() {
+        let with = |step: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: b, {step} }}]\n  propose: {{ to: GitOpsSource/production }}\n"
+            ))
+            .unwrap()
+        };
+        for (step, field) in [
+            (
+                "image: { build: { tag: 'web:${digest}' } }",
+                "image.build.tag",
+            ),
+            ("scan: { image: 'web@${digest}' }", "scan.image"),
+            (
+                "admit: { image: 'web@${digest}', against: RuntimePolicy/p }",
+                "admit.image",
+            ),
+            ("image: 'web@${digest}', run: echo ok", "image"),
+        ] {
+            let e = validate("web", &with(step))
+                .expect_err(&format!("{field} has to refuse ${{digest}}"))
+                .to_string();
+            assert!(e.contains("${digest}"), "names the placeholder: {e}");
+            assert!(e.contains(field), "names the field: {e}");
+            assert!(e.contains("${commit}"), "names the ones it does know: {e}");
+        }
+        // The one it DOES substitute passes, everywhere.
+        validate("web", &with("image: { build: { tag: 'web:${commit}' } }")).unwrap();
+    }
+
+    /// A build's paths are resolved inside the run's workspace. An absolute
+    /// context, or one climbing out with `..`, would build from something the
+    /// checked-out source does not contain — a supply-chain hole dressed as a
+    /// convenience.
+    #[test]
+    fn a_build_cannot_reach_outside_the_workspace() {
+        let with = |field: &str, v: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: b, image: {{ build: {{ tag: 'w:1', {field}: '{v}' }} }} }}]\n  propose: {{ to: GitOpsSource/production }}\n"
+            ))
+            .unwrap()
+        };
+        for field in ["context", "file"] {
+            for bad in ["/etc", "../out", "a/../../out"] {
+                let e = validate("web", &with(field, bad))
+                    .expect_err(&format!("{field} '{bad}' has to be refused"))
+                    .to_string();
+                assert!(e.contains(bad), "names the path: {e}");
+                assert!(e.contains(field), "names the field: {e}");
+            }
+            // A relative path inside the workspace is the point of the field.
+            validate("web", &with(field, "app")).unwrap();
+        }
     }
 
     /// F4b: «the REAL admission, before any apply». The step is judged by the

@@ -667,6 +667,77 @@ fn scan_step(
     Ok((Some(img.id), verdict))
 }
 
+/// `${commit}` → the commit this run is building. The only placeholder the
+/// engine substitutes today; `pipeline::validate` refuses any other by name,
+/// so nothing unknown reaches here to be silently left as written.
+pub(crate) fn substitute(text: &str, commit: &str) -> String {
+    text.replace("${commit}", commit)
+}
+
+/// The `image: { build: … }` step (ADR-0137 F4b) — «reusing `kind: Image`».
+///
+/// Calls `build::build_from_spec`, the SAME function `image::apply` calls for
+/// a `kind: Image` with a `build:` block. A second build path would be a
+/// second set of answers to what `noCache`, `platform` and `target` mean, and
+/// the pipeline's answer would drift from the Kind's without anything failing.
+///
+/// `context` and `file` are joined onto the run's ephemeral workspace and
+/// never used as given: a build whose context could be an absolute path on the
+/// node would build from something the checked-out source does not contain,
+/// which is a supply-chain hole dressed as a convenience. `validate` already
+/// refuses `/` and `..`; this is the second half of the same rule, where it
+/// cannot be bypassed by a spec that reached the store before the rule
+/// existed.
+fn build_step(
+    workspace: &Path,
+    build: &super::pipeline::BuildStep,
+    commit: &str,
+) -> (Option<String>, std::result::Result<String, String>) {
+    let context = workspace.join(build.context.as_deref().unwrap_or("."));
+    let file = match &build.file {
+        Some(f) => context.join(f),
+        None => super::build::default_build_file(&context),
+    };
+    let tag = substitute(&build.tag, commit);
+    let args = super::build::parse_build_args(&build.build_args);
+    let secrets = match super::build::parse_build_secrets(&[]) {
+        Ok(s) => s,
+        Err(e) => return (None, Err(e.to_string())),
+    };
+    let platform = match build
+        .platform
+        .as_deref()
+        .map(super::build::parse_platform)
+        .transpose()
+    {
+        Ok(p) => p,
+        Err(e) => return (None, Err(e.to_string())),
+    };
+    match super::build::build_from_spec(
+        &context,
+        &file,
+        &tag,
+        &args,
+        !build.no_cache,
+        &secrets,
+        platform.as_deref(),
+        build.target.as_deref(),
+        super::build::BuildNet::Default,
+    ) {
+        Ok(img) => {
+            let id = img.short_id();
+            (
+                Some(img.id),
+                Ok(super::po::tf(
+                    "built {tag} ({id})",
+                    &[("tag", &tag), ("id", &id)],
+                )),
+            )
+        }
+        Err(e) => (None, Err(e.to_string())),
+    }
+}
+
 /// The `admit` step (ADR-0137 F4b): «the REAL admission, before any apply».
 ///
 /// Judged by `policy::enforce`, which is the CLI's door onto `gate::decide` —
@@ -1013,7 +1084,7 @@ pub fn run(namespace: &str, name: &str, if_moved: bool) -> Result<()> {
         )
     );
 
-    let outcome = execute(&root, namespace, name, &spec, &run_id, &workspace);
+    let outcome = execute(&root, namespace, name, &spec, &run_id, &workspace, &commit);
     delonix_linux::remove_tree_mapped(&workspace);
     let (steps, log) = outcome?;
 
@@ -1092,6 +1163,8 @@ fn execute(
     spec: &PipelineSpec,
     run_id: &str,
     workspace: &Path,
+    // The commit being built: what `${commit}` resolves to (F4b).
+    commit: &str,
 ) -> Result<(Vec<StepRecord>, String)> {
     let (images, _) = super::util::open_stores()?;
     let secret_names: BTreeSet<&str> = spec
@@ -1124,7 +1197,19 @@ fn execute(
     let mut ok: BTreeSet<String> = BTreeSet::new();
     for i in run_order(&spec.steps) {
         let step = &spec.steps[i];
-        let image = step.image.clone().unwrap_or_default();
+        // A build names the image it will MAKE; a reference names one that
+        // exists. Either way the record carries a name, so a run's history
+        // reads the same for both kinds of step.
+        let image = match &step.image {
+            Some(i) => match i.reference() {
+                Some(r) => r.to_string(),
+                None => i
+                    .build()
+                    .map(|b| substitute(&b.tag, commit))
+                    .unwrap_or_default(),
+            },
+            None => String::new(),
+        };
         let blocked: Vec<&str> = step
             .needs
             .iter()
@@ -1151,6 +1236,37 @@ fn execute(
         }
 
         let started = Instant::now();
+        if let Some(build) = step
+            .image
+            .as_ref()
+            .and_then(super::pipeline::StepImage::build)
+        {
+            let (image_id, verdict) = build_step(workspace, build, commit);
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let (status, reason, word) = match verdict {
+                Ok(summary) => (StepStatus::Succeeded, None, summary),
+                Err(why) => (StepStatus::Failed, Some(why.clone()), why),
+            };
+            println!("  {}: {word} ({} ms)", step.name, duration_ms);
+            log.push_str(&format!(
+                "== step {} (build {image}) ==\n{word}\n",
+                step.name
+            ));
+            if status == StepStatus::Succeeded {
+                ok.insert(step.name.clone());
+            }
+            records.push(StepRecord {
+                name: step.name.clone(),
+                image: image.clone(),
+                image_id,
+                status,
+                exit_code: None,
+                duration_ms,
+                cache: CacheUse::Miss,
+                reason,
+            });
+            continue;
+        }
         if let Some(admit) = &step.admit {
             let (image_id, verdict) = admit_step(&images, root, admit)?;
             let duration_ms = started.elapsed().as_millis() as u64;
