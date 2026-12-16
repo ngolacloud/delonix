@@ -17904,6 +17904,9 @@ msgstr "{n} nome(s) de container inválido(s)"
 msgid "{n} spec(s) the apply would refuse"
 msgstr "{n} spec(s) que o apply recusaria"
 
+msgid "{what} name the same field twice — the grouped value was discarded in silence, so write one or the other"
+msgstr "{what} nomeiam o mesmo campo duas vezes — o valor agrupado era deitado fora em silêncio, portanto escreva um ou o outro"
+
 msgid "GitOpsSource '{source}' applies its passes into stack '{stack}', the stack this command acts on: a local plan, apply or prune of it sees only this manifest, and would plan everything the passes applied for deletion. Give this stack another name (--name), or set the source's spec.stack to a stack of its own"
 msgstr "a GitOpsSource '{source}' aplica as suas passagens na stack '{stack}', a stack sobre a qual este comando age: um plan, apply ou prune local dela só vê este manifesto, e planearia apagar tudo o que as passagens aplicaram. Dá outro nome a esta stack (--name), ou põe na spec.stack da fonte uma stack só dela"
 
