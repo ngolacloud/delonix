@@ -199,12 +199,19 @@ spec:
     # `by` names which identifier is recorded, not whether a tag is written — a
     # registry publishes under a reference or not at all, and `to` carries it.
     # `digest` is the only value: a tag can move under a release.
+    # `release:` (D4) records the published digest in the node's APPEND-ONLY
+    # release store, `<root>/releases/<ns>.<release>/<digest>.json` — the digest
+    # IS the file name, so nothing is mutated in place. A second run that
+    # produces the same digest changes nothing and says which run released it.
+    # Writing that record is the PROPOSAL: the pipeline never applies (D1), and
+    # the `GitOpsSource` in `propose.to` is what resolves the release at apply.
     - name: publish
       needs: [admit]
       publish:
         image: 'alpine:3.20'
-        to: 'registry.internal/ngolacloud/web:${commit}'
+        to: 'registry.internal/apps/web:${commit}'
         by: digest               # the only value; `by: tag` is refused by name
+      release: web               # digest + commit + provenance, append-only
   propose:
     to: GitOpsSource/local
   retention:
