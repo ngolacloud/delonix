@@ -4543,6 +4543,16 @@ fn history(
 
 /// `stack validate` — dry-run: only runs `validate_graph` and reports, without applying.
 fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
+    validate_as("stack validate", file, strict)
+}
+
+/// The same, told which command the user actually typed.
+///
+/// `manifest validate` is this function under another name, and it printed
+/// «stack validate: OK». A verdict that names a command the user did not run
+/// sends them to the wrong page of the manual, and makes a transcript say the
+/// wrong thing about what was checked.
+pub(crate) fn validate_as(cmd: &str, file: Option<PathBuf>, strict: bool) -> Result<()> {
     let path = manifest::resolve_path(file)?;
     let docs = manifest::load_lenient(&path)?;
     let (mut issues, advisories) = validate_graph_both(&docs);
@@ -4568,8 +4578,8 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
             println!(
                 "{}",
                 super::po::tf(
-                    "stack validate: OK — {n} document(s), all references resolved",
-                    &[("n", &docs.len().to_string())],
+                    "{cmd}: OK — {n} document(s), all references resolved",
+                    &[("cmd", cmd), ("n", &docs.len().to_string())],
                 )
             );
             return Ok(());
@@ -4577,8 +4587,12 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
         println!(
             "{}",
             super::po::tf(
-                "stack validate: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)",
-                &[("n", &docs.len().to_string()), ("w", &ignored.to_string())],
+                "{cmd}: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)",
+                &[
+                    ("cmd", cmd),
+                    ("n", &docs.len().to_string()),
+                    ("w", &ignored.to_string()),
+                ],
             )
         );
         if strict {
