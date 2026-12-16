@@ -595,7 +595,8 @@
         "restart": {},
         "restartPolicy": {
           "default": "no",
-          "description": "`no` (default) | `on-failure[:max]` | `always` | `unless-stopped` —\na detached supervisor becomes the container's parent and restarts it (see\n`run_supervised`). This is what makes a manifest resilient. Canonical\nfield name is `restartPolicy` (uniform with `kind: VirtualMachine`); the legacy\n`restart` stays accepted so existing manifests don't break.",
+          "description": "`no` (default) | `on-failure[:max]` | `always` | `unless-stopped` —\na detached supervisor becomes the container's parent and restarts it (see\n`run_supervised`). This is what makes a manifest resilient. Canonical\nfield name is `restartPolicy` (uniform with `kind: VirtualMachine`); the legacy\n`restart` stays accepted so existing manifests don't break.\n\nPublished as a `pattern` and not an `enum`: `on-failure` takes a\n`:max`, so no finite list can express the field. Kept in step with\n`parse_restart_policy`, which is what enforces it, by\n`the_published_restart_policy_pattern_agrees_with_the_parser`.",
+          "pattern": "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$",
           "type": "string",
           "x-delonix-update": "replace"
         },
@@ -7584,7 +7585,8 @@
         "required_capabilities": {},
         "resources": {},
         "restartPolicy": {
-          "description": "Canonical `restartPolicy` (uniform with `Container`); `restart_policy`\nstays accepted so earlier manifests don't break.",
+          "description": "Canonical `restartPolicy` (uniform with `Container`); `restart_policy`\nstays accepted so earlier manifests don't break.\n\nPublished as a `pattern`, the same one `kind: Container` publishes: the\n`on-failure:<max>` form rules out an `enum`. An absent field is not\nconstrained by a pattern, so the `Option` needs no null case here.",
+          "pattern": "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$",
           "type": [
             "string",
             "null"

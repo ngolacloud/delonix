@@ -198,3 +198,68 @@ and the documentation was wrong about the engine more often than it was right.
 
 Measured on 2026-12-16: `cargo test -p delonix-bin -- cmd::schema` **28 passed, 0 failed** (26
 after part one, 2 added).
+
+## Addendum 2026-12-16, part three — `restartPolicy` was published AND enforced nowhere
+
+Part two left `restartPolicy` on the list of what it was honest not to publish, for a good reason
+and a bad one. The good one stands: the field takes a parameter (`on-failure:<max>`), so no finite
+`enum` can express it. The bad one was an assumption — that it was at least *enforced* — and
+checking it found the opposite.
+
+**`parse_restart_policy` is reached by the `--restart` flag (a clap `value_parser`) and by the
+Docker API shim, and by nothing on the manifest path.** So a document saying `restartPolicy: alway`
+applied rc=0 and the value was stored verbatim. What then recognised it: nothing.
+
+On a container, measured:
+
+- `launch::policy_supervised` splits on `:` and matches three names — `alway` is not one, so **no
+  supervisor was started**;
+- `boot::wants_to_be_up` matches two — so `system boot enable` left the container **out of boot
+  persistence**;
+- `check_auto_remove` only refuses `--rm` beside a policy `policy_supervised` recognises — so that
+  conflict went **unreported** too.
+
+On a VM it is worse, because the silence is double:
+
+- libvirt's domain XML sets `<on_crash>` from `match cfg.restart_policy { Some("always") |
+  Some("on-failure") => "restart", _ => "destroy" }` — so `alway` means the VM **does not come back
+  from a crash**;
+- and `restart_policy_unsupervised` matches **the same two names**, so the warning that a backend
+  does not supervise natively was not printed either.
+
+The author writes «always», misspelt, and gets no restart and no warning. That is the same defect
+the `--restart` flag already paid for — `a_restart_policy_is_valid_or_it_is_refused` exists because
+`--restart talvez` used to apply rc=0 — arriving by the other door, which is the door a GitOps
+pipeline uses.
+
+### What was done
+
+Both manifest paths now call `parse_restart_policy`, at the chokepoint each Kind already has:
+`container_spec_of` (beside the `credentials` refusal that is there for the same reason — «refused
+here, where both the plan and the apply read the spec») and `vm_spec_of`. One validator and not a
+second list: the field's own doc comment says «uniform with `kind: Container`», the names and the
+`:max` form are the same, and two lists would be one more thing to keep in step.
+
+The shape is now published too, as a **`pattern`** —
+`^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$` — from a single `RESTART_POLICY_PATTERN`
+constant that both Kinds' `#[schemars]` attributes read, so the published schema and the parser
+cannot disagree about the names.
+
+`the_published_restart_policy_pattern_agrees_with_the_parser` guards that, and its limit is stated
+rather than implied: **the regex syntax itself is not executed.** There is no regex crate in this
+tree and `AGENTS.md` forbids adding one, so the pattern string is pinned by equality and the names
+are compared in both directions — every name the parser accepts is offered, and every name the
+pattern offers is accepted. That catches the drift that actually happens; it does not prove the
+`[1-9][0-9]*` branch.
+
+### Still open, and now for a stated reason rather than an unchecked one
+
+`restartPolicy` on `JobSpec`, `PodSpec` and `ReplicatedPodSpec` keeps the k8s spellings
+(`Always|OnFailure|Never`) **as well as** the delonix ones, and that union is still written down
+nowhere, so there is nothing to publish or enforce from. `PodSpec`'s is in
+`crates/contexts/delonix-compute/**` besides, outside the opened `allowedPaths`. Writing the union
+down is a decision about what `kind: Job` promises, not a hygiene slice.
+
+Measured on 2026-12-16: `cargo test -p delonix-bin -- cmd::vm cmd::container cmd::schema cmd::stack`
+**679 passed, 0 failed** (676 before, 3 added); no example, image recipe, doc or script in the tree
+carries a `restartPolicy` outside the pattern.

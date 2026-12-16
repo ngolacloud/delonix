@@ -133,7 +133,12 @@ pub(crate) struct VmSpec {
     user_data: Option<String>,
     /// Canonical `restartPolicy` (uniform with `Container`); `restart_policy`
     /// stays accepted so earlier manifests don't break.
+    ///
+    /// Published as a `pattern`, the same one `kind: Container` publishes: the
+    /// `on-failure:<max>` form rules out an `enum`. An absent field is not
+    /// constrained by a pattern, so the `Option` needs no null case here.
     #[serde(rename = "restartPolicy", alias = "restart_policy")]
+    #[schemars(extend("pattern" = super::container::RESTART_POLICY_PATTERN))]
     restart_policy: Option<String>,
     #[serde(default)]
     hugepages: bool,
@@ -400,6 +405,23 @@ fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
             .map_err(|e| Error::Invalid(format!("VirtualMachine '{}': {e}", doc.metadata.name)))?;
     }
     check_extra_device_enums(&doc.metadata.name, &spec)?;
+    // A VM's `restartPolicy` reached NO validator at all. The consequence is
+    // double silence, measured: libvirt's `<on_crash>` matches `always` and
+    // `on-failure` and its `_` arm emits **`destroy`**, so `alway` means the
+    // VM does not come back from a crash — and `restart_policy_unsupervised`
+    // matches the same two names, so the warning that a backend does not
+    // supervise natively is not printed either. The author wrote «always»,
+    // got no restart, and was told nothing.
+    //
+    // Validated through `container::parse_restart_policy`, the validator the
+    // `--restart` flag already uses, rather than a second list: the names and
+    // the `on-failure:<max>` form are the same on both Kinds (the field's own
+    // doc comment says «uniform with `kind: Container`»), and two lists would
+    // be one more thing to keep in step.
+    if let Some(policy) = &spec.restart_policy {
+        super::container::parse_restart_policy(policy)
+            .map_err(|e| Error::Invalid(format!("VirtualMachine '{}': {e}", doc.metadata.name)))?;
+    }
     Ok(spec)
 }
 
@@ -8267,6 +8289,42 @@ delonix0         UNKNOWN        10.200.0.1/16";
         }
         let e = parse_disk_add("/a,bus=nvme").unwrap_err().to_string();
         assert!(e.contains("ide"), "the help lists every bus it takes: {e}");
+    }
+
+    /// A VM's `restartPolicy` reached NO validator at all, and the consequence
+    /// was double silence: libvirt's `<on_crash>` matches `always` and
+    /// `on-failure` and its `_` arm emits `destroy`, so `alway` meant the VM
+    /// did not come back from a crash — and `restart_policy_unsupervised`
+    /// matches the same two names, so the warning that the backend does not
+    /// supervise natively was not printed either.
+    #[test]
+    fn a_vm_restart_policy_is_valid_or_it_is_refused() {
+        for bad in ["alway", "talvez", "ALWAYS", "always:2", "on-failure:0"] {
+            let e = vm_spec_of(&vm_doc(&format!("disk: d\nrestartPolicy: '{bad}'\n")))
+                .expect_err(&format!("restartPolicy '{bad}' has to be refused"))
+                .to_string();
+            assert!(e.contains(bad), "names the refused value '{bad}': {e}");
+        }
+        for good in [
+            "no",
+            "always",
+            "unless-stopped",
+            "on-failure",
+            "on-failure:3",
+        ] {
+            // Both spellings of the key, because the alias is what older
+            // manifests write.
+            for key in ["restartPolicy", "restart_policy"] {
+                let spec = vm_spec_of(&vm_doc(&format!("disk: d\n{key}: {good}\n")))
+                    .unwrap_or_else(|e| panic!("{key}: {good}: {e}"));
+                assert_eq!(spec.restart_policy.as_deref(), Some(good), "{key}");
+            }
+        }
+        // Absent stays absent: a VM with no policy is not given one here.
+        assert_eq!(
+            vm_spec_of(&vm_doc("disk: d\n")).unwrap().restart_policy,
+            None
+        );
     }
 
     /// ADR-0055: the opt-out is off unless written, both spellings read, and a

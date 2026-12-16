@@ -86,11 +86,17 @@ pub(crate) struct ContainerSpec {
     /// `run_supervised`). This is what makes a manifest resilient. Canonical
     /// field name is `restartPolicy` (uniform with `kind: VirtualMachine`); the legacy
     /// `restart` stays accepted so existing manifests don't break.
+    ///
+    /// Published as a `pattern` and not an `enum`: `on-failure` takes a
+    /// `:max`, so no finite list can express the field. Kept in step with
+    /// `parse_restart_policy`, which is what enforces it, by
+    /// `the_published_restart_policy_pattern_agrees_with_the_parser`.
     #[serde(
         rename = "restartPolicy",
         alias = "restart",
         default = "default_restart"
     )]
+    #[schemars(extend("pattern" = RESTART_POLICY_PATTERN))]
     pub(crate) restart: String,
     // ---- parity with `container run` (all optional, k8s-style camelCase) ----
     #[serde(default)]
@@ -832,6 +838,17 @@ fn container_spec_of(doc: &ManifestDoc) -> Result<ContainerSpec> {
         c.validate()
             .map_err(|e| Error::Invalid(format!("Container '{}': {e}", doc.metadata.name)))?;
     }
+    // Same place, same reason: `parse_restart_policy` was reached by the
+    // `--restart` FLAG (a clap `value_parser`) and by the Docker API shim, and
+    // by nothing on the manifest path — so `restartPolicy: alway` was stored
+    // verbatim, and then recognised by NOBODY. `policy_supervised` splits on
+    // `:` and matches three names, so the container was never supervised;
+    // `boot::wants_to_be_up` matches two, so `system boot enable` left it out
+    // of boot persistence; and `check_auto_remove` did not see the `--rm`
+    // conflict either. The author asked for a restart and got none, with no
+    // warning anywhere — the silence, not the spelling, is the defect.
+    parse_restart_policy(&spec.restart)
+        .map_err(|e| Error::Invalid(format!("Container '{}': {e}", doc.metadata.name)))?;
     Ok(spec)
 }
 
@@ -6055,6 +6072,11 @@ fn parse_unified_entry(s: &str) -> std::result::Result<(String, String), String>
 /// A plain `ValueEnum` cannot express it — `on-failure` takes an optional
 /// `:max` — so the grammar is checked here, in one place, and the message lists
 /// what is valid rather than only saying what was not.
+/// The published shape of a restart policy, for `docs/schema/v1/delonix.json`.
+/// A `pattern` and not an `enum`, because `on-failure` takes a `:max`.
+pub(crate) const RESTART_POLICY_PATTERN: &str =
+    "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$";
+
 pub(crate) fn parse_restart_policy(s: &str) -> std::result::Result<String, String> {
     let (name, max) = match s.split_once(':') {
         Some((n, m)) => (n, Some(m)),
@@ -12857,6 +12879,87 @@ restartPolicy: OnFailure
         assert_eq!(opts.cap_drop, vec!["ALL"]);
         assert_eq!(opts.net, "mynet");
         assert_eq!(opts.restart, "on-failure");
+    }
+
+    /// The same misspelling, by the OTHER door. `parse_restart_policy` was
+    /// reached by the `--restart` flag (a clap `value_parser`) and by the
+    /// Docker API shim, and by nothing on the manifest path — so a document
+    /// saying `restartPolicy: alway` applied rc=0 and stored the value
+    /// verbatim, where `policy_supervised` did not know it (no supervisor),
+    /// `boot::wants_to_be_up` did not know it (left out of boot persistence)
+    /// and `check_auto_remove` did not see the `--rm` conflict. Availability
+    /// lost in silence, exactly as through the flag.
+    #[test]
+    fn a_manifest_restart_policy_is_valid_or_it_is_refused() {
+        use super::super::manifest::{self, ManifestDoc};
+        let doc = |policy: &str| ManifestDoc {
+            api_version: "delonix.io/v1".into(),
+            kind: "Container".into(),
+            metadata: manifest::Metadata {
+                name: "web".into(),
+                namespace: None,
+                labels: Default::default(),
+                annotations: Default::default(),
+            },
+            spec: serde_yaml::from_str(&format!("image: alpine\nrestartPolicy: '{policy}'\n"))
+                .unwrap(),
+        };
+        for bad in ["alway", "talvez", "ALWAYS", "always:2", "on-failure:0"] {
+            // `RunOpts` has no `Debug`, so the Ok side is mapped away before
+            // the error is taken.
+            let e = super::doc_run_opts(&doc(bad))
+                .map(|_| ())
+                .expect_err(&format!("restartPolicy '{bad}' has to be refused"))
+                .to_string();
+            assert!(e.contains(bad), "names the refused value '{bad}': {e}");
+        }
+        // Both spellings of the key still work, and the value survives.
+        for key in ["restartPolicy", "restart"] {
+            let mut d = doc("on-failure:3");
+            d.spec =
+                serde_yaml::from_str(&format!("image: alpine\n{key}: on-failure:3\n")).unwrap();
+            let opts = super::doc_run_opts(&d).unwrap_or_else(|e| panic!("{key}: {e}"));
+            assert_eq!(opts.restart, "on-failure:3", "{key}");
+        }
+    }
+
+    /// The pattern the schema publishes and the parser that enforces it are one
+    /// constant, so they cannot disagree about the NAMES.
+    ///
+    /// What this does NOT prove: the regex syntax itself. There is no regex
+    /// crate in this tree and `AGENTS.md` forbids adding one, so the pattern
+    /// string is pinned by equality here rather than executed — a deliberate
+    /// limit, stated instead of implied. What it does catch is the drift that
+    /// actually happens: a name added to `parse_restart_policy` and not to the
+    /// published shape, or the other way round.
+    #[test]
+    fn the_published_restart_policy_pattern_agrees_with_the_parser() {
+        assert_eq!(
+            super::RESTART_POLICY_PATTERN,
+            "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$"
+        );
+        // Every bare name the parser accepts is named in the pattern...
+        for good in ["no", "always", "unless-stopped", "on-failure"] {
+            assert!(super::parse_restart_policy(good).is_ok(), "{good}");
+            assert!(
+                super::RESTART_POLICY_PATTERN.contains(good),
+                "the pattern does not offer '{good}', which the parser accepts"
+            );
+        }
+        // ...and the pattern names nothing the parser would refuse.
+        let names: Vec<&str> = super::RESTART_POLICY_PATTERN
+            .trim_start_matches("^(")
+            .trim_end_matches(")$")
+            .split('|')
+            .map(|n| n.split('(').next().unwrap_or(n))
+            .collect();
+        assert_eq!(names, ["no", "always", "unless-stopped", "on-failure"]);
+        for n in &names {
+            assert!(
+                super::parse_restart_policy(n).is_ok(),
+                "the pattern offers '{n}', which the parser refuses"
+            );
+        }
     }
 
     /// `--restart talvez` used to be ACCEPTED (rc=0) and leave
