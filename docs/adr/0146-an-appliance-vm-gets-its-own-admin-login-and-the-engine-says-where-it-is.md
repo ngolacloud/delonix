@@ -1,0 +1,123 @@
+# ADR-0146: An appliance VM gets its own admin login, and the engine says where it is
+
+- **Status:** **Proposed** (2026-12-16, written at the owner's request). Nothing is built.
+  L1–L3 are the owner's to decide.
+- **Date:** 2026-12-16
+- **Deciders:** Walter Angolar (owner)
+- **Number:** 0146, measured with 0144 and 0145 (see ADR-0145).
+- **Relates to:**
+  - ADR-0144 (`delonix appliance`). This ADR decides what that verb does about the login.
+  - ADR-0145. This ADR defines the grammar of its `io.delonix.appliance.login` key.
+  - ADR-0048 D4. `credentials:` keeps a reference to a `kind: Secret` and never the value.
+    `vm ls --credentials` prints `(secret NAME)` unless `--reveal` is given, and a vendor default
+    prints with `(vendor default — change it)`. This ADR adds no new display. It fills the field.
+  - ADR-0138 A2. glpi and monitoring move their logins to a first-boot unit (phases M3, M4).
+    Until then they bake one login into every copy of the image.
+
+## Context
+
+Each appliance sets its admin login differently today. Measured from `scripts/appliances/` on
+`develop`, 2026-12-16:
+
+| appliance | where the admin login comes from | can the creator give one? |
+|---|---|---|
+| freepbx | `delonix-freepbx-first-boot` reads `/etc/delonix/freepbx-admin-password`. Otherwise it generates one and writes `/root/freepbx-admin.txt` (0600). A password shorter than 12 characters is refused. | **yes**, through cloud-init `write_files` |
+| wazuh | `wazuh-first-boot` runs the vendor's password tool and keeps its output in `/root/wazuh-passwords.txt` (0600), and the enrolment password in `/root/wazuh-agent-enrolment-password`. | no, it always generates |
+| carbonio | The operator runs `carbonio-finish-install`. Any password not given is generated and saved under `/root/.carbonio-*-password`. | yes, but by hand on the VM |
+| glpi | Baked at build: `glpi` / `delonix-admin`, and a database password that "every clone of the image shares" (`glpi-build.yaml`). | no |
+| monitoring | Baked at build: Zabbix `Admin` and Grafana `admin` are `delonix-admin`, and the database passwords are per build (ADR-0138). | no |
+| opnsense, truenas, proxmox-* | Set by the vendor installer at build, from `root-password` in `scripts/appliances/answer-*.toml`. `vm.rs` says the published images use `delonix-admin`, but the published OPNsense answered `root` / `opnsense` when measured on 2026-12-08. | no: no cloud-init |
+
+So three kinds exist: a login the creator can hand in, one the appliance makes for itself on its
+first boot, and one baked into every copy. A person running `delonix appliance` should not have to
+know which kind they got.
+
+## Decision
+
+The `login` key of ADR-0145 says which kind an image is. Its grammar is
+`user=<name>;password=<source>`, and there are three sources.
+
+### D1 — `password=file:<path>`: the engine makes the password and hands it in
+
+The image reads an admin password from `<path>` on its first boot, if the file is there.
+`freepbx` already does this.
+
+The verb then does the following:
+1. It generates 24 random characters, or reads `--admin-password-file` if one is given. The
+   password is never read from argv.
+2. It stores the password as a `kind: Secret` named `<vm>-admin`.
+3. It records `credentials: {user, password: {secret: <vm>-admin, key: password}}` on the VM.
+4. It delivers the file through the cloud-init `write_files` of the seed it already builds, mode
+   0600, owner root.
+
+The secret never appears in the VM record, in `vm describe`, or in a process's argv.
+`vm ls --credentials --reveal` prints it, as ADR-0048 already provides.
+
+### D2 — `password=generated:<path>`: the appliance makes it, and the engine points at it
+
+The image generates its own login on the VM (wazuh, carbonio). The engine does not read it out
+of the guest. It records `credentials: {user, note: "on the VM: <path>"}`, and the summary prints
+the command that shows it:
+`delonix vm ssh <vm> -- sudo cat <path>`. `CredentialsSpec`
+(`crates/contexts/delonix-compute/src/domain/credentials.rs`) already has `password` optional and a
+`note`, so this needs no new field.
+
+### D3 — `password=build-default:<value-or-unknown>`: every copy shares it, and the engine says so
+
+The appliance cannot take a login from outside (glpi and monitoring until ADR-0138 M3/M4, and
+OPNsense, TrueNAS and Proxmox, which have no cloud-init). The summary prints the login with
+`(vendor default — change it)`, which is ADR-0048's existing rule, on a line of its own. A
+default is never printed as if it were this VM's own login.
+
+### D4 — an image with no `login` key
+
+The summary prints `login: not declared by this image`. The engine never invents a login. This is
+ADR-0048 rule 3.
+
+## Open questions for the owner
+
+### L1. One path in the guest, or one per product
+
+- **Recommended:** one path, `/etc/delonix/admin-password`, for every image that takes D1.
+  `delonix-freepbx-first-boot` reads it first and keeps reading its old path, so an image already
+  published goes on working.
+- Alternative: each product keeps its own path, and the `login` key names it. This needs no change
+  to freepbx, but every new first-boot unit picks a path of its own.
+
+### L2. D2's secrets: point at them, or copy them into the engine
+
+- **Recommended:** point at them (D2 as written). The password lives in one place, the one the
+  appliance wrote, and the engine never holds a secret it did not make.
+- Alternative: after `ready`, copy the file into a `kind: Secret` over `vm ssh`. Then
+  `vm ls --credentials --reveal` works the same for every appliance. The cost is two copies of
+  one secret, and the one in the engine goes stale when someone changes the password in the
+  product.
+
+### L3. wazuh: take a given password, or keep generating
+
+- **Recommended:** keep generating (D2). The vendor's tool changes the indexer users, the API users
+  and the keystores together, and `wazuh-first-boot` already works around two of its defects
+  (see the comment above its password step). Feeding it a given password changes code that was
+  measured to work.
+- Alternative: a given password for the dashboard `admin` only, through D1. This gives the same
+  experience as freepbx, at the cost of changing a working first-boot unit.
+
+## Phases
+
+| Phase | What | Done when |
+|---|---|---|
+| L-a | D1 for freepbx: the verb writes the file, the `kind: Secret` and `credentials:` | two VMs from one image have different web admin passwords, and each logs in with the one `vm ls --credentials --reveal` prints for it |
+| L-b | D2 for wazuh and carbonio | the summary prints the `vm ssh` command, and that command prints a password that logs in |
+| L-c | D3 for the build-default appliances | the summary's login line carries `(vendor default — change it)`, checked by its position on the line, not by a substring |
+| L-d | glpi and monitoring move from D3 to D1, together with ADR-0138 M3 and M4 | as L-a, for each of them |
+
+## Consequences
+
+- An appliance that can take a login gets one per VM, and its creator never has to log into the
+  guest to learn it.
+- An appliance that cannot take one says so where the person reads the URL. A shared default is
+  no longer silent.
+- The engine holds a secret only when it made the secret, so it never holds a stale copy of one
+  the appliance rotated.
+- glpi and monitoring keep a shared login until ADR-0138 M3 and M4 are built. This ADR does not
+  move that work forward. It makes the gap visible.
