@@ -115,10 +115,24 @@ spec:
     to: GitOpsSource/production
     as: release                  # release (default) | commit  — D4
 
-  observe:                       # the single end-to-end state
+  # F5: the single end-to-end state. After the steps and the release record,
+  # the run WAITS for the GitOpsSource it proposed to — reading the status that
+  # source records, never running a pass of its own (a second writer on one
+  # stack is what DX-1601 exists to prevent, and reconciling would be applying,
+  # which D1 forbids).
+  #
+  # Green ONLY on a pass that ran after this one and CHANGED NOTHING: that is
+  # the plan being empty. A refused pass fails the run with the pass's own
+  # sentence; a pass whose plan cannot be determined is reported as unknown and
+  # never as empty.
+  #
+  # `gitopsSource` is the bare name and must be the same source `propose.to`
+  # names: observing one source while proposing to another is a run that goes
+  # green or red for reasons that have nothing to do with it.
+  observe:
     gitopsSource: production
-    until: plan-empty            # green ONLY when `plan` is empty
-    timeout: 15m
+    until: plan-empty            # the only value; `until: applied` is refused
+    timeout: 15m                 # 15s to 24h, bounding the wait after the steps
 
   safety:
     allow: [Create, Update]

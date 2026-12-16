@@ -2960,12 +2960,16 @@
       "type": "object"
     },
     "ObserveSpec": {
+      "additionalProperties": false,
+      "description": "F5 — the single end-to-end state. The `dead_code` allow is GONE, because the\nphase that reads a block is the phase that removes it, and this is that\nphase.",
       "properties": {
         "gitopsSource": {
+          "description": "The `GitOpsSource` to watch, as a BARE name — the spelling the ADR\nwrites, and deliberately not `propose.to`'s `GitOpsSource/<name>`: this\nfield names a source to read, while `propose.to` names a Kind and a\nname because a proposal has to say what sort of thing it is addressed\nto. It must resolve to the SAME source: observing one source while\nproposing to another is a run waiting on something it did not cause,\nwhich would go green or red for reasons that have nothing to do with it.",
           "type": "string"
         },
         "timeout": {
           "default": null,
+          "description": "How long to wait for it. The run's own `safety.timeout` bounds the\nsteps; this bounds the wait after them.",
           "type": [
             "string",
             "null"
@@ -2973,6 +2977,10 @@
         },
         "until": {
           "default": "plan-empty",
+          "description": "`plan-empty`, and nothing else. The state the ADR's gate names: green\nonly once that stack's plan is empty.",
+          "enum": [
+            "plan-empty"
+          ],
           "type": "string"
         }
       },

@@ -417,6 +417,22 @@ pub(crate) fn validate_repo_path(p: &str) -> Result<()> {
 
 /// `30s`, `5m`, `1h` → seconds, between 15 seconds and 24 hours.
 pub(crate) fn parse_interval(s: &str) -> Result<u64> {
+    // The CODE belongs to the caller, not to the parser: DX-1601 is «an
+    // invalid GitOpsSource», and this is one. A Pipeline's `safety.timeout` or
+    // `observe.timeout` is not, so `parse_duration` leaves it a plain
+    // invalid-argument and this wrapper adds the code that fits.
+    parse_duration(s, "spec.source.interval").map_err(|e| Error::coded(1601, e))
+}
+
+/// [`parse_interval`]'s rule, naming the field it was asked about.
+///
+/// The bounds are a GitOpsSource's, and they are the right ones wherever a
+/// duration is a polling or waiting window: under 15s is a busy loop, over 24h
+/// is a value nobody meant. What was wrong was the sentence — every caller got
+/// «spec.source.interval», so a Pipeline's `safety.timeout: 5s` was refused
+/// with the name of a field it does not have, and `observe.timeout` would have
+/// joined it.
+pub(crate) fn parse_duration(s: &str, field: &str) -> Result<u64> {
     let t = s.trim();
     let (num, mult) = match t.char_indices().last() {
         Some((i, 's')) => (&t[..i], 1),
@@ -430,9 +446,9 @@ pub(crate) fn parse_interval(s: &str) -> Result<u64> {
         .and_then(|n| n.checked_mul(mult))
         .filter(|n| (15..=86_400).contains(n));
     secs.ok_or_else(|| {
-        invalid_source(super::po::tf(
-            "spec.source.interval '{value}': a number of seconds, minutes or hours (30s, 5m, 1h), from 15s to 24h",
-            &[("value", s)],
+        Error::Invalid(super::po::tf(
+            "{field} '{value}': a number of seconds, minutes or hours (30s, 5m, 1h), from 15s to 24h",
+            &[("field", field), ("value", s)],
         ))
     })
 }
@@ -656,6 +672,21 @@ pub(crate) struct PassStatus {
     /// refused commit never hides what is running.
     #[serde(default)]
     pub applied: Option<String>,
+    /// Whether that pass CHANGED anything: `Some(false)` is «the plan was
+    /// empty», which is the state ADR-0137 F5 waits for.
+    ///
+    /// It exists because the distinction used to live only in `message`, and
+    /// `message` is TRANSLATED — `po::t("applied")` and `po::t("in sync")` read
+    /// «aplicado» and «em sincronia» under `pt`, so anything matching on the
+    /// sentence would answer differently per locale. `Outcome::Synced` has
+    /// carried `changed` all along and the status threw it away.
+    ///
+    /// `None` is **unknown**, not `false`: a status written before this field
+    /// existed says nothing about its plan, and a reader must not read silence
+    /// as «in sync». «No findings» and «nothing to find with» never read the
+    /// same.
+    #[serde(default)]
+    pub changed: Option<bool>,
     pub at_unix: u64,
     pub message: String,
 }
@@ -711,6 +742,13 @@ fn save_record(root: &Path, rec: &SourceRecord) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(rec)?;
     delonix_state::write_atomic_mode(&dir.join("source.json"), &bytes, Some(0o600))
         .map_err(Into::into)
+}
+
+/// The last pass's status, for ADR-0137 F5: a Pipeline's `observe:` reads what
+/// the GitOpsSource recorded rather than running a pass of its own, because a
+/// second writer on one stack is exactly what `DX-1601` exists to prevent.
+pub(crate) fn last_pass(root: &Path, namespace: &str, name: &str) -> Option<PassStatus> {
+    load_status(root, namespace, name)
 }
 
 fn load_status(root: &Path, namespace: &str, name: &str) -> Option<PassStatus> {
@@ -2145,6 +2183,7 @@ pub(crate) fn reconcile(namespace: &str, name: &str) -> Result<()> {
                     result: "synced".into(),
                     commit: Some(commit.clone()),
                     applied: Some(commit),
+                    changed: Some(changed),
                     at_unix: now(),
                     message: msg,
                 },
@@ -2170,6 +2209,10 @@ pub(crate) fn reconcile(namespace: &str, name: &str) -> Result<()> {
                     result: result.into(),
                     commit,
                     applied: previous,
+                    // A refused pass applied nothing, so nothing CHANGED — but
+                    // that is not «the plan is empty»: the plan was never
+                    // reached. `None` keeps the two apart.
+                    changed: None,
                     at_unix: now(),
                     message,
                 },

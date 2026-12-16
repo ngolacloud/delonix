@@ -965,3 +965,80 @@ pairs were added to `pt.po`.
 ### What remains of F4b
 
 `produces:` with `${digest}`, which needs the consumer side. Then F5.
+
+## Addendum 2026-12-16, part five — F5: `observe:`, the single end-to-end state
+
+The `#[allow(dead_code)]` is off `ObserveSpec`: the phase that reads a block is the phase that
+removes it, and this is that phase. After the steps and the release record, a run **waits** for the
+`GitOpsSource` it proposed to:
+
+```yaml
+observe:
+  gitopsSource: production
+  until: plan-empty
+  timeout: 15m
+```
+
+It **reads** the status that source records and never runs a pass of its own. A second writer on one
+stack is what `DX-1601` exists to prevent, and a pipeline that reconciled the source it is watching
+would be applying, which D1 forbids outright.
+
+### The blocker was a defect, and it was in the status, not in F5
+
+`Outcome::Synced` has always carried `changed` — the fact that distinguishes *applied* from *nothing
+left to do* — and `reconcile` **threw it away**, keeping only `message`. `message` is
+`po::t("applied")` or `po::t("in sync")`, and both are translated: under `pt` they read «aplicado»
+and «em sincronia». So the only machine-readable account of whether a stack's plan was empty did not
+exist, and anything matching on the sentence would have answered differently per locale.
+
+`PassStatus` now carries `changed: Option<bool>`. `Some(false)` is «the plan was empty». `None` is
+**unknown**, not `false`: a status written before the field says nothing about its plan, and a reader
+must not take silence for «in sync» — «no findings» and «nothing to find with» never read the same.
+A refused pass also stores `None`, because it applied nothing *and never reached a plan*, which are
+two different facts.
+
+### Three states, three answers
+
+* A `synced` pass with `changed: Some(false)` that ran **after this run began** — the plan is empty
+  and the run is green. A pass older than the run proves nothing about it.
+* A pass that refused — the run is red carrying the pass's own sentence, which already names the
+  resource.
+* Nothing conclusive before the timeout — the run is red and says what the last pass was, with
+  `changed: None` reported as «unknown (the pass predates the field)» and never as «empty».
+
+### `gitopsSource` and `propose.to` name one source
+
+`observe.gitopsSource` is a bare name and `propose.to` is `GitOpsSource/<name>`: the asymmetry is the
+ADR's own, and it is kept because `propose.to` addresses a proposal to a Kind while `observe` names
+a source to read. They must **resolve to the same source**, refused by name otherwise. A run that
+observes one source while proposing to another goes green or red for reasons that have nothing to do
+with it — the worst shape a status can take, because it is wrong while looking answered.
+
+`until` is a closed set of one, published as an `enum`: `plan-empty` is the state the ADR's gate
+names, and `until: applied` is a pipeline whose author meant a weaker definition of «landed».
+
+### A second defect, found on the way in
+
+`parse_interval` is shared, and its message named `spec.source.interval` **for every caller**. A
+Pipeline's `safety.timeout: 5s` was therefore refused with the name of a field it does not have, and
+coded `DX-1601`, «an invalid GitOpsSource» — a Kind it is not. The rule is shared and the field name
+and the code are now the caller's: `parse_duration(value, field)` returns a plain invalid-argument
+naming the field it was asked about, and `parse_interval` wraps it with `DX-1601` because a
+GitOpsSource's own interval really is one. Measured on both sides.
+
+### Measured
+
+`cmd::pipeline` 38 passed (35 before, 3 added) plus one in `cmd::gitops`. The three outcomes are
+tested without sleeping, by splitting `observe_until` out with the window already in seconds —
+`parse_duration`'s floor is 15s, right for a real wait and far too long for a test of what the wait
+*concludes*. Each refusal — a source that is not the one proposed to, `until: applied`, a timeout
+under the floor, an unknown key in the block — answers rc=1 from **both** `stack validate` and
+`stack plan`, and the valid document rc=0 from both. `observe.timeout '5s'` now reports `DX-1000` and
+names `observe.timeout`, while a GitOpsSource's `interval: 5s` still reports `DX-1601` and names
+`spec.source.interval`. Twelve message pairs were added or rewritten in `pt.po`.
+
+### What remains
+
+`produces:` with `${digest}`, and D4's guards 2 and 3 — resolving a pinned release reference at apply
+and writing the digest into the stack revision history (ADR-0019). Both are the consumer side. Then
+F6, which stays gated on the egress spike, and F7.
