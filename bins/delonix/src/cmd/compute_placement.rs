@@ -143,13 +143,14 @@ pub(crate) struct DestinationsSpec {
 #[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct ResidencySpec {
-    /// The continent the destination must sit in, as the catalogue spells it.
-    ///
-    /// Published as an `enum` (with `null`, for the `Option`) because `validate`
-    /// closes the set by name: «residency.continent '{c}' is not one of AF, AN,
-    /// AS, EU, NA, OC, SA». Before this the field was a bare
-    /// `"type": ["string","null"]` with no description at all, so an editor had
-    /// nothing to check and nothing to offer.
+    /// The continent the destination must sit in: `AF`, `AN`, `AS`, `EU`, `NA`,
+    /// `OC` or `SA`.
+    //
+    // Published as an `enum` (with `null`, for the `Option`) because `validate`
+    // closes the set by name: «residency.continent '{c}' is not one of AF, AN,
+    // AS, EU, NA, OC, SA». Before this the field was a bare
+    // `"type": ["string","null"]` with no description at all, so an editor had
+    // nothing to check and nothing to offer.
     #[serde(default)]
     #[schemars(extend("enum" = ["AF", "AN", "AS", "EU", "NA", "OC", "SA", null]))]
     pub(crate) continent: Option<String>,

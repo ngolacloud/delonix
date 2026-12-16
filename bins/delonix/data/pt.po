@@ -22304,3 +22304,9 @@ msgstr "vazio"
 
 msgid "unknown (the pass predates the field)"
 msgstr "desconhecido (o passo é anterior ao campo)"
+
+msgid "`kind: {kind}` is not a Kind this engine knows — did you mean `kind: {near}`? (`delonix api-resources` lists them all)"
+msgstr "`kind: {kind}` não é um Kind que este motor conheça — queria dizer `kind: {near}`? (o `delonix api-resources` lista-os todos)"
+
+msgid "`kind: {kind}` is not a Kind this engine knows (`delonix api-resources` lists them all)"
+msgstr "`kind: {kind}` não é um Kind que este motor conheça (o `delonix api-resources` lista-os todos)"

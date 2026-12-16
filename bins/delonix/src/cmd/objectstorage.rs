@@ -43,12 +43,14 @@ const STORE_DIR: &str = "objectstores";
 pub(crate) struct ObjectStorageSpec {
     /// Which store backs this: `cephRgw` (the engine provisions an S3 identity
     /// on the node's Ceph gateway) or `external` (bring your own S3).
-    ///
-    /// Published as an `enum` so an editor refuses `cephRGW` too, and not only
-    /// `check`'s refusal at apply. The set is closed by that refusal — «unknown
-    /// backend '{backend}' — use `cephRgw` or `external`» — which is what makes
-    /// publishing it safe (ADR-0007): the schema states a rule something
-    /// already imposes, instead of inventing one.
+    //
+    // Published as an `enum` so an editor refuses `cephRGW` too, and not only
+    // `check`'s refusal at apply. The set is closed by that refusal — «unknown
+    // backend '{backend}' — use `cephRgw` or `external`» — which is what makes
+    // publishing it safe (ADR-0007): the schema states a rule something already
+    // imposes, instead of inventing one. A `//` and not a `///`: `docs/gen.py`
+    // publishes the doc comment in the Kind table, and the reason a field is
+    // shaped the way it is belongs to whoever maintains it, not to the table.
     #[schemars(extend("enum" = ["cephRgw", "external"]))]
     backend: String,
     /// The bucket name. For `cephRgw` the tenant creates it over S3 with the

@@ -461,12 +461,12 @@ pub(crate) fn sync_private_egress(root: &Path) -> Result<()> {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimePolicySpec {
     /// `enforce` (refuse) or `warn` (allow and report). Omitted = `enforce`.
-    ///
-    /// Published as an `enum`, with `null` in the set: schemars emits
-    /// `"type": ["string", "null"]` for an `Option`, and a validator wants enum
-    /// and type to agree — without the `null` the schema would refuse the
-    /// explicitly-empty field the engine takes. The set is closed by
-    /// `to_security_policy`'s «mode '{value}' is neither 'enforce' nor 'warn'».
+    //
+    // Published as an `enum`, with `null` in the set: schemars emits
+    // `"type": ["string", "null"]` for an `Option`, and a validator wants enum
+    // and type to agree — without the `null` the schema would refuse the
+    // explicitly-empty field the engine takes. The set is closed by
+    // `to_security_policy`'s «mode '{value}' is neither 'enforce' nor 'warn'».
     #[serde(default)]
     #[schemars(extend("enum" = ["enforce", "warn", null]))]
     pub mode: Option<String>,
