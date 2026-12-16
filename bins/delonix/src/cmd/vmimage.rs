@@ -2619,9 +2619,17 @@ pub(crate) fn cmd_pull(
     // the registry, so it cannot be checked before fetching it. On failure the
     // command fails and the image stays on disk — whoever asked for `--verify`
     // now knows it is untrusted, and removing it would also remove the evidence.
+    // The check is pinned to the manifest the pull READ: verifying `source`
+    // fetched its tag a second time, and a tag that moved in between (or a
+    // registry serving two answers) got an unsigned disk «valid signature».
     if let Some(key) = verify {
         let pem = super::util::read_verify_key("--verify", key)?;
-        let digest = delonix_oci::verify_signature_at(&state_root(), source, &pem)?;
+        let digest = delonix_oci::verify_pulled_signature_at(
+            &state_root(),
+            source,
+            &pulled.manifest_digest,
+            &pem,
+        )?;
         println!(
             "{}",
             super::po::tf(

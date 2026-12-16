@@ -188,10 +188,42 @@ rc=0; with another key `DX-1414`, rc=1.
   as that environment's secret, and the signing moved to its own job that receives only the
   digest (the build job runs distro package scripts and chroots — P3). Not done in this slice
   because which ref publishes goldens is a decision this ADR never made.
-- **`vm image pull --verify` checks the tag twice, not the bytes once** (P2, from the same review,
-  pre-existing in the verification half): it pulls by tag, then verifies by fetching the tag again,
-  and never compares the two digests. A registry that serves an unsigned manifest to the pull and
-  a signed one to the verify gets a "valid signature". The workflow's own check is immune (it
-  requires the pushed digest), operators' pulls are not. Fix: verify `source@<pulled digest>`.
+- ~~**`vm image pull --verify` checks the tag twice, not the bytes once**~~ — **fixed 2026-12-16**,
+  see the addendum below. (P2, from the same review, pre-existing in the verification half: it
+  pulled by tag, then verified by fetching the tag again, and never compared the two digests. A
+  registry that serves an unsigned manifest to the pull and a signed one to the verify got a
+  "valid signature".)
 - Verification binds the manifest digest, not the tag: a registry writer can re-tag an older
   signed golden as current (rollback). Pre-existing in the container half too.
+
+## Addendum — `--verify` checks the manifest that was pulled (2026-12-16)
+
+The P2 above is closed. `vm image pull --verify` no longer asks the registry for the tag a second
+time: the pull returns the digest of the MANIFEST it read (`PulledArtifact::manifest_digest`),
+and `verify_pulled_signature_at` checks `<registry>/<repo>@<that digest>`. A tag that moves
+between the pull and the check — or a registry that answers them differently — now gets the
+verdict `DX-1413 image not signed` for the unsigned disk that was actually delivered.
+
+**The fix the review wrote was not quite the fix.** "Verify `source@<pulled digest>`" reads
+naturally as `pulled.digest`, and that field is the digest of the qcow2 BLOB, not of the
+manifest. Cosign signs the manifest; a check against the blob's digest would have failed for
+every image, signed or not — no manifest lives at that digest. The manifest digest is a new
+field, hashed from the bytes the pull already verifies.
+
+**A pinned reference is now a promise about bytes in the check too.** `verify_signature_at`
+hashed whatever manifest came back and looked up the signature of THAT, so a registry that
+answered `@sha256:<X>` with another, signed manifest got «valid signature». It now refuses with
+the same `manifest digest mismatch` the pull gives (`verify_manifest_digest`, shared).
+
+Proven in `delonix-oci`: `a_tag_moved_after_the_pull_does_not_vouch_for_the_pulled_disk` replays
+the race against the test registry (the check by tag still says «valid» — kept as an assertion of
+what the test guards — and the check of the pulled manifest says «not signed»), and
+`a_pinned_check_refuses_a_substituted_signed_manifest` the substitution. Each is killed by its
+mutant: verifying by `source` again, and dropping the digest check. The test registry learned to
+serve a manifest pushed by tag under its digest as well, as a real registry does.
+
+**Still open:** `image pull --verify` for CONTAINER images has the same shape (pull, then
+`verify_signature` by the reference again). It is not fixed here because the container image
+record keeps the config digest, not the manifest digest, and a tag can name an index; binding the
+check there is its own slice.
+
