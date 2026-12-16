@@ -351,29 +351,6 @@ fn ensure_owner_writable(p: &Path) {
     }
 }
 
-/// Atomically publishes a freshly-extracted `tmp` layer directory as `dir`,
-/// REPLACING whatever might already be sitting there.
-///
-/// `rename(2)` refuses to land a directory on top of a non-empty one
-/// (`ENOTEMPTY`) — so once `dir` exists without ever having been marked
-/// `.extracted` (a partial extraction from a crashed/killed run, or content
-/// left behind by an older, buggy extractor), it stayed there FOREVER: every
-/// later `ensure_layers` call re-extracted correctly into a fresh `tmp` and
-/// then silently discarded that correct work, because the plain
-/// `rename(&tmp, &dir)` onto the stale, non-empty `dir` always failed.
-/// Measured live: a `kindest/node:v1.34.0` layer stuck at 3 entries total
-/// (no `/usr`, no `/bin` — every exec inside the image failed with `ENOENT`)
-/// for weeks, re-"extracted" without error on every `container run`, never
-/// actually landing the fix.
-///
-/// The swap: move whatever is at `dir` out of the way first (rename onto a
-/// VACANT path always succeeds), THEN rename `tmp` into `dir`'s now-vacant
-/// place, THEN remove the displaced old directory. A reader that already
-/// opened `dir` (an overlay mount already using the stale lowerdir) keeps
-/// its inode — Unix rename only repoints the directory ENTRY — so an
-/// in-flight container is undisturbed; only callers arriving after the swap
-/// see the fix. If the second rename fails, the first is undone so `dir`
-/// is never left missing for whoever else is reading it.
 /// Where a layer's owners live: beside its directory, not in it.
 fn owners_path(layers_dir: &Path, hex: &str) -> PathBuf {
     layers_dir.join(format!("{hex}.owners"))
@@ -468,52 +445,104 @@ fn mountinfo_names(mountinfo: &str, path: &str) -> bool {
     })
 }
 
+/// Atomically publishes a freshly-extracted `tmp` layer directory as `dir`,
+/// REPLACING whatever might already be sitting there.
+///
+/// `rename(2)` refuses to land a directory on top of a non-empty one
+/// (`ENOTEMPTY`) — so once `dir` exists without ever having been marked
+/// `.extracted` (a partial extraction from a crashed/killed run, or content
+/// left behind by an older, buggy extractor), it stayed there FOREVER: every
+/// later `ensure_layers` call re-extracted correctly into a fresh `tmp` and
+/// then silently discarded that correct work, because the plain
+/// `rename(&tmp, &dir)` onto the stale, non-empty `dir` always failed.
+/// Measured live: a `kindest/node:v1.34.0` layer stuck at 3 entries total
+/// (no `/usr`, no `/bin` — every exec inside the image failed with `ENOENT`)
+/// for weeks, re-"extracted" without error on every `container run`, never
+/// actually landing the fix.
+///
+/// The swap: move whatever is at `dir` out of the way first (rename onto a
+/// VACANT path always succeeds), THEN rename `tmp` into `dir`'s now-vacant
+/// place, THEN remove the displaced old directory. A reader that already
+/// opened `dir` (an overlay mount already using the stale lowerdir) keeps
+/// its inode — Unix rename only repoints the directory ENTRY — so an
+/// in-flight container is undisturbed; only callers arriving after the swap
+/// see the fix. If the second rename fails, the first is undone so `dir`
+/// is never left missing for whoever else is reading it.
+///
+/// Several publishers of the same digest race here when the containers of a pod
+/// mount one freshly pulled image together, and every one of them holds a
+/// correct copy. So a CURRENT `dir` is never displaced: it is adopted. A lost
+/// race — our `rename(tmp, dir)` refused with `ENOTEMPTY`/`EEXIST` because a
+/// peer published first — is not an answer either, because by the time we look
+/// a third publisher may already have displaced that peer's copy and left `dir`
+/// vacant. We look again, from the top, up to [`PUBLISH_ATTEMPTS`] times.
 fn publish_layer_dir(tmp: &Path, dir: &Path) -> Result<()> {
     let Some(parent) = dir.parent() else {
         std::fs::rename(tmp, dir)?;
         return Ok(());
     };
     let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("layer");
-    let doomed = parent.join(format!(
-        ".{name}.doomed.{}-{}",
-        std::process::id(),
-        scratch_seq()
-    ));
-    let _ = std::fs::remove_dir_all(&doomed);
-    let displaced = std::fs::rename(dir, &doomed).is_ok();
-    match std::fs::rename(tmp, dir) {
-        Ok(()) => {
-            // The displaced copy may be the LOWERDIR of a running container —
-            // every layer extracted before the current epoch is re-extracted
-            // once, and the container that already mounted it is still on it.
-            // Deleting the files under a live overlay is undefined behaviour.
-            // It stays as `.<hex>.doomed.*` while any mount names the layer,
-            // and the image GC reaps it once none does.
-            if displaced && !layer_mounted_anywhere(dir) {
-                let _ = std::fs::remove_dir_all(&doomed);
-            }
-            Ok(())
+    let mut attempt = 0;
+    loop {
+        if layer_is_current(dir) {
+            let _ = std::fs::remove_dir_all(tmp);
+            return Ok(());
         }
-        Err(e) => {
-            // A concurrent extraction of the SAME immutable digest — two
-            // containers of a pod mounting one image — may have published `dir`
-            // between our displacement and this rename. The kernel then refuses
-            // `rename(tmp, dir)` because the target directory is non-empty
-            // (`ENOTEMPTY`). Their copy is a correct extraction of the same
-            // content-addressed blob, so adopt it: drop our scratch (and the
-            // old layer we displaced, now superseded) and report success.
-            if layer_is_current(dir) {
-                let _ = std::fs::remove_dir_all(tmp);
+        let doomed = parent.join(format!(
+            ".{name}.doomed.{}-{}",
+            std::process::id(),
+            scratch_seq()
+        ));
+        let displaced = std::fs::rename(dir, &doomed).is_ok();
+        match std::fs::rename(tmp, dir) {
+            Ok(()) => {
                 if displaced {
-                    let _ = std::fs::remove_dir_all(&doomed);
+                    reap_displaced(&doomed, dir);
                 }
                 return Ok(());
             }
-            if displaced {
-                let _ = std::fs::rename(&doomed, dir);
+            Err(e) => {
+                // A peer took `dir` between our displacement and our rename.
+                // Put back what we moved if the place is still vacant; if it is
+                // not, what we moved is superseded.
+                if displaced && std::fs::rename(&doomed, dir).is_err() {
+                    reap_displaced(&doomed, dir);
+                }
+                attempt += 1;
+                let lost_a_race = matches!(
+                    e.raw_os_error(),
+                    Some(nix::libc::ENOTEMPTY | nix::libc::EEXIST)
+                );
+                if !lost_a_race || attempt >= PUBLISH_ATTEMPTS {
+                    if layer_is_current(dir) {
+                        let _ = std::fs::remove_dir_all(tmp);
+                        return Ok(());
+                    }
+                    return Err(e.into());
+                }
             }
-            Err(e.into())
         }
+    }
+}
+
+/// How many times [`publish_layer_dir`] looks again after losing a race. Each
+/// lost race means another publisher moved `dir` in the meantime, so the loop
+/// ends as soon as the publishers do; the bound only keeps a filesystem that
+/// answers `ENOTEMPTY` for some other reason from spinning forever.
+const PUBLISH_ATTEMPTS: u32 = 16;
+
+/// Removes a layer directory [`publish_layer_dir`] displaced — unless a mount
+/// still names the layer.
+///
+/// The displaced copy may be the LOWERDIR of a running container — every layer
+/// extracted before the current epoch is re-extracted once, and the container
+/// that already mounted it is still on it; so may a peer's current copy that
+/// lost a publishing race. Deleting the files under a live overlay is undefined
+/// behaviour. It stays as `.<hex>.doomed.*` while any mount names the layer,
+/// and the image GC reaps it once none does.
+fn reap_displaced(doomed: &Path, dir: &Path) {
+    if !layer_mounted_anywhere(dir) {
+        let _ = std::fs::remove_dir_all(doomed);
     }
 }
 
@@ -622,17 +651,15 @@ impl ImageStore {
             let _ = std::fs::remove_dir_all(&tmp);
             return Err(e);
         }
-        // Publish atomically. If another process already finished (the
+        // Publish atomically. If another extraction already finished (the
         // marker appeared while we were extracting our own copy), theirs
-        // wins and we discard ours — same outcome either way, since both
-        // are correct extractions of the same immutable digest. Otherwise
-        // `publish_layer_dir` REPLACES whatever is at `dir` (missing, a
+        // wins and `publish_layer_dir` discards ours — same outcome either
+        // way, since both are correct extractions of the same immutable
+        // digest. Otherwise it REPLACES whatever is at `dir` (missing, a
         // stale/broken leftover with no marker, or a layer from an older
         // [`LAYER_EPOCH`]) with our fresh copy — seeing `dir` merely EXIST
         // here is not proof it is valid; only a CURRENT marker is.
-        if layer_is_current(&dir) {
-            let _ = std::fs::remove_dir_all(&tmp);
-        } else if let Err(e) = publish_layer_dir(&tmp, &dir) {
+        if let Err(e) = publish_layer_dir(&tmp, &dir) {
             let _ = std::fs::remove_dir_all(&tmp);
             return Err(e);
         }
@@ -1416,6 +1443,67 @@ mod tests {
             !tmp.exists(),
             "the source tmp dir is consumed by the rename"
         );
+    }
+
+    /// Several publishers of ONE layer race `publish_layer_dir`, as the
+    /// containers of a pod do when they mount a freshly pulled image together.
+    /// Every one of them holds a correct, marked extraction of the same blob, so
+    /// every one must succeed. With three or more, one publisher's
+    /// `rename(tmp, dir)` met ENOTEMPTY against a peer's copy, and before it
+    /// looked, a third had displaced that copy: it found `dir` vacant, took that
+    /// for "no valid layer here" and returned the ENOTEMPTY. Measured on the
+    /// develop at 66a9d803d: the `ensure_layers` test below failed 3 runs in 20
+    /// with `DirectoryNotEmpty`, and this one failed 9 runs in 10.
+    #[test]
+    fn concurrent_publishers_of_one_layer_all_succeed() {
+        const PUBLISHERS: usize = 6;
+        for round in 0..200 {
+            let base = tempfile::tempdir().unwrap();
+            let root = base.path();
+            let dir = root.join("layerhash");
+            let tmps: Vec<_> = (0..PUBLISHERS)
+                .map(|i| {
+                    let tmp = root.join(format!(".layerhash.{i}.tmp"));
+                    std::fs::create_dir_all(tmp.join("usr/bin")).unwrap();
+                    std::fs::write(tmp.join("usr/bin/tool"), b"same blob").unwrap();
+                    super::write_layer_marker(&tmp).unwrap();
+                    tmp
+                })
+                .collect();
+            let start = std::sync::Barrier::new(PUBLISHERS);
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = tmps
+                    .iter()
+                    .map(|tmp| {
+                        let (dir, start) = (&dir, &start);
+                        scope.spawn(move || {
+                            start.wait();
+                            publish_layer_dir(tmp, dir)
+                        })
+                    })
+                    .collect();
+                for h in handles {
+                    if let Err(e) = h.join().unwrap() {
+                        panic!("round {round}: a publisher of a correct copy failed: {e}");
+                    }
+                }
+            });
+            assert!(super::layer_is_current(&dir), "round {round}");
+            assert_eq!(
+                std::fs::read(dir.join("usr/bin/tool")).unwrap(),
+                b"same blob",
+                "round {round}"
+            );
+            let left: Vec<String> = std::fs::read_dir(root)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n != "layerhash")
+                .collect();
+            assert!(
+                left.is_empty(),
+                "round {round}: no scratch or displaced copy may be left: {left:?}"
+            );
+        }
     }
 
     /// The ordinary case (no prior `dir` at all) must keep working exactly as
