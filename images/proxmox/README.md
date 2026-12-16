@@ -31,7 +31,7 @@ before using it; it is cached under `scripts/appliances/.media/` and reused.
 From the repository root:
 
 ```bash
-delonix vm image build -f images/proxmox/vm.yaml --target pve -t 9.2-1
+delonix vm image build -f images/proxmox/vm.yaml --target pve -t 9.2
 ```
 
 Expect several minutes per product plus the ISO download (~1.5 GiB).
@@ -60,7 +60,7 @@ the top of `scripts/appliances/build-proxmox.sh`.
 
 ```bash
 delonix vm image ls
-delonix vm image describe 9.2-1
+delonix vm image describe 9.2
 ```
 
 ## 4. Prove it serves something
@@ -74,7 +74,7 @@ Booting is not serving. The repository ships a check for this image:
 ## 5. Boot a VM from it
 
 ```bash
-delonix vm create demo --disk 9.2-1
+delonix vm create demo --disk 9.2
 ```
 
 The VM takes the image's recorded vCPU and memory unless you pass `--vcpus` or
@@ -107,7 +107,7 @@ also need their prefix granted — `--allow-source <PREFIX>`, inside the policy'
 ## 6. Publish it
 
 ```bash
-delonix vm image push 9.2-1 ghcr.io/angolardevops/delonix-vm-appliances:<tag>
+delonix vm image push 9.2 ghcr.io/ngolacloud/delonix-vm-appliances:<tag>
 ```
 
 ## Troubleshooting

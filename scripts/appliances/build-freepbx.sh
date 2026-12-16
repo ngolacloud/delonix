@@ -166,13 +166,13 @@ qemu-img info "$FINAL" | grep -E "virtual size|disk size|compression"
 
 echo
 echo "Register it with:"
-echo "  delonix vm image import $FINAL -t freepbx:17-asterisk$ASTERISK_MAJOR-r$IMAGE_REV \\"
+echo "  delonix vm image import $FINAL -t freepbx:17 \\"
 echo "      --distro debian --release $DEBIAN_VER \\"
 echo "      --default-vcpus 2 --default-memory 4G"
 echo
 echo "Publish it with:"
-echo "  delonix vm image push freepbx:17-asterisk$ASTERISK_MAJOR-r$IMAGE_REV \\"
-echo "      ghcr.io/ngolacloud/delonix-vm-appliances:freepbx-17-asterisk$ASTERISK_MAJOR-r$IMAGE_REV"
+echo "  delonix vm image push freepbx:17 \\"
+echo "      ghcr.io/ngolacloud/delonix-vm-appliances:freepbx-17"
 echo
 echo "PROVEN by this script: the base was bootstrapped from Debian's archive, the"
 echo "  installer matched its pinned commit's sha256, the FreePBX apt key matched"

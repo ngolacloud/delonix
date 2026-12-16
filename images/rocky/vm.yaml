@@ -1,6 +1,6 @@
 # Rocky Linux from an empty disk (`FROM scratch`, ADR-0110), built by `delonix vm image build`.
 #
-#   delonix vm image build -f images/rocky/vm.yaml -t 9
+#   delonix vm image build -f images/rocky/vm.yaml -t 10
 #
 # `-t` is the name of the result AND `${TAG}` below, which this file uses as
 # the major version of the base (`9`, `10`). Every relative path in this file
@@ -13,11 +13,11 @@ version: 1
 
 images:
   rocky:
-    tag: rocky-${TAG:-9}
+    tag: rocky-${TAG:-10}
 
     # ── base ──────────────────────────────────────────────────────────────
     distro: rocky
-    release: "${TAG:-9}"
+    release: "${TAG:-10}"
     size: 10G                     # the empty disk's size
     # Only what is declared goes in: no docs, no Recommends, two locales.
     slim: {docs: false, recommends: false, locales: [pt, en]}

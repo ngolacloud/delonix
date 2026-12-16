@@ -70,7 +70,7 @@ list each build got is in `/etc/delonix/freepbx-modules.txt` inside the image.
 
 ```bash
 delonix vm image ls
-delonix vm image describe freepbx-17-asterisk22-r1
+delonix vm image describe freepbx-17
 ```
 
 ## 4. Prove it serves something
@@ -118,7 +118,7 @@ registry.
 ## 5. Boot a VM from it — and the first boot
 
 ```bash
-delonix vm create pbx --disk freepbx-17-asterisk22-r1 --wait
+delonix vm create pbx --disk freepbx-17 --wait
 ```
 
 **No secret in this image is shared by its clones.** On each clone's first boot,

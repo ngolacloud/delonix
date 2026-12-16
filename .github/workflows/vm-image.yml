@@ -59,7 +59,7 @@ on:
         default: "trixie"
       rocky_release:
         description: "Rocky major version (used when distro=rocky, --no-k8s builds)"
-        default: "9"
+        default: "10"
       fedora_release:
         description: "Fedora release AND build (e.g. 42-1.1) — the build is not deduced from the version"
         default: "44-1.7"
