@@ -73,7 +73,7 @@ but cannot prove the recipe acted.
 | `carbonio` | 6 GiB | 50 GiB | a `Vmfile`; 27 to 51 min measured |
 | `glpi` | 4 GiB | 12 GiB | |
 | `wazuh` | 6 GiB | 30 GiB | |
-| `ceph` | 6 GiB | 60 GiB | the OSDs are files on this disk; MicroCeph is installed and the cluster bootstrapped on the VM's **first boot**, which needs the snap store |
+| `ceph` | 6 GiB | 60 GiB | a `Vmfile`; **6m59s measured**, image 278.8 MiB. The 60 GiB is the virtual disk: the OSDs are files on it, 3 x 8 GiB by default, so a running cluster wants ~30 GiB free. MicroCeph is installed and the cluster bootstrapped on the VM's **first boot**, which needs the snap store |
 | `freepbx` | 4 GiB | 20 GiB | the build allows 60 minutes; per-clone secrets on first boot |
 
 A host that does not have the RAM or disk gets a **skip with the numbers**, not
