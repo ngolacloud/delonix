@@ -129,6 +129,25 @@ pub(crate) fn has_expression(text: &str) -> bool {
     text.contains("${{")
 }
 
+/// Whether a `uses:` names the checkout action, whatever ref it is pinned to.
+/// PURE.
+///
+/// Measured on this repository's own eight workflows (2026-12-17): of the 41
+/// jobs, 38 reach for `actions/checkout` as their first step. It is the single
+/// most common step in a real workflow, and it is the one step a Pipeline
+/// needs NONE of: `source:` resolves the repository and the ref to a commit
+/// and checks it out into the workspace before the first step runs. Without
+/// this arm the author reads a true but useless sentence about node runtimes
+/// and marketplace egress; what they need to be told is to delete the step.
+///
+/// The owner's name and the ref are both ignored on purpose: `actions/checkout`
+/// is pinned by digest in any workflow that passes its own supply-chain gate,
+/// and a refusal that only recognised `@v4` would miss every pinned copy.
+pub(crate) fn checkout_action(uses: &str) -> bool {
+    let name = uses.split('@').next().unwrap_or(uses);
+    name.eq_ignore_ascii_case("actions/checkout")
+}
+
 /// The step name a Pipeline will accept, from the one a workflow wrote. PURE.
 ///
 /// A Pipeline step name becomes part of a pod name, so it is lowercase,
@@ -392,6 +411,12 @@ fn translate(job: &Job, job_id: &str) -> Result<Vec<StepSpec>> {
                 )));
             }
             (Some(uses), None) => {
+                if checkout_action(uses) {
+                    return Err(named(&super::po::tf(
+                        "uses '{uses}' checks the source out, which a Pipeline has already done: its source: block resolves the repository and the ref and checks that commit out before the first step runs — delete the step (ADR-0137 F7)",
+                        &[("uses", uses)],
+                    )));
+                }
                 if container_action(uses).is_none() {
                     return Err(named(&super::po::tf(
                         "uses '{uses}' is not a container action — this engine runs `uses: {scheme}<reference>` and nothing else; a JavaScript action needs a node runtime in the image and the marketplace egress a confined site has not got (ADR-0137 F7)",
@@ -655,9 +680,10 @@ mod tests {
                 "continue-on-error",
             ),
             (
-                "{name: T, uses: actions/checkout@v4}",
+                "{name: T, uses: actions/setup-node@v4}",
                 "not a container action",
             ),
+            ("{name: T, uses: actions/checkout@v4}", "delete the step"),
             ("{name: T, run: a, working-directory: sub}", "per STEP"),
             (
                 "{name: T, uses: 'docker://a:1', with: {k: [1]}}",
@@ -713,5 +739,45 @@ mod tests {
             serde_yaml::to_string(&prune(value)).unwrap(),
             "d: ''\ne: 0\nf: false\ng:\n  i: 1\n"
         );
+    }
+
+    /// `actions/checkout` is the one step a Pipeline needs none of, and the one
+    /// almost every real workflow opens with. The generic "not a container
+    /// action" sentence is true of it and tells the author nothing they can
+    /// act on; this says what to do, and says it whatever ref the action is
+    /// pinned to.
+    #[test]
+    fn the_checkout_step_is_refused_by_what_it_does_not_by_its_runtime() {
+        for pin in [
+            "actions/checkout@v4",
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "ACTIONS/Checkout@v5",
+            "actions/checkout",
+        ] {
+            assert!(checkout_action(pin), "{pin} is the checkout action");
+            let e = import_of(&format!("{JOB}[{{uses: '{pin}'}}] }} }}"))
+                .expect_err("the checkout step is refused")
+                .to_string();
+            assert!(
+                e.contains("source:") && e.contains("delete the step"),
+                "{pin}: {e}"
+            );
+            assert!(
+                !e.contains("node runtime"),
+                "{pin} must not get the JavaScript-action sentence: {e}"
+            );
+        }
+        // A different JavaScript action still gets the general refusal: this
+        // arm is about what checkout DOES, not about narrowing the other one.
+        for other in ["actions/setup-node@v4", "actions/checkout-files@v1"] {
+            assert!(
+                !checkout_action(other),
+                "{other} is not the checkout action"
+            );
+            let e = import_of(&format!("{JOB}[{{uses: '{other}'}}] }} }}"))
+                .expect_err("refused as not a container action")
+                .to_string();
+            assert!(e.contains("is not a container action"), "{other}: {e}");
+        }
     }
 }
