@@ -7968,7 +7968,22 @@ def _schema_type(node):
         return _schema_type(node["allOf"][0])
     if "enum" in node:
         vals = node["enum"]
-        return "enum(" + "|".join(str(v) for v in vals[:4]) + ("|…" if len(vals) > 4 else "") + ")"
+        # `null` and not Python's `None`: the set is read by someone writing
+        # YAML, and what they write for the empty member is `null`. An `Option`
+        # carries `null` in its published enum (schemars emits
+        # `"type": ["string","null"]`, and a validator wants enum and type to
+        # agree), so this member appears the moment a nullable field publishes
+        # its set — `str(None)` would print the name of a language nobody is
+        # writing here.
+        def member(v):
+            return "null" if v is None else str(v)
+
+        return (
+            "enum("
+            + "|".join(member(v) for v in vals[:4])
+            + ("|…" if len(vals) > 4 else "")
+            + ")"
+        )
     t = node.get("type")
     if t == "array":
         return f"array<{_schema_type(node.get('items', {}))}>"
