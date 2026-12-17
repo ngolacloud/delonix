@@ -48,8 +48,7 @@ have.
 # OpenStack — NOT an appliance; see the section at the end
 ./build-openstack.sh                 # 2026.1 "Gazpacho" on Ubuntu 24.04
 
-# Monitoring (Zabbix + Grafana, pre-wired) — also NOT an appliance
-./build-monitoring.sh                # Zabbix 7.0.30-1 + Grafana 13.2.2 + Prometheus/Loki/NetFlow (r3)
+# Monitoring (Zabbix + Grafana, pre-wired) is a Vmfile now: images/monitoring/ (ADR-0147 D3)
 ./verify-monitoring.sh               # prove the logins, every datasource and the starter dashboard
 
 # Another version, or media you already have
@@ -77,7 +76,7 @@ builds — the checksum is what makes that safe.
 | `build-proxmox.sh pdm` | Proxmox Datacenter Manager | 1.1-1 | `pdm-1.1-1.qcow2` |
 | `build-truenas.sh` | TrueNAS SCALE | 25.10.5 | `truenas-25.10.5.qcow2` |
 | `build-openstack.sh` | OpenStack via kolla-ansible 22.1.0 | 2026.1 Gazpacho | `openstack-2026.1-ubuntu-24.04.qcow2` |
-| `build-monitoring.sh` | Zabbix 7.0 LTS + Grafana + Prometheus/Loki + NetFlow stack, pre-wired | Zabbix 7.0.30-1, Grafana 13.2.2, Prometheus 3.13.1 (LTS), Loki 3.7.8, goflow2 2.2.6 | `monitoring-zabbix7.0-grafana13.2.2-r4.qcow2` |
+| [`images/monitoring/Vmfile`](../../images/monitoring/Vmfile) | Zabbix 7.0 LTS + Grafana + Prometheus/Loki + NetFlow stack, pre-wired | Zabbix 7.0.30-1, Grafana 13.2.2, Prometheus 3.13.1 (LTS), Loki 3.7.8, goflow2 2.2.6 | the tag `monitoring-7.0` |
 | `build-freepbx.sh` | stock FreePBX 17 + Asterisk 22 (LTS) on Debian 12 | installer commit `b023b842`, Debian 12 built from scratch | `freepbx17-asterisk22-r1.qcow2` |
 
 The version is in the output name on purpose: without it, building 9.2 quietly
@@ -162,17 +161,18 @@ untrusted network as-is.
 | Proxmox Mail Gateway | `root` | `delonix-admin` | `https://<ip>:8006/` |
 | Proxmox Datacenter Manager | `root` | `delonix-admin` | `https://<ip>:8443/` |
 | TrueNAS SCALE | `truenas_admin` | `delonix-admin` | `http://<ip>/` — API at `https://<ip>/api/v2.0` |
-| Monitoring — Zabbix | `Admin` | `delonix-admin` | `http://<ip>/` |
-| Monitoring — Grafana | `admin` | `delonix-admin` | `http://<ip>:3000/` |
+| Monitoring — Zabbix | `Admin` | **given at creation or generated on first boot**, the same for both: `/etc/delonix/admin-password` through cloud-init, otherwise in `/root/monitoring-admin.txt` (0600) | `http://<ip>/` |
+| Monitoring — Grafana | `admin` | the same password as Zabbix's `Admin` | `http://<ip>:3000/` |
 | GLPI | `glpi` | **given at creation or generated on first boot**: `/etc/delonix/admin-password` through cloud-init, otherwise in `/root/glpi-admin.txt` (0600) | `http://<ip>/` (the vendor's `tech`, `normal` and `post-only` sample accounts are switched off) |
 | Wazuh | `admin` (indexer/dashboard), `wazuh` (API) | **generated on first boot** — in `/root/wazuh-passwords.txt` | `https://<ip>/` |
 | FreePBX 17 | `admin` | **given at creation or generated on first boot** — in `/root/freepbx-admin.txt` (0600); the AMI secret is regenerated too | `http://<ip>/admin/` |
 
-The monitoring image does not ship the vendor's own default (Zabbix's is
-`Admin`/`zabbix`, Grafana's is `admin`/`admin`) — both are reset at build time
-to the same `delonix-admin` this directory already uses everywhere else, so a
-password grepped out of this repository does not also unlock every
-unpatched Zabbix/Grafana on the internet still on its factory default.
+The monitoring image ships no password at all. Neither the vendors' own
+defaults (Zabbix's `Admin`/`zabbix`, Grafana's `admin`/`admin`) nor the shared
+`delonix-admin` that earlier builds set: `monitoring-first-boot` makes the
+database passwords and the login on each VM, so two VMs of the same image share
+no secret. `verify-monitoring.sh` proves on two VMs that `delonix-admin`,
+`zabbix` and `admin` are refused.
 
 Every account above also works on the console. The ports are not a guess: they
 are the `CASES` table of `verify-boot.sh`, which is the port each image was
@@ -286,18 +286,19 @@ deployment.
 
 ## Monitoring — Zabbix + Grafana, pre-wired, also not an appliance
 
-`build-monitoring.sh` follows the OpenStack script's shape for the same
-reason: there is no vendor installer here either, just Ubuntu 24.04 with two
-pinned packages installed and wired to each other. It registers WITHOUT
-`--appliance`, for the same reason OpenStack does — it wants the NoCloud seed
-`vm create` builds, because that seed is how the target's hostname and SSH
-key get in.
+[`images/monitoring/Vmfile`](../../images/monitoring/Vmfile) → `verify-monitoring.sh`
+(ADR-0147 D3). There is no vendor installer here, just the published
+`delonix-vm-base:ubuntu-24.04` with pinned packages installed and wired to each
+other. It keeps cloud-init, for the same reason OpenStack does — it wants the
+NoCloud seed `vm create` builds, because that seed is how the target's hostname
+and SSH key get in.
 
 **"Pre-wired" is a small, precise claim, and it stops exactly where a golden
 image's authority should stop:**
 
 - The Zabbix frontend never shows its setup wizard — `zabbix.conf.php` is
-  written at build time, so a clone answers ready-to-use on `:80`.
+  written by `monitoring-first-boot`, before nginx starts, so a VM answers
+  ready-to-use on `:80`.
 - Grafana already has Zabbix configured as a data source
   (`/etc/grafana/provisioning/datasources/zabbix.yaml`) the moment it boots,
   reachable on `:3000`.
@@ -314,17 +315,15 @@ image's authority should stop:**
   `kind:` this repository can own; baking one guess of "the network" into
   every clone would also be wrong for every clone but one.
 
-**The database password is generated once per build, not shipped as a
-literal, and never printed** — `openssl rand` inside the guest, immediately
-before `CREATE USER`. Unlike the OpenStack image's Keystone/database
-passwords (a real externally-relevant secret the deploy role must generate
-per-target, so the build image never bakes one in), Postgres here listens
-only on `localhost` for a Zabbix server that is the only other thing on the
-machine: one password per build, shared by every clone of that build, has no
-external surface to leak from. What every clone gets instead is the
-`Admin`/`delonix-admin` and `admin`/`delonix-admin` logins in the credentials
-table above — the actual, human-facing secrets — reset from each vendor's
-factory default for the reason already given there.
+**The database passwords are made on each VM, not at build time, and never
+printed** — `monitoring-first-boot` creates the `zabbix` and `grafana_ro` roles
+and the database, imports the schema, and writes the passwords only into the
+two files that read them (`zabbix_server.conf` and `zabbix.conf.php`, both
+0640). Earlier builds made one database password per build, shared by every
+clone of that build; `verify-monitoring.sh` now proves on two VMs of the same
+image that their database passwords differ. The human login, the same for
+Zabbix's `Admin` and Grafana's `admin`, is the one in the credentials table
+above.
 
 **Both Zabbix and Grafana packages are `apt-mark hold` at the end of the
 build.** An unattended `apt upgrade` moving the server past the schema
@@ -423,6 +422,12 @@ written from this document matched nothing), and the first version of its own
 Loki check grepped for the word `values`, which is in the schema of an empty
 answer too — a check that could not fail. Both are fixed; the syslog check now
 sends a real message over each transport and requires it back with its labels.
+On the image rebuilt as a `Vmfile` (2026-12-17) it found three more: a duplicated
+heredoc terminator that stopped the first boot; every copied file still owned by
+the builder's uid 1000, so sudo ignored the `delonix` sudoers file; and, in the
+verifier itself, a VM booted with no NoCloud seed at all, which never gets a
+network address (every `vm create` gives one). It then gave 40 OK and 0 failed
+across both VMs and VM b's second boot.
 
 **NetFlow, IPFIX and sFlow (revision 3).** Point a router, switch or firewall's
 flow export at `<this-vm>:2055` (NetFlow v5/v9 **and** IPFIX) or `:6343` (sFlow).

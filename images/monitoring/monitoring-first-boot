@@ -1,0 +1,203 @@
+#!/bin/bash
+# monitoring-first-boot: give THIS VM its own Zabbix database, passwords and
+# admin logins, then let Zabbix, nginx and Grafana start (ADR-0138 A2,
+# ADR-0146 D1, ADR-0147 D3).
+#
+# The image holds the packages, the configuration and the dashboards, but no
+# database and no password. Everything that needs PostgreSQL to answer, or is
+# a secret, runs here, once per VM:
+#   * the `zabbix` role and database, with a password made on this VM, and the
+#     Zabbix schema;
+#   * `grafana_ro`, a read-only role for Grafana's direct database connection,
+#     with its own password. SELECT is granted table by table, not
+#     pg_read_all_data, so a dashboard query cannot read Zabbix's `users` or
+#     `config`;
+#   * the frontend's zabbix.conf.php, so the setup wizard never shows;
+#   * the admin login of Zabbix (`Admin`) and of Grafana (`admin`): the password
+#     the VM's creator wrote to /etc/delonix/admin-password (cloud-init
+#     `write_files`), or else one generated here and kept in
+#     /root/monitoring-admin.txt (0600) and nowhere else;
+#   * Grafana's secret_key, which encrypts the data sources' passwords in its
+#     database (the vendor's default is the same on every install);
+#   * the Grafana data sources, two of which carry this VM's passwords.
+#
+# zabbix-server, nginx and grafana-server wait for this unit (their drop-ins),
+# and stay down if it fails. A run that stops half-way is run again from the
+# start at the next boot: until /etc/delonix/monitoring/initialised exists,
+# there is no data to keep, so the database is dropped and made again.
+set -euo pipefail
+exec > >(tee -a /var/log/monitoring-first-boot.log) 2>&1
+echo "=== monitoring-first-boot $(date -u +%FT%TZ)"
+
+STATE=/etc/delonix/monitoring
+GIVEN=/etc/delonix/admin-password
+install -d -m 0700 "$STATE"
+gen() { openssl rand -base64 33 | tr -d '/+=' | head -c "$1"; }
+psql_su() { sudo -u postgres psql -v ON_ERROR_STOP=1 -q "$@"; }
+
+for i in $(seq 1 60); do pg_isready -q && break; sleep 2; done
+pg_isready -q || { echo "!! PostgreSQL does not answer"; exit 1; }
+
+# ------------------------------------------------------------- the database
+ZBX_DB_PASS=$(gen 32)
+GRAFANA_RO_PASS=$(gen 32)
+# The passwords travel to PostgreSQL on stdin, never on a command line.
+psql_su <<SQL
+DROP DATABASE IF EXISTS zabbix;
+DROP ROLE IF EXISTS grafana_ro;
+DROP ROLE IF EXISTS zabbix;
+CREATE ROLE zabbix LOGIN PASSWORD '$ZBX_DB_PASS';
+CREATE ROLE grafana_ro LOGIN PASSWORD '$GRAFANA_RO_PASS';
+SQL
+sudo -u postgres createdb -O zabbix -E Unicode -T template0 zabbix
+# Asked of dpkg and not assumed: the 7.0 packages keep the schema under
+# /usr/share/zabbix-sql-scripts/, 7.2+ under /usr/share/zabbix/sql-scripts/.
+SCHEMA=$(dpkg -L zabbix-sql-scripts | grep 'postgresql/server\.sql\.gz$' | head -1)
+[ -n "$SCHEMA" ] || { echo "!! zabbix-sql-scripts ships no postgresql/server.sql.gz"; exit 1; }
+zcat "$SCHEMA" | sudo -u zabbix psql -v ON_ERROR_STOP=1 -q zabbix >/dev/null
+psql_su zabbix -c "GRANT SELECT ON history, history_uint, history_str, history_text, history_log, trends, trends_uint, items, hosts, hosts_groups, hstgrp, events, problem, triggers, functions, host_tag, item_tag, event_tag, problem_tag TO grafana_ro;"
+
+# zabbix_server.conf: one DBPassword line, this VM's.
+sed -i '/^#\? *DBPassword=/d' /etc/zabbix/zabbix_server.conf
+echo "DBPassword=$ZBX_DB_PASS" >> /etc/zabbix/zabbix_server.conf
+chown root:zabbix /etc/zabbix/zabbix_server.conf
+chmod 0640 /etc/zabbix/zabbix_server.conf
+
+# The frontend, pre-seeded so the setup wizard never shows.
+mkdir -p /etc/zabbix/web
+umask 027
+cat > /etc/zabbix/web/zabbix.conf.php <<PHP
+<?php
+\$DB['TYPE']     = 'POSTGRESQL';
+\$DB['SERVER']   = 'localhost';
+\$DB['PORT']     = '0';
+\$DB['DATABASE'] = 'zabbix';
+\$DB['USER']     = 'zabbix';
+\$DB['PASSWORD'] = '$ZBX_DB_PASS';
+\$DB['SCHEMA']   = '';
+
+\$DB['ENCRYPTION']  = false;
+\$DB['KEY_FILE']    = '';
+\$DB['CERT_FILE']   = '';
+\$DB['CA_FILE']     = '';
+\$DB['VERIFY_HOST'] = false;
+\$DB['CIPHER_LIST'] = '';
+
+\$DB['VAULT_URL']           = '';
+\$DB['VAULT_DB_PATH']       = '';
+\$DB['VAULT_TOKEN']         = '';
+\$DB['VAULT_TLS_CERT_FILE'] = '';
+\$DB['VAULT_TLS_KEY_FILE']  = '';
+
+\$ZBX_SERVER      = 'localhost';
+\$ZBX_SERVER_PORT = '10051';
+\$ZBX_SERVER_NAME = 'delonix-vm-monitoring';
+
+\$IMAGE_FORMAT_DEFAULT = IMAGE_FORMAT_PNG;
+PHP
+umask 022
+chown www-data:www-data /etc/zabbix/web/zabbix.conf.php
+chmod 0640 /etc/zabbix/web/zabbix.conf.php
+
+# ------------------------------------------------------------- the admin login
+if [ -s "$GIVEN" ]; then
+  PASS=$(head -n1 "$GIVEN" | tr -d '\r\n'); SRC="given at creation"
+else
+  PASS=$(gen 24); SRC="generated on first boot"
+fi
+[ "${#PASS}" -ge 12 ] || { echo "!! the admin password is shorter than 12 characters; refusing it"; exit 1; }
+case "$PASS" in *\'*|*\"*|*\\*) echo "!! the admin password may not contain quotes or a backslash; refusing it"; exit 1;; esac
+HASH=$(printf '%s' "$PASS" | php -r 'echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT);')
+psql_su zabbix <<SQL
+UPDATE users SET passwd='$HASH' WHERE username='Admin';
+SQL
+[ "$(sudo -u postgres psql -tAq zabbix -c "SELECT passwd FROM users WHERE username='Admin'")" = "$HASH" ] \
+  || { echo "!! the Zabbix Admin password did not land"; exit 1; }
+
+# Grafana takes admin_password only when it creates grafana.db, so that file
+# must not exist yet: Grafana has not started on this VM (it waits for this
+# unit), and a previous half-run never let it.
+rm -f /var/lib/grafana/grafana.db
+INI=/etc/grafana/grafana.ini
+sed -i '/^;\?admin_password *=/d; /^;\?secret_key *=/d' "$INI"
+sed -i "/^\[security\]/a admin_password = \"\"\"$PASS\"\"\"\nsecret_key = $(gen 32)" "$INI"
+grep -q '^admin_password = """' "$INI" || { echo "!! could not set Grafana's admin password"; exit 1; }
+
+# The data sources. Two of them carry this VM's passwords, so the file is
+# readable by Grafana and root only.
+mkdir -p /etc/grafana/provisioning/datasources
+umask 027
+cat > /etc/grafana/provisioning/datasources/delonix.yaml <<YAML
+apiVersion: 1
+datasources:
+  - name: Zabbix
+    uid: zabbix
+    type: alexanderzobnin-zabbix-datasource
+    access: proxy
+    url: http://127.0.0.1/api_jsonrpc.php
+    jsonData:
+      authType: userLogin
+      username: Admin
+      trends: true
+      trendsFrom: 7d
+      trendsRange: 4d
+      cacheTTL: 1h
+      dbConnectionEnable: true
+      dbConnectionDatasourceUID: zabbix-postgres
+    secureJsonData:
+      password: "$PASS"
+    version: 1
+    editable: true
+  - name: Zabbix PostgreSQL
+    uid: zabbix-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: 127.0.0.1:5432
+    user: grafana_ro
+    jsonData:
+      database: zabbix
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    secureJsonData:
+      password: $GRAFANA_RO_PASS
+    editable: true
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:9090
+    isDefault: true
+    jsonData: {timeInterval: 15s}
+    editable: true
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://127.0.0.1:3100
+    editable: true
+  - name: Alertmanager
+    uid: alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://127.0.0.1:9093
+    jsonData: {implementation: prometheus}
+    editable: true
+YAML
+umask 022
+chown root:grafana /etc/grafana/provisioning/datasources/delonix.yaml "$INI"
+chmod 0640 /etc/grafana/provisioning/datasources/delonix.yaml "$INI"
+
+if [ "$SRC" = "generated on first boot" ]; then
+  umask 077
+  printf 'Zabbix (http://<this-vm>/) user: Admin\nGrafana (http://<this-vm>:3000/) user: admin\npassword (both, %s): %s\n' "$SRC" "$PASS" > /root/monitoring-admin.txt
+  umask 022
+else
+  # The engine that wrote it keeps it (ADR-0146 D1); no second copy stays here.
+  rm -f "$GIVEN"
+fi
+unset PASS HASH ZBX_DB_PASS GRAFANA_RO_PASS
+echo "==> admin password set ($SRC)"
+
+touch "$STATE/initialised"
+echo "=== monitoring-first-boot done"
