@@ -50,7 +50,11 @@ COPY glpi-agent.cfg /etc/glpi-agent/conf.d/00-delonix.cfg
 COPY glpi-first-boot /usr/local/sbin/glpi-first-boot
 COPY glpi-first-boot.service /etc/systemd/system/glpi-first-boot.service
 COPY grc-ao-lei-9-26.csv /usr/share/delonix/glpi/grc-ao-lei-9-26.csv
-RUN chmod 0440 /etc/sudoers.d/90-delonix && chmod 0755 /usr/local/sbin/glpi-first-boot && chmod 0644 /etc/cron.d/glpi /etc/systemd/system/glpi-first-boot.service /etc/systemd/system/nginx.service.d/10-after-glpi-first-boot.conf /usr/share/delonix/glpi/grc-ao-lei-9-26.csv && echo "a3dbb7eaae863ed51df2b5359e51e44e4cdfb2b1df8b50d9fbc587d041775e2e  /usr/share/delonix/glpi/grc-ao-lei-9-26.csv" | sha256sum -c -
+# root owns what COPY brought in: an older `delonix` keeps the builder's uid,
+# and then sudo ignores the sudoers file (measured 2026-12-16) and cron skips
+# an /etc/cron.d file that is not root's.
+RUN chown root:root /etc/sudoers.d/90-delonix /etc/nginx/sites-available/glpi /etc/systemd/system/nginx.service.d/10-after-glpi-first-boot.conf /etc/cron.d/glpi /etc/glpi-agent/conf.d/00-delonix.cfg /usr/local/sbin/glpi-first-boot /etc/systemd/system/glpi-first-boot.service /usr/share/delonix/glpi/grc-ao-lei-9-26.csv \
+ && chmod 0440 /etc/sudoers.d/90-delonix && chmod 0755 /usr/local/sbin/glpi-first-boot && chmod 0644 /etc/cron.d/glpi /etc/systemd/system/glpi-first-boot.service /etc/systemd/system/nginx.service.d/10-after-glpi-first-boot.conf /usr/share/delonix/glpi/grc-ao-lei-9-26.csv && echo "a3dbb7eaae863ed51df2b5359e51e44e4cdfb2b1df8b50d9fbc587d041775e2e  /usr/share/delonix/glpi/grc-ao-lei-9-26.csv" | sha256sum -c -
 
 # ── nginx + php-fpm: GLPI 11's document root is public/ ──────────────────
 RUN rm -f /etc/nginx/sites-enabled/default && ln -sf /etc/nginx/sites-available/glpi /etc/nginx/sites-enabled/glpi && sed -i 's/^;\?session.cookie_httponly.*/session.cookie_httponly = On/' /etc/php/8.3/fpm/php.ini && sed -i 's/^;\?memory_limit.*/memory_limit = 256M/' /etc/php/8.3/fpm/php.ini && nginx -t

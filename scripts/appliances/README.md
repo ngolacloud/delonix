@@ -631,6 +631,11 @@ It also caught two defects in the first build that a green run would have hidden
 the inventory switch was set under the wrong name (`enable_inventory`; the real
 one is `enabled_inventory`), which made GLPI answer the agent with 403, and the
 image still carried the build VM's hostname.
+The image published on 2026-12-16 had a third, which it did not check: every file
+the `Vmfile` copied belonged to the builder's uid 1000, so sudo ignored the
+`delonix` user's sudoers file (`is owned by uid 1000, should be 0`) and the
+`/etc/cron.d/glpi` file was not root's. It now checks that both are root's; the
+rebuild of 2026-12-17 gave 78 OK and 0 failed.
 
 **Not proven:** the web UI in a browser, LDAP or mail-collector integrations, a
 second machine reporting to this GLPI, and upgrades from a database created by
