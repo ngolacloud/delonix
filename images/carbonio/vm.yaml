@@ -1,25 +1,18 @@
-# Carbonio CE (mail) — built by the repository's appliance builder.
+# Carbonio CE (mail and collaboration) — a Vmfile on top of the published Ubuntu base.
 #
 #   delonix vm image build -f images/carbonio/vm.yaml
 #
-# This image is not described as edits to a cloud image: the vendor's installer has
-# to RUN. So the recipe names a BUILDER, not a script path — `builder: X` runs
-# scripts/appliances/build-X.sh from this repository, with an isolated OUT_DIR,
-# and registers the disk it leaves there. Nothing outside that directory can be
-# reached from this file.
+# The recipe is the Vmfile next to this file. It starts FROM ubuntu:24.04, the
+# published `delonix-vm-base:ubuntu-24.04`, so no floor is built here
+# (ADR-0147 D3). The versions are pinned in carbonio-pins.txt, and the tag is
+# the product's own version with no build number (ADR-0147 D1): a rebuild
+# replaces the tag, and the digest names the build.
 version: 1
 
 images:
   carbonio:
-    tag: "carbonio-${CARBONIO_RELEASE:-26.9.0}"
-    distro: ubuntu
-    release: "24.04"
-    vcpus: 4
-    memory: 16G
-    appliance:
-      builder: carbonio
-      env:
-        CARBONIO_RELEASE: "${CARBONIO_RELEASE:-26.9.0}"
-        IMAGE_REV: "${IMAGE_REV:-1}"
-      # false: a true appliance, no cloud-init. true: a cloud image with software installed.
-      cloud_init: true
+    tag: "carbonio-26.9.0"
+    build:
+      file: Vmfile
+    # The packages and the vendor's key are fetched during the build.
+    network: true

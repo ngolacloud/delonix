@@ -3,6 +3,9 @@
 #
 #   verify-carbonio.sh [image.qcow2]
 #
+# The image is built from images/carbonio/Vmfile (`delonix vm image build -f
+# images/carbonio/vm.yaml`); give this script the qcow2 that build registered.
+#
 # The image is pre-bootstrap, so there is no web UI to probe. The checks run
 # inside the guest, from a cloud-init seed made here, and report over the
 # serial console -- the same channel the build itself uses.
@@ -15,8 +18,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
 IMG=${1:-$(ls -1t "$OUT"/carbonio-*.qcow2 2>/dev/null | grep -v -- '-check' | head -1)}
 [ -f "${IMG:-}" ] || { echo "!! no carbonio image found (looked in $OUT)"; exit 1; }
-PINS=$(sed -n 's/^CARBONIO_PINS=${CARBONIO_PINS:-"\(.*\)"}$/\1/p' "$HERE/build-carbonio.sh")
-[ -n "$PINS" ] || { echo "!! could not read the pinned versions from build-carbonio.sh"; exit 1; }
+# The versions are the ones the recipe pins, read from it rather than repeated here.
+PINS_FILE="$HERE/../../images/carbonio/carbonio-pins.txt"
+PINS=$(tr '\n' ' ' < "$PINS_FILE" 2>/dev/null | sed 's/ *$//')
+[ -n "$PINS" ] || { echo "!! could not read the pinned versions from $PINS_FILE"; exit 1; }
 
 OVL="$OUT/carbonio-verify-check.qcow2"; SEED="$OUT/.carbonio-verify-seed.iso"
 LOG="$OUT/carbonio-verify-serial.log"
@@ -85,7 +90,7 @@ runcmd:
     chk "amavis-services gets past its module checks" "! (sudo -u zextras timeout 5 /opt/zextras/common/sbin/amavis-services msg-forwarder 2>&1 | grep -qE 'not available|Can.t locate')"
 
     # the operator account can administer the machine
-    chk "sudoers drop-in for delonix is 0440 and valid" "[ \"\$(stat -c %a /etc/sudoers.d/90-delonix)\" = 440 ] && visudo -cf /etc/sudoers.d/90-delonix"
+    chk "sudoers drop-in for delonix is root's, 0440 and valid" "[ \"\$(stat -c %u:%g:%a /etc/sudoers.d/90-delonix)\" = 0:0:440 ] && visudo -cf /etc/sudoers.d/90-delonix"
 
     # the machine identity of the BUILD did not travel
     chk "no database password baked into the image" "[ ! -e /root/.carbonio-db-password ]"
