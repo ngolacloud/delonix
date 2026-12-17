@@ -27,7 +27,7 @@
 
 use super::kinds as k;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use delonix_model::{Error, Result};
 use delonix_node::now_unix;
@@ -650,6 +650,36 @@ pub enum PipelineCmd {
         #[arg(short = 'o', long = "output", value_enum, default_value_t)]
         output: output::OutputFormat,
     },
+    /// Translate a GitHub Actions workflow into a `kind: Pipeline`, refusing by name what it cannot honour.
+    ///
+    /// No compatibility with Actions is promised: this writes the document an
+    /// author can read, apply and own, and REFUSES — naming each one — every
+    /// construct it cannot honour. The refusal list is the point: it says in
+    /// ten seconds whether a workflow fits. Nothing is fetched and nothing is
+    /// applied; the document goes to stdout (ADR-0137 F7).
+    Import {
+        /// The workflow file, e.g. `.github/workflows/ci.yml`.
+        #[arg(value_hint = clap::ValueHint::FilePath)]
+        file: PathBuf,
+        /// Which job to translate. Required when the workflow has more than one.
+        #[arg(long)]
+        job: Option<String>,
+        /// The Pipeline's name. Default: the job's id.
+        #[arg(long)]
+        name: Option<String>,
+        /// The Pipeline's namespace.
+        #[arg(short = 'n', long, default_value = "default")]
+        namespace: String,
+        /// The repository the pipeline checks out — a Pipeline fetches its own source, which a workflow file does not name.
+        #[arg(long = "source-url", value_name = "URL")]
+        source_url: String,
+        /// The ref to build.
+        #[arg(long = "ref", value_name = "REF", default_value = "refs/heads/main")]
+        git_ref: String,
+        /// The `GitOpsSource` the pipeline proposes to — required, because a Pipeline never applies (ADR-0137 D1).
+        #[arg(long = "propose-to", value_name = "GitOpsSource/NAME")]
+        propose_to: String,
+    },
 }
 
 /// Dispatches `delonix pipeline <action>`.
@@ -672,6 +702,23 @@ pub fn run(action: PipelineCmd) -> Result<()> {
             namespace,
             output,
         } => releases(name.as_deref(), namespace.as_deref(), output),
+        PipelineCmd::Import {
+            file,
+            job,
+            name,
+            namespace,
+            source_url,
+            git_ref,
+            propose_to,
+        } => super::pipeline_import::import(
+            &file,
+            job.as_deref(),
+            name.as_deref(),
+            &namespace,
+            &source_url,
+            &git_ref,
+            &propose_to,
+        ),
     }
 }
 

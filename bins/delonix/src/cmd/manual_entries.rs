@@ -3104,7 +3104,17 @@ pub static ENTRIES: &[Entry] = &[
             ("each pipeline's timer and last run", "delonix pipeline status"),
             ("stop the timed runs while you act by hand", "delonix pipeline suspend web -n production"),
         ],
-        see_also: &["pipeline run", "pipeline status", "pipeline suspend", "get pipelines"],
+        see_also: &["pipeline import", "pipeline run", "pipeline status", "pipeline suspend"],
+    },
+    Entry {
+        path: "pipeline import",
+        group: "Create",
+        examples: &[
+            ("read a workflow and print the Pipeline it becomes, with every construct it refuses named", "delonix pipeline import .github/workflows/ci.yml --source-url https://github.com/acme/web.git --propose-to GitOpsSource/web"),
+            ("one job out of a workflow that has several, under a name of your own", "delonix pipeline import .github/workflows/ci.yml --job build --name web-build -n production --source-url https://github.com/acme/web.git --propose-to GitOpsSource/web"),
+            ("keep it: the document goes to stdout, so review it before it is applied", "delonix pipeline import .github/workflows/ci.yml --source-url https://github.com/acme/web.git --propose-to GitOpsSource/web > pipeline.yaml"),
+        ],
+        see_also: &["pipeline run", "stack validate", "stack apply", "get pipelines"],
     },
     Entry {
         path: "pipeline run",

@@ -1609,3 +1609,108 @@ the scheme, and all four refusals answer rc=1 from `stack validate`, before any 
 The **runner image as the default step image** in `mode: native` — the `no image` guard still says
 it "arrives with phase F7", and it has not — and **`delonix pipeline import`** with its refusal
 list. Both are their own slices; neither is blocked by anything in this one.
+
+## Addendum — part thirteen, `delonix pipeline import` (2026-12-17)
+
+F7's other half, and the one this ADR calls the honest product: "that refusal list … tells someone
+in ten seconds whether their workflow fits. Silently dropping any of them would break guardrail #6."
+
+```
+delonix pipeline import .github/workflows/ci.yml \
+  --source-url https://… --ref refs/heads/main --propose-to GitOpsSource/production
+```
+
+It reads ONE file, fetches nothing, applies nothing, and writes a `kind: Pipeline` to stdout.
+
+### It builds the real struct, not YAML
+
+The document is a `PipelineSpec` serialized. A hand-written emitter would be a second description
+of the Pipeline schema and the two would drift, which is the failure `domain/kinds.rs` exists to
+have removed — and the one this file would hit first, since every later phase adds a field.
+
+**Measured, and it cost a wrong answer before it was fixed:** the `apiVersion` was a literal,
+`ci.delonix.io/v1beta1`. It looked right, and the engine answered «unknown apiVersion 'ci.delonix.io/v1beta1'
+(expected 'core.delonix.io/v1beta1' or 'delonix.io/v1')». An import that emits a document only the
+importer believes in is worse than no importer. It now comes from the Kind table, so a Kind that
+moves domain moves this with it.
+
+### What it emits is pruned, and why that is not `skip_serializing_if`
+
+`manifest::to_yaml` materializes every default on purpose — it shows what WOULD be applied,
+`kubectl --dry-run` style — and that is the wrong shape for a document a person has to read,
+adjust and own: sixty lines of `null` would bury the three that came from their workflow. So the
+value is pruned here (null, empty sequence, empty mapping) rather than by changing the structs,
+which are also what the published schema is generated from. An empty STRING is kept: `path: ''` is
+a real answer to "which directory of the repository".
+
+### The needs chain is the one thing the workflow was certain about
+
+A workflow's steps are sequential. A Pipeline runs its steps in `needs` order and is free to order
+the rest, so a flat list would lose that. Each step therefore `needs` the one before it, which
+reproduces the sequence exactly and says so in the document.
+
+### The refusal list, each naming its subject
+
+Per job: a reusable workflow (`jobs.<id>.uses`), `strategy.matrix`, `services:`, no `container:`
+at all, any key beside `container.image`, an expression in the image, and no steps. Several jobs in
+one workflow is a **choice**, not a silent merge — they run on separate runners that share nothing
+but artifacts, while a Pipeline's steps share ONE workspace — so it refuses with the ids and
+`--job`.
+
+Per step: `if:`, `env:` (D5), `continue-on-error`, a `uses:` that is not `docker://`, an expression
+in `run:` or in any `with:` value, a `with:` value that is not a scalar, `working-directory`, both
+`uses:` and `run:`, and neither.
+
+`${{ … }}` is refused wherever it appears rather than passed through: passed through,
+`${{ github.sha }}` reaches a shell that expands `$` into something, which is a wrong answer
+dressed as a working one.
+
+`continue-on-error` is refused and not ignored because ADR-0137 D1 makes the run's RESULT the whole
+product — a step allowed to fail quietly is a green run that proposed on a broken build.
+
+### The one thing it cannot do, and why it is a refusal and not a default
+
+A job with `runs-on: ubuntu-latest` and no `container:` has no image this engine could use, and
+**there is no default step image yet** — F7's third piece. Inventing one would mean naming a
+third-party runner image, which is a new default egress and a name this repository does not
+control, so it is refused with the line to add:
+
+```
+job 'a' runs on the hosted runner image — this engine has no default step image,
+so write `container: { image: <reference> }` on the job and import it again
+```
+
+That message carried `{{ image: … }}` for one measurement, because `po::tf` substitutes `{key}`
+from its pairs and is not a format macro — **the same mistake this ADR's part ten already
+recorded**. The example is now a parameter.
+
+### Measured
+
+`clippy` 0/0. `cmd::pipeline_import` 7 tests. `po_coverage_ratchet` ok after 23 new pairs.
+`make fmt-check gates gates-tools gate-tests` rc=0 (51). `arch_fitness` needed the new module's
+Part D destination declared (`delonix-stack`, with the Kind whose document it writes);
+`cli_context_lines` 183000 → 184000 (measured 183655).
+
+Live, end to end on this host: a workflow with a `run:` step and a container action imported,
+`stack validate` rc=0, applied, and **ran to success** —
+
+```
+== step show-the-checkout (ran) ==
+.
+..
+README.md
+== step the-container-action (ran) ==
+action running, workspace=/workspace
+path input=src
+```
+
+— which is this phase's gate: "a real workflow imports, and every construct that does not fit is
+named rather than dropped." All sixteen refusals answer rc=1, each naming its job and, where it has
+one, its step.
+
+### What remains of F7
+
+Only the **default runner image** in `mode: native`. It is a decision about which image, not code:
+this repository publishes `delonix-vm-base`, `delonix-vm-appliances` and `delonix-vm-k8s`, all VM
+images, and no OCI base a step could run in — so the default would have to name somebody else's
+image. That is the owner's call, and the `no image` guard keeps saying so until it is made.
