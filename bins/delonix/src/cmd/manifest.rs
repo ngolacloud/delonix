@@ -1241,7 +1241,9 @@ pub(crate) fn raw_docs(text: &str, label: &str, base: Option<&Path>) -> Result<V
 }
 
 /// Every unknown field this thread has counted, in order. Clones, so the
-/// hot paths use the two below instead.
+/// hot paths use the two below instead -- which is why only the tests call
+/// this one, and why it is `cfg(test)`: in a release build it is dead code.
+#[cfg(test)]
 fn thread_unknown_fields() -> Vec<String> {
     THREAD_UNKNOWN.with(|c| c.borrow().clone())
 }
