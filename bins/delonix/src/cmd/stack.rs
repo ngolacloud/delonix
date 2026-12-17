@@ -281,8 +281,9 @@ pub enum StackCmd {
     /// A rollback IS an apply: it replays the manifest of revision N through the
     /// same path a normal apply takes, and gets a revision of its own. It is not
     /// a time machine, and the differences are printed before anything runs —
-    /// what was created after N stays unless `--prune`, and data that was
-    /// deleted does not come back.
+    /// what was created after N stays unless `--prune`, and a resource whose
+    /// contents no manifest describes comes back empty. That last one is
+    /// REFUSED until named with `--accept-partial` (ADR-0143 D2).
     Rollback {
         /// Revision to replay. `stack history` lists them.
         #[arg(long, value_name = "N")]
@@ -301,6 +302,9 @@ pub enum StackCmd {
         /// Authorize stopping and starting a resource whose change converges only across a reboot — same meaning as in `apply`.
         #[arg(long, value_name = "KIND/NAME")]
         reboot: Vec<String>,
+        /// Accept that this resource comes back WITHOUT its contents. One per resource, by name: there is no `all` (ADR-0143 D2).
+        #[arg(long, value_name = "KIND/NAME")]
+        accept_partial: Vec<String>,
         /// Also REMOVE what this stack owns and the replayed revision does not declare — this is what makes a rollback actually undo a creation.
         #[arg(long)]
         prune: bool,
@@ -409,8 +413,18 @@ pub fn run(action: StackCmd) -> Result<()> {
             dry_run,
             replace,
             reboot,
+            accept_partial,
             prune,
-        } => rollback(to, name, file, dry_run, replace, reboot, prune),
+        } => rollback(
+            to,
+            name,
+            file,
+            dry_run,
+            replace,
+            reboot,
+            accept_partial,
+            prune,
+        ),
     }
 }
 
@@ -2190,6 +2204,71 @@ fn blocked_changes(changes: &[Change], replace: &[String], reboot: &[String]) ->
         }
     }
     blocked
+}
+
+/// What a replayed revision brings back WITHOUT its contents — the question
+/// ADR-0143 D2 makes `rollback` answer by name instead of in general.
+///
+/// # Why this reads `replace_loss` instead of a column of its own
+///
+/// D2 asks for «a column for what a rollback can and cannot restore». Measured
+/// against the table: that column is already there. [`ReplaceLoss::Rebuilt`] is
+/// defined as «a recreate rebuilds the resource from its document», which is
+/// precisely the rollback question — a replay is a recreate from a recorded
+/// document — and the other two variants both name something a document cannot
+/// carry. A second column would be a seventh list with nothing forcing it to
+/// agree with the first, which is the arrangement `domain/kinds.rs` exists to
+/// have removed (see its header, and `Desired.ownable`).
+///
+/// `WhenPlanned` counts here even though it does not count in
+/// [`blocked_changes`], and the difference is not an oversight. There it gates a
+/// `Replace`, and the plan's own `reason` says whether THIS change discards
+/// anything. Here the action is a `Create`: nothing existed to discard, and the
+/// document still cannot bring the contents back. A `Snapshot` recreated from a
+/// manifest is a snapshot of TODAY under the old name, which is worse than
+/// empty — it looks like the backup it is not.
+///
+/// A `Replace` is deliberately NOT listed. `--replace` already names it, with a
+/// sentence about the same bytes (`blocked_changes`), and asking twice for one
+/// act would teach the operator to pass both flags without reading either.
+fn unrestorable(changes: &[Change]) -> Vec<(String, &'static str)> {
+    changes
+        .iter()
+        .filter(|c| c.action == Action::Create)
+        .filter_map(|c| {
+            let what = match super::kinds::replace_loss(&c.kind) {
+                super::kinds::ReplaceLoss::Rebuilt => return None,
+                super::kinds::ReplaceLoss::Always(what)
+                | super::kinds::ReplaceLoss::WhenPlanned(what) => what,
+            };
+            Some((format!("{}/{}", c.kind, c.name), what))
+        })
+        .collect()
+}
+
+/// `--accept-partial <KIND>/<NAME>`, resource by resource, with no `all`.
+///
+/// ADR-0120 D2 settled the grammar and the exception in one measurement: `all`
+/// authorises what a document rebuilds, and nothing more, because where bytes
+/// nobody can rebuild go with it «the mistake and the legitimate act are
+/// indistinguishable, since NEITHER names the resource». Every entry here is in
+/// that second class by construction — that is what put it in the list — so
+/// there is no `all` to accept at all, and `--accept-partial all` is refused as
+/// a resource that is not in the plan rather than silently waved through.
+fn unaccepted<'a>(
+    unrestorable: &'a [(String, &'static str)],
+    changes: &[Change],
+    accept: &[String],
+) -> Vec<&'a (String, &'static str)> {
+    unrestorable
+        .iter()
+        .filter(|(key, _)| {
+            !changes
+                .iter()
+                .filter(|c| &format!("{}/{}", c.kind, c.name) == key)
+                .any(|c| accept.iter().any(|a| replace_matches(a, c)))
+        })
+        .collect()
 }
 
 /// How many documents of each Kind the manifest carries — a layer with none is
@@ -4338,8 +4417,11 @@ fn stamp_all(
 ///   what removes them, and it is opt-in for the same reason it is opt-in on
 ///   `apply`.
 /// - **Deleted data does not come back.** A volume dropped since N is recreated
-///   EMPTY — the record holds a manifest, not the bytes. This is the one that
-///   costs somebody a bad afternoon, so it leads the warning.
+///   EMPTY — the record holds a manifest, not the bytes. This one is not a
+///   warning at all any more: it is printed FIRST, by name, and the rollback is
+///   REFUSED until each resource is named back with `--accept-partial`
+///   (ADR-0143 D2). A warning after a thirty-line plan is read by nobody, and a
+///   rollback that exits 0 is read as «we are back».
 /// - **A cold field still needs `--replace`.** Reverting an image tag destroys
 ///   and recreates the container, exactly as it would through `apply`, and the
 ///   refusal is the same one.
@@ -4347,6 +4429,7 @@ fn stamp_all(
 /// A FAILED revision is refused as a target. Its manifest is on record because
 /// reading it after an incident is the point, but replaying a manifest that is
 /// known not to have applied cleanly is not a way back to anything.
+#[allow(clippy::too_many_arguments)] // each argument is one flag of `stack rollback`
 fn rollback(
     to: u32,
     name: Option<String>,
@@ -4354,6 +4437,7 @@ fn rollback(
     dry_run: bool,
     replace: Vec<String>,
     reboot: Vec<String>,
+    accept_partial: Vec<String>,
     do_prune: bool,
 ) -> Result<()> {
     // The manifest is resolved for its DIRECTORY and its name, not its contents:
@@ -4388,10 +4472,41 @@ fn rollback(
     )?;
 
     super::gitops::refuse_self_target(&docs, &stack, super::gitops::Applier::Operator)?;
-    // The plan FIRST, always — printed whether or not this is a dry run. A
-    // rollback is the command most likely to surprise, and the surprise is
-    // cheapest before it happens.
     let changes = build_plan(&docs, &stack)?;
+    // What the replay CANNOT put back, before anything else — before the header
+    // and before the plan (ADR-0143 D2). A plan is thirty lines of things that
+    // will work; a reader who meets the one line that will not work after them
+    // has already decided. Named, resource by resource: the sentence this
+    // replaces counted every `Create` and called them all EMPTY, which was
+    // wrong for thirty-one of the thirty-six Kinds — a recreated `Container` is
+    // rebuilt from its document — and named none of the ones where it was true.
+    let lost = unrestorable(&changes);
+    for (key, what) in &lost {
+        super::output::warn(&super::po::tf(
+            "{key} comes back WITHOUT {what} — the record holds the manifest, never the contents",
+            &[("key", key), ("what", super::po::t(what))],
+        ));
+    }
+    // And refused unless each one is named. D2: «where the engine cannot
+    // restore, it refuses rather than performing a partial rollback that looks
+    // complete». The refusal is the whole point — a rollback that returns 0 is
+    // read as «we are back», and for these resources that reading is false.
+    let unaccepted = unaccepted(&lost, &changes, &accept_partial);
+    // A DRY RUN is never refused. Refusing one would make the operator
+    // authorise destroying data in order to SEE what the rollback would do,
+    // which is the opposite of what `--dry-run` is for — and D2 asks for the
+    // irreversible part «before the plan», not instead of it. So the real run
+    // stops here, and the dry run says the same thing after the plan it came
+    // for.
+    if !unaccepted.is_empty() && !dry_run {
+        for (key, what) in &unaccepted {
+            eprintln!("  ✗ {}", accept_hint(key, what));
+        }
+        return Err(delonix_model::Error::Invalid(super::po::tf(
+            "stack rollback refused: {n} resource(s) cannot be restored, only recreated (nothing was changed)",
+            &[("n", &unaccepted.len().to_string())],
+        )));
+    }
     println!(
         "{}",
         super::po::tf(
@@ -4408,15 +4523,11 @@ fn rollback(
     // would drift — the failure this file already carries three lessons about.
     render_plan(&path, &stack, &mark_unpruned(changes.clone(), do_prune));
 
-    // What the replay cannot undo. Counted from the plan, so the numbers are
+    // What the replay leaves standing. Counted from the plan, so the number is
     // this rollback's and not a general disclaimer.
     let to_delete = changes
         .iter()
         .filter(|c| c.action == Action::Delete)
-        .count();
-    let to_create = changes
-        .iter()
-        .filter(|c| c.action == Action::Create)
         .count();
     if to_delete > 0 && !do_prune {
         super::output::warn(&super::po::tf(
@@ -4425,14 +4536,10 @@ fn rollback(
             &[("n", &to_delete.to_string()), ("rev", &to.to_string())],
         ));
     }
-    if to_create > 0 {
-        super::output::warn(&super::po::tf(
-            "{n} resource(s) will be RECREATED, and a recreated resource is EMPTY — the record \
-             holds the manifest, never the data that was in it.",
-            &[("n", &to_create.to_string())],
-        ));
-    }
     if dry_run {
+        for (key, what) in &unaccepted {
+            super::output::warn(&accept_hint(key, what));
+        }
         return Ok(());
     }
     apply_docs(
@@ -4445,6 +4552,16 @@ fn rollback(
         Some(to),
         super::gitops::Applier::Operator,
         None,
+    )
+}
+
+/// The one sentence that names the resource and the flag, written once because
+/// the refusal and the dry run must not drift into two descriptions of the same
+/// decision — the mistake this file already carries three lessons about.
+fn accept_hint(key: &str, what: &'static str) -> String {
+    super::po::tf(
+        "{key}: pass `--accept-partial {key}` to roll back without {what}",
+        &[("key", key), ("what", super::po::t(what))],
     )
 }
 
@@ -6397,6 +6514,90 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
     fn with_action(mut c: Change, a: Action) -> Change {
         c.action = a;
         c
+    }
+
+    /// The sentence this replaced counted every `Create` in the plan and called
+    /// them all EMPTY. A recreated `Container` is rebuilt from its document —
+    /// that is what `ReplaceLoss::Rebuilt` MEANS — so the old warning was wrong
+    /// about thirty-one of the thirty-six Kinds, and named none of the five it
+    /// was right about. The list is now the resources, not the count.
+    #[test]
+    fn only_a_kind_whose_contents_no_document_carries_is_listed() {
+        let changes = vec![
+            with_action(a_change("Container", "web"), Action::Create),
+            with_action(a_change("Volume", "data"), Action::Create),
+            with_action(a_change("Network", "lan"), Action::Create),
+            with_action(a_change("VirtualMachine", "db"), Action::Create),
+        ];
+        let lost = unrestorable(&changes);
+        assert_eq!(
+            lost.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            ["Volume/data", "VirtualMachine/db"],
+            "only the Kinds whose replace_loss is not Rebuilt: {lost:?}"
+        );
+        assert_eq!(lost[0].1, "the data in a volume");
+    }
+
+    /// `--replace` already names a `Replace` and says what goes with it. Asking
+    /// for a second flag about the same act is how an operator learns to pass
+    /// both without reading either.
+    #[test]
+    fn a_replace_is_left_to_the_flag_that_already_names_it() {
+        let changes = vec![
+            with_action(a_change("Volume", "data"), Action::Replace),
+            with_action(a_change("Volume", "logs"), Action::Delete),
+            with_action(a_change("Volume", "tmp"), Action::Update),
+        ];
+        assert!(
+            unrestorable(&changes).is_empty(),
+            "only a Create is a restore: {:?}",
+            unrestorable(&changes)
+        );
+    }
+
+    /// A `Snapshot` is `WhenPlanned`, which `blocked_changes` reads as «only if
+    /// the plan says so». For a `Create` there is no plan reason to read, and
+    /// the resource still does not come back: replaying the document takes a
+    /// snapshot of TODAY under the old name.
+    #[test]
+    fn a_recreated_snapshot_is_not_the_backup_it_is_named_after() {
+        let changes = vec![with_action(a_change("Snapshot", "nightly"), Action::Create)];
+        let lost = unrestorable(&changes);
+        assert_eq!(lost.len(), 1, "{lost:?}");
+        assert_eq!(lost[0].1, "a backup");
+    }
+
+    /// Named, resource by resource. `all` is not a spelling of this flag:
+    /// every entry is by construction in the class ADR-0120 D2 kept out of
+    /// `--replace all`, because neither the flag nor any line the operator read
+    /// would name the resource.
+    #[test]
+    fn accept_partial_authorises_one_resource_and_not_the_others() {
+        let changes = vec![
+            with_action(a_change("Volume", "data"), Action::Create),
+            with_action(a_change("Volume", "logs"), Action::Create),
+        ];
+        let lost = unrestorable(&changes);
+        let left = unaccepted(&lost, &changes, &["Volume/data".to_string()]);
+        assert_eq!(
+            left.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            ["Volume/logs"],
+            "{left:?}"
+        );
+        assert_eq!(
+            unaccepted(&lost, &changes, &["all".to_string()]).len(),
+            2,
+            "`all` must authorise nothing here"
+        );
+        assert!(
+            unaccepted(
+                &lost,
+                &changes,
+                &["Volume/data".to_string(), "volumes/logs".to_string()]
+            )
+            .is_empty(),
+            "every spelling the registry resolves, like --replace"
+        );
     }
 
     /// A cold change on a stopped VM is not announced as live.

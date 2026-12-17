@@ -1,0 +1,25 @@
+#!/bin/bash
+# carbonio-prepare-db -- create the carbonio_adm role and database with a random
+# password and apply the vendor's PostgreSQL parameters. Idempotent: run twice
+# and the second run changes nothing. carbonio-finish-install calls it.
+#
+# PostgreSQL stays on loopback. The vendor's guide sets listen_addresses='*' and
+# a `host all all 0.0.0.0/0 md5` line for a SUPERUSER role, which only a
+# Carbonio split across servers needs. The role password is made here, on the
+# VM, and never lives in the image.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+PWFILE=/root/.carbonio-db-password
+if [ -s "$PWFILE" ]; then
+  echo "already prepared: password is in $PWFILE"; exit 0
+fi
+systemctl start postgresql
+PW=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
+su - postgres -c "psql -v ON_ERROR_STOP=1 --command=\"CREATE ROLE carbonio_adm WITH LOGIN SUPERUSER encrypted password '$PW';\""
+su - postgres -c "psql -v ON_ERROR_STOP=1 --command=\"CREATE DATABASE carbonio_adm owner carbonio_adm;\""
+su - postgres -c "psql -v ON_ERROR_STOP=1 --command=\"ALTER SYSTEM SET max_connections = 500;\""
+su - postgres -c "psql -v ON_ERROR_STOP=1 --command=\"ALTER SYSTEM SET shared_buffers = 5000;\""
+systemctl restart postgresql
+umask 077; printf '%s\n' "$PW" > "$PWFILE"
+echo "carbonio_adm ready on 127.0.0.1; password saved to $PWFILE (mode 0600)"
+echo "use it as:  PGPASSWORD=\$(cat $PWFILE) carbonio-files-db-bootstrap carbonio_adm 127.0.0.1"

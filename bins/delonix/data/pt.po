@@ -10877,11 +10877,11 @@ msgstr "Volta a aplicar uma revisão registada (ADR-0019)"
 msgid ""
 "Re-apply a recorded revision (ADR-0019).\n"
 "\n"
-"A rollback IS an apply: it replays the manifest of revision N through the same path a normal apply takes, and gets a revision of its own. It is not a time machine, and the differences are printed before anything runs — what was created after N stays unless `--prune`, and data that was deleted does not come back."
+"A rollback IS an apply: it replays the manifest of revision N through the same path a normal apply takes, and gets a revision of its own. It is not a time machine, and the differences are printed before anything runs — what was created after N stays unless `--prune`, and a resource whose contents no manifest describes comes back empty. That last one is REFUSED until named with `--accept-partial` (ADR-0143 D2)."
 msgstr ""
 "Volta a aplicar uma revisão registada (ADR-0019).\n"
 "\n"
-"Um rollback É um apply: repete o manifesto da revisão N pelo mesmo caminho que um apply normal segue, e ganha uma revisão própria. Não é uma máquina do tempo, e as diferenças são impressas antes de correr fosse o que for — o que foi criado depois da N fica, a não ser com `--prune`, e dados apagados não voltam."
+"Um rollback É um apply: repete o manifesto da revisão N pelo mesmo caminho que um apply normal segue, e ganha uma revisão própria. Não é uma máquina do tempo, e as diferenças são impressas antes de correr fosse o que for — o que foi criado depois da N fica, a não ser com `--prune`, e um recurso cujo conteúdo nenhum manifesto descreve volta vazio. Esse último é RECUSADO até ser nomeado com `--accept-partial` (ADR-0143 D2)."
 
 msgid "Revision to replay. `stack history` lists them"
 msgstr "Revisão a repetir. O `stack history` lista-as"
@@ -10891,6 +10891,9 @@ msgstr "Mostra o plano e não muda nada"
 
 msgid "Authorize destroying and recreating a resource whose change does not converge live — same meaning as in `apply`"
 msgstr "Autoriza destruir e recriar um recurso cuja mudança não converge a quente — o mesmo sentido que tem no `apply`"
+
+msgid "Accept that this resource comes back WITHOUT its contents. One per resource, by name: there is no `all` (ADR-0143 D2)"
+msgstr "Aceita que este recurso volta SEM o seu conteúdo. Um por recurso, pelo nome: não há `all` (ADR-0143 D2)"
 
 msgid "Also REMOVE what this stack owns and the replayed revision does not declare — this is what makes a rollback actually undo a creation"
 msgstr "REMOVE também o que esta stack possui e a revisão repetida não declara — é isto que faz um rollback desfazer mesmo uma criação"
@@ -10910,8 +10913,14 @@ msgstr "Rollback da stack \"{stack}\" para a revisão {n} ({when})"
 msgid "{n} resource(s) exist that revision {rev} does not declare. A rollback does not delete on its own — pass `--prune` to remove them."
 msgstr "existem {n} recurso(s) que a revisão {rev} não declara. Um rollback não apaga por si — passa `--prune` para os remover."
 
-msgid "{n} resource(s) will be RECREATED, and a recreated resource is EMPTY — the record holds the manifest, never the data that was in it."
-msgstr "{n} recurso(s) vão ser RECRIADOS, e um recurso recriado está VAZIO — o registo guarda o manifesto, nunca os dados que estavam nele."
+msgid "{key} comes back WITHOUT {what} — the record holds the manifest, never the contents"
+msgstr "{key} volta SEM {what} — o registo guarda o manifesto, nunca o conteúdo"
+
+msgid "{key}: pass `--accept-partial {key}` to roll back without {what}"
+msgstr "{key}: passa `--accept-partial {key}` para reverter sem {what}"
+
+msgid "stack rollback refused: {n} resource(s) cannot be restored, only recreated (nothing was changed)"
+msgstr "stack rollback recusado: {n} recurso(s) não podem ser restaurados, apenas recriados (nada foi alterado)"
 
 msgid "ok (rollback of {n})"
 msgstr "ok (rollback da {n})"

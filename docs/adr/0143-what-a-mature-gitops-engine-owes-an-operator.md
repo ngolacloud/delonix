@@ -281,3 +281,104 @@ only then does the engine try to fix things by itself.
 
 Whether a live probe is affordable on the owner's hardware, and how long each Kind's probe takes.
 D3 cannot be answered honestly without that, and this ADR does not pretend otherwise.
+
+## Addendum — D2 built (2026-12-17)
+
+`stack rollback` now says what it cannot put back, by name, before the plan, and refuses rather
+than returning 0 on a rollback that looks complete and is not.
+
+### The column D2 asked for already exists
+
+D2 asks that "the Kind table gains a column for what a rollback can and cannot restore". Measured
+against `domain/kinds.rs`: that column is `replace_loss` (ADR-0120 D4). `ReplaceLoss::Rebuilt` is
+defined there as "a recreate rebuilds the resource from its document", which is **precisely** the
+rollback question — a replay is a recreate from a recorded document — and the other two variants
+each name something a document cannot carry. Adding a second column would have been a seventh list
+with nothing forcing it to agree with the first, which is the arrangement that module exists to
+have removed; its own header says so, about `Desired.ownable`.
+
+So this slice adds no column. It adds the **reader**, which did not exist: the only reference to
+`replace_loss` outside the table was `blocked_changes`, and `rollback` never asked.
+
+`WhenPlanned` counts for a rollback even though it does not count for a `Replace`, and the
+difference is not an oversight. There it gates a `Replace`, and the plan's own `reason` says whether
+*this* change discards anything. Here the action is a `Create`: nothing existed to discard, and the
+document still cannot bring the contents back. A `Snapshot` recreated from a manifest is a snapshot
+of **today** under the old name, which is worse than empty — it looks like the backup it is not.
+
+### What the old sentence was
+
+```
+{n} resource(s) will be RECREATED, and a recreated resource is EMPTY —
+the record holds the manifest, never the data that was in it.
+```
+
+Counted from the plan, printed after it, and **wrong about thirty-one of the thirty-six Kinds**: a
+recreated `Container` is rebuilt from its document, which is what `ReplaceLoss::Rebuilt` *means*.
+It named none of the five it was right about. A disclaimer that applies to everything tells an
+operator nothing about anything, and this one arrived after a thirty-line plan of things that will
+work.
+
+It is replaced by one line per resource, printed **before the header and before the plan**:
+
+```
+warning Volume/dados comes back WITHOUT the data in a volume — the record
+        holds the manifest, never the contents
+```
+
+### The refusal, and why `--accept-partial` has no `all`
+
+A rollback that exits 0 is read as "we are back". For a resource that came back empty that reading
+is false, so the rollback is refused until each one is named:
+
+```
+  ✗ Volume/dados: pass `--accept-partial Volume/dados` to roll back without the data in a volume
+error[DX-1000] stack rollback refused: 1 resource(s) cannot be restored, only recreated
+              (nothing was changed)
+```
+
+`--accept-partial all` is **refused**, and that follows ADR-0120 D2 rather than departing from it:
+`all` authorises what a document rebuilds and nothing more, because where bytes nobody can rebuild
+go with it "the mistake and the legitimate act are indistinguishable, since NEITHER names the
+resource". Every entry in this list is in that second class *by construction* — that is what put it
+in the list — so there is no `all` to accept, and `--accept-partial all` is treated as a resource
+the plan does not contain.
+
+A `Replace` is deliberately left out: `--replace` already names it, with a sentence about the same
+bytes. Asking for two flags about one act is how an operator learns to pass both without reading
+either.
+
+### A dry run is never refused
+
+Refusing one would make the operator authorise destroying data in order to **see** what the rollback
+would do, which is the opposite of what `--dry-run` is for — and D2 asks for the irreversible part
+"before the plan", not instead of it. The dry run prints the loss first, then the plan it was asked
+for, then the same `--accept-partial` sentence; the real run stops before the plan. The sentence is
+written once (`accept_hint`) so the two cannot drift into two descriptions of one decision.
+
+### Measured
+
+`clippy` 0/0. `cmd::stack` 99 passed (95 before, 4 added), `po_coverage_ratchet` ok after one
+rewritten pair and two new ones.
+
+Live, on this host, against an isolated `DELONIX_ROOT`: a stack whose revision 3 declares
+`Volume/dados` and `Network/lan`, with a file written into the volume and the volume then deleted.
+
+| run | result |
+|---|---|
+| `rollback --to 3 --dry-run` | loss line, then the plan (`+ Volume/dados`), then the hint — rc=0 |
+| `rollback --to 3` | loss line, `✗`, `DX-1000` — rc=1, nothing changed |
+| `rollback --to 3 --accept-partial all` | the same refusal — rc=1 |
+| `rollback --to 3 --accept-partial Volume/dados` | applied, rc=0, and `_data/` is **empty** |
+| a stack of one `Network`, same deletion | no extra line at all, not gated |
+
+With `DELONIX_L18N=pt_AO` all three sentences come from the catalogue, and so does `replace_loss`'s
+own text inside them — the reason the loss is a parameter and not part of the message.
+
+### What this does NOT cover, measured
+
+`--prune`. A rollback with `--prune` DELETES what revision N does not declare, and a `Volume`
+created after N is live data this gate never sees — `unrestorable` walks `Create`, because the
+question D2 poses is about restoring. The existing warning counts those resources and says to pass
+`--prune`; it does not say that one of them is a disk. That is the same defect one step to the left,
+and it is not fixed here.
