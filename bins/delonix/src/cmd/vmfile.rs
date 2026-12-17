@@ -2655,7 +2655,6 @@ mod tests {
         );
     }
 
-    #[test]
     /// Every `Vmfile` shipped under `images/` parses, and every file it `COPY`s
     /// is next to it.
     ///

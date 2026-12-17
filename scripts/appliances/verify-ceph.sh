@@ -44,8 +44,11 @@ fi
 
 # Read from the disk BEFORE boot: inside the guest the first boot has already
 # run, so an in-guest check would pass against an image that shipped a cluster.
-PRE_FAILS=0
-pre_ok()  { echo "CEPH-VERIFY OK   $1"; }
+# Counted BOTH ways. The failures always were; the passes were not, so the
+# summary said "20 ok" under thirty-three printed OK lines -- a reader counting
+# them would not have been able to tell which number was lying.
+PRE_FAILS=0; PRE_OKS=0
+pre_ok()  { echo "CEPH-VERIFY OK   $1"; PRE_OKS=$((PRE_OKS+1)); }
 pre_bad() { echo "CEPH-VERIFY FAIL $1"; PRE_FAILS=$((PRE_FAILS+1)); }
 in_image() { printf 'exists %s\n' "$1" | guestfish --ro -a "$OVL" -i 2>/dev/null | grep -q true; }
 
@@ -180,8 +183,9 @@ timeout 3600 qemu-system-x86_64 "${ACCEL[@]}" -m "${MEM:-8192}" -smp 4 \
 
 grep -a "CEPH-VERIFY\|first-boot:" "$LOG" | tr -d '\r' | sed 's/^.*\(CEPH-VERIFY\|first-boot:\)/\1/'
 grep -aq "CEPH-VERIFY DONE" "$LOG" || { echo "!! the guest never finished its checks (last lines of $LOG):"; tail -15 "$LOG" | tr -d '\r'; exit 1; }
-FAILS=$(( $(grep -ac "CEPH-VERIFY FAIL" "$LOG") + PRE_FAILS )); OKS=$(grep -ac "CEPH-VERIFY OK" "$LOG")
-echo "==== ceph verification: $OKS ok, $FAILS failed ($IMG)"
+FAILS=$(( $(grep -ac "CEPH-VERIFY FAIL" "$LOG") + PRE_FAILS ))
+OKS=$(( $(grep -ac "CEPH-VERIFY OK" "$LOG") + PRE_OKS ))
+echo "==== ceph verification: $OKS ok ($PRE_OKS of them on the disk, before boot), $FAILS failed ($IMG)"
 echo
 echo "NOT PROVEN by this script: durability -- the OSDs here are loop files on one"
 echo "  host, so no replica survives a disk this cluster does not have. Nor multi-node"

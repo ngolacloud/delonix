@@ -13,7 +13,7 @@ images/ceph/
 ├── ceph-first-boot          installs MicroCeph and makes the cluster, on the VM
 ├── ceph-first-boot.service  the oneshot unit that runs it
 ├── defaults                 the OSD layout and the monitor's address
-├── 90-delonix               passwordless sudo for the `delonix` user
+├── 90-delonix               (sudoers drop-in: passwordless sudo for that user)
 └── README.md                this file
 ```
 
@@ -26,8 +26,16 @@ with the other appliance checks. It reads the pinned versions out of the
 
 - `qemu-system-x86_64` with **KVM**, `qemu-img`, `cloud-localds` or `xorriso`, `curl`
 - ~6 GiB of RAM and 4 vCPUs for the build
-- 60 GiB disk ceiling — the deployed cluster's OSDs are files on this disk
+- disk. `SIZE 60G` is the **virtual** disk; the built image measured
+  **278.8 MiB** on 2026-12-17. What the running cluster then occupies on the
+  host is the OSDs: `CEPH_OSD_LOOP_COUNT × CEPH_OSD_LOOP_SIZE_GB`, 3 × 8 GiB
+  by default, so leave **~30 GiB free** for a default cluster. Lower both in
+  `defaults` for a smaller one; the first boot refuses before bootstrap when
+  `/var` cannot hold them, rather than filling the disk and failing halfway.
 - network, for the Ubuntu archive during the build
+
+The build measured **6m59s** on 2026-12-17: 27.9s preparing the disk, 5m59s for
+the 23 steps inside the guest, 18.9s compacting.
 
 The base is the published `delonix-vm-base:ubuntu-24.04`, pulled once and never
 rebuilt for this image (ADR-0147 D3). No floor is built here.
@@ -92,6 +100,25 @@ identity creates a bucket, stores an object and reads it back:
 ```bash
 ./scripts/appliances/verify-ceph.sh
 ```
+
+It ran against this image on 2026-12-17 and reported **33 ok, 0 failed**: 13
+read off the disk before boot and 20 inside the booted guest, ending in the
+four that are the point —
+
+```
+CEPH-VERIFY OK   radosgw-admin authenticates from /etc/ceph (the provider's own call)
+CEPH-VERIFY OK   radosgw-admin creates an S3 identity with a key pair
+CEPH-VERIFY OK   that identity creates a bucket, stores an object and reads it back
+CEPH-VERIFY OK   radosgw-admin sees the bucket the S3 client made
+CEPH-VERIFY OK   the bucket's owner is the identity radosgw-admin created
+```
+
+The run took 313s of guest time, from power-on to the guest powering itself off.
+
+What it does **not** prove is printed at the end of its own output: durability
+(the OSDs are loop files on one host), multi-node clustering, RBD and CephFS
+(ADR-0081 covers those), and a delonix node driving this cluster from outside
+the VM, which needs the bundle of §6 copied to that node.
 
 ## 5. Boot a VM from it
 
