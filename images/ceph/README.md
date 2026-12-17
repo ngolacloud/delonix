@@ -115,6 +115,59 @@ CEPH-VERIFY OK   the bucket's owner is the identity radosgw-admin created
 
 The run took 313s of guest time, from power-on to the guest powering itself off.
 
+### The engine's own stage
+
+Everything above measures the **image**. Handing the check a binary adds a stage
+that measures **delonix**, driving this cluster through one `kind: Bucket`
+document:
+
+```bash
+DELONIX_BIN=./target/debug/delonix ./scripts/appliances/verify-ceph.sh
+```
+
+It runs *inside* the guest on purpose. `backend: cephRgw` shells out to
+`radosgw-admin` on the node it runs on, so that node has to be a Ceph node; the
+guest already is one, and it is the disposable host. Copying `/etc/ceph` out to
+a workstation instead would make a laptop a Ceph admin node.
+
+Applying the document is only half of it. What it then reads back comes from the
+**gateway**, not from the engine's own record — a record only proves the engine
+agrees with itself. The generated Secret is checked twice over: that it carries
+both keys (asked of the redacted form, so nothing secret is produced for that
+question), and that its values are rejected as `<redacted>` without `--reveal`.
+The values themselves are then used, never printed: they go from a pipe into the
+probe's environment, and the serial console only ever sees the verdict. A key in
+a serial log is a key in a file.
+
+Without `DELONIX_BIN` the stage prints `CEPH-VERIFY SKIP` and the rest runs, so
+CI, which has no binary at that point, still checks the image.
+
+It ran on 2026-12-17 and reported **43 ok, 0 failed** — the 33 above plus these
+ten, which are the engine's:
+
+```
+CEPH-VERIFY OK   the engine accepts the Bucket document under --strict
+CEPH-VERIFY OK   stack apply of backend: cephRgw succeeds
+CEPH-VERIFY OK   the engine provisioned the S3 identity the manifest named
+CEPH-VERIFY OK   the engine created the bucket the manifest named, over S3
+CEPH-VERIFY OK   that bucket's owner is the uid the manifest named
+CEPH-VERIFY OK   the quota the manifest declared is on the gateway
+CEPH-VERIFY OK   the engine wrote the generated Secret, with both keys
+CEPH-VERIFY OK   that Secret's values are not the ones it prints without --reveal
+CEPH-VERIFY OK   the keys in that Secret store and read an object in that bucket
+CEPH-VERIFY OK   a second apply is idempotent
+```
+
+The document was one `kind: Bucket`, `backend: cephRgw`, uid `odoo`, bucket
+`odoo-filestore`, with a `10G`/`100000` quota.
+
+The first run of this stage reported three failures against an engine that was
+doing its job: the checks assumed `secret inspect -o json` returned an object
+(it returns a list) and hardcoded the redaction marker as `<redacted>` (it is
+six bullets). Both are now read rather than assumed — the entry is found by
+name, and redaction is proven by showing the redacted values are **not** the
+revealed ones, which cannot go stale when the marker changes.
+
 What it does **not** prove is printed at the end of its own output: durability
 (the OSDs are loop files on one host), multi-node clustering, RBD and CephFS
 (ADR-0081 covers those), and a delonix node driving this cluster from outside

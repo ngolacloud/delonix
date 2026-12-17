@@ -79,6 +79,30 @@ else
   pre_ok "the image carries no microceph snap, as the recipe says"
 fi
 
+# The ENGINE stage is optional, and it is the only stage that measures delonix
+# itself rather than the image. It runs when a binary is handed over, the same
+# convention the documentation gates use:
+#
+#   DELONIX_BIN=./target/debug/delonix ./scripts/appliances/verify-ceph.sh
+#
+# It goes INSIDE the guest on purpose. `backend: cephRgw` shells out to
+# `radosgw-admin` on the node it runs on, so the node must be a Ceph node; the
+# guest already is one, and it is the disposable host. Copying /etc/ceph out to
+# this workstation instead would turn a laptop into a Ceph admin node.
+ENGINE=${DELONIX_BIN:-}
+if [ -n "$ENGINE" ]; then
+  if [ ! -x "$ENGINE" ]; then echo "!! DELONIX_BIN=$ENGINE is not an executable"; exit 1; fi
+  echo "==> copying $(du -h "$ENGINE" | cut -f1) of engine into the clone as /usr/local/bin/delonix"
+  virt-copy-in -a "$OVL" "$ENGINE" /usr/local/bin/ || { echo "!! could not copy the engine in"; exit 1; }
+  # `virt-copy-in` keeps the name it was given; the stage calls it by path, so a
+  # binary named anything else would never be found. Rename inside the image.
+  base=$(basename "$ENGINE")
+  if [ "$base" != delonix ]; then
+    guestfish --rw -a "$OVL" -i mv /usr/local/bin/"$base" /usr/local/bin/delonix || exit 1
+  fi
+  guestfish --rw -a "$OVL" -i chmod 0755 /usr/local/bin/delonix || exit 1
+fi
+
 cat > "$TMP/user-data" <<'EOF'
 #cloud-config
 # The S3 probe is a FILE, not a heredoc inside runcmd: a heredoc body sits at
@@ -91,20 +115,100 @@ write_files:
       # Proves the second half of `backend: cephRgw`: the identity
       # `radosgw-admin` just created is a working S3 account. boto3 is
       # installed by the check, not shipped in the image.
+      #
+      # BUCKET says which bucket, and MAKE says whether this probe creates it.
+      # The engine stage sets MAKE=0: there the bucket must ALREADY be there,
+      # made by `stack apply`, and a probe that created it would hide the very
+      # thing being measured.
       import os, sys, boto3
+      bucket = os.environ.get("BUCKET", "delonix-verify")
       c = boto3.client("s3", endpoint_url=os.environ["S3"],
                        aws_access_key_id=os.environ["AK"],
                        aws_secret_access_key=os.environ["SK"],
                        region_name="us-east-1")
-      c.create_bucket(Bucket="delonix-verify")
-      c.put_object(Bucket="delonix-verify", Key="probe.txt", Body=b"delonix-ceph-probe")
-      got = c.get_object(Bucket="delonix-verify", Key="probe.txt")["Body"].read()
+      if os.environ.get("MAKE", "1") == "1":
+          c.create_bucket(Bucket=bucket)
+      c.put_object(Bucket=bucket, Key="probe.txt", Body=b"delonix-ceph-probe")
+      got = c.get_object(Bucket=bucket, Key="probe.txt")["Body"].read()
       names = [b["Name"] for b in c.list_buckets()["Buckets"]]
       if got != b"delonix-ceph-probe":
           sys.exit("the object came back as %r" % got)
-      if "delonix-verify" not in names:
-          sys.exit("list_buckets does not show the bucket: %r" % names)
+      if bucket not in names:
+          sys.exit("list_buckets does not show %s: %r" % (bucket, names))
       print("ok")
+  - path: /root/secretcheck.py
+    permissions: "0700"
+    content: |
+      # The generated Secret, measured in one place instead of three nested
+      # shell quotings. Three verdicts on stdout; NEVER a value.
+      #
+      # The first version of this check hardcoded the redaction marker and
+      # assumed `inspect -o json` returned an object. It returns a LIST, and the
+      # marker is six bullets, not "<redacted>" -- so all three checks failed
+      # against an engine that was doing its job. Both facts are now READ rather
+      # than assumed: the entry is found by name, and redaction is proven by
+      # comparing the two forms, which cannot go stale when the marker changes.
+      import json, os, subprocess, sys
+      D, NAME, BUCKET, S3 = "/usr/local/bin/delonix", sys.argv[1], sys.argv[2], sys.argv[3]
+
+      def inspect(reveal):
+          cmd = [D, "secret", "inspect", NAME, "-o", "json"] + (["--reveal"] if reveal else [])
+          p = subprocess.run(cmd, capture_output=True, text=True)
+          if p.returncode != 0:
+              return None
+          try:
+              docs = json.loads(p.stdout)
+          except ValueError:
+              return None
+          if isinstance(docs, dict):
+              docs = [docs]
+          for d in docs:
+              if d.get("name") == NAME:
+                  return d
+          return None
+
+      red, rev = inspect(False), inspect(True)
+
+      ok = red is not None and {"accessKey", "secretKey"} <= set(red.get("keys", []))
+      print("KEYS", "ok" if ok else "fail")
+
+      # Redaction is proven against the revealed values themselves: whatever the
+      # marker is, it must not BE one of them.
+      ok = (red is not None and rev is not None
+            and red.get("revealed") is False and rev.get("revealed") is True
+            and not (set(red.get("data", {}).values()) & set(rev.get("data", {}).values())))
+      print("REDACTED", "ok" if ok else "fail")
+
+      verdict = "fail"
+      if rev is not None:
+          ak, sk = rev.get("data", {}).get("accessKey"), rev.get("data", {}).get("secretKey")
+          if ak and sk:
+              env = dict(os.environ, AK=ak, SK=sk, S3=S3, BUCKET=BUCKET, MAKE="0")
+              p = subprocess.run([sys.executable, "/root/s3probe.py"], capture_output=True, text=True, env=env)
+              if p.returncode == 0 and p.stdout.strip() == "ok":
+                  verdict = "ok"
+      print("PUTGET", verdict)
+  - path: /root/bucket.yaml.in
+    permissions: "0644"
+    content: |
+      # The declaration the engine is measured against. `__S3__` is the
+      # gateway's own endpoint, which only the booted guest knows (it reads it
+      # out of /etc/delonix/ceph/cluster.json), so the manifest is a TEMPLATE
+      # here and the address is substituted in the guest.
+      apiVersion: storage.delonix.io/v1beta1
+      kind: Bucket
+      metadata:
+        name: odoo-filestore
+      spec:
+        backend: cephRgw
+        bucket: odoo-filestore
+        cephRgw:
+          uid: odoo
+          displayName: Odoo filestore
+          endpoint: __S3__
+          quota:
+            maxSize: 10G
+            maxObjects: 100000
 runcmd:
   - |
     say() { echo "$1" > /dev/console; }
@@ -165,6 +269,48 @@ runcmd:
 
     chk "sudoers drop-in gives delonix passwordless sudo" "grep -q 'delonix ALL=(ALL) NOPASSWD:ALL' /etc/sudoers.d/90-delonix"
 
+    # ---- the ENGINE's own path, when a binary was handed in ----
+    # Everything above proves the IMAGE serves S3. This proves `delonix` drives
+    # it: one `kind: Bucket` document, applied, and then read back from the
+    # gateway -- not from the engine's own record, which would only prove the
+    # engine agrees with itself.
+    if [ -x /usr/local/bin/delonix ]; then
+      sed "s|__S3__|$S3|" /root/bucket.yaml.in > /root/bucket.yaml
+      D="/usr/local/bin/delonix"
+      chk "the engine accepts the Bucket document under --strict" "$D manifest validate -f /root/bucket.yaml --strict"
+      $D stack apply -f /root/bucket.yaml > /root/apply.log 2>&1; AP=$?
+      chk "stack apply of backend: cephRgw succeeds" "[ $AP -eq 0 ]"
+      # A failing apply is diagnosed on the console, so the lines are redacted
+      # first: any run of 20+ key-shaped characters becomes <redacted>.
+      if [ $AP -ne 0 ]; then
+        sed -E 's/[A-Za-z0-9+/]{20,}/<redacted>/g' /root/apply.log | tail -12 | while read l; do say "apply: $l"; done
+      fi
+
+      # Read back from the GATEWAY, the other side of the boundary.
+      chk "the engine provisioned the S3 identity the manifest named" "radosgw-admin user info --uid=odoo"
+      chk "the engine created the bucket the manifest named, over S3" "radosgw-admin bucket stats --bucket=odoo-filestore | grep -q odoo-filestore"
+      chk "that bucket's owner is the uid the manifest named" "[ \"\$(radosgw-admin bucket stats --bucket=odoo-filestore | python3 -c 'import json,sys;print(json.load(sys.stdin)[\"owner\"])')\" = odoo ]"
+      chk "the quota the manifest declared is on the gateway" "[ \"\$(radosgw-admin user info --uid=odoo | python3 -c 'import json,sys;q=json.load(sys.stdin)[\"user_quota\"];print(q[\"max_objects\"])')\" = 100000 ]"
+
+      # The generated Secret is the engine's contract with a workload: a
+      # consumer reads endpoint + keys out of it. Keys that do not authenticate
+      # make that contract a lie, so they are USED, not just counted.
+      # One file asks all three questions about the generated Secret, so no
+      # value ever reaches the console: it goes from a pipe into the probe's
+      # environment, and only the verdicts come back. A key in a serial log is
+      # a key in a file.
+      SC=$(python3 /root/secretcheck.py odoo-filestore-s3 odoo-filestore "$S3" 2>/dev/null)
+      chk "the engine wrote the generated Secret, with both keys" "[ \"\$(printf '%s' \"$SC\" | awk '/^KEYS/{print \$2}')\" = ok ]"
+      chk "that Secret's values are not the ones it prints without --reveal" "[ \"\$(printf '%s' \"$SC\" | awk '/^REDACTED/{print \$2}')\" = ok ]"
+      chk "the keys in that Secret store and read an object in that bucket" "[ \"\$(printf '%s' \"$SC\" | awk '/^PUTGET/{print \$2}')\" = ok ]"
+
+      # Applying twice must not make a second anything.
+      $D stack apply -f /root/bucket.yaml >/dev/null 2>&1; AP2=$?
+      chk "a second apply is idempotent" "[ $AP2 -eq 0 ] && [ \"\$(radosgw-admin bucket list | python3 -c 'import json,sys;print(sum(1 for b in json.load(sys.stdin) if b==\"odoo-filestore\"))')\" = 1 ]"
+    else
+      say "CEPH-VERIFY SKIP the engine stage (no /usr/local/bin/delonix; pass DELONIX_BIN)"
+    fi
+
     say "CEPH-VERIFY DONE"
     poweroff
 EOF
@@ -189,6 +335,12 @@ echo "==== ceph verification: $OKS ok ($PRE_OKS of them on the disk, before boot
 echo
 echo "NOT PROVEN by this script: durability -- the OSDs here are loop files on one"
 echo "  host, so no replica survives a disk this cluster does not have. Nor multi-node"
-echo "  clustering, RBD/CephFS (ADR-0081 covers those), nor a delonix node driving this"
-echo "  cluster from OUTSIDE the VM, which needs the bundle copied to that node."
+echo "  clustering, nor RBD/CephFS (ADR-0081 covers those)."
+if [ -n "$ENGINE" ]; then
+  echo "  The engine stage ran INSIDE the guest, which is a Ceph node. A delonix node"
+  echo "  driving this cluster from OUTSIDE the VM is the same code against the same"
+  echo "  gateway, but it is not what ran here: it needs the bundle of §6 on that node."
+else
+  echo "  Nor anything about the engine: pass DELONIX_BIN for that stage."
+fi
 [ "$FAILS" -eq 0 ]
