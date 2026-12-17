@@ -1,0 +1,15 @@
+[Unit]
+Description=Give this VM its own Zabbix database, passwords and admin logins
+After=postgresql.service postgresql@16-main.service
+Requires=postgresql.service
+Before=zabbix-server.service nginx.service grafana-server.service
+ConditionPathExists=!/etc/delonix/monitoring/initialised
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=1800
+ExecStart=/usr/local/sbin/monitoring-first-boot
+
+[Install]
+WantedBy=multi-user.target
