@@ -170,6 +170,51 @@ pub(crate) struct StepSpec {
     /// recorded that cannot be.
     #[serde(default)]
     pub(crate) release: Option<String>,
+    /// F4b: the artefact this step produced, as `<name>@${digest}` — the ADR's
+    /// own spelling.
+    ///
+    /// A later step refers to it by writing the SAME token, and the engine
+    /// resolves the whole thing to what the build actually produced. It is a
+    /// reference to an artefact, not a string template: `${digest}` is never
+    /// substituted into text, because `<name>@<the digest>` is not a reference
+    /// this node's image store can resolve — only the digest is.
+    ///
+    /// Only beside `image: { build: … }`. A step that does not build produced
+    /// no digest, so there is nothing for the name to stand for.
+    #[serde(default)]
+    pub(crate) produces: Option<String>,
+}
+
+/// The suffix that makes a token a reference to a produced artefact.
+pub(crate) const PRODUCES_SUFFIX: &str = "@${digest}";
+
+/// The artefact name in `<name>@${digest}`, or `None` when the text is not that
+/// shape. PURE.
+///
+/// The WHOLE text has to be the token: `web@${digest}` is a reference,
+/// `registry/web@${digest}:1` is an author writing something else. Leading or
+/// trailing space is not trimmed away either — a reference with a space in it
+/// would not resolve, and silently accepting it would hide the typo.
+pub(crate) fn produced_artefact(text: &str) -> Option<&str> {
+    let name = text.strip_suffix(PRODUCES_SUFFIX)?;
+    (!name.is_empty()).then_some(name)
+}
+
+/// Whether an artefact name is one a step may declare. PURE.
+///
+/// The charset a registry repository accepts, and lowercase only, because the
+/// name is what an author will later push under: a name that cannot become a
+/// repository is a name that cannot leave the node, and refusing it here is
+/// cheaper than refusing it at `publish`.
+pub(crate) fn valid_artefact_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name.chars().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.' | '/')
+        })
+        && !name.starts_with(['-', '.', '/'])
+        && !name.ends_with(['-', '.', '/'])
+        && !name.contains("//")
 }
 
 /// `scan: { image, failOn }` (ADR-0137 D6).
@@ -437,6 +482,20 @@ pub(crate) struct ObserveSpec {
     /// steps; this bounds the wait after them.
     #[serde(default)]
     pub(crate) timeout: Option<String>,
+    /// How long the plan must stay empty **continuously** before the run is
+    /// green — ADR-0143's second mitigation, Kargo's `requiredSoakTime`.
+    ///
+    /// Absent is zero, which is byte-for-byte the behaviour before this field:
+    /// green at the first pass with an empty plan. With a value, the observer
+    /// keeps reading, and anything that is not «synced with an empty plan»
+    /// **restarts** the window — that is what «continuously occupied» has to
+    /// mean, and a soak that merely totalled up empty moments would go green
+    /// for a source that flapped.
+    ///
+    /// It must be shorter than `timeout`, which bounds the whole wait: a soak
+    /// at least as long as the window it lives in could never elapse inside it.
+    #[serde(default)]
+    pub(crate) soak: Option<String>,
 }
 
 /// The closed set `observe.until` draws from. One value: a run is green only
@@ -956,8 +1015,30 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
                 ],
             )));
         }
-        if let Some(t) = &obs.timeout {
-            super::gitops::parse_duration(t, "observe.timeout")?;
+        let window = match &obs.timeout {
+            Some(t) => super::gitops::parse_duration(t, "observe.timeout")?,
+            None => super::gitops::parse_duration(OBSERVE_DEFAULT_TIMEOUT, "observe.timeout")?,
+        };
+        // ADR-0143's soak. Refused here rather than at the run, because a soak
+        // at least as long as the window it lives in can NEVER elapse inside
+        // it: the run would wait out the whole timeout and then report «did not
+        // reach an empty plan», which is a lie about a plan that was empty the
+        // entire time.
+        if let Some(t) = &obs.soak {
+            let soak = super::gitops::parse_duration(t, "observe.soak")?;
+            if soak >= window {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}': observe.soak is '{soak}' and observe.timeout is '{timeout}' — the soak must be shorter, or the wait it lives in ends before it can elapse (ADR-0143)",
+                    &[
+                        ("name", name),
+                        ("soak", t),
+                        (
+                            "timeout",
+                            obs.timeout.as_deref().unwrap_or(OBSERVE_DEFAULT_TIMEOUT),
+                        ),
+                    ],
+                )));
+            }
         }
         // The bare name has to be the same source `propose.to` names. A run
         // that observes a DIFFERENT source goes green or red for reasons that
@@ -1267,7 +1348,118 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
             ("publish.to", s.publish.as_ref().map(|x| x.to.as_str())),
         ] {
             if let Some(t) = text {
+                // `<name>@${digest}` is a REFERENCE to a produced artefact, not
+                // a placeholder in text, and the sweep must not report it as an
+                // unsubstituted `${digest}`. Which artefacts exist, and which
+                // this step may reach, is checked below — the sweep only says
+                // whether the SHAPE is one the engine understands. `publish.to`
+                // is deliberately not exempt: it is a registry reference, not a
+                // local one, and an artefact name says nothing about where it
+                // should be pushed.
+                if field != "publish.to" && produced_artefact(t).is_some() {
+                    continue;
+                }
                 placeholders(t, field)?;
+            }
+        }
+
+        // F4b — `produces:` declares the artefact. Only a build makes a digest,
+        // so only a build may name one.
+        if let Some(produces) = &s.produces {
+            if s.image.as_ref().and_then(StepImage::build).is_none() {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': produces '{produces}', but the step does not build an image — only a build makes a digest for a name to stand for (ADR-0137 F4b)",
+                    &[("name", name), ("step", &s.name), ("produces", produces)],
+                )));
+            }
+            let Some(artefact) = produced_artefact(produces) else {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': produces is '{produces}' — it must be written '<name>{suffix}', the form a later step repeats to refer to it (ADR-0137 F4b)",
+                    &[
+                        ("name", name),
+                        ("step", &s.name),
+                        ("produces", produces),
+                        ("suffix", PRODUCES_SUFFIX),
+                    ],
+                )));
+            };
+            if !valid_artefact_name(artefact) {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': produces the artefact '{artefact}', which is not a name an image can be pushed under — lowercase letters, digits, '-', '_', '.' and '/' (ADR-0137 F4b)",
+                    &[("name", name), ("step", &s.name), ("artefact", artefact)],
+                )));
+            }
+        }
+    }
+
+    // Which step produced which artefact. Built before the references are
+    // checked, because a step may refer to an artefact declared LATER in the
+    // document as long as it `needs` the step that declares it — the order of
+    // the list is not the order of the run.
+    let mut produced: BTreeMap<&str, &str> = BTreeMap::new();
+    for s in &spec.steps {
+        if let Some(artefact) = s.produces.as_deref().and_then(produced_artefact) {
+            if let Some(first) = produced.insert(artefact, s.name.as_str()) {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}': steps '{first}' and '{step}' both produce '{artefact}' — a name refers to ONE artefact, or a later step cannot say which it meant",
+                    &[
+                        ("name", name),
+                        ("first", first),
+                        ("step", &s.name),
+                        ("artefact", artefact),
+                    ],
+                )));
+            }
+        }
+    }
+
+    // A reference to an artefact is only honest if the step that produces it
+    // has ALREADY run. `needs` is the only thing that orders steps, so the
+    // producing step must be in this one's transitive `needs` — not merely
+    // somewhere in the pipeline. Checked before the cycle check below, which is
+    // safe: `reaches` is a bounded walk that cannot loop.
+    //
+    // There is NO check for a step referring to its own artefact, because the
+    // shape cannot be written: `produces:` needs a build, and a build is already
+    // refused beside `scan:`, `admit:`, `publish:` and an `image:` reference —
+    // the four fields a reference could appear in. A check with no subject
+    // beats a check that always passes, which is the rule D7 applied to guard 2.
+    for s in &spec.steps {
+        for (field, text) in [
+            ("scan.image", s.scan.as_ref().map(|x| x.image.as_str())),
+            ("admit.image", s.admit.as_ref().map(|x| x.image.as_str())),
+            ("image", s.image.as_ref().and_then(StepImage::reference)),
+            (
+                "publish.image",
+                s.publish.as_ref().map(|x| x.image.as_str()),
+            ),
+        ] {
+            let Some(artefact) = text.and_then(produced_artefact) else {
+                continue;
+            };
+            let Some(&producer) = produced.get(artefact) else {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': {field} refers to the artefact '{artefact}', which no step of this pipeline produces — a step that builds it writes `produces: {artefact}{suffix}` (ADR-0137 F4b)",
+                    &[
+                        ("name", name),
+                        ("step", &s.name),
+                        ("field", field),
+                        ("artefact", artefact),
+                        ("suffix", PRODUCES_SUFFIX),
+                    ],
+                )));
+            };
+            if !reaches(&spec.steps, &s.name, producer) {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': {field} refers to '{artefact}', produced by step '{producer}', which this step does not need — add '{producer}' to its needs, or nothing orders the two (ADR-0137 F4b)",
+                    &[
+                        ("name", name),
+                        ("step", &s.name),
+                        ("field", field),
+                        ("artefact", artefact),
+                        ("producer", producer),
+                    ],
+                )));
             }
         }
     }
@@ -1298,6 +1490,33 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Whether `from` transitively needs `target`. PURE.
+///
+/// Breadth-first with a visited set, so a cycle (which `first_cycle` reports
+/// separately, and which a manifest can perfectly well contain while this runs)
+/// terminates instead of hanging. A step that is not in the list contributes no
+/// edges rather than being an error here: `needs` naming nothing is reported by
+/// its own check, with its own sentence.
+fn reaches(steps: &[StepSpec], from: &str, target: &str) -> bool {
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut queue: Vec<&str> = vec![from];
+    while let Some(cur) = queue.pop() {
+        if !seen.insert(cur) {
+            continue;
+        }
+        let Some(step) = steps.iter().find(|s| s.name == cur) else {
+            continue;
+        };
+        for n in &step.needs {
+            if n == target {
+                return true;
+            }
+            queue.push(n.as_str());
+        }
+    }
+    false
 }
 
 /// The first cycle in the `needs` graph, as `a → b → a`, or `None`.
@@ -1974,6 +2193,71 @@ mod tests {
         assert!(e.contains("untl"), "names the unknown key: {e}");
     }
 
+    /// ADR-0143's soak. It lives INSIDE `observe.timeout`, so a soak at least
+    /// as long as the window can never elapse there — refused at apply rather
+    /// than at a run that would wait out the whole timeout and then report a
+    /// plan that was empty the entire time.
+    #[test]
+    fn a_soak_must_be_shorter_than_the_window_it_lives_in() {
+        let with = |observe: &str| {
+            spec_of_yaml(&format!(
+                "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: t, image: alpine:3, run: echo ok }}]\n  propose: {{ to: GitOpsSource/production }}\n  observe: {observe}\n"
+            ))
+        };
+
+        // Shorter: accepted.
+        validate(
+            "web",
+            &with("{ gitopsSource: production, timeout: 15m, soak: 5m }").unwrap(),
+        )
+        .expect("a soak inside the window");
+        // Absent: accepted, and that is the behaviour before the field.
+        validate(
+            "web",
+            &with("{ gitopsSource: production, timeout: 15m }").unwrap(),
+        )
+        .unwrap();
+
+        // Equal and longer: both refused, and the sentence names BOTH values,
+        // because «the soak must be shorter» without them makes the author go
+        // looking for the other one.
+        for (soak, timeout) in [("15m", "15m"), ("20m", "15m")] {
+            let e = validate(
+                "web",
+                &with(&format!(
+                    "{{ gitopsSource: production, timeout: {timeout}, soak: {soak} }}"
+                ))
+                .unwrap(),
+            )
+            .expect_err("a soak that cannot elapse")
+            .to_string();
+            assert!(e.contains(soak) && e.contains(timeout), "{e}");
+            assert!(e.contains("must be shorter"), "{e}");
+        }
+
+        // Against the DEFAULT window, not against «no timeout at all»: the
+        // default is 15m, so a 20m soak is refused with nothing written.
+        let e = validate(
+            "web",
+            &with("{ gitopsSource: production, soak: 20m }").unwrap(),
+        )
+        .expect_err("a soak longer than the default window")
+        .to_string();
+        assert!(
+            e.contains(OBSERVE_DEFAULT_TIMEOUT),
+            "names the default: {e}"
+        );
+
+        // And it is refused by the name of its own field.
+        let e = validate(
+            "web",
+            &with("{ gitopsSource: production, soak: 5s }").unwrap(),
+        )
+        .expect_err("under the floor")
+        .to_string();
+        assert!(e.contains("observe.soak"), "names its own field: {e}");
+    }
+
     /// D4: `release:` records the digest a publish reports, so it is refused
     /// anywhere there is no digest to record.
     #[test]
@@ -2061,16 +2345,25 @@ mod tests {
             .unwrap()
         };
         for (step, field) in [
+            // A TAG is text, and `web:${digest}` is not the artefact-reference
+            // shape, so it stays a placeholder the engine does not substitute.
             (
                 "image: { build: { tag: 'web:${digest}' } }",
                 "image.build.tag",
             ),
-            ("scan: { image: 'web@${digest}' }", "scan.image"),
+            // A bare `${digest}` names no artefact: the name half is empty.
+            ("scan: { image: '${digest}' }", "scan.image"),
             (
-                "admit: { image: 'web@${digest}', against: RuntimePolicy/p }",
+                "admit: { image: '${digest}', against: RuntimePolicy/p }",
                 "admit.image",
             ),
-            ("image: 'web@${digest}', run: echo ok", "image"),
+            ("image: '${digest}', run: echo ok", "image"),
+            // `publish.to` is a REGISTRY reference and is never exempt: an
+            // artefact name says nothing about where it should be pushed.
+            (
+                "publish: { image: web, to: 'reg/web@${digest}' }",
+                "publish.to",
+            ),
         ] {
             let e = validate("web", &with(step))
                 .expect_err(&format!("{field} has to refuse ${{digest}}"))
@@ -2412,5 +2705,202 @@ mod tests {
         let d = doc(&format!("{BASE}  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{{ name: t, run: echo ok }}]\n  propose: {{ to: GitOpsSource/production }}\n"));
         let out = serde_yaml::to_string(&spec_with_defaults(&d).unwrap()).unwrap();
         assert!(out.contains("release"), "{out}");
+    }
+
+    // --- `produces:` with `${digest}` (ADR-0137 F4b) ------------------------
+
+    fn steps_of(steps: &str) -> Result<PipelineSpec> {
+        spec_of_yaml(&format!(
+            "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: {steps}\n  propose: {{ to: GitOpsSource/production }}\n"
+        ))
+    }
+
+    /// The form of `produces:` and of a reference to it. `<name>@${digest}` is
+    /// a REFERENCE the engine resolves, not a string template — the whole text
+    /// has to be the token, and `${digest}` is the only suffix that makes one.
+    #[test]
+    fn an_artefact_reference_is_the_whole_token_and_nothing_else() {
+        assert_eq!(produced_artefact("web@${digest}"), Some("web"));
+        assert_eq!(
+            produced_artefact("registry.internal/apps/web@${digest}"),
+            Some("registry.internal/apps/web")
+        );
+        // Not the token: a name half that is empty, a suffix that is only part
+        // of the text, a tag rather than a digest, and a real digest.
+        for not in [
+            "${digest}",
+            "web@${digest}:1",
+            "web:${digest}",
+            "web@sha256:ab",
+            "web",
+            "",
+        ] {
+            assert_eq!(produced_artefact(not), None, "{not:?}");
+        }
+        // A space is not trimmed away: a reference with one would not resolve,
+        // and accepting it silently would hide the typo.
+        assert_eq!(produced_artefact("web @${digest}"), Some("web "));
+        assert!(!valid_artefact_name("web "));
+        assert!(valid_artefact_name("registry.internal/apps/web-1_2"));
+        for bad in ["Web", "web:1", "web@x", "-web", "web/", "a//b", ".web"] {
+            assert!(!valid_artefact_name(bad), "{bad}");
+        }
+    }
+
+    /// Only a build makes a digest, so only a build may declare an artefact.
+    #[test]
+    fn only_a_build_may_produce_an_artefact() {
+        steps_of(
+            "[{ name: b, image: { build: { tag: 'web:${commit}' } }, produces: 'web@${digest}' }]",
+        )
+        .and_then(|s| validate("web", &s))
+        .expect("a build may produce");
+
+        for step in [
+            "{ name: b, image: 'alpine:3', run: echo ok, produces: 'web@${digest}' }",
+            "{ name: b, scan: { image: 'alpine:3' }, produces: 'web@${digest}' }",
+            "{ name: b, run: echo ok, produces: 'web@${digest}' }",
+        ] {
+            let e = steps_of(&format!("[{step}]"))
+                .and_then(|s| validate("web", &s))
+                .expect_err(step)
+                .to_string();
+            assert!(e.contains("does not build an image"), "{e}");
+        }
+    }
+
+    /// A malformed `produces:` is refused BY NAME, with the form it should
+    /// have — not left to fail as an image lookup later.
+    #[test]
+    fn a_malformed_produces_is_refused_by_name() {
+        let build = "image: { build: { tag: 'web:${commit}' } }";
+        for (produces, needle) in [
+            ("web", "it must be written"),
+            ("web@sha256:ab", "it must be written"),
+            ("${digest}", "it must be written"),
+            ("Web@${digest}", "not a name an image can be pushed under"),
+            ("web:1@${digest}", "not a name an image can be pushed under"),
+        ] {
+            let e = steps_of(&format!("[{{ name: b, {build}, produces: '{produces}' }}]"))
+                .and_then(|s| validate("web", &s))
+                .expect_err(produces)
+                .to_string();
+            assert!(e.contains(needle), "{produces}: {e}");
+            // The subject is named either whole (a form the engine cannot read)
+            // or by its artefact half (a name it read and refuses), and never
+            // by neither: an author scanning for what they typed finds it.
+            let artefact = produced_artefact(produces).unwrap_or(produces);
+            assert!(e.contains(artefact), "names the subject: {e}");
+        }
+    }
+
+    /// Two steps producing one name leaves a later step unable to say which it
+    /// meant, so the pipeline is refused rather than one of them winning.
+    #[test]
+    fn two_steps_may_not_produce_the_same_artefact() {
+        let build = "image: { build: { tag: 'web:${commit}' } }";
+        let e = steps_of(&format!(
+            "[{{ name: a, {build}, produces: 'web@${{digest}}' }}, {{ name: b, {build}, produces: 'web@${{digest}}' }}]"
+        ))
+        .and_then(|s| validate("web", &s))
+        .expect_err("two producers of one name")
+        .to_string();
+        assert!(e.contains("both produce 'web'"), "{e}");
+        assert!(e.contains("'a'") && e.contains("'b'"), "names both: {e}");
+    }
+
+    /// A reference is only honest if the producing step has already run, and
+    /// `needs` is the only thing that orders steps. Three refusals: an artefact
+    /// nobody produces, a step referring to its own, and one that does not need
+    /// its producer.
+    #[test]
+    fn a_reference_must_name_a_producer_this_step_needs() {
+        let build = "image: { build: { tag: 'web:${commit}' } }";
+        let produces = "produces: 'web@${digest}'";
+
+        // The whole chain, as the ADR writes it.
+        steps_of(&format!(
+            "[{{ name: build, {build}, {produces} }}, {{ name: scan, needs: [build], scan: {{ image: 'web@${{digest}}' }} }}, {{ name: admit, needs: [scan], admit: {{ image: 'web@${{digest}}', against: RuntimePolicy/p }} }}, {{ name: publish, needs: [admit], publish: {{ image: 'web@${{digest}}', to: 'reg/web:${{commit}}' }} }}]"
+        ))
+        .and_then(|s| validate("web", &s))
+        .expect("the ADR's own chain");
+
+        // Declared LATER in the document, but needed: the list's order is not
+        // the run's order.
+        steps_of(&format!(
+            "[{{ name: scan, needs: [build], scan: {{ image: 'web@${{digest}}' }} }}, {{ name: build, {build}, {produces} }}]"
+        ))
+        .and_then(|s| validate("web", &s))
+        .expect("declared later, still needed");
+
+        let e = steps_of("[{ name: s, scan: { image: 'web@${digest}' } }]")
+            .and_then(|s| validate("web", &s))
+            .expect_err("nobody produces it")
+            .to_string();
+        assert!(e.contains("which no step of this pipeline produces"), "{e}");
+        assert!(e.contains("produces: web@${digest}"), "says how: {e}");
+
+        let e = steps_of(&format!(
+            "[{{ name: b, {build}, {produces}, run: 'echo ok' }}, {{ name: s, needs: [b], scan: {{ image: 'web@${{digest}}' }} }}]"
+        ))
+        .and_then(|s| validate("web", &s));
+        assert!(e.is_ok(), "a build may run what it built: {e:?}");
+
+        // A step CANNOT refer to its own artefact, and there is no check for it
+        // because the shape cannot be written: `produces:` needs a build, and a
+        // build is already refused beside each of the four fields a reference
+        // could appear in. Proved here, so the absence of that check stays
+        // justified if those rules ever move.
+        for (beside, needle) in [
+            (
+                "publish: { image: 'web@${digest}', to: 'reg/web:${commit}' }",
+                "a publish step runs nothing",
+            ),
+            ("scan: { image: 'web@${digest}' }", "scan"),
+            (
+                "admit: { image: 'web@${digest}', against: RuntimePolicy/p }",
+                "admit",
+            ),
+        ] {
+            let e = steps_of(&format!("[{{ name: b, {build}, {produces}, {beside} }}]"))
+                .and_then(|s| validate("web", &s))
+                .expect_err(beside)
+                .to_string();
+            assert!(e.contains(needle), "{beside}: {e}");
+        }
+
+        // Produced, but nothing orders the two.
+        let e = steps_of(&format!(
+            "[{{ name: b, {build}, {produces} }}, {{ name: s, scan: {{ image: 'web@${{digest}}' }} }}]"
+        ))
+        .and_then(|s| validate("web", &s))
+        .expect_err("no needs")
+        .to_string();
+        assert!(e.contains("which this step does not need"), "{e}");
+        assert!(e.contains("'b'"), "names the producer: {e}");
+    }
+
+    /// `reaches` walks `needs` transitively and terminates on a cycle, which a
+    /// manifest may perfectly well contain while it runs — `first_cycle`
+    /// reports that separately, and this must not hang before it gets there.
+    #[test]
+    fn reaches_is_transitive_and_survives_a_cycle() {
+        let three = steps_of(
+            "[{ name: a, run: echo a }, { name: b, needs: [a], run: echo b }, { name: c, needs: [b], run: echo c }]",
+        )
+        .unwrap();
+        assert!(reaches(&three.steps, "c", "a"), "transitively");
+        assert!(!reaches(&three.steps, "a", "c"), "and not backwards");
+        assert!(
+            !reaches(&three.steps, "a", "a"),
+            "a step does not need itself"
+        );
+
+        let loopy = steps_of(
+            "[{ name: a, needs: [b], run: echo a }, { name: b, needs: [a], run: echo b }]",
+        )
+        .unwrap();
+        assert!(reaches(&loopy.steps, "a", "b"));
+        assert!(!reaches(&loopy.steps, "a", "zzz"), "terminates on a cycle");
     }
 }

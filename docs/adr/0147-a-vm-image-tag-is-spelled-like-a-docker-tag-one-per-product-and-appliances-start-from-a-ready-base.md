@@ -12,7 +12,12 @@
   **T0–T2 done (2026-12-16):** T1 was #1545, and T2 pushed the 11 new manifests, deleted 33
   versions from the appliance repository and `debian-bookworm` and `rocky-9` from the base one.
   Measured after it: the appliance repository lists exactly the 11 tags of D4, the base one
-  exactly 5, and each kept tag's blob still answers 200. T3–T5 are still to do.
+  exactly 5, and each kept tag's blob still answers 200.
+  **T3 done (2026-12-16):** glpi is a Vmfile `FROM ubuntu:24.04`, its database and logins are
+  made on first boot, and `verify-glpi.sh` passed 74/0 on two VMs from one image, which ended
+  with different database passwords. It is published as `glpi-11.0.9`
+  (`sha256:bb67c49ddf68…`, 413.5 MiB against 0.73 GiB before), and the old digest is deleted.
+  T4–T5 are still to do.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0147, measured 2026-12-16 against every local and remote ref, every worktree and

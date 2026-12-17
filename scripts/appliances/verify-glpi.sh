@@ -4,26 +4,38 @@
 #   verify-glpi.sh [image.qcow2]
 #
 # The checks run inside the guest, from a cloud-init seed made here, and report
-# over the serial console -- the same channel the build uses. Every check is a
-# claim the README makes; a check that cannot fail is not one.
+# over the serial console. Every check is a claim the README makes; a check that
+# cannot fail is not one.
+#
+# The image is booted TWICE, from two overlays of the same disk (ADR-0138 M3):
+#   * VM "a" is given its admin password through cloud-init `write_files`, at
+#     /etc/delonix/admin-password, the way the appliance verb of ADR-0144 will give it
+#     (ADR-0146 D1). It must log in with exactly that, and the file must be gone;
+#   * VM "b" is given none. It must generate one and keep it in
+#     /root/glpi-admin.txt (0600);
+#   * the two must end with different database passwords: nothing about a VM's
+#     secrets may come from the image.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
 IMG=${1:-$(ls -1t "$OUT"/glpi*.qcow2 2>/dev/null | grep -v -- '-check' | head -1)}
 [ -f "${IMG:-}" ] || { echo "!! no glpi image found (looked in $OUT)"; exit 1; }
-GLPI_VERSION=$(sed -n 's/^GLPI_VERSION=${GLPI_VERSION:-\(.*\)}$/\1/p' "$HERE/build-glpi.sh")
-AGENT_VERSION=$(sed -n 's/^GLPI_AGENT_VERSION=${GLPI_AGENT_VERSION:-\(.*\)}$/\1/p' "$HERE/build-glpi.sh")
-GRC_VERSION=$(sed -n 's/^GRC_VERSION=${GRC_VERSION:-\(.*\)}$/\1/p' "$HERE/build-glpi.sh")
-[ -n "$GLPI_VERSION" ] && [ -n "$AGENT_VERSION" ] && [ -n "$GRC_VERSION" ] || { echo "!! could not read the pinned versions from build-glpi.sh"; exit 1; }
+RECIPE="$HERE/../../images/glpi"
+# The pinned versions, read from the URLs the Vmfile downloads (not from the image).
+GLPI_VERSION=$(sed -n 's|.*glpi-project/glpi/releases/download/\([^/]*\)/glpi-.*|\1|p' "$RECIPE/Vmfile")
+AGENT_VERSION=$(sed -n 's|.*glpi-agent/releases/download/\([^/]*\)/glpi-agent_.*|\1|p' "$RECIPE/Vmfile")
+GRC_VERSION=$(sed -n 's|.*glpi-iso27001-management/releases/download/v\([^/]*\)/.*|\1|p' "$RECIPE/Vmfile")
+[ -n "$GLPI_VERSION" ] && [ -n "$AGENT_VERSION" ] && [ -n "$GRC_VERSION" ] || { echo "!! could not read the pinned versions from images/glpi/Vmfile"; exit 1; }
 # The Lei 9/26 catalogue's rows, counted from the repository's CSV (not from the image).
-AO_ROWS=$(python3 -I -c 'import csv,sys; print(len(list(csv.reader(open(sys.argv[1], encoding="utf-8-sig"), delimiter=";"))) - 1)' "$HERE/glpi-grc-ao-lei-9-26.csv")
-[ "${AO_ROWS:-0}" -gt 0 ] || { echo "!! could not count the rows of glpi-grc-ao-lei-9-26.csv"; exit 1; }
+AO_ROWS=$(python3 -I -c 'import csv,sys; print(len(list(csv.reader(open(sys.argv[1], encoding="utf-8-sig"), delimiter=";"))) - 1)' "$RECIPE/grc-ao-lei-9-26.csv")
+[ "${AO_ROWS:-0}" -gt 0 ] || { echo "!! could not count the rows of images/glpi/grc-ao-lei-9-26.csv"; exit 1; }
+# VM a's admin password: made here, so the check knows what to expect.
+GIVEN_PASS=$(openssl rand -hex 12)
 
-OVL="$OUT/glpi-verify-check.qcow2"; SEED="$OUT/.glpi-verify-seed.iso"
-LOG="$OUT/glpi-verify-serial.log"
-TMP=$(mktemp -d); rm -f "$OVL" "$SEED" "$LOG"
-trap 'rm -rf "$TMP" "$OVL" "$SEED"' EXIT
+OVL="$OUT/glpi-verify-check.qcow2"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP" "$OUT"/glpi-verify-check*.qcow2 "$OUT"/.glpi-verify-seed-*.iso' EXIT
 qemu-img create -q -f qcow2 -b "$IMG" -F qcow2 "$OVL"
 
 export LIBGUESTFS_BACKEND=${LIBGUESTFS_BACKEND:-direct}
@@ -38,13 +50,14 @@ fi
 # replaced the hostname, so an in-guest check would pass against an image that
 # still carried the build VM's name.
 PRE_FAILS=0
-IMG_HOST=$(printf 'cat /etc/hostname\n' | guestfish --ro -a "$OVL" -i 2>/dev/null | tr -d '[:space:]')
-if [ -n "$IMG_HOST" ] && [ "$IMG_HOST" != glpi-build ]; then
-  echo "GLPI-VERIFY OK   the image's /etc/hostname is neutral ($IMG_HOST), not the build VM's"
-else
-  echo "GLPI-VERIFY FAIL the image's /etc/hostname is '${IMG_HOST:-unreadable}'"
-  PRE_FAILS=1
-fi
+pre() { if [ "$2" = yes ]; then echo "GLPI-VERIFY OK   $1"; else echo "GLPI-VERIFY FAIL $1"; PRE_FAILS=$((PRE_FAILS+1)); fi; }
+# The image must carry no database and no password: both are made on each VM.
+IN_IMG=$(printf 'is-dir /var/lib/mysql/glpi\nis-file /var/www/glpi/config/config_db.php\nis-file /usr/local/sbin/glpi-first-boot\n' \
+  | guestfish --ro -a "$OVL" -i 2>/dev/null | tr '\n' ' ')
+pre "the image holds no GLPI database (/var/lib/mysql/glpi)" "$([ "$(echo $IN_IMG | cut -d' ' -f1)" = false ] && echo yes)"
+pre "the image holds no config_db.php (no database password)" "$([ "$(echo $IN_IMG | cut -d' ' -f2)" = false ] && echo yes)"
+pre "the image carries glpi-first-boot" "$([ "$(echo $IN_IMG | cut -d' ' -f3)" = true ] && echo yes)"
+rm -f "$OVL"
 
 cat > "$TMP/user-data" <<'EOF'
 #cloud-config
@@ -57,6 +70,12 @@ runcmd:
     Q() { mysql -N glpi -e "$1"; }
     G=/var/www/glpi
 
+    for i in $(seq 1 180); do
+      st=$(systemctl show -p ActiveState --value glpi-first-boot)
+      [ "$st" = active ] || [ "$st" = failed ] && break; sleep 5
+    done
+    chk "glpi-first-boot finished" "systemctl is-active --quiet glpi-first-boot && [ -f /etc/delonix/glpi/initialised ]"
+    T=$(systemctl show -p ExecMainExitTimestampMonotonic --value glpi-first-boot); say "GLPI-VERIFY INFO first boot ended $((${T:-0}/1000000))s after the kernel started"
     for u in mariadb nginx php8.3-fpm cron; do chk "$u is active" "systemctl is-active --quiet $u"; done
     for i in $(seq 1 30); do curl -s -o /dev/null -m 3 http://127.0.0.1/ && break; sleep 2; done
 
@@ -69,8 +88,19 @@ runcmd:
 
     # credentials
     HASH=$(Q "SELECT password FROM glpi_users WHERE name='glpi'")
-    chk "login glpi/delonix-admin verifies" "php -r 'exit(password_verify(\"delonix-admin\", \$argv[1]) ? 0 : 1);' '$HASH'"
-    chk "the vendor default glpi/glpi is refused" "! php -r 'exit(password_verify(\"glpi\", \$argv[1]) ? 0 : 1);' '$HASH'"
+    pv() { php -r 'exit(password_verify($argv[1], $argv[2]) ? 0 : 1);' "$1" "$HASH"; }
+    if [ "@VM@" = a ]; then
+      chk "the admin password given at creation logs in" "pv '@GIVEN_PASS@'"
+      chk "the given password file is gone after use" "[ ! -e /etc/delonix/admin-password ]"
+      chk "no generated password file exists when one was given" "[ ! -e /root/glpi-admin.txt ]"
+    else
+      GEN=$(sed -n 's/^password: //p' /root/glpi-admin.txt 2>/dev/null)
+      chk "a generated admin password is kept in /root/glpi-admin.txt, 0600" "[ \"\$(stat -c %a /root/glpi-admin.txt)\" = 600 ] && [ \${#GEN} -ge 12 ]"
+      chk "the generated admin password logs in" "pv \"\$GEN\""
+    fi
+    chk "the old shared login glpi/delonix-admin is refused" "! pv delonix-admin"
+    chk "the vendor default glpi/glpi is refused" "! pv glpi"
+    say "GLPI-VERIFY DBPW $(grep -o "dbpassword = '[^']*'" /var/www/glpi/config/config_db.php | sha256sum | cut -c1-16)"
     chk "the sample accounts tech/normal/post-only are inactive" "[ \"\$(Q \"SELECT COUNT(*) FROM glpi_users WHERE name IN ('tech','normal','post-only') AND is_active=1\")\" = 0 ]"
 
     # the agent
@@ -79,6 +109,8 @@ runcmd:
     chk "GLPI's cron is installed" "[ -f /etc/cron.d/glpi ]"
     chk "native inventory is enabled in GLPI" "[ \"\$(Q \"SELECT value FROM glpi_configs WHERE context='inventory' AND name='enabled_inventory'\")\" = 1 ]"
     chk "sudoers drop-in gives delonix passwordless sudo" "grep -q 'delonix ALL=(ALL) NOPASSWD:ALL' /etc/sudoers.d/90-delonix"
+    chk "sudoers drop-in is root's and 0440 (sudo ignores it otherwise)" "[ \"\$(stat -c %u:%g:%a /etc/sudoers.d/90-delonix)\" = 0:0:440 ]"
+    chk "/etc/cron.d/glpi is root's (cron skips it otherwise)" "[ \"\$(stat -c %u:%g /etc/cron.d/glpi)\" = 0:0 ]"
 
     # the GRC Manager plugin: the pinned release, installed and active, its
     # pages served, and its public (session-less) pages off until enabled
@@ -108,19 +140,45 @@ runcmd:
     poweroff
 EOF
 sed -i -e "s|@GLPI_VERSION@|$GLPI_VERSION|g" -e "s|@AGENT_VERSION@|$AGENT_VERSION|g" -e "s|@GRC_VERSION@|$GRC_VERSION|g" -e "s|@AO_ROWS@|$AO_ROWS|g" "$TMP/user-data"
-printf 'instance-id: glpi-verify-%s\nlocal-hostname: glpi-verify\n' "$$" > "$TMP/meta-data"
-cloud-localds "$SEED" "$TMP/user-data" "$TMP/meta-data"
-
 if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); else ACCEL=(-cpu max); fi
-echo "==> booting $IMG"
-timeout 900 qemu-system-x86_64 "${ACCEL[@]}" -m "${MEM:-4096}" -smp 2 \
-  -drive file="$OVL",if=virtio,format=qcow2 -drive file="$SEED",if=virtio,format=raw,readonly=on \
-  -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-  -display none -serial "file:$LOG" -no-reboot || true
 
-grep -a "GLPI-VERIFY" "$LOG" | tr -d '\r' | sed 's/^.*GLPI-VERIFY /GLPI-VERIFY /'
-grep -aq "GLPI-VERIFY DONE" "$LOG" || { echo "!! the guest never finished its checks (last lines of $LOG):"; tail -15 "$LOG" | tr -d '\r'; exit 1; }
-FAILS=$(( $(grep -ac "GLPI-VERIFY FAIL" "$LOG") + PRE_FAILS )); OKS=$(grep -ac "GLPI-VERIFY OK" "$LOG")
+# boot <vm>: one overlay, one seed, one serial log. VM a gets the password file.
+boot() {
+  local vm=$1 ovl="$OUT/glpi-verify-check-$1.qcow2" seed="$OUT/.glpi-verify-seed-$1.iso"
+  local log="$OUT/glpi-verify-serial-$1.log" ud="$TMP/user-data-$1"
+  rm -f "$ovl" "$seed" "$log"
+  qemu-img create -q -f qcow2 -b "$IMG" -F qcow2 "$ovl"
+  {
+    echo "#cloud-config"
+    if [ "$vm" = a ]; then
+      printf 'write_files:\n  - path: /etc/delonix/admin-password\n    permissions: "0600"\n    content: "%s"\n' "$GIVEN_PASS"
+    fi
+    sed -e '1d' -e "s|@VM@|$vm|g" -e "s|@GIVEN_PASS@|$GIVEN_PASS|g" "$TMP/user-data"
+  } > "$ud"
+  printf 'instance-id: glpi-verify-%s-%s\nlocal-hostname: glpi-verify-%s\n' "$vm" "$$" "$vm" > "$TMP/meta-data"
+  cloud-localds "$seed" "$ud" "$TMP/meta-data"
+  echo "==> booting $IMG as VM $vm"
+  timeout 1500 qemu-system-x86_64 "${ACCEL[@]}" -m "${MEM:-4096}" -smp 2 \
+    -drive file="$ovl",if=virtio,format=qcow2 -drive file="$seed",if=virtio,format=raw,readonly=on \
+    -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+    -display none -serial "file:$log" -no-reboot || true
+  grep -a "GLPI-VERIFY" "$log" | tr -d '\r' | sed "s/^.*GLPI-VERIFY /GLPI-VERIFY [$vm] /"
+  grep -aq "GLPI-VERIFY DONE" "$log" || { echo "!! VM $vm never finished its checks (last lines of $log):"; tail -15 "$log" | tr -d '\r'; return 1; }
+}
+
+FAILS=$PRE_FAILS; OKS=0
+for vm in a b; do
+  boot "$vm" || FAILS=$((FAILS+1))
+  L="$OUT/glpi-verify-serial-$vm.log"
+  FAILS=$(( FAILS + $(grep -ac "GLPI-VERIFY FAIL" "$L") )); OKS=$(( OKS + $(grep -ac "GLPI-VERIFY OK" "$L") ))
+done
+A=$(grep -a "GLPI-VERIFY DBPW" "$OUT/glpi-verify-serial-a.log" | tr -d '\r' | awk '{print $NF}')
+B=$(grep -a "GLPI-VERIFY DBPW" "$OUT/glpi-verify-serial-b.log" | tr -d '\r' | awk '{print $NF}')
+if [ -n "$A" ] && [ -n "$B" ] && [ "$A" != "$B" ]; then
+  echo "GLPI-VERIFY OK   the two VMs have different database passwords ($A vs $B)"; OKS=$((OKS+1))
+else
+  echo "GLPI-VERIFY FAIL the two VMs' database passwords are not proven different (${A:-none} vs ${B:-none})"; FAILS=$((FAILS+1))
+fi
 echo "==== glpi verification: $OKS ok, $FAILS failed ($IMG)"
 echo
 echo "NOT PROVEN by this script: the web UI in a browser, LDAP/mail-collector"
