@@ -1125,9 +1125,9 @@ fn check_pod_members(doc: &ManifestDoc) {
 /// other, among the other warnings of the same load, with the cause left for
 /// the reader to pick out.
 pub fn load(path: &Path) -> Result<Vec<ManifestDoc>> {
-    let before = thread_unknown_fields().len();
+    let before = thread_unknown_len();
     let docs = load_lenient(path)?;
-    let unknown = thread_unknown_fields().split_off(before);
+    let unknown = take_thread_unknown_from(before);
     if unknown.is_empty() {
         return Ok(docs);
     }
@@ -1157,54 +1157,42 @@ pub fn load(path: &Path) -> Result<Vec<ManifestDoc>> {
 /// promise is to refuse an ignored field, said `OK` with exit 0. The same typo
 /// one level down, in `spec`, was refused.
 ///
-/// Measured against the published examples before this went in: 160 manifest
-/// documents, every one using exactly these four top-level keys and these four
-/// `metadata` keys, so nothing here flags what the engine already accepts.
-fn warn_unknown_document_fields(text: &str) {
+/// `raw` is the same document as `doc`, as YAML: `doc` is what serde kept, and
+/// the difference between them is what this reports.
+///
+/// Called only for a document that DESERIALIZED. An unknown field is a property
+/// of a document the engine understood; one it could not read is reported by the
+/// deserialization itself, with the line and column serde gives it. Running this
+/// first instead cost 600x on the loader's fuzz campaign: every mutated input
+/// that was never going to load printed warnings on the way to being rejected.
+///
+/// Measured against the published examples: 49 files, 163 manifest documents,
+/// every one using exactly these four top-level keys and these four `metadata`
+/// keys, so nothing here flags what the engine already accepts.
+fn warn_unknown_document_fields(raw: &serde_yaml::Value, doc: &ManifestDoc) {
     const TOP: &[&str] = &["apiVersion", "kind", "metadata", "spec"];
     const META: &[&str] = &["name", "namespace", "labels", "annotations"];
-    for de in serde_yaml::Deserializer::from_str(text) {
-        // A document this cannot read is not this function's to report: the
-        // deserialization into `ManifestDoc` that follows says so, with the
-        // line and column serde gives it.
-        let Ok(value) = serde_yaml::Value::deserialize(de) else {
-            continue;
-        };
-        let Some(map) = value.as_mapping() else {
-            continue;
-        };
-        // No `kind` at all is not a typo in a manifest, it is not a manifest:
-        // three Grafana provisioning files under `examples/_labs` carry
-        // `apiVersion: 1` and nothing else this engine knows. The
-        // deserialization right after this says «missing field `kind`», which
-        // is the message that helps; a warning about `datasources` first is
-        // noise in front of it.
-        let Some(kind) = map.get("kind").and_then(serde_yaml::Value::as_str) else {
-            continue;
-        };
-        let name = map
-            .get("metadata")
-            .and_then(|m| m.get("name"))
-            .and_then(serde_yaml::Value::as_str)
-            .unwrap_or("?");
-        for key in map.keys().filter_map(serde_yaml::Value::as_str) {
-            if !TOP.contains(&key) {
-                count_unknown_at(kind, name, &format!("{key} (top level)"));
+    let Some(map) = raw.as_mapping() else {
+        return;
+    };
+    let (kind, name) = (doc.kind.as_str(), doc.metadata.name.as_str());
+    for key in map.keys().filter_map(serde_yaml::Value::as_str) {
+        if !TOP.contains(&key) {
+            count_unknown_at(kind, name, &format!("{key} (top level)"));
+            super::output::warn(&super::po::tf(
+                "{kind} '{name}': unknown field '{key}' at the top of the document (check the spelling)",
+                &[("kind", kind), ("name", name), ("key", key)],
+            ));
+        }
+    }
+    if let Some(meta) = map.get("metadata").and_then(serde_yaml::Value::as_mapping) {
+        for key in meta.keys().filter_map(serde_yaml::Value::as_str) {
+            if !META.contains(&key) {
+                count_unknown_at(kind, name, &format!("metadata.{key}"));
                 super::output::warn(&super::po::tf(
-                    "{kind} '{name}': unknown field '{key}' at the top of the document (check the spelling)",
+                    "{kind} '{name}': unknown field '{key}' in metadata (check the spelling)",
                     &[("kind", kind), ("name", name), ("key", key)],
                 ));
-            }
-        }
-        if let Some(meta) = map.get("metadata").and_then(serde_yaml::Value::as_mapping) {
-            for key in meta.keys().filter_map(serde_yaml::Value::as_str) {
-                if !META.contains(&key) {
-                    count_unknown_at(kind, name, &format!("metadata.{key}"));
-                    super::output::warn(&super::po::tf(
-                        "{kind} '{name}': unknown field '{key}' in metadata (check the spelling)",
-                        &[("kind", kind), ("name", name), ("key", key)],
-                    ));
-                }
             }
         }
     }
@@ -1252,9 +1240,31 @@ pub(crate) fn raw_docs(text: &str, label: &str, base: Option<&Path>) -> Result<V
     Ok(docs)
 }
 
-/// Every unknown field this thread has counted, in order.
+/// Every unknown field this thread has counted, in order. Clones, so the
+/// hot paths use the two below instead.
 fn thread_unknown_fields() -> Vec<String> {
     THREAD_UNKNOWN.with(|c| c.borrow().clone())
+}
+
+/// How many this thread has counted, without copying any of them.
+fn thread_unknown_len() -> usize {
+    THREAD_UNKNOWN.with(|c| c.borrow().len())
+}
+
+/// Takes out the fields counted since `from`, leaving the earlier ones.
+///
+/// `thread_unknown_fields().split_off(n)` split off a CLONE and dropped it, so
+/// the list only ever grew: each `load` then copied every entry of every load
+/// before it, twice. A fuzz campaign over the loader made that quadratic.
+fn take_thread_unknown_from(from: usize) -> Vec<String> {
+    THREAD_UNKNOWN.with(|c| {
+        let mut v = c.borrow_mut();
+        if from >= v.len() {
+            Vec::new()
+        } else {
+            v.split_off(from)
+        }
+    })
 }
 
 /// [`load`] without the refusal: unknown fields are warned about and counted.
@@ -1300,7 +1310,12 @@ pub(crate) fn load_str_in(
             &[("path", label)],
         )));
     }
-    warn_unknown_document_fields(text);
+    // The same documents as YAML, read in lockstep with the loop below: two
+    // iterators over one string yield in the same order, and `Value` accepts
+    // everything `ManifestDoc` does, so the pair always lines up. Lazy, so a
+    // document is parsed a second time only when the first parse succeeded.
+    let mut raws =
+        serde_yaml::Deserializer::from_str(text).map(|de| serde_yaml::Value::deserialize(de).ok());
     let mut docs = Vec::new();
     // `kind: Application` documents met on the way in, announced once at the end.
     let mut applications = 0usize;
@@ -1310,12 +1325,16 @@ pub(crate) fn load_str_in(
     let mut workload_entries = 0usize;
     let mut application_entries = 0usize;
     for de in serde_yaml::Deserializer::from_str(text) {
+        let raw = raws.next().flatten();
         let mut doc = ManifestDoc::deserialize(de).map_err(|e| {
             Error::Invalid(format!(
                 "{}: {e}",
                 super::po::tf("invalid manifest in {path}", &[("path", label)],)
             ))
         })?;
+        if let Some(raw) = &raw {
+            warn_unknown_document_fields(raw, &doc);
+        }
         // Canonicalize early: everything else (of_kind, stack::KINDS, describe) speaks
         // only the canonical form, and a `kind: VirtualMachine` becomes a `Vm`.
         let canon = canonical_kind(&doc.kind);
@@ -3113,14 +3132,18 @@ spec:
 mod document_level_unknown_fields {
     use super::*;
 
-    /// What the check counted while running over `text`, as the thread sees it.
+    /// What the loader counted while reading `text`, as the thread sees it.
+    ///
+    /// Through `load_str`, the real path, and not the check in isolation: the
+    /// check now runs only for a document that deserialized, so calling it
+    /// directly would prove something the loader does not do.
     ///
     /// The thread-local list and not `unknown_field_warnings()`: that counter is
     /// a process-wide atomic, and the suite runs these in parallel with every
     /// other test that loads a manifest.
     fn counted(text: &str) -> Vec<String> {
-        let before = thread_unknown_fields().len();
-        warn_unknown_document_fields(text);
+        let before = thread_unknown_len();
+        let _ = load_str(text, "test.yaml");
         THREAD_UNKNOWN.with(|c| c.borrow().iter().skip(before).cloned().collect())
     }
 
@@ -3128,13 +3151,16 @@ mod document_level_unknown_fields {
 
     #[test]
     fn every_key_the_engine_reads_is_accepted() {
-        assert!(counted(CLEAN).is_empty(), "a clean document counted a field");
+        assert!(
+            counted(CLEAN).is_empty(),
+            "a clean document counted a field"
+        );
     }
 
     #[test]
     fn a_typo_in_metadata_is_counted_by_name_and_place() {
         let got = counted(
-            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\n  labells:\n    a: b\nspec: {}\n",
+            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\n  labells:\n    a: b\nspec:\n  stringData:\n    k: v\n",
         );
         assert_eq!(got, vec!["Secret 's1' metadata.labells".to_string()]);
     }
@@ -3142,7 +3168,7 @@ mod document_level_unknown_fields {
     #[test]
     fn a_typo_at_the_top_of_the_document_is_counted() {
         let got = counted(
-            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\nspeec: 1\nspec: {}\n",
+            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\nspeec: 1\nspec:\n  stringData:\n    k: v\n",
         );
         assert_eq!(got, vec!["Secret 's1' speec (top level)".to_string()]);
     }
@@ -3153,36 +3179,45 @@ mod document_level_unknown_fields {
     #[test]
     fn metadata_and_spec_now_agree_that_a_typo_is_a_typo() {
         let meta = counted(
-            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\n  labells: {}\nspec: {}\n",
+            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\n  labells: {}\nspec:\n  stringData:\n    k: v\n",
         );
         assert_eq!(meta.len(), 1, "a typo in metadata must count exactly once");
     }
 
-    /// Three Grafana provisioning files under `examples/_labs` carry
-    /// `apiVersion: 1` and no `kind`. They are not manifests, and the
-    /// deserialization that follows says so far better than this check would.
+    /// A document the loader cannot read is reported BY the loader, with the
+    /// line and column serde gives it. Three Grafana provisioning files under
+    /// `examples/_labs` carry `apiVersion: 1` and no `kind`; «missing field
+    /// `kind`» is the message that helps, and a warning about `datasources` in
+    /// front of it is noise.
+    ///
+    /// This is also what keeps the loader's fuzz campaign cheap: every mutated
+    /// input that was never going to load used to print warnings on the way to
+    /// being rejected, and that cost 600x.
     #[test]
-    fn a_document_with_no_kind_is_left_to_the_deserializer() {
+    fn a_document_the_loader_rejects_counts_nothing() {
         assert!(counted("apiVersion: 1\ndatasources:\n  - name: loki\n").is_empty());
-    }
-
-    #[test]
-    fn a_document_that_is_not_a_mapping_counts_nothing() {
         assert!(counted("- a\n- b\n").is_empty());
         assert!(counted("null\n").is_empty());
+        assert!(counted("{{{{ not yaml\n").is_empty());
     }
 
     /// Several documents in one file are each checked.
     #[test]
     fn every_document_of_a_multi_document_file_is_checked() {
         let text = format!(
-            "{CLEAN}---\napiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s2\n  labells: {{}}\nspec: {{}}\n"
+            "{CLEAN}---\napiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s2\n  labells: {{}}\nspec:\n  stringData:\n    k: v\n"
         );
-        assert_eq!(counted(&text), vec!["Secret 's2' metadata.labells".to_string()]);
+        assert_eq!(
+            counted(&text),
+            vec!["Secret 's2' metadata.labells".to_string()]
+        );
     }
 
     /// The whole published example tree, as the measure: this check must not
     /// flag a single field the engine already accepts.
+    ///
+    /// Through `load_lenient`, so a `kind: Stack` resolves the files it names
+    /// against its own folder, as it does in use.
     #[test]
     fn no_published_example_is_flagged() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3190,7 +3225,7 @@ mod document_level_unknown_fields {
             .and_then(std::path::Path::parent)
             .expect("repository root")
             .join("examples");
-        // Files, not documents: 49 YAML files under `examples/` on 2026-12-16,
+        // Files, not documents: 49 YAML files under `examples/` on 2026-12-17,
         // holding 163 documents between them. The floor only has to catch a
         // walk that silently found nothing.
         let mut seen = 0usize;
@@ -3211,11 +3246,15 @@ mod document_level_unknown_fields {
                 ) {
                     continue;
                 }
-                let Ok(text) = std::fs::read_to_string(&p) else {
-                    continue;
-                };
-                let got = counted(&text);
-                assert!(got.is_empty(), "{}: {got:?}", p.display());
+                let before = thread_unknown_len();
+                let _ = load_lenient(&p);
+                let got: Vec<String> =
+                    THREAD_UNKNOWN.with(|c| c.borrow().iter().skip(before).cloned().collect());
+                let flagged: Vec<&String> = got
+                    .iter()
+                    .filter(|g| g.contains("(top level)") || g.contains("metadata."))
+                    .collect();
+                assert!(flagged.is_empty(), "{}: {flagged:?}", p.display());
                 seen += 1;
             }
         }
