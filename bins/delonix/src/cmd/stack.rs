@@ -4814,6 +4814,17 @@ fn spec_problem_of(doc: &manifest::ManifestDoc) -> Option<String> {
         k::HTTP_ROUTE | k::INGRESS => return super::httproute::spec_problem(doc),
         k::STORAGE_POOL => super::storage_pool::spec_of(doc).err(),
         k::PIPELINE => return super::pipeline::spec_problem(doc),
+        // The second half of the same gap, measured on `54f78a81c` after the
+        // first half shipped: a `Bucket` with an unknown `backend`, a
+        // `RuntimePolicy` with a `mode` that is neither of the two, and a
+        // `ComputePlacement` with a continent outside the seven codes or an
+        // empty `destinations`, each answered `stack validate: OK` rc 0 and was
+        // refused by `stack plan` rc 1. The first slice wired the Kinds whose
+        // refusal comes from deserializing the spec; these three refuse by NAME,
+        // inside their own validator, which is why they survived it.
+        k::OBJECT_STORAGE => return super::objectstorage::spec_problem(doc),
+        k::RUNTIME_POLICY => return super::policy::spec_problem(doc),
+        k::COMPUTE_PLACEMENT => return super::compute_placement::spec_problem(doc),
         // `GitOpsSource` is already covered, by `spec_problem`, and counted
         // separately in the summary line. Listing it here too would report one
         // problem twice.

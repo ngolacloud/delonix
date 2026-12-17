@@ -1641,7 +1641,91 @@ fn lower_legacy_kind(doc: &mut ManifestDoc) -> Result<()> {
             &[("kind", &doc.kind), ("write", write), ("why", why)],
         )));
     }
+    // A `kind` this engine does not know is REFUSED BY NAME, here, before the
+    // apiVersion is looked at.
+    //
+    // Measured on `54f78a81c`: `kind: Contaienr` under the legacy
+    // `apiVersion: delonix.io/v1` passed `stack validate --strict` with «OK — 1
+    // document(s), all references resolved» and `stack plan` answered «the
+    // manifest declares nothing», rc 0 from both. Nothing downstream refuses an
+    // unknown name: `canonical_kind` ends in `.unwrap_or(kind)` (a RESOLVER must,
+    // or an alias table would swallow every new Kind), `api_version_accepted`
+    // takes the legacy version for any `kind`, and the apply then has no handler
+    // to run — so the document silently becomes nothing. Under a GROUP apiVersion
+    // the document was refused, but for the apiVersion, blaming the one thing the
+    // author got right.
+    //
+    // A typo in `kind:` is the one mistake a declarative file cannot afford to
+    // survive: the pipeline goes green and the resource was never created.
+    if !kind_is_known(&doc.kind) {
+        let msg = match nearest_kind(&doc.kind) {
+            Some(near) => super::po::tf(
+                "`kind: {kind}` is not a Kind this engine knows — did you mean `kind: {near}`? \
+                 (`delonix api-resources` lists them all)",
+                &[("kind", &doc.kind), ("near", near)],
+            ),
+            None => super::po::tf(
+                "`kind: {kind}` is not a Kind this engine knows (`delonix api-resources` lists \
+                 them all)",
+                &[("kind", &doc.kind)],
+            ),
+        };
+        return Err(Error::Invalid(msg));
+    }
     Ok(())
+}
+
+/// Whether the engine has a Kind under this spelling: the registry, or one of
+/// the alias spellings `canonical_kind` resolves.
+///
+/// Case-insensitive, like `canonical_kind` — `kind: vm` reaches the VM handler,
+/// so it must not be refused here.
+fn kind_is_known(kind: &str) -> bool {
+    super::kinds::all().any(|f| f.kind.eq_ignore_ascii_case(kind))
+        || KIND_ALIASES
+            .iter()
+            .any(|(spelling, _)| spelling.eq_ignore_ascii_case(kind))
+}
+
+/// The known Kind closest to a misspelling, when one is close enough to name.
+///
+/// Edit distance over the lower-cased names, with the threshold tied to the
+/// LENGTH of what was written: a third of it, at most three. A fixed threshold
+/// of, say, two would answer `kind: Pid` with «did you mean `Pod`?» (useful) and
+/// `kind: Job2` with «did you mean `Job`?» (useful), but also `kind: Node` typed
+/// as `kind: Code` — and a wrong guess sends the author to rewrite a line that
+/// was never the problem. Nothing close enough: the message names no candidate
+/// rather than inventing one.
+fn nearest_kind(kind: &str) -> Option<&'static str> {
+    let typed = kind.to_ascii_lowercase();
+    let budget = (typed.chars().count() / 3).min(3);
+    if budget == 0 {
+        return None;
+    }
+    super::kinds::all()
+        .map(|f| f.kind)
+        .filter_map(|known| {
+            let d = edit_distance(&typed, &known.to_ascii_lowercase());
+            (d <= budget).then_some((d, known))
+        })
+        .min_by_key(|(d, known)| (*d, known.len()))
+        .map(|(_, known)| known)
+}
+
+/// Levenshtein distance, two rows instead of the full matrix.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for (i, ca) in a.chars().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
 }
 
 /// What to write instead of a Kind that was removed, and why.
@@ -2389,6 +2473,125 @@ spec: { disk: k8s-golden }
                 "{kind} does not honor it today"
             );
         }
+    }
+
+    #[test]
+    fn a_misspelt_kind_is_refused_by_name_under_the_legacy_api_version() {
+        // The P1 of 2026-12-16: this document passed `stack validate --strict`
+        // with «OK» and planned as «the manifest declares nothing», rc 0 both.
+        let err =
+            triage("delonix.io/v1", "Contaienr").expect_err("a misspelt kind must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Contaienr"),
+            "the refusal must name what was written, got: {msg}"
+        );
+        assert!(
+            msg.contains("Container"),
+            "and point at the Kind meant, got: {msg}"
+        );
+    }
+
+    /// Runs the kind triage on a document built from the two fields it reads.
+    fn triage(api_version: &str, kind: &str) -> Result<()> {
+        let yaml =
+            format!("apiVersion: {api_version}\nkind: {kind}\nmetadata:\n  name: t\nspec: {{}}\n");
+        let mut doc: ManifestDoc =
+            serde_yaml::from_str(&yaml).expect("the test document must parse");
+        lower_legacy_kind(&mut doc)
+    }
+
+    #[test]
+    fn every_kind_of_the_registry_and_every_alias_passes() {
+        // The guard that stops this refusal from eating a new Kind: the
+        // registry IS the denominator, and the alias table its second column.
+        for facts in super::super::kinds::all() {
+            assert!(
+                triage(facts.api_version, facts.kind).is_ok(),
+                "registered kind {} must load",
+                facts.kind
+            );
+        }
+        for (spelling, _) in KIND_ALIASES {
+            assert!(
+                triage(LEGACY_API_VERSION, spelling).is_ok(),
+                "alias spelling {spelling} must load"
+            );
+        }
+        // And the casings `canonical_kind` promises.
+        for k in ["vm", "VM", "virtualmachine", "pod", "POD"] {
+            assert!(
+                triage(LEGACY_API_VERSION, k).is_ok(),
+                "casing {k} must load"
+            );
+        }
+    }
+
+    #[test]
+    fn every_kind_written_in_the_published_examples_passes_the_triage() {
+        // `examples/` is the corpus the repo tells people to copy. A refusal
+        // that eats one of these is a refusal that eats a working manifest.
+        for kind in [
+            "Bucket",
+            "ComputePlacement",
+            "Config",
+            "Dependency",
+            "Environment",
+            "Gateway",
+            "GitOpsSource",
+            "HTTPRoute",
+            "Image",
+            "Ingress",
+            "IPAddress",
+            "IPPool",
+            "Job",
+            "KubernetesCluster",
+            "Network",
+            "NetworkAccessRule",
+            "NetworkPolicy",
+            "NetworkRoute",
+            "Pipeline",
+            "Pod",
+            "Router",
+            "RuntimePolicy",
+            "Secret",
+            "Service",
+            "Snapshot",
+            "Stack",
+            "SystemContainer",
+            "VirtualMachine",
+            "Vm",
+            "Volume",
+        ] {
+            assert!(
+                triage(LEGACY_API_VERSION, kind).is_ok(),
+                "kind {kind} is written in examples/ and must load"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_too_far_from_any_kind_gets_no_guess() {
+        // Better no candidate than the wrong one: `nearest_kind` must not
+        // answer a word that happens to be short.
+        assert_eq!(nearest_kind("Zzzzzzzzzzzz"), None);
+        assert_eq!(nearest_kind("x"), None, "a 1-char name has no budget");
+        // And it must find the obvious one.
+        assert_eq!(nearest_kind("Contaienr"), Some("Container"));
+        assert_eq!(nearest_kind("Volumne"), Some("Volume"));
+    }
+
+    #[test]
+    fn edit_distance_is_symmetric_and_zero_on_equals() {
+        assert_eq!(edit_distance("pod", "pod"), 0);
+        assert_eq!(edit_distance("pod", "pid"), 1);
+        assert_eq!(edit_distance("", "pod"), 3);
+        assert_eq!(edit_distance("pod", ""), 3);
+        assert_eq!(edit_distance("kitten", "sitting"), 3);
+        assert_eq!(
+            edit_distance("contaienr", "container"),
+            edit_distance("container", "contaienr")
+        );
     }
 
     #[test]

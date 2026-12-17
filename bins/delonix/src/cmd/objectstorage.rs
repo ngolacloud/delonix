@@ -43,6 +43,15 @@ const STORE_DIR: &str = "objectstores";
 pub(crate) struct ObjectStorageSpec {
     /// Which store backs this: `cephRgw` (the engine provisions an S3 identity
     /// on the node's Ceph gateway) or `external` (bring your own S3).
+    //
+    // Published as an `enum` so an editor refuses `cephRGW` too, and not only
+    // `check`'s refusal at apply. The set is closed by that refusal — «unknown
+    // backend '{backend}' — use `cephRgw` or `external`» — which is what makes
+    // publishing it safe (ADR-0007): the schema states a rule something already
+    // imposes, instead of inventing one. A `//` and not a `///`: `docs/gen.py`
+    // publishes the doc comment in the Kind table, and the reason a field is
+    // shaped the way it is belongs to whoever maintains it, not to the table.
+    #[schemars(extend("enum" = ["cephRgw", "external"]))]
     backend: String,
     /// The bucket name. For `cephRgw` the tenant creates it over S3 with the
     /// keys handed back; for `external` it names the bucket on the foreign store.
@@ -416,6 +425,20 @@ fn write_credentials_secret(secret_name: &str, c: &Credentials) -> Result<()> {
         version: 0,
     })?;
     Ok(())
+}
+
+/// The spec check `materialize` runs, for `stack validate` (ADR-0069).
+///
+/// Measured on `54f78a81c`: `backend: naoexiste` answered `stack validate: OK`,
+/// rc 0, and `stack plan` refused the same file with «unknown backend
+/// 'naoexiste' — use `cephRgw` or `external`». The gate said yes to what the
+/// next step says no to. Same function as the apply, not a second list.
+pub(crate) fn spec_problem(doc: &ManifestDoc) -> Option<String> {
+    let spec: ObjectStorageSpec = match manifest::spec_of(doc) {
+        Ok(s) => s,
+        Err(e) => return Some(e.to_string()),
+    };
+    spec.check(&doc.metadata.name).err().map(|e| e.to_string())
 }
 
 /// Provisions/validates ONE document and writes its record (+ the generated
