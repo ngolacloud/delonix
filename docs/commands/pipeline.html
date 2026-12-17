@@ -523,6 +523,9 @@ incoming workspace did not change comes from the cache. A pipeline never applies
 Lifecycle Commands:
   run       Run a pipeline now: check its source out, run its steps in `needs` order, record the run
 
+Create Commands:
+  import    Translate a GitHub Actions workflow into a `kind: Pipeline`, refusing by name what it cannot honour
+
 Inspect Commands:
   releases  Show what this node has released: each digest, the commit it came from and the run that published it
   status    Show each pipeline&#x27;s timer and last run: the commit it ran, the result and when
@@ -546,8 +549,8 @@ EXAMPLES:
   delonix pipeline suspend web -n production
 
 SEE ALSO:
-  delonix pipeline run · delonix pipeline status · delonix pipeline suspend ·
-  delonix get pipelines
+  delonix pipeline import · delonix pipeline run · delonix pipeline status ·
+  delonix pipeline suspend
 
   delonix › pipeline</code></pre></div>
 <h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class='cap lang-pt'>Correr uma pipeline agora: os passos como Jobs, pela ordem de needs</div><div class='cap lang-en'>Run a pipeline now: its steps as Jobs, in needs order</div><pre><code>delonix pipeline run web -n production</code></pre></div>

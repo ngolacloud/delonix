@@ -529,6 +529,11 @@ CLI_DESTINATION = {
     # ADR-0137 F2: the executor of a Pipeline — the run graph, the step cache and
     # the run history, the same context as the Kind it executes.
     "pipeline_run": "delonix-stack",
+    # ADR-0137 F7: the translator that reads a GitHub Actions workflow and
+    # writes a `kind: Pipeline`, refusing by name what it cannot honour. It
+    # reads one file and applies nothing, so it extracts with the Kind whose
+    # document it writes.
+    "pipeline_import": "delonix-stack",
     # `compute_placement` is the `kind: ComputePlacement` surface (ADR-0141): it
     # decides WHERE a resource can run and never creates it (D1(a)), so it owns
     # no compute of its own and extracts to the context that owns the apply

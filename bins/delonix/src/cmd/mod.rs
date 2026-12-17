@@ -35,6 +35,7 @@ pub mod etcd_backup;
 pub mod gitops;
 pub mod gitops_git;
 pub mod pipeline;
+pub mod pipeline_import;
 pub mod pipeline_run;
 pub use delonix_model::exitcode;
 pub mod features;

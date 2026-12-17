@@ -22403,3 +22403,108 @@ msgstr "gitops/{who}: o plano já não está vazio — o repouso reinicia"
 
 msgid "pipeline/{ns}.{name}: gitops/{who} reached an empty plan but did not hold it for {soak}s within {timeout}s — empty for {held}s at the end, restarted {restarts} time(s)"
 msgstr "pipeline/{ns}.{name}: gitops/{who} chegou a um plano vazio mas não o segurou {soak}s dentro de {timeout}s — vazio {held}s no fim, reiniciado {restarts} vez(es)"
+
+msgid "{file} is not a workflow this can read: {why}"
+msgstr "{file} não é um workflow que isto consiga ler: {why}"
+
+msgid "job '{job}' in {file} — it has {ids}"
+msgstr "o job '{job}' em {file} — tem {ids}"
+
+msgid "{file} declares no jobs"
+msgstr "{file} não declara jobs nenhuns"
+
+msgid "{file} has {n} jobs ({ids}) — a Pipeline's steps share ONE workspace while a workflow's jobs run on separate runners, so pick one with --job"
+msgstr "{file} tem {n} jobs ({ids}) — os passos de um Pipeline partilham UM workspace e os jobs de um workflow correm em runners separados, por isso escolhe um com --job"
+
+msgid "job '{job}' calls the reusable workflow '{uses}' — import reads ONE file and resolves nothing, so the called workflow is imported on its own (ADR-0137 F7)"
+msgstr "o job '{job}' chama o workflow reutilizável '{uses}' — o import lê UM ficheiro e não resolve nada, por isso o workflow chamado importa-se à parte (ADR-0137 F7)"
+
+msgid "job '{job}' has a strategy.matrix — a Pipeline runs its steps once, and expanding a matrix here would invent a pipeline per combination that nothing would keep in step with the workflow (ADR-0137 F7)"
+msgstr "o job '{job}' tem strategy.matrix — um Pipeline corre os seus passos uma vez, e expandir uma matriz aqui inventaria um pipeline por combinação que nada manteria de acordo com o workflow (ADR-0137 F7)"
+
+msgid "job '{job}' has services: — those are containers the runner starts beside the step, and a Pipeline step is one Job; declare them as a kind: Pod the pipeline's GitOpsSource applies (ADR-0137 F7)"
+msgstr "o job '{job}' tem services: — são contentores que o runner arranca ao lado do passo, e um passo de Pipeline é um Job; declara-os como um kind: Pod que o GitOpsSource do pipeline aplica (ADR-0137 F7)"
+
+msgid "job '{job}' runs on the hosted runner image — this engine has no default step image, so write `container: {example}` on the job and import it again (ADR-0137 F7)"
+msgstr "o job '{job}' corre na imagem do runner alojado — este motor não tem imagem de passo por omissão, por isso escreve `container: {example}` no job e importa outra vez (ADR-0137 F7)"
+
+msgid "job '{job}': container.{field} has nowhere to go in a Pipeline step — only the image is read (ADR-0137 F7)"
+msgstr "job '{job}': container.{field} não tem onde ficar num passo de Pipeline — só a imagem é lida (ADR-0137 F7)"
+
+msgid "job '{job}': container.image '{image}' carries an Actions expression — this engine has no expression language, so the value would reach the step as it is written (ADR-0137 F7)"
+msgstr "job '{job}': container.image '{image}' traz uma expressão do Actions — este motor não tem linguagem de expressões, por isso o valor chegaria ao passo tal como está escrito (ADR-0137 F7)"
+
+msgid "job '{job}' has no steps"
+msgstr "o job '{job}' não tem passos"
+
+msgid "job '{job}', step '{step}': {what}"
+msgstr "job '{job}', passo '{step}': {what}"
+
+msgid "if: '{expr}' is an Actions expression, and this engine has none — a step runs when every step it needs succeeded, and nothing else (ADR-0137 F7)"
+msgstr "if: '{expr}' é uma expressão do Actions, e este motor não tem nenhuma — um passo corre quando todos os passos de que precisa tiveram sucesso, e mais nada (ADR-0137 F7)"
+
+msgid "env: is refused — a value a step reads arrives as a file under /run/secrets, named in secretFiles, or as a with: input to a container action (ADR-0137 D5)"
+msgstr "env: é recusado — um valor que um passo lê chega como ficheiro em /run/secrets, nomeado em secretFiles, ou como entrada with: de uma acção em contentor (ADR-0137 D5)"
+
+msgid "continue-on-error has no meaning here — a failed step fails the run, which is what makes the run's result worth reading (ADR-0137 D1)"
+msgstr "continue-on-error não tem sentido aqui — um passo falhado falha a corrida, que é o que torna o resultado da corrida digno de ser lido (ADR-0137 D1)"
+
+msgid "has both uses: and run: — a workflow step is one or the other"
+msgstr "tem uses: e run: — um passo de workflow é um ou o outro"
+
+msgid "uses '{uses}' is not a container action — this engine runs `uses: {scheme}<reference>` and nothing else; a JavaScript action needs a node runtime in the image and the marketplace egress a confined site has not got (ADR-0137 F7)"
+msgstr "uses '{uses}' não é uma acção em contentor — este motor corre `uses: {scheme}<referência>` e mais nada; uma acção em JavaScript precisa de um runtime node na imagem e da saída para o marketplace que um sítio confinado não tem (ADR-0137 F7)"
+
+msgid "with.{key} is a {kind} — a container action reads each input from ONE variable, so a list or a mapping has nowhere to go"
+msgstr "with.{key} é um {kind} — uma acção em contentor lê cada entrada de UMA variável, por isso uma lista ou um mapa não tem onde ficar"
+
+msgid "with.{key} carries an Actions expression — this engine has no expression language, so the value would reach the action as it is written (ADR-0137 F7)"
+msgstr "with.{key} traz uma expressão do Actions — este motor não tem linguagem de expressões, por isso o valor chegaria à acção tal como está escrito (ADR-0137 F7)"
+
+msgid "run: carries an Actions expression — this engine has no expression language, so the value would reach the shell as it is written (ADR-0137 F7)"
+msgstr "run: traz uma expressão do Actions — este motor não tem linguagem de expressões, por isso o valor chegaria à shell tal como está escrito (ADR-0137 F7)"
+
+msgid "working-directory '{dir}' is per STEP, and a Pipeline's source.path is per pipeline — write `cd {dir} && …` in run:, which is what the runner does (ADR-0137 F7)"
+msgstr "working-directory '{dir}' é por PASSO, e o source.path de um Pipeline é por pipeline — escreve `cd {dir} && …` no run:, que é o que o runner faz (ADR-0137 F7)"
+
+msgid "has neither uses: nor run: — there is nothing to translate"
+msgstr "não tem uses: nem run: — não há nada para traduzir"
+
+msgid "kind: Pipeline is not in the Kind table"
+msgstr "kind: Pipeline não está na tabela de Kinds"
+
+msgid "Translate a GitHub Actions workflow into a `kind: Pipeline`, refusing by name what it cannot honour"
+msgstr "Traduz um workflow do GitHub Actions para um `kind: Pipeline`, recusando pelo nome o que não consegue honrar"
+
+msgid "Translate a GitHub Actions workflow into a `kind: Pipeline`, refusing by name what it cannot honour.\n\nNo compatibility with Actions is promised: this writes the document an author can read, apply and own, and REFUSES — naming each one — every construct it cannot honour. The refusal list is the point: it says in ten seconds whether a workflow fits. Nothing is fetched and nothing is applied; the document goes to stdout (ADR-0137 F7)."
+msgstr "Traduz um workflow do GitHub Actions para um `kind: Pipeline`, recusando pelo nome o que não consegue honrar.\n\nNão se promete compatibilidade com o Actions: isto escreve o documento que um autor consegue ler, aplicar e ter como seu, e RECUSA — nomeando cada um — todo o construto que não consegue honrar. A lista de recusas é o ponto: diz em dez segundos se um workflow serve. Nada é buscado e nada é aplicado; o documento sai para o stdout (ADR-0137 F7)."
+
+msgid "The workflow file, e.g. `.github/workflows/ci.yml`"
+msgstr "O ficheiro do workflow, por exemplo `.github/workflows/ci.yml`"
+
+msgid "Which job to translate. Required when the workflow has more than one"
+msgstr "Que job traduzir. Obrigatório quando o workflow tem mais do que um"
+
+msgid "The Pipeline's name. Default: the job's id"
+msgstr "O nome do Pipeline. Por omissão: o id do job"
+
+msgid "The Pipeline's namespace"
+msgstr "O namespace do Pipeline"
+
+msgid "The repository the pipeline checks out — a Pipeline fetches its own source, which a workflow file does not name"
+msgstr "O repositório que a pipeline vai buscar — um Pipeline busca a sua própria fonte, que um ficheiro de workflow não nomeia"
+
+msgid "The ref to build"
+msgstr "A ref a construir"
+
+msgid "The `GitOpsSource` the pipeline proposes to — required, because a Pipeline never applies (ADR-0137 D1)"
+msgstr "O `GitOpsSource` a que a pipeline propõe — obrigatório, porque um Pipeline nunca aplica (ADR-0137 D1)"
+
+msgid "read a workflow and print the Pipeline it becomes, with every construct it refuses named"
+msgstr "ler um workflow e imprimir o Pipeline em que se torna, com cada construto que recusa nomeado"
+
+msgid "one job out of a workflow that has several, under a name of your own"
+msgstr "um job de um workflow que tem vários, com um nome à tua escolha"
+
+msgid "keep it: the document goes to stdout, so review it before it is applied"
+msgstr "guardá-lo: o documento sai para o stdout, por isso revê-o antes de ser aplicado"

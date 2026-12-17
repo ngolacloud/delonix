@@ -223,6 +223,7 @@
 ~	oci-runtime start
 ~	oci-runtime state
 ~	pause
+~	pipeline import
 ~	pipeline releases
 ~	pipeline resume
 ~	pipeline run
