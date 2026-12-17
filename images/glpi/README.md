@@ -55,7 +55,9 @@ delonix vm image build -f images/glpi/vm.yaml
 
 Measured on 2026-12-16: 11 min 14 s with the base already in the store, of which
 10 min 28 s are the 37 steps inside the guest (mostly the packages). The result is
-413.5 MiB, against 0.73 GiB for the image the old builder made.
+413.5 MiB, against 0.73 GiB for the image the old builder made. The rebuild of
+2026-12-17 (root-owned copied files, below) took 26 min 15 s on a host already
+running two other image builds; the root filesystem is 1.38 GiB, 407 packages.
 
 ## 3. Check the result
 
