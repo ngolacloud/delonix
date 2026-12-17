@@ -1,30 +1,55 @@
 # Monitoring (Zabbix + Grafana + Prometheus + Loki + NetFlow) — build a qcow2 image
 
-This folder builds a pre-wired monitoring stack: Zabbix, Grafana, Prometheus, Loki and NetFlow, with the datasources and a starter dashboard already connected. It is a cloud image with software installed, not an appliance.
-
-It is **a cloud image with software installed**: it still runs cloud-init, so `vm create --ssh-key/--hostname/--user-data` work.
+This folder builds a pre-wired monitoring stack on Ubuntu 24.04: Zabbix 7.0 LTS,
+Grafana, Prometheus, Alertmanager, the blackbox and node exporters, Loki with
+Alloy, a NetFlow/sFlow collector (goflow2) and a WireGuard hub, with the data
+sources and a starter dashboard already connected. It is **a cloud image with
+software installed**: it still runs cloud-init, so
+`vm create --ssh-key/--hostname/--user-data` work.
 
 ```
 images/monitoring/
-├── vm.yaml     the recipe: which builder, its arguments, what to record in the image
-└── README.md   this file
+├── vm.yaml                         the recipe's front end: the tag, and that the build needs network
+├── Vmfile                          the recipe: FROM ubuntu:24.04, then monitoring-install and the files below
+├── monitoring-install              what the build runs: packages, binaries, configuration, dashboards; pins at its top
+├── monitoring-first-boot           what runs once on each VM: database, passwords, admin logins, data sources
+├── monitoring-first-boot.service   its systemd unit (oneshot, once per VM)
+├── after-first-boot.conf           zabbix-server, nginx and Grafana wait for the first boot, and stay down if it failed
+├── monitoring-vpn                  the WireGuard hub's helper (`monitoring-vpn add/ls/rm`)
+├── 90-delonix                      sudoers: no password for the `delonix` user
+└── README.md                       this file
 ```
 
-The builder scripts and any answer files stay in `scripts/appliances/` (they are
-shared with the CI workflow that publishes these images). `vm.yaml` selects the
-script by **name**; it never contains a path, so a `vm.yaml` cannot make your
-host run a file of its choosing.
+## How it is built (ADR-0147 D3)
+
+The Vmfile starts `FROM ubuntu:24.04`, which is the published
+`delonix-vm-base:ubuntu-24.04`: taken from your image store, or pulled once from
+`ghcr.io/ngolacloud/delonix-vm-base`. No floor is built for this image, and
+nothing runs during the build: `monitoring-install` installs and configures, and
+enables the services without starting them.
+
+The image carries **no database and no password**. `monitoring-first-boot` makes
+them on each VM, the first time it boots (ADR-0138 A2):
+- the Zabbix database, its schema and its password, and `grafana_ro`, the
+  read-only role Grafana's direct database connection uses, with its own password;
+- the frontend's `zabbix.conf.php`, so the setup wizard never shows;
+- one admin password for Zabbix (`Admin`) and Grafana (`admin`): the one written
+  to `/etc/delonix/admin-password` through cloud-init (today with
+  `vm create --user-data`; the appliance verb of ADR-0144 will do it for you,
+  ADR-0146), which is then deleted, or else one generated on the VM and kept in
+  `/root/monitoring-admin.txt` (0600);
+- Grafana's `secret_key`, which encrypts the data sources' passwords, and the
+  data sources themselves.
+
+So two VMs from this image never share a login or a database password. Zabbix,
+nginx and Grafana start only after the first boot has succeeded.
 
 ## 1. What you need
 
-- `qemu-system-x86_64` with **KVM**, `qemu-img`, `cloud-localds` or `xorriso`, `curl`
-- ~2 GiB of RAM and 2 vCPUs for the build
-- 20 GiB disk ceiling
-
-Build from a **checkout of this repository**: the builder is looked up as
-`scripts/appliances/build-<name>.sh` in the folder of `vm.yaml` or any folder
-above it. The build downloads vendor media and **verifies its published SHA-256**
-before using it; it is cached under `scripts/appliances/.media/` and reused.
+- `delonix` with network for the build (the packages and the release assets)
+- room for the base (172 MiB) and the image (1.29 GiB) in your image store, plus the
+  build's own scratch space (not measured)
+- `qemu-system-x86_64` with **KVM** and `cloud-localds`, to run the verifier
 
 ## 2. Build it
 
@@ -34,27 +59,11 @@ From the repository root:
 delonix vm image build -f images/monitoring/vm.yaml
 ```
 
-Expect under half an hour (the build allows 30 minutes).
-
-**Note.** Versions are set by environment variables read from the shell (`ZABBIX_SERIES`, `IMAGE_REV`), so `-t` is free to be the image name.
-
-This image's versions are read from environment variables (see `appliance.env` in `vm.yaml`), so `-t` is free to be the image name, e.g. `-t mystack`.
-
-```bash
-# another version (example)
-ZABBIX_SERIES=X.Y.Z delonix vm image build -f images/monitoring/vm.yaml
-```
-
-`vm image build` runs the builder with its own scratch directory next to your image
-store, streams the builder's output, then registers the resulting disk with the
-recipe's defaults and deletes the scratch directory whether it worked or not.
-The builder prints an `vm image import …` command at the end: that is what
-`vm image build` has just done for you, so you do not run it.
-
-`--network` means nothing here and is refused: the builder decides its own
-network. Tune the build with `appliance.env` (for example `MEM`, `SMP`,
-`DISK_GB`, `BUILD_TIMEOUT`, `MEDIA_CACHE`) — the names each script reads are at
-the top of `scripts/appliances/build-monitoring.sh`.
+Measured on 2026-12-17: 36 min 51 s with the base already in the store, on a
+host running two other image builds; 33 min 16 s are the 30 steps inside the
+guest (mostly the packages and the release archives). The result is 1.29 GiB,
+against 1.68 GiB for the image the old builder made; the root filesystem is
+3.60 GiB, 341 packages.
 
 ## 3. Check the result
 
@@ -65,37 +74,41 @@ delonix vm image describe monitoring-7.0
 
 ## 4. Prove it serves something
 
-Booting is not serving. The repository ships a check for this image:
+Booting is not serving. The verifier boots the image twice over (one VM given a
+password, one not, booted a second time) and proves the logins, every data
+source and the starter dashboard:
 
 ```bash
-./scripts/appliances/verify-monitoring.sh
+./scripts/appliances/verify-monitoring.sh "$(delonix vm image describe monitoring-7.0 | awk '/^Path:/{print $2}')"
 ```
 
 ## 5. Boot a VM from it
 
 ```bash
-delonix vm create demo --disk monitoring-7.0 --wait
+delonix vm create mon --disk monitoring-7.0 --wait
+delonix vm ssh mon -- sudo cat /root/monitoring-admin.txt
 ```
 
-The VM takes the image's recorded vCPU and memory unless you pass `--vcpus` or
-`--memory`. First-boot steps, default credentials and product notes are in
-[`scripts/appliances/README.md`](../../scripts/appliances/README.md) (see the
-*Credentials* section and the one for this product): they are documented there
-once, next to the scripts that set them.
+The VM takes the image's recorded 2 vCPU and 4 GiB unless you pass `--vcpus` or
+`--memory`. Its first boot creates the database, imports the Zabbix schema and
+sets the passwords; Zabbix, nginx and Grafana wait for it, so the pages answer
+only once it is done. Zabbix is at `http://<vm-ip>/` and Grafana at
+`http://<vm-ip>:3000/`. Ports and product notes are in
+[`scripts/appliances/README.md`](../../scripts/appliances/README.md).
 
 ## 6. Publish it
 
 ```bash
-delonix vm image push monitoring-7.0 ghcr.io/ngolacloud/delonix-vm-appliances:<tag>
+delonix vm image push monitoring-7.0 ghcr.io/ngolacloud/delonix-vm-appliances:monitoring-7.0
 ```
+
+The tag is the Zabbix series, with no build number (ADR-0147 D1). A rebuild
+replaces the tag, and the digest names the build.
 
 ## Troubleshooting
 
-- **`no builder 'monitoring'`** — you are not inside a checkout of the
-  repository, or `scripts/appliances/build-monitoring.sh` is missing.
-- **`builder … failed`** — the builder's own output is printed above that line;
-  the scratch directory is already removed.
-- **`No space left on device`** — see the disk figure in section 1; the scratch
-  directory is created next to your image store (`$DELONIX_ROOT`), not in `/tmp`.
-- **Nothing to build with `vm image build .`** — from inside this folder it finds
-  `vm.yaml` as it would in any other.
+- **Zabbix or Grafana does not answer** — the first boot may still be running,
+  or it failed: `systemctl status monitoring-first-boot` and
+  `/var/log/monitoring-first-boot.log`. A failed first boot runs again from the
+  start at the next boot.
+- **`No space left on device`** — see the disk figure in section 1.
