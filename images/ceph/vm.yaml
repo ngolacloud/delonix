@@ -1,0 +1,27 @@
+# Ceph object storage (MicroCeph) — a Vmfile on top of the published Ubuntu base.
+#
+#   delonix vm image build -f images/ceph/vm.yaml
+#
+# The recipe is the Vmfile next to this file. It starts FROM ubuntu:24.04, the
+# published `delonix-vm-base:ubuntu-24.04`, so no floor is built here
+# (ADR-0147 D3). The versions are pinned in the Vmfile, and the tag is the
+# product's own version with no build number (ADR-0147 D1): a rebuild replaces
+# the tag, and the digest names the build.
+#
+# What this image is FOR: the node-side half of `kind: Bucket` with
+# `backend: cephRgw`. That backend provisions S3 identities and buckets through
+# `radosgw-admin` (ADR-0081), which needs a Ceph cluster to talk to. This image
+# is that cluster, on one host, and it hands out the `/etc/ceph` the node needs.
+#
+# The image carries NO cluster: no fsid, no monitor keyring, no `client.admin`
+# key. `ceph-first-boot` makes the cluster on each VM, the first time it boots
+# (ADR-0138 A2), so two VMs from this image never share a cluster identity.
+version: 1
+
+images:
+  ceph:
+    tag: "ceph-19.2.3"
+    build:
+      file: Vmfile
+    # The packages come from the Ubuntu archive during the build.
+    network: true

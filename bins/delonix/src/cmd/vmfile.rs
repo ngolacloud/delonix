@@ -2655,6 +2655,43 @@ mod tests {
         );
     }
 
+    /// Every `Vmfile` shipped under `images/` parses, and every file it `COPY`s
+    /// is next to it.
+    ///
+    /// The sibling test over `vm.yaml` (`every_shipped_recipe_is_valid_and_complete`)
+    /// proves the recipe names a Vmfile; nothing read that Vmfile. A `COPY` of a
+    /// file nobody shipped fails after the base has already been pulled and the
+    /// packages installed -- minutes into a build, for a typo.
+    #[test]
+    fn every_shipped_vmfile_parses_and_its_copies_exist() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../images");
+        let mut seen = 0usize;
+        for entry in std::fs::read_dir(&root).expect("images/ exists") {
+            let dir = entry.unwrap().path();
+            let f = dir.join("Vmfile");
+            if !f.is_file() {
+                continue;
+            }
+            seen += 1;
+            let text = std::fs::read_to_string(&f).unwrap();
+            let vf = parse(&text).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            assert!(!vf.stages.is_empty(), "{}: no stage", f.display());
+            for stage in &vf.stages {
+                for step in &stage.steps {
+                    // `Step::CopyFrom` names another stage, not a file here.
+                    if let Step::Copy { src, .. } = step {
+                        assert!(
+                            dir.join(src).exists(),
+                            "{}: COPY {src} -- no such file next to the Vmfile",
+                            f.display()
+                        );
+                    }
+                }
+            }
+        }
+        assert!(seen >= 2, "only {seen} shipped Vmfile(s) were read");
+    }
+
     #[test]
     fn parses_the_scaffold_we_write() {
         // The scaffold is documentation people actually run — if it does not

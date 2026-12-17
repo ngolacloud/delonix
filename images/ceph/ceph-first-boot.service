@@ -1,0 +1,14 @@
+[Unit]
+Description=Install MicroCeph, bootstrap this VM's own Ceph cluster and enable RGW
+After=network-online.target snapd.seeded.service
+Wants=network-online.target snapd.seeded.service
+ConditionPathExists=!/etc/delonix/ceph/initialised
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=2400
+ExecStart=/usr/local/sbin/ceph-first-boot
+
+[Install]
+WantedBy=multi-user.target
