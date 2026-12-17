@@ -3,6 +3,9 @@
 #
 #   verify-wazuh.sh [image.qcow2]
 #
+# The image is built from images/wazuh/Vmfile (`delonix vm image build -f
+# images/wazuh/vm.yaml`); give this script the qcow2 that build registered.
+#
 # The checks run inside the guest, from a cloud-init seed made here, and report
 # over the serial console. Every check is a claim the README makes; a check that
 # cannot fail is not one.
@@ -12,8 +15,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
 IMG=${1:-$(ls -1t "$OUT"/wazuh*.qcow2 2>/dev/null | grep -v -- '-check' | head -1)}
 [ -f "${IMG:-}" ] || { echo "!! no wazuh image found (looked in $OUT)"; exit 1; }
-WAZUH_VERSION=$(sed -n 's/^WAZUH_VERSION=${WAZUH_VERSION:-\(.*\)}$/\1/p' "$HERE/build-wazuh.sh")
-[ -n "$WAZUH_VERSION" ] || { echo "!! could not read the pinned version from build-wazuh.sh"; exit 1; }
+# The version is the one the recipe pins, read from it rather than repeated here.
+VMFILE="$HERE/../../images/wazuh/Vmfile"
+WAZUH_VERSION=$(grep -o 'wazuh-manager=[^ ]*' "$VMFILE" | head -1 | cut -d= -f2)
+[ -n "$WAZUH_VERSION" ] || { echo "!! could not read the pinned version from $VMFILE"; exit 1; }
 
 OVL="$OUT/wazuh-verify-check.qcow2"; SEED="$OUT/.wazuh-verify-seed.iso"
 LOG="$OUT/wazuh-verify-serial.log"
@@ -90,6 +95,7 @@ runcmd:
     chk "ossec.conf requires a password for agent enrolment" "grep -q '<use_password>yes</use_password>' /var/ossec/etc/ossec.conf"
     chk "enrolment with a wrong password is refused" "printf \"OSSEC A:'probe'\\n\" | timeout 20 openssl s_client -quiet -connect 127.0.0.1:1515 2>&1 | grep -qi 'invalid password'"
     chk "sudoers drop-in gives delonix passwordless sudo" "grep -q 'delonix ALL=(ALL) NOPASSWD:ALL' /etc/sudoers.d/90-delonix"
+    chk "sudoers drop-in is root's and 0440 (sudo ignores it otherwise)" "[ \"\$(stat -c %u:%g:%a /etc/sudoers.d/90-delonix)\" = 0:0:440 ]"
 
     # the point of a SIEM: an event goes in, an alert comes out of the indexer
     logger -p auth.info -t sshd "Failed password for invalid user delonixprobe from 203.0.113.9 port 4242 ssh2"
