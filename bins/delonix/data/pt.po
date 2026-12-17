@@ -22,6 +22,15 @@ msgstr "Pipeline '{name}': sem passos"
 msgid "Pipeline '{name}': two steps named '{step}'"
 msgstr "Pipeline '{name}': dois passos chamados '{step}'"
 
+msgid "Pipeline '{name}', step '{step}': uses '{uses}' is not a container action — this engine runs `uses: docker://<reference>` and nothing else; a JavaScript action needs a node runtime in the image and the marketplace egress a confined site has not got (ADR-0137 F7)"
+msgstr "Pipeline '{name}', passo '{step}': uses '{uses}' não é uma acção em contentor — este motor corre `uses: docker://<referência>` e mais nada; uma acção em JavaScript precisa de um runtime node na imagem e da saída para o marketplace que um sítio confinado não tem (ADR-0137 F7)"
+
+msgid "Pipeline '{name}', step '{step}': with: is the inputs of a container action — this step has no uses: to give them to (ADR-0137 F7)"
+msgstr "Pipeline '{name}', passo '{step}': with: são as entradas de uma acção em contentor — este passo não tem uses: a quem as dar (ADR-0137 F7)"
+
+msgid "Pipeline '{name}', step '{step}': a container action runs its own entrypoint — drop '{field}' (its image is the uses: reference)"
+msgstr "Pipeline '{name}', passo '{step}': uma acção em contentor corre o seu próprio entrypoint — tira '{field}' (a imagem dela é a referência do uses:)"
+
 msgid "Pipeline '{name}', step '{step}': secretEnv is refused — a secret reaches a step as a file under /run/secrets, named in secretFiles (ADR-0137 D5)"
 msgstr "Pipeline '{name}', passo '{step}': secretEnv é recusado — um segredo chega a um passo como ficheiro em /run/secrets, nomeado em secretFiles (ADR-0137 D5)"
 
@@ -22026,8 +22035,8 @@ msgstr "Pipeline '{name}', passo '{step}': o caminho de cache '{path}' tem de se
 msgid "Pipeline '{name}', step '{step}': no image — a default runner image arrives with phase F7, so every step names its image"
 msgstr "Pipeline '{name}', passo '{step}': sem imagem — uma imagem de runner por omissão chega com a fase F7, por isso cada passo nomeia a sua imagem"
 
-msgid "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run), builds one (image.build), or judges one (scan, admit, publish)"
-msgstr "Pipeline '{name}', passo '{step}': sem run — um passo corre um comando (image + run), constrói uma imagem (image.build) ou julga uma (scan, admit, publish)"
+msgid "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run), builds one (image.build), runs a container action (uses), or judges one (scan, admit, publish)"
+msgstr "Pipeline '{name}', passo '{step}': sem run — um passo corre um comando (image + run), constrói uma imagem (image.build), corre uma acção em contentor (uses), ou julga uma (scan, admit, publish)"
 
 msgid "Pipeline '{name}', step '{step}': the step's container would be named with {n} characters and a name takes at most 63 — shorten the pipeline or the step name"
 msgstr "Pipeline '{name}', passo '{step}': o contentor do passo ficaria com um nome de {n} caracteres e um nome leva no máximo 63 — encurta o nome da pipeline ou do passo"
