@@ -650,7 +650,8 @@ another GLPI version.
 
 ## Wazuh 4.14.11 — SIEM/XDR, also not an appliance
 
-`build-wazuh.sh` → `verify-wazuh.sh`. Manager, indexer, dashboard and filebeat
+[`images/wazuh/Vmfile`](../../images/wazuh/Vmfile) → `verify-wazuh.sh` (ADR-0147 D3), on the
+published `delonix-vm-base:ubuntu-24.04`. Manager, indexer, dashboard and filebeat
 on a single VM, all at 4.14.11-1 (filebeat 7.10.2-2), pinned and on *hold*. The
 repository's signing key must match the documented fingerprint, and each of the
 vendor's auxiliary artefacts is verified by sha256.
@@ -674,7 +675,7 @@ the `authd` TLS pair, the passwords (the vendor's tool; they land in
 
 Requirements: 4 vCPU and 8 GiB (the indexer's *heap* is pinned to 2 GiB).
 
-`verify-wazuh.sh` (23 checks) proves, against the disk BEFORE boot, that the
+`verify-wazuh.sh` (24 checks) proves, against the disk BEFORE boot, that the
 image carries no certificates, passwords or `authd.pass`; and, after first boot,
 that the four services are active, that the indexer listens only on loopback,
 that `admin/admin` and `wazuh/wazuh` are refused and the generated passwords
@@ -684,6 +685,9 @@ indexer. It caught three defects in the first version: the password tool only
 accepts `-au/-ap` together with `-A` (otherwise it prints the help and the first
 boot fails), the manager does not start without the `authd` TLS pair, and a
 loopback check that did not recognise `[::ffff:127.0.0.1]`.
+On the image rebuilt as a `Vmfile` (2026-12-17) it also checks that the
+`delonix` sudoers file is root's (the copied files had kept the builder's uid
+1000), and gave 24 OK and 0 failed.
 
 **Not proven:** a real agent enrolling and reporting, the browser interface, the
 vulnerability feeds (they need the internet) and cluster mode. The certificates
