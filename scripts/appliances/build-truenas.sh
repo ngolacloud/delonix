@@ -85,6 +85,17 @@ else
   echo "==> /dev/kvm not available: falling back to TCG (slow)"
   ACCEL=(-cpu max)
 fi
+# Before the ISO boots, and before 900s of waiting can be spent on it: a host
+# port already in use makes QEMU print `Could not set up host forwarding rule`
+# and CARRY ON without a forward, so the client below reaches whoever owns the
+# port instead. `free-port.sh` explains the measurement; the point here is that
+# the operator pinned this port, so a busy one is refused and never silently
+# moved -- a firewall rule or a tunnel may depend on the number.
+"$HERE/free-port.sh" --check "$PORT" || {
+  echo "   pass another: PORT=$("$HERE/free-port.sh" "$PORT" || echo 18090) $0 ${ARG:-}" >&2
+  exit 1
+}
+
 rm -f "$RAW" "$LOG" "$PIDFILE"
 qemu-img create -f qcow2 "$RAW" "${DISK_GB}G" >/dev/null
 
@@ -94,8 +105,22 @@ qemu-system-x86_64 \
   -drive file="$RAW",if=virtio,format=qcow2,cache=unsafe \
   -cdrom "$SRC_ISO" -boot d \
   -netdev "user,id=n0,hostfwd=tcp::$PORT-:8080" -device virtio-net-pci,netdev=n0 \
-  -display none -serial "file:$LOG" -no-reboot -pidfile "$PIDFILE" &
+  -display none -serial "file:$LOG" -no-reboot -pidfile "$PIDFILE" \
+  2> >(tee "$OUT/$SLUG-qemu.err" >&2) &
 QEMU_WRAP=$!
+
+# The pre-check closes the common case; this closes the rest (a bind that fails
+# for a reason a free-port test cannot see). QEMU does not exit on it, so
+# nothing else would notice.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 1
+  if grep -q 'Could not set up host forwarding rule' "$OUT/$SLUG-qemu.err" 2>/dev/null; then
+    echo "!! QEMU could not forward 127.0.0.1:$PORT into the guest -- there is no" >&2
+    echo "   forward, so the installer RPC would reach whatever else owns it." >&2
+    kill "$(cat "$PIDFILE" 2>/dev/null || echo 0)" 2>/dev/null || true
+    exit 1
+  fi
+done
 
 cleanup() {
   if [ -f "$PIDFILE" ]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; fi

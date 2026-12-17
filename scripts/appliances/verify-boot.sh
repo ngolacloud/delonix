@@ -6,6 +6,7 @@
 # on the port it is supposed to answer on — not merely watched for a login
 # prompt, which a half-configured system also reaches.
 set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
 
 # product : filename stem : guest port : path
@@ -61,8 +62,19 @@ for spec in "${CASES[@]}"; do
   fi
   for img in "${imgs[@]}"; do
   name=$(basename "$img" .qcow2)
+  # A host port that something ELSE already owns is the one way this check can
+  # report a false OK: the curl below would be answered by that owner and the
+  # guest would be recorded as serving without ever having booted. QEMU does not
+  # fail on a busy `hostfwd` -- it warns and carries on with no forward -- so
+  # nothing downstream would notice. Measured on 2026-12-17 against
+  # `build-truenas.sh`, which shares the pattern. Unlike that builder, nobody
+  # pinned this number: it is derived, so moving it is the right answer.
+  hostport=$("$HERE/free-port.sh" $((19000 + port % 1000))) || {
+    echo "SKIP $name — no free host port near $((19000 + port % 1000))"
+    continue
+  }
+  # Counted only once the port is in hand: a SKIP is not a check.
   checked=$((checked + 1))
-  hostport=$((19000 + port % 1000))
   log="$OUT/$name-boot.log"
   pidfile="$OUT/$name-boot.pid"
   # An overlay, so probing never writes into the image we are about to publish.
