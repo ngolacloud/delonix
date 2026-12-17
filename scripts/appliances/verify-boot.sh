@@ -82,7 +82,12 @@ for spec in "${CASES[@]}"; do
   rm -f "$ovl" "$log" "$pidfile"
   qemu-img create -f qcow2 -b "$img" -F qcow2 "$ovl" >/dev/null
 
-  mem=4096; [ "$name" = truenas ] && mem=6144
+  # On the STEM, not the name. `name` carries the version
+  # (`truenas-scale-25.10.5`), which the comment above this loop says outright,
+  # so `[ "$name" = truenas ]` never fired and TrueNAS was probed with 4 GiB
+  # instead of the 6 its own build asks for. A condition that cannot be true is
+  # not a condition.
+  mem=4096; [ "$stem" = truenas ] && mem=6144
   qemu-system-x86_64 "${ACCEL[@]}" -m $mem -smp 4 \
     -drive file="$ovl",if=virtio,format=qcow2 \
     -netdev "user,id=n0,hostfwd=tcp::$hostport-:$port" -device virtio-net-pci,netdev=n0 \
