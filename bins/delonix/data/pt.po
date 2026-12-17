@@ -22508,3 +22508,6 @@ msgstr "um job de um workflow que tem vários, com um nome à tua escolha"
 
 msgid "keep it: the document goes to stdout, so review it before it is applied"
 msgstr "guardá-lo: o documento sai para o stdout, por isso revê-o antes de ser aplicado"
+
+msgid "uses '{uses}' checks the source out, which a Pipeline has already done: its source: block resolves the repository and the ref and checks that commit out before the first step runs — delete the step (ADR-0137 F7)"
+msgstr "uses '{uses}' vai buscar a fonte, coisa que um Pipeline já fez: o seu bloco source: resolve o repositório e a ref e deixa esse commit no espaço de trabalho antes de o primeiro passo correr — apaga o passo (ADR-0137 F7)"

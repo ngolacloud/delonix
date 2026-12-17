@@ -5,8 +5,15 @@
   `delonix pipeline run`; the cache by the owner's addendum of 2026-12-15 below); **F3 is
   BUILT** (the timer, `pipeline status`, `suspend`, `resume`; its gate measured in the F3
   addendum below); **F4a is BUILT** (the `scan` step and the recorded refusal — the first half
-  of F4's gate, measured in the F4a addendum below); F4b (building, `admit`, `publish`, the
-  release record) and F5 to F7 are to build, with the gates below; F6 stays gated on the egress spike of objection 4. All eleven decisions are
+  of F4's gate, measured in the F4a addendum below); **F4b is BUILT** (building, `admit`,
+  `publish by digest` and the append-only release record, which by the addendum of part seven
+  ATTESTS rather than resolves); **F5 is BUILT** (`observe:`, and `observe.soak`); **F7 is BUILT**
+  and its gate is MET on real workflows (`uses: docker://` and `pipeline import`, measured in
+  parts twelve to fourteen below — 17 of this repository's own 41 CI jobs import and validate,
+  and what does not fit is named). Only **F6** is left to build, and it stays gated on the egress
+  spike of objection 4. F7 owes no code either: the **default runner image** in `mode: native` is
+  a decision about whose image, and until it is made no workflow imports as WRITTEN (measured in
+  part fourteen). All eleven decisions are
   answered: D1 to D6 and D10 decided by the owner as the design was written, and D7, D8, D9 and
   D11 confirmed by this Accept.
 - **Date:** 2026-12-14
@@ -1714,3 +1721,90 @@ Only the **default runner image** in `mode: native`. It is a decision about whic
 this repository publishes `delonix-vm-base`, `delonix-vm-appliances` and `delonix-vm-k8s`, all VM
 images, and no OCI base a step could run in — so the default would have to name somebody else's
 image. That is the owner's call, and the `no image` guard keeps saying so until it is made.
+
+## Addendum — part fourteen, F7's gate measured against real workflows (2026-12-17)
+
+F7's gate is «**a real workflow imports**, and every construct that does not fit is named rather
+than dropped». Part thirteen proved the second half on a workflow written for the purpose. This
+part measures the first half against workflows nobody wrote for it: the **eight under
+`.github/workflows/` of this repository**, 41 jobs in all, imported one job at a time.
+
+### What the first run said, and why it is the owner's question and not a defect
+
+**0 of 41 imported.** Forty refused for one single reason and the forty-first for two:
+
+```
+error[DX-1000] invalid argument: job 'fmt' runs on the hosted runner image — this engine
+has no default step image, so write `container: { image: <reference> }` on the job and
+import it again (ADR-0137 F7)
+```
+
+That is the `no image` guard doing exactly what part thirteen said it would keep doing until the
+owner names a default runner image. It is worth writing down what it costs: **a workflow as
+written imports never**, because no workflow written for a hosted runner declares a `container:`
+— the runner image is the thing the author did not have to think about. Whatever the owner
+decides, this is the measurement behind the decision, not an argument for one answer.
+
+### Behind that wall: one step, in 38 of 41 jobs
+
+With `container: { image: docker.io/library/rust:1.90 }` injected into each job — the engine's
+question answered for the sake of the measurement — **1 of 41 imported** and 38 of the remaining
+40 refused at the same place:
+
+```
+uses 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' is not a container
+action — this engine runs `uses: docker://<reference>` and nothing else; a JavaScript
+action needs a node runtime in the image and the marketplace egress a confined site has
+not got
+```
+
+Every sentence of that is true, and none of it is usable. `actions/checkout` is the most common
+step in any real workflow and it is the one step a Pipeline needs **none** of: `source:` resolves
+the repository and the ref to a commit and checks that commit out into the workspace *before the
+first step runs*. The author is not missing a node runtime. They have a step that has already
+happened.
+
+So this slice gives it its own refusal, by what the step DOES rather than by what it is built in:
+
+```
+uses 'actions/checkout@11d5…' checks the source out, which a Pipeline has already done:
+its source: block resolves the repository and the ref and checks that commit out before
+the first step runs — delete the step (ADR-0137 F7)
+```
+
+It matches `actions/checkout` at any ref and ignoring case, because any workflow that passes its
+own supply-chain gate pins the action **by digest** — a refusal that recognised only `@v4` would
+have missed all 38 of these. Other JavaScript actions keep the general refusal, which is the
+right answer for them: `actions/setup-node` really does need a node runtime. A test holds both
+arms apart, so narrowing one cannot quietly swallow the other.
+
+**It still refuses rather than drops.** Skipping the step silently was the other option and it is
+the one this ADR forbids: the author would get a document that works for a reason they were never
+told, and the next workflow construct to be «helpfully» dropped would have no principle standing
+in its way. The owner can overturn that — the honest form of the overturn is «import drops
+`actions/checkout` and says so in a line above the document», not silence.
+
+### With both answered, the gate is met
+
+`container:` declared and the checkout step deleted — the two edits the refusals themselves ask
+for, both one line — **17 of the 41 real jobs import, and all 17 pass `stack validate` (rc=0)**:
+
+| Workflow | Jobs that import |
+|---|---|
+| `ci.yml` | `fmt`, `lang`, `capability`, `cli-exec`, `folhas`, `po-coverage`, `template-vm`, `installer-split`, `arch`, `version`, `vm-image-defaults`, `actions-pinned`, `ci-coverage`, `script-tests`, `perf-probe`, `official-images` |
+| `chaos.yml` | `userns` |
+
+The 24 that still refuse name their reason, each with its job and step: 16 other JavaScript
+actions (`./.github/actions/protoc`, `Swatinem/rust-cache`, `actions/download-artifact`), 3 `env:`
+blocks (D5 — a value a step reads arrives as a file under `/run/secrets`), 3 Actions expressions,
+1 `working-directory`, 1 `strategy.matrix`. Not one was dropped.
+
+That is the gate: a real workflow imports, and what does not fit is named. **F7 is met.** What it
+still owes is unchanged and is not code — the default runner image, measured above at its full
+price: without it, zero real workflows import as written.
+
+### What this does NOT claim
+
+That the 17 would RUN. They import and validate; running them needs an image with this repo's
+toolchain in it, which is the same unmade decision. Nothing here was applied, and no workflow
+file in `.github/` was touched: every job was imported from a copy in the scratchpad.
