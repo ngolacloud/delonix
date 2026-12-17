@@ -109,6 +109,8 @@ runcmd:
     chk "GLPI's cron is installed" "[ -f /etc/cron.d/glpi ]"
     chk "native inventory is enabled in GLPI" "[ \"\$(Q \"SELECT value FROM glpi_configs WHERE context='inventory' AND name='enabled_inventory'\")\" = 1 ]"
     chk "sudoers drop-in gives delonix passwordless sudo" "grep -q 'delonix ALL=(ALL) NOPASSWD:ALL' /etc/sudoers.d/90-delonix"
+    chk "sudoers drop-in is root's and 0440 (sudo ignores it otherwise)" "[ \"\$(stat -c %u:%g:%a /etc/sudoers.d/90-delonix)\" = 0:0:440 ]"
+    chk "/etc/cron.d/glpi is root's (cron skips it otherwise)" "[ \"\$(stat -c %u:%g /etc/cron.d/glpi)\" = 0:0 ]"
 
     # the GRC Manager plugin: the pinned release, installed and active, its
     # pages served, and its public (session-less) pages off until enabled
