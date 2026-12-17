@@ -6861,6 +6861,22 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "uses": {
+          "default": null,
+          "description": "F7: a CONTAINER ACTION, `uses: docker://<reference>`.\n\nThis is a step type, not a workflow engine. The ADR says so in as many\nwords — «no compatibility with Actions is promised» — and the scheme is\nwhat draws the line: `docker://` names an OCI image, which this engine\nalready runs, while `actions/checkout@v4` names a JavaScript action that\nneeds a node runtime in the image and the marketplace egress a confined\nsite does not have. Anything that is not `docker://` is REFUSED BY NAME\nrather than resolved, because the refusal list is the honest product:\nit tells someone in ten seconds whether their workflow fits.\n\nThe reference is an ordinary step image once the scheme is off, so D8\nreaches it: a digest in `attached`, a tag tolerated in `native`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "with": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "F7: the container action's inputs, each reaching the step as\n`INPUT_<NAME>`.\n\nOnly beside `uses:`. A `with:` on any other step would be an author\nexpecting inputs to reach something that reads none.",
+          "type": "object"
         }
       },
       "required": [
