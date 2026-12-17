@@ -1487,3 +1487,125 @@ publishes `observe.soak`.
 
 F6, still gated on the egress spike, and F7. Progressive delivery with automatic abort is ADR-0143's
 third mitigation and an ADR of its own.
+
+## Addendum — part twelve, F7's container action (2026-12-17)
+
+`uses: docker://<reference>` runs, with `with:` inputs, honouring the contract those actions
+actually depend on. This is the **step type** this ADR promised, not a workflow engine: nothing
+here emulates Actions, and the parts that cannot be honoured are refused by name.
+
+### `docker://` is the line, and it is drawn at apply
+
+The scheme is the whole decision. It names an OCI image, which this engine already runs; anything
+else names a JavaScript action, which needs a node runtime in the image and the marketplace egress
+a confined site has not got. So `uses: actions/checkout@v4` is **refused, by name**, with the one
+form the engine runs — the refusal list is the honest product, and silently dropping a `uses:`
+would break guardrail #6.
+
+With the scheme off, what is left is an ordinary step reference, so **D8 reaches it**: a digest in
+`attached`, a tag tolerated in `native`.
+
+### Three more refusals, each with a subject
+
+- `with:` on a step with no `uses:` — inputs reaching something that reads none.
+- `run:`, `image:`, `scan:`, `admit:` or `publish:` beside `uses:` — a container action **is** its
+  image and runs its own entrypoint, so each of those is an author expecting something else.
+- The preflight `no image` and `no run` guards no longer reach an action, which has neither by
+  construction. It still makes a `kind: Job`, so the name rules stay on: skipping the whole step
+  there would have exempted it from the pod-name length a Job actually has to satisfy.
+
+### `command` is NOT set, and that is the feature
+
+A Pod container's `command` overrides the image ENTRYPOINT. Setting the usual `/bin/sh -c` for an
+action would have run an empty shell and exited 0 — a green step that did nothing, which is the
+worst shape a result can take.
+
+### The contract, and nothing invented beside it
+
+`GITHUB_WORKSPACE` is the workspace mount. `GITHUB_OUTPUT`, `GITHUB_ENV` and
+`GITHUB_STEP_SUMMARY` are **files**, created empty before the action starts, because an action
+appends to them and `>> "$GITHUB_OUTPUT"` on a path whose directory does not exist is a shell
+error its author never wrote. Each `with` entry arrives as `INPUT_<NAME>`.
+
+A variable this engine cannot answer honestly — `GITHUB_TOKEN`, the event context — is **absent**
+rather than empty, so an action reads "not set" instead of "set to nothing".
+
+`INPUT_<NAME>` follows `@actions/core` exactly: `getInput` computes
+`INPUT_${name.replace(/ /g, '_').toUpperCase()}`, so a SPACE becomes an underscore and a HYPHEN
+does **not**. `with: { my-input: x }` therefore has to arrive as `INPUT_MY-INPUT`, which is not a
+name a shell can export — it reaches the container through the Pod's `env`, which carries a name
+and a value and asks nothing of the shell. Matching the toolkit is the point: an action calling
+`getInput('my-input')` finds nothing under `INPUT_MY_INPUT`, and an input that silently did not
+arrive is the accepted-then-ignored shape this engine keeps removing.
+
+The three files live at `<workspace>/.delonix/action/<step>/`, inside the workspace so the step
+needs one mount and the container sees them under `GITHUB_WORKSPACE` as the hosted runner does.
+The engine reads them into the step's log and removes the whole `.delonix` directory **before** the
+workspace is hashed for the next step or copied into the cache, so a later step's checkout is
+byte-identical to the one it would have seen without the action. Measured: the step after an action
+lists `.`, `..`, `README.md` and nothing else.
+
+### Workflow commands: only what the engine can act on
+
+`::add-mask::<value>` joins the step's own secrets. An action that computes a secret says so this
+way, and a value it asked to have hidden that then appeared in the run's log would be a leak its
+author had explicitly tried to prevent. `::error::`, `::warning::` and `::notice::` are surfaced,
+because an action that reports a problem this way and exits 0 would otherwise leave a green step
+with the problem buried. `::set-output` and `::set-env` are **not** honoured: there is no
+expression language for a later step to read them with, GitHub deprecated both, and pretending
+would be the emulation this ADR refuses. Their lines stay in the log as the action wrote them.
+
+### A cache defect this slice found and closed, measured on the host
+
+A container action has no `run:`, and the step cache key was `image + run + workdir + secretFiles +
+workspace`. So two steps running the **same action image** over the same workspace keyed
+identically, whatever their inputs. Measured, before the fix, with two pipelines whose only
+difference was `with:`:
+
+```
+== step lint (cache hit) ==
+path input=.
+hyphen input=hyphen-value      ← from the OTHER pipeline's inputs
+```
+
+The second step declared no `my-input` at all and its log claimed one. `with:` is now part of the
+key — a `BTreeMap`, so the order an author wrote them in is not an input — and the same pair now
+reads:
+
+```
+== step lint (ran) ==
+path input=docs
+hyphen input=
+```
+
+### Measured
+
+`clippy` 0/0. `cmd::pipeline` 54 (48 before, 6 added), `cmd::pipeline_run` 22 (19 before, 3 added).
+`po_coverage_ratchet` ok after one rewritten pair and three new ones. `cli_context_lines`
+182500 → 183000 (measured 182653). The schema publishes `StepSpec.uses` and `StepSpec.with`.
+
+Live, on this host, with an action image whose entrypoint prints its inputs, masks a value, writes
+a notice and appends to two of the three files:
+
+```
+== step lint (ran) ==
+action running, workspace=/workspace
+path input=.
+hyphen input=hyphen-value
+::add-mask::***
+the token is ***
+[notice] the action finished
+== GITHUB_OUTPUT ==
+sha=abc123
+== GITHUB_STEP_SUMMARY ==
+built by the action
+```
+
+The mask reached a value printed **after** the command, the record keeps `local/action:1` without
+the scheme, and all four refusals answer rc=1 from `stack validate`, before any apply.
+
+### What remains of F7
+
+The **runner image as the default step image** in `mode: native` — the `no image` guard still says
+it "arrives with phase F7", and it has not — and **`delonix pipeline import`** with its refusal
+list. Both are their own slices; neither is blocked by anything in this one.

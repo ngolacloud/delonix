@@ -231,6 +231,7 @@ pub(crate) fn step_key(
     run: &str,
     workdir: &str,
     secret_files: &[String],
+    with: &BTreeMap<String, String>,
     workspace_hash: &str,
 ) -> String {
     use super::build::hash_link;
@@ -242,6 +243,14 @@ pub(crate) fn step_key(
     h = hash_link(&h, &format!("RUN:{run}"));
     h = hash_link(&h, &format!("WORKDIR:{workdir}"));
     h = hash_link(&h, &format!("SECRETS:{}", secrets.join(",")));
+    // F7: a container action has no `run:`, so WITHOUT this a cache entry is
+    // keyed by its image and the workspace alone — and two steps running the
+    // SAME action image with different `with:` inputs would key identically,
+    // making the second a cache hit that replays the first one's result. A
+    // `BTreeMap` so the order an author wrote them in cannot change the key.
+    for (key, value) in with {
+        h = hash_link(&h, &format!("WITH:{key}={value}"));
+    }
     hash_link(&h, &format!("WORKSPACE:{workspace_hash}"))
 }
 
@@ -251,6 +260,118 @@ pub(crate) fn step_key(
 /// left half-visible. A multi-line value is also searched line by line (lines
 /// of at least [`MIN_REDACTED_LINE`] bytes), because a tool that prints a key
 /// prints it a line at a time as often as whole.
+/// The directory a container action's contract files live in, inside the run's
+/// workspace. PURE.
+///
+/// Inside the workspace and not beside it, so the step needs ONE mount and the
+/// container sees the files at a path under `GITHUB_WORKSPACE` like the hosted
+/// runner does. The engine removes the whole `.delonix` directory before the
+/// workspace is hashed for the next step or copied into the cache, so the
+/// checkout a later step sees is byte-identical to the one it would have seen
+/// without the action.
+pub(crate) fn action_dir(workspace: &Path, step: &str) -> std::path::PathBuf {
+    workspace.join(".delonix").join("action").join(step)
+}
+
+/// The three files the contract names, as `<variable>` and `<file name>`.
+///
+/// `GITHUB_OUTPUT`, `GITHUB_ENV` and `GITHUB_STEP_SUMMARY` are FILES in the
+/// hosted runner, and an action appends to them; one that is missing is the
+/// difference between `>> "$GITHUB_OUTPUT"` working and the shell failing on a
+/// path with no directory. They are created empty.
+pub(crate) const ACTION_FILES: [(&str, &str); 3] = [
+    ("GITHUB_OUTPUT", "output"),
+    ("GITHUB_ENV", "env"),
+    ("GITHUB_STEP_SUMMARY", "summary"),
+];
+
+/// A workflow command an action wrote on stdout. PURE, and only the ones this
+/// engine can act on.
+///
+/// `::add-mask::<value>` is the one that MATTERS: an action that computed a
+/// secret says so this way, and the hosted runner redacts it from then on.
+/// This engine already redacts the secrets a step declared
+/// (`secretFiles`), so a mask joins that same set — a value an action asked to
+/// have hidden and that then appeared in the run's log would be a leak the
+/// author had explicitly tried to prevent.
+///
+/// `::error::`, `::warning::` and `::notice::` are SURFACED, because an action
+/// that reports a problem this way and exits 0 would otherwise leave a green
+/// step with the problem buried in the log.
+///
+/// Everything else is left in the log as the action wrote it. `::set-output`
+/// and `::set-env` are deliberately not honoured: there is no expression
+/// language for a later step to read them with, GitHub deprecated both, and
+/// pretending to honour them would be emulation (ADR-0137's «no compatibility
+/// with Actions is promised»).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    Mask(String),
+    Annotation(String, String),
+}
+
+/// Every workflow command on a step's stdout, in the order it was written.
+/// PURE.
+pub(crate) fn workflow_commands(log: &str) -> Vec<Command> {
+    log.lines()
+        .filter_map(|line| {
+            let body = line.trim().strip_prefix("::")?;
+            let (head, rest) = body.split_once("::")?;
+            // `::error file=a.rs,line=1::message` — the parameters after the
+            // name are the hosted runner's annotation positions, which this
+            // engine has nowhere to put, so the MESSAGE is kept and they are
+            // not invented into something they are not.
+            let name = head.split_once(' ').map_or(head, |(n, _)| n);
+            match name {
+                "add-mask" if !rest.is_empty() => Some(Command::Mask(rest.to_string())),
+                "error" | "warning" | "notice" => {
+                    Some(Command::Annotation(name.to_string(), rest.to_string()))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// What a container action left behind: the step's log with the contract files
+/// and its annotations appended, and the values it asked to have masked.
+///
+/// The directory is removed here and not by the caller, so there is one place
+/// that knows the files exist and one place that knows they must not outlive
+/// the step — two would be a chance for the cache to keep a path the next run
+/// does not expect.
+fn action_result(workspace: &Path, step: &str, mut log: String) -> (String, Vec<String>) {
+    let mut masks: Vec<String> = Vec::new();
+    let mut annotations = String::new();
+    for command in workflow_commands(&log) {
+        match command {
+            Command::Mask(value) => masks.push(value),
+            Command::Annotation(level, message) => {
+                annotations.push_str(&format!("[{level}] {message}\n"))
+            }
+        }
+    }
+    log.push_str(&annotations);
+    let dir = action_dir(workspace, step);
+    for (name, file) in ACTION_FILES {
+        match std::fs::read_to_string(dir.join(file)) {
+            Ok(body) if !body.trim().is_empty() => {
+                log.push_str(&format!("== {name} ==\n{body}"));
+                if !body.ends_with('\n') {
+                    log.push('\n');
+                }
+            }
+            // An empty file is the normal case and says nothing worth a line;
+            // an unreadable one is reported rather than passed over, because
+            // silence here reads as «the action wrote nothing».
+            Ok(_) => {}
+            Err(e) => log.push_str(&format!("== {name} == unreadable: {e}\n")),
+        }
+    }
+    delonix_linux::remove_tree_mapped(&workspace.join(".delonix"));
+    (log, masks)
+}
+
 pub(crate) fn redact(log: &str, secrets: &[String]) -> String {
     let mut needles: BTreeSet<&str> = BTreeSet::new();
     for s in secrets {
@@ -326,7 +447,15 @@ fn preflight(root: &Path, namespace: &str, name: &str, spec: &PipelineSpec) -> R
             // below does not reach them.
             continue;
         }
-        if s.image.is_none() {
+        // A CONTAINER ACTION names its image in the `uses:` reference, so the
+        // two guards below do not reach it: it has no `image:` by construction
+        // (writing one beside it is refused at apply) and no `run:` either,
+        // because the action's own entrypoint IS the command. It still makes a
+        // Job, so the name rules further down stay on — skipping the whole
+        // step here would have exempted it from the pod-name length that a Job
+        // actually has to satisfy.
+        let action = s.uses.is_some();
+        if !action && s.image.is_none() {
             return Err(Error::Invalid(super::po::tf(
                 "Pipeline '{name}', step '{step}': no image — a default runner image arrives with phase F7, so every step names its image",
                 &[("name", name), ("step", &s.name)],
@@ -347,9 +476,9 @@ fn preflight(root: &Path, namespace: &str, name: &str, spec: &PipelineSpec) -> R
             .as_ref()
             .and_then(super::pipeline::StepImage::build)
             .is_some();
-        if !builds && s.run.as_deref().is_none_or(|r| r.trim().is_empty()) {
+        if !action && !builds && s.run.as_deref().is_none_or(|r| r.trim().is_empty()) {
             return Err(Error::Invalid(super::po::tf(
-                "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run), builds one (image.build), or judges one (scan, admit, publish)",
+                "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run), builds one (image.build), runs a container action (uses), or judges one (scan, admit, publish)",
                 &[("name", name), ("step", &s.name)],
             )));
         }
@@ -397,14 +526,43 @@ pub(crate) fn step_job(
     let mut container = Mapping::new();
     container.insert("name".into(), STEP_MEMBER.into());
     container.insert("image".into(), image.into());
-    container.insert(
-        "command".into(),
-        Value::Sequence(vec![
-            "/bin/sh".into(),
-            "-c".into(),
-            step.run.clone().unwrap_or_default().into(),
-        ]),
-    );
+    // A CONTAINER ACTION runs its OWN entrypoint, so `command` is not set at
+    // all. That is the whole difference between a step and an action: a step is
+    // a command in an image, an action is an image that already is the command.
+    // `command` on a Pod container overrides the image ENTRYPOINT, so inserting
+    // the usual `/bin/sh -c` here would have run an empty shell and exited 0 —
+    // a green step that did nothing, the worst shape a result can take.
+    if step.uses.is_none() {
+        container.insert(
+            "command".into(),
+            Value::Sequence(vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                step.run.clone().unwrap_or_default().into(),
+            ]),
+        );
+    } else {
+        let dir = format!("{WORKSPACE_MOUNT}/.delonix/action/{}", step.name);
+        let mut env: Vec<Value> = Vec::new();
+        let mut var = |name: &str, value: String| {
+            let mut e = Mapping::new();
+            e.insert("name".into(), name.into());
+            e.insert("value".into(), value.into());
+            env.push(Value::Mapping(e));
+        };
+        // The contract those actions actually depend on, and nothing invented
+        // beside it: a variable this engine cannot answer honestly
+        // (`GITHUB_TOKEN`, the `GITHUB_*` event context) is ABSENT rather than
+        // empty, so an action reads «not set» instead of «set to nothing».
+        var("GITHUB_WORKSPACE", WORKSPACE_MOUNT.to_string());
+        for (name, file) in ACTION_FILES {
+            var(name, format!("{dir}/{file}"));
+        }
+        for (key, value) in &step.with {
+            var(&super::pipeline::input_var(key), value.clone());
+        }
+        container.insert("env".into(), Value::Sequence(env));
+    }
     container.insert("workingDir".into(), workdir.into());
     let mut mount = Mapping::new();
     mount.insert("name".into(), "workspace".into());
@@ -1660,15 +1818,23 @@ fn execute(
         // A build names the image it will MAKE; a reference names one that
         // exists. Either way the record carries a name, so a run's history
         // reads the same for both kinds of step.
-        let image = match &step.image {
-            Some(i) => match i.reference() {
+        //
+        // A CONTAINER ACTION names its image in the `uses:` reference, and the
+        // record keeps the reference WITHOUT the scheme: `docker://` says how
+        // the author spelled it, and what ran is the image. Keeping the scheme
+        // would put a string no `delonix image` command accepts in the history.
+        let image = match (&step.uses, &step.image) {
+            (Some(uses), _) => super::pipeline::container_action(uses)
+                .unwrap_or(uses.as_str())
+                .to_string(),
+            (None, Some(i)) => match i.reference() {
                 Some(r) => r.to_string(),
                 None => i
                     .build()
                     .map(|b| substitute(&b.tag, commit))
                     .unwrap_or_default(),
             },
-            None => String::new(),
+            (None, None) => String::new(),
         };
         // The record keeps what the AUTHOR wrote; what runs is the resolved
         // reference. A history that showed the id would have lost the one thing
@@ -1868,6 +2034,7 @@ fn execute(
             step.run.as_deref().unwrap_or_default(),
             &workdir,
             &step.secret_files,
+            &step.with,
             &ws_hash,
         );
 
@@ -1884,6 +2051,17 @@ fn execute(
             let paths = cache_paths(name, step)?;
             let warm = warm_dir(root, namespace, name, &step.name);
             warm_restore(&warm, workspace, &paths);
+            // The contract's three files, created EMPTY before the action
+            // starts: an action appends to them, and `>> "$GITHUB_OUTPUT"` on a
+            // path whose directory does not exist is a shell error the author
+            // never wrote.
+            if step.uses.is_some() {
+                let dir = action_dir(workspace, &step.name);
+                std::fs::create_dir_all(&dir)?;
+                for (_, file) in ACTION_FILES {
+                    std::fs::write(dir.join(file), b"")?;
+                }
+            }
             let doc = step_job(
                 namespace, name, run_id, step, &resolved, &workdir, workspace,
             )?;
@@ -1897,6 +2075,22 @@ fn execute(
                 ),
                 Err(e) => return Err(e),
                 Ok((code, raw)) => {
+                    // A container action's own account of what it did, BEFORE
+                    // the workspace is measured or copied into the cache: the
+                    // three files are read into the step's log and the whole
+                    // `.delonix` directory removed, so a later step's workspace
+                    // hash and the cache entry are the same as if the action
+                    // had never run.
+                    let (raw, masks) = match step.uses.is_some() {
+                        false => (raw, Vec::new()),
+                        true => action_result(workspace, &step.name, raw),
+                    };
+                    // `::add-mask::` joins the step's own secrets: a value the
+                    // action asked to have hidden and that then appeared in the
+                    // log would be a leak its author had explicitly tried to
+                    // prevent.
+                    let mut secrets = secrets.clone();
+                    secrets.extend(masks);
                     let redacted = redact(&raw, &secrets);
                     let over = size_limit.filter(|limit| tree_bytes(workspace) > *limit);
                     match (code, over) {
@@ -2311,6 +2505,10 @@ mod tests {
         assert_eq!(names, ["test", "build", "publish", "lint"]);
     }
 
+    fn no_with() -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+
     /// Every input that changes a step's result changes its key, and the
     /// order in which secrets are named does not.
     #[test]
@@ -2320,6 +2518,7 @@ mod tests {
             "make",
             "/workspace",
             &["a".into(), "b".into()],
+            &no_with(),
             "ws1",
         );
         assert_eq!(
@@ -2329,6 +2528,7 @@ mod tests {
                 "make",
                 "/workspace",
                 &["b".into(), "a".into()],
+                &no_with(),
                 "ws1"
             ),
             "the order of secretFiles is not an input"
@@ -2339,6 +2539,7 @@ mod tests {
                 "make",
                 "/workspace",
                 &["a".into(), "b".into()],
+                &no_with(),
                 "ws1",
             ),
             step_key(
@@ -2346,6 +2547,7 @@ mod tests {
                 "make test",
                 "/workspace",
                 &["a".into(), "b".into()],
+                &no_with(),
                 "ws1",
             ),
             step_key(
@@ -2353,14 +2555,23 @@ mod tests {
                 "make",
                 "/workspace/app",
                 &["a".into(), "b".into()],
+                &no_with(),
                 "ws1",
             ),
-            step_key("img1", "make", "/workspace", &["a".into()], "ws1"),
+            step_key(
+                "img1",
+                "make",
+                "/workspace",
+                &["a".into()],
+                &no_with(),
+                "ws1",
+            ),
             step_key(
                 "img1",
                 "make",
                 "/workspace",
                 &["a".into(), "b".into()],
+                &no_with(),
                 "ws2",
             ),
         ] {
@@ -2372,7 +2583,7 @@ mod tests {
     #[test]
     fn the_key_starts_from_the_pipeline_format_not_the_builds() {
         use super::super::build::{hash_link, layers};
-        let k = step_key("i", "r", "/workspace", &[], "w");
+        let k = step_key("i", "r", "/workspace", &[], &no_with(), "w");
         let from_build = hash_link(&hash_link("", layers::CACHE_FORMAT), "IMAGE:i");
         assert_ne!(
             hash_link("", CACHE_FORMAT),
@@ -2443,6 +2654,105 @@ mod tests {
         let pod = super::super::job::lower_job(&doc).unwrap();
         assert_eq!(pod.kind, k::POD);
         assert_eq!(pod.spec["restartPolicy"].as_str(), Some("Never"));
+    }
+
+    /// A container action is an image that already IS the command. `command` on
+    /// a Pod container overrides the image ENTRYPOINT, so setting it here would
+    /// have run an empty shell and exited 0 — a green step that did nothing.
+    #[test]
+    fn a_container_action_runs_its_own_entrypoint_with_the_contract() {
+        let s = &steps(
+            "[{ name: lint, uses: 'docker://ghcr.io/org/linter@sha256:ab', with: { path: ., 'my-input': x, 'two words': y } }]",
+        )[0];
+        let doc = step_job(
+            "prod",
+            "web",
+            "ab12cd34",
+            s,
+            "ghcr.io/org/linter@sha256:ab",
+            "/workspace",
+            Path::new("/w"),
+        )
+        .unwrap();
+        let c = &doc.spec["containers"][0];
+        assert!(
+            c.get("command").is_none(),
+            "the action's own entrypoint runs: {c:?}"
+        );
+        let env: std::collections::BTreeMap<&str, &str> = c["env"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|e| (e["name"].as_str().unwrap(), e["value"].as_str().unwrap()))
+            .collect();
+        assert_eq!(env["GITHUB_WORKSPACE"], "/workspace");
+        assert_eq!(
+            env["GITHUB_OUTPUT"],
+            "/workspace/.delonix/action/lint/output"
+        );
+        assert_eq!(env["GITHUB_ENV"], "/workspace/.delonix/action/lint/env");
+        assert_eq!(
+            env["GITHUB_STEP_SUMMARY"],
+            "/workspace/.delonix/action/lint/summary"
+        );
+        assert_eq!(env["INPUT_PATH"], ".");
+        assert_eq!(env["INPUT_MY-INPUT"], "x", "the toolkit keeps the hyphen");
+        assert_eq!(env["INPUT_TWO_WORDS"], "y", "and turns a space into one");
+        // Nothing invented beside the contract: a variable this engine cannot
+        // answer honestly is ABSENT, so an action reads «not set» rather than
+        // «set to nothing».
+        for absent in ["GITHUB_TOKEN", "GITHUB_SHA", "GITHUB_REPOSITORY"] {
+            assert!(!env.contains_key(absent), "{absent} must not be invented");
+        }
+    }
+
+    /// Only the commands this engine can act on, and the rest left in the log
+    /// as the action wrote them.
+    #[test]
+    fn only_the_workflow_commands_this_engine_can_honour_are_read() {
+        let log = concat!(
+            "::add-mask::s3cr3t\n",
+            "::error file=src/a.rs,line=12::build broke\n",
+            "::warning::deprecated\n",
+            "::notice::done\n",
+            "::set-output name=sha::abc\n",
+            "::group::details\n",
+            "plain output\n",
+        );
+        assert_eq!(
+            workflow_commands(log),
+            vec![
+                Command::Mask("s3cr3t".into()),
+                // The annotation's file/line parameters have nowhere to go in
+                // this engine, so the MESSAGE is kept and they are not invented
+                // into something they are not.
+                Command::Annotation("error".into(), "build broke".into()),
+                Command::Annotation("warning".into(), "deprecated".into()),
+                Command::Annotation("notice".into(), "done".into()),
+            ],
+            "set-output and group are not honoured, and plain output is not a command"
+        );
+    }
+
+    /// A container action has no `run:`, so without `with:` in the key two
+    /// steps running the SAME action image over the same workspace key
+    /// identically — and the second would be a cache hit replaying the first
+    /// one's result under different inputs.
+    #[test]
+    fn two_actions_with_different_inputs_do_not_share_a_cache_entry() {
+        let one = BTreeMap::from([("path".to_string(), "src".to_string())]);
+        let two = BTreeMap::from([("path".to_string(), "docs".to_string())]);
+        assert_ne!(
+            step_key("img", "", "/workspace", &[], &one, "ws"),
+            step_key("img", "", "/workspace", &[], &two, "ws"),
+        );
+        // And the order an author wrote them in is not an input.
+        let a = BTreeMap::from([("a".to_string(), "1".to_string()), ("b".into(), "2".into())]);
+        let b = BTreeMap::from([("b".to_string(), "2".to_string()), ("a".into(), "1".into())]);
+        assert_eq!(
+            step_key("img", "", "/workspace", &[], &a, "ws"),
+            step_key("img", "", "/workspace", &[], &b, "ws"),
+        );
     }
 
     /// `source.path` moves where a step starts; `.` is the root.

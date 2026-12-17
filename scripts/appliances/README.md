@@ -179,6 +179,25 @@ Every account above also works on the console. The ports are not a guess: they
 are the `CASES` table of `verify-boot.sh`, which is the port each image was
 proved to answer on before it was published.
 
+**The host port is checked before a guest boots** (`free-port.sh`). QEMU's
+`hostfwd=tcp::P-:G` does **not** fail when `P` is already taken: it prints
+`Could not set up host forwarding rule` and carries on with no forward, so
+everything after it reaches whoever already owns `P`. That cost two different
+lies, both measured on 2026-12-17 on a machine where `device-sentinel` held
+18080:
+
+- `build-truenas.sh` booted anyway and spent its whole 900s installer timeout
+  before failing with `InvalidStatus(404)` — the 404 was the *other* service
+  answering. The cause was knowable at second zero. It now refuses a busy
+  `PORT` up front and names who holds it, and it also watches QEMU's own stderr
+  for the forwarding warning, which QEMU does not exit on. The number is
+  **refused, never moved**: an operator who pinned `PORT` may have a firewall
+  rule on it.
+- `verify-boot.sh` decides an appliance serves by curling its host port, so a
+  busy port owned by anything that answers is a **false OK** — a pass with no
+  guest. Its port is derived, not pinned, so there it is moved to the first
+  free one, and an image whose port cannot be found is a `SKIP`, not a check.
+
 **OPNsense does not answer on the WAN, by design.** Its web UI listens on the
 LAN interface (`vtnet0`, `192.168.1.1/24`) while the WAN takes DHCP, so a probe
 from the WAN side is refused — that is a firewall behaving correctly, not a

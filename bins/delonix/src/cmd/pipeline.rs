@@ -183,6 +183,52 @@ pub(crate) struct StepSpec {
     /// no digest, so there is nothing for the name to stand for.
     #[serde(default)]
     pub(crate) produces: Option<String>,
+    /// F7: a CONTAINER ACTION, `uses: docker://<reference>`.
+    ///
+    /// This is a step type, not a workflow engine. The ADR says so in as many
+    /// words — «no compatibility with Actions is promised» — and the scheme is
+    /// what draws the line: `docker://` names an OCI image, which this engine
+    /// already runs, while `actions/checkout@v4` names a JavaScript action that
+    /// needs a node runtime in the image and the marketplace egress a confined
+    /// site does not have. Anything that is not `docker://` is REFUSED BY NAME
+    /// rather than resolved, because the refusal list is the honest product:
+    /// it tells someone in ten seconds whether their workflow fits.
+    ///
+    /// The reference is an ordinary step image once the scheme is off, so D8
+    /// reaches it: a digest in `attached`, a tag tolerated in `native`.
+    #[serde(default)]
+    pub(crate) uses: Option<String>,
+    /// F7: the container action's inputs, each reaching the step as
+    /// `INPUT_<NAME>`.
+    ///
+    /// Only beside `uses:`. A `with:` on any other step would be an author
+    /// expecting inputs to reach something that reads none.
+    #[serde(default)]
+    pub(crate) with: BTreeMap<String, String>,
+}
+
+/// The scheme that makes a `uses:` a container action.
+pub(crate) const USES_SCHEME: &str = "docker://";
+
+/// The image reference inside `uses: docker://<reference>`, or `None` when the
+/// text is not that shape. PURE.
+pub(crate) fn container_action(uses: &str) -> Option<&str> {
+    let reference = uses.strip_prefix(USES_SCHEME)?;
+    (!reference.is_empty()).then_some(reference)
+}
+
+/// The variable a container action reads one input from. PURE.
+///
+/// `@actions/core`'s `getInput` computes `INPUT_${name.replace(/ /g, '_')
+/// .toUpperCase()}`, so a SPACE becomes an underscore and a HYPHEN does not:
+/// `with: { my-input: x }` has to arrive as `INPUT_MY-INPUT`, which is not a
+/// name a shell can export. Matching the toolkit is the point — an action
+/// calling `getInput('my-input')` finds nothing under `INPUT_MY_INPUT`, and a
+/// step whose input silently did not arrive is the accepted-then-ignored shape
+/// this engine keeps removing. The variable reaches the container through the
+/// Pod's `env`, which carries a name and a value and asks nothing of the shell.
+pub(crate) fn input_var(name: &str) -> String {
+    format!("INPUT_{}", name.replace(' ', "_").to_uppercase())
 }
 
 /// The suffix that makes a token a reference to a produced artefact.
@@ -1112,6 +1158,53 @@ pub(crate) fn validate(name: &str, spec: &PipelineSpec) -> Result<()> {
                 "Pipeline '{name}', step '{step}': secretEnv is refused — a secret reaches a step as a file under /run/secrets, named in secretFiles (ADR-0137 D5)",
                 &[("name", name), ("step", &s.name)],
             )));
+        }
+
+        // F7 — a container action. The refusal list IS the product here: the
+        // ADR promises no Actions compatibility, so every construct this
+        // cannot honour is named rather than dropped (guardrail #6).
+        match (&s.uses, s.with.is_empty()) {
+            (None, false) => {
+                return Err(invalid(super::po::tf(
+                    "Pipeline '{name}', step '{step}': with: is the inputs of a container action — this step has no uses: to give them to (ADR-0137 F7)",
+                    &[("name", name), ("step", &s.name)],
+                )));
+            }
+            (Some(uses), _) => {
+                let Some(reference) = container_action(uses) else {
+                    return Err(invalid(super::po::tf(
+                        "Pipeline '{name}', step '{step}': uses '{uses}' is not a container action — this engine runs `uses: docker://<reference>` and nothing else; a JavaScript action needs a node runtime in the image and the marketplace egress a confined site has not got (ADR-0137 F7)",
+                        &[("name", name), ("step", &s.name), ("uses", uses)],
+                    )));
+                };
+                // A container action IS its image and runs its own entrypoint,
+                // so the two fields that would say otherwise are refused: an
+                // author who wrote `run:` beside `uses:` believed their command
+                // would replace it, and one who wrote `image:` believed the
+                // action would run somewhere else.
+                let extra = [
+                    ("image", s.image.is_some()),
+                    ("run", s.run.is_some()),
+                    ("scan", s.scan.is_some()),
+                    ("admit", s.admit.is_some()),
+                    ("publish", s.publish.is_some()),
+                ];
+                if let Some((field, _)) = extra.iter().find(|(_, set)| *set) {
+                    return Err(invalid(super::po::tf(
+                        "Pipeline '{name}', step '{step}': a container action runs its own entrypoint — drop '{field}' (its image is the uses: reference)",
+                        &[("name", name), ("step", &s.name), ("field", field)],
+                    )));
+                }
+                // D8 reaches it like any other step reference: with the scheme
+                // off, what is left is an image this node has to resolve.
+                if spec.mode == Mode::Attached && !reference.contains("@sha256:") {
+                    return Err(invalid(super::po::tf(
+                        "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)",
+                        &[("name", name), ("step", &s.name), ("image", reference)],
+                    )));
+                }
+            }
+            (None, true) => {}
         }
 
         // F4a — a scan step runs nothing, so what only a running step reads is
@@ -2713,6 +2806,117 @@ mod tests {
         spec_of_yaml(&format!(
             "  mode: native\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: {steps}\n  propose: {{ to: GitOpsSource/production }}\n"
         ))
+    }
+
+    /// `docker://` is the line between a step type and a workflow engine. The
+    /// scheme names an OCI image this engine already runs; everything else
+    /// names something it refuses by name.
+    #[test]
+    fn a_container_action_is_the_reference_behind_the_scheme() {
+        assert_eq!(
+            container_action("docker://ghcr.io/org/linter@sha256:ab"),
+            Some("ghcr.io/org/linter@sha256:ab")
+        );
+        assert_eq!(container_action("docker://alpine:3"), Some("alpine:3"));
+        for not in [
+            "docker://",
+            "actions/checkout@v4",
+            "./.github/actions/x",
+            "",
+        ] {
+            assert_eq!(container_action(not), None, "{not}");
+        }
+    }
+
+    /// `@actions/core`'s `getInput` is `INPUT_${name.replace(/ /g, '_')
+    /// .toUpperCase()}`: a SPACE becomes an underscore and a HYPHEN does not.
+    /// Matching it is the point — `getInput('my-input')` reads
+    /// `INPUT_MY-INPUT`, and an action whose input silently did not arrive is
+    /// worse than one that was refused.
+    #[test]
+    fn an_input_reaches_the_action_under_the_name_the_toolkit_computes() {
+        assert_eq!(input_var("path"), "INPUT_PATH");
+        assert_eq!(input_var("my-input"), "INPUT_MY-INPUT");
+        assert_eq!(input_var("two words"), "INPUT_TWO_WORDS");
+        assert_eq!(input_var("MiXeD"), "INPUT_MIXED");
+    }
+
+    /// `uses:` that is not a container action is refused BY NAME, with the one
+    /// form this engine runs — the refusal list is the product (ADR-0137 F7).
+    #[test]
+    fn a_javascript_action_is_refused_by_name() {
+        for uses in [
+            "actions/checkout@v4",
+            "./.github/actions/build",
+            "docker://",
+        ] {
+            let e = steps_of(&format!("[{{ name: a, uses: '{uses}' }}]"))
+                .and_then(|s| validate("web", &s))
+                .expect_err(uses)
+                .to_string();
+            assert!(e.contains("not a container action"), "{uses}: {e}");
+            assert!(e.contains("docker://"), "names the form it runs: {e}");
+            assert!(e.contains(uses), "names what was written: {e}");
+        }
+    }
+
+    /// A container action IS its image and runs its own entrypoint, so a field
+    /// that says otherwise is refused: an author who wrote `run:` beside
+    /// `uses:` believed their command would replace it.
+    #[test]
+    fn a_field_that_contradicts_the_action_is_refused_by_name() {
+        let action = "uses: 'docker://alpine:3'";
+        for (field, extra) in [
+            ("run", "run: make"),
+            ("image", "image: alpine:3"),
+            ("scan", "scan: { image: 'web:1' }"),
+            (
+                "publish",
+                "publish: { image: 'web:1', to: 'r/w:1', by: digest }",
+            ),
+        ] {
+            let e = steps_of(&format!("[{{ name: a, {action}, {extra} }}]"))
+                .and_then(|s| validate("web", &s))
+                .expect_err(field)
+                .to_string();
+            assert!(e.contains("runs its own entrypoint"), "{field}: {e}");
+            assert!(e.contains(field), "names the field: {e}");
+        }
+    }
+
+    /// `with:` is the inputs of an action. On a step with no `uses:` it reaches
+    /// something that reads none, so it is refused rather than ignored.
+    #[test]
+    fn inputs_without_an_action_are_refused_by_name() {
+        let e = steps_of("[{ name: a, image: alpine:3, run: make, with: { path: . } }]")
+            .and_then(|s| validate("web", &s))
+            .expect_err("with without uses")
+            .to_string();
+        assert!(e.contains("has no uses:"), "{e}");
+    }
+
+    /// D8 reaches the action's reference like any other: with the scheme off,
+    /// what is left is an image this node has to resolve.
+    #[test]
+    fn an_attached_action_needs_a_digest_like_every_other_reference() {
+        let attached = |step: &str| {
+            spec_of_yaml(&format!(
+                "  mode: attached\n  source: {{ url: 'file:///r', ref: refs/heads/main }}\n  steps: [{step}]\n  propose: {{ to: GitOpsSource/production }}\n"
+            ))
+            .and_then(|s| validate("web", &s))
+        };
+        let e = attached("{ name: a, uses: 'docker://ghcr.io/org/linter:v1' }")
+            .expect_err("a tag in attached")
+            .to_string();
+        assert!(e.contains("requires an image digest"), "{e}");
+        assert!(
+            e.contains("ghcr.io/org/linter:v1"),
+            "without the scheme: {e}"
+        );
+        assert!(
+            attached("{ name: a, uses: 'docker://ghcr.io/org/linter@sha256:abc' }").is_ok(),
+            "a digest is accepted"
+        );
     }
 
     /// The form of `produces:` and of a reference to it. `<name>@${digest}` is
