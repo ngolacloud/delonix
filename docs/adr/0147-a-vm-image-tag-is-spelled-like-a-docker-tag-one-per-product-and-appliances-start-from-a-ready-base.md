@@ -17,7 +17,18 @@
   made on first boot, and `verify-glpi.sh` passed 74/0 on two VMs from one image, which ended
   with different database passwords. It is published as `glpi-11.0.9`
   (`sha256:bb67c49ddf68…`, 413.5 MiB against 0.73 GiB before), and the old digest is deleted.
-  T4–T5 are still to do.
+  **T4 done for three of four (2026-12-17):** carbonio (#1561), monitoring (#1562) and wazuh
+  (#1563) are Vmfiles `FROM ubuntu:24.04`, each verified and published over its tag with the
+  old digest deleted: carbonio 58/0 (2.21 GiB), monitoring 40/0 on two VMs (1.29 GiB, and it no
+  longer ships a password: databases and the login are made on first boot), wazuh 24/0
+  (2.03 GiB). The rebuilds found that a Vmfile `COPY` kept the builder's uid 1000, so sudo
+  ignored the copied sudoers file; the engine now copies as `0:0` (#1557) and glpi was rebuilt
+  and republished with it (#1560, 78/0).
+  **OpenStack waits for the owner:** kolla's `bootstrap-servers` and its ~20 GiB `pull` need
+  systemd and dockerd running, which a Vmfile step (virt-customize) does not have. It can keep a
+  builder VM started from the published base, or move the pull to first boot, which changes
+  what the image is (it would no longer boot without the internet).
+  T5 is still to do.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0147, measured 2026-12-16 against every local and remote ref, every worktree and
