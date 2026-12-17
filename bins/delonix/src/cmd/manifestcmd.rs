@@ -70,7 +70,7 @@ pub enum ManifestCmd {
 pub fn run(action: ManifestCmd) -> Result<()> {
     match action {
         ManifestCmd::Validate { file, strict } => {
-            super::stack::run(super::stack::StackCmd::Validate { file, strict })
+            super::stack::validate_as("manifest validate", file, strict)
         }
         // The renderer `apply --dry-run` prints with, and only that: the
         // dry-run goes on to plan against the machine and refuse what the

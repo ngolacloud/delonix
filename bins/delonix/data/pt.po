@@ -3809,8 +3809,8 @@ msgstr "stack apply abortado: {n} referência(s) por resolver (corrige o manifes
 msgid "Fail (exit != 0) when a field was ignored, instead of only warning about it — for CI."
 msgstr "Falha (exit != 0) quando um campo foi ignorado, em vez de apenas avisar — para CI."
 
-msgid "stack validate: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)"
-msgstr "stack validate: {n} documento(s), todas as referências resolvidas — mas {w} campo(s) foram ignorados (ver os avisos acima)"
+msgid "{cmd}: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)"
+msgstr "{cmd}: {n} documento(s), todas as referências resolvidas — mas {w} campo(s) foram ignorados (ver os avisos acima)"
 
 msgid "{w} ignored field(s) — refused by --strict"
 msgstr "{w} campo(s) ignorado(s) — recusado por --strict"
@@ -3821,8 +3821,8 @@ msgstr "a descompactar a imagem"
 msgid "{n} layer(s) in {t}"
 msgstr "{n} camada(s) em {t}"
 
-msgid "stack validate: OK — {n} document(s), all references resolved"
-msgstr "stack validate: OK — {n} documento(s), todas as referências resolvidas"
+msgid "{cmd}: OK — {n} document(s), all references resolved"
+msgstr "{cmd}: OK — {n} documento(s), todas as referências resolvidas"
 
 msgid "{n} unresolved reference(s)"
 msgstr "{n} referência(s) por resolver"
@@ -22346,6 +22346,12 @@ msgstr "{id}: este nó não tem registo de release para {digest} — não sabe d
 
 msgid "gitops: commit {commit} refused — {n} image(s) this node cannot attest, nothing was applied"
 msgstr "gitops: commit {commit} recusado — {n} imagem(ns) que este nó não consegue atestar, nada foi aplicado"
+
+msgid "{kind} '{name}': unknown field '{key}' at the top of the document (check the spelling)"
+msgstr "{kind} '{name}': campo desconhecido '{key}' no topo do documento (verifique a grafia)"
+
+msgid "{kind} '{name}': unknown field '{key}' in metadata (check the spelling)"
+msgstr "{kind} '{name}': campo desconhecido '{key}' em metadata (verifique a grafia)"
 
 msgid "Pipeline '{name}', step '{step}': produces '{produces}', but the step does not build an image — only a build makes a digest for a name to stand for (ADR-0137 F4b)"
 msgstr "Pipeline '{name}', passo '{step}': produces '{produces}', mas o passo não constrói nenhuma imagem — só uma construção faz um digest para um nome representar (ADR-0137 F4b)"
