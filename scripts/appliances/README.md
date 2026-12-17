@@ -450,7 +450,8 @@ not exercised here.
 
 ## Carbonio CE — the mail image, and why it is not Zimbra
 
-`build-carbonio.sh` builds the open-source mail and collaboration server that
+[`images/carbonio/Vmfile`](../../images/carbonio/Vmfile) → `verify-carbonio.sh` (ADR-0147 D3). It
+builds, on the published `delonix-vm-base:ubuntu-24.04`, the open-source mail and collaboration server that
 Zextras maintains as the successor of Zimbra OSE. It replaces the Zimbra image
 that was asked for, for three facts found while researching it: Zimbra OSE has no
 official binary for Ubuntu 24.04 (the only one is a third party's, behind a
@@ -541,7 +542,8 @@ password file and changing nothing on a second run; and — read from the disk
 *before* boot, because cloud-init renames the guest by then — that the image does
 not carry the build VM's hostname. That last check exists because the first
 version of it could not fail: it passed against an image that still said
-`carbonio-build`. **It does not prove that `carbonio-bootstrap` completes, that
+`carbonio-build`. On the image rebuilt as a `Vmfile` (2026-12-16) it gave 58 OK
+and 0 failed. **It does not prove that `carbonio-bootstrap` completes, that
 mail flows, or that the web client and admin panel work.** Those need a real
 deployment with an FQDN and 16 GiB, and the verifier prints that instead of a
 bare "passed".

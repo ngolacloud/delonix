@@ -1,0 +1,91 @@
+# Vmfile — Carbonio CE 26.9.0 (mail and collaboration), pre-bootstrap, on
+# Ubuntu 24.04 (ADR-0147 D3).
+#
+#   delonix vm image build -f images/carbonio/vm.yaml
+#
+# It starts FROM the published base (`delonix-vm-base:ubuntu-24.04`, pulled once
+# and reused, never rebuilt for this image) and adds only Carbonio's packages and
+# files.
+#
+# What it builds is deliberately PRE-bootstrap. `carbonio-bootstrap` asks for the
+# machine's FQDN, its address, the mail domain and the admin password, and none
+# of those can be known here. The image carries what does not depend on the
+# machine: the pinned packages, PostgreSQL 16, the repository and its verified
+# key. It stops where the vendor's guide starts to need facts about the target,
+# and `carbonio-finish-install` does the rest on the VM, with no prompt.
+#
+# Pinned. carbonio-pins.txt was read off repo.zextras.io/release/ubuntu/dists/noble
+# on 2026-12-05: every one of the 37 packages the vendor's manual-installation
+# guide names, at the newest version it served that day. The guide's page
+# reports Carbonio CE 26.9.0. A version bump changes carbonio-pins.txt, the
+# release passed to carbonio-image-record below and `tag:` in vm.yaml.
+
+FROM ubuntu:24.04
+SIZE 50G
+VCPUS 4
+MEMORY 16G
+
+# ── the packages ──────────────────────────────────────────────────────────
+# apt retries a failed download; the archive's mirrors sync in place, and a
+# fetch during a sync gets a file of the wrong size (measured on the glpi build).
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99delonix-retries
+INSTALL curl gnupg ca-certificates openssl python3
+
+# ── the vendor's signing key, and proof it is THE key. The guide fetches it
+# from a public keyserver by fingerprint; a keyserver is not an authority, so
+# the fingerprint is compared against the one the vendor documents. ───────
+RUN curl -fsSL --retry 5 -m 120 -o /tmp/zextras.key 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x5dc7680bc4378c471a7fa80f52fd40243e584a21' \
+ && GOT=$(gpg --show-keys --with-colons /tmp/zextras.key | awk -F: '/^fpr/{print $10; exit}') \
+ && { [ "$GOT" = 5DC7680BC4378C471A7FA80F52FD40243E584A21 ] || { echo "Zextras key fingerprint is $GOT"; exit 1; }; } \
+ && gpg --dearmor < /tmp/zextras.key > /usr/share/keyrings/zextras.gpg \
+ && chmod 644 /usr/share/keyrings/zextras.gpg && rm -f /tmp/zextras.key \
+ && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/zextras.gpg] https://repo.zextras.io/release/ubuntu noble main" > /etc/apt/sources.list.d/zextras.list
+
+# ── PostgreSQL 16 from the Ubuntu archive. The vendor's guide adds the PGDG
+# repository for the same major version; Noble already ships 16, so this drops
+# one third-party trust root for the same database. ───────────────────────
+INSTALL postgresql-16
+RUN systemctl enable postgresql
+
+# ── Carbonio CE: every package pinned, then held, so an unattended upgrade
+# cannot move a component past the schema its database bootstrap expects ──
+COPY carbonio-pins.txt /usr/share/delonix/carbonio/carbonio-pins.txt
+RUN export DEBIAN_FRONTEND=noninteractive && apt-get update \
+ && apt-get install -y $(cat /usr/share/delonix/carbonio/carbonio-pins.txt) \
+ && apt-mark hold $(cut -d= -f1 /usr/share/delonix/carbonio/carbonio-pins.txt)
+
+# ── amavisd (carbonio-mailthreat, the anti-virus/anti-spam hook in the mail
+# path) needs two Perl modules the vendor packages do not pull in on Ubuntu
+# 24.04. Measured on a bootstrapped VM: without them every amavis-services
+# child dies at once and no message is scanned. Unix::Syslog is packaged;
+# ZMQ::LibZMQ3 was dropped from Ubuntu, so it is built from CPAN here and the
+# build tools are removed again. ──────────────────────────────────────────
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && apt-get install -y libunix-syslog-perl libzmq5 libzmq3-dev build-essential cpanminus \
+ && apt-mark manual libzmq5 libunix-syslog-perl \
+ && cpanm --notest ZMQ::LibZMQ3 \
+ && perl -MZMQ::LibZMQ3 -MUnix::Syslog -e 'print "amavis perl modules OK\n"' \
+ && apt-get purge -y build-essential cpanminus libzmq3-dev \
+ && apt-get autoremove -y --purge \
+ && perl -MZMQ::LibZMQ3 -MUnix::Syslog -e 'print "amavis perl modules still OK\n"' \
+ && rm -rf /root/.cpanm
+
+# The vendor's guide wants the video server enabled; it needs the host's public
+# IP in janus.jcfg, which is a fact of the target. Left for after bootstrap.
+RUN systemctl disable carbonio-videoserver.service 2>/dev/null || true
+
+# ── the files that come from this folder ──────────────────────────────────
+COPY 90-delonix /etc/sudoers.d/90-delonix
+COPY carbonio-prepare-db /usr/local/sbin/carbonio-prepare-db
+COPY carbonio-finish-install /usr/local/sbin/carbonio-finish-install
+COPY carbonio-image-record /tmp/carbonio-image-record
+# root owns what COPY brought in: an older `delonix` keeps the builder's uid,
+# and sudo then ignores a sudoers file it does not own (measured 2026-12-16).
+RUN chown root:root /etc/sudoers.d/90-delonix /usr/local/sbin/carbonio-prepare-db /usr/local/sbin/carbonio-finish-install /usr/share/delonix/carbonio/carbonio-pins.txt \
+ && chmod 0440 /etc/sudoers.d/90-delonix \
+ && chmod 0755 /usr/local/sbin/carbonio-prepare-db /usr/local/sbin/carbonio-finish-install \
+ && chmod 0644 /usr/share/delonix/carbonio/carbonio-pins.txt
+
+# ── the record of what is in the image, read from the installed packages ──
+RUN bash /tmp/carbonio-image-record 26.9.0 && rm -f /tmp/carbonio-image-record \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*

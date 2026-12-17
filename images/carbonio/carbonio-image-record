@@ -1,0 +1,27 @@
+#!/bin/bash
+# Writes /etc/delonix/carbonio-image.json: what a clone actually has, read from
+# the installed packages rather than repeated from the recipe. Run once by the
+# Vmfile, then removed.
+set -euo pipefail
+PINS=/usr/share/delonix/carbonio/carbonio-pins.txt
+mkdir -p /etc/delonix
+{
+  echo "{"
+  echo "  \"carbonio_ce_release\": \"$1\","
+  echo "  \"state\": \"pre-bootstrap\","
+  echo "  \"amavis_perl_modules\": \"Unix::Syslog $(dpkg-query -W -f='${Version}' libunix-syslog-perl), ZMQ::LibZMQ3 $(perl -MZMQ::LibZMQ3 -e 'print $ZMQ::LibZMQ3::VERSION')\","
+  echo "  \"postgresql\": \"$(dpkg-query -W -f='${Version}' postgresql-16)\","
+  echo "  \"base\": \"delonix-vm-base:ubuntu-24.04\","
+  echo "  \"packages\": {"
+  first=1
+  for p in $(cut -d= -f1 "$PINS"); do
+    [ $first = 1 ] || echo ","
+    first=0
+    printf '    "%s": "%s"' "$p" "$(dpkg-query -W -f='${Version}' "$p")"
+  done
+  echo
+  echo "  }"
+  echo "}"
+} > /etc/delonix/carbonio-image.json
+python3 -c "import json;json.load(open('/etc/delonix/carbonio-image.json'))"
+dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' | sort > /usr/share/delonix-packages.tsv
