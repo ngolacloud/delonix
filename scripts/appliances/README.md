@@ -58,6 +58,9 @@ have.
 
 # Prove they serve something, not merely that they boot
 ./verify-boot.sh
+
+# TrueNAS: boot it with a data disk and create the pool the provider needs
+./verify-truenas.sh
 ```
 
 Needs `qemu-system-x86_64` with KVM, `qemu-img`, `xorriso`, `curl`, `python3`.
@@ -812,3 +815,75 @@ the client.
 survives a disk this cluster does not have. Nor multi-node clustering, nor
 RBD/CephFS (ADR-0081 covers those), nor a delonix node driving the cluster from
 outside the VM, which needs the bundle copied onto that node.
+
+## TrueNAS SCALE — the data pool `kind: Volume` needs
+
+`build-truenas.sh` installs the OS and stops there, which is right: a ZFS data
+pool lives on a data disk, and the image is one disk, the boot disk. So a fresh
+appliance has **no pool at all** — and `crates/providers/delonix-provider-truenas`
+writes datasets under one. Until 2026-12-18 nothing in this repo created it, so
+that crate's live test (`tests/live.rs`, which asks for a pool named `tank`)
+could only ever be listed as `ignored`.
+
+```bash
+# boot the image with a data disk, create `tank`, prove it
+./verify-truenas.sh                        # finds the image in $PWD or the engine's store
+DELONIX_LIVE_TEST=1 ./verify-truenas.sh    # and run the provider's live test against it
+
+# or against an appliance already running somewhere
+TRUENAS_PASSWORD=... ./truenas_pool.py https://10.0.0.5 tank DLX-DATA-0001
+```
+
+### Measured on TrueNAS SCALE 25.10.5, 2026-12-18
+
+- **`/api/v2.0` is alive in 25.10**, and answers `401` before credentials. That
+  matters beyond the pool: the provider crate speaks that same REST API, so had
+  it been removed in this release the live test would fail with or without a
+  pool. It was not.
+- **`/disk/get_unused` is gone** (HTTP 404). `/disk` is not, so candidate disks
+  are filtered client-side.
+- **The API comes up ~90–210s after power-on** — four runs on this host, the
+  spread tracking how busy it was. The web UI answers on :80 at around ~100s, so
+  a check that waits for :80 and then calls the API is racing.
+- **Creating the pool takes ~15s** on one 8 GiB virtio disk, reported as a
+  middleware job, and yields `tank` `ONLINE`, healthy, 8 053 063 680 bytes,
+  mounted at `/mnt/tank`.
+- **`pool.create` refuses disks with duplicate serials**, and two plain
+  `-drive if=virtio` disks both report none:
+
+  ```text
+  [EINVAL] pool_create.topology: Disks have duplicate serial numbers: None (vda, vdb)
+  ```
+
+  There is an `allow_duplicate_serials` override. **We do not use it**: that
+  guard is how the NAS stops you striping across one physical disk it saw
+  twice. `verify-truenas.sh` stamps real serials instead
+  (`-device virtio-blk-pci,serial=DLX-DATA-0001`), measured to satisfy the guard
+  with it still armed, and `truenas_pool.py` then selects the data disk **by
+  serial** — never by device name, which depends on enumeration order.
+- **The boot disk is excluded by the NAS's own answer** (`/boot/get_disks`),
+  not by assuming it is called `vda`. `verify-truenas.sh` proves that refusal
+  fires rather than trusting it.
+- **This appliance writes nothing to the serial port** — the install leaves the
+  console on tty0 — so `truenas-verify-serial.log` is empty by design and a
+  failure is diagnosed from the API. `verify-boot.sh` prints "Last serial" on
+  failure, which for this product will always be blank.
+
+### What the run proves
+
+`DELONIX_LIVE_TEST=1 ./verify-truenas.sh` on 2026-12-18: **11 ok, 0 failed**.
+In order — the appliance serves its API; the API authenticates and names its
+version; the published image carries no data pool; the NAS sees both disks with
+the serials we stamped; the helper refuses the boot disk, and that refusal
+creates nothing; the helper creates `tank`; `tank` is ONLINE and healthy, and
+mounted at `/mnt/tank`; a second run finds it instead of building another; and
+`delonix-provider-truenas`'s live test passes against it — the first time that
+test has had a target to run against, having only ever been listed as `ignored`.
+
+### What is still not proven
+
+The pool is one disk, so it has **no redundancy**: it is a test target, not a
+shape to put data on. Nothing here exercises replacing a failed disk, scrub,
+snapshots or replication. And `kind: Volume` end to end — a Pod mounting an NFS
+share this provider created — is still only exercised by the provider's own
+live test, not by the engine driving a manifest.
