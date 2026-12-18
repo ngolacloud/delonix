@@ -964,7 +964,7 @@ impl BuildOpts {
 
 /// Copies the files of `from` (no subdirectories: the exported layers are
 /// flat) into a new `to`, when a rename cannot cross filesystems.
-fn copy_dir_flat(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn copy_dir_flat(from: &Path, to: &Path) -> Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;

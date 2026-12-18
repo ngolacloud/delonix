@@ -585,8 +585,11 @@ delonix vm image pull                      # the official Kubernetes golden
 delonix vm image pull --no-k8s             # the official base image
 delonix vm image pull &lt;oci-ref&gt; --name &lt;local-name&gt;
 </code></pre></div>
-<p>Images are single-blob OCI artifacts; the pull verifies the manifest and blob digests and restores
-the metadata from manifest annotations.
+<p>Images are single-blob OCI artifacts, or layered ones under an OCI index
+(<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0126-vm-images-are-pulled-and-pushed-by-rootfs-layer.md" target="_blank" rel="noopener">ADR-0126</a>); the pull reads both,
+verifies the manifest and blob digests and restores the metadata from manifest annotations. The
+bases <code>vm-image.yml</code> publishes with <code>from_scratch</code> and <code>layered</code> (both on by default) are layered:
+the appliances built on them share their layers in the registry.
 <strong>Note:</strong> <code>vm create</code> with no <code>--disk</code> and no local image downloads the official golden image, so it
 needs network.</p>
 <h3 id="building-the-golden-recipe">Building the golden recipe<a class="hanchor" href="#building-the-golden-recipe" aria-label="#">#</a></h3>
@@ -637,6 +640,14 @@ manifest records <code>DELONIX_BASE_IMAGE=scratch (BOOTSTRAP &lt;distro&gt;:&lt;
 checksum. <code>vm-image.yml</code> passes the flag unless <code>from_scratch</code> is unticked, and prepares the runner
 for the tree: a subordinate id range, <code>uidmap</code>, <code>fdisk</code>, and unprivileged user namespaces, which
 Ubuntu 24.04 restricts through AppArmor.</p>
+<p><strong><code>--layered</code></strong> with <code>--from-scratch</code> (ADR-0126 D-P3 c) also exports the tree's layers and the v2
+config, as a <code>VMfile</code> build does: <code>build_scratch_floor</code> moves the floor's <code>.layers</code> directory to the
+golden's tag. The recipe runs in the tree, so the disk differs from the layers only by its
+compression. Without <code>--from-scratch</code> there are no layers, and the flag is refused. A golden built
+without it under a tag that had layers loses them, so a <code>vm image push --layered</code> cannot publish a
+previous disk's. <code>vm-image.yml</code> builds and pushes a base (<code>no_k8s</code>) with <code>--layered</code> unless <code>layered</code>
+is unticked. The tag then names an OCI index, which 0.2.1 cannot pull (rc 4, ADR-0126 D4). The k8s
+golden stays one disk.</p>
 <p>A floor carries nothing the recipe does not name, so the k8s recipe names what a node calls on the
 host (<code>K8S_NODE_PACKAGES</code>: <code>iptables</code>, <code>nftables</code>, <code>open-iscsi</code>, <code>multipath-tools</code>, <code>xfsprogs</code>).
 Before, these came with the cloud image. They are roots of the verified archive download under

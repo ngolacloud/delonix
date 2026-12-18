@@ -15,7 +15,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | provider | 11 | 57,200 |
 | interface | 4 | 43,700 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 241,300 |
+| bin | 7 | 241,400 |
 | **total** | **43** | **495,800** |
 
 ## Lines per crate
@@ -107,7 +107,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | --- | ---: | ---: | :---: |
 | delonix-stack | 47,400 | 23 | ✓ |
 | delonix-compute | 33,500 | 9 | ✓ |
-| delonix-artifact | 32,800 | 15 | ✓ |
+| delonix-artifact | 32,900 | 15 | ✓ |
 | delonix-networking | 21,500 | 27 | ✓ |
 | delonix-cluster | 20,600 | 11 | ✓ |
 | delonix-storage | 11,400 | 9 | ✓ |

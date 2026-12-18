@@ -22518,8 +22518,8 @@ msgstr "a empacotar as camadas (--layered)"
 msgid "--layered exports the layers of a FROM scratch last stage, and this recipe's last stage starts from a disk"
 msgstr "--layered exporta as camadas de uma última etapa FROM scratch, e a última etapa desta receita parte de um disco"
 
-msgid "`--layered` is for VMfile builds"
-msgstr "`--layered` é para builds de VMfile"
+msgid "`--layered` is for VMfile builds and the golden recipe with `--from-scratch`"
+msgstr "`--layered` é para builds de VMfile e para a receita golden com `--from-scratch`"
 
 msgid "`--layered` needs a destination: the official repositories publish the single-disk format until `vm image pull` reads layers (ADR-0126 D4)"
 msgstr "`--layered` precisa de um destino: os repositórios oficiais publicam o formato de disco único até o `vm image pull` ler camadas (ADR-0126 D4)"
@@ -22530,8 +22530,8 @@ msgstr "{name} não tem camadas exportadas: constrói-a com `vm image build --la
 msgid "{name}: the layer {digest} is not whole ({len} of {size} bytes) — build it again with `--layered`"
 msgstr "{name}: a camada {digest} não está inteira ({len} de {size} bytes) — constrói-a outra vez com `--layered`"
 
-msgid "Also write the root filesystem's layers and a v2 config beside the disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last stage is `FROM scratch`."
-msgstr "Escrever também as camadas do sistema de ficheiros raiz e um config v2 ao lado do disco, para o `vm image push --layered` (ADR-0126) — uma VMfile cuja última etapa é `FROM scratch`."
+msgid "Also write the root filesystem's layers and a v2 config beside the disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last stage is `FROM scratch` or a layered image, or the golden recipe with `--from-scratch`."
+msgstr "Escrever também as camadas do sistema de ficheiros raiz e um config v2 ao lado do disco, para o `vm image push --layered` (ADR-0126) — uma VMfile cuja última etapa é `FROM scratch` ou uma imagem em camadas, ou a receita golden com `--from-scratch`."
 
 msgid "Send the layers `vm image build --layered` exported, and the v2 config, instead of the disk (ADR-0126): a layer the registry already holds is not sent. Needs a destination."
 msgstr "Enviar as camadas que o `vm image build --layered` exportou, e o config v2, em vez do disco (ADR-0126): uma camada que o registo já tem não é enviada. Precisa de um destino."
