@@ -845,9 +845,11 @@ A stage is a **whole disk**, not a layer (`build`):
    `VmImage` metadata record is saved next to it.
 
 Recorded metadata: `digest` and `size`; `default_vcpus`/`default_memory`/`default_backend` from the
-file; `cloud_init: true`; `built_by: "delonix <version>"`; `distro` and `kernel_version`
-**inherited** only when the final `FROM` is a local image (a URL gives nothing to inherit, and the
-code refuses to guess).
+file; `cloud_init: true`; `built_by: "delonix <version>"`; `distro`, the release and `kernel_version`
+**inherited** only when the final `FROM` is a local image, or a `<distro>:<release>` built on the
+official base `delonix-vm-base:<distro>-<release>` (`official_base_meta`: an appliance `FROM
+ubuntu:24.04` records `ubuntu` and `24.04`, and its push annotates them). A URL, or a build that fell
+back to the distro's cloud image, gives nothing to inherit, and the code refuses to guess.
 
 `vm create` applies the recorded defaults only where the caller did not decide: `--vcpus`/`--memory`
 flags win over `VCPUS`/`MEMORY`; for the backend, `--backend` > the image's `HYPERVISOR` >
