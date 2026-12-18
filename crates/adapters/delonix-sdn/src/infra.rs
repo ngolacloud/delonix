@@ -32,6 +32,12 @@ pub const INFRA_GATEWAY: &str = "10.200.0.1";
 pub const INFRA_CIDR: &str = "10.200.0.1/16";
 /// `/16` prefix of the infra subnet (to validate container IPs).
 pub const INFRA_PREFIX: &str = "10.200";
+/// How the holder's mount namespace propagates, applied to `/` by
+/// [`setup_infra_netns`]. `slave` and never `private`: see that function for the
+/// measurement: a network `kind: Volume` is mounted on the HOST (it cannot be
+/// mounted in a user namespace at all) and only propagation makes it visible to
+/// the Pod members, containers and VMs that run inside the holder.
+pub const HOLDER_ROOT_PROPAGATION: &str = "--make-rslave";
 /// Subnet of the single slirp's `tap0` (its host↔infra side), target of the masquerade.
 pub const INFRA_TAP_SUBNET: &str = "10.0.2.0/24";
 /// The ingress's `nft` table, LIVES INSIDE the infra netns (distinct from the root
@@ -304,7 +310,7 @@ fn runtime_dir() -> PathBuf {
         // conventional choice for this kind of ephemeral state (systemd-
         // logind guarantees it's short) — BUG FOUND live trying exactly
         // that: `setup_infra_netns()` (below) does `mount -t tmpfs none
-        // /run` INSIDE the holder's own (already `--make-rprivate`) mount
+        // /run` INSIDE the holder's own (already `--make-rslave`) mount
         // namespace, to give containers a private `/run/netns`. Anything
         // created under `/run` by the PARENT before that remount becomes
         // INVISIBLE to the holder afterwards — confirmed live: `control.sock`
@@ -10955,8 +10961,44 @@ fn link_mac(shown: &str) -> Option<String> {
 }
 
 fn setup_infra_netns() -> Result<()> {
-    // the holder's mounts become private (don't leak to the host).
-    run_ok("mount", &["--make-rprivate", "/"]);
+    // SLAVE, not private: the holder's own mounts still don't leak to the host
+    // (that was the only intent of the original `--make-rprivate`, and slave
+    // keeps it — propagation runs one way, inwards), but host mounts made
+    // AFTER the holder exists now reach it.
+    //
+    // That second half is not a nicety, it is the only way a network
+    // `kind: Volume` (`nfs`/`cifs`/`webdav`) can ever be consumed by a Pod
+    // member, by a container on a custom network, or by a VM: all three run
+    // inside this holder (`join_argv` → `nsenter -U -m -n` + `ip netns exec`),
+    // and NONE of them can mount a network filesystem there. Measured, 2026-12-18:
+    //
+    //   * `mount -t nfs` inside the holder's userns fails with EPERM in **0 s**
+    //     even against an address that does not exist (198.51.100.7), while the
+    //     same mount in the initial userns waits 60 s for the network. The
+    //     kernel refuses before a single packet: NFS, CIFS and davfs have no
+    //     `FS_USERNS_MOUNT`, so they are not mountable in a user namespace. It
+    //     is not a capability problem — `mount -t tmpfs` succeeds in the same
+    //     place, with `CapEff: 000001ffffffffff`.
+    //   * With `--make-rprivate` the mount the engine correctly made on the
+    //     host (`VolumeStore::ensure_mounted`) was INVISIBLE in here: `findmnt`
+    //     showed `nfs4 … /var/lib/delonix/volumes/<v>/_data` on the host and
+    //     nothing at that path in the holder, where the directory was empty.
+    //     The member then tried to mount it again and died with EPERM, so
+    //     every Pod with a NAS-provisioned volume failed to start.
+    //
+    // With slave the host mount propagates in, `ensure_mounted` sees
+    // `is_mounted` and returns early, and the member binds the real data. The
+    // namespaces are created by `pin_userns` with a raw `unshare(2)`, which
+    // COPIES the mount tree keeping it a shared peer of the host's — so this
+    // call is what decides the holder's propagation, and `--make-rprivate`
+    // destroyed the peer link for good (a private mount has no master: calling
+    // `--make-rslave` later would NOT restore it).
+    //
+    // Requires the host's `/` to be shared, which systemd guarantees
+    // (`mount --make-rshared /` at boot) and which `findmnt -no PROPAGATION /`
+    // reports. Where it is private this is a no-op and the old behaviour
+    // stands: nothing gets worse, network volumes simply stay host-only.
+    run_ok("mount", &[HOLDER_ROOT_PROPAGATION, "/"]);
     crate::netlink::link_set_up("lo")?; // KRN-0001: native netlink
     run("ip", &["link", "add", INFRA_BRIDGE, "type", "bridge"])?;
     pin_bridge_mac(INFRA_BRIDGE);
@@ -13138,6 +13180,85 @@ Inter-|   Receive                                                |  Transmit
             v6.iter().all(|p| !v4.contains(p)),
             "v4 {v4:?} shares a priority with v6 {v6:?}"
         );
+    }
+
+    /// The holder's mount namespace propagates as SLAVE and never as private.
+    ///
+    /// Pins a decision whose cost is invisible from the code: with `private`,
+    /// the `mount -t nfs` the engine makes on the host for a network
+    /// `kind: Volume` never reaches the holder, and every Pod member — which
+    /// runs inside it and CANNOT mount a network filesystem there, the kernel
+    /// refusing it in a user namespace — fails to start. `shared` would be
+    /// wrong in the other direction: the holder's `/run` tmpfs and its
+    /// `/run/netns` binds would leak back out onto the host.
+    #[test]
+    fn the_holder_root_propagation_is_slave() {
+        assert_eq!(HOLDER_ROOT_PROPAGATION, "--make-rslave");
+    }
+
+    /// A mount made on the host AFTER a slave mount namespace exists is visible
+    /// inside it, and one made after a private namespace exists is not — the
+    /// kernel behaviour the holder's propagation rests on, checked rather than
+    /// assumed.
+    ///
+    /// Needs real root in the initial user namespace and a shared `/` (what
+    /// systemd leaves at boot); anywhere else — every rootless runner — it
+    /// returns without checking, like the `nft` tests above.
+    #[test]
+    fn a_host_mount_reaches_a_slave_namespace_and_not_a_private_one() {
+        // SAFETY: `geteuid` reads the calling process's own id; no arguments, no state.
+        if unsafe { libc::geteuid() } != 0 || !delonix_node::in_initial_userns() {
+            return;
+        }
+        let shared = std::process::Command::new("findmnt")
+            .args(["-no", "PROPAGATION", "/"])
+            .output();
+        match shared {
+            Ok(o) if String::from_utf8_lossy(&o.stdout).trim() == "shared" => {}
+            _ => return,
+        }
+        for (propagation, expect_visible) in [("slave", true), ("private", false)] {
+            // The probe directory is created BEFORE the namespace and mounted
+            // AFTER it: a directory mounted first would be inherited as a copy
+            // and both cases would look visible (measured — it is how the first
+            // run of this experiment lied).
+            let dir = std::env::temp_dir().join(format!(
+                "delonix-propagation-{propagation}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::create_dir_all(&dir);
+            let mut ns = match std::process::Command::new("unshare")
+                .args(["-m", &format!("--propagation={propagation}"), "sleep", "20"])
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(_) => return, // no `unshare(1)` on this host
+            };
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let mounted = std::process::Command::new("mount")
+                .args(["-t", "tmpfs", "none"])
+                .arg(&dir)
+                .status()
+                .is_ok_and(|st| st.success());
+            let seen = mounted
+                && std::process::Command::new("nsenter")
+                    .args(["-t", &ns.id().to_string(), "-m", "findmnt", "-no", "FSTYPE"])
+                    .arg(&dir)
+                    .output()
+                    .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "tmpfs");
+            let _ = std::process::Command::new("umount").arg(&dir).status();
+            let _ = ns.kill();
+            let _ = ns.wait();
+            let _ = std::fs::remove_dir(&dir);
+            if !mounted {
+                return; // the runner refuses a tmpfs mount; nothing to conclude
+            }
+            assert_eq!(
+                seen, expect_visible,
+                "a host mount made after a `{propagation}` namespace: visible={seen}, \
+                 expected {expect_visible}"
+            );
+        }
     }
 
     /// The dual-family base ruleset AND the v6 refusal are a script `nft` accepts,
