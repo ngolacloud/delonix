@@ -31,3 +31,12 @@ lab.env
 
 # Stray cargo build log committed by accident (see fix/ci-green); never a tracked artefact.
 /build-cri.log
+
+# Private keys and certificates: never in the repo. A real `vm-image-signing.key`
+# (PKCS#8) sat untracked in the working tree on 2026-12-18 with nothing ignoring
+# it, one `git add -A` away from being published. No tracked file matches these
+# patterns, so none of them is newly hidden.
+*.key
+*.pem
+*.p12
+*.pfx
