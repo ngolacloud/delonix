@@ -717,7 +717,7 @@ impl Run<'_> {
 /// `debugfs` (`name:major:minor`): an unprivileged namespace cannot create
 /// them in the tree. A layered image's config names them so its pull writes
 /// the same ones.
-const DEVICE_NODES: &[&str] = &[
+pub(super) const DEVICE_NODES: &[&str] = &[
     "console:5:1",
     "full:1:7",
     "null:1:3",
@@ -814,6 +814,115 @@ fn export_layers_with(
     std::fs::write(out.join(super::vmimage::LAYERS_CONFIG), cfg)?;
     let index = serde_json::to_vec_pretty(&packed).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(out.join(super::vmimage::LAYERS_INDEX), index)?;
+    Ok(())
+}
+
+/// Applies a pulled image's layers over `tree`, bottom first, each checked
+/// against its `diff_id` (ADR-0126 D2). The child runs as root of the build's
+/// user namespace when rootless, where the owners the layers record are the
+/// image's own users.
+pub(super) fn apply_layers(tree: &Path, layers: &[(PathBuf, String)]) -> Result<()> {
+    let tree = path(tree);
+    let pairs: Vec<String> = layers
+        .iter()
+        .flat_map(|(f, d)| [path(f), d.clone()])
+        .collect();
+    let mut op: Vec<&str> = vec!["unpack", &tree];
+    op.extend(pairs.iter().map(String::as_str));
+    ovl(&[], &op)
+}
+
+/// What turns a pulled image's tree into its disk (ADR-0126 D2): the script
+/// the build ends with ([`DISK_SH`]), on a tree its layers made instead of one
+/// its steps made, and the appliance only for what needs a disk.
+pub(super) struct PulledTree<'a> {
+    pub(super) tree: &'a Path,
+    /// Scratch for the raw disk and the script's log.
+    pub(super) work: &'a Path,
+    /// Where the qcow2 goes.
+    pub(super) disk: &'a Path,
+    pub(super) size: &'a str,
+    pub(super) fs_uuid: &'a str,
+    pub(super) root_mode: u32,
+    /// `BOOT firmware`: the GPT with a BIOS boot partition and an ESP, and grub
+    /// written by the appliance, as the build writes it.
+    pub(super) firmware: bool,
+    pub(super) cmdline: Option<&'a str>,
+    /// The static device nodes of a Debian-family `/dev` ([`DEVICE_NODES`]).
+    pub(super) device_nodes: bool,
+    /// The rpm family's SELinux relabel.
+    pub(super) relabel: bool,
+}
+
+pub(super) fn pulled_tree_to_disk(
+    p: &PulledTree<'_>,
+    prog: &mut super::output::Progress,
+) -> Result<()> {
+    prog.step(super::po::t("turning the tree into a disk"), "💽");
+    let out = p.work.join("disk");
+    std::fs::create_dir_all(&out)?;
+    let log = p.work.join("disk.log");
+    // The script writes the tree's own mode as the root directory's: the one
+    // the image was built with. Put back after, so the tree can be removed.
+    set_mode(p.tree, p.root_mode)?;
+    let ran = ovl(
+        &[],
+        &[
+            "sh",
+            DISK_SH,
+            &path(&log),
+            &path(p.tree),
+            &path(&out),
+            p.size,
+            p.fs_uuid,
+            if p.firmware { "firmware" } else { "plain" },
+            if p.device_nodes { "1" } else { "0" },
+        ],
+    );
+    let _ = set_mode(p.tree, 0o755);
+    ran.map_err(|e| {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let tail = lines[lines.len().saturating_sub(30)..].join("\n");
+        Error::Invalid(format!("{e}\n{tail}"))
+    })?;
+    super::vmimage::run_tool(
+        "qemu-img",
+        &[
+            "convert",
+            "-O",
+            "qcow2",
+            &path(&out.join("disk.raw")),
+            &path(p.disk),
+        ],
+    )?;
+    let _ = std::fs::remove_dir_all(&out);
+    prog.ok();
+    if !(p.firmware || p.relabel) {
+        return Ok(());
+    }
+    // As the build's appliance: grub, then `/etc/machine-id` back the way the
+    // tree has it (virt-customize writes one first), and the relabel
+    // [`super::vmimage::customize_args`] adds last. Never the network.
+    let mut tail: Vec<CustomizeOp> = Vec::new();
+    if p.firmware {
+        tail.push(super::vmfile_kernel::bootloader_op(p.cmdline));
+    }
+    let mut flat = Layers::default();
+    flat.push(p.tree.to_path_buf());
+    tail.extend(machine_id_back(&flat));
+    let mut args = super::vmimage::customize_args(p.disk, &tail);
+    args.push("--no-network".into());
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    prog.step(
+        &super::po::tf(
+            "{n} steps inside the guest",
+            &[("n", &(tail.len() + 1).to_string())],
+        ),
+        "🔧",
+    );
+    super::vmimage::run_tool("virt-customize", &argv)?;
+    prog.ok();
     Ok(())
 }
 
