@@ -1,9 +1,11 @@
 # ADR-0124: Telemetry from a source to a destination — one collector the engine runs, destinations named by kind, the app born wired
 
-- **Status:** Proposed (2026-12-10) — nothing built, and **both of the owner's decisions are now
-  made** (2026-12-18): **D1**, the new `kind: Telemetry` (see D1), and **D7**, Graylog behind
-  `--with graylog` and out of the default stack (see D7), decided with phase 1's measured figure
-  in hand. What this ADR waits for is the owner's **Accept**: a Proposed ADR is not built.
+- **Status:** **Accepted** (2026-12-18, by the owner) — both of the owner's decisions were made
+  the same day, each with its evidence: **D1**, the new `kind: Telemetry` (see D1), and **D7**,
+  Graylog behind `--with graylog` and out of the default stack, decided with phase 1's measured
+  figure in hand (see D7). **Nothing is built yet.** Phase 1 is partly measured: the Graylog
+  memory cost and the three pinned digests are in; the OTLP inputs of Loki and Graylog, the D5
+  canary and the Prometheus/Grafana versions are not. Phases 2-5 are free to be built.
 - **Date:** 2026-12-10
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0040 P3 (the engine's own observability: `delonix-telemetry`, OTLP spans,
@@ -174,7 +176,7 @@ laptop OpenSearch alone would reserve several GiB. 2.42 GiB is the best configur
 what a naive `run` costs. So when `--with graylog` is implemented in phase 5, it pins the heap
 explicitly; shipping it without that would make the opt-in cost far more than this table says.
 
-Measured proof: `.handoffs/delonix/adr-0124-fase1/registo-graylog-20261218.txt`, with the
+Measured proof: `.handoffs/delonix/adr-0124-phase1/graylog-memory-20261218.log`, with the
 script that produced it beside it. **Still unmeasured from phase 1:** the OTLP inputs of Loki
 and Graylog, the D5 canary read back from each destination, and the Prometheus and Grafana
 versions.
