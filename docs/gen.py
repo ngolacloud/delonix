@@ -6601,6 +6601,18 @@ KINDS_DOC = [
      "nome) — entra por <code>kubeconfigSecretRef</code>, do cofre cifrado em repouso; a opção "
      "<code>app deploy --kubeconfig</code> continua lá, porque é escrita na máquina onde se está e não fica "
      "guardada em lado nenhum."),
+    ("Telemetry", "telemetry/telemetry.yaml", "DE ONDE e PARA ONDE, num documento só (ADR-0124): "
+     "<code>spec.from</code> diz o que se recolhe — um stack, cargas por etiqueta, um cluster, VMs ou o "
+     "próprio motor (<code>engine: true</code>) — e <code>spec.to</code> diz para onde vai, cada destino "
+     "nomeado pelo seu <strong>tipo</strong>. O motor não reimplementa uma pilha de telemetria: renderiza "
+     "isto para a configuração de UM OpenTelemetry Collector por nó. Cada destino recebe por omissão os "
+     "sinais que sabe receber, e os que <strong>não</strong> sabe são recusados aqui em vez de configurados "
+     "para o silêncio — o <code>prometheus</code> leva métricas (o exporter <code>prometheus_remote_write</code> "
+     "não carrega mais nada), o <code>loki</code> leva logs (o ponto final nativo é "
+     "<code>POST /otlp/v1/logs</code>, medido no Loki 3.3.2) e o <code>graylog</code> leva logs, porque o "
+     "input OpenTelemetry do Graylog só conhece <code>ExportLogsServiceRequest</code> e só existe de 6.2.0 "
+     "para cima (a imagem fixada é a 7.2). Um envio que tem sucesso contra um destino que não guarda nada "
+     "é indistinguível de um que chegou: é por isso que a recusa é no documento."),
 ]
 
 # Each Kind is now ONE single example file (in examples/<group>/<kind>.yaml)
@@ -6759,6 +6771,18 @@ KINDS_DOC_EN = [
     "<code>fromFile:</code> are refused by name) — it comes in through <code>kubeconfigSecretRef</code>, out of "
     "the encrypted-at-rest vault; the <code>app deploy --kubeconfig</code> flag is still there, because it is "
     "typed on the machine you are on and is committed nowhere.",
+    "FROM where and TO where, in one document (ADR-0124): <code>spec.from</code> says what is collected — a "
+    "stack, workloads by label, a cluster, VMs or the engine itself (<code>engine: true</code>) — and "
+    "<code>spec.to</code> says where it goes, each destination named by its <strong>kind</strong>. The engine "
+    "does not reimplement a telemetry stack: it renders this into the configuration of ONE OpenTelemetry "
+    "Collector per node. Each destination receives by default the signals it can receive, and the ones it "
+    "<strong>cannot</strong> are refused here rather than configured into a silence — <code>prometheus</code> "
+    "takes metrics (the <code>prometheus_remote_write</code> exporter carries nothing else), <code>loki</code> "
+    "takes logs (its native endpoint is <code>POST /otlp/v1/logs</code>, measured on Loki 3.3.2) and "
+    "<code>graylog</code> takes logs, because Graylog's OpenTelemetry input knows only "
+    "<code>ExportLogsServiceRequest</code> and exists only from 6.2.0 on (the pinned image is 7.2). A send that "
+    "succeeds against a destination that stores nothing is indistinguishable from one that arrived: that is why "
+    "the refusal lives in the document.",
 ]
 
 

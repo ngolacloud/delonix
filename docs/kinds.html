@@ -5132,6 +5132,39 @@ spec:
 <tr><td><code>set</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Helm `--set KEY=VALUE` pairs. A `--set` on the command line is appended after these, so it wins.</td></tr>
 <tr><td><code>target</code></td><td>Target</td><td><span class="req-no">—</span></td><td>—</td><td>`compose` (this node), `cluster` (a Kubernetes cluster, the default) or `vm`. Every other field is a cluster target&#x27;s.</td></tr>
 <tr><td><code>values</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Helm values files, resolved against the MANIFEST&#x27;s directory — this is what makes `-e staging` and `-e production` different deploys.</td></tr></table></details>
+<h2 id='telemetry'>Telemetry</h2>
+<p class='lang-pt'>DE ONDE e PARA ONDE, num documento só (ADR-0124): <code>spec.from</code> diz o que se recolhe — um stack, cargas por etiqueta, um cluster, VMs ou o próprio motor (<code>engine: true</code>) — e <code>spec.to</code> diz para onde vai, cada destino nomeado pelo seu <strong>tipo</strong>. O motor não reimplementa uma pilha de telemetria: renderiza isto para a configuração de UM OpenTelemetry Collector por nó. Cada destino recebe por omissão os sinais que sabe receber, e os que <strong>não</strong> sabe são recusados aqui em vez de configurados para o silêncio — o <code>prometheus</code> leva métricas (o exporter <code>prometheus_remote_write</code> não carrega mais nada), o <code>loki</code> leva logs (o ponto final nativo é <code>POST /otlp/v1/logs</code>, medido no Loki 3.3.2) e o <code>graylog</code> leva logs, porque o input OpenTelemetry do Graylog só conhece <code>ExportLogsServiceRequest</code> e só existe de 6.2.0 para cima (a imagem fixada é a 7.2). Um envio que tem sucesso contra um destino que não guarda nada é indistinguível de um que chegou: é por isso que a recusa é no documento.</p><p class='lang-en'>FROM where and TO where, in one document (ADR-0124): <code>spec.from</code> says what is collected — a stack, workloads by label, a cluster, VMs or the engine itself (<code>engine: true</code>) — and <code>spec.to</code> says where it goes, each destination named by its <strong>kind</strong>. The engine does not reimplement a telemetry stack: it renders this into the configuration of ONE OpenTelemetry Collector per node. Each destination receives by default the signals it can receive, and the ones it <strong>cannot</strong> are refused here rather than configured into a silence — <code>prometheus</code> takes metrics (the <code>prometheus_remote_write</code> exporter carries nothing else), <code>loki</code> takes logs (its native endpoint is <code>POST /otlp/v1/logs</code>, measured on Loki 3.3.2) and <code>graylog</code> takes logs, because Graylog's OpenTelemetry input knows only <code>ExportLogsServiceRequest</code> and exists only from 6.2.0 on (the pinned image is 7.2). A send that succeeds against a destination that stores nothing is indistinguishable from one that arrived: that is why the refusal lives in the document.</p>
+<pre data-file="examples/telemetry/telemetry.yaml" data-validated="schema"><code># ADR-0124 D1: one document says FROM and TO. Rendered into the configuration of
+# one OpenTelemetry Collector per node (D2) — this engine does not reimplement
+# a telemetry stack, it configures one.
+apiVersion: core.delonix.io/v1beta1
+kind: Telemetry
+metadata:
+  name: observabilidade
+spec:
+  from:
+    # Every workload of this stack, plus the engine&#x27;s own `serve api /metrics`.
+    stack: gdg-arvore
+    engine: true
+  to:
+    # Metrics by default: the `prometheus_remote_write` exporter carries nothing
+    # else (logs and traces are both `Undefined` in contrib 0.161.0).
+    - prometheus: http://prometheus:9090
+    # Logs by default, and logs ONLY: Loki&#x27;s native OTLP endpoint is
+    # `POST /otlp/v1/logs`, measured on Loki 3.3.2.
+    - loki: http://loki:3100
+    # Graylog&#x27;s OpenTelemetry input: gRPC on 4317, logs only, and it needs
+    # Graylog &gt;= 6.2 (it arrived in 6.2.0; the pinned image is 7.2).
+    - graylog: graylog:4317
+      secretRef:
+        name: graylog-otlp
+        key: bearerToken
+    # Anything that speaks OTLP — Tempo, Jaeger, a vendor — takes all three.
+    - otlp: https://otlp.example.com
+      signals: [logs, metrics, traces]</code></pre>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 2</span><span class='lang-en'><code>spec</code> fields — 2</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<tr><td><code>from</code></td><td>Source</td><td><span class="req-no">—</span></td><td>—</td><td>What is collected.</td></tr>
+<tr><td><code>to</code></td><td>array&lt;Destination&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>Where it is sent.</td></tr></table></details>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="estrutura.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab"><span class="lang-pt">Estrutura de recursos</span><span class="lang-en">Resource structure</span></span></a><a class="pn-next" href="glossario.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab"><span class="lang-pt">Glossário</span><span class="lang-en">Glossary</span></span></a></nav>
 <footer><span class='lang-pt'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Referência gerada do <code>--help</code> real do binário por <code>docs/gen.py</code>.</span><span class='lang-en'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Reference generated from the real <code>--help</code> of the binary by <code>docs/gen.py</code>.</span></footer>
 </main>

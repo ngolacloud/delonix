@@ -79,6 +79,7 @@ const TYPED_KINDS: &[&str] = &[
     k::GITOPS_SOURCE,
     k::PIPELINE,
     k::COMPUTE_PLACEMENT,
+    k::TELEMETRY,
     k::WORKLOAD,
     k::ENVIRONMENT,
     k::CLUSTER,
@@ -332,6 +333,11 @@ fn typed_spec_parts(
             generator.subschema_for::<super::pipeline::PipelineSpec>(),
             "PipelineSpec",
             super::pipeline::PIPELINE_SPEC_FIELDS,
+        ),
+        k::TELEMETRY => (
+            generator.subschema_for::<super::telemetry::TelemetrySpec>(),
+            "TelemetrySpec",
+            super::telemetry::TELEMETRY_SPEC_FIELDS,
         ),
         k::COMPUTE_PLACEMENT => (
             generator.subschema_for::<super::compute_placement::ComputePlacementSpec>(),

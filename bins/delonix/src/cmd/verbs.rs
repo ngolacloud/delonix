@@ -289,6 +289,15 @@ pub(crate) fn no_verb_reason(kind: &str) -> &'static str {
         k if k == kinds::ENVIRONMENT => {
             "an Environment is read from a manifest, never stored — `delonix manifest validate -f <file>` checks it, and `app deploy -e <name>` uses it"
         }
+        // Same shape of answer, and for the same reason: a Telemetry is a
+        // document the engine RENDERS, so there is no record of one on this
+        // node to enumerate. `not_wired_yet` reads as an oversight, which
+        // measured against the real binary is exactly what it looked like:
+        // `get telemetries` answered «is not wired yet» while the Kind was
+        // perfectly loadable.
+        k if k == kinds::TELEMETRY => {
+            "a Telemetry is read from a manifest, never stored — `delonix manifest validate -f <file>` checks it"
+        }
         _ => "",
     }
 }

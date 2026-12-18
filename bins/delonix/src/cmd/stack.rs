@@ -6015,6 +6015,21 @@ fn validate_graph_full(
                     Err(e) => issues.push(e.to_string()),
                 }
             }
+            k::TELEMETRY => {
+                // ADR-0124 D1. A telemetry pipeline that is wrong is silent by
+                // nature — the collector starts, the exporter reports success,
+                // and the destination stores nothing — so `validate` is the
+                // loud moment. The typed parse also catches a spec the
+                // unknown-field warning would only whisper about.
+                match manifest::spec_of::<super::telemetry::TelemetrySpec>(doc) {
+                    Ok(spec) => {
+                        if let Err(e) = super::telemetry::validate_spec(name, &spec) {
+                            issues.push(e.to_string());
+                        }
+                    }
+                    Err(e) => issues.push(e.to_string()),
+                }
+            }
             _ => {}
         }
     }
