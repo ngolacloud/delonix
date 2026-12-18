@@ -11,12 +11,12 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
 | context | 6 | 35,000 |
-| adapter | 11 | 106,200 |
+| adapter | 11 | 107,000 |
 | provider | 11 | 57,000 |
 | interface | 4 | 43,500 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 237,800 |
-| **total** | **43** | **489,700** |
+| bin | 7 | 238,400 |
+| **total** | **43** | **491,100** |
 
 ## Lines per crate
 
@@ -45,7 +45,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: |
 | delonix-sdn ⚠️ >20k | 34,200 |
 | delonix-linux ⚠️ >20k | 29,700 |
-| delonix-oci | 17,600 |
+| delonix-oci | 18,400 |
 | delonix-scanner | 6,800 |
 | delonix-vm | 5,700 |
 | delonix-state | 4,600 |
@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 230,900 |
+| delonix-bin ⚠️ >20k | 231,500 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -107,7 +107,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | --- | ---: | ---: | :---: |
 | delonix-stack | 46,800 | 22 | ✓ |
 | delonix-compute | 33,400 | 9 | ✓ |
-| delonix-artifact | 30,200 | 13 | ✓ |
+| delonix-artifact | 30,800 | 13 | ✓ |
 | delonix-networking | 21,500 | 27 | ✓ |
 | delonix-cluster | 20,500 | 11 | ✓ |
 | delonix-storage | 11,400 | 9 | ✓ |
@@ -125,7 +125,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **184,100** | | |
+| **context total** | **184,700** | | |
 
 ## Ratchets
 
@@ -141,12 +141,12 @@ conflict on every commit.
 | Ratchet | Now | Baseline | Target |
 | --- | ---: | ---: | --- |
 | self_exec_sites | 35 | 35 | 0 (R5) |
-| library_prints | 121 | 121 | down |
+| library_prints | 125 | 121 | down |
 | env_writes | 25 | 25 | down |
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 184,100 | 184,500 | 0 (R4) |
+| cli_context_lines (grain 500) | 184,700 | 184,500 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |

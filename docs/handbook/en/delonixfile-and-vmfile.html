@@ -1084,6 +1084,34 @@ the Rocky 9 cloud image's 937.7 MiB and 436 packages. Debian bookworm: 422.2 MiB
 270.7 MiB, against its cloud image's 1.86 GiB and 679. Rocky 10: 410.5 MiB, 211 packages,
 193.0 MiB, against the Rocky 10.3 cloud image's 803.2 MiB and 443 packages.</p>
 <p><code>VmImage.distro</code> records the bootstrapped release (<code>debian/trixie</code>).</p>
+<p><strong>The layers, exported</strong> (ADR-0126 D-P1, <code>vm image build --layered</code>): a <code>FROM scratch</code> last
+stage also writes its tree's layers beside the disk, in <code>&lt;store&gt;/&lt;name&gt;.layers/</code>, for
+<code>vm image push --layered &lt;name&gt; &lt;destination&gt;</code>:</p>
+<ul>
+<li>One gzip'd OCI layer per layer of the tree, bottom first, named by digest, with <code>layers.json</code>
+  (digest, <code>diff_id</code>, size) and <code>config.json</code>, the v2 config: boot mode, filesystem, size, UUID,
+  root mode, the device nodes <code>DISK_SH</code> writes, the package family and whether the pull must
+  relabel.</li>
+<li>An upper is packed by <code>delonix_oci::upper_layer</code>. overlayfs's whiteout (a <code>0:0</code> character
+  device) becomes <code>.wh.&lt;name&gt;</code>, an opaque directory gets <code>.wh..wh..opq</code>, and other attributes
+  (<code>security.capability</code>) travel as PAX records. An upper with <code>*.overlay.redirect</code> or
+  <code>metacopy</code> is refused, because its content lives in a lower layer. The same upper packs to the
+  same bytes: entries in name order, a gzip header with no time and no name.</li>
+<li>A cache entry is packed once and kept in the entry (<code>layer.tar.gz</code>, <code>layer.json</code>), then
+  hard-linked into the image's directory. Rootless, the packing runs in the build's user
+  namespace (<code>__ovlrun layer</code>), where the subordinate owners read as the ids the image means.</li>
+<li>The tail (identity reset, kernel hold, footprint) goes into the finish layer even when the
+  appliance runs it again on the disk: the layers must say what the disk says. Grub stays the
+  appliance's, because it writes a disk, not files.</li>
+<li><code>push --layered</code> sends the layers and the config. A layer the registry already holds is
+  answered by <code>HEAD</code> and not sent. It needs a destination: the official repositories keep the
+  single-disk format until <code>vm image pull</code> reads layers (D4, D-P2).</li>
+<li>Measured on 2026-12-18 against a local <code>registry:2</code> with an Ubuntu 24.04 recipe (<code>BOOT
+  firmware</code>, one <code>RUN</code>): 8 layers, 7 of them cache entries. The first push uploaded the config and
+  the 8 layers. The second sent nothing: 9 <code>HEAD</code>s and the manifest. The same recipe with one
+  more <code>RUN</code> has 9 layers, 5 shared, and its push uploaded the config and its own 4 layers:
+  7.6 MiB of 333.6 MiB.</li>
+</ul>
 <p>In a <code>vm.yaml</code> the same build is <code>bootstrap:</code> beside <code>distro</code> + <code>release</code> (see <em><code>vm.yaml</code>: the
 compose-style front end</em>).</p>
 <h3 id="what-from-accepts">What <code>FROM</code> accepts<a class="hanchor" href="#what-from-accepts" aria-label="#">#</a></h3>

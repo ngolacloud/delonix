@@ -3118,6 +3118,37 @@ pub fn push_oci_artifact_files(
     push_artifact_layers(root, target, artifact_type, layers, annotations, events)
 }
 
+/// As [`push_oci_artifact_files`], with a config of its own instead of the
+/// empty one: the layered VM image of ADR-0126 (D1), whose config says how its
+/// root-filesystem layers become a bootable disk. A layer the registry already
+/// holds is not sent (D3), which is the whole point of the format: an image on
+/// a published base sends only its own layers.
+#[allow(clippy::too_many_arguments)]
+pub fn push_oci_artifact_files_with_config(
+    root: &std::path::Path,
+    target: &str,
+    artifact_type: &str,
+    config_media_type: &str,
+    config: &[u8],
+    files: &[(&str, &std::path::Path)],
+    annotations: &BTreeMap<String, String>,
+    events: Option<PushEventCb>,
+) -> Result<String> {
+    let layers = files
+        .iter()
+        .map(|(media, path)| (*media, ArtifactLayer::File(path)))
+        .collect();
+    push_artifact_layers_with(
+        root,
+        target,
+        artifact_type,
+        Some((config_media_type, config)),
+        layers,
+        annotations,
+        events,
+    )
+}
+
 fn push_artifact(
     root: &std::path::Path,
     target: &str,
@@ -3135,10 +3166,34 @@ fn push_artifact(
     )
 }
 
+/// An artifact's config: its media type and its bytes. `None` is the OCI 1.1
+/// empty config (`{}`), what every artifact but a layered VM image carries.
+type ArtifactConfig<'a> = Option<(&'a str, &'a [u8])>;
+
 fn push_artifact_layers(
     root: &std::path::Path,
     target: &str,
     artifact_type: &str,
+    layers: Vec<(&str, ArtifactLayer<'_>)>,
+    annotations: &BTreeMap<String, String>,
+    events: Option<PushEventCb>,
+) -> Result<String> {
+    push_artifact_layers_with(
+        root,
+        target,
+        artifact_type,
+        None,
+        layers,
+        annotations,
+        events,
+    )
+}
+
+fn push_artifact_layers_with(
+    root: &std::path::Path,
+    target: &str,
+    artifact_type: &str,
+    config: ArtifactConfig<'_>,
     layers: Vec<(&str, ArtifactLayer<'_>)>,
     annotations: &BTreeMap<String, String>,
     events: Option<PushEventCb>,
@@ -3166,8 +3221,10 @@ fn push_artifact_layers(
 
     tracing::info!(repo = %repo, reference = %refr, host = %host, "pushing artifact {repo}:{refr} to {host}");
 
-    let config_digest = with_prefix(&sha256_hex(EMPTY_CONFIG_BYTES));
-    c.push_blob(&config_digest, EMPTY_CONFIG_BYTES)?;
+    let (config_media_type, config_bytes) =
+        config.unwrap_or((EMPTY_CONFIG_MEDIA_TYPE, EMPTY_CONFIG_BYTES));
+    let config_digest = with_prefix(&sha256_hex(config_bytes));
+    c.push_blob(&config_digest, config_bytes)?;
 
     // Every layer's digest first: the manifest needs them all anyway, and the
     // renderer lays out one line per layer before the first byte goes up.
@@ -3258,8 +3315,8 @@ fn push_artifact_layers(
         .media_type(MediaType::ImageManifest)
         .artifact_type(MediaType::from(artifact_type))
         .config(descriptor(
-            EMPTY_CONFIG_MEDIA_TYPE,
-            EMPTY_CONFIG_BYTES.len(),
+            config_media_type,
+            config_bytes.len(),
             &config_digest,
         )?)
         .layers(descriptors)
@@ -3271,7 +3328,11 @@ fn push_artifact_layers(
         )
         .build()
         .map_err(oci_err)?;
-    let manifest_bytes = serde_json::to_vec(&manifest)?;
+    // Through a `Value`, whose objects keep their keys sorted: the manifest's
+    // annotations are a `HashMap`, serialized in a different order on every
+    // run, so the same image pushed twice got two manifest digests (measured
+    // 2026-12-18: `e9361d9e…` then `945f97bb…` for one layered image).
+    let manifest_bytes = serde_json::to_vec(&serde_json::to_value(&manifest)?)?;
     c.push_manifest(&refr, &manifest_bytes, MediaType::ImageManifest.as_ref())?;
 
     let digest = format!("sha256:{}", sha256_hex(&manifest_bytes));
@@ -5368,6 +5429,112 @@ mod tests {
             "a layer the manifest lacks is None, not an error here"
         );
         assert!(!missing.exists());
+    }
+
+    /// ADR-0126 D1/D3: a layered VM image carries its own config, and a second
+    /// image on the same base layer sends only its own layer: the shared one
+    /// is announced as already there and no byte of it goes up.
+    #[test]
+    fn a_layered_vm_image_carries_its_config_and_sends_only_its_own_layers() {
+        use super::{PullEvent, PushEventCb};
+        use std::collections::BTreeMap;
+        let (port, _gets, _h) = serve_anon_registry();
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (base, a, b) = (dir.join("base.tgz"), dir.join("a.tgz"), dir.join("b.tgz"));
+        std::fs::write(&base, vec![1u8; 150_000]).unwrap();
+        std::fs::write(&a, b"layer-of-a").unwrap();
+        std::fs::write(&b, b"layer-of-b").unwrap();
+        let digest =
+            |p: &std::path::Path| format!("sha256:{}", sha256_hex(&std::fs::read(p).unwrap()));
+        const L: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
+        const C: &str = "application/vnd.delonix.vmimage.v2.config+json";
+        const T: &str = "application/vnd.delonix.vmimage.v2";
+        let push = |tag: &str, config: &[u8], own: &std::path::Path| {
+            let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let sink = log.clone();
+            let cb: PushEventCb = std::sync::Arc::new(move |ev| {
+                let e = match ev {
+                    PullEvent::Queued { digest, .. } => format!("queued {digest}"),
+                    PullEvent::AlreadyExists { digest } => format!("exists {digest}"),
+                    PullEvent::Uploading { digest, .. } => format!("up {digest}"),
+                    _ => return,
+                };
+                let mut l = sink.lock().unwrap();
+                if l.last() != Some(&e) {
+                    l.push(e);
+                }
+            });
+            let m = crate::registry::push_oci_artifact_files_with_config(
+                dir,
+                &format!("127.0.0.1:{port}/vm:{tag}"),
+                T,
+                C,
+                config,
+                &[(L, base.as_path()), (L, own)],
+                &(0..12)
+                    .map(|i| (format!("io.delonix.test.k{i}"), format!("v{i}")))
+                    .collect::<BTreeMap<_, _>>(),
+                Some(cb),
+            )
+            .unwrap();
+            let got = log.lock().unwrap().clone();
+            (m, got)
+        };
+        let (_, first) = push("a", br#"{"boot":"firmware"}"#, &a);
+        assert_eq!(
+            first,
+            [
+                format!("queued {}", digest(&base)),
+                format!("queued {}", digest(&a)),
+                format!("up {}", digest(&base)),
+                format!("up {}", digest(&a)),
+            ]
+        );
+        // The same image, pushed again: the same manifest, byte for byte.
+        let (again, _) = push("a", br#"{"boot":"firmware"}"#, &a);
+        let (twice, _) = push("a", br#"{"boot":"firmware"}"#, &a);
+        assert_eq!(again, twice, "one image, one manifest digest");
+        let (_, second) = push("b", br#"{"boot":"direct"}"#, &b);
+        assert_eq!(
+            second,
+            [
+                format!("exists {}", digest(&base)),
+                format!("queued {}", digest(&b)),
+                format!("up {}", digest(&b)),
+            ],
+            "the base layer the registry holds is not sent again"
+        );
+
+        let body = reqwest::blocking::Client::new()
+            .get(format!("http://127.0.0.1:{port}/v2/vm/manifests/b"))
+            .header("Accept", "application/vnd.oci.image.manifest.v1+json")
+            .send()
+            .unwrap()
+            .bytes()
+            .unwrap();
+        let m: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(m["artifactType"], T);
+        assert_eq!(m["config"]["mediaType"], C);
+        assert_eq!(
+            m["config"]["digest"],
+            format!("sha256:{}", sha256_hex(br#"{"boot":"direct"}"#))
+        );
+        let layers: Vec<(String, String)> = m["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                (
+                    l["mediaType"].as_str().unwrap().to_string(),
+                    l["digest"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            layers,
+            [(L.to_string(), digest(&base)), (L.to_string(), digest(&b))]
+        );
     }
 
     /// `vm image pull`/`push` draw one line per layer of the artifact, so the
