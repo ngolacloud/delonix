@@ -22550,3 +22550,12 @@ msgstr "{name} já é {digest}: nada a montar"
 
 msgid "applying {n} layers"
 msgstr "a aplicar {n} camadas"
+
+msgid "packing the boot area (--layered)"
+msgstr "a empacotar a área de arranque (--layered)"
+
+msgid "the boot area is laid out as {got}, and this engine lays a disk out as {want}"
+msgstr "a área de arranque está disposta como {got}, e este motor dispõe um disco como {want}"
+
+msgid "the boot area is {got} bytes, and the layout it names is {want}"
+msgstr "a área de arranque tem {got} bytes, e a disposição que indica tem {want}"

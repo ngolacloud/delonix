@@ -666,8 +666,16 @@ stage also writes its tree's layers beside the disk, in `<store>/<name>.layers/`
   hard-linked into the image's directory. Rootless, the packing runs in the build's user
   namespace (`__ovlrun layer`), where the subordinate owners read as the ids the image means.
 - The tail (identity reset, kernel hold, footprint) goes into the finish layer even when the
-  appliance runs it again on the disk: the layers must say what the disk says. Grub stays the
-  appliance's, because it writes a disk, not files.
+  appliance runs it again on the disk: the layers must say what the disk says.
+- grub is written by the appliance, into a disk. For `BOOT firmware` the build then reads it
+  back out of that disk (`vmimage_bootarea.rs`, ADR-0126 D1). The boot area becomes a blob of
+  its own, `bootarea.raw.gz`: the MBR's boot code (bytes 0–439, not the partition table) and
+  sectors 2048–135167, which hold the BIOS boot partition and the ESP of `DISK_SH`'s layout.
+  grub's files in the root filesystem become one more layer: `/boot/grub` or `/boot/grub2`,
+  `/etc/default/grub`, `/etc/fstab` and the `/boot/efi` mount point. `debugfs` copies them out
+  with their owners, modes and times, and reads the root partition in place (`?offset=`). The
+  config names the area (`delonix.boot_area`: digest, size and the layout), and the same disk
+  gives the same blob, since its gzip header carries no time.
 - `push --layered` sends the layers and the config. A layer the registry already holds is
   answered by `HEAD` and not sent. It needs a destination: the official repositories keep the
   single-disk format until `vm image pull` reads layers (D4, D-P2).
@@ -686,8 +694,9 @@ pulled as before, pinned to the digest of the manifest just read. The layered pu
 - Before any layer moves, it reads the config and checks every value that reaches a command
   line or a script: size, UUID, root mode, boot, family, device nodes, cmdline and `diff_id`s.
   It then refuses a host without the tools the assembly runs, with rc 69: e2fsprogs, sfdisk and
-  qemu-img; `mkfs.vfat` for `BOOT firmware`; libguestfs for grub and for the rpm relabel. A
-  rootless user with no subordinate id range is refused too.
+  qemu-img; `mkfs.vfat` for `BOOT firmware`; libguestfs for the rpm relabel, and for grub only
+  when a firmware image carries no boot area. A rootless user with no subordinate id range is
+  refused too. The config's boot area and the manifest's are the same blob, or the pull stops.
 - A layer another image of the store holds (`<name>.layers/<hex>.tar.gz`, by name and size) is
   linked from there and announced as already there. So is a kernel or initrd another image
   boots (`*.vmlinuz`, `*.initrd`, by size). The download checks every digest either way.
@@ -697,8 +706,10 @@ pulled as before, pinned to the digest of the manifest just read. The layered pu
   attributes are kept. Each uncompressed tar is hashed as it streams and checked against its
   `diff_id`. Rootless, this runs in the build's user namespace (`__ovlrun unpack`).
 - The tree becomes the disk with the build's own `DISK_SH`: the same layout, the UUID and root
-  mode from the config, and the device nodes written by `debugfs`. The appliance runs only for
-  grub and for the relabel, as in the build. The layers stay in `<name>.layers/` for the next
+  mode from the config, and the device nodes written by `debugfs`. The boot area is then
+  written over the disk, the MBR's boot code at byte 0 and the rest at sector 2048. A length
+  other than its layout's is refused before a byte is written. The appliance runs only for the
+  relabel, and for grub when the image has no boot area. The layers stay in `<name>.layers/` for the next
   image on the same base. An interrupted pull resumes from `<name>.layers.pull/`, which
   `vm image rm` also removes.
 - Measured on 2026-12-18 against a local `registry:2`, with Debian trixie `BOOT direct` and a
@@ -716,6 +727,16 @@ pulled as before, pinned to the digest of the manifest just read. The layered pu
   - `BOOT firmware` (Debian trixie) and Rocky 9 (`BOOT direct`, relabelled in the pull) were
     proven the same way. Their pulled disks booted on both backends with the same checks: the
     firmware one through grub, and the Rocky one SELinux Enforcing with 0 AVC and nothing
+    unlabeled.
+  - The boot area, measured the same day with Debian trixie `BOOT firmware`: a 169 513-byte blob
+    and a 4.9 MB layer of grub's files, on top of the image's 6 layers. The pull ran with a
+    `virt-customize` on `PATH` that fails if called, and it was never called: 1 min 55 s, with
+    no step inside a guest. The pulled disk's MBR boot code and sectors 2048–135167 are the
+    built disk's, byte for byte. It booted on cloud-hypervisor through EFI and on libvirt
+    through BIOS, with the same checks.
+  - Rocky 9 `BOOT firmware`: a 194 946-byte boot area and `/boot/grub2` in the layer on top.
+    The appliance ran for the relabel only (2 steps, 33.4 s). The pulled disk booted through EFI
+    on cloud-hypervisor and through BIOS on libvirt, SELinux Enforcing with 0 AVC and nothing
     unlabeled.
   - A binary older than this change (0.2.1) **does not refuse** a layered tag. It stores the
     first layer as the qcow2 and returns rc 0 (D4).

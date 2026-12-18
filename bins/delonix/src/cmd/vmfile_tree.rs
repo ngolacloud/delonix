@@ -155,7 +155,7 @@ fi
 /// attributes, but not the root directory's own mode, and an unprivileged
 /// namespace cannot `mknod`: both are written with `debugfs` into the finished
 /// filesystem, and any error it reports fails the build.
-const DISK_SH: &str = r#"
+pub(super) const DISK_SH: &str = r#"
 set -eu
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
 T="$1"; O="$2"; SIZE="$3"; U="$4"; L="$5"; NODES="$6"
@@ -197,6 +197,44 @@ if grep -v '^debugfs [0-9]' "$O/debugfs.err" | grep -q .; then cat "$O/debugfs.e
 rm -f "$O/debugfs.cmd" "$O/debugfs.err"
 dd if="$part" of="$raw" bs=1M seek=$(( first * 512 )) oflag=seek_bytes conv=notrunc,sparse status=none
 rm -f "$part"
+"#;
+
+/// What grub wrote inside the root filesystem of the raw firmware disk `$1`
+/// (root partition at sector `$3`), copied out into `$2` as an upper: the
+/// layer a pull applies with the boot area (ADR-0126 D2). `/boot/grub` (or
+/// `/boot/grub2`) whole, `/etc/default/grub`, `/etc/fstab` with the ESP's line,
+/// and the `/boot/efi` mount point. `debugfs` keeps each file's owner, mode
+/// and times; the directories above them get the image's own, read with
+/// `stat`. debugfs reports a failure on stderr and exits 0, so any line there
+/// but its banner fails the build.
+const BOOT_FILES_SH: &str = r#"
+set -eu
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
+R="$1"; U="$2"; FIRST="$3"
+# debugfs reads the root partition in place (e2fsprogs' `?offset=`): no copy
+# of a partition the size of the disk.
+P="$R?offset=$(( FIRST * 512 ))"; E="$U.err"
+rm -rf "$U"; mkdir -p "$U/boot" "$U/etc/default"
+dfs() { debugfs -R "$1" "$P" 2>"$E" >"$E.out" || { cat "$E" >&2; exit 1; }
+        if grep -v '^debugfs [0-9]' "$E" | grep -q .; then cat "$E" >&2; exit 1; fi; }
+have() { debugfs -R "stat /$1" "$P" 2>/dev/null | grep -q '^Inode:'; }
+meta() {
+  dfs "stat /$1"
+  mode=$(sed -n 's/.*Mode: *\([0-7]*\).*/\1/p' "$E.out" | head -n1)
+  uid=$(sed -n 's/^User: *\([0-9]*\).*/\1/p' "$E.out" | head -n1)
+  gid=$(sed -n 's/^User: *[0-9]* *Group: *\([0-9]*\).*/\1/p' "$E.out" | head -n1)
+  [ -n "$mode" ] && [ -n "$uid" ] && [ -n "$gid" ] || { echo "cannot read /$1 in the disk" >&2; exit 1; }
+  chown "$uid:$gid" "$U/$1"; chmod "$mode" "$U/$1"
+}
+found=
+for g in boot/grub boot/grub2; do
+  if have "$g"; then dfs "rdump /$g $U/boot"; found=1; fi
+done
+[ -n "$found" ] || { echo "BOOT firmware: the disk has no /boot/grub" >&2; exit 1; }
+for f in etc/default/grub etc/fstab; do dfs "dump -p /$f $U/$f"; done
+if have boot/efi; then mkdir -p "$U/boot/efi"; meta boot/efi; fi
+for d in etc/default etc boot; do meta "$d"; done
+rm -f "$E" "$E.out"
 "#;
 
 /// What [`build_stage`] needs from the build.
@@ -569,10 +607,59 @@ impl Run<'_> {
             super::vmimage::run_tool("virt-customize", &argv)?;
             prog.ok();
         }
+        // grub is on the disk now: what it wrote before the root partition
+        // goes out as the boot area, and what it wrote in the root filesystem
+        // as one more layer (ADR-0126 D2, decided 2026-12-18).
+        if let (Some(out), true) = (t.layered, firmware) {
+            prog.step(super::po::t("packing the boot area (--layered)"), "📦");
+            self.export_boot(t, out)?;
+            prog.ok();
+        }
         if !measure {
             return Ok(None);
         }
         super::vmfile::measure_and_check(t.disk, t.vf.budget, t.file_kernel).map(Some)
+    }
+
+    /// The boot area and grub's layer of a layered `BOOT firmware` build, out
+    /// of its finished disk into `out`, beside the layers.
+    fn export_boot(&mut self, t: &TreeStage<'_>, out: &Path) -> Result<()> {
+        let dir = t.work_dir.join(format!("{}-boot", t.label));
+        std::fs::create_dir_all(&dir)?;
+        let raw = dir.join("disk.raw");
+        let done = (|| -> Result<()> {
+            super::vmimage::run_tool(
+                "qemu-img",
+                &["convert", "-O", "raw", &path(t.disk), &path(&raw)],
+            )?;
+            let area =
+                super::vmimage_bootarea::export(&raw, &out.join(super::vmimage_bootarea::FILE))?;
+            let upper = dir.join("upper");
+            let log = self.log("boot-files");
+            self.sh(
+                &[],
+                BOOT_FILES_SH,
+                &[
+                    &path(&raw),
+                    &path(&upper),
+                    &super::vmimage_bootarea::END_SECTOR.to_string(),
+                ],
+                &log,
+            )?;
+            let _ = std::fs::remove_file(&raw);
+            let tmp = out.join(".packing.tar.gz");
+            let packed = layers::pack_upper(&upper, &tmp)?;
+            std::fs::rename(
+                &tmp,
+                out.join(format!(
+                    "{}.tar.gz",
+                    packed.digest.trim_start_matches("sha256:")
+                )),
+            )?;
+            append_boot(out, &packed, &area)
+        })();
+        layers::remove_dir(&dir);
+        done
     }
 
     /// Stacks the cache entry of `key` when there is one, with its line of
@@ -852,6 +939,10 @@ pub(super) struct PulledTree<'a> {
     pub(super) device_nodes: bool,
     /// The rpm family's SELinux relabel.
     pub(super) relabel: bool,
+    /// `BOOT firmware`'s boot area, written into the disk instead of running
+    /// grub ([`super::vmimage_bootarea`]). Without one (an image published
+    /// before it existed), the appliance writes grub as the build does.
+    pub(super) boot_area: Option<&'a Path>,
 }
 
 pub(super) fn pulled_tree_to_disk(
@@ -886,6 +977,9 @@ pub(super) fn pulled_tree_to_disk(
         let tail = lines[lines.len().saturating_sub(30)..].join("\n");
         Error::Invalid(format!("{e}\n{tail}"))
     })?;
+    if let Some(area) = p.boot_area {
+        super::vmimage_bootarea::write(area, &out.join("disk.raw"))?;
+    }
     super::vmimage::run_tool(
         "qemu-img",
         &[
@@ -898,14 +992,15 @@ pub(super) fn pulled_tree_to_disk(
     )?;
     let _ = std::fs::remove_dir_all(&out);
     prog.ok();
-    if !(p.firmware || p.relabel) {
+    let grub = p.firmware && p.boot_area.is_none();
+    if !(grub || p.relabel) {
         return Ok(());
     }
     // As the build's appliance: grub, then `/etc/machine-id` back the way the
     // tree has it (virt-customize writes one first), and the relabel
     // [`super::vmimage::customize_args`] adds last. Never the network.
     let mut tail: Vec<CustomizeOp> = Vec::new();
-    if p.firmware {
+    if grub {
         tail.push(super::vmfile_kernel::bootloader_op(p.cmdline));
     }
     let mut flat = Layers::default();
@@ -923,6 +1018,31 @@ pub(super) fn pulled_tree_to_disk(
     );
     super::vmimage::run_tool("virt-customize", &argv)?;
     prog.ok();
+    Ok(())
+}
+
+/// Puts grub's layer on top of the exported ones and names the boot area in
+/// the v2 config ([`export_layers`] wrote both before the disk existed).
+fn append_boot(
+    out: &Path,
+    packed: &PackedLayer,
+    area: &super::vmimage_bootarea::BootArea,
+) -> Result<()> {
+    let inv = |e: serde_json::Error| Error::Invalid(e.to_string());
+    let index_path = out.join(super::vmimage::LAYERS_INDEX);
+    let config_path = out.join(super::vmimage::LAYERS_CONFIG);
+    let mut index: Vec<PackedLayer> =
+        serde_json::from_slice(&std::fs::read(&index_path)?).map_err(inv)?;
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&config_path)?).map_err(inv)?;
+    index.push(packed.clone());
+    config["rootfs"]["diff_ids"]
+        .as_array_mut()
+        .ok_or_else(|| Error::Invalid("the v2 config has no rootfs.diff_ids".into()))?
+        .push(serde_json::Value::String(packed.diff_id.clone()));
+    config["delonix"]["boot_area"] = serde_json::to_value(area).map_err(inv)?;
+    std::fs::write(&config_path, serde_json::to_vec(&config).map_err(inv)?)?;
+    std::fs::write(&index_path, serde_json::to_vec_pretty(&index).map_err(inv)?)?;
     Ok(())
 }
 

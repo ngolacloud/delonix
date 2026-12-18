@@ -12,8 +12,10 @@
 //! 3. applies the layers over one tree, each checked against the `diff_id` the
 //!    config names, and turns the tree into the disk with the script the build
 //!    ends with;
-//! 4. runs the appliance only for what needs a disk: grub (`BOOT firmware`)
-//!    and the rpm family's SELinux relabel.
+//! 4. writes the boot area of a `BOOT firmware` image (the MBR, the BIOS
+//!    boot partition and the ESP, a blob of their own) over the disk, and
+//!    runs the appliance only for the rpm family's SELinux relabel, or for
+//!    grub when the image carries no boot area.
 //!
 //! The layers stay beside the disk (`<name>.layers`), so the next image on the
 //! same base downloads only its own. Pulling the digest an image already has
@@ -30,6 +32,7 @@ use super::vmimage::{
     self as vmi, VmImage, VmImageStore, LAYERS_CONFIG, LAYERS_INDEX, VM_IMAGE_INITRD_MEDIA_TYPE,
     VM_IMAGE_KERNEL_MEDIA_TYPE,
 };
+use super::vmimage_bootarea::{self as bootarea, BootArea};
 
 /// A config is a few hundred bytes; this is a ceiling, not a budget.
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
@@ -50,6 +53,8 @@ struct Delonix {
     #[serde(default)]
     device_nodes: Vec<String>,
     relabel: bool,
+    #[serde(default)]
+    boot_area: Option<BootArea>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -76,6 +81,7 @@ struct Config {
     cmdline: Option<String>,
     device_nodes: bool,
     relabel: bool,
+    boot_area: Option<BootArea>,
 }
 
 fn bad(why: &str) -> Error {
@@ -145,6 +151,19 @@ impl Config {
                 return Err(bad(&format!("diff_id {id}")));
             }
         }
+        // The boot area belongs to a disk the firmware boots, laid out as
+        // this engine lays one out.
+        let boot_area = d.boot_area;
+        if let Some(a) = &boot_area {
+            if !firmware {
+                return Err(bad(&format!("a boot area with boot {}", d.boot)));
+            }
+            let ahex = a.digest.strip_prefix("sha256:").unwrap_or("");
+            if ahex.len() != 64 || !ahex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(bad(&format!("boot area {}", a.digest)));
+            }
+            a.check_layout()?;
+        }
         Ok(Self {
             diff_ids: f.rootfs.diff_ids,
             size: d.size,
@@ -155,6 +174,7 @@ impl Config {
             cmdline: d.cmdline,
             device_nodes: !named.is_empty(),
             relabel: d.relabel,
+            boot_area,
         })
     }
 
@@ -164,7 +184,9 @@ impl Config {
         if self.firmware {
             t.push("mkfs.vfat");
         }
-        if self.firmware || self.relabel {
+        // grub is written by the appliance only when the image carries no
+        // boot area (an image published before the boot area was).
+        if (self.firmware && self.boot_area.is_none()) || self.relabel {
             t.push("virt-customize");
         }
         t
@@ -172,11 +194,12 @@ impl Config {
 }
 
 /// The manifest's layers, split: the root filesystem's, bottom first, and the
-/// kernel and initrd of a direct boot.
+/// kernel and initrd of a direct boot, and the boot area of a firmware boot.
 struct Parts {
     tree: Vec<RemoteBlob>,
     kernel: Option<RemoteBlob>,
     initrd: Option<RemoteBlob>,
+    boot_area: Option<RemoteBlob>,
 }
 
 fn parts(layers: &[RemoteBlob]) -> Result<Parts> {
@@ -184,6 +207,7 @@ fn parts(layers: &[RemoteBlob]) -> Result<Parts> {
         tree: Vec::new(),
         kernel: None,
         initrd: None,
+        boot_area: None,
     };
     for l in layers {
         let hex = l.digest.strip_prefix("sha256:").unwrap_or("");
@@ -194,10 +218,26 @@ fn parts(layers: &[RemoteBlob]) -> Result<Parts> {
             LAYER_MEDIA_TYPE => p.tree.push(l.clone()),
             VM_IMAGE_KERNEL_MEDIA_TYPE if p.kernel.is_none() => p.kernel = Some(l.clone()),
             VM_IMAGE_INITRD_MEDIA_TYPE if p.initrd.is_none() => p.initrd = Some(l.clone()),
+            bootarea::MEDIA_TYPE if p.boot_area.is_none() => p.boot_area = Some(l.clone()),
             other => return Err(bad(&format!("layer media type {other}"))),
         }
     }
     Ok(p)
+}
+
+/// The boot area the config describes is the blob the manifest carries: the
+/// config is what the disk is checked against, the blob is what is written.
+fn same_boot_area(cfg: &Config, p: &Parts) -> Result<()> {
+    match (&cfg.boot_area, &p.boot_area) {
+        (None, None) => Ok(()),
+        (Some(a), Some(b)) if a.digest == b.digest && a.size == b.size => Ok(()),
+        (Some(a), Some(b)) => Err(bad(&format!(
+            "boot area {} in the config, {} in the manifest",
+            a.digest, b.digest
+        ))),
+        (Some(a), None) => Err(bad(&format!("boot area {} not in the manifest", a.digest))),
+        (None, Some(b)) => Err(bad(&format!("boot area {} not in the config", b.digest))),
+    }
 }
 
 fn hex(digest: &str) -> &str {
@@ -292,6 +332,7 @@ pub(crate) fn pull(
             if p.kernel.is_some() { "" } else { "out" }
         )));
     }
+    same_boot_area(&cfg, &p)?;
     // Nothing moves before the host is known to finish what it starts.
     vmi::refuse_missing_tools_for(&cfg.tools(), vmi::Needs::Pull)?;
     if delonix_linux::is_rootless() && !delonix_linux::can_map_id_range() {
@@ -331,6 +372,10 @@ pub(crate) fn pull(
         }
         wanted.push((b.clone(), file.clone()));
     }
+    let area_file = staging.join(bootarea::FILE);
+    if let Some(b) = &p.boot_area {
+        wanted.push((b.clone(), area_file.clone()));
+    }
     let renderer = super::output::PullRenderer::new();
     let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
     let refs: Vec<(&RemoteBlob, &Path)> = wanted.iter().map(|(b, f)| (b, f.as_path())).collect();
@@ -359,7 +404,8 @@ pub(crate) fn pull(
     let work = store
         .dir()
         .join(format!(".assemble-{}", delonix_node::generate_id()));
-    let assembled = assemble(&cfg, &wanted[..p.tree.len()], &work, &disk);
+    let area = p.boot_area.as_ref().map(|_| area_file.as_path());
+    let assembled = assemble(&cfg, &wanted[..p.tree.len()], area, &work, &disk);
     remove_tree(&work);
     assembled?;
 
@@ -412,6 +458,7 @@ pub(crate) fn pull(
 fn assemble(
     cfg: &Config,
     layers: &[(RemoteBlob, PathBuf)],
+    boot_area: Option<&Path>,
     work: &Path,
     disk: &Path,
 ) -> Result<()> {
@@ -445,6 +492,7 @@ fn assemble(
             cmdline: cfg.cmdline.as_deref(),
             device_nodes: cfg.device_nodes,
             relabel: cfg.relabel,
+            boot_area,
         },
         &mut prog,
     );
@@ -577,6 +625,89 @@ mod tests {
         assert_eq!(p.tree.len(), 2);
         assert!(p.kernel.is_some() && p.initrd.is_some());
         assert!(parts(&[blob("application/vnd.delonix.vmimage.v1.qcow2", 'a')]).is_err());
+    }
+
+    fn area(c: char) -> serde_json::Value {
+        serde_json::json!({
+            "digest": format!("sha256:{}", c.to_string().repeat(64)),
+            "size": 7,
+            "mbr_bytes": bootarea::MBR_CODE_BYTES,
+            "first_sector": bootarea::FIRST_SECTOR,
+            "end_sector": bootarea::END_SECTOR,
+        })
+    }
+
+    /// A firmware image with its boot area asks the host for no appliance:
+    /// grub came in the blob (ADR-0126, the owner's decision of 2026-12-18).
+    #[test]
+    fn a_firmware_image_with_its_boot_area_needs_no_libguestfs() {
+        let fw = Config::parse(&config(
+            serde_json::json!({"boot": "firmware", "boot_area": area('e')}),
+        ))
+        .unwrap();
+        assert!(!fw.tools().contains(&"virt-customize"), "{:?}", fw.tools());
+        assert!(fw.tools().contains(&"mkfs.vfat"));
+        // The relabel still needs it.
+        let rpm = Config::parse(&config(serde_json::json!({
+            "boot": "firmware", "boot_area": area('e'),
+            "family": "dnf", "relabel": true, "device_nodes": [],
+        })))
+        .unwrap();
+        assert!(rpm.tools().contains(&"virt-customize"));
+    }
+
+    #[test]
+    fn a_boot_area_out_of_place_or_shape_is_refused() {
+        let e = Config::parse(&config(serde_json::json!({"boot_area": area('e')}))).unwrap_err();
+        assert!(e.to_string().contains("boot area"), "{e}");
+        let mut a = area('e');
+        a["digest"] = serde_json::json!("sha256:../../x");
+        let e = Config::parse(&config(
+            serde_json::json!({"boot": "firmware", "boot_area": a}),
+        ))
+        .unwrap_err();
+        assert!(e.to_string().contains("../../x"), "{e}");
+        let mut a = area('e');
+        a["end_sector"] = serde_json::json!(4096);
+        let e = Config::parse(&config(
+            serde_json::json!({"boot": "firmware", "boot_area": a}),
+        ))
+        .unwrap_err();
+        assert!(e.to_string().contains("4096"), "{e}");
+    }
+
+    /// The config's boot area and the manifest's are the same blob, or the
+    /// pull stops before anything moves.
+    #[test]
+    fn the_boot_area_of_the_config_is_the_manifests() {
+        let blob = |m: &str, c: char, size: u64| RemoteBlob {
+            media_type: m.into(),
+            digest: format!("sha256:{}", c.to_string().repeat(64)),
+            size,
+        };
+        let cfg = Config::parse(&config(
+            serde_json::json!({"boot": "firmware", "boot_area": area('e')}),
+        ))
+        .unwrap();
+        let with = |c: char, size: u64| {
+            parts(&[
+                blob(LAYER_MEDIA_TYPE, 'a', 1),
+                blob(bootarea::MEDIA_TYPE, c, size),
+            ])
+            .unwrap()
+        };
+        assert!(same_boot_area(&cfg, &with('e', 7)).is_ok());
+        assert!(same_boot_area(&cfg, &with('f', 7)).is_err());
+        assert!(same_boot_area(&cfg, &with('e', 8)).is_err());
+        assert!(same_boot_area(&cfg, &parts(&[blob(LAYER_MEDIA_TYPE, 'a', 1)]).unwrap()).is_err());
+        let plain = Config::parse(&config(serde_json::json!({"boot": "firmware"}))).unwrap();
+        assert!(same_boot_area(&plain, &with('e', 7)).is_err());
+        // Two boot areas are not one.
+        assert!(parts(&[
+            blob(bootarea::MEDIA_TYPE, 'e', 7),
+            blob(bootarea::MEDIA_TYPE, 'f', 7)
+        ])
+        .is_err());
     }
 
     /// The kernel of another image of the store is offered by its size; the
