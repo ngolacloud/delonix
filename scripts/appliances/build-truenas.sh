@@ -156,3 +156,8 @@ echo
 echo "Register it with:"
 echo "  delonix vm image import $FINAL -t truenas-scale:${VER%.*} --appliance \\"
 echo "      --distro truenas --release ${VER:-unknown} --default-vcpus 2 --default-memory 8G"
+# What this build does NOT leave behind, and cannot: a data pool. It lives on a
+# data disk and this image is one disk, the boot disk. `kind: Volume` needs one.
+echo
+echo "It has no data pool yet -- give it a data disk and create one with:"
+echo "  ./scripts/appliances/verify-truenas.sh"
