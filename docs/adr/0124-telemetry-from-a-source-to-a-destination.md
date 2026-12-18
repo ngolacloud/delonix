@@ -3,9 +3,10 @@
 - **Status:** **Accepted** (2026-12-18, by the owner) — both of the owner's decisions were made
   the same day, each with its evidence: **D1**, the new `kind: Telemetry` (see D1), and **D7**,
   Graylog behind `--with graylog` and out of the default stack, decided with phase 1's measured
-  figure in hand (see D7). **Nothing is built yet.** Phase 1 is measured except for one thing:
-  the five images are pinned by digest, both OTLP inputs were read in the artefacts, and Loki's
-  canary came back. **Phase 1 has no measurement left:** on 2026-12-18 the D5 canary came back
+  figure in hand (see D7). **Nothing is built yet.** **Phase 1 is closed: nothing in it is left
+  to measure.** Six images are pinned by tag, digest and bytes, both OTLP inputs were read in the
+  artefacts, and the resting memory is measured wherever it decided anything. On 2026-12-18 the
+  D5 canary came back
   from Graylog 7.2 (`OTelHttpInput`, HTTP 200, read back in 5 s with the OTLP semantics kept as
   fields), from Prometheus and, after the owner pinned **Tempo** as the trace backend that same
   day, from Tempo as well — so the canary is proven for all four destination kinds. Phases 2-5
@@ -274,12 +275,44 @@ explicitly; shipping it without that would make the opt-in cost far more than th
 Measured proof: `.handoffs/delonix/adr-0124-phase1/graylog-memory-20261218.log`, with the
 script that produced it beside it.
 
+**The other two destinations of the default stack, measured the same way** (2026-12-18, disposable
+VM, default configuration of each image, cgroup leaf, five minutes at rest **after each reported
+healthy**):
+
+| component | `memory.current` | of which anonymous | file cache | ready in |
+|---|---|---|---|---|
+| `prom/prometheus:v3.17.0` | **34 MiB** | 33 MiB | ~0 | **3 s** |
+| `grafana/grafana:13.4.0` | **408 MiB** | **192 MiB** | **197 MiB** (+12 slab) | **~11 min** |
+
+**Grafana costs neither 408 MiB nor the 210 MiB `docker stats` prints.** The two were reconciled by
+reading `memory.stat` rather than picking one: **`docker stats` = `memory.current` −
+`inactive_file`**, and it closes to the MiB (408 − 197 = 211). The difference is file cache, all of
+it reclaimable — Grafana's SQLite. What cannot be reclaimed is the **192 MiB** of anonymous memory.
+So: ~192 MiB is what has to be reserved for Grafana and 33 MiB for Prometheus; 408 MiB and 34 MiB
+is what shows as occupied on a machine under no pressure.
+
+**This puts a condition on the 2,481 MiB above, and phase 5 must honour it.** That total was read
+from `memory.current` too, which includes this same file cache, and nobody separated the anonymous
+part. OpenSearch is Lucene, which lives on file cache, so an appreciable share of those 2,481 MiB
+is expected to be reclaimable as well. **This does not overturn D7** — Graylog remains by far the
+heaviest of the six, two orders of magnitude above Prometheus — but the phase 5 re-measurement of
+`7.2` must record **`anon` and `file` separately**, not just `memory.current`, or it compares a
+number that mixes irreducible cost with cache.
+
+**Grafana 13.4.0 needs about eleven minutes to become healthy on a 2 vCPU node**, running its
+unified-storage migrations (`folders-dashboards`, `playlists`); until then `curl` gets
+`Connection reset by peer` with the port published and the container `running`. A reading taken
+before that is worthless: at 134 MiB it was still migrating. So `telemetry stack up` must not call
+Grafana ready when `run` returns — it waits for `/api/health` to answer
+`{"database":"ok"}`. Measured proof:
+`.handoffs/delonix/adr-0124-phase1/prometheus-grafana-memory-20261218.log` and
+`...-cgroup-stat-20261218.txt`.
+
 **This table measures `6.1`, and the pin is now `7.2`.** The figure is kept because it is the
 one the owner decided D7 with, and because it is the only settled Graylog measurement there is;
 it is not evidence about `7.2`. Phase 5 re-measures the pinned version before `--with graylog`
 ships, under the same conditions (cgroup leaf, five minutes at rest, OpenSearch heap fixed) so
-the two numbers can be compared. **Still unmeasured from phase 1:** only the D5 canary against
-Graylog — the Loki canary came back, and the five images are pinned.
+the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 
 ## Consequences
 
