@@ -27,6 +27,8 @@ use delonix_compute::{ExtraDisk, ExtraNic, Vm};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod port_forward;
+
 /// The registration the composition root seeds the registry with: auto-
 /// selectable (it answers `available()` from this host alone), `kvm` and
 /// `qemu` as aliases.
@@ -2275,9 +2277,141 @@ fn libvirt_interface_xml(cfg: &VmConfig, mac: &str) -> String {
         }
         LibvirtNic::User => {
             // user-mode (SLIRP/passt): egress without a tap — rootless-friendly (default).
-            format!("    <interface type='user'>\n      <mac address='{mac}'/>\n{model}")
+            // A VM that publishes ports gets them as the user-mode network's own
+            // forwards (ADR-0130 D2), set when the domain is defined.
+            format!(
+                "    <interface type='user'>\n      <mac address='{mac}'/>\n{}{model}",
+                user_port_forwards_xml(&cfg.published_ports)
+            )
         }
     }
+}
+
+/// The user-mode network's own host forwards for a VM's published ports
+/// (ADR-0130 D2): one `<portForward>` per port, on libvirt's `passt` backend —
+/// libvirt forwards a user-mode port only there (the SLIRP backend has no such
+/// element). Empty when there are none, so a VM without published ports keeps
+/// the SLIRP interface it always had. **Pure.**
+///
+/// Each spec is the canonical `addr:hostPort:guestPort/proto` `vm create`
+/// writes; `<range start>` is the host port and `to` the guest's. A spec that
+/// does not have that shape is not forwarded (it cannot reach the record:
+/// every path that writes one normalises it first).
+fn user_port_forwards_xml(ports: &[String]) -> String {
+    let forwards: Vec<String> = ports
+        .iter()
+        .filter_map(|p| canonical_publish(p))
+        .map(|(addr, host, guest, proto)| {
+            format!(
+                "      <portForward proto='{}' address='{}'>\n        <range start='{host}' to='{guest}'/>\n      </portForward>\n",
+                xml_escape(proto),
+                xml_escape(addr)
+            )
+        })
+        .collect();
+    if forwards.is_empty() {
+        return String::new();
+    }
+    format!("      <backend type='passt'/>\n{}", forwards.concat())
+}
+
+/// A user-mode VM that publishes ports needs `passt` (see
+/// [`user_port_forwards_xml`]): refused by name before anything is defined,
+/// with the way out. A VM without published ports, or on a nat/bridge network,
+/// does not need it. **Pure** — `has_passt` is the caller's probe.
+fn refuse_forwards_without_passt(cfg: &VmConfig, has_passt: bool) -> delonix_model::Result<()> {
+    let user = matches!(
+        libvirt_nic(cfg.net_mode.as_deref(), cfg.bridge.as_deref(), &cfg.network),
+        LibvirtNic::User
+    );
+    if has_passt || !user || cfg.published_ports.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Command {
+        context: "vm",
+        message: format!(
+            "VM '{}': its published ports ({}) are forwarded by libvirt's `passt` backend in \
+             user mode, and `passt` is not on PATH — install it (`apt install passt`), or \
+             create the VM without `--publish`",
+            cfg.name,
+            cfg.published_ports.join(", ")
+        ),
+    }
+    .into())
+}
+
+/// A bridged VM cannot publish ports: its relay (see [`port_forward`])
+/// connects to the guest's address, and the engine never learns a bridged
+/// guest's address — `domiflist` names no libvirt network for a host bridge, so
+/// there is no lease table to read, `domifaddr` reads the same leases, and
+/// `--ip` exists only in `nat` mode. Refused before anything is defined, with
+/// the two modes that can. **Pure.**
+fn refuse_bridged_forwards(cfg: &VmConfig) -> delonix_model::Result<()> {
+    let bridged = matches!(
+        libvirt_nic(cfg.net_mode.as_deref(), cfg.bridge.as_deref(), &cfg.network),
+        LibvirtNic::Bridge(_)
+    );
+    if !bridged || cfg.published_ports.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Command {
+        context: "vm",
+        message: format!(
+            "VM '{}': its published ports ({}) are forwarded to the guest's address, and the \
+             engine does not learn the address of a guest on a host bridge (its DHCP is the \
+             LAN's, not libvirt's) — use `--net-mode nat` or `--net-mode user`, or create it \
+             without `--publish`",
+            cfg.name,
+            cfg.published_ports.join(", ")
+        ),
+    }
+    .into())
+}
+
+/// The DAC label of a rootless VM on `qemu:///system`: QEMU runs as the
+/// invoking uid/gid, the owner of the disks under its `$HOME`. **Pure.**
+///
+/// `relabel='yes'`, not `'no'`. With `'no'` libvirt hands QEMU nothing, and
+/// that includes the domain's private directory libvirt itself creates
+/// (`/var/lib/libvirt/qemu/domain-<id>-<name>/`, owned by the daemon's qemu
+/// user). Measured 2026-12-14 on Ubuntu 24.04 with libvirt 10.0 as shipped:
+/// every rootless nat VM failed to start with `Unable to read
+/// …/master-key.aes: Permission denied`, with or without published ports.
+/// Relabelling to the label is safe here because the label IS the files'
+/// owner: the user's disks, seed and serial log stay the user's, and libvirt
+/// gives back what it changed when the domain stops (`remember_owner`).
+fn rootless_dac_seclabel(uid: u32, gid: u32) -> String {
+    format!(
+        "  <seclabel type='static' model='dac' relabel='yes'>\n    <label>+{uid}:+{gid}</label>\n  </seclabel>\n"
+    )
+}
+
+/// What to add to a failed start whose cause is passt's AppArmor profile.
+///
+/// Measured 2026-12-14 on Ubuntu 24.04 (the `passt` package, libvirt 10.0,
+/// session connection): passt prints `PID file open: Permission denied` and
+/// the kernel logs `apparmor="DENIED" … profile="passt"` for the socket and the
+/// pid file under `/run/user/<uid>/libvirt/qemu/run/passt/`. Libvirt's message
+/// shows only passt's line, which reads like a file-permission problem; the
+/// cause is the profile. **Pure.**
+fn passt_hint(why: &str) -> &'static str {
+    if why.contains("passt") && why.contains("Permission denied") {
+        " — passt was refused by its AppArmor profile (`sudo dmesg | grep 'profile=\"passt\"'` \
+         shows it): the distribution's profile does not allow libvirt's session directory \
+         /run/user/<uid>/libvirt. Allow that path in the profile, or use a passt without it"
+    } else {
+        ""
+    }
+}
+
+/// `addr:hostPort:guestPort/proto` → its four parts, the ports as numbers.
+fn canonical_publish(spec: &str) -> Option<(&str, u16, u16, &str)> {
+    let (rest, proto) = spec.rsplit_once('/')?;
+    let mut parts = rest.rsplitn(3, ':');
+    let guest = parts.next()?.parse().ok()?;
+    let host = parts.next()?.parse().ok()?;
+    let addr = parts.next()?;
+    (matches!(proto, "tcp" | "udp") && !addr.is_empty()).then_some((addr, host, guest, proto))
 }
 
 /// Escapes the 5 special XML characters.
@@ -3420,6 +3554,10 @@ impl VmBackend for LibvirtBackend {
         // MATCHES the MAC the cloud-init seed's network-config is written for
         // (`scoped_vm_name`, see `cloudinit`), which is how the guest brings the
         // right NIC up. `default`→bare keeps an existing VM's MAC byte-for-byte.
+        // ADR-0130 D2: a user-mode VM's published ports are passt's forwards;
+        // without passt libvirt would refuse the domain with its own words.
+        refuse_forwards_without_passt(cfg, binary_in_path("passt"))?;
+        refuse_bridged_forwards(cfg)?;
         let mac = mac_for(&scoped_vm_name(&vm_namespace_of(cfg), &cfg.name));
         let uri = libvirt_uri_for(cfg.net_mode.as_deref());
         // overlay as an absolute path (libvirtd may run in another cwd).
@@ -3494,17 +3632,12 @@ impl VmBackend for LibvirtBackend {
             }
         }
         // On `qemu:///system` the QEMU process runs as the `libvirt-qemu` user,
-        // which cannot read the overlay under a 0700 `$HOME`. A static DAC label
-        // pins QEMU to the invoking uid/gid (the disk owner) and `relabel='no'`
-        // keeps it from chown-ing the disk away from the user. This is what lets
-        // a rootless-owned disk boot under system libvirt (needed for NAT/bridge,
-        // the only modes with a host-reachable IP).
+        // which cannot read the overlay under a 0700 `$HOME`: see
+        // `rootless_dac_seclabel` for the label that lets it.
         if uri == "qemu:///system" && is_rootless() {
             // SAFETY: `getuid` and `getgid` take no arguments and have no preconditions.
             let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-            let sec = format!(
-                "  <seclabel type='static' model='dac' relabel='no'>\n    <label>+{uid}:+{gid}</label>\n  </seclabel>\n"
-            );
+            let sec = rootless_dac_seclabel(uid, gid);
             xml = xml.replace("</domain>\n", &format!("{sec}</domain>\n"));
         }
         let xml_path = vmdir.join(format!("{}.xml", cfg.name));
@@ -3546,6 +3679,30 @@ impl VmBackend for LibvirtBackend {
         // BEFORE the domain starts: whatever the lease table holds for this MAC
         // now belongs to an earlier boot (see `pick_lease_ip`).
         let lease_floor = Self::leases_of(uri, &cfg.name).and_then(|o| leases_max_expiry(&o, &mac));
+        // ADR-0130 D2: a nat/bridge VM's published ports are held by the
+        // engine's relay on the host BEFORE the guest starts, so a port that is
+        // taken fails this boot with nothing running (see `port_forward`).
+        let relayed = !matches!(
+            libvirt_nic(cfg.net_mode.as_deref(), cfg.bridge.as_deref(), &cfg.network),
+            LibvirtNic::User
+        );
+        if relayed {
+            let target = port_forward::Target {
+                uri: uri.to_string(),
+                name: cfg.name.clone(),
+                mac: mac.clone(),
+                lease_floor: lease_floor.clone(),
+                static_ip: cfg.static_ip.clone(),
+            };
+            if let Err(e) = port_forward::spawn(vmdir, &target, &cfg.published_ports) {
+                if !defined {
+                    let _ = libvirt_cleanup(&cfg.name);
+                    let _ = std::fs::remove_file(&xml_path);
+                    undo_net(net_defined_here);
+                }
+                return Err(e.into());
+            }
+        }
         on(CreateStage::Start);
         let out = stable_cmd("virsh")
             .args(["-c", uri, "start", "--", &cfg.name])
@@ -3558,6 +3715,7 @@ impl VmBackend for LibvirtBackend {
             })?;
         // 'start' fails if it is already running — we tolerate that (auto-heal).
         if !out.status.success() && !self.is_running_uri(uri, &cfg.name) {
+            port_forward::stop(vmdir, &cfg.name);
             // What libvirt said is the only diagnosis there is: without it a failed
             // start reads as «KVM, permissions or image?» and nothing else.
             let why = String::from_utf8_lossy(&out.stderr);
@@ -3588,7 +3746,10 @@ impl VmBackend for LibvirtBackend {
                 message: if why.is_empty() {
                     "failed to start the libvirt domain (KVM/permissions/image?)".into()
                 } else {
-                    format!("failed to start the libvirt domain: {why}")
+                    format!(
+                        "failed to start the libvirt domain: {why}{}",
+                        passt_hint(&why)
+                    )
                 },
             }
             .into());
@@ -4157,8 +4318,10 @@ impl VmBackend for LibvirtBackend {
         })
     }
 
-    fn stop(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
+    fn stop(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         libvirt_cleanup(&vm.name)?;
+        // After the domain is gone: its published ports are let go with it.
+        port_forward::stop(vmdir, &vm.name);
         // The domain XML that `boot` wrote STAYS. It used to be deleted here,
         // which is tidy right up to the moment something needs the domain back:
         // `snapshot`/`restore` on a stopped VM define it again from this exact
@@ -4174,6 +4337,7 @@ impl VmBackend for LibvirtBackend {
     /// name (same derived MAC) inherited it silently.
     fn destroy(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         self.stop(vmdir, vm)?;
+        port_forward::forget(vmdir, &vm.name);
         if let Some(ip) = vm.boot.static_ip.as_deref() {
             let uri = libvirt_uri_for(Some(vm.tap.as_str()));
             // The network the reservation went to: `boot` maps a declared
@@ -6118,6 +6282,140 @@ mod tests {
         assert!(!off.contains("filterref"));
         assert_eq!(on.replace(super::ANTISPOOF_FILTERREF, ""), off);
     }
+    /// ADR-0130 D2: a user-mode VM's published ports are the user-mode
+    /// network's own forwards, on the passt backend; host port first.
+    #[test]
+    fn a_user_mode_vm_forwards_its_published_ports_through_passt() {
+        let mut c = hpc_cfg();
+        let plain = libvirt_interface_xml(&c, "52:54:00:00:00:01");
+        assert!(
+            !plain.contains("passt") && !plain.contains("portForward"),
+            "{plain}"
+        );
+        c.published_ports = vec![
+            "127.0.0.1:8080:8000/tcp".into(),
+            "0.0.0.0:5353:53/udp".into(),
+        ];
+        let x = libvirt_interface_xml(&c, "52:54:00:00:00:01");
+        assert!(x.contains("<backend type='passt'/>"), "{x}");
+        assert!(
+            x.contains("<portForward proto='tcp' address='127.0.0.1'>\n        <range start='8080' to='8000'/>"),
+            "{x}"
+        );
+        assert!(
+            x.contains("<portForward proto='udp' address='0.0.0.0'>\n        <range start='5353' to='53'/>"),
+            "{x}"
+        );
+        // Inside the one interface, before its model: still a single NIC.
+        assert_eq!(x.matches("<interface ").count(), 1);
+        assert!(x.find("portForward").unwrap() < x.find("<model").unwrap());
+        // Without the ports, the interface is byte for byte what it was.
+        c.published_ports.clear();
+        assert_eq!(libvirt_interface_xml(&c, "52:54:00:00:00:01"), plain);
+    }
+
+    /// A nat or bridge VM is reached at its own address; its forwarding is
+    /// not the user-mode network's (ADR-0130 P2c), so no passt element.
+    #[test]
+    fn only_the_user_mode_interface_carries_port_forwards() {
+        let mut c = hpc_cfg();
+        c.published_ports = vec!["127.0.0.1:8080:8000/tcp".into()];
+        for (mode, bridge) in [("nat", None), ("bridge", Some("br0"))] {
+            c.net_mode = Some(mode.into());
+            c.bridge = bridge.map(Into::into);
+            let x = libvirt_interface_xml(&c, "52:54:00:00:00:01");
+            assert!(
+                !x.contains("portForward") && !x.contains("passt"),
+                "{mode}: {x}"
+            );
+        }
+    }
+
+    #[test]
+    fn published_ports_in_user_mode_need_passt_and_nothing_else_does() {
+        let mut c = hpc_cfg();
+        refuse_forwards_without_passt(&c, false).unwrap();
+        c.published_ports = vec!["127.0.0.1:8080:8000/tcp".into()];
+        let e = refuse_forwards_without_passt(&c, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("passt") && e.contains("127.0.0.1:8080:8000/tcp"),
+            "{e}"
+        );
+        refuse_forwards_without_passt(&c, true).unwrap();
+        c.net_mode = Some("nat".into());
+        refuse_forwards_without_passt(&c, false).unwrap();
+    }
+
+    /// A rootless VM on qemu:///system is labelled with the user's own
+    /// uid/gid AND relabelled: without the relabel libvirt never hands QEMU
+    /// its private directory, and no rootless nat VM starts on a stock libvirt.
+    #[test]
+    fn a_rootless_system_vm_is_relabelled_to_its_own_user() {
+        let sec = rootless_dac_seclabel(1000, 1001);
+        assert!(
+            sec.contains("model='dac'") && sec.contains("type='static'"),
+            "{sec}"
+        );
+        assert!(sec.contains("relabel='yes'"), "{sec}");
+        assert!(sec.contains("<label>+1000:+1001</label>"), "{sec}");
+    }
+
+    /// ADR-0130 P2c: a bridged VM cannot publish (the engine never learns its
+    /// address), and is told which modes can; nat and user are not refused here.
+    #[test]
+    fn a_bridged_vm_is_refused_its_published_ports_and_nothing_else_is() {
+        let mut c = hpc_cfg();
+        c.net_mode = Some("bridge".into());
+        c.bridge = Some("br0".into());
+        refuse_bridged_forwards(&c).unwrap();
+        c.published_ports = vec!["127.0.0.1:8080:8000/tcp".into()];
+        let e = refuse_bridged_forwards(&c).unwrap_err().to_string();
+        assert!(
+            e.contains("127.0.0.1:8080:8000/tcp")
+                && e.contains("--net-mode nat")
+                && e.contains("--net-mode user"),
+            "{e}"
+        );
+        for mode in ["nat", "user"] {
+            c.net_mode = Some(mode.into());
+            c.bridge = None;
+            refuse_bridged_forwards(&c).unwrap();
+        }
+    }
+
+    /// The start failure passt's AppArmor profile produced (ADR-0130 P2b proof,
+    /// Ubuntu 24.04) is named; any other start error is left alone.
+    #[test]
+    fn a_passt_refused_by_apparmor_is_named() {
+        // The last lines of the failed `vm create`, as the proof captured them.
+        let measured = "You can now start qemu (>= 7.2, with commit 13c6be96618c):\n    \
+            kvm ... -device virtio-net-pci,netdev=s -netdev stream,id=s,server=off,\
+            addr.type=unix,addr.path=/run/user/1000/libvirt/qemu/run/passt/1-inner-net0.socket\n\
+            or qrap, for earlier qemu versions:\n    \
+            ./qrap 5 kvm ... -net socket,fd=5 -net nic,model=virtio\n\
+            PID file open: Permission denied";
+        assert!(passt_hint(measured).contains("AppArmor"));
+        assert_eq!(
+            passt_hint("Cannot access storage file '/x.qcow2': Permission denied"),
+            ""
+        );
+        assert_eq!(passt_hint("passt: unexpected exit status 1"), "");
+    }
+
+    #[test]
+    fn a_canonical_publish_spec_is_read_from_the_right() {
+        assert_eq!(
+            canonical_publish("127.0.0.1:8080:8000/tcp"),
+            Some(("127.0.0.1", 8080, 8000, "tcp"))
+        );
+        assert_eq!(canonical_publish("8080:8000/tcp"), None);
+        assert_eq!(canonical_publish("127.0.0.1:8080:8000/sctp"), None);
+        assert_eq!(canonical_publish("127.0.0.1:x:8000/tcp"), None);
+        assert_eq!(canonical_publish("127.0.0.1:8080:8000"), None);
+    }
+
     #[test]
     fn libvirt_interface_modes_from_yaml() {
         let mut c = hpc_cfg();

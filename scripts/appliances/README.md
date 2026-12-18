@@ -48,8 +48,7 @@ have.
 # OpenStack — NOT an appliance; see the section at the end
 ./build-openstack.sh                 # 2026.1 "Gazpacho" on Ubuntu 24.04
 
-# Monitoring (Zabbix + Grafana, pre-wired) — also NOT an appliance
-./build-monitoring.sh                # Zabbix 7.0.30-1 + Grafana 13.2.2 + Prometheus/Loki/NetFlow (r3)
+# Monitoring (Zabbix + Grafana, pre-wired) is a Vmfile now: images/monitoring/ (ADR-0147 D3)
 ./verify-monitoring.sh               # prove the logins, every datasource and the starter dashboard
 
 # Another version, or media you already have
@@ -59,6 +58,9 @@ have.
 
 # Prove they serve something, not merely that they boot
 ./verify-boot.sh
+
+# TrueNAS: boot it with a data disk and create the pool the provider needs
+./verify-truenas.sh
 ```
 
 Needs `qemu-system-x86_64` with KVM, `qemu-img`, `xorriso`, `curl`, `python3`.
@@ -77,7 +79,7 @@ builds — the checksum is what makes that safe.
 | `build-proxmox.sh pdm` | Proxmox Datacenter Manager | 1.1-1 | `pdm-1.1-1.qcow2` |
 | `build-truenas.sh` | TrueNAS SCALE | 25.10.5 | `truenas-25.10.5.qcow2` |
 | `build-openstack.sh` | OpenStack via kolla-ansible 22.1.0 | 2026.1 Gazpacho | `openstack-2026.1-ubuntu-24.04.qcow2` |
-| `build-monitoring.sh` | Zabbix 7.0 LTS + Grafana + Prometheus/Loki + NetFlow stack, pre-wired | Zabbix 7.0.30-1, Grafana 13.2.2, Prometheus 3.13.1 (LTS), Loki 3.7.8, goflow2 2.2.6 | `monitoring-zabbix7.0-grafana13.2.2-r4.qcow2` |
+| [`images/monitoring/Vmfile`](../../images/monitoring/Vmfile) | Zabbix 7.0 LTS + Grafana + Prometheus/Loki + NetFlow stack, pre-wired | Zabbix 7.0.30-1, Grafana 13.2.2, Prometheus 3.13.1 (LTS), Loki 3.7.8, goflow2 2.2.6 | the tag `monitoring-7.0` |
 | `build-freepbx.sh` | stock FreePBX 17 + Asterisk 22 (LTS) on Debian 12 | installer commit `b023b842`, Debian 12 built from scratch | `freepbx17-asterisk22-r1.qcow2` |
 
 The version is in the output name on purpose: without it, building 9.2 quietly
@@ -102,8 +104,8 @@ assumed:
 | Proxmox Datacenter Manager | <https://proxmox.com/en/downloads/proxmox-datacenter-manager> |
 | OPNsense | the `MIRROR` in `build-opnsense.sh` (dotsrc by default) |
 | TrueNAS SCALE | `download.sys.truenas.net/TrueNAS-SCALE-<train>/<version>/` |
-| OpenStack | `cloud-images.ubuntu.com` for the host OS; `opendev.org` for kolla-ansible; quay.io for the service images |
-| Monitoring | `cloud-images.ubuntu.com` for the host OS; `repo.zabbix.com` for Zabbix; `apt.grafana.com` for Grafana; `grafana.com/api/plugins` for the Zabbix app |
+| OpenStack | `ghcr.io/ngolacloud/delonix-vm-base` for the host OS; PyPI for kolla-ansible; quay.io for the service images |
+| Monitoring | `ghcr.io/ngolacloud/delonix-vm-base` for the host OS; `repo.zabbix.com` for Zabbix; `apt.grafana.com` for Grafana; `grafana.com/api/plugins` for the Zabbix app |
 
 `download.proxmox.com` is **not** where these ISOs live — it serves the apt
 repositories, and none of the four pages links to it. An earlier note in the CI
@@ -127,10 +129,10 @@ guest.
 ## Registering and publishing
 
 ```bash
-delonix vm image import opnsense-26.1.2.qcow2 -t opnsense:26.1 --appliance \
+delonix vm image import opnsense-26.1.2.qcow2 -t opnsense:26.1.2 --appliance \
     --distro opnsense --release 26.1.2 --default-vcpus 2 --default-memory 3G
 
-delonix vm image push opnsense:26.1 ghcr.io/angolardevops/delonix-vm-appliances:opnsense-26.1
+delonix vm image push opnsense:26.1.2 ghcr.io/ngolacloud/delonix-vm-appliances:opnsense-26.1.2
 ```
 
 `push` stamps the metadata onto the OCI manifest as annotations and `pull`
@@ -142,10 +144,10 @@ The monitoring image registers WITHOUT `--appliance` — see "Monitoring" below
 for why it still wants the NoCloud seed:
 
 ```bash
-delonix vm image import monitoring-zabbix7.0-grafana13.2.2-r4.qcow2 -t monitoring:7.0-r4 \
+delonix vm image import monitoring-zabbix7.0-grafana13.2.2-r4.qcow2 -t monitoring:7.0 \
     --distro ubuntu --release 24.04 --default-vcpus 2 --default-memory 4G
 
-delonix vm image push monitoring:7.0-r4 ghcr.io/angolardevops/delonix-vm-appliances:monitoring-7.0-r4
+delonix vm image push monitoring:7.0 ghcr.io/ngolacloud/delonix-vm-appliances:monitoring-7.0
 ```
 
 ## Credentials
@@ -162,21 +164,42 @@ untrusted network as-is.
 | Proxmox Mail Gateway | `root` | `delonix-admin` | `https://<ip>:8006/` |
 | Proxmox Datacenter Manager | `root` | `delonix-admin` | `https://<ip>:8443/` |
 | TrueNAS SCALE | `truenas_admin` | `delonix-admin` | `http://<ip>/` — API at `https://<ip>/api/v2.0` |
-| Monitoring — Zabbix | `Admin` | `delonix-admin` | `http://<ip>/` |
-| Monitoring — Grafana | `admin` | `delonix-admin` | `http://<ip>:3000/` |
-| GLPI | `glpi` | `delonix-admin` | `http://<ip>/` (the vendor's `tech`, `normal` and `post-only` sample accounts are switched off) |
+| Monitoring — Zabbix | `Admin` | **given at creation or generated on first boot**, the same for both: `/etc/delonix/admin-password` through cloud-init, otherwise in `/root/monitoring-admin.txt` (0600) | `http://<ip>/` |
+| Monitoring — Grafana | `admin` | the same password as Zabbix's `Admin` | `http://<ip>:3000/` |
+| GLPI | `glpi` | **given at creation or generated on first boot**: `/etc/delonix/admin-password` through cloud-init, otherwise in `/root/glpi-admin.txt` (0600) | `http://<ip>/` (the vendor's `tech`, `normal` and `post-only` sample accounts are switched off) |
 | Wazuh | `admin` (indexer/dashboard), `wazuh` (API) | **generated on first boot** — in `/root/wazuh-passwords.txt` | `https://<ip>/` |
+| Ceph (MicroCeph) | `client.admin`, a **keyring**, not a password | **generated on first boot** — in `/root/ceph-node-bundle/` (0600) | no web UI; S3 at `http://<ip>:80`, monitor at `<ip>:3300` |
 | FreePBX 17 | `admin` | **given at creation or generated on first boot** — in `/root/freepbx-admin.txt` (0600); the AMI secret is regenerated too | `http://<ip>/admin/` |
 
-The monitoring image does not ship the vendor's own default (Zabbix's is
-`Admin`/`zabbix`, Grafana's is `admin`/`admin`) — both are reset at build time
-to the same `delonix-admin` this directory already uses everywhere else, so a
-password grepped out of this repository does not also unlock every
-unpatched Zabbix/Grafana on the internet still on its factory default.
+The monitoring image ships no password at all. Neither the vendors' own
+defaults (Zabbix's `Admin`/`zabbix`, Grafana's `admin`/`admin`) nor the shared
+`delonix-admin` that earlier builds set: `monitoring-first-boot` makes the
+database passwords and the login on each VM, so two VMs of the same image share
+no secret. `verify-monitoring.sh` proves on two VMs that `delonix-admin`,
+`zabbix` and `admin` are refused.
 
 Every account above also works on the console. The ports are not a guess: they
 are the `CASES` table of `verify-boot.sh`, which is the port each image was
 proved to answer on before it was published.
+
+**The host port is checked before a guest boots** (`free-port.sh`). QEMU's
+`hostfwd=tcp::P-:G` does **not** fail when `P` is already taken: it prints
+`Could not set up host forwarding rule` and carries on with no forward, so
+everything after it reaches whoever already owns `P`. That cost two different
+lies, both measured on 2026-12-17 on a machine where `device-sentinel` held
+18080:
+
+- `build-truenas.sh` booted anyway and spent its whole 900s installer timeout
+  before failing with `InvalidStatus(404)` — the 404 was the *other* service
+  answering. The cause was knowable at second zero. It now refuses a busy
+  `PORT` up front and names who holds it, and it also watches QEMU's own stderr
+  for the forwarding warning, which QEMU does not exit on. The number is
+  **refused, never moved**: an operator who pinned `PORT` may have a firewall
+  rule on it.
+- `verify-boot.sh` decides an appliance serves by curling its host port, so a
+  busy port owned by anything that answers is a **false OK** — a pass with no
+  guest. Its port is derived, not pinned, so there it is moved to the first
+  free one, and an image whose port cannot be found is a `SKIP`, not a check.
 
 **OPNsense does not answer on the WAN, by design.** Its web UI listens on the
 LAN interface (`vtnet0`, `192.168.1.1/24`) while the WAN takes DHCP, so a probe
@@ -240,8 +263,8 @@ So the image is split at the seam where machine-independence actually ends:
 
 | Inside the image (this script) | Outside it (`delonix-deploy`) |
 |---|---|
-| Ubuntu 24.04, built from an empty disk (`scratch-base.sh`) | the VM, its two NICs, its LVM volume group |
-| kolla-ansible pinned to one release's stable branch | `kolla_internal_vip_address` |
+| Ubuntu 24.04: the published `delonix-vm-base:ubuntu-24.04`, pulled on every build | the VM, its two NICs, its LVM volume group |
+| kolla-ansible pinned to one published release (PyPI) | `kolla_internal_vip_address` |
 | `bootstrap-servers` already run (docker, host prep) | `network_interface` / `neutron_external_interface` |
 | ~20 GiB of service container images, pre-pulled | `kolla-genpwd`, on the target |
 | `/etc/delonix/openstack-image.json` | `deploy`, `prechecks`, `post-deploy` |
@@ -259,6 +282,11 @@ Three consequences worth knowing before reading the script:
   second is worse. Keystone on `:5000` is proved by the deploy role, on a host
   that has a VIP. What this script proves instead, and does prove, is read back
   out of the finished disk with `virt-cat` before it will publish.
+  **`verify-openstack.sh`** proves the rest on a booted clone: the disk carries
+  none of the build VM's identity (hostname, `/etc/hosts` line, machine-id,
+  host keys, `globals.yml`, generated passwords); the clone makes its own; and
+  kolla-ansible, the venv's dbus and docker-py, and every pulled image are there
+  and tagged for the release, with nothing deployed.
 - **kolla-ansible comes from PyPI, not from `stable/<release>`.** Upstream's
   quickstart installs `git+https://opendev.org/openstack/kolla-ansible@stable/…`,
   and two measured things argue against it here. A `git clone` that STALLS never
@@ -286,18 +314,19 @@ deployment.
 
 ## Monitoring — Zabbix + Grafana, pre-wired, also not an appliance
 
-`build-monitoring.sh` follows the OpenStack script's shape for the same
-reason: there is no vendor installer here either, just Ubuntu 24.04 with two
-pinned packages installed and wired to each other. It registers WITHOUT
-`--appliance`, for the same reason OpenStack does — it wants the NoCloud seed
-`vm create` builds, because that seed is how the target's hostname and SSH
-key get in.
+[`images/monitoring/Vmfile`](../../images/monitoring/Vmfile) → `verify-monitoring.sh`
+(ADR-0147 D3). There is no vendor installer here, just the published
+`delonix-vm-base:ubuntu-24.04` with pinned packages installed and wired to each
+other. It keeps cloud-init, for the same reason OpenStack does — it wants the
+NoCloud seed `vm create` builds, because that seed is how the target's hostname
+and SSH key get in.
 
 **"Pre-wired" is a small, precise claim, and it stops exactly where a golden
 image's authority should stop:**
 
 - The Zabbix frontend never shows its setup wizard — `zabbix.conf.php` is
-  written at build time, so a clone answers ready-to-use on `:80`.
+  written by `monitoring-first-boot`, before nginx starts, so a VM answers
+  ready-to-use on `:80`.
 - Grafana already has Zabbix configured as a data source
   (`/etc/grafana/provisioning/datasources/zabbix.yaml`) the moment it boots,
   reachable on `:3000`.
@@ -314,17 +343,15 @@ image's authority should stop:**
   `kind:` this repository can own; baking one guess of "the network" into
   every clone would also be wrong for every clone but one.
 
-**The database password is generated once per build, not shipped as a
-literal, and never printed** — `openssl rand` inside the guest, immediately
-before `CREATE USER`. Unlike the OpenStack image's Keystone/database
-passwords (a real externally-relevant secret the deploy role must generate
-per-target, so the build image never bakes one in), Postgres here listens
-only on `localhost` for a Zabbix server that is the only other thing on the
-machine: one password per build, shared by every clone of that build, has no
-external surface to leak from. What every clone gets instead is the
-`Admin`/`delonix-admin` and `admin`/`delonix-admin` logins in the credentials
-table above — the actual, human-facing secrets — reset from each vendor's
-factory default for the reason already given there.
+**The database passwords are made on each VM, not at build time, and never
+printed** — `monitoring-first-boot` creates the `zabbix` and `grafana_ro` roles
+and the database, imports the schema, and writes the passwords only into the
+two files that read them (`zabbix_server.conf` and `zabbix.conf.php`, both
+0640). Earlier builds made one database password per build, shared by every
+clone of that build; `verify-monitoring.sh` now proves on two VMs of the same
+image that their database passwords differ. The human login, the same for
+Zabbix's `Admin` and Grafana's `admin`, is the one in the credentials table
+above.
 
 **Both Zabbix and Grafana packages are `apt-mark hold` at the end of the
 build.** An unattended `apt upgrade` moving the server past the schema
@@ -423,6 +450,12 @@ written from this document matched nothing), and the first version of its own
 Loki check grepped for the word `values`, which is in the schema of an empty
 answer too — a check that could not fail. Both are fixed; the syslog check now
 sends a real message over each transport and requires it back with its labels.
+On the image rebuilt as a `Vmfile` (2026-12-17) it found three more: a duplicated
+heredoc terminator that stopped the first boot; every copied file still owned by
+the builder's uid 1000, so sudo ignored the `delonix` sudoers file; and, in the
+verifier itself, a VM booted with no NoCloud seed at all, which never gets a
+network address (every `vm create` gives one). It then gave 40 OK and 0 failed
+across both VMs and VM b's second boot.
 
 **NetFlow, IPFIX and sFlow (revision 3).** Point a router, switch or firewall's
 flow export at `<this-vm>:2055` (NetFlow v5/v9 **and** IPFIX) or `:6343` (sFlow).
@@ -449,7 +482,8 @@ not exercised here.
 
 ## Carbonio CE — the mail image, and why it is not Zimbra
 
-`build-carbonio.sh` builds the open-source mail and collaboration server that
+[`images/carbonio/Vmfile`](../../images/carbonio/Vmfile) → `verify-carbonio.sh` (ADR-0147 D3). It
+builds, on the published `delonix-vm-base:ubuntu-24.04`, the open-source mail and collaboration server that
 Zextras maintains as the successor of Zimbra OSE. It replaces the Zimbra image
 that was asked for, for three facts found while researching it: Zimbra OSE has no
 official binary for Ubuntu 24.04 (the only one is a third party's, behind a
@@ -540,20 +574,26 @@ password file and changing nothing on a second run; and — read from the disk
 *before* boot, because cloud-init renames the guest by then — that the image does
 not carry the build VM's hostname. That last check exists because the first
 version of it could not fail: it passed against an image that still said
-`carbonio-build`. **It does not prove that `carbonio-bootstrap` completes, that
+`carbonio-build`. On the image rebuilt as a `Vmfile` (2026-12-16) it gave 58 OK
+and 0 failed. **It does not prove that `carbonio-bootstrap` completes, that
 mail flows, or that the web client and admin panel work.** Those need a real
 deployment with an FQDN and 16 GiB, and the verifier prints that instead of a
 bare "passed".
 
-## GLPI 11 + GLPI Agent — asset inventory and ITSM, also not an appliance
+## GLPI 11 + GLPI Agent + GRC Manager — asset inventory, ITSM and risk/compliance, also not an appliance
 
-`build-glpi.sh` → `verify-glpi.sh`, same shape as the monitoring image: a cloud
-image, one provisioning script run once inside QEMU, a guest-reported verdict.
+[`images/glpi/Vmfile`](../../images/glpi/Vmfile) → `verify-glpi.sh` (ADR-0147 D3). The
+Vmfile starts `FROM ubuntu:24.04`, the published `delonix-vm-base:ubuntu-24.04`,
+and adds GLPI's packages and files; no floor is built for it. Everything that
+needs the database runs on each VM's first boot, in `glpi-first-boot`
+(ADR-0138 A2): the database and its password, GLPI's schema and its encryption
+key, the admin login, the GRC Manager plugin and the Lei n.º 9/26 import.
 
 | Component | Version | Listens on |
 |---|---|---|
 | GLPI (release tarball, sha256 checked against GitHub's digest) | 11.0.9 | `:80` (nginx, document root `public/`) |
 | GLPI Agent (`.deb`, sha256 checked, on hold) | 1.19 | status page on `127.0.0.1:62354` only |
+| GRC Manager plugin (release ZIP, sha256 checked against GitHub's digest; installed and active) | 2.110.0 | inside GLPI, menu *GRC & Conformité*; NIS2 Portugal (DL 125/2025) and Angola's Lei n.º 9/26 on; its public pages answer 404 until enabled |
 | MariaDB, PHP-FPM 8.3, cron | Ubuntu 24.04 | MariaDB on loopback only |
 
 GLPI's scheduled tasks run from `/etc/cron.d/glpi`. The agent is pointed at the
@@ -561,22 +601,76 @@ local GLPI and native inventory is switched on, so a fresh VM appears in
 *Assets → Computers* by itself. To inventory other machines, install the agent
 there with `server = http://<this-vm>/front/inventory.php`.
 
-Two things a deployer should know. The database password and GLPI's encryption
-key (`config/glpicrypt.key`) are generated at **build** time, so every clone of
-one image shares them — the database only listens on loopback, but if you store
-secrets in GLPI (LDAP or mail-collector passwords) rebuild the image or re-key
-it first. And the installer's four sample accounts use the vendor's well-known
-passwords; here `glpi` is `delonix-admin` and the other three are inactive.
+**GRC Manager** ([parime/glpi-iso27001-management](https://github.com/parime/glpi-iso27001-management),
+GPL-3.0) adds a risk register with a probability × impact matrix linked to GLPI's
+assets, the ISO/IEC 27001:2022 Statement of Applicability, audits and corrective
+actions, and the regulatory registers (NIS2, GDPR and others). It is installed
+by the `glpi` user, so that account has the plugin's rights. What the image
+switches on, and what it leaves to the operator:
+- **NIS2 and its Portuguese implementation (DL 125/2025, CNCS Regulation
+  756/2026) are on**, next to the frameworks a fresh install has on (ISO/IEC
+  27001 among them). The other optional frameworks (DORA, ISO 27701, PCI DSS
+  and the rest) stay off, as on a fresh install; the *Frameworks* tab of the
+  plugin's configuration changes any of them;
+- **Angola's Lei n.º 9/26 (Lei da Cibersegurança) is on**, as a custom framework
+  named *Angola – Lei n.º 9/26*. There is no NIS2 in Angola and the plugin has no
+  Angolan framework, so the image brings its own:
+  [`grc-ao-lei-9-26.csv`](../../images/glpi/grc-ao-lei-9-26.csv), one requirement per
+  obligation, grouped by the kind of entity the law names (critical
+  infrastructure, essential, digital, data centre, cloud, cybersecurity and
+  electronic communications providers), with the article as the code. Each
+  description is the law's own text, cut out of the published text by
+  article, number and alínea, not retyped; the short titles and the Annex A
+  mapping are ours and indicative. Requirements that do not apply to an
+  organisation's kind are marked *not applicable* in the register. Only the
+  text in the Diário da República is authentic. The first boot validates the
+  CSV with the plugin's own reader (an unknown Annex A code or a duplicate code
+  fails it, and nginx then stays down) and imports it as the plugin's import
+  screen does;
+- each entity's NIS2 category (essential, important, or public entity of group
+  A or B) is **not** set: it is the operator's legal classification. The
+  entity's DL 125/2025 register is created when its category is saved; the
+  plugin's own guide is `plugins/grcmanager/docs/tutorial/en/0720-nis2-portugal.md`;
+- the session-less public pages (trust center, supplier portal and report,
+  whistleblowing, MCP endpoint) answer 404 until an administrator enables them.
 
-`verify-glpi.sh` (18 checks) boots the image and proves: the schema is 11.0.9;
-the login page answers; `config/config_db.php` is **not** served; the database is
-loopback-only; GLPI's own `system:check_requirements` passes; `glpi/delonix-admin`
-verifies and `glpi/glpi` does not; the agent is 1.19 and held; and — the point of
-shipping the agent — the machine inventoried itself into its own GLPI (1 computer).
+Third-party content: the plugin ships the titles of the CIS Critical Security
+Controls v8 under CC BY-NC-ND 4.0, which its README says is not covered by its
+GPL and may not be reused for commercial purposes. It also ships only the
+references and short titles of ISO/IEC 27001 Annex A, not the standard's text.
+
+What each VM gets of its own. The database password, GLPI's encryption key
+(`config/glpicrypt.key`) and the admin password are made on the VM's **first
+boot**, so no two VMs from one image share them. The admin password is the one
+the VM's creator wrote to `/etc/delonix/admin-password` (cloud-init
+`write_files`, today through `vm create --user-data`; the appliance verb of
+ADR-0144 will do it for you, ADR-0146), which is then deleted,
+or else one generated on the VM and kept in `/root/glpi-admin.txt` (0600). The
+installer's other three sample accounts are inactive. nginx starts only after
+the first boot has succeeded, so GLPI's web installer is never reachable.
+
+`verify-glpi.sh` reads the disk before booting it (no database, no
+`config_db.php`), then boots it twice, as VM *a* with a password given through
+cloud-init and as VM *b* with none, and proves on each: the first boot finished;
+the schema is 11.0.9; the login page answers; `config/config_db.php` is **not**
+served; the database is loopback-only; GLPI's own `system:check_requirements`
+passes; *a* logs in with the given password and the file is gone, *b* with the
+one in `/root/glpi-admin.txt` (0600); `glpi/delonix-admin` and `glpi/glpi` are
+refused; the two VMs' database passwords differ; the agent is 1.19 and held; GRC Manager's files
+and its row in GLPI are 2.110.0 and active, its risk register redirects to the
+login (302), NIS2 and DL 125/2025 are on while DORA stays off, the Lei n.º 9/26
+framework is there with every row of the CSV and is on, and its five public
+pages answer 404; and — the point of shipping the agent — the machine inventoried
+itself into its own GLPI (1 computer).
 It also caught two defects in the first build that a green run would have hidden:
 the inventory switch was set under the wrong name (`enable_inventory`; the real
 one is `enabled_inventory`), which made GLPI answer the agent with 403, and the
 image still carried the build VM's hostname.
+The image published on 2026-12-16 had a third, which it did not check: every file
+the `Vmfile` copied belonged to the builder's uid 1000, so sudo ignored the
+`delonix` user's sudoers file (`is owned by uid 1000, should be 0`) and the
+`/etc/cron.d/glpi` file was not root's. It now checks that both are root's; the
+rebuild of 2026-12-17 gave 78 OK and 0 failed.
 
 **Not proven:** the web UI in a browser, LDAP or mail-collector integrations, a
 second machine reporting to this GLPI, and upgrades from a database created by
@@ -584,7 +678,8 @@ another GLPI version.
 
 ## Wazuh 4.14.11 — SIEM/XDR, also not an appliance
 
-`build-wazuh.sh` → `verify-wazuh.sh`. Manager, indexer, dashboard and filebeat
+[`images/wazuh/Vmfile`](../../images/wazuh/Vmfile) → `verify-wazuh.sh` (ADR-0147 D3), on the
+published `delonix-vm-base:ubuntu-24.04`. Manager, indexer, dashboard and filebeat
 on a single VM, all at 4.14.11-1 (filebeat 7.10.2-2), pinned and on *hold*. The
 repository's signing key must match the documented fingerprint, and each of the
 vendor's auxiliary artefacts is verified by sha256.
@@ -608,7 +703,7 @@ the `authd` TLS pair, the passwords (the vendor's tool; they land in
 
 Requirements: 4 vCPU and 8 GiB (the indexer's *heap* is pinned to 2 GiB).
 
-`verify-wazuh.sh` (23 checks) proves, against the disk BEFORE boot, that the
+`verify-wazuh.sh` (24 checks) proves, against the disk BEFORE boot, that the
 image carries no certificates, passwords or `authd.pass`; and, after first boot,
 that the four services are active, that the indexer listens only on loopback,
 that `admin/admin` and `wazuh/wazuh` are refused and the generated passwords
@@ -618,8 +713,177 @@ indexer. It caught three defects in the first version: the password tool only
 accepts `-au/-ap` together with `-A` (otherwise it prints the help and the first
 boot fails), the manager does not start without the `authd` TLS pair, and a
 loopback check that did not recognise `[::ffff:127.0.0.1]`.
+On the image rebuilt as a `Vmfile` (2026-12-17) it also checks that the
+`delonix` sudoers file is root's (the copied files had kept the builder's uid
+1000), and gave 24 OK and 0 failed.
 
 **Not proven:** a real agent enrolling and reporting, the browser interface, the
 vulnerability feeds (they need the internet) and cluster mode. The certificates
 are issued for `127.0.0.1`: for agents on other machines to verify the dashboard
 or the manager by name, they must be regenerated with the real address.
+
+## Ceph 19.2.3 (MicroCeph) — object storage for `backend: cephRgw`
+
+`images/ceph/Vmfile` → `verify-ceph.sh`. A one-host Ceph cluster with RGW, the
+S3 service, on the published `delonix-vm-base:ubuntu-24.04` (ADR-0147 D3). It is
+not a builder in this directory: only its check lives here.
+
+**Why this image exists, and why it is not optional.** `kind: Bucket` with
+`backend: cephRgw` provisions S3 identities and buckets through
+`radosgw-admin` (ADR-0081). That tool needs a cluster. Without one, the
+backend's whole path is unreachable, and the only Bucket a node could serve was
+`backend: external` — someone else's S3. This is the cluster, and it hands out
+the `/etc/ceph` the node needs to drive it.
+
+**Why MicroCeph and not cephadm.** ADR-0081 built the entire Ceph provider —
+RBD, CephFS, RADOS and RGW — against a one-node MicroCeph, and
+`reports/ceph-live/cluster-access.md` records what was proven against it. The
+pinned revision is the release that evidence covers. cephadm would pull a
+~1.3 GiB container image and run the cluster under podman inside the VM; the
+snap is one squashfs and the daemons are systemd units.
+
+**The snap is installed on the VM, not in the image, and that is measured, not
+preferred.** A Vmfile's `RUN` and `INSTALL` are executed by `virt-customize`
+against the mounted filesystem, with no systemd running; a strict snap needs a
+seeded snapd and a mounted squashfs, and both need PID 1. So the image carries
+`snapd` and the unconfined `ceph-common` tools, and `ceph-first-boot` installs
+MicroCeph **by revision**. The cost is stated rather than hidden: **a VM from
+this image needs the snap store on its first boot.** Carrying the 123.5 MiB snap
+offline would need the snap-revision assertion, which the public store does not
+serve by digest (HTTP 404, measured 2026-12-16); without it the install would be
+`--dangerous`, which drops the snap's identity and defeats the pin.
+
+**This image carries no cluster, and that is the difference that matters.** A
+cluster's identity is its fsid, its monitor keyring and its `client.admin` key.
+An image that brought them along would give every clone the same cluster and the
+same administrative key. `ceph-first-boot` (a `oneshot` unit) makes the cluster
+on the VM itself, adds the OSDs, enables RGW, waits for the cluster to be
+usable, and leaves `/root/ceph-node-bundle/` (`ceph.conf` plus the admin
+keyring, mode 600) for the node that will drive it.
+
+| Port | Service | Exposure |
+|---|---|---|
+| 80 | RGW — the S3 endpoint | network |
+| 3300 | monitor (msgr2) | network |
+| 6789 | monitor (msgr1) | network |
+
+Requirements: 4 vCPU, 8 GiB and a 60 GiB disk — by default the OSDs are three
+8 GiB **loop files** on the VM's root filesystem.
+
+### The four things that broke the cluster this was proven against
+
+`reports/ceph-live/cluster-access.md` lists four failures that had to be
+re-applied by hand after every host reboot. Each is handled in the recipe rather
+than left to the operator:
+
+| Measured failure | What the recipe does |
+|---|---|
+| the monitor could not bind when the host's address churned (`errno 99`) | the bootstrap address is pinned and re-anchored on `lo` as a `/32` at every boot, by `ceph-mon-address.service` |
+| the monitor died before reading centralized config, on a filesystem ~94% full | free space is **checked before** bootstrap, and the first boot refuses with the two numbers rather than bootstrap into it |
+| a snap auto-refresh tore the cluster down mid-bootstrap | installed by revision, and refreshes are held **before the cluster exists** |
+| services were down after a reboot | `ceph health` and the S3 endpoint are both **waited on**, not assumed |
+
+Anchoring the address keeps the monitor able to *bind*; it does not make a
+changed address reachable. A storage appliance wants a reservation or a static
+address, and the first boot's summary says so.
+
+### What `verify-ceph.sh` proves
+
+It reads the pins out of `images/ceph/Vmfile` and `images/ceph/defaults`, so no
+version is written twice.
+
+Against the disk BEFORE boot: that the image carries no `ceph.conf`, no admin
+keyring (in either `/etc/ceph` or the snap's tree), no `cluster.json` and no node
+bundle; that it DOES carry its own record, the unconfined tools, the first-boot
+script, its unit and the defaults; and that it carries no microceph snap, which
+is what the recipe says.
+
+After first boot: that the first boot installed the pinned revision, that
+refreshes are held, the Ceph release of the unconfined apt tools, the monitor
+anchored on `lo` with its unit enabled, the cluster healthy with its OSDs up and
+in, the recorded fsid matching the cluster's, and `/etc/ceph` laid down with the
+keyring at mode 600.
+
+Then the claim the script exists for — the exact path the backend takes:
+`radosgw-admin` authenticates from `/etc/ceph` and creates an S3 identity, that
+identity creates a bucket, stores an object and reads the same bytes back, and
+`radosgw-admin` sees the bucket with that identity as its owner. `boto3` is
+installed **by the check**: the image ships no S3 client, because the engine is
+the client.
+
+**Not proven:** durability — the OSDs are loop files on one host, so no replica
+survives a disk this cluster does not have. Nor multi-node clustering, nor
+RBD/CephFS (ADR-0081 covers those), nor a delonix node driving the cluster from
+outside the VM, which needs the bundle copied onto that node.
+
+## TrueNAS SCALE — the data pool `kind: Volume` needs
+
+`build-truenas.sh` installs the OS and stops there, which is right: a ZFS data
+pool lives on a data disk, and the image is one disk, the boot disk. So a fresh
+appliance has **no pool at all** — and `crates/providers/delonix-provider-truenas`
+writes datasets under one. Until 2026-12-18 nothing in this repo created it, so
+that crate's live test (`tests/live.rs`, which asks for a pool named `tank`)
+could only ever be listed as `ignored`.
+
+```bash
+# boot the image with a data disk, create `tank`, prove it
+./verify-truenas.sh                        # finds the image in $PWD or the engine's store
+DELONIX_LIVE_TEST=1 ./verify-truenas.sh    # and run the provider's live test against it
+
+# or against an appliance already running somewhere
+TRUENAS_PASSWORD=... ./truenas_pool.py https://10.0.0.5 tank DLX-DATA-0001
+```
+
+### Measured on TrueNAS SCALE 25.10.5, 2026-12-18
+
+- **`/api/v2.0` is alive in 25.10**, and answers `401` before credentials. That
+  matters beyond the pool: the provider crate speaks that same REST API, so had
+  it been removed in this release the live test would fail with or without a
+  pool. It was not.
+- **`/disk/get_unused` is gone** (HTTP 404). `/disk` is not, so candidate disks
+  are filtered client-side.
+- **The API comes up ~90–210s after power-on** — four runs on this host, the
+  spread tracking how busy it was. The web UI answers on :80 at around ~100s, so
+  a check that waits for :80 and then calls the API is racing.
+- **Creating the pool takes ~15s** on one 8 GiB virtio disk, reported as a
+  middleware job, and yields `tank` `ONLINE`, healthy, 8 053 063 680 bytes,
+  mounted at `/mnt/tank`.
+- **`pool.create` refuses disks with duplicate serials**, and two plain
+  `-drive if=virtio` disks both report none:
+
+  ```text
+  [EINVAL] pool_create.topology: Disks have duplicate serial numbers: None (vda, vdb)
+  ```
+
+  There is an `allow_duplicate_serials` override. **We do not use it**: that
+  guard is how the NAS stops you striping across one physical disk it saw
+  twice. `verify-truenas.sh` stamps real serials instead
+  (`-device virtio-blk-pci,serial=DLX-DATA-0001`), measured to satisfy the guard
+  with it still armed, and `truenas_pool.py` then selects the data disk **by
+  serial** — never by device name, which depends on enumeration order.
+- **The boot disk is excluded by the NAS's own answer** (`/boot/get_disks`),
+  not by assuming it is called `vda`. `verify-truenas.sh` proves that refusal
+  fires rather than trusting it.
+- **This appliance writes nothing to the serial port** — the install leaves the
+  console on tty0 — so `truenas-verify-serial.log` is empty by design and a
+  failure is diagnosed from the API. `verify-boot.sh` prints "Last serial" on
+  failure, which for this product will always be blank.
+
+### What the run proves
+
+`DELONIX_LIVE_TEST=1 ./verify-truenas.sh` on 2026-12-18: **11 ok, 0 failed**.
+In order — the appliance serves its API; the API authenticates and names its
+version; the published image carries no data pool; the NAS sees both disks with
+the serials we stamped; the helper refuses the boot disk, and that refusal
+creates nothing; the helper creates `tank`; `tank` is ONLINE and healthy, and
+mounted at `/mnt/tank`; a second run finds it instead of building another; and
+`delonix-provider-truenas`'s live test passes against it — the first time that
+test has had a target to run against, having only ever been listed as `ignored`.
+
+### What is still not proven
+
+The pool is one disk, so it has **no redundancy**: it is a test target, not a
+shape to put data on. Nothing here exercises replacing a failed disk, scrub,
+snapshots or replication. And `kind: Volume` end to end — a Pod mounting an NFS
+share this provider created — is still only exercised by the provider's own
+live test, not by the engine driving a manifest.

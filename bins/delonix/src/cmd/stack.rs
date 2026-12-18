@@ -281,8 +281,9 @@ pub enum StackCmd {
     /// A rollback IS an apply: it replays the manifest of revision N through the
     /// same path a normal apply takes, and gets a revision of its own. It is not
     /// a time machine, and the differences are printed before anything runs —
-    /// what was created after N stays unless `--prune`, and data that was
-    /// deleted does not come back.
+    /// what was created after N stays unless `--prune`, and a resource whose
+    /// contents no manifest describes comes back empty. That last one is
+    /// REFUSED until named with `--accept-partial` (ADR-0143 D2).
     Rollback {
         /// Revision to replay. `stack history` lists them.
         #[arg(long, value_name = "N")]
@@ -301,6 +302,9 @@ pub enum StackCmd {
         /// Authorize stopping and starting a resource whose change converges only across a reboot — same meaning as in `apply`.
         #[arg(long, value_name = "KIND/NAME")]
         reboot: Vec<String>,
+        /// Accept that this resource comes back WITHOUT its contents. One per resource, by name: there is no `all` (ADR-0143 D2).
+        #[arg(long, value_name = "KIND/NAME")]
+        accept_partial: Vec<String>,
         /// Also REMOVE what this stack owns and the replayed revision does not declare — this is what makes a rollback actually undo a creation.
         #[arg(long)]
         prune: bool,
@@ -409,8 +413,18 @@ pub fn run(action: StackCmd) -> Result<()> {
             dry_run,
             replace,
             reboot,
+            accept_partial,
             prune,
-        } => rollback(to, name, file, dry_run, replace, reboot, prune),
+        } => rollback(
+            to,
+            name,
+            file,
+            dry_run,
+            replace,
+            reboot,
+            accept_partial,
+            prune,
+        ),
     }
 }
 
@@ -446,6 +460,8 @@ pub(crate) fn desired_of(
                 k::NETWORK_ROUTE => super::netroute::desired(doc)?,
                 k::SECRET => super::secret::desired(doc)?,
                 k::CONFIG => super::config_kind::desired(doc)?,
+                k::PIPELINE => super::pipeline::desired(doc)?,
+                k::COMPUTE_PLACEMENT => super::compute_placement::desired(doc)?,
                 k::SERVICE => super::service::desired(doc)?,
                 k::IPPOOL => super::ippool::desired(doc)?,
                 k::IP_ADDRESS => super::ipaddress::desired(doc)?,
@@ -511,6 +527,8 @@ pub(crate) fn actual_of(docs: &[manifest::ManifestDoc]) -> Result<Vec<reconcile:
     out.extend(super::netroute::actual()?);
     out.extend(super::secret::actual()?);
     out.extend(super::config_kind::actual()?);
+    out.extend(super::pipeline::actual()?);
+    out.extend(super::compute_placement::actual()?);
     out.extend(super::service::actual()?);
     out.extend(super::ippool::actual()?);
     out.extend(super::ipaddress::actual()?);
@@ -993,6 +1011,11 @@ pub(crate) fn compared_fields_table() -> Vec<(&'static str, &'static [&'static s
         (k::NETWORK_ROUTE, super::netroute::RECONCILED_ROUTE_FIELDS),
         (k::SECRET, super::secret::RECONCILED_SECRET_FIELDS),
         (k::CONFIG, super::config_kind::RECONCILED_CONFIG_FIELDS),
+        (k::PIPELINE, super::pipeline::RECONCILED_PIPELINE_FIELDS),
+        (
+            k::COMPUTE_PLACEMENT,
+            super::compute_placement::RECONCILED_COMPUTE_PLACEMENT_FIELDS,
+        ),
         (k::SERVICE, super::service::RECONCILED_SERVICE_FIELDS),
         (k::IPPOOL, super::ippool::RECONCILED_IPPOOL_FIELDS),
         (
@@ -1242,10 +1265,12 @@ fn explain(c: &Change) -> Option<String> {
         // No owner: the conflict is a VM only the provider holds, and the
         // reason says so (English, as the JSON payload has it).
         Action::Conflict if c.owner.is_none() && c.reason.is_some() => c.reason.clone(),
-        Action::Conflict => Some(super::po::tf(
-            "owned by the stack '{owner}'",
-            &[("owner", c.owner.as_deref().unwrap_or("?"))],
-        )),
+        // The holder's stack is NOT named (ADR-0022): the reader has to choose
+        // another name, and that does not need to know whose name it is. The
+        // value is still in `-o json`'s `owner`, for the caller that owns both.
+        Action::Conflict => {
+            Some(super::po::t("the name is taken by another stack").to_string())
+        }
         Action::Adopt => {
             Some(super::po::t("exists and belongs to no stack — will be taken over").to_string())
         }
@@ -1921,6 +1946,8 @@ fn presence(
         // is status and deliberately not part of "is it there".
         k::GATEWAY => super::tunnel::presence_of(name),
         k::GITOPS_SOURCE => super::gitops::presence_of(doc),
+        k::PIPELINE => super::pipeline::presence_of(doc),
+        k::COMPUTE_PLACEMENT => super::compute_placement::presence_of(doc),
         _ => ("?".into(), super::po::t("unsupported kind").into()),
     }
 }
@@ -2179,6 +2206,71 @@ fn blocked_changes(changes: &[Change], replace: &[String], reboot: &[String]) ->
     blocked
 }
 
+/// What a replayed revision brings back WITHOUT its contents — the question
+/// ADR-0143 D2 makes `rollback` answer by name instead of in general.
+///
+/// # Why this reads `replace_loss` instead of a column of its own
+///
+/// D2 asks for «a column for what a rollback can and cannot restore». Measured
+/// against the table: that column is already there. [`ReplaceLoss::Rebuilt`] is
+/// defined as «a recreate rebuilds the resource from its document», which is
+/// precisely the rollback question — a replay is a recreate from a recorded
+/// document — and the other two variants both name something a document cannot
+/// carry. A second column would be a seventh list with nothing forcing it to
+/// agree with the first, which is the arrangement `domain/kinds.rs` exists to
+/// have removed (see its header, and `Desired.ownable`).
+///
+/// `WhenPlanned` counts here even though it does not count in
+/// [`blocked_changes`], and the difference is not an oversight. There it gates a
+/// `Replace`, and the plan's own `reason` says whether THIS change discards
+/// anything. Here the action is a `Create`: nothing existed to discard, and the
+/// document still cannot bring the contents back. A `Snapshot` recreated from a
+/// manifest is a snapshot of TODAY under the old name, which is worse than
+/// empty — it looks like the backup it is not.
+///
+/// A `Replace` is deliberately NOT listed. `--replace` already names it, with a
+/// sentence about the same bytes (`blocked_changes`), and asking twice for one
+/// act would teach the operator to pass both flags without reading either.
+fn unrestorable(changes: &[Change]) -> Vec<(String, &'static str)> {
+    changes
+        .iter()
+        .filter(|c| c.action == Action::Create)
+        .filter_map(|c| {
+            let what = match super::kinds::replace_loss(&c.kind) {
+                super::kinds::ReplaceLoss::Rebuilt => return None,
+                super::kinds::ReplaceLoss::Always(what)
+                | super::kinds::ReplaceLoss::WhenPlanned(what) => what,
+            };
+            Some((format!("{}/{}", c.kind, c.name), what))
+        })
+        .collect()
+}
+
+/// `--accept-partial <KIND>/<NAME>`, resource by resource, with no `all`.
+///
+/// ADR-0120 D2 settled the grammar and the exception in one measurement: `all`
+/// authorises what a document rebuilds, and nothing more, because where bytes
+/// nobody can rebuild go with it «the mistake and the legitimate act are
+/// indistinguishable, since NEITHER names the resource». Every entry here is in
+/// that second class by construction — that is what put it in the list — so
+/// there is no `all` to accept at all, and `--accept-partial all` is refused as
+/// a resource that is not in the plan rather than silently waved through.
+fn unaccepted<'a>(
+    unrestorable: &'a [(String, &'static str)],
+    changes: &[Change],
+    accept: &[String],
+) -> Vec<&'a (String, &'static str)> {
+    unrestorable
+        .iter()
+        .filter(|(key, _)| {
+            !changes
+                .iter()
+                .filter(|c| &format!("{}/{}", c.kind, c.name) == key)
+                .any(|c| accept.iter().any(|a| replace_matches(a, c)))
+        })
+        .collect()
+}
+
 /// How many documents of each Kind the manifest carries — a layer with none is
 /// announced as skipped instead of pretending to have done work.
 fn count_of_kinds(docs: &[manifest::ManifestDoc]) -> std::collections::BTreeMap<String, usize> {
@@ -2257,6 +2349,7 @@ fn apply(
         do_prune,
         None,
         super::gitops::Applier::Operator,
+        None,
     )
 }
 
@@ -2543,6 +2636,13 @@ fn refuse_invalid_graph(docs: &[manifest::ManifestDoc]) -> Result<()> {
                 shape_issue_count(docs),
                 spec_issue_count(docs),
                 name_issue_count(docs),
+                // Zero, and not `unreadable_spec_count`: this gate's `issues`
+                // are reference problems, so an unreadable spec is not among
+                // them — the apply refuses that further down, by the same
+                // validators, with the error the validator itself wrote.
+                // Counting it here would subtract it from `refs` and report a
+                // reference problem that is not there.
+                0,
             ),
         )],
     )))
@@ -2563,6 +2663,10 @@ fn refuse_invalid_graph(docs: &[manifest::ManifestDoc]) -> Result<()> {
 ///
 /// `by` says who applies: only a pull source's own pass may apply a manifest
 /// declaring a source whose passes land in this very stack (ADR-0021).
+///
+/// `provenance` is ADR-0137 D4 guard 3: a pass hands over the commit it
+/// resolved and the attestation it computed, and both go on the revision. A
+/// hand-run apply passes `None`, because there was no commit and no pass.
 #[allow(clippy::too_many_arguments)] // each argument is one flag of `stack apply`, `rollback` or the pass
 pub(crate) fn apply_docs(
     docs: &[manifest::ManifestDoc],
@@ -2573,6 +2677,7 @@ pub(crate) fn apply_docs(
     do_prune: bool,
     rollback_of: Option<u32>,
     by: super::gitops::Applier,
+    provenance: Option<super::revision::Provenance<'_>>,
 ) -> Result<()> {
     let stack = stack_name(path, stack_override);
     // One apply of a stack at a time (ADR-0088 A5). Two concurrent applies of the
@@ -2660,6 +2765,7 @@ pub(crate) fn apply_docs(
                     error: Some(&e.to_string()),
                     summary: counts,
                     rollback_of,
+                    provenance,
                 },
             );
         }
@@ -2690,6 +2796,7 @@ pub(crate) fn apply_docs(
                 error: None,
                 summary: counts,
                 rollback_of,
+                provenance,
             },
         );
     }
@@ -2965,10 +3072,42 @@ const LAYERS: &[Layer] = &[
         kind: k::NODE,
         icon: "🏷",
     },
+    // ADR-0137, after `Secret` and `RuntimePolicy` — a Pipeline NAMES both, the
+    // forge token and the ceiling its `admit` step checks against — and BEFORE
+    // `GitOpsSource`, which is what applies what a run proposes. The facts row
+    // says exactly this; what was missing was the row here.
+    //
+    // **This row's absence was a defect that lied.** With `in_stack: true`, a
+    // `stack_group` and an `apply_layer` arm but no row here, `apply_order_for`
+    // never made the Kind a step: measured 2026-12-14 against the unmodified
+    // binary, `plan` promised `Summary: 2 to create`, `apply` printed ZERO bytes
+    // and exited 0, no `<root>/pipelines/` was written, and the stack revision
+    // recorded `{"ok": true, "summary": {"create": 2}}`. The warning for a Kind
+    // the stack does not support never fired, because that warning is for
+    // `in_stack: false`. `every_in_stack_kind_is_a_layer` now refuses the state.
+    Layer {
+        kind: k::PIPELINE,
+        icon: "⚙",
+    },
     // A pull source LAST of all (ADR-0021): its timer may fire the moment it is written.
     Layer {
         kind: k::GITOPS_SOURCE,
         icon: "🔁",
+    },
+    // ADR-0141, after even the pull source: a `ComputePlacement` DECIDES and
+    // never creates (D1(a)), so nothing in any layer above waits on it and it
+    // waits on nothing below. Its `target.manifestRef` points at a FILE, not at
+    // a document of this manifest, so it makes no reference edge either — which
+    // is why a row at the end cannot reorder an older one.
+    //
+    // This row is not optional decoration. `apply_order_for` derives the order
+    // from this slice alone, so a Kind with `in_stack: true` and no row here is
+    // never a step: `apply` prints nothing, exits 0, writes no record, and
+    // stores a revision saying `"ok": true`. Measured 2026-12-14 against
+    // `kind: Pipeline`, which is in exactly that state on develop.
+    Layer {
+        kind: k::COMPUTE_PLACEMENT,
+        icon: "🧭",
     },
 ];
 
@@ -3229,6 +3368,8 @@ fn apply_layer(kind: &str, docs: &[manifest::ManifestDoc], base: &std::path::Pat
         k::RUNTIME_POLICY => super::policy::apply(docs),
         k::SECRET => super::secret::apply(docs, base),
         k::CONFIG => super::config_kind::apply(docs, base),
+        k::PIPELINE => super::pipeline::apply(docs, base),
+        k::COMPUTE_PLACEMENT => super::compute_placement::apply(docs, base),
         k::NETWORK => super::network::apply(docs),
         k::NETWORK_ROUTE => super::netroute::apply(docs),
         k::NETWORK_ZONE => super::network_zone::apply(docs),
@@ -3304,18 +3445,93 @@ fn run_layers_inner(
             &[("path", &cycle.join(" -> "))],
         ))
     })?;
-    for kind in order {
-        layers.run(kind, layer_icon(kind), || {
-            // A rolling replace happens IN the Pod layer, after everything the
-            // pods reference exists, and before the layer creates the rest.
-            if kind == k::POD && !rolling.is_empty() {
-                roll_pods(docs, rolling)?;
-            }
-            apply_layer(kind, docs, base)
-        })?;
-        run_post_layer(kind, docs)?;
+    for (i, kind) in order.iter().enumerate() {
+        let kind = *kind;
+        let row = layers
+            .run(kind, layer_icon(kind), || {
+                // A rolling replace happens IN the Pod layer, after everything the
+                // pods reference exists, and before the layer creates the rest.
+                if kind == k::POD && !rolling.is_empty() {
+                    roll_pods(docs, rolling)?;
+                }
+                apply_layer(kind, docs, base)
+            })
+            .and_then(|()| run_post_layer(kind, docs));
+        // The barrier (ADR-0134 O-F3): a layer that fails stops the apply before
+        // the next Kind, because a later row may depend on the one that failed —
+        // and what it did not reach is NAMED instead of being left to look
+        // healthy. The failure itself passes through unchanged.
+        if let Err(e) = row {
+            report_unattempted(&order[i + 1..], docs);
+            return Err(e);
+        }
     }
     Ok(())
+}
+
+/// What a stopped apply did NOT reach: each Kind after the one that failed,
+/// with the documents it would have applied, in document order.
+///
+/// ADR-0134 D-core: «a pass must say what it did not reach — a resource left
+/// unattempted because the row before it failed is reported as unattempted, not
+/// as healthy. Silence about unattempted work is how «it converged» becomes
+/// untrue.»
+///
+/// A Kind with nothing declared is not mentioned. That is the silence
+/// [`super::output::Layers::run`] already keeps for an empty layer — it prints
+/// no line at all for one — and listing the empty Kinds here would bury the few
+/// that have work under rows of zeros: a stack declaring two Kinds would report
+/// thirty.
+fn unattempted_of(rest: &[&str], docs: &[manifest::ManifestDoc]) -> Vec<(String, Vec<String>)> {
+    rest.iter()
+        .filter_map(|kind| {
+            let names: Vec<String> = docs
+                .iter()
+                // `Ingress` folds into the HTTPRoute layer at load, which is
+                // where `Layers::run` counts it too: an Ingress left unapplied
+                // has to be named under the layer that would have applied it,
+                // not under a layer that does not run.
+                .filter(|d| d.kind == *kind || (*kind == k::HTTP_ROUTE && d.kind == k::INGRESS))
+                .map(manifest::plan_name)
+                .collect();
+            (!names.is_empty()).then(|| ((*kind).to_string(), names))
+        })
+        .collect()
+}
+
+/// Prints what the apply did not reach and writes it to the node's journal; the
+/// caller then returns the failure unchanged.
+///
+/// Nothing is printed when the layer that failed was the last one with work —
+/// there is no unattempted resource to warn about, and a line saying so would
+/// be noise on every ordinary failure of the last layer.
+fn report_unattempted(rest: &[&str], docs: &[manifest::ManifestDoc]) {
+    let left = unattempted_of(rest, docs);
+    if left.is_empty() {
+        return;
+    }
+    let root = super::util::state_root();
+    for (kind, names) in &left {
+        // The journal gets one row per Kind, not one per document: the detail
+        // carries the count, and `stack revision` already holds the documents.
+        delonix_node::events::emit(
+            &root,
+            "stack",
+            "apply-unattempted",
+            kind,
+            kind,
+            Some(&format!("{} document(s)", names.len())),
+        );
+    }
+    let shown = left
+        .iter()
+        .map(|(kind, names)| format!("{kind} ({}): {}", names.len(), names.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    super::output::warn(&super::po::tf(
+        "not reached, because the layer above stopped the apply — unattempted, not healthy: {left}",
+        &[("left", &shown)],
+    ));
 }
 /// Destroys what this apply recreates, FIRST — except the Pod instances whose
 /// strategy is `RollingUpdate` (ADR-0123 D2): those are returned, to be
@@ -3560,6 +3776,8 @@ fn destroy_one(kind: &str, name: &str) -> Result<()> {
         k::NETWORK_ACCESS_RULE => super::network_access_rule::remove_for_replace(name),
         k::NETWORK_GATEWAY => super::network_gateway::remove_for_replace(name),
         k::NETWORK_ZONE => super::network_zone::remove_for_replace(name),
+        k::PIPELINE => super::pipeline::remove_for_replace(name),
+        k::COMPUTE_PLACEMENT => super::compute_placement::remove_for_replace(name),
         k::SYSTEM_CONTAINER => super::system_container::remove_for_replace(name),
         k::GITOPS_SOURCE => super::gitops::remove_for_replace(name),
         // Unreachable: the guard above already refused everything outside
@@ -3991,6 +4209,20 @@ fn converge_and_stamp(
                         })?;
                     super::gitops::converge_doc(doc)?
                 }
+                // ADR-0137 F3: applying rewrites the record and re-arms the
+                // timer, so converging is applying — the GitOpsSource shape.
+                k::PIPELINE => {
+                    let doc = docs
+                        .iter()
+                        .find(|d| d.kind == c.kind && manifest::plan_name(d) == c.name)
+                        .ok_or_else(|| {
+                            delonix_model::Error::Invalid(format!(
+                                "Pipeline/{}: not in the manifest",
+                                c.name
+                            ))
+                        })?;
+                    super::pipeline::converge_doc(doc)?
+                }
                 k::GATEWAY => {
                     let doc = docs
                         .iter()
@@ -4107,6 +4339,10 @@ fn stamp_all(
             k::NETWORK_ROUTE => super::netroute::stamp(&d.name, stack, &d.fields, protected),
             k::SERVICE => super::service::stamp(&d.name, stack, &d.fields, protected),
             k::GITOPS_SOURCE => super::gitops::stamp(&d.name, stack, &d.fields, protected),
+            k::PIPELINE => super::pipeline::stamp(&d.name, stack, &d.fields, protected),
+            k::COMPUTE_PLACEMENT => {
+                super::compute_placement::stamp(&d.name, stack, &d.fields, protected)
+            }
             k::NETWORK_GATEWAY => {
                 super::network_gateway::stamp(&d.name, stack, &d.fields, protected)
             }
@@ -4181,8 +4417,11 @@ fn stamp_all(
 ///   what removes them, and it is opt-in for the same reason it is opt-in on
 ///   `apply`.
 /// - **Deleted data does not come back.** A volume dropped since N is recreated
-///   EMPTY — the record holds a manifest, not the bytes. This is the one that
-///   costs somebody a bad afternoon, so it leads the warning.
+///   EMPTY — the record holds a manifest, not the bytes. This one is not a
+///   warning at all any more: it is printed FIRST, by name, and the rollback is
+///   REFUSED until each resource is named back with `--accept-partial`
+///   (ADR-0143 D2). A warning after a thirty-line plan is read by nobody, and a
+///   rollback that exits 0 is read as «we are back».
 /// - **A cold field still needs `--replace`.** Reverting an image tag destroys
 ///   and recreates the container, exactly as it would through `apply`, and the
 ///   refusal is the same one.
@@ -4190,6 +4429,7 @@ fn stamp_all(
 /// A FAILED revision is refused as a target. Its manifest is on record because
 /// reading it after an incident is the point, but replaying a manifest that is
 /// known not to have applied cleanly is not a way back to anything.
+#[allow(clippy::too_many_arguments)] // each argument is one flag of `stack rollback`
 fn rollback(
     to: u32,
     name: Option<String>,
@@ -4197,6 +4437,7 @@ fn rollback(
     dry_run: bool,
     replace: Vec<String>,
     reboot: Vec<String>,
+    accept_partial: Vec<String>,
     do_prune: bool,
 ) -> Result<()> {
     // The manifest is resolved for its DIRECTORY and its name, not its contents:
@@ -4231,10 +4472,41 @@ fn rollback(
     )?;
 
     super::gitops::refuse_self_target(&docs, &stack, super::gitops::Applier::Operator)?;
-    // The plan FIRST, always — printed whether or not this is a dry run. A
-    // rollback is the command most likely to surprise, and the surprise is
-    // cheapest before it happens.
     let changes = build_plan(&docs, &stack)?;
+    // What the replay CANNOT put back, before anything else — before the header
+    // and before the plan (ADR-0143 D2). A plan is thirty lines of things that
+    // will work; a reader who meets the one line that will not work after them
+    // has already decided. Named, resource by resource: the sentence this
+    // replaces counted every `Create` and called them all EMPTY, which was
+    // wrong for thirty-one of the thirty-six Kinds — a recreated `Container` is
+    // rebuilt from its document — and named none of the ones where it was true.
+    let lost = unrestorable(&changes);
+    for (key, what) in &lost {
+        super::output::warn(&super::po::tf(
+            "{key} comes back WITHOUT {what} — the record holds the manifest, never the contents",
+            &[("key", key), ("what", super::po::t(what))],
+        ));
+    }
+    // And refused unless each one is named. D2: «where the engine cannot
+    // restore, it refuses rather than performing a partial rollback that looks
+    // complete». The refusal is the whole point — a rollback that returns 0 is
+    // read as «we are back», and for these resources that reading is false.
+    let unaccepted = unaccepted(&lost, &changes, &accept_partial);
+    // A DRY RUN is never refused. Refusing one would make the operator
+    // authorise destroying data in order to SEE what the rollback would do,
+    // which is the opposite of what `--dry-run` is for — and D2 asks for the
+    // irreversible part «before the plan», not instead of it. So the real run
+    // stops here, and the dry run says the same thing after the plan it came
+    // for.
+    if !unaccepted.is_empty() && !dry_run {
+        for (key, what) in &unaccepted {
+            eprintln!("  ✗ {}", accept_hint(key, what));
+        }
+        return Err(delonix_model::Error::Invalid(super::po::tf(
+            "stack rollback refused: {n} resource(s) cannot be restored, only recreated (nothing was changed)",
+            &[("n", &unaccepted.len().to_string())],
+        )));
+    }
     println!(
         "{}",
         super::po::tf(
@@ -4251,15 +4523,11 @@ fn rollback(
     // would drift — the failure this file already carries three lessons about.
     render_plan(&path, &stack, &mark_unpruned(changes.clone(), do_prune));
 
-    // What the replay cannot undo. Counted from the plan, so the numbers are
+    // What the replay leaves standing. Counted from the plan, so the number is
     // this rollback's and not a general disclaimer.
     let to_delete = changes
         .iter()
         .filter(|c| c.action == Action::Delete)
-        .count();
-    let to_create = changes
-        .iter()
-        .filter(|c| c.action == Action::Create)
         .count();
     if to_delete > 0 && !do_prune {
         super::output::warn(&super::po::tf(
@@ -4268,14 +4536,10 @@ fn rollback(
             &[("n", &to_delete.to_string()), ("rev", &to.to_string())],
         ));
     }
-    if to_create > 0 {
-        super::output::warn(&super::po::tf(
-            "{n} resource(s) will be RECREATED, and a recreated resource is EMPTY — the record \
-             holds the manifest, never the data that was in it.",
-            &[("n", &to_create.to_string())],
-        ));
-    }
     if dry_run {
+        for (key, what) in &unaccepted {
+            super::output::warn(&accept_hint(key, what));
+        }
         return Ok(());
     }
     apply_docs(
@@ -4287,6 +4551,17 @@ fn rollback(
         do_prune,
         Some(to),
         super::gitops::Applier::Operator,
+        None,
+    )
+}
+
+/// The one sentence that names the resource and the flag, written once because
+/// the refusal and the dry run must not drift into two descriptions of the same
+/// decision — the mistake this file already carries three lessons about.
+fn accept_hint(key: &str, what: &'static str) -> String {
+    super::po::tf(
+        "{key}: pass `--accept-partial {key}` to roll back without {what}",
+        &[("key", key), ("what", super::po::t(what))],
     )
 }
 
@@ -4336,7 +4611,13 @@ fn history(
         );
         return Ok(());
     }
-    let mut t = super::output::Table::new(&["REV", "WHEN", "RESULT", "MANIFEST", "CHANGES"]);
+    // COMMIT is ADR-0137 D4 guard 3, which wants «what is live, and from which
+    // commit» answerable from the node alone. A hand-run apply has none and
+    // prints `-`; the digests that commit carried come out whole under
+    // `-o json`, because one more column of 71-character references would wreck
+    // the table the way a registry error does.
+    let mut t =
+        super::output::Table::new(&["REV", "WHEN", "RESULT", "COMMIT", "MANIFEST", "CHANGES"]);
     for r in revs.iter().rev() {
         let changes = if r.summary.is_empty() {
             "-".to_string()
@@ -4380,10 +4661,27 @@ fn history(
                 None => "failed".to_string(),
             }
         };
+        // The attested count rides the COMMIT cell rather than taking a column
+        // of its own: it is only ever asked about alongside the commit, and an
+        // apply with no pinned digest says nothing instead of «0 of 0».
+        let commit = match &r.commit {
+            Some(c) => {
+                let short: String = c.chars().take(12).collect();
+                let pinned = r.images.len();
+                if pinned == 0 {
+                    short
+                } else {
+                    let ok = r.images.iter().filter(|a| a.attested()).count();
+                    format!("{short} ({ok}/{pinned})")
+                }
+            }
+            None => "-".to_string(),
+        };
         t.row(vec![
             r.number.to_string(),
             delonix_node::fmt_local_ts(r.ts),
             result,
+            commit,
             r.manifest.clone(),
             changes,
         ]);
@@ -4394,6 +4692,16 @@ fn history(
 
 /// `stack validate` — dry-run: only runs `validate_graph` and reports, without applying.
 fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
+    validate_as("stack validate", file, strict)
+}
+
+/// The same, told which command the user actually typed.
+///
+/// `manifest validate` is this function under another name, and it printed
+/// «stack validate: OK». A verdict that names a command the user did not run
+/// sends them to the wrong page of the manual, and makes a transcript say the
+/// wrong thing about what was checked.
+pub(crate) fn validate_as(cmd: &str, file: Option<PathBuf>, strict: bool) -> Result<()> {
     let path = manifest::resolve_path(file)?;
     let docs = manifest::load_lenient(&path)?;
     let (mut issues, advisories) = validate_graph_both(&docs);
@@ -4405,6 +4713,9 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
     let self_targets = super::gitops::self_target_problems(&docs, &stack_name(&path, None));
     let self_target_count = self_targets.len();
     issues.extend(self_targets);
+    // The spec validators `plan` and `apply` run. Before this, `validate` said
+    // OK to a spec `plan` refuses — see `spec_problem_of`.
+    issues.extend(docs.iter().filter_map(spec_problem_of));
     // Fields the load has just warned about. Saying `OK` on the line after
     // `unknown field 'resources.ram' — ignored` was the engine contradicting
     // itself inside two lines: the reference graph WAS fine, and the manifest
@@ -4416,8 +4727,8 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
             println!(
                 "{}",
                 super::po::tf(
-                    "stack validate: OK — {n} document(s), all references resolved",
-                    &[("n", &docs.len().to_string())],
+                    "{cmd}: OK — {n} document(s), all references resolved",
+                    &[("cmd", cmd), ("n", &docs.len().to_string())],
                 )
             );
             return Ok(());
@@ -4425,8 +4736,12 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
         println!(
             "{}",
             super::po::tf(
-                "stack validate: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)",
-                &[("n", &docs.len().to_string()), ("w", &ignored.to_string())],
+                "{cmd}: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)",
+                &[
+                    ("cmd", cmd),
+                    ("n", &docs.len().to_string()),
+                    ("w", &ignored.to_string()),
+                ],
             )
         );
         if strict {
@@ -4445,6 +4760,7 @@ fn validate(file: Option<PathBuf>, strict: bool) -> Result<()> {
             shape_issue_count(&docs),
             spec_issue_count(&docs) + self_target_count,
             name_issue_count(&docs),
+            unreadable_spec_count(&docs),
         )))
     }
 }
@@ -4467,6 +4783,61 @@ pub(crate) fn spec_issue_count(docs: &[manifest::ManifestDoc]) -> usize {
         .count()
 }
 
+/// The per-Kind spec validators that `plan` and `apply` run, applied to one
+/// document.
+///
+/// `validate` used to run the reference graph plus exactly two narrow probes —
+/// a VM's `shape_problem` and a `GitOpsSource`'s `spec_problem` — and none of
+/// the validators that decide whether the spec itself is readable. The result,
+/// measured: `restartPolicy: alway` on a `kind: VirtualMachine` and on a
+/// `kind: Container`, and `extraNics: [{ type: brige }]` on a VM, all printed
+/// `stack validate: OK` and then `stack plan` refused every one of them with
+/// `DX-1000`.
+///
+/// That is the wrong way round for the command a pipeline runs as its gate.
+/// `--strict` exists on this subcommand «for CI», and the help calls it a
+/// dry-run of the manifest; a dry-run that green-ticks what the next step
+/// refuses is not a safety net, it is a second opinion nobody asked for.
+///
+/// Calling the SAME functions rather than re-deriving the rules is the point:
+/// a second list of what a spec may hold is the thing that drifts, and the
+/// refusals these carry (ADR-0007's published sets, the `credentials` block,
+/// the restart policy) were each written once, at the chokepoint `plan` and
+/// `apply` already share.
+///
+/// Nothing here touches a store or a node: every one of these takes a document
+/// and returns a spec, so `validate` stays the command that touches nothing.
+fn spec_problem_of(doc: &manifest::ManifestDoc) -> Option<String> {
+    let e = match doc.kind.as_str() {
+        k::VM => super::vm::vm_spec_of(doc).err(),
+        k::CONTAINER => super::container::container_spec_of(doc).err(),
+        k::HTTP_ROUTE | k::INGRESS => return super::httproute::spec_problem(doc),
+        k::STORAGE_POOL => super::storage_pool::spec_of(doc).err(),
+        k::PIPELINE => return super::pipeline::spec_problem(doc),
+        // The second half of the same gap, measured on `54f78a81c` after the
+        // first half shipped: a `Bucket` with an unknown `backend`, a
+        // `RuntimePolicy` with a `mode` that is neither of the two, and a
+        // `ComputePlacement` with a continent outside the seven codes or an
+        // empty `destinations`, each answered `stack validate: OK` rc 0 and was
+        // refused by `stack plan` rc 1. The first slice wired the Kinds whose
+        // refusal comes from deserializing the spec; these three refuse by NAME,
+        // inside their own validator, which is why they survived it.
+        k::OBJECT_STORAGE => return super::objectstorage::spec_problem(doc),
+        k::RUNTIME_POLICY => return super::policy::spec_problem(doc),
+        k::COMPUTE_PLACEMENT => return super::compute_placement::spec_problem(doc),
+        // `GitOpsSource` is already covered, by `spec_problem`, and counted
+        // separately in the summary line. Listing it here too would report one
+        // problem twice.
+        _ => None,
+    }?;
+    Some(e.to_string())
+}
+
+/// How many of the validation issues are specs the apply would refuse.
+pub(crate) fn unreadable_spec_count(docs: &[manifest::ManifestDoc]) -> usize {
+    docs.iter().filter(|d| spec_problem_of(d).is_some()).count()
+}
+
 /// How many of the validation issues are container names `run` would refuse.
 pub(crate) fn name_issue_count(docs: &[manifest::ManifestDoc]) -> usize {
     docs.iter()
@@ -4478,8 +4849,14 @@ pub(crate) fn name_issue_count(docs: &[manifest::ManifestDoc]) -> usize {
 /// The count line under a failed validation, naming each kind of problem by
 /// what it is: a shape, a spec or a name problem is not an «unresolved
 /// reference». Pure.
-pub(crate) fn issues_summary(total: usize, shapes: usize, specs: usize, names: usize) -> String {
-    let refs = total.saturating_sub(shapes + specs + names);
+pub(crate) fn issues_summary(
+    total: usize,
+    shapes: usize,
+    specs: usize,
+    names: usize,
+    unreadable: usize,
+) -> String {
+    let refs = total.saturating_sub(shapes + specs + names + unreadable);
     let mut parts = Vec::new();
     if refs > 0 {
         parts.push(super::po::tf(
@@ -4503,6 +4880,12 @@ pub(crate) fn issues_summary(total: usize, shapes: usize, specs: usize, names: u
         parts.push(super::po::tf(
             "{n} invalid container name(s)",
             &[("n", &names.to_string())],
+        ));
+    }
+    if unreadable > 0 {
+        parts.push(super::po::tf(
+            "{n} spec(s) the apply would refuse",
+            &[("n", &unreadable.to_string())],
         ));
     }
     parts.join("; ")
@@ -5272,13 +5655,49 @@ fn validate_graph_full(
                         ));
                     }
                 }
+                // ADR-0024: `target` names ONE workload, `selector` names a set.
+                // Both is a contradiction, and on a firewall a contradiction is
+                // not something to resolve by precedence; neither leaves the
+                // policy with nothing to govern, which is the silent-no-op
+                // shape this repo keeps finding.
+                let has_target = doc
+                    .spec
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|t| !t.is_empty());
+                let has_selector = doc.spec.get("selector").is_some();
+                if has_target && has_selector {
+                    issues.push(super::po::tf(
+                        "{kind} '{name}' → names both a target and a selector — pick one (ADR-0024)",
+                        &[("kind", &doc.kind), ("name", name)],
+                    ));
+                } else if !has_target && !has_selector {
+                    issues.push(super::po::tf(
+                        "{kind} '{name}' → names neither a target nor a selector — it would govern nothing",
+                        &[("kind", &doc.kind), ("name", name)],
+                    ));
+                } else if has_selector && scope != "container" {
+                    // A selector reads the labels a CONTAINER record carries. A
+                    // network, a VM and a system container have no such labels,
+                    // and a selector that silently matched nothing there would
+                    // be the no-op this ADR exists to avoid.
+                    issues.push(super::po::tf(
+                        "{kind} '{name}' → a selector only works with scope: container (got '{scope}'), because it reads a container's labels",
+                        &[("kind", &doc.kind), ("name", name), ("scope", scope)],
+                    ));
+                }
                 if !matches!(scope, "container" | "network" | "vm" | "systemcontainer") {
                     // Message consistent with the apply (which also rejects the scope).
                     issues.push(super::po::tf(
                         "{kind} '{name}' → invalid scope '{scope}' (use container|network|vm|systemcontainer)",
                         &[("kind", &doc.kind), ("name", name), ("scope", scope)],
                     ));
-                } else if let Some(target) = doc.spec.get("target").and_then(|v| v.as_str()) {
+                } else if let Some(target) = doc
+                    .spec
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .filter(|t| !t.is_empty())
+                {
                     // scope: network → the target is a NETWORK; otherwise, a Container.
                     if scope == "network" {
                         if !networks.contains(target) {
@@ -5917,7 +6336,7 @@ mod tests {
         }
         // Asserted so the loop cannot pass by iterating nothing: a `filter` that
         // stopped matching would make every assertion above vacuous.
-        assert_eq!(seen, 4, "the table stopped declaring the measured losses");
+        assert_eq!(seen, 6, "the table stopped declaring the measured losses");
 
         // And the sentence that carries them. The `\` continuation in the literal
         // collapses to a single space, which is what the msgid has to spell.
@@ -6111,6 +6530,90 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
         c
     }
 
+    /// The sentence this replaced counted every `Create` in the plan and called
+    /// them all EMPTY. A recreated `Container` is rebuilt from its document —
+    /// that is what `ReplaceLoss::Rebuilt` MEANS — so the old warning was wrong
+    /// about thirty-one of the thirty-six Kinds, and named none of the five it
+    /// was right about. The list is now the resources, not the count.
+    #[test]
+    fn only_a_kind_whose_contents_no_document_carries_is_listed() {
+        let changes = vec![
+            with_action(a_change("Container", "web"), Action::Create),
+            with_action(a_change("Volume", "data"), Action::Create),
+            with_action(a_change("Network", "lan"), Action::Create),
+            with_action(a_change("VirtualMachine", "db"), Action::Create),
+        ];
+        let lost = unrestorable(&changes);
+        assert_eq!(
+            lost.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            ["Volume/data", "VirtualMachine/db"],
+            "only the Kinds whose replace_loss is not Rebuilt: {lost:?}"
+        );
+        assert_eq!(lost[0].1, "the data in a volume");
+    }
+
+    /// `--replace` already names a `Replace` and says what goes with it. Asking
+    /// for a second flag about the same act is how an operator learns to pass
+    /// both without reading either.
+    #[test]
+    fn a_replace_is_left_to_the_flag_that_already_names_it() {
+        let changes = vec![
+            with_action(a_change("Volume", "data"), Action::Replace),
+            with_action(a_change("Volume", "logs"), Action::Delete),
+            with_action(a_change("Volume", "tmp"), Action::Update),
+        ];
+        assert!(
+            unrestorable(&changes).is_empty(),
+            "only a Create is a restore: {:?}",
+            unrestorable(&changes)
+        );
+    }
+
+    /// A `Snapshot` is `WhenPlanned`, which `blocked_changes` reads as «only if
+    /// the plan says so». For a `Create` there is no plan reason to read, and
+    /// the resource still does not come back: replaying the document takes a
+    /// snapshot of TODAY under the old name.
+    #[test]
+    fn a_recreated_snapshot_is_not_the_backup_it_is_named_after() {
+        let changes = vec![with_action(a_change("Snapshot", "nightly"), Action::Create)];
+        let lost = unrestorable(&changes);
+        assert_eq!(lost.len(), 1, "{lost:?}");
+        assert_eq!(lost[0].1, "a backup");
+    }
+
+    /// Named, resource by resource. `all` is not a spelling of this flag:
+    /// every entry is by construction in the class ADR-0120 D2 kept out of
+    /// `--replace all`, because neither the flag nor any line the operator read
+    /// would name the resource.
+    #[test]
+    fn accept_partial_authorises_one_resource_and_not_the_others() {
+        let changes = vec![
+            with_action(a_change("Volume", "data"), Action::Create),
+            with_action(a_change("Volume", "logs"), Action::Create),
+        ];
+        let lost = unrestorable(&changes);
+        let left = unaccepted(&lost, &changes, &["Volume/data".to_string()]);
+        assert_eq!(
+            left.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            ["Volume/logs"],
+            "{left:?}"
+        );
+        assert_eq!(
+            unaccepted(&lost, &changes, &["all".to_string()]).len(),
+            2,
+            "`all` must authorise nothing here"
+        );
+        assert!(
+            unaccepted(
+                &lost,
+                &changes,
+                &["Volume/data".to_string(), "volumes/logs".to_string()]
+            )
+            .is_empty(),
+            "every spelling the registry resolves, like --replace"
+        );
+    }
+
     /// A cold change on a stopped VM is not announced as live.
     #[test]
     fn an_update_on_a_stopped_vm_does_not_say_live() {
@@ -6135,14 +6638,96 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
 
     #[test]
     fn a_shape_problem_is_not_counted_as_a_reference() {
-        assert_eq!(issues_summary(1, 1, 0, 0), "1 invalid VM shape(s)");
-        assert_eq!(issues_summary(2, 0, 0, 0), "2 unresolved reference(s)");
-        assert_eq!(issues_summary(1, 0, 1, 0), "1 invalid GitOpsSource spec(s)");
-        assert_eq!(issues_summary(1, 0, 0, 1), "1 invalid container name(s)");
+        assert_eq!(issues_summary(1, 1, 0, 0, 0), "1 invalid VM shape(s)");
+        assert_eq!(issues_summary(2, 0, 0, 0, 0), "2 unresolved reference(s)");
         assert_eq!(
-            issues_summary(3, 1, 0, 0),
+            issues_summary(1, 0, 1, 0, 0),
+            "1 invalid GitOpsSource spec(s)"
+        );
+        assert_eq!(issues_summary(1, 0, 0, 1, 0), "1 invalid container name(s)");
+        assert_eq!(
+            issues_summary(3, 1, 0, 0, 0),
             "2 unresolved reference(s); 1 invalid VM shape(s)"
         );
+        // An unreadable spec is its own category and is subtracted from the
+        // reference count like the other three.
+        assert_eq!(
+            issues_summary(1, 0, 0, 0, 1),
+            "1 spec(s) the apply would refuse"
+        );
+        assert_eq!(
+            issues_summary(2, 0, 0, 0, 1),
+            "1 unresolved reference(s); 1 spec(s) the apply would refuse"
+        );
+    }
+
+    /// `stack validate` ran the reference graph and two narrow probes, and NOT
+    /// the validators that decide whether the spec itself reads. Measured on
+    /// `develop` before this: every one of these printed
+    /// `stack validate: OK — 1 document(s)` and was then refused by
+    /// `stack plan` with `DX-1000`.
+    ///
+    /// Each case is a refusal that already existed and was simply invisible
+    /// from this door: the restart policy on both Kinds (ADR-0007, 2026-12-16),
+    /// a NIC `type` (ADR-0068), and the legacy snake_case spelling, which goes
+    /// to the same field and so has to answer the same.
+    #[test]
+    fn validate_refuses_the_specs_the_apply_refuses() {
+        let cases = [
+            (
+                "VirtualMachine, canonical spelling",
+                "apiVersion: compute.delonix.io/v1beta1\nkind: VirtualMachine\nmetadata:\n  name: t\nspec:\n  disk: d\n  restartPolicy: alway\n",
+                "not a restart policy",
+            ),
+            (
+                "VirtualMachine, legacy spelling of the same field",
+                "apiVersion: compute.delonix.io/v1beta1\nkind: VirtualMachine\nmetadata:\n  name: t\nspec:\n  disk: d\n  restart_policy: alway\n",
+                "not a restart policy",
+            ),
+            (
+                "VirtualMachine, an extra NIC type",
+                "apiVersion: compute.delonix.io/v1beta1\nkind: VirtualMachine\nmetadata:\n  name: t\nspec:\n  disk: d\n  extraNics: [{ type: brige }]\n",
+                "is not one of network, bridge, user",
+            ),
+            (
+                "Container",
+                "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata:\n  name: c\nspec:\n  image: alpine:3\n  restartPolicy: alway\n",
+                "not a restart policy",
+            ),
+        ];
+        for (what, yaml, needle) in cases {
+            let docs = manifest::load_str(yaml, what).unwrap_or_else(|e| panic!("{what}: {e}"));
+            let p = spec_problem_of(&docs[0])
+                .unwrap_or_else(|| panic!("{what}: the spec has to be a validation issue"));
+            assert!(p.contains(needle), "{what}: names the problem: {p}");
+            assert_eq!(unreadable_spec_count(&docs), 1, "{what}");
+        }
+    }
+
+    /// The other half of the same change, and the half that caught a real
+    /// mistake: the first version of the probe sent a `kind: HTTPRoute`
+    /// through the `kind: Ingress` door and turned
+    /// `examples/gateway/httproute.yaml` — a published example `plan` accepts
+    /// — red with «invalid type: map, expected a sequence».
+    ///
+    /// A validator that refuses what the engine accepts is worse than the gap
+    /// it closes, so the readable spec of each Kind this probe touches is
+    /// asserted to be a NON-issue.
+    #[test]
+    fn a_readable_spec_is_not_a_validation_issue() {
+        let good = [
+            "apiVersion: compute.delonix.io/v1beta1\nkind: VirtualMachine\nmetadata:\n  name: t\nspec:\n  disk: d\n  restartPolicy: always\n",
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Container\nmetadata:\n  name: c\nspec:\n  image: alpine:3\n  restartPolicy: on-failure:3\n",
+            "apiVersion: networking.delonix.io/v1beta1\nkind: HTTPRoute\nmetadata:\n  name: r\nspec:\n  entrypoints: [{ port: 80 }]\n  rules:\n    - host: a.exemplo.ao\n      paths: [{ path: /, backend: { service: web, port: 80 } }]\n",
+        ];
+        for yaml in good {
+            let docs = manifest::load_str(yaml, "test").unwrap();
+            assert_eq!(
+                spec_problem_of(&docs[0]),
+                None,
+                "a readable spec is not an issue: {yaml}"
+            );
+        }
     }
 
     /// A VM shape the reshape would refuse is a validation issue, so neither
@@ -6293,6 +6878,7 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
                 true,
                 None,
                 super::super::gitops::Applier::Operator,
+                None,
             )),
             1601
         );
@@ -6434,6 +7020,40 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
         for bad in ["", "a/b/c", "/db", "vm/"] {
             assert!(!reboot_token_shape_ok(bad), "{bad}");
         }
+    }
+
+    /// The line a conflict prints does not carry the holder's stack name
+    /// (ADR-0022). The engine keeps one registry per node for the network
+    /// Kinds, so a platform running one stack per tenant over it would show
+    /// tenant B the name tenant A chose; what B has to do is pick another name.
+    ///
+    /// The probe name cannot appear by accident: the sentence ends in «another
+    /// stack», so a name like `other` would be a substring of the very message
+    /// that fixed the leak.
+    #[test]
+    fn a_conflict_does_not_name_the_stack_that_holds_it() {
+        let mut c = with_action(a_change("Network", "web"), Action::Conflict);
+        c.owner = Some("pilha-alheia".into());
+        c.reason = Some("the name is taken by another stack".into());
+        let line = explain(&c).expect("a conflict explains itself");
+        assert!(
+            !line.contains("pilha-alheia"),
+            "the plan names the other tenant's stack: {line}"
+        );
+        // And it still says enough to act on: the name, not the holder.
+        assert_eq!(line, "the name is taken by another stack");
+        // The structured field keeps it, for the caller that owns both sides.
+        assert_eq!(c.owner.as_deref(), Some("pilha-alheia"));
+    }
+
+    /// A conflict with no owner is the provider-held one, and that reason IS
+    /// printed as it stands — the arm above must not swallow it.
+    #[test]
+    fn a_provider_held_conflict_keeps_its_own_reason() {
+        let mut c = with_action(a_change("VirtualMachine", "db"), Action::Conflict);
+        c.owner = None;
+        c.reason = Some("exists only in the provider".into());
+        assert_eq!(explain(&c).as_deref(), Some("exists only in the provider"));
     }
 
     /// The plan says what a reboot is, in words, never a bare symbol.
@@ -7337,6 +7957,66 @@ spec: { direction: ingress, target: nao-existe }
         assert!(issues[0].contains("target 'nao-existe'"), "{issues:?}");
     }
 
+    /// ADR-0024: `target` names one workload, `selector` a set — and the three
+    /// shapes that are not a policy.
+    ///
+    /// The case worth the test is the LAST one: a selector alone, with no
+    /// target, has to be ACCEPTED. A validation that refused it would make the
+    /// feature unreachable while every refusal test still passed.
+    #[test]
+    fn a_firewall_policy_names_a_target_or_a_selector_but_never_both_or_neither() {
+        let doc = |extra: &str| {
+            format!(
+                "\
+apiVersion: delonix.io/v1
+kind: Container
+metadata: {{ name: web }}
+spec: {{ image: alpine, labels: {{ app: web }} }}
+---
+apiVersion: delonix.io/v1
+kind: FirewallPolicy
+metadata: {{ name: p }}
+spec: {{ {extra}direction: ingress, defaultPolicy: deny, rules: [] }}
+"
+            )
+        };
+
+        let both = check(&doc(
+            "target: web, selector: { matchLabels: { app: web } }, ",
+        ));
+        assert_eq!(both.len(), 1, "{both:?}");
+        assert!(both[0].contains("both a target and a selector"), "{both:?}");
+
+        let neither = check(&doc(""));
+        assert_eq!(neither.len(), 1, "{neither:?}");
+        assert!(
+            neither[0].contains("neither a target nor a selector"),
+            "{neither:?}"
+        );
+
+        let bad_scope = check(&doc(
+            "scope: network, selector: { matchLabels: { app: web } }, ",
+        ));
+        assert!(
+            bad_scope
+                .iter()
+                .any(|i| i.contains("only works with scope: container")),
+            "{bad_scope:?}"
+        );
+
+        // A selector ALONE is a policy. This is the assertion the other three
+        // cannot make.
+        assert!(
+            check(&doc("selector: { matchLabels: { app: web } }, ")).is_empty(),
+            "a selector with no target is legal"
+        );
+        // And so is a bare target, exactly as before this ADR.
+        assert!(
+            check(&doc("target: web, ")).is_empty(),
+            "a target with no selector is legal"
+        );
+    }
+
     #[test]
     fn duplicate_in_the_manifest_is_flagged() {
         let issues = check(
@@ -7569,7 +8249,18 @@ spec: {}
             k::HTTP_ROUTE,
             k::GATEWAY,
             k::NODE,
+            // ADR-0137, inserted BEFORE the pull source and not appended: a run
+            // proposes to a `GitOpsSource`, so the thing proposed to is written
+            // after the thing that proposes. Nothing else moves relative to
+            // anything else — this Kind was simply not a step at all.
+            k::PIPELINE,
             k::GITOPS_SOURCE,
+            // ADR-0141, appended and never inserted: a row moved inside this
+            // list changes the order live manifests are applied in, and a row at
+            // the END cannot. A `ComputePlacement` makes no reference edge (its
+            // `target.manifestRef` names a file, not a document of the manifest),
+            // so nothing pulls it up and it pulls nothing down.
+            k::COMPUTE_PLACEMENT,
         ]
     }
 
@@ -7586,6 +8277,141 @@ spec: {}
             assert!(layer_index(kind).is_some(), "{kind} is not a layer");
             assert!(!layer_icon(kind).is_empty(), "{kind} has no icon");
         }
+    }
+
+    /// A layer that fails NAMES what the barrier left unattempted — and an empty
+    /// Kind is not named, which is the assertion a «lists everything after the
+    /// failure» implementation would fail.
+    ///
+    /// ADR-0134 O-F3. The order is taken from `apply_order_for`, so this test
+    /// also pins that `Volume` really does come before `Container`: the tail it
+    /// reports is the tail the apply would have run.
+    #[test]
+    fn a_stopped_apply_names_the_documents_it_did_not_reach_and_no_empty_kind() {
+        let mk = |kind: &str, name: &str| -> super::manifest::ManifestDoc {
+            serde_yaml::from_str(&format!(
+                "apiVersion: delonix.io/v1\nkind: {kind}\nmetadata: {{ name: {name} }}\nspec: {{}}\n"
+            ))
+            .unwrap()
+        };
+        let docs = vec![
+            mk(k::VOLUME, "data"),
+            mk(k::VOLUME, "logs"),
+            mk(k::CONTAINER, "web"),
+        ];
+        let order = apply_order_for(&docs).expect("acyclic");
+        let vol = order
+            .iter()
+            .position(|k| *k == k::VOLUME)
+            .expect("Volume is a layer");
+
+        // The Volume layer failed: its own row is NOT reported (it was
+        // attempted), the Container after it is, and the two dozen Kinds with
+        // nothing declared stay silent.
+        let left = unattempted_of(&order[vol + 1..], &docs);
+        assert_eq!(
+            left,
+            vec![(k::CONTAINER.to_string(), vec!["web".to_string()])],
+            "{left:?}"
+        );
+
+        // The first layer failing leaves BOTH Kinds unattempted, Volume's two
+        // documents in document order — not sorted, not deduplicated.
+        let all = unattempted_of(&order[..], &docs);
+        assert_eq!(
+            all,
+            vec![
+                (
+                    k::VOLUME.to_string(),
+                    vec!["data".to_string(), "logs".to_string()]
+                ),
+                (k::CONTAINER.to_string(), vec!["web".to_string()]),
+            ],
+            "{all:?}"
+        );
+
+        // The last layer with work failing has nothing to report, so the warning
+        // never fires on an ordinary failure of the final row.
+        let con = order
+            .iter()
+            .position(|k| *k == k::CONTAINER)
+            .expect("Container is a layer");
+        assert!(unattempted_of(&order[con + 1..], &docs).is_empty());
+    }
+
+    /// An `Ingress` left unapplied is named under the layer that would have
+    /// applied it. It folds into `HTTPRoute` at load, and `Layers::run` counts it
+    /// there; reporting it under an `Ingress` layer would name a layer the apply
+    /// never runs.
+    #[test]
+    fn an_unattempted_ingress_is_named_under_the_httproute_layer() {
+        let doc: super::manifest::ManifestDoc = serde_yaml::from_str(
+            "apiVersion: delonix.io/v1\nkind: Ingress\nmetadata: { name: shop }\nspec: {}\n",
+        )
+        .unwrap();
+        let docs = vec![doc];
+        let left = unattempted_of(&[k::HTTP_ROUTE], &docs);
+        assert_eq!(
+            left,
+            vec![(k::HTTP_ROUTE.to_string(), vec!["shop".to_string()])],
+            "{left:?}"
+        );
+        // And the apply never RUNS a layer named `Ingress` to report it under —
+        // `layer_index` answers `Some` for it only because it folds the name to
+        // `HTTPRoute` first. That is why the fold above is not decoration.
+        let order = apply_order_for(&docs).expect("acyclic");
+        assert!(!order.contains(&k::INGRESS), "{order:?}");
+        assert!(order.contains(&k::HTTP_ROUTE), "{order:?}");
+    }
+
+    /// **Every Kind the facts table says the stack applies IS a layer.**
+    ///
+    /// The test that was missing, and whose absence let `kind: Pipeline` ship in
+    /// a state where the engine reported applying it and applied nothing.
+    /// `apply_order_for` derives the order from `LAYERS` alone, so a Kind with
+    /// `in_stack: true` and no row there is never a step — and nothing says so:
+    /// the «kinds not supported by the stack» warning is for `in_stack: false`,
+    /// and `apply_layer`'s own arm sits there as dead code with a comment
+    /// claiming «This match and LAYERS are the same list».
+    ///
+    /// Measured 2026-12-14 against the unmodified binary, before the row was
+    /// added: `plan -f examples/pipeline/pipeline.yaml` promised
+    /// `Summary: 2 to create`; `apply` of the same file printed zero bytes on
+    /// both streams, exited 0, created no `<root>/pipelines/` directory, and
+    /// stored a revision reading `{"ok": true, "summary": {"create": 2}}`.
+    ///
+    /// The assertion runs in BOTH directions on purpose. A layer whose facts row
+    /// says `in_stack: false` is the same defect seen from the other side: the
+    /// stack would apply a Kind that the table, `stack ls` and the
+    /// `stack_group_absent_reason` all describe as outside the cycle.
+    #[test]
+    fn every_in_stack_kind_is_a_layer() {
+        let declared: Vec<&str> = super::super::kinds::all()
+            .filter(|f| f.in_stack)
+            .map(|f| f.kind)
+            .collect();
+        let missing: Vec<&str> = declared
+            .iter()
+            .copied()
+            .filter(|k| layer_index(k).is_none())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "these Kinds say `in_stack: true` and have no row in LAYERS, so \
+             `apply` walks straight past them, prints nothing, exits 0 and stores \
+             a revision saying it succeeded: {missing:?}"
+        );
+
+        let extra: Vec<&str> = LAYERS
+            .iter()
+            .map(|l| l.kind)
+            .filter(|k| !declared.contains(k))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "these Kinds are LAYERS and their facts row says `in_stack: false`, \
+             so the stack applies what the table calls outside its cycle: {extra:?}"
+        );
     }
 
     /// **Parity on the published examples (ADR-0088 A4).** For every manifest in

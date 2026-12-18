@@ -1,6 +1,9 @@
 # ADR-0068: VM hotplug — CPU, memory, disk and NIC while the VM runs
 
-- **Status:** Accepted (2026-10-10, by the owner). Phase 1 is built on Cloud Hypervisor (#749); the rest is completion plan Sprint 18. The spike is in Annex A. The owner's
+- **Status:** Accepted (2026-10-10, by the owner). Phase 1 is built on Cloud Hypervisor (#749). **Measured 2026-12-15:** «the rest is completion plan Sprint 18»
+  is **stale**: phases 2–3 are on `develop` for libvirt (`ef73fca8e`) and proxmox (`ded784508`),
+  phases 4–5 as `vm update` add/remove of disks and NICs (`e2bf1bf4f`), phase 6 as libvirt live
+  hot-remove (`2c0883528`), plus hot CPU/memory add on Cloud Hypervisor (`e6c5026d0`). The spike is in Annex A. The owner's
   answers of 2026-10-02 are recorded as decisions (D2, D4, D8, D10); the questions he left open
   stay open, with a recommendation.
 - **Date:** 2026-10-02
@@ -397,3 +400,60 @@ Domain with `<maxMemory slots='4' unit='MiB'>2048</maxMemory>`, `<memory>256</me
 - Proxmox: no call; the facts in "Context" are from reading.
 - virtio-mem on libvirt, `hotpluggable='yes'` vCPUs on libvirt, hot NIC on CH with a tap.
 - Whether each distro already ships a CPU/memory onlining rule (D8 measures it).
+
+## Addendum, 2026-12-16 — the two closed sets of an extra device were passed straight to the provider
+
+Found while sweeping the published schema for closed sets (ADR-0007's addendum of the same day).
+`extraDisks[].bus` and `extraNics[].type` are documented as closed and were **never validated on
+the manifest path**: `vm_spec_of` deserialized them and the value went to the provider.
+
+**The NIC one is not a «fails later» defect — it is a silent reinterpretation.**
+`libvirt_extra_nic_xml` matches `bridge` and `user`, and its `_` arm falls back to **`network`**:
+
+```rust
+"bridge" => ("bridge", …),
+"user"   => ("user", None),
+_        => ("network", Some(format!("<source network='{}'/>",
+                                     n.source.as_deref().unwrap_or("default")))),
+```
+
+So `type: brige` became `<interface type='network'><source network='brige'/>`, and with `source`
+omitted it defaulted to **`default`** — a typo'd `bridge` silently attached the VM to the `default`
+libvirt network instead of the host bridge that was asked for. That is the guess this engine
+refuses to make elsewhere on exactly these grounds: `FwDocRule::from_workload` exists because «a
+value that fails to parse as a CIDR falling back to *treat it as a name* would be a silent
+reinterpretation on a security field, which is the one place this engine refuses to guess». A
+network attachment is that kind of field.
+
+`bus` fails rather than lies — libvirt interpolates it into `<target bus='…'/>`, XML-escaped, and
+refuses the domain — but it refuses it far from the manifest, after the apply has done other work.
+
+### Which list is the true one was measured, not chosen
+
+This mattered, because the two entry points to `bus` disagreed: `--disk-add bus=` accepted
+`virtio|sata|scsi` and **omitted the `ide` this field's own documentation names**, so the same value
+was accepted in a manifest and refused on the command line. The providers settle it:
+`delonix-provider-proxmox` indexes its disk slots by exactly `["scsi", "virtio", "sata", "ide"]`,
+and libvirt passes the value through. The documented four is the set; the CLI's three was the
+defect. `parse_disk_add` now reads `EXTRA_DISK_BUSES`, so there is one list and both entry points
+answer the same — proved by `the_cli_and_the_manifest_accept_the_same_disk_buses`.
+
+Both sets are now refused by name in `check_extra_device_enums`, called from `vm_spec_of` — the one
+chokepoint `apply`, `plan` and `validate` all pass through — with the offending value in the
+message, and the NIC message names `type`, which is what the manifest writes (`kind` is kept as an
+alias; naming the Rust field would send the author looking for a key their document does not have).
+Both are also published as `enum` in `docs/schema/v1/delonix.json`, so an editor answers the same.
+
+### What was deliberately left open
+
+`format` and `device` on a disk, and `model` on a NIC, are documented with short lists and are
+**not** closed, for the reason ADR-0007's addendum sets out: a closed set is only safe to enforce
+where something already enforces it, and here the enforcer is libvirt, whose sets are WIDER than our
+doc comments. `<driver type=>` takes more than `qcow2|raw` (vmdk, vdi, qed), `device=` more than
+`disk|cdrom` (floppy, lun), and `model`'s own comment ends in «…». Refusing those would refuse what
+the engine accepts today.
+
+Measured on 2026-12-16: `cargo test -p delonix-bin -- cmd::vm` **402 passed, 0 failed** (399 before,
+3 added); `examples/compute/virtualmachine.yaml`, which uses `type: network`, `type: bridge` and
+`bus: sata`, still validates (`OK — 13 document(s)`); no example, image recipe or doc in the tree
+uses a value outside either set.

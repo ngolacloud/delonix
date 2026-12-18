@@ -4,8 +4,11 @@
   (`KERNEL`/`INITRD`, `BOOT direct`, push/pull of the kernel and initrd), and **`KERNEL --file=`
   built** (a kernel from outside the image, booted with no initrd), and the **`vm.yaml` fields**
   (`slim`, `autostart`, `budget`, `kernel`, `initrd`, `boot`), and **`BOOT direct
-  --purge-bootloader` built** (the recipe drops grub, shim and the boot partitions) — see the
-  addenda.
+  --purge-bootloader` built** (the recipe drops grub, shim and the boot partitions), and the
+  **purge recorded in the image so `--firmware` is refused by name** (2026-12-15), and the
+  **rpm path measured on a real Rocky 9 guest** (2026-12-16, which found and fixed a defect that
+  made `--purge-bootloader` impossible on ANY rpm guest) — see the addenda. **This ADR is complete:
+  nothing in it is waiting on code or on a decision.**
 - **Date:** 2026-11-27
 - **Deciders:** Walter Angolar
 - **Relates to:** the first phase of small images (PR #1056: `SLIM`, `INSTALL`, `REMOVE`,
@@ -362,8 +365,179 @@ stated on the line that makes it safe — only a direct boot can lose its bootlo
   have nothing to boot from it: `vm create --firmware`, a client before P3 pulling the qcow2
   alone, and the qcow2 copied anywhere without its kernel. A P3-era client pulls the kernel and
   initrd with it. Recording this in the image, so that `--firmware` is refused by name instead
-  of reaching a firmware with no bootloader, is not built.
+  of reaching a firmware with no bootloader, **is built since 2026-12-15** — see the addendum
+  below.
 - **Not proven on a real rpm guest.** The dnf path (`rpm -e --test`, then `dnf remove` with
   `protected_packages=` cleared) is covered by the generated-shell tests only.
 - `vm.yaml`: `boot: {mode: direct, purge_bootloader: true}`, written as the same flag and read
   by `parse_boot`.
+
+## Addendum — the purge is recorded, and `--firmware` is refused by name (2026-12-15)
+
+The `--purge-bootloader` addendum above wrote the consequence down and left it unenforced: an
+image with no grub, no shim and no boot partitions still accepted `vm create --firmware`, and
+what the caller got was a firmware handing control to nothing — the exact failure
+`microvm-setup.md` already names («CH VM "running" but never answers»). A hang is the worst
+shape a refusal can take, because nothing on screen says which of the two choices was wrong.
+
+What was built:
+
+- **`ImageBoot.bootloader_purged`**, written by both extraction paths from the recipe's own
+  `BOOT direct --purge-bootloader` (`extract_boot` and the `KERNEL --file=` path), so the fact
+  comes from the declaration rather than from a probe of the disk.
+- **`io.delonix.vmimage.boot.bootloader-purged`**, so it travels with the pushed artifact and a
+  `vm image pull` elsewhere knows it too. The key is OUTSIDE the all-or-none set of the other
+  three boot annotations, because it QUALIFIES a direct boot rather than describing one — but an
+  artifact that claims no bootloader and names no kernel is the same unbootable partial set, and
+  is refused with the same message.
+- **The refusal**, in `image_boot_defaults`, before every branch that returns the caller's
+  choice untouched. It names the image, names `--purge-bootloader` as the cause, and names the
+  kernel the image would boot if `--firmware` were dropped.
+
+Two things deliberately NOT done:
+
+- **No new DX code.** The refusal reuses `Error::Invalid` (DX-1000), like both of its siblings in
+  the same function. A code of its own would be a dictionary entry for one call site.
+- **No escape hatch.** There is no `--firmware --force`: an image whose bootloader was removed by
+  its own recipe has nothing to boot through, and a flag that lets a person reach the hang anyway
+  is a flag that only ever produces the hang.
+
+Backward compatibility is the default: `#[serde(default)]` means every record written before this
+field says `false`, which is what those images are — nobody purged them — and `false` is not
+serialized, so no on-disk record grows a key. The test that matters is the pair: the same image
+is asked twice with the flag as the only difference, because a refusal that fired on every
+direct-boot image would still have passed a test of its own.
+
+## Addendum, 2026-12-16 — `--purge-bootloader` measured on a real rpm guest, and the defect it found
+
+The 2026-12-01 addendum measured `BOOT direct --purge-bootloader` on Debian trixie and left the dnf
+half with one kind of coverage only: that the generated shell parses. This is the measurement that
+was missing — and it found that **the feature could not complete on any rpm guest at all.**
+
+### The defect: the bootloader set was not closed on rpm
+
+Two images were built from the same recipe on Rocky 9's cloud image, one with the flag and one
+without:
+
+```
+FROM rocky:9
+KERNEL kernel-core --purge-others
+INITRD --modules=virtio_blk,virtio_net,virtio_pci,virtio_scsi
+AUTOSTART --only sshd chronyd
+BOOT direct[ --purge-bootloader]
+```
+
+The plain build succeeded. The purged build **failed**, with the guard refusing by name:
+
+```
+BOOT --purge-bootloader: other packages need the bootloader: error: Failed dependencies:
+	grub2-tools-minimal is needed by (installed) os-prober-1.77-12.el9_5.x86_64
+```
+
+The guard was right by its own rule — something outside the set needed the bootloader. What was
+wrong was the set. Measured inside the guest, against its own rpm database:
+
+| question | answer |
+|---|---|
+| `rpm -q --whatrequires os-prober` | `grub2-tools` — **the only consumer is grub** |
+| `rpm -qR os-prober` | includes `grub2-tools-minimal` — it needs grub |
+| `rpm -q --qf "%{SUMMARY}"` | «Probes disks on the system for installed operating systems» |
+| `rpm -e --test` with `os-prober` in the set | **exits 0** — nothing else needs any of them |
+
+`os-prober` is grub's machinery in both directions: it exists to fill grub's menu with the other
+systems on the disk, and it has no purpose once grub is gone. It is now in `BOOTLOADER_PKGS`, and
+the guard keeps doing exactly what it did before — anything outside the set is still refused by
+name. The negative half of the new test is what says the set did not merely get wider: `grubby`
+(RHEL's kernel-entry editor, which is NOT grub), `kernel-core`, `dracut`, `efibootmgr` and `mokutil`
+all stay out, held there by the `(-|$)` boundary.
+
+### The measurement, on Rocky 9
+
+Both builds offline-equivalent, same recipe, same kernel (`5.14.0-741.34.1.el9_9.x86_64`, initrd
+21.3 MiB):
+
+| | `BOOT direct` | `+ --purge-bootloader` |
+|---|---|---|
+| root filesystem | 544.2 MiB | **506.8 MiB** |
+| packages | 255 | **244** |
+| qcow2 | 241 MiB (254 017 536 B) | **230 MiB (241 631 232 B)** |
+| partitions | 1 (BIOS boot, 1.0M), 2 (ESP, 64M), 3 (root, 9.9G) | **3 only** |
+
+Eleven packages left — the same count as on trixie, by coincidence and not by construction: there
+the eleven were grub and shim with autoremove taking `mokutil`, `libefi*`, `dmsetup`, `libfreetype6`
+and `libpng16`; here they are the seven `grub2-*`/`os-prober` names plus what dnf's
+`clean_requirements_on_remove` took with them. The build reported
+`boot partitions removed: /dev/sda1 (BIOS boot), /dev/sda2 (ESP)`, and `virt-filesystems` confirms
+the disk now carries one partition.
+
+### It boots, on both backends — and four recipes were wrong before one was right
+
+The purged image was booted on Cloud Hypervisor and on libvirt. `vm create --wait` returned **0 on
+both**: the engine's own readiness probe answered, on an image that carries no bootloader at all.
+The serial log shows the whole path — `Mounted /sysroot` (no emergency mode), `Reached target
+Multi-User System`, `Started OpenSSH server daemon`, and cloud-init finishing against
+`DataSourceNoCloud [seed=/dev/vdb]`.
+
+Inside the image, measured without booting it (`virt-ls`, `virt-cat`, `virt-filesystems`, and `rpm`
+through `virt-customize`):
+
+| assertion | measured |
+|---|---|
+| bootloader packages (`grub\|grub2\|shim\|os-prober`) | **0** of 244 |
+| `/boot/grub`, `/boot/grub2` | **absent** — `/boot` holds the kernel, its initramfs and `symvers` |
+| `/etc/fstab` | **one line**, the root by UUID — no vfat line for `/boot/efi` |
+| partitions | **one**, `/dev/sda3` |
+
+Two honest footnotes rather than a rounder claim:
+
+- **`/boot/efi/EFI` survives on the root filesystem.** The guest step only does
+  `rmdir /boot/efi 2>/dev/null`, which cannot remove a non-empty directory, and on Rocky it is not
+  empty. It is harmless — `fstab` no longer names it and the ESP partition is gone, so nothing
+  mounts it — but «the ESP's mount point goes» is true on trixie and not here.
+- **The boot was NOT verified over SSH.** `vm create --wait` answered and the serial log reached
+  `multi-user`, which is what the claim above rests on; an `ssh` from the host timed out on port 22
+  on the rootless Cloud Hypervisor network and was refused on libvirt, both without the guest being
+  implicated. That is a limitation of this measurement, not a finding about the image.
+
+**Four recipes were wrong before one was right, and all four were the recipe, never the flag.** The
+order matters for whoever repeats this:
+
+1. `INITRD --modules=virtio_blk,virtio_net,virtio_pci,virtio_scsi` — no filesystem driver at all.
+   The guest reached `Failed to mount /sysroot` and dropped into emergency mode. (`fsck` «finishing
+   OK» before it proves nothing: `fsck.xfs` is a script that exits 0 without reading anything.)
+2. `+ xfs`, chosen from the distro's convention. Still emergency mode: **this base is `ext4`**, which
+   `virt-filesystems -a <qcow2> --long` answers in two seconds and a convention does not.
+3. `AUTOSTART --only sshd chronyd` disabled `dbus.socket` in both images — `/etc/systemd/system/
+   sockets.target.wants` was left empty, and `dbus.socket` is **not** vendor-enabled under
+   `/usr/lib/…/sockets.target.wants`. It was not the cause of this failure, but a `--only` list that
+   does not name dbus leaves NetworkManager without a bus on an rpm guest.
+4. `+ ext4` — boots.
+
+The control that kept step 1 from being written up as a defect of `--purge-bootloader` was building
+the image **without** the flag and booting it the same way: it failed identically. A measurement of
+a flag needs the same image without it, or the flag gets blamed for the recipe.
+
+### And the engine now refuses the recipe that cost those two builds
+
+Steps 1 and 2 above were accepted by the build: a clean qcow2, a reported footprint, an exit 0 — and
+an image that stops at `Failed to mount /sysroot`. Both generators take an **exact** list
+(`MODULES=list` for initramfs-tools, `--drivers` for dracut), so whatever is not named is not
+there; nothing told the author that the one driver the boot cannot do without was missing.
+
+`INITRD` now checks inside the guest, before building the initrd, and **refuses by name**:
+
+```
+INITRD: the root filesystem is ext4 and --modules= does not name it, and this kernel carries it
+as a module rather than built in — the image would build and then boot into emergency mode with
+'Failed to mount /sysroot'. Add ext4 to --modules=.
+```
+
+It is not a heuristic. It fires only when the filesystem is neither in the list **nor** built into
+this kernel (`modules.builtin`), which is exactly the condition under which the mount cannot work —
+so a kernel that carries the filesystem needs no mention of it, and a build that produced a working
+image can never start failing. Where `findmnt` is absent the check is skipped rather than guessed:
+it asserts a necessary condition, never a sufficient one, so failing open is the correct direction.
+
+Proved as a pair, because a gate that only ever says «no» proves nothing: the same recipe without
+`ext4` is refused (rc 1, the message above) and with `ext4` builds (rc 0, 255 packages, initrd
+21.8 MiB), on the same base, minutes apart.

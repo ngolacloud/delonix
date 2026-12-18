@@ -11,7 +11,7 @@ version: 1
 
 images:
   freepbx:
-    tag: "freepbx-17-asterisk${ASTERISK_MAJOR:-22}-r${IMAGE_REV:-1}"
+    tag: "freepbx-17"
     distro: debian
     release: "12"
     vcpus: 2

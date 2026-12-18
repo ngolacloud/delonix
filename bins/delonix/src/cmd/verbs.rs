@@ -48,6 +48,9 @@ pub(crate) const GET_ROUTES: &[&str] = &[
     kinds::NETWORK_ZONE,
     kinds::SYSTEM_CONTAINER,
     kinds::GITOPS_SOURCE,
+    kinds::COMPUTE_PLACEMENT,
+    kinds::PIPELINE,
+    kinds::OBJECT_STORAGE,
 ];
 
 /// Kinds whose listing has no `-o json` today. Listed rather than discovered,
@@ -84,6 +87,9 @@ pub(crate) const DESCRIBE_ROUTES: &[&str] = &[
     kinds::NETWORK_ZONE,
     kinds::SYSTEM_CONTAINER,
     kinds::GITOPS_SOURCE,
+    kinds::COMPUTE_PLACEMENT,
+    kinds::PIPELINE,
+    kinds::OBJECT_STORAGE,
 ];
 pub(crate) const DELETE_ROUTES: &[&str] = &[
     kinds::POD,
@@ -106,6 +112,9 @@ pub(crate) const DELETE_ROUTES: &[&str] = &[
     kinds::NETWORK_ZONE,
     kinds::SYSTEM_CONTAINER,
     kinds::GITOPS_SOURCE,
+    kinds::COMPUTE_PLACEMENT,
+    kinds::PIPELINE,
+    kinds::OBJECT_STORAGE,
 ];
 
 /// A generic verb, as DATA — so the table below and its test can name one
@@ -247,6 +256,16 @@ pub(crate) fn no_verb_reason(kind: &str) -> &'static str {
             "`Workload` lowers to Pod/VirtualMachine/Container at load — ask for those"
         }
         k if k == kinds::DEPENDENCY => "`Dependency` lowers to NetworkPolicy — ask for that",
+        // Measured with `manifest render`: an Application with `replicas: 2`
+        // renders as `Pod web-0` and `Pod web-1`, and a Job as one Pod. Neither
+        // reaches a store under its own name, so `get applications` would list
+        // nothing and that nothing would read as «none exist».
+        k if k == kinds::APPLICATION => {
+            "an Application lowers to one Pod per replica at load — ask for `get pods`"
+        }
+        k if k == kinds::JOB => {
+            "a Job lowers to a Pod with a restart policy at load — ask for `get pods`"
+        }
         // Unlike `Image`, an App has no registry entry of its own — its build
         // produces exactly one Image and nothing else persists the fact that
         // an App named it. Once built, it is indistinguishable from any other
@@ -347,9 +366,21 @@ pub(crate) fn get(
             all_namespaces: false,
         }),
         k if k == kinds::SECRET => super::secret::run(super::secret::SecretCmd::Ls { output }),
+        // `bucket ls`, `bucket inspect` and `bucket rm` were already written;
+        // the Kind was simply not on these three lists, so `get buckets`
+        // answered «not wired yet» over working code -- the same defect
+        // `Pipeline` had. A `stack apply` created a Bucket with rc 0 and the
+        // declarative CLI could not read it back.
+        k if k == kinds::OBJECT_STORAGE => {
+            super::objectstorage::run(super::objectstorage::ObjectStorageCmd::Ls { format: output })
+        }
         // No imperative `config` verb (the engine owns that name): `get configs`
         // routes straight into the Kind's own listing.
         k if k == kinds::CONFIG => super::config_kind::cmd_ls(output),
+        k if k == kinds::COMPUTE_PLACEMENT => super::compute_placement::cmd_ls(output),
+        // No imperative `pipeline` verb in F1 (ADR-0137): `get pipelines`
+        // routes straight into the Kind's own listing, as a Config does.
+        k if k == kinds::PIPELINE => super::pipeline::cmd_ls(output),
         k if k == kinds::IMAGE => {
             super::image::run(super::image::ImageCmd::Ls(super::image::LsArgs {
                 all: false,
@@ -449,9 +480,21 @@ pub(crate) fn describe(kind: &str, names: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        // `inspect` IS the Bucket's detail view, as it is the Secret's.
+        k if k == kinds::OBJECT_STORAGE => {
+            for name in names {
+                super::objectstorage::run(super::objectstorage::ObjectStorageCmd::Inspect {
+                    name: name.clone(),
+                    format: OutputFormat::Table,
+                })?;
+            }
+            Ok(())
+        }
         // A config is cleartext, so `describe config <name>` shows keys AND values
         // (no redaction) — exactly where it differs from `secret inspect`.
         k if k == kinds::CONFIG => super::config_kind::cmd_describe(&n),
+        k if k == kinds::COMPUTE_PLACEMENT => super::compute_placement::cmd_describe(&n),
+        k if k == kinds::PIPELINE => super::pipeline::cmd_describe(&n),
         k if k == kinds::NETWORK_ROUTE => super::netroute::cmd_describe(&n),
         k if k == kinds::SERVICE => super::service::cmd_describe(&n),
         k if k == kinds::GITOPS_SOURCE => super::gitops::cmd_describe(&n),
@@ -534,9 +577,24 @@ pub(crate) fn delete(kind: &str, names: &[String], force: bool) -> Result<()> {
             }
             Ok(())
         }
+        // `--force` maps to `--purge`: the gateway refuses to remove an S3
+        // identity that still owns data, and `--force` doing nothing about
+        // that would be the silently-ignored flag this engine refuses
+        // everywhere else. Without it the refusal names `bucket rm --purge`.
+        k if k == kinds::OBJECT_STORAGE => {
+            for n in names {
+                super::objectstorage::run(super::objectstorage::ObjectStorageCmd::Rm {
+                    name: n.clone(),
+                    purge: force,
+                })?;
+            }
+            Ok(())
+        }
         // `delete config <name>` — the only way a config comes down (no owner to
         // prune, ADR-0090). Routes into the Kind's own removal.
         k if k == kinds::CONFIG => super::config_kind::cmd_rm(names),
+        k if k == kinds::COMPUTE_PLACEMENT => super::compute_placement::cmd_rm(names),
+        k if k == kinds::PIPELINE => super::pipeline::cmd_rm(names),
         k if k == kinds::IMAGE => {
             for n in names {
                 super::image::run(super::image::ImageCmd::Remove(super::image::RemoveArgs {
@@ -693,19 +751,121 @@ fn refuse_if_unreachable(f: &'static KindFacts) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// Every Kind either answers the generic verbs or writes down what stops
-    /// it. Without this a Kind added later answers «not wired yet» forever, and
-    /// that message reads like a promise nobody kept rather than a property of
-    /// the Kind.
+    /// The Kinds that answer neither the generic verbs nor `no_verb_reason`.
+    /// It is DEBT, written down so that it can shrink; what the test below
+    /// refuses is growing it quietly.
+    ///
+    /// `Pipeline` was on this list until the day it came off: it had `cmd_ls`,
+    /// `cmd_describe` and `cmd_rm` already written and simply was not on the
+    /// three route lists, so `get pipelines` answered «not wired yet» over
+    /// working code. Nothing failed, because the check that was supposed to
+    /// catch it printed to stderr and passed — `cargo test` swallows stdout and
+    /// stderr of a passing test, so the line was never read by anyone.
+    ///
+    /// Three more came off on 2026-12-17, and they came off two different ways:
+    ///
+    /// | Kind | why it left | measured |
+    /// |---|---|---|
+    /// | `Bucket` | **routed**: `bucket ls`/`inspect`/`rm` existed; only the three lists were missing — `Pipeline`'s defect again, and a `stack apply` created one with rc 0 that the declarative CLI could not read back | `get buckets` answered «not wired yet» |
+    /// | `Application` | **a reason**: it is sugar, lowered at load, so nothing is stored under its own name | `manifest render`: `replicas: 2` → `Pod web-0`, `Pod web-1` |
+    /// | `Job` | the same | `manifest render`: → one Pod with a restart policy |
+    ///
+    /// What is left, and what each still needs:
+    ///
+    /// | Kind | what it answers today | what is missing |
+    /// |---|---|---|
+    /// | `NetworkAccessRule` | nothing under its own name; the three alternative tables already send a reader to `net ingress ls`/`rm` | a route into that listing, or a reason saying the rule lives inside the target's own `fw.rules` |
+    /// | `Node` | nothing under `node …` (`node-api`, `node-ca`, `node-enroll` are other surfaces) | both |
+    const UNWIRED: &[&str] = &[kinds::NETWORK_ACCESS_RULE, kinds::NODE];
+
+    /// Every Kind either answers the generic verbs, or writes down what stops
+    /// it, or is named in `UNWIRED`. Without this a Kind added later answers
+    /// «not wired yet» forever, and that message reads like a promise nobody
+    /// kept rather than a property of the Kind.
+    ///
+    /// This used to `eprintln!` the unwired ones and pass. A passing test's
+    /// output is hidden, so the list it printed was invisible: the defect it
+    /// was written to catch reached the `Pipeline` apply and stayed there.
+    /// `get buckets` answered «not wired yet» while `bucket ls`, `bucket
+    /// inspect` and `bucket rm` were all written and working: the Kind was not
+    /// on the three route lists. A `stack apply` created a Bucket with rc 0 and
+    /// the declarative CLI could not read it back.
+    #[test]
+    fn a_bucket_answers_all_three_generic_verbs() {
+        for (list, what) in [
+            (GET_ROUTES, "GET_ROUTES"),
+            (DESCRIBE_ROUTES, "DESCRIBE_ROUTES"),
+            (DELETE_ROUTES, "DELETE_ROUTES"),
+        ] {
+            assert!(
+                list.contains(&kinds::OBJECT_STORAGE),
+                "Bucket is not in {what}, so `get/describe/delete buckets` answers «not wired yet»"
+            );
+        }
+        // And it must not ALSO claim it cannot: that pair is what the sibling
+        // test refuses, and it is how a half-done wiring would look.
+        assert_eq!(no_verb_reason(kinds::OBJECT_STORAGE), "");
+        // Its listing has `-o json`, so it may not sit in the refusal list.
+        assert!(!NO_JSON_YET.contains(&kinds::OBJECT_STORAGE));
+    }
+
+    /// An Application and a Job are SUGAR: `manifest render` turns an
+    /// Application with `replicas: 2` into `Pod web-0` and `Pod web-1`, and a
+    /// Job into one Pod. Neither reaches a store under its own name, so the
+    /// honest answer is a reason that names where the state is -- not a route
+    /// that would list nothing, and not «not wired yet», which reads like a
+    /// promise nobody kept.
+    #[test]
+    fn sugar_kinds_say_where_their_state_is() {
+        for kind in [kinds::APPLICATION, kinds::JOB] {
+            let why = no_verb_reason(kind);
+            assert!(!why.is_empty(), "{kind} has no reason");
+            assert!(
+                why.contains("get pods"),
+                "{kind}'s reason must name where the state IS: {why}"
+            );
+            assert!(
+                !GET_ROUTES.contains(&kind),
+                "{kind} is sugar and must not route a listing that would always be empty"
+            );
+        }
+    }
+
+    /// The debt list is two Kinds, and each is there for a reason a reader can
+    /// check. A test that only counted would pass on the wrong two.
+    #[test]
+    fn the_debt_list_is_the_two_kinds_it_says_it_is() {
+        assert_eq!(UNWIRED, &[kinds::NETWORK_ACCESS_RULE, kinds::NODE]);
+    }
+
     #[test]
     fn a_kind_never_both_routes_and_claims_it_cannot() {
+        let mut unexplained = Vec::new();
         for f in kinds::all() {
             if GET_ROUTES.contains(&f.kind) || !no_verb_reason(f.kind).is_empty() {
                 continue;
             }
-            // Neither routed nor explained: that is debt, and the gate names it.
-            eprintln!("not wired yet: {} ({})", f.kind, f.plural);
+            if !UNWIRED.contains(&f.kind) {
+                unexplained.push(format!("{} ({})", f.kind, f.plural));
+            }
         }
+        assert!(
+            unexplained.is_empty(),
+            "these Kinds answer neither the generic verbs nor `no_verb_reason`, and are \
+not in UNWIRED, so `get <plural>` answers «not wired yet» over a Kind nobody \
+decided that for — route them, give them a reason, or add them to the list: \
+{unexplained:?}"
+        );
+        // And the list may not go stale: a Kind that got wired has to leave it,
+        // or the next reader believes debt that is already paid.
+        let paid: Vec<&&str> = UNWIRED
+            .iter()
+            .filter(|k| GET_ROUTES.contains(k) || !no_verb_reason(k).is_empty())
+            .collect();
+        assert!(
+            paid.is_empty(),
+            "these Kinds are in UNWIRED and are in fact wired — remove them from the list: {paid:?}"
+        );
         // What is refused is a Kind that both routes and claims it cannot.
         for f in kinds::all() {
             let blocked = !no_verb_reason(f.kind).is_empty();

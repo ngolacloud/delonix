@@ -1,0 +1,2 @@
+# GLPI's scheduled tasks (mail collector, inventory housekeeping, alerts).
+* * * * * www-data /usr/bin/php /var/www/glpi/front/cron.php >/dev/null 2>&1

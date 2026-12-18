@@ -52,6 +52,9 @@ Specifically, what is guaranteed:
   and stderr, and with `-i` its stdin too, so the interactive shell,
   `test -t 0` and the exit code match `docker run -it`. Without `-i` the
   process's stdin is `/dev/null`: `echo x | run … cat` prints nothing.
+  `exec` follows the same rule: without `-i` (and without `-t`) the command
+  reads `/dev/null`, so `echo x | exec <c> cat` prints nothing and
+  `echo x | exec -i <c> cat` prints `x`.
   `-t` also changes behaviour: a foreground `run -t` synthesizes a pty (the same
   `setup_console` machinery as PID 1's console), connects it to the
   process's stdio (`setsid` + `TIOCSCTTY` + `dup2`) and pumps from the
@@ -555,6 +558,14 @@ networkDefaults:
   the source is declared with `stack apply`, like any other Kind. The record and the
   state of each pass in `$DELONIX_ROOT/gitops/` are internal state (read
   with `gitops status -o json`, never from disk).
+* **`pipeline`** (`run`, `status`, `suspend`, `resume`, ADR-0137 F2/F3) — new
+  group, NOT stable. Acts on a `kind: Pipeline` that already exists; the
+  pipeline is declared with `stack apply`, which arms its
+  `delonix-pipeline-<ns>.<name>.timer`. The run records under
+  `$DELONIX_ROOT/pipelines/<ns>.<name>/runs/`, the `suspended` marker beside
+  them and the step cache entries in `build-cache/` are internal state (read
+  with `pipeline status -o json`, never from disk) — their shape may change
+  while F4 (the release record) is built.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
   `runc`-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of `runc`/`crun`. New and EXPERIMENTAL surface — the

@@ -288,7 +288,11 @@ pub fn buildtar(rootfs: &Path, out: &Path) -> Result<()> {
 ///   a `COPY`, where `<src-root>` is the context or another stage's `merged/`;
 /// - `hash <path> <rel> <out>`: the content key of a `COPY --from` source;
 /// - `chown <rootfs> <index>`: the image's owners ([`chownidx`]);
-/// - `tar <rootfs> <out>`: the packaging ([`buildtar`]).
+/// - `tar <rootfs> <out>`: the packaging ([`buildtar`]);
+/// - `layer <upper> <out> <json>`: one upper as an OCI layer, and what it is
+///   ([`delonix_oci::upper_layer::pack_upper`]);
+/// - `unpack <tree> (<layer> <diff_id>)...`: a pulled VM image's layers over
+///   one tree ([`delonix_oci::flat_layer::apply_layer`]).
 ///
 /// Root over the build's user namespace, so it reads and writes every file a
 /// `RUN` gave to a subordinate id. An error goes to `<errfile>`: the parent
@@ -349,6 +353,26 @@ fn ovlrun_inner(raw: &[String]) -> Result<()> {
         }
         ("chown", 3) => chownidx(Path::new(a(1)?), Path::new(a(2)?)),
         ("tar", 3) => buildtar(Path::new(a(1)?), Path::new(a(2)?)),
+        // One cached step's upper as an OCI layer (ADR-0126 D1). In here the
+        // upper's subordinate owners read as the ids the image means, and the
+        // files a package left 0600 to one of them can be read.
+        ("layer", 4) => {
+            let packed = delonix_oci::upper_layer::pack_upper(Path::new(a(1)?), Path::new(a(2)?))
+                .map_err(Error::from)?;
+            let json = serde_json::to_vec(&packed).map_err(|e| Error::Invalid(e.to_string()))?;
+            std::fs::write(a(3)?, json).map_err(io_err("__ovlrun layer"))
+        }
+        // A pulled layered VM image (ADR-0126 D2): its layers, bottom first,
+        // over one tree, each checked against its `diff_id`. In here the
+        // owners the layers record are the image's own users.
+        ("unpack", k) if k >= 4 && k % 2 == 0 => {
+            let tree = Path::new(a(1)?);
+            for pair in op[2..].chunks(2) {
+                delonix_oci::flat_layer::apply_layer(Path::new(&pair[0]), tree, &pair[1])
+                    .map_err(Error::from)?;
+            }
+            Ok(())
+        }
         // The tree path of a `FROM scratch` VM image (ADR-0113): a script the
         // engine wrote, run where the trees are mounted, with the rest of the
         // operation as its arguments. Its output goes to a log, which the

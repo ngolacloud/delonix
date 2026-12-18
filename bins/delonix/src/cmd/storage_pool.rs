@@ -421,7 +421,7 @@ fn settings(name: &str, spec: &StoragePoolSpec) -> Result<(f64, u8)> {
     Ok((ratio, alert))
 }
 
-fn spec_of(doc: &ManifestDoc) -> Result<StoragePoolSpec> {
+pub(crate) fn spec_of(doc: &ManifestDoc) -> Result<StoragePoolSpec> {
     refuse_admin_fields(doc)?;
     if !allowlist::valid_pool_name(&doc.metadata.name) {
         return Err(pool_err(PoolError::InvalidPoolRequest(super::po::tf(

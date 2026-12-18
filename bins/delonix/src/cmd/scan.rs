@@ -279,7 +279,7 @@ fn prov_label(prov: &Provenance) -> String {
 
 /// Why a scan's "no vulnerabilities" would mean nothing, in the operator's
 /// language.
-fn gap_text(gap: &Gap) -> String {
+pub(crate) fn gap_text(gap: &Gap) -> String {
     match gap {
         Gap::NoAdvisories { release } => super::po::tf(
             "the advisories database holds nothing for {release}",
@@ -521,6 +521,10 @@ fn scan_compare(images: &ImageStore, base_img: &Image, base: &str, target: &str)
     }
     Ok(())
 }
+
+/// How old a synced feed may be before a scan stops trusting it: the report
+/// warns past it, and a pipeline's `scan` step refuses (ADR-0137 D6).
+pub(crate) const FEED_STALE_AFTER_DAYS: u64 = 14;
 
 /// Scans an image and prints the dashboard. Reusable by scan-on-pull.
 pub fn scan_image(images: &ImageStore, image: &Image) -> Result<admission::Verdict> {
@@ -918,7 +922,7 @@ fn scan_report(
         delonix_scanner::distro::feed_url,
     );
     let synced_unix = feed_of_release.map(|f| f.synced_unix).or(prov.synced_unix);
-    let stale = delonix_scanner::db_is_stale(synced_unix, now_unix(), 14);
+    let stale = delonix_scanner::db_is_stale(synced_unix, now_unix(), FEED_STALE_AFTER_DAYS);
     let frozen = cov.frozen;
     let legacy_frozen = cov.legacy_frozen.clone();
     let gap = cov.gap.clone();
@@ -1724,10 +1728,15 @@ fn removed_note(removed: bool) -> &'static str {
 /// [`admission::check_trust`]); `mode: "enforce"` (default) REFUSES an image
 /// not signed by the trusted key, `mode: "warn"` only reports. No policy file,
 /// or no rule matching the repo, means no trust requirement.
-pub fn admission_trust_on_pull(images: &ImageStore, reference: &str) -> Result<()> {
+pub fn admission_trust_on_pull(
+    images: &ImageStore,
+    reference: &str,
+    manifest_digest: &str,
+) -> Result<()> {
     admission_trust_at(
         images,
         reference,
+        manifest_digest,
         &admission::trust_policy_path(&state_root()),
     )
 }
@@ -1738,9 +1747,14 @@ pub fn admission_trust_on_pull(images: &ImageStore, reference: &str) -> Result<(
 /// Every refusal takes the image back, a policy that cannot be applied
 /// included: the pull already stored it, and left there the next `run` of the
 /// same name resolves it LOCALLY and never asks again.
-fn admission_trust_at(images: &ImageStore, reference: &str, path: &Path) -> Result<()> {
+fn admission_trust_at(
+    images: &ImageStore,
+    reference: &str,
+    manifest_digest: &str,
+    path: &Path,
+) -> Result<()> {
     use admission::{Trust, TrustPolicyError};
-    let refused = match admission::check_trust(images, reference, path) {
+    let refused = match admission::check_trust(images, reference, manifest_digest, path) {
         Ok(Trust::NotRequired) => return Ok(()),
         Ok(Trust::Trusted(digest)) => {
             eprintln!(
@@ -1806,8 +1820,13 @@ fn admission_trust_at(images: &ImageStore, reference: &str, path: &Path) -> Resu
 /// It may ask the operator a question (an image the scan has no data for), so
 /// it is for a CLI process. A server answering a request uses
 /// [`admit_pulled_unattended`].
-pub(crate) fn admit_pulled(images: &ImageStore, reference: &str, img: &Image) -> Result<()> {
-    admission_trust_on_pull(images, reference)?;
+pub(crate) fn admit_pulled(
+    images: &ImageStore,
+    reference: &str,
+    manifest_digest: &str,
+    img: &Image,
+) -> Result<()> {
+    admission_trust_on_pull(images, reference, manifest_digest)?;
     admission_scan_on_pull(images, reference, img, true)
 }
 
@@ -1818,9 +1837,10 @@ pub(crate) fn admit_pulled(images: &ImageStore, reference: &str, img: &Image) ->
 pub(crate) fn admit_pulled_unattended(
     images: &ImageStore,
     reference: &str,
+    manifest_digest: &str,
     img: &Image,
 ) -> Result<()> {
-    admission_trust_on_pull(images, reference)?;
+    admission_trust_on_pull(images, reference, manifest_digest)?;
     admission_scan_on_pull(images, reference, img, false)
 }
 
@@ -2028,7 +2048,7 @@ mod tests {
             serde_json::json!({"rules": [{"repo": "registry.invalid/*", "key": key}]}).to_string(),
         )
         .unwrap();
-        let e = admission_trust_at(&images, reference, &policy).unwrap_err();
+        let e = admission_trust_at(&images, reference, PULLED, &policy).unwrap_err();
         assert!(e.to_string().contains("Image removed"), "{e}");
         assert!(
             images.resolve(reference).is_err(),
@@ -2038,11 +2058,15 @@ mod tests {
         // it used to leave it stored, runnable with no pull and no check.
         save();
         std::fs::write(&policy, "{").unwrap();
-        let e = admission_trust_at(&images, reference, &policy).unwrap_err();
+        let e = admission_trust_at(&images, reference, PULLED, &policy).unwrap_err();
         assert!(e.to_string().contains("not valid JSON"), "{e}");
         assert!(e.to_string().contains("Image removed"), "{e}");
         assert!(images.resolve(reference).is_err(), "the image stayed");
     }
+
+    /// A digest standing in for what a pull read: in these cases the key is
+    /// unreadable or the policy is broken, so no registry is ever reached.
+    const PULLED: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 
     #[test]
     fn only_an_explicit_yes_uses_an_image_nobody_could_check() {

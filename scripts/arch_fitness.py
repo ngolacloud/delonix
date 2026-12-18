@@ -467,6 +467,7 @@ CLI_DESTINATION = {
     # it extracts to the same context as `ippool`.
     "ipaddress": "delonix-networking",
     "dns_cleanup": "delonix-networking", "vm_expose": "delonix-networking",
+    "vm_publish": "delonix-networking",
     # delonix-gateway (created in R4)
     "httproute": "delonix-gateway", "tunnel": "delonix-gateway",
     "kube_forward": "delonix-gateway",
@@ -486,7 +487,7 @@ CLI_DESTINATION = {
     "app": "delonix-artifact", "vmfile": "delonix-artifact", "vmfile_slim": "delonix-artifact",
     "vmfile_kernel": "delonix-artifact", "vmspec_small": "delonix-artifact",
     "vmfile_bootstrap": "delonix-artifact", "vmfile_tree": "delonix-artifact",
-    "vmimage": "delonix-artifact",
+    "vmimage": "delonix-artifact", "vmimage_layered": "delonix-artifact",
     # `distroless` straddles two consumers — `scaffold` (delonix-cli) reads the
     # registry and the token it substitutes, `util` (delonix-engine) reads the
     # fallback on the pull path — and the substance decides: the module IS a table
@@ -521,6 +522,41 @@ CLI_DESTINATION = {
     "schema": "delonix-stack", "diff": "delonix-stack", "drift": "delonix-stack",
     "resource": "delonix-stack", "verbs": "delonix-stack", "conditions": "delonix-stack",
     "gitops": "delonix-stack",
+    # `pipeline` is the `kind: Pipeline` surface (ADR-0137): it proposes to a
+    # GitOpsSource and never applies, so it extracts to the same context as
+    # `gitops`.
+    "pipeline": "delonix-stack",
+    # ADR-0137 F2: the executor of a Pipeline — the run graph, the step cache and
+    # the run history, the same context as the Kind it executes.
+    "pipeline_run": "delonix-stack",
+    # ADR-0137 F7: the translator that reads a GitHub Actions workflow and
+    # writes a `kind: Pipeline`, refusing by name what it cannot honour. It
+    # reads one file and applies nothing, so it extracts with the Kind whose
+    # document it writes.
+    "pipeline_import": "delonix-stack",
+    # `compute_placement` is the `kind: ComputePlacement` surface (ADR-0141): it
+    # decides WHERE a resource can run and never creates it (D1(a)), so it owns
+    # no compute of its own and extracts to the context that owns the apply
+    # cycle, not to `delonix-compute`.
+    "compute_placement": "delonix-stack",
+    # `compute_placement_eval` is the PURE half of that surface (ADR-0141 F2):
+    # the arithmetic of D6 over facts that were already read, with no process
+    # spawned and no file opened. It goes to the same context for the same
+    # reason, and it is a module of its own so that the worked example of the
+    # ADR can be checked without a cluster.
+    "compute_placement_eval": "delonix-stack",
+    # `compute_placement_catalogue` is the catalogue of D7 and the residency
+    # rule it makes evaluable (ADR-0141 F4a). Also pure: the shipped data is
+    # `include_str!`'d and the operator's two files are read by the caller, so
+    # this module opens nothing. Same context, same reason — residency is part
+    # of the apply cycle's decision, not a compute concern.
+    "compute_placement_catalogue": "delonix-stack",
+    # `compute_placement_offers` is the read adapter of ADR-0141 F4b: the only
+    # module of this surface that opens a socket, and it opens it for GET and
+    # nothing else. It stays beside the other two — consulting an operator is
+    # part of what an apply of this Kind answers — and it is a module of its own
+    # so that «zero writes» is a property of one file a reviewer can read whole.
+    "compute_placement_offers": "delonix-stack",
     # delonix-security (renamed from delonix-security in R1)
     "secret": "delonix-security", "policy": "delonix-security", "credentials": "delonix-security",
     # `config_kind` is the `kind: Config` surface — the cleartext sibling of

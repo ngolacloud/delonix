@@ -86,11 +86,17 @@ pub(crate) struct ContainerSpec {
     /// `run_supervised`). This is what makes a manifest resilient. Canonical
     /// field name is `restartPolicy` (uniform with `kind: VirtualMachine`); the legacy
     /// `restart` stays accepted so existing manifests don't break.
+    ///
+    /// Published as a `pattern` and not an `enum`: `on-failure` takes a
+    /// `:max`, so no finite list can express the field. Kept in step with
+    /// `parse_restart_policy`, which is what enforces it, by
+    /// `the_published_restart_policy_pattern_agrees_with_the_parser`.
     #[serde(
         rename = "restartPolicy",
         alias = "restart",
         default = "default_restart"
     )]
+    #[schemars(extend("pattern" = RESTART_POLICY_PATTERN))]
     pub(crate) restart: String,
     // ---- parity with `container run` (all optional, k8s-style camelCase) ----
     #[serde(default)]
@@ -815,7 +821,19 @@ pub(crate) const CONTAINER_SPEC_FIELDS: &[&str] = &[
 /// Only the FLAT spec gets this treatment — the Pod-shaped form
 /// (`spec.containers[]`) already mirrors k8s's own grouping
 /// (`resources.limits`/`securityContext`/...), nothing to improve there.
-fn container_spec_of(doc: &ManifestDoc) -> Result<ContainerSpec> {
+pub(crate) fn container_spec_of(doc: &ManifestDoc) -> Result<ContainerSpec> {
+    // Before the hoist, because the hoist is what hides this: `hoist` opens
+    // with `if m.contains_key(to) { return; }`, so a field written BOTH in its
+    // group and flat kept the flat value and threw the grouped one away
+    // without a word, whichever came first in the file. Measured on
+    // `develop` 7ae9c7702: `memory: 256M` beside `resources: { memory: 1G }`
+    // validated clean, planned clean, and ran with 256M.
+    if let Some(collisions) = group_and_flat_collisions(&doc.spec) {
+        return Err(Error::Invalid(format!(
+            "Container '{}': {collisions}",
+            doc.metadata.name
+        )));
+    }
     let normalized = normalize_container_spec(doc.spec.clone());
     let spec: ContainerSpec = serde_yaml::from_value(normalized).map_err(|e| {
         Error::Invalid(format!(
@@ -832,7 +850,70 @@ fn container_spec_of(doc: &ManifestDoc) -> Result<ContainerSpec> {
         c.validate()
             .map_err(|e| Error::Invalid(format!("Container '{}': {e}", doc.metadata.name)))?;
     }
+    // Same place, same reason: `parse_restart_policy` was reached by the
+    // `--restart` FLAG (a clap `value_parser`) and by the Docker API shim, and
+    // by nothing on the manifest path — so `restartPolicy: alway` was stored
+    // verbatim, and then recognised by NOBODY. `policy_supervised` splits on
+    // `:` and matches three names, so the container was never supervised;
+    // `boot::wants_to_be_up` matches two, so `system boot enable` left it out
+    // of boot persistence; and `check_auto_remove` did not see the `--rm`
+    // conflict either. The author asked for a restart and got none, with no
+    // warning anywhere — the silence, not the spelling, is the defect.
+    parse_restart_policy(&spec.restart)
+        .map_err(|e| Error::Invalid(format!("Container '{}': {e}", doc.metadata.name)))?;
     Ok(spec)
+}
+
+/// A field written in its GROUP and flat at the same time, named rather than
+/// silently resolved.
+///
+/// `hoist` begins with `if m.contains_key(to) { return; }`. That line is the
+/// whole defect: the flat spelling wins and the grouped one is discarded with
+/// no warning, in either file order. On a memory ceiling that is not a
+/// cosmetic difference — the author who moved to the grouped shape and left a
+/// stale flat field runs with the stale one and is told nothing.
+///
+/// It is the same failure mode the comment inside `normalize_container_spec`
+/// already names for the `env:` bug: «Accepted-then-ignored is the failure
+/// mode this repo has removed everywhere else; it survived here because
+/// nothing ever compared the parsed spec against the file.»
+///
+/// **Refused even when the two values are equal**, on purpose and for
+/// consistency: serde already refuses a field written under both its canonical
+/// name and its alias with `duplicate field`, equal values included (measured
+/// on `restartPolicy`/`restart_policy`, `sshKeys`/`ssh_keys`,
+/// `extraNics`/`extra_nics`, `cpuModel`/`cpu_model`, `vcpusMax`/`vcpus_max`).
+/// Two doors to one field answering differently would be the ambiguity this
+/// removes, by another name. Equal today also means one of them is edited
+/// tomorrow and the other is not.
+///
+/// Returns `None` when there is nothing to say, so the caller reads as a
+/// refusal and not as a check that always runs.
+pub(crate) fn group_and_flat_collisions(spec: &serde_yaml::Value) -> Option<String> {
+    let m = spec.as_mapping()?;
+    let mut hits: Vec<String> = Vec::new();
+    for (group, pairs) in CONTAINER_GROUPS {
+        let Some(g) = m
+            .get(serde_yaml::Value::from(*group))
+            .and_then(|g| g.as_mapping())
+        else {
+            continue;
+        };
+        for (from, to) in pairs.iter() {
+            if g.contains_key(serde_yaml::Value::from(*from))
+                && m.contains_key(serde_yaml::Value::from(*to))
+            {
+                hits.push(format!("`{group}.{from}` and `{to}`"));
+            }
+        }
+    }
+    if hits.is_empty() {
+        return None;
+    }
+    Some(super::po::tf(
+        "{what} name the same field twice — the grouped value was discarded in silence, so write one or the other",
+        &[("what", &hits.join(", "))],
+    ))
 }
 
 /// The grouped form's tables: group name -> (sub-key, flat field it becomes).
@@ -1872,21 +1953,28 @@ pub struct LogsArgs {
     /// Follow the log continuously (exits when the container stops).
     #[arg(short, long)]
     follow: bool,
-    /// Show only the last N lines. Requires the container to have been run
-    /// with `--log-cri` (per-line timestamps needed to find "the last N" —
-    /// see `--timestamps`'s doc for why).
-    #[arg(long)]
+    // Until 2026-12-15 this flag ALSO required `--log-cri`, and said so in its
+    // own help text: "per-line timestamps needed to find the last N". That
+    // premise is false — counting the last N lines needs newlines, nothing
+    // more — and it cost the engine a real parity gap: `scripts/e2e_grupos.sh`
+    // carried `parity-logs-tail` as an xfail because `logs --tail 1` on an
+    // ordinary container errored instead of printing the last line.
+    /// Show only the last N lines. Works on either log format.
+    #[arg(long, value_name = "N")]
     tail: Option<usize>,
-    /// Show only lines at or after this Unix timestamp (seconds). Same
-    /// `--log-cri` requirement as `--tail`.
-    #[arg(long)]
-    since: Option<u64>,
+    /// Show only lines at or after this point: a duration back from now
+    /// (`30s`, `5m`, `2h`, `3d`, `1h30m`), a UTC instant (`2026-12-15`,
+    /// `2026-12-15T10:00:00Z`) or Unix seconds (`1700000000`). Requires the
+    /// container to have been run with `--log-cri` — a plain log carries no
+    /// per-line timestamp to compare against.
+    #[arg(long, value_name = "WHEN")]
+    since: Option<String>,
     /// Prefix each line with its RFC3339 timestamp. Only available for
     /// containers run with `--log-cri` (`container run --log-cri`) — the
     /// plain log format is raw bytes with no per-line timestamp to show;
     /// a container without it gets a clear error naming the flag, not a
     /// silently-blank column.
-    #[arg(long)]
+    #[arg(short = 't', long)]
     timestamps: bool,
 }
 
@@ -2050,6 +2138,38 @@ pub enum ContainerCmd {
     Healthcheck {
         #[arg(add = ArgValueCandidates::new(super::complete::containers))]
         id: String,
+    },
+    /// Start it and wait until it serves, idempotently.
+    ///
+    /// The verb a systemd socket unit calls on the first packet, so an idle
+    /// workload can be STOPPED and its memory given back while the port it
+    /// serves on stays up (ADR-0129 F5). It answers 0 only once the health
+    /// probe passes, because whatever called it splices a client's connection
+    /// the moment it returns.
+    ///
+    /// `--install-units` also performs the SWAP: the socket takes the port the
+    /// workload publishes, the workload moves to a private one, and both are
+    /// shown by `container ls` and `container port`. Carrying a public endpoint
+    /// is the opt-in — an idle workload is stopped only when something is there
+    /// to start it again.
+    Activate {
+        #[arg(add = ArgValueCandidates::new(super::complete::containers))]
+        id: String,
+        /// Seconds to wait for the health probe to pass before giving up LOUDLY.
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+        /// Write the socket + proxy units that call this verb on the first packet, and enable them.
+        #[arg(long = "install-units")]
+        install_units: bool,
+        /// Remove the units written by `--install-units`.
+        #[arg(long = "uninstall-units", conflicts_with = "install_units")]
+        uninstall_units: bool,
+        /// Public address:port the socket holds while the workload is stopped — by default the one the workload already publishes.
+        #[arg(long)]
+        listen: Option<String>,
+        /// Seconds the proxy stays after the last connection closes, before the socket re-arms alone.
+        #[arg(long = "exit-idle", default_value_t = 300)]
+        exit_idle: u64,
     },
     /// Processes running inside a container (read from `cgroup.procs`).
     Top {
@@ -2238,19 +2358,30 @@ fn apply_pull_policy(
             });
         }
         super::util::announce_pull(reference);
-        let img = delonix_oci::registry::pull_from_registry_with_creds_platform(
+        // The digest-keeping pull: the admission below verifies the signature
+        // over the manifest THIS pull read, never over whatever the tag names
+        // by the time the check asks.
+        let pulled = delonix_oci::registry::pull_image_with_creds_full(
             images,
             reference,
             None,
             Some(arch),
+            None,
         )?;
-        return super::scan::admit_pulled(images, reference, &img);
+        return super::scan::admit_pulled(
+            images,
+            reference,
+            &pulled.manifest_digest,
+            &pulled.image,
+        );
     }
     match policy {
         "always" => {
             super::util::announce_pull(reference);
-            let img = delonix_oci::registry::pull_from_registry(images, reference)?;
-            super::scan::admit_pulled(images, reference, &img)
+            let pulled = delonix_oci::registry::pull_image_with_creds_full(
+                images, reference, None, None, None,
+            )?;
+            super::scan::admit_pulled(images, reference, &pulled.manifest_digest, &pulled.image)
         }
         "never" => images.resolve(reference).map(|_| ()).map_err(|_| {
             Error::Invalid(format!(
@@ -2809,6 +2940,23 @@ pub fn run(action: ContainerCmd) -> Result<()> {
         ContainerCmd::Unpause { ids } => for_each_id(&ids, |id| cmd_freeze(&store, id, false)),
         ContainerCmd::Commit { id, tag } => cmd_commit(&images, &store, &id, &tag),
         ContainerCmd::Healthcheck { id } => cmd_healthcheck(&images, &store, &id),
+        ContainerCmd::Activate {
+            id,
+            timeout,
+            install_units,
+            uninstall_units,
+            listen,
+            exit_idle,
+        } => cmd_activate(
+            &images,
+            &store,
+            &id,
+            timeout,
+            install_units,
+            uninstall_units,
+            listen.as_deref(),
+            exit_idle,
+        ),
         ContainerCmd::Top { id } => cmd_top(&store, &id),
         ContainerCmd::Diff { id } => cmd_diff(&images, &store, &id),
         ContainerCmd::Export { id, output } => cmd_export(&images, &store, &id, output.as_deref()),
@@ -2849,7 +2997,15 @@ pub fn run(action: ContainerCmd) -> Result<()> {
             tail,
             since,
             timestamps,
-        }) => cmd_logs(&images, &store, &id, follow, tail, since, timestamps),
+        }) => cmd_logs(
+            &images,
+            &store,
+            &id,
+            follow,
+            tail,
+            since.as_deref(),
+            timestamps,
+        ),
         ContainerCmd::Attach(AttachArgs { id, interactive }) => {
             cmd_attach(&images, &store, &id, interactive)
         }
@@ -3974,6 +4130,25 @@ mod io_device_preflight_tests {
     }
 }
 
+/// `container exec`'s stdin, as docker's: the operator's with `-i`, the pty's
+/// with `-t`, and `/dev/null` with neither — `echo x | exec <c> cat` prints
+/// nothing, where it used to print `x`.
+fn exec_stdin_is_null(interactive: bool, tty: bool) -> bool {
+    !interactive && !tty
+}
+
+#[cfg(test)]
+mod exec_stdin_tests {
+    #[test]
+    fn only_an_exec_with_neither_i_nor_t_reads_dev_null() {
+        use super::exec_stdin_is_null as null;
+        assert!(null(false, false), "exec <c> cat: /dev/null");
+        assert!(!null(true, false), "exec -i: the operator's stdin");
+        assert!(!null(false, true), "exec -t: the pty");
+        assert!(!null(true, true), "exec -it: the pty");
+    }
+}
+
 #[cfg(test)]
 mod controller_limits_preflight_tests {
     use super::{controller_limits_decision, controllers_wanted, RunOpts};
@@ -4463,6 +4638,25 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
                     ],
                 )));
             }
+            // A VM holds its published ports for as long as its record
+            // exists, stopped or not (ADR-0130 D3): the same refusal, by name.
+            if let Some(owner) =
+                super::vm_publish::vm_holding(&super::util::state_root(), &hp, None)?
+            {
+                let alt = hp.parse::<u32>().map(|n| n + 10000).unwrap_or(18080);
+                return Err(Error::Invalid(super::po::tf(
+                    "port {hp} is already published by VM '{owner}', which keeps it until it is destroyed\n\
+                     \n\
+                     fix it with ONE of these:\n\
+                     \x20 delonix vm destroy {owner}    # releases port {hp}\n\
+                     \x20 {retry}    # or publish on another port",
+                    &[
+                        ("hp", hp.as_str()),
+                        ("owner", owner.as_str()),
+                        ("retry", &format!("delonix container run -p {alt}:{cp} ...")),
+                    ],
+                )));
+            }
             // `port_owner` only knows about OUR containers — a host process this
             // engine never heard of (another user's server, a stray listener) is
             // invisible to it and, on top of that, sails through the privilege
@@ -4631,7 +4825,9 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
             store: images,
             announce_pull: &super::util::announce_pull,
             pull_events: Some(&on_pull_event),
-            admit: &|reference, img| super::scan::admit_pulled(images, reference, img),
+            admit: &|reference, digest, img| {
+                super::scan::admit_pulled(images, reference, digest, img)
+            },
             unpacking: &unpacking,
             user_error: &user_lookup_error,
         },
@@ -5287,7 +5483,7 @@ pub(crate) fn workload_describe(name: &str) -> Result<()> {
 /// (they live on `reconcile_status` itself) and duplicate forensics/events would be
 /// wasted work, not wrong — the guard below only fires once per crash regardless of
 /// which caller happens to be first.
-fn reconcile_with_diagnostics(store: &Store, c: &mut Container) -> bool {
+pub(crate) fn reconcile_with_diagnostics(store: &Store, c: &mut Container) -> bool {
     let live_pid = c.pid;
     // The ONE reconciliation of this call: a single `/proc` read and a single
     // `now_unix()` for `crashed_at`. The lock-free probe also keeps the `ps`/`dash`
@@ -5535,6 +5731,19 @@ fn fmt_status_of(c: &Container, uptime: Option<u64>) -> String {
     }
 }
 
+/// ACTIVATION column: the public endpoint a socket unit holds for this
+/// workload while it sleeps, or `-`.
+///
+/// The one column in this table whose emptiness is information: a dash means
+/// the workload has NOT opted in to being stopped when idle, and no reclaim
+/// pass will stop it (ADR-0129 F5b/F5c). On a host where nothing has opted in
+/// the whole column is dashes and `Table::drop_uninformative` removes it.
+fn fmt_activation(c: &Container) -> String {
+    c.activation_public
+        .clone()
+        .unwrap_or_else(|| "-".to_string())
+}
+
 /// PORTS column in `docker ps` style: `8080->80/tcp`, comma-separated.
 ///
 /// The host address IS printed, Docker-style (`127.0.0.1:8080->80/tcp`), because
@@ -5596,6 +5805,13 @@ struct ContainerLsRow {
     created_unix: u64,
     status: String,
     ports: String,
+    /// The public endpoint an activation socket holds for this workload
+    /// (ADR-0129 F5b); absent when it has not opted in. The sibling of
+    /// `ports`, never a substitute: `ports` is the PRIVATE port the workload
+    /// holds itself, and reading only one of the two gives an endpoint that
+    /// either no client uses or nothing answers on while it sleeps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activation_public: Option<String>,
     name: String,
     restarts: u32,
     /// Only populated when `-s/--size` is passed — a directory walk per
@@ -5705,6 +5921,7 @@ fn cmd_ps(
                 created_unix: c.created_unix,
                 status: fmt_status_of(c, uptime_of(c)),
                 ports: fmt_ports(&c.ports),
+                activation_public: c.activation_public.clone(),
                 name: c.name.clone(),
                 restarts: restarts.get(&c.id).copied().unwrap_or(0),
                 size_bytes: size
@@ -5731,6 +5948,11 @@ fn cmd_ps(
         "CREATED",
         "STATUS",
         "PORTS",
+        // Next to PORTS and not inside it: where nothing is activated this
+        // column is all dashes and `drop_uninformative` takes it away, and
+        // where something is, the operator reads the endpoint clients use
+        // beside the one the workload holds — instead of one cell to parse.
+        "ACTIVATION",
         "RESTARTS",
         "NAMES",
     ];
@@ -5759,6 +5981,7 @@ fn cmd_ps(
             output::fmt_age(c.created_unix),
             fmt_status_of(c, uptime_of(c)),
             output::truncate(&fmt_ports(&c.ports), 28),
+            fmt_activation(c),
             restarts.get(&c.id).copied().unwrap_or(0).to_string(),
             c.name.clone(),
         ];
@@ -5926,6 +6149,11 @@ fn parse_unified_entry(s: &str) -> std::result::Result<(String, String), String>
 /// A plain `ValueEnum` cannot express it — `on-failure` takes an optional
 /// `:max` — so the grammar is checked here, in one place, and the message lists
 /// what is valid rather than only saying what was not.
+/// The published shape of a restart policy, for `docs/schema/v1/delonix.json`.
+/// A `pattern` and not an `enum`, because `on-failure` takes a `:max`.
+pub(crate) const RESTART_POLICY_PATTERN: &str =
+    "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$";
+
 pub(crate) fn parse_restart_policy(s: &str) -> std::result::Result<String, String> {
     let (name, max) = match s.split_once(':') {
         Some((n, m)) => (n, Some(m)),
@@ -6650,6 +6878,28 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
     });
     c.stopped_by_user = false;
 
+    // A FinOps claim from the PREVIOUS incarnation describes a cgroup that no
+    // longer exists (ADR-0129 D4). Dropped here, before the launch and whatever
+    // its outcome: the new cgroup carries the kernel's defaults, so there is
+    // nothing to restore, and a claim left behind would make the next reclaim
+    // pass believe this workload is already held.
+    delonix_linux::finops_reclaim::forget_one(&super::util::state_root(), &c.id);
+
+    // And so does a HEALTH reading from that incarnation, for the same reason:
+    // it describes a process that no longer exists. Measured (ADR-0129 F5a):
+    // `container activate` on a stopped workload returned 0 in 0.09s with
+    // nothing listening, because `wait_until_healthy` read the `healthy` the
+    // monitor had written BEFORE the stop — the one thing that verb exists to
+    // prevent, since whatever called it splices a client onto the backend the
+    // moment it returns. Cleared here rather than in the wait so that
+    // `container ps` stops saying `(healthy)` about a service that has not come
+    // up either; the monitor rewrites it at its first probe after the launch.
+    let _ = store.update(&c.id, |cur| {
+        cur.health_state = None;
+        true
+    });
+    c.health_state = None;
+
     // Custom network: the SAME two-pass re-exec as `cmd_run` (see
     // `reexec_into_netns`). It was forgotten on the old `join_netns` path — which
     // never worked in rootless — and a `start` of a container with a network blew
@@ -7025,6 +7275,22 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
 }
 
 pub(crate) fn cmd_stop(store: &Store, id: &str, time: u64) -> Result<()> {
+    println!("{}", stop_container(store, id, time)?);
+    Ok(())
+}
+
+/// The stop itself, and the one line `container stop` prints returned instead
+/// of printed.
+///
+/// Extracted for FinOps' hibernation (ADR-0129 F5c), which needs BOTH halves of
+/// what this does and neither of the printing. It must go through this path
+/// because this is where the desired state is marked — without it a
+/// `--restart always` supervisor resurrects what the reclaim pass just put to
+/// sleep, which is the same defect `cmd_stop`'s own comment records — and it
+/// must not print, because `system finops --reclaim --apply --output json` is
+/// what `finops.apply` reads back through the MCP, and a bare name on stdout
+/// ahead of the document makes it stop being JSON.
+pub(crate) fn stop_container(store: &Store, id: &str, time: u64) -> Result<String> {
     let mut c = find(store, id)?;
     // BEFORE stopping: mark the desired state, otherwise the `--restart always`
     // supervisor resurrects it and the user can't stop it (measured: 6
@@ -7051,8 +7317,7 @@ pub(crate) fn cmd_stop(store: &Store, id: &str, time: u64) -> Result<()> {
             // Not running, but what it published may still be held: a container
             // that exited on its own left its slirp behind (see `stop_ports`).
             stop_ports(&c, None);
-            println!("{}", c.name);
-            return Ok(());
+            return Ok(c.name);
         }
         // Gone while the stop waited: a `run -d --rm` supervisor removes the record
         // as the process exits. It did stop (was «no such container», exit 4).
@@ -7078,8 +7343,7 @@ pub(crate) fn cmd_stop(store: &Store, id: &str, time: u64) -> Result<()> {
         &c.name,
         None,
     );
-    println!("{}", c.id);
-    Ok(())
+    Ok(c.id)
 }
 
 /// Parses a `docker kill -s` style signal spec into a raw signal number: a
@@ -7087,7 +7351,7 @@ pub(crate) fn cmd_stop(store: &Store, id: &str, time: u64) -> Result<()> {
 /// prefix (`kill`, `KILL`, `SIGKILL` all mean the same thing). Covers the
 /// standard POSIX signals a container is realistically sent — an unknown name
 /// is a clear error, never a silent no-op.
-fn parse_signal(spec: &str) -> Result<i32> {
+pub(crate) fn parse_signal(spec: &str) -> Result<i32> {
     if let Ok(n) = spec.parse::<i32>() {
         return Ok(n);
     }
@@ -7380,6 +7644,21 @@ pub(crate) fn cmd_port(store: &Store, id: &str) -> Result<()> {
         // — an address that does not exist, for a service restricted to loopback.
         if let Ok((addr, hp, cp, proto)) = delonix_sdn::parse_publish_addr(spec) {
             println!("{cp}/{proto} -> {}:{hp}", published_addr_for_display(addr));
+            // The endpoint clients actually use, on a SECOND line for the same
+            // container port, because both are true and they are true at
+            // different times: the line above answers only while the workload
+            // runs, this one answers whether it runs or not (ADR-0129 F5b). The
+            // docker-parseable shape is kept — a script cutting the third field
+            // still reads an endpoint on either line.
+            if let Some(public) = &c.activation_public {
+                println!(
+                    "{}",
+                    super::po::tf(
+                        "{cont_port}/{proto} -> {endpoint} (held by the activation socket)",
+                        &[("cont_port", &cp), ("proto", &proto), ("endpoint", public)]
+                    )
+                );
+            }
         } else {
             println!("{spec}");
         }
@@ -7581,6 +7860,46 @@ fn destroy_container(
     Ok(())
 }
 
+/// Gives every knob FinOps holds on a live workload straight back, and records
+/// why in the event log (ADR-0129 D4).
+///
+/// Reads the knobs exactly as the reclaim pass does, through
+/// `regulate::sample` with a ZERO window — nothing here ranks workloads, so
+/// there is no share to measure and no second to wait.
+///
+/// Silent on failure on purpose: this is an OPTIMISATION of the timer's own
+/// release, not a replacement for it. A container whose cgroup has just gone
+/// away must not make an `exec` print an error about a knob.
+fn finops_release_now(c: &delonix_compute::Container, why: &str) {
+    let root = super::util::state_root();
+    if !delonix_linux::finops_reclaim::holds(&root, &c.id, delonix_linux::regulate::Knob::CpuWeight)
+        && !delonix_linux::finops_reclaim::holds(
+            &root,
+            &c.id,
+            delonix_linux::regulate::Knob::MemoryHigh,
+        )
+    {
+        return; // The common case: nothing is held, so nothing is read.
+    }
+    let sampled =
+        delonix_linux::regulate::sample(std::slice::from_ref(c), std::time::Duration::ZERO);
+    let Some(w) = sampled.first() else {
+        return;
+    };
+    for a in delonix_linux::finops_reclaim::release_all(&root, w, why) {
+        if delonix_linux::finops_reclaim::apply(&root, w, &a).is_ok() {
+            delonix_node::events::emit(
+                &root,
+                "finops",
+                &format!("release {}", a.knob().as_str()),
+                &w.id,
+                &w.name,
+                Some(a.reason()),
+            );
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_exec(
     images: &ImageStore,
@@ -7597,6 +7916,12 @@ pub(crate) fn cmd_exec(
     command: &[String],
 ) -> Result<()> {
     let c = find(store, id)?;
+    // THE FAST OUT (ADR-0129 D4). Somebody is about to do work in this
+    // container; whatever share FinOps took from it while it looked idle goes
+    // back NOW, not at the next timer pass, which could be a minute away.
+    // Best effort by design: if the restore fails, the reclaim pass sees the
+    // work in the ledger and releases the knob itself.
+    finops_release_now(&c, "exec: the workload is being used");
     // No command: the interactive-shell fallback. `container ssh` used to be a
     // separate verb for exactly this substitution — removed, folded in here
     // (docs/discovery/51_CLI_INVENTARIO.md §10.4: the name promised SSH and
@@ -7620,16 +7945,15 @@ pub(crate) fn cmd_exec(
     } else {
         command
     };
-    let _ = interactive; // stdin is inherited; the flag keeps CLI parity
-                         // `container_fs_root` and not a path built here: an `exec` targets a RUNNING
-                         // container, so it resolves to `/proc/<pid>/root` — the merged tree as the
-                         // container itself sees it, which is the only view that works whether the
-                         // rootfs is an overlay or the legacy flat copy. A numeric `-u` never reaches
-                         // this at all.
-                         // `-u` resolves BOTH the uid/gid and the supplementary groups the image's
-                         // `/etc/group` grants that user (getgrouplist), so `exec -u` matches
-                         // docker/podman — which list a dozen groups for `exec -u 0` where delonix
-                         // showed none. The rootfs is read once (it is the same `/proc/<pid>/root`).
+    // `container_fs_root` and not a path built here: an `exec` targets a RUNNING
+    // container, so it resolves to `/proc/<pid>/root` — the merged tree as the
+    // container itself sees it, which is the only view that works whether the
+    // rootfs is an overlay or the legacy flat copy. A numeric `-u` never reaches
+    // this at all.
+    // `-u` resolves BOTH the uid/gid and the supplementary groups the image's
+    // `/etc/group` grants that user (getgrouplist), so `exec -u` matches
+    // docker/podman — which list a dozen groups for `exec -u 0` where delonix
+    // showed none. The rootfs is read once (it is the same `/proc/<pid>/root`).
     let (user_override, user_groups) = match user {
         Some(u) => {
             let root = container_fs_root(images, &c)?;
@@ -7692,6 +8016,9 @@ pub(crate) fn cmd_exec(
         privileged,
         // `container exec` writes to the user's terminal, as docker's does.
         output_fd: None,
+        // Without `-i` the command reads `/dev/null`, as docker's does; with
+        // `-t` the pty is its stdin either way.
+        stdin_null: exec_stdin_is_null(interactive, tty),
     };
     // Full capabilities without seccomp or AppArmor, in a running container:
     // the node's policy decides this as it decides `run --privileged`. It was
@@ -7806,6 +8133,578 @@ fn cmd_commit(images: &ImageStore, store: &Store, id: &str, tag: &str) -> Result
         images.commit_container(&base, layer, c.command.clone(), c.env.clone(), tag)?
     };
     println!("{}  {}", img.short_id(), img.repo_tags.join(", "));
+    Ok(())
+}
+
+/// The unit stem for a workload's activation units, `delonix-activate-<name>`.
+///
+/// PURE, and sanitising: a systemd unit name takes `A-Za-z0-9:_.\` and `-`,
+/// while a container name may carry an `@` (which would make the file a
+/// TEMPLATE instance systemd never starts as written). Every other byte
+/// becomes `-`.
+fn activation_stem(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("delonix-activate-{safe}")
+}
+
+/// The one other container whose stem would be the SAME file, if there is one.
+///
+/// PURE, over the names the store holds. A container name is unique on the node
+/// (see the `already exists` refusal above), but two DIFFERENT names can
+/// sanitise onto one stem (`a@b` and `a-b`), and the second `--install-units`
+/// would then silently overwrite the first one's units and leave its port held
+/// by a socket pointing at the wrong backend. Refused instead.
+fn activation_stem_collision<'a>(
+    name: &str,
+    others: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let stem = activation_stem(name);
+    others
+        .filter(|o| *o != name)
+        .find(|o| activation_stem(o) == stem)
+        .map(|o| o.to_string())
+}
+
+/// PURE, so the socket can be asserted on without writing anything — the same
+/// reason `service_unit_text` is pure for the timers.
+fn activation_socket_unit_text(name: &str, listen: &str) -> String {
+    format!(
+        "# Written by `delonix container activate {name} --install-units`.\n\
+         # Revert: delonix container activate {name} --uninstall-units\n\
+         [Unit]\n\
+         Description=Delonix activation socket for {name}\n\
+         \n\
+         [Socket]\n\
+         ListenStream={listen}\n\
+         Accept=no\n\
+         \n\
+         [Install]\n\
+         WantedBy=sockets.target\n"
+    )
+}
+
+/// PURE, for the same reason. `{stem}` names its own socket so the pair cannot
+/// be mixed up, and `ExecStartPre` is THE VERB: the spike's first version put a
+/// generated shell loop here, which budgeted 20s, returned 0 regardless, and
+/// let the proxy splice to a backend that had not come up — the client then saw
+/// an unexplained `http=000` and the measurement blamed activation.
+fn activation_proxy_unit_text(
+    stem: &str,
+    name: &str,
+    exe: &str,
+    proxyd: &str,
+    backend: &str,
+    timeout: u64,
+    exit_idle: u64,
+) -> String {
+    format!(
+        "# Written by `delonix container activate {name} --install-units`.\n\
+         # Revert: delonix container activate {name} --uninstall-units\n\
+         [Unit]\n\
+         Description=Delonix activation of {name}: start it on the first packet, then proxy\n\
+         Requires={stem}.socket\n\
+         After={stem}.socket\n\
+         \n\
+         [Service]\n\
+         # The activator is a VERB, not a generated shell loop: it is idempotent\n\
+         # and its readiness wait fails LOUDLY, so the proxy below never splices\n\
+         # to a backend that has not come up.\n\
+         ExecStartPre={exe} container activate {name} --timeout {timeout}\n\
+         ExecStart={proxyd} --exit-idle-time={exit_idle}s {backend}\n\
+         # systemd's own default would kill the wait at 90s no matter what\n\
+         # --timeout says; +30s leaves the LOUD failure to the verb.\n\
+         TimeoutStartSec={start_budget}s\n",
+        start_budget = timeout + 30
+    )
+}
+
+/// The ONE published tcp mapping an activation fronts, read from the record's
+/// own publish specs.
+#[derive(Debug)]
+struct Published {
+    /// Its index in `ports`, so the swap rewrites THAT spec and leaves the rest
+    /// of them exactly as the operator wrote them.
+    index: usize,
+    addr: String,
+    host_port: String,
+    cont_port: String,
+}
+
+impl Published {
+    /// `addr:port` — the endpoint, as a client would type it.
+    fn endpoint(&self) -> String {
+        format!("{}:{}", self.addr, self.host_port)
+    }
+}
+
+/// Refuses anything but EXACTLY ONE tcp mapping: with none there is nothing to
+/// proxy to, and with two the socket unit holds one port while the operator
+/// believes it fronts both.
+///
+/// And it refuses a spec that does not NAME its address, for the same reason
+/// `fmt_ports` refuses to print `0.0.0.0` for one: the swap has to write that
+/// address into both the socket's `ListenStream` and the proxy's target, and
+/// inventing one there would MOVE the workload's exposure — narrowing a
+/// published service to loopback, or widening a loopback one to the world, in
+/// the course of a command about idle memory. Every record this version writes
+/// carries the address (see the publish boundary), so this costs nothing in
+/// practice and keeps the one case where the record genuinely does not know.
+fn activation_published(name: &str, ports: &[String]) -> Result<Published> {
+    let mut tcp: Vec<Published> = Vec::new();
+    for (index, spec) in ports.iter().enumerate() {
+        let (addr, host_port, cont_port, proto) = delonix_sdn::parse_publish_addr(spec)?;
+        if proto != "tcp" {
+            continue;
+        }
+        let Some(addr) = addr else {
+            return Err(Error::Invalid(super::po::tf(
+                "'{name}' does not say which address it publishes '{spec}' on: republish it with an explicit address, as in 127.0.0.1:{spec}",
+                &[("name", name), ("spec", spec)],
+            )));
+        };
+        tcp.push(Published {
+            index,
+            addr,
+            host_port,
+            cont_port,
+        });
+    }
+    match tcp.len() {
+        1 => Ok(tcp.remove(0)),
+        0 => Err(Error::Invalid(super::po::tf(
+            "'{name}' publishes no tcp port: there is nothing for an activation proxy to forward to",
+            &[("name", name)],
+        ))),
+        n => Err(Error::Invalid(super::po::tf(
+            "'{name}' publishes {count} tcp ports: an activation socket fronts exactly one",
+            &[("name", name), ("count", &n.to_string())],
+        ))),
+    }
+}
+
+/// The same publish spec on a different HOST port. PURE.
+///
+/// The `/tcp` suffix is left off because the parser's default IS tcp and
+/// `activation_published` only ever hands over a tcp mapping: the shortest spec
+/// that still means exactly what the operator's did.
+fn republish_on(p: &Published, host_port: u16) -> String {
+    format!("{}:{host_port}:{}", p.addr, p.cont_port)
+}
+
+/// Every host port the engine's own ledger has already spoken for: the
+/// published host ports of every container record, and every activation
+/// endpoint a socket unit holds for one. PURE.
+///
+/// The live bind check alone is not enough, and that is the whole point of
+/// keeping a ledger: an ACTIVATED workload is STOPPED most of the time, so its
+/// private port is free to bind right now, and handing that same port to a
+/// second workload would make the two collide only once both happen to be
+/// awake — the kind of failure that arrives weeks later, under load, and that
+/// no amount of re-running the command reproduces.
+fn reserved_host_ports<'a>(
+    cs: impl Iterator<Item = &'a Container>,
+) -> std::collections::BTreeSet<u16> {
+    let mut out = std::collections::BTreeSet::new();
+    for c in cs {
+        for spec in &c.ports {
+            if let Ok((_, hp, _, _)) = delonix_sdn::parse_publish_addr(spec) {
+                if let Ok(n) = hp.parse::<u16>() {
+                    out.insert(n);
+                }
+            }
+        }
+        if let Some(ep) = &c.activation_public {
+            if let Some(n) = ep.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()) {
+                out.insert(n);
+            }
+        }
+    }
+    out
+}
+
+/// A free private port on `addr`, chosen from BELOW the kernel's ephemeral
+/// range.
+///
+/// Not `bind((addr, 0))`, which is the obvious way to ask the kernel what is
+/// free and the wrong question here: it answers with a port out of the range it
+/// also hands out as outbound source ports, and NOTHING holds that port between
+/// this call and the workload's next start — which may be days later, because
+/// staying stopped is the entire point of activation. A port under
+/// `ip_local_port_range` is one the kernel will never give away on its own.
+///
+/// Two questions, in order: `reserved` is the engine's own ledger (see
+/// `reserved_host_ports`), and the bind is for everything on the node that is
+/// not ours. A port that passes both can still be taken before the next start,
+/// and the engine then refuses that start loudly, by name — the failure mode
+/// this cannot remove, only make rare.
+fn private_port(addr: &str, reserved: &std::collections::BTreeSet<u16>) -> Result<u16> {
+    let low: u16 = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+        .ok()
+        .and_then(|s| {
+            s.split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<u16>().ok())
+        })
+        .unwrap_or(32_768);
+    for port in (1024..low).rev() {
+        if reserved.contains(&port) {
+            continue;
+        }
+        if std::net::TcpListener::bind((addr, port)).is_ok() {
+            return Ok(port);
+        }
+    }
+    Err(Error::Invalid(super::po::tf(
+        "no free port under {low} on {addr}: activation has nowhere private to move the workload to",
+        &[("low", &low.to_string()), ("addr", addr)],
+    )))
+}
+
+/// `systemd-socket-proxyd`, or a refusal that names what is missing.
+fn socket_proxyd() -> Result<String> {
+    for p in [
+        "/usr/lib/systemd/systemd-socket-proxyd",
+        "/lib/systemd/systemd-socket-proxyd",
+    ] {
+        if std::path::Path::new(p).exists() {
+            return Ok(p.to_string());
+        }
+    }
+    Err(Error::Invalid(
+        super::po::t(
+            "systemd-socket-proxyd was not found under /usr/lib/systemd: install the systemd package that ships it, or activate this workload from your own front end",
+        )
+        .to_string(),
+    ))
+}
+
+/// `container activate` — the VERB (ADR-0129 F5a).
+///
+/// Idempotent by design, because a socket unit calls it on EVERY first packet
+/// and may well race its own previous call: an already-running workload is a
+/// success, and the readiness wait then returns as soon as the probe passes.
+/// What it must never do is return 0 for something that does not serve — the
+/// proxy splices the client's connection the moment this returns.
+#[allow(clippy::too_many_arguments)]
+fn cmd_activate(
+    images: &ImageStore,
+    store: &Store,
+    id: &str,
+    timeout: u64,
+    install_units: bool,
+    uninstall_units: bool,
+    listen: Option<&str>,
+    exit_idle: u64,
+) -> Result<()> {
+    if install_units || uninstall_units {
+        return activation_units(images, store, id, listen, timeout, exit_idle, install_units);
+    }
+    let c = find(store, id)?;
+    // `start_verb` and not `cmd_start`: it is ALREADY idempotent (an
+    // already-running container is a success there, and a PAUSED one is still
+    // refused with a reason), and it prints the id exactly once in both cases.
+    // Asking its status here first and printing the id again afterwards made
+    // the verb print the same id twice, measured.
+    start_verb(images, store, &c.id)?;
+    // ALWAYS, even when it was already running: the caller's whole contract is
+    // "it serves when this returns", and a container can be `Running` with its
+    // service still coming up — which is exactly the window a socket unit opens
+    // on, since the first packet arrives while the workload is at its coldest.
+    wait_until_healthy(images, store, &c.id, timeout)?;
+    // The stop is an event and the activation is another (ADR-0129 F5c), so an
+    // operator reading the log afterwards sees a workload sleep and wake rather
+    // than inferring it from a gap. Only for a workload that OPTED IN: this verb
+    // is usable on its own, and a FinOps event about a workload FinOps never
+    // touched would be noise in the one log that should answer «why did this
+    // stop?».
+    if c.activation_public.is_some() {
+        delonix_node::events::emit(
+            &super::util::state_root(),
+            "finops",
+            "activate",
+            &c.id,
+            &c.name,
+            Some("first packet on the activation endpoint"),
+        );
+    }
+    Ok(())
+}
+
+/// `--install-units` / `--uninstall-units`: the socket that holds the port and
+/// the proxy that splices it, written next to the engine's timers and enabled
+/// in the same scope (`system::systemd_unit_dir`) — plus the PORT SWAP and the
+/// opt-in it records (ADR-0129 F5b).
+fn activation_units(
+    images: &ImageStore,
+    store: &Store,
+    id: &str,
+    listen: Option<&str>,
+    timeout: u64,
+    exit_idle: u64,
+    install: bool,
+) -> Result<()> {
+    let c = find(store, id)?;
+    let stem = activation_stem(&c.name);
+    let (dir, user_mode) = super::system::systemd_unit_dir();
+    let socket_name = format!("{stem}.socket");
+    let service_name = format!("{stem}.service");
+    let socket = dir.join(&socket_name);
+    let service = dir.join(&service_name);
+
+    if !install {
+        // systemd is only ASKED about units the engine has reason to think are
+        // there: a `disable`/`stop` of a unit file that does not exist prints
+        // two of systemd's own failures right before this verb's own «no
+        // activation units were installed», which reads like a broken uninstall
+        // instead of the no-op it is (measured). The record counts as a reason
+        // too — an operator who deleted the files by hand can leave a socket
+        // loaded and still holding the port.
+        let armed = socket.exists() || service.exists() || c.activation_public.is_some();
+        if armed {
+            super::system::systemctl(user_mode, &["disable", "--now", &socket_name]);
+            super::system::systemctl(user_mode, &["stop", &service_name]);
+        }
+        let gone = std::fs::remove_file(&socket).is_ok() | std::fs::remove_file(&service).is_ok();
+        if armed {
+            super::system::systemctl(user_mode, &["daemon-reload"]);
+        }
+        // Giving the public port back is PART of the revert, not a courtesy: a
+        // workload left publishing the private port the swap chose for it is a
+        // workload nothing reaches, because the socket that fronted that port
+        // is the thing just removed. (index, spec, endpoint) — the endpoint is
+        // what the operator is told, the spec is what the record gets.
+        let back = c.activation_public.as_ref().and_then(|public| {
+            let port = public.rsplit_once(':')?.1.parse::<u16>().ok()?;
+            let p = activation_published(&c.name, &c.ports).ok()?;
+            Some((
+                p.index,
+                republish_on(&p, port),
+                format!("{}:{port}", p.addr),
+            ))
+        });
+        // The opt-in is cleared whether or not the publish could be restored: a
+        // stale one would let the next reclaim pass stop a workload with no
+        // activator left to wake it, since F5c reads this field and nothing
+        // else.
+        if c.activation_public.is_some() {
+            let back = back.clone();
+            store.update(&c.id, |cur| {
+                if let Some((idx, spec, _)) = &back {
+                    if let Some(slot) = cur.ports.get_mut(*idx) {
+                        *slot = spec.clone();
+                    }
+                }
+                cur.activation_public = None;
+                true
+            })?;
+        }
+        println!(
+            "{}",
+            if gone {
+                super::po::tf("activation units removed for {name}", &[("name", &c.name)])
+            } else {
+                super::po::tf(
+                    "no activation units were installed for {name}",
+                    &[("name", &c.name)],
+                )
+            }
+        );
+        if let Some((_, _, endpoint)) = &back {
+            println!(
+                "{}",
+                super::po::tf(
+                    "{name} publishes {endpoint} again at its next start",
+                    &[("name", &c.name), ("endpoint", endpoint)]
+                )
+            );
+        }
+        return Ok(());
+    }
+
+    // Everything that makes the units a lie is refused BEFORE a byte is written.
+    let records = store.list()?;
+    if let Some(other) = activation_stem_collision(&c.name, records.iter().map(|o| o.name.as_str()))
+    {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' and '{other}' would share the unit file {stem}.socket: rename one of them",
+            &[("name", &c.name), ("other", &other), ("stem", &stem)],
+        )));
+    }
+    if health_probe(images, &c).is_none() {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' has no health probe, so activation cannot know when it serves: give it --health-cmd, --health-http or --health-tcp",
+            &[("name", &c.name)],
+        )));
+    }
+    let published = activation_published(&c.name, &c.ports)?;
+
+    // The public endpoint is, by DEFAULT, the one the workload already
+    // publishes — that is the swap: the socket takes the port clients already
+    // know, and the workload moves behind it. `--listen` is for the operator
+    // who wants activation to change the front door in the same breath.
+    let public = match listen {
+        None => published.endpoint(),
+        Some(listen) => {
+            // Validated here and not by `parse_publish_addr`: that one reads a
+            // PUBLISH spec (`[addr:]hostPort:contPort`), and feeding it a
+            // two-part listen address would silently read the address as the
+            // port.
+            let bad_listen = || {
+                Error::Invalid(super::po::tf(
+                    "--listen '{listen}': expected an address and a port, as in 127.0.0.1:8080",
+                    &[("listen", listen)],
+                ))
+            };
+            let (listen_addr, listen_port) = listen.rsplit_once(':').ok_or_else(bad_listen)?;
+            listen_addr
+                .parse::<std::net::Ipv4Addr>()
+                .map_err(|_| bad_listen())?;
+            let port: u16 = listen_port.parse().map_err(|_| bad_listen())?;
+            // A port a SIBLING holds is refused HERE, by the ledger, and not
+            // left to a failing `systemctl enable`: the message worth printing
+            // is the one that names the other workload. The workload's own
+            // published port is not a conflict — taking it is the point.
+            if listen_port != published.host_port
+                && reserved_host_ports(records.iter().filter(|o| o.id != c.id)).contains(&port)
+            {
+                return Err(Error::Invalid(super::po::tf(
+                    "--listen '{listen}': another container on this node already holds that port",
+                    &[("listen", listen)],
+                )));
+            }
+            listen.to_string()
+        }
+    };
+
+    // The private port the workload moves to, asked of the ledger and then of
+    // the kernel. The public endpoint goes in alongside the records, because
+    // the socket is about to hold it and the workload must not be sent there.
+    let mut reserved = reserved_host_ports(records.iter());
+    if let Some(n) = public
+        .rsplit_once(':')
+        .and_then(|(_, p)| p.parse::<u16>().ok())
+    {
+        reserved.insert(n);
+    }
+    let private = private_port(&published.addr, &reserved)?;
+    let backend = format!("{}:{private}", published.addr);
+    let proxyd = socket_proxyd()?;
+    // NOT `current_exe()`: this writes a unit file, and an upgrade under a
+    // running command makes the kernel report `/usr/local/bin/delonix
+    // (deleted)` — a unit written in that window would keep the dead path for
+    // good. `own_exe()` drops the marker. `arch_fitness.py` refuses the raw
+    // call, and this is the case the rule exists for.
+    let exe = delonix_node::own_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "delonix".into());
+
+    // A PAUSED workload still holds its port and cannot be asked to let go: a
+    // SIGTERM to a frozen cgroup is delivered only once something thaws it. Said
+    // plainly instead of half-swapping a record and leaving `systemctl enable`
+    // to fail for a reason that reads like a systemd problem.
+    let mut live = find(store, &c.id)?;
+    reconcile_with_diagnostics(store, &mut live);
+    if live.status == delonix_model::records::Status::Paused {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' is paused and still holds its port: unpause or stop it before arming activation",
+            &[("name", &c.name)],
+        )));
+    }
+    // The socket cannot take a port the workload is HOLDING — the F5 spike
+    // measured the engine refusing to publish a port something else already
+    // has, and here that something else is the workload itself. So the install
+    // stops it, and this is the one side effect `--uninstall-units` does not
+    // have: the install has a port to free, the uninstall has none. Only when
+    // the socket is actually taking that port.
+    if public == published.endpoint() && live.status == delonix_model::records::Status::Running {
+        // On stderr, as progress and not as a result: a workload whose init
+        // ignores SIGTERM takes its whole grace period to go down (measured at
+        // 20s for a `python3 -m http.server` as pid 1), and a command that sits
+        // silent that long looks hung rather than careful.
+        eprintln!(
+            "delonix: {}",
+            super::po::tf(
+                "stopping {name} to hand its port to the socket",
+                &[("name", &c.name)]
+            )
+        );
+        // Its OWN grace period (`--stop-timeout`), not a number invented here:
+        // the swap is not a reason to kill a workload sooner than the operator
+        // said it may take to shut down.
+        cmd_stop(store, &c.id, c.stop_timeout.unwrap_or(10))?;
+    }
+
+    // The swap is recorded BEFORE a unit is written: if writing one fails, a
+    // `--uninstall-units` still finds the public port to give back. And
+    // `activation_public` being set IS the opt-in — the only thing that lets a
+    // reclaim pass stop this workload (F5c).
+    let swapped = republish_on(&published, private);
+    let idx = published.index;
+    let public_recorded = public.clone();
+    store.update(&c.id, |cur| {
+        if let Some(slot) = cur.ports.get_mut(idx) {
+            *slot = swapped.clone();
+        }
+        cur.activation_public = Some(public_recorded.clone());
+        true
+    })?;
+
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Runtime {
+        context: "container activate --install-units",
+        message: format!("{}: {e}", dir.display()),
+    })?;
+    std::fs::write(&socket, activation_socket_unit_text(&c.name, &public)).map_err(|e| {
+        Error::Runtime {
+            context: "container activate --install-units",
+            message: format!("{}: {e}", socket.display()),
+        }
+    })?;
+    std::fs::write(
+        &service,
+        activation_proxy_unit_text(&stem, &c.name, &exe, &proxyd, &backend, timeout, exit_idle),
+    )
+    .map_err(|e| Error::Runtime {
+        context: "container activate --install-units",
+        message: format!("{}: {e}", service.display()),
+    })?;
+    super::system::systemctl(user_mode, &["daemon-reload"]);
+    let armed = super::system::systemctl(user_mode, &["enable", "--now", &socket_name]);
+    println!(
+        "{}",
+        super::po::tf(
+            "activation armed at {listen}, forwarding to {backend}",
+            &[("listen", &public), ("backend", &backend)]
+        )
+    );
+    // The second line exists so that `container ls` is not a surprise: the
+    // workload's own port has CHANGED, and the operator who is not told reads
+    // the new one as the one to connect to.
+    println!(
+        "{}",
+        super::po::tf(
+            "{name} publishes {backend} from now on: {listen} is held by the socket, stopped or not",
+            &[
+                ("name", &c.name),
+                ("backend", &backend),
+                ("listen", &public)
+            ]
+        )
+    );
+    if !armed {
+        eprintln!(
+            "delonix: {}",
+            super::po::t("units written but `systemctl enable --now` failed — enable it by hand")
+        );
+    }
     Ok(())
 }
 
@@ -9286,9 +10185,182 @@ pub(crate) fn unix_secs_to_rfc3339_prefix(secs: u64) -> String {
 
 fn cri_format_error(name: &str) -> Error {
     Error::Invalid(format!(
-        "--tail/--since/--timestamps require the container to have been run with --log-cri \
-         (per-line timestamps) — '{name}' logs aren't in that format"
+        "--since/--timestamps require the container to have been run with --log-cri \
+         (per-line timestamps) — '{name}' logs aren't in that format. --tail works on \
+         either format, so `logs --tail N '{name}'` on its own does work"
     ))
+}
+
+/// Is this backlog in the CRI per-line-timestamp format?
+///
+/// The question the whole of `--tail`'s fix turns on: it is asked of the LOG,
+/// not of the flags, because `--since`/`--timestamps` need a timestamp and
+/// `--tail` needs only newlines. One non-record line is enough to say no —
+/// a half-CRI log would make `--since` silently skip the lines it can't read.
+///
+/// An EMPTY log answers yes, which keeps `--timestamps` on a container that
+/// has written nothing printing nothing instead of erroring, exactly as it
+/// did before this split existed.
+fn backlog_is_cri(buf: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(buf);
+    text.lines()
+        .filter(|l| !l.is_empty())
+        .all(|l| parse_cri_log_line(l).is_some())
+}
+
+/// The last `n` lines of a plain log, as BYTES.
+///
+/// A plain log is whatever the process wrote — raw bytes, not necessarily
+/// valid UTF-8 — so `--tail` on one must NOT round-trip through the lossy
+/// `String` the CRI path uses, or a container that printed a binary blob
+/// would see it mangled by a flag that only claims to count lines.
+///
+/// Counts newlines from the end; a trailing newline closes the last line
+/// rather than opening an empty one, and fewer than `n` lines yields the
+/// whole log (what `docker logs --tail` does too).
+fn tail_raw_bytes(buf: &[u8], n: usize) -> &[u8] {
+    if n == 0 {
+        return &[];
+    }
+    let body = buf.strip_suffix(b"\n").unwrap_or(buf);
+    let mut seen = 0;
+    for (i, b) in body.iter().enumerate().rev() {
+        if *b == b'\n' {
+            seen += 1;
+            if seen == n {
+                return &buf[i + 1..];
+            }
+        }
+    }
+    buf
+}
+
+/// `30s` / `5m` / `2h` / `3d` / `1h30m` -> seconds.
+///
+/// `None` for anything else, including a bare number (which `--since` reads
+/// as Unix seconds instead), an unknown unit, and a trailing unitless number
+/// (`1h30` is a typo, not "30 of something").
+fn parse_duration(spec: &str) -> Option<u64> {
+    let mut total: u64 = 0;
+    let mut digits = String::new();
+    let mut saw_unit = false;
+    for ch in spec.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            continue;
+        }
+        let mult: u64 = match ch {
+            's' => 1,
+            'm' => 60,
+            'h' => 3_600,
+            'd' => 86_400,
+            _ => return None,
+        };
+        if digits.is_empty() {
+            return None;
+        }
+        total = total.checked_add(digits.parse::<u64>().ok()?.checked_mul(mult)?)?;
+        digits.clear();
+        saw_unit = true;
+    }
+    if !digits.is_empty() || !saw_unit {
+        return None;
+    }
+    Some(total)
+}
+
+/// An absolute UTC instant (`2026-12-15`, `2026-12-15T10:00`,
+/// `2026-12-15T10:00:00`, `2026-12-15T10:00:00.123Z`) -> the
+/// `YYYY-MM-DDTHH:MM:SS` prefix [`cmd_logs`] compares against.
+///
+/// Omitted fields default to the start of the period, so a bare date means
+/// that whole day. An out-of-range field is an ERROR, not a silent pass: a
+/// lexicographic comparison against `2026-99-99` would otherwise just filter
+/// the whole log away and report success.
+///
+/// A zone offset (`+01:00`) is refused rather than read as UTC: this file
+/// deliberately carries no zone arithmetic (see
+/// [`unix_secs_to_rfc3339_prefix`] on why there is no `chrono` here), and
+/// shifting someone's threshold by an hour in silence is worse than telling
+/// them to convert it.
+///
+/// `Err` carries WHICH of those it was, because the one error message for
+/// all of them named the zone offset and so lied about `2026-13-01`.
+fn rfc3339_threshold(spec: &str) -> std::result::Result<String, &'static str> {
+    let s = spec.strip_suffix('Z').unwrap_or(spec);
+    if s.len() > 10 && (s[10..].contains('+') || s[10..].contains('-')) {
+        return Err(
+            "carries a zone offset, and this engine does no zone arithmetic — convert it to UTC",
+        );
+    }
+    let (date, time) = s.split_once('T').unwrap_or((s, ""));
+    let mut dp = date.split('-');
+    let (y, mo, d) = match (dp.next(), dp.next(), dp.next(), dp.next()) {
+        (Some(y), Some(mo), Some(d), None) if y.len() == 4 && mo.len() == 2 && d.len() == 2 => {
+            (y, mo, d)
+        }
+        _ => return Err("the date isn't `YYYY-MM-DD`"),
+    };
+    let (y, mo, d): (u32, u32, u32) = match (y.parse(), mo.parse(), d.parse()) {
+        (Ok(y), Ok(mo), Ok(d)) => (y, mo, d),
+        _ => return Err("the date isn't `YYYY-MM-DD`"),
+    };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return Err("the month must be 01-12 and the day 01-31");
+    }
+    let mut hms = [0u32; 3];
+    let bare = time.split('.').next().unwrap_or("");
+    if !bare.is_empty() {
+        let parts: Vec<&str> = bare.split(':').collect();
+        if parts.len() > 3 || parts.iter().any(|p| p.len() != 2) {
+            return Err("the time isn't `HH:MM` or `HH:MM:SS`");
+        }
+        for (i, part) in parts.iter().enumerate() {
+            hms[i] = part
+                .parse()
+                .map_err(|_| "the time isn't `HH:MM` or `HH:MM:SS`")?;
+        }
+    }
+    if hms[0] > 23 || hms[1] > 59 || hms[2] > 59 {
+        return Err("the hour must be 00-23, the minute and second 00-59");
+    }
+    let (hh, mi, ss) = (hms[0], hms[1], hms[2]);
+    Ok(format!("{y:04}-{mo:02}-{d:02}T{hh:02}:{mi:02}:{ss:02}"))
+}
+
+/// Every spelling `--since` takes -> the threshold prefix.
+///
+/// Until 2026-12-15 the flag was an `Option<u64>`, so the spelling its own
+/// readers reach for first — `--since 1m`, the one `docker logs` documents —
+/// died in clap with "invalid digit found in string" before this engine saw
+/// it. Bare Unix seconds stay accepted: that is what used to work, and
+/// scripts were written against it.
+fn since_threshold(spec: &str, now: u64) -> Result<String> {
+    let bad = |why: &str| {
+        Error::Invalid(format!(
+            "--since '{spec}': {why} — expected a duration back from now (`30s`, `5m`, \
+             `2h`, `3d`, `1h30m`), a UTC instant (`2026-12-15`, `2026-12-15T10:00:00Z`) \
+             or Unix seconds (`1700000000`)"
+        ))
+    };
+    if spec.is_empty() {
+        return Err(bad("empty"));
+    }
+    if spec.bytes().all(|b| b.is_ascii_digit()) {
+        let secs: u64 = spec
+            .parse()
+            .map_err(|_| bad("too large for Unix seconds"))?;
+        return Ok(unix_secs_to_rfc3339_prefix(secs));
+    }
+    // A date starts `YYYY-`; anything else is read as a duration.
+    if spec.len() >= 5
+        && spec.as_bytes()[4] == b'-'
+        && spec[..4].bytes().all(|b| b.is_ascii_digit())
+    {
+        return rfc3339_threshold(spec).map_err(bad);
+    }
+    let secs = parse_duration(spec).ok_or_else(|| bad("not a duration"))?;
+    Ok(unix_secs_to_rfc3339_prefix(now.saturating_sub(secs)))
 }
 
 pub(crate) fn cmd_logs(
@@ -9297,7 +10369,7 @@ pub(crate) fn cmd_logs(
     id: &str,
     follow: bool,
     tail: Option<usize>,
-    since: Option<u64>,
+    since: Option<&str>,
     timestamps: bool,
 ) -> Result<()> {
     use std::io::{Read, Seek, Write};
@@ -9313,10 +10385,27 @@ pub(crate) fn cmd_logs(
     let (mut buf, mut f) = delonix_node::container_log::read_backlog(&p)
         .map_err(|e| super::util::no_logs_hint(&c.name, &p, &e))?;
     let mut out = std::io::stdout();
-    let needs_cri = tail.is_some() || since.is_some() || timestamps;
-    if needs_cri {
+    // WHICH FLAGS NEED WHAT. `--since`/`--timestamps` need a per-line
+    // timestamp, which only the CRI format carries, so a plain log earns a
+    // clear error. `--tail N` needs newlines only. The backlog is therefore
+    // rendered by what the log IS, read here, and not by which flag was
+    // asked for — a CRI log keeps being parsed (so `--tail` still strips the
+    // record prefix, as it always did), while a plain log with `--tail` is
+    // cut by bytes and handed over untouched.
+    let needs_timestamps = since.is_some() || timestamps;
+    let cri_backlog = backlog_is_cri(&buf);
+    if needs_timestamps && !cri_backlog {
+        return Err(cri_format_error(&c.name));
+    }
+    // Whether the CRI record prefix gets stripped at all: only when a flag
+    // asked for a view of the log rather than the log. Plain `logs` and
+    // plain `logs -f` keep writing the stored bytes through, CRI or not.
+    let strip_cri = cri_backlog && (needs_timestamps || tail.is_some());
+    if strip_cri {
         let text = String::from_utf8_lossy(&buf).into_owned();
-        let since_prefix = since.map(unix_secs_to_rfc3339_prefix);
+        let since_prefix = since
+            .map(|spec| since_threshold(spec, delonix_node::now_unix()))
+            .transpose()?;
         let mut lines: Vec<(&str, &str)> = Vec::new();
         for line in text.lines() {
             if line.is_empty() {
@@ -9339,6 +10428,8 @@ pub(crate) fn cmd_logs(
                 println!("{body}");
             }
         }
+    } else if let Some(n) = tail {
+        out.write_all(tail_raw_bytes(&buf, n))?;
     } else {
         out.write_all(&buf)?;
     }
@@ -9366,7 +10457,7 @@ pub(crate) fn cmd_logs(
             buf.clear();
             f.read_to_end(&mut buf)?;
             pos += buf.len() as u64;
-            if !needs_cri {
+            if !strip_cri {
                 out.write_all(&buf)?;
                 continue;
             }
@@ -11179,6 +12270,189 @@ ports: [\"0.0.0.0:8080:80\"]",
         );
     }
 
+    /// `--tail N` used to refuse a plain log, and said so in its own help:
+    /// "per-line timestamps needed to find the last N". The premise is false,
+    /// and this is the test that says so — the last N lines of a log with no
+    /// timestamp at all are still the last N lines.
+    #[test]
+    fn tail_raw_bytes_counts_lines_without_any_timestamp() {
+        let log = b"line-1\nline-2\nline-3\nline-4\nline-5\n";
+        assert_eq!(super::tail_raw_bytes(log, 1), b"line-5\n");
+        assert_eq!(super::tail_raw_bytes(log, 2), b"line-4\nline-5\n");
+        // Fewer lines than asked for yields the whole log, as docker does.
+        assert_eq!(super::tail_raw_bytes(log, 99), log);
+        assert_eq!(super::tail_raw_bytes(log, 5), log);
+        // `--tail 0` shows nothing, not everything.
+        assert_eq!(super::tail_raw_bytes(log, 0), b"");
+        // A log whose last line has no newline yet (still being written).
+        assert_eq!(super::tail_raw_bytes(b"a\nb\nc", 2), b"b\nc");
+        assert_eq!(super::tail_raw_bytes(b"only-one", 1), b"only-one");
+        assert_eq!(super::tail_raw_bytes(b"", 3), b"");
+    }
+
+    /// WHY this returns bytes and not a `String`: a plain log is whatever the
+    /// process wrote. Passing it through `String::from_utf8_lossy` — which is
+    /// what the CRI path does — would turn each invalid byte into U+FFFD, so a
+    /// flag that only claims to count lines would corrupt the output. Proven
+    /// on the wire too: `logs --tail 2` on a container that printed `\xff\xfe`
+    /// gave back those two bytes, not `ef bf bd ef bf bd`.
+    #[test]
+    fn tail_raw_bytes_does_not_mangle_bytes_that_are_not_utf8() {
+        let log = b"primeira\n\xff\xfebinario\nultima\n";
+        let cut = super::tail_raw_bytes(log, 2);
+        assert_eq!(cut, b"\xff\xfebinario\nultima\n");
+        // The two bytes survive as themselves...
+        assert_eq!(&cut[..2], b"\xff\xfe");
+        // ...and this is what the CRI path would have done to them instead.
+        assert!(String::from_utf8_lossy(cut).contains('\u{fffd}'));
+    }
+
+    #[test]
+    fn backlog_is_cri_reads_the_log_and_not_the_flags() {
+        let cri = b"2026-12-15T16:17:07.427469523Z stdout F line-1\n\
+                    2026-12-15T16:17:08.430583120Z stdout F line-2\n";
+        assert!(super::backlog_is_cri(cri));
+        assert!(!super::backlog_is_cri(b"line-1\nline-2\n"));
+        // ONE non-record line is enough: a half-CRI log would make `--since`
+        // silently drop the lines it cannot read a timestamp from.
+        assert!(!super::backlog_is_cri(
+            b"2026-12-15T16:17:07.427469523Z stdout F line-1\nline-2\n"
+        ));
+        // An empty log answers yes, so `--timestamps` on a container that has
+        // written nothing keeps printing nothing instead of erroring.
+        assert!(super::backlog_is_cri(b""));
+        assert!(super::backlog_is_cri(b"\n"));
+    }
+
+    #[test]
+    fn parse_duration_takes_the_go_spellings_docker_documents() {
+        assert_eq!(super::parse_duration("30s"), Some(30));
+        assert_eq!(super::parse_duration("5m"), Some(300));
+        assert_eq!(super::parse_duration("2h"), Some(7_200));
+        assert_eq!(super::parse_duration("3d"), Some(259_200));
+        assert_eq!(super::parse_duration("1h30m"), Some(5_400));
+        assert_eq!(super::parse_duration("1d2h3m4s"), Some(93_784));
+        // A bare number is NOT a duration: `--since` reads it as Unix seconds,
+        // which is the only spelling that used to work.
+        assert_eq!(super::parse_duration("300"), None);
+        // A trailing unitless number is a typo, not "30 of something".
+        assert_eq!(super::parse_duration("1h30"), None);
+        assert_eq!(super::parse_duration("5x"), None);
+        assert_eq!(super::parse_duration("m5"), None);
+        assert_eq!(super::parse_duration(""), None);
+    }
+
+    #[test]
+    fn rfc3339_threshold_fills_omitted_fields_with_the_start_of_the_period() {
+        assert_eq!(
+            super::rfc3339_threshold("2026-12-15").unwrap(),
+            "2026-12-15T00:00:00"
+        );
+        assert_eq!(
+            super::rfc3339_threshold("2026-12-15T10:00").unwrap(),
+            "2026-12-15T10:00:00"
+        );
+        assert_eq!(
+            super::rfc3339_threshold("2026-12-15T10:20:30Z").unwrap(),
+            "2026-12-15T10:20:30"
+        );
+        assert_eq!(
+            super::rfc3339_threshold("2026-12-15T10:20:30.123456789Z").unwrap(),
+            "2026-12-15T10:20:30"
+        );
+    }
+
+    /// Each refusal has to name its OWN cause. The first cut of this had one
+    /// message for all of them, which told the reader of `--since 2026-13-01`
+    /// that their value "carries a zone offset" — it carries no such thing.
+    #[test]
+    fn rfc3339_threshold_names_the_actual_reason_it_refused() {
+        assert!(super::rfc3339_threshold("2026-12-15T10:00:00+01:00")
+            .unwrap_err()
+            .contains("zone offset"));
+        assert!(super::rfc3339_threshold("2026-12-15T10:00:00-03:00")
+            .unwrap_err()
+            .contains("zone offset"));
+        assert!(super::rfc3339_threshold("2026-13-01")
+            .unwrap_err()
+            .contains("01-12"));
+        assert!(super::rfc3339_threshold("2026-12-32")
+            .unwrap_err()
+            .contains("01-31"));
+        assert!(super::rfc3339_threshold("2026-12-15T25:00:00")
+            .unwrap_err()
+            .contains("00-23"));
+        assert!(super::rfc3339_threshold("2026-12-15T10:60:00")
+            .unwrap_err()
+            .contains("00-23"));
+        assert!(super::rfc3339_threshold("2026-12-15T1:00")
+            .unwrap_err()
+            .contains("HH:MM"));
+        assert!(super::rfc3339_threshold("2026-12")
+            .unwrap_err()
+            .contains("YYYY-MM-DD"));
+    }
+
+    /// The three families `--since` accepts, against a fixed `now` so the test
+    /// doesn't move with the clock. NOW is 2026-12-15T12:00:00Z.
+    #[test]
+    fn since_threshold_reads_durations_instants_and_unix_seconds() {
+        const NOW: u64 = 1_797_336_000;
+        assert_eq!(
+            super::unix_secs_to_rfc3339_prefix(NOW),
+            "2026-12-15T12:00:00"
+        );
+        // a duration back from now
+        assert_eq!(
+            super::since_threshold("5m", NOW).unwrap(),
+            "2026-12-15T11:55:00"
+        );
+        assert_eq!(
+            super::since_threshold("2h", NOW).unwrap(),
+            "2026-12-15T10:00:00"
+        );
+        assert_eq!(
+            super::since_threshold("1d", NOW).unwrap(),
+            "2026-12-14T12:00:00"
+        );
+        // an absolute UTC instant, which ignores `now` entirely
+        assert_eq!(
+            super::since_threshold("2026-12-15T09:30:00Z", NOW).unwrap(),
+            "2026-12-15T09:30:00"
+        );
+        // bare Unix seconds — the ONLY spelling that worked before 2026-12-15,
+        // kept because scripts were written against it.
+        assert_eq!(
+            super::since_threshold("1700000000", NOW).unwrap(),
+            "2023-11-14T22:13:20"
+        );
+        // A duration can't reach before the epoch.
+        assert_eq!(
+            super::since_threshold("3d", 60).unwrap(),
+            "1970-01-01T00:00:00"
+        );
+    }
+
+    /// The defect this flag had: `--since 1m` — the spelling `docker logs`
+    /// documents and the first one a reader reaches for — died in clap with
+    /// "invalid digit found in string", because the field was an `Option<u64>`.
+    #[test]
+    fn since_threshold_refuses_with_a_message_that_lists_what_it_takes() {
+        const NOW: u64 = 1_797_336_000;
+        let e = super::since_threshold("bogus", NOW)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not a duration"), "{e}");
+        for spelling in ["30s", "5m", "2h", "3d", "1h30m", "2026-12-15", "1700000000"] {
+            assert!(
+                e.contains(spelling),
+                "a mensagem não oferece {spelling}: {e}"
+            );
+        }
+        assert!(super::since_threshold("", NOW).is_err());
+        assert!(super::since_threshold("99999999999999999999", NOW).is_err());
+    }
+
     #[test]
     fn since_prefix_is_less_than_or_equal_to_a_real_timestamp_of_the_same_second() {
         // The actual property `--since` relies on: a bare-seconds prefix must
@@ -11682,6 +12956,154 @@ restartPolicy: OnFailure
         assert_eq!(opts.cap_drop, vec!["ALL"]);
         assert_eq!(opts.net, "mynet");
         assert_eq!(opts.restart, "on-failure");
+    }
+
+    /// A field written in its group AND flat kept the flat value and threw the
+    /// grouped one away without a word, in either file order, because `hoist`
+    /// opens with `if m.contains_key(to) { return; }`.
+    ///
+    /// Measured on `develop` 7ae9c7702: `memory: 256M` beside
+    /// `resources: { memory: 1G }` validated clean, planned clean, and
+    /// `manifest render` printed `memory: 256M` — whichever of the two came
+    /// first in the file. On a memory ceiling that is not cosmetic.
+    ///
+    /// Equal values are refused too, and that is the point rather than an
+    /// oversight: serde already answers `duplicate field` for a field written
+    /// under both its canonical name and its alias, equal values included, so
+    /// the two doors to one field now answer the same.
+    #[test]
+    fn a_field_written_grouped_and_flat_is_refused_instead_of_silently_resolved() {
+        use super::super::manifest::{self, ManifestDoc};
+        let doc = |body: &str| ManifestDoc {
+            api_version: "delonix.io/v1".into(),
+            kind: "Container".into(),
+            metadata: manifest::Metadata {
+                name: "web".into(),
+                namespace: None,
+                labels: Default::default(),
+                annotations: Default::default(),
+            },
+            spec: serde_yaml::from_str(body).unwrap(),
+        };
+        // Both orders, different values: the silent winner used to be the flat
+        // one in BOTH, which is why the order is asserted and not assumed.
+        for body in [
+            "image: alpine\nmemory: 256M\nresources: { memory: 1G }\n",
+            "image: alpine\nresources: { memory: 1G }\nmemory: 256M\n",
+            // Equal values: still two writes of one field.
+            "image: alpine\nmemory: 1G\nresources: { memory: 1G }\n",
+            // A second group, so this is not one hard-coded pair.
+            "image: alpine\nreadOnly: true\nsecurity: { readOnly: false }\n",
+        ] {
+            let e = super::container_spec_of(&doc(body))
+                .map(|_| ())
+                .expect_err(&format!("a double write has to be refused: {body}"))
+                .to_string();
+            assert!(e.contains("twice"), "says what is wrong: {e}");
+        }
+        // Named by BOTH spellings, so the author can find them in the file.
+        let e = super::container_spec_of(&doc(
+            "image: alpine\nmemory: 256M\nresources: { memory: 1G }\n",
+        ))
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("resources.memory"), "names the grouped key: {e}");
+        assert!(e.contains("`memory`"), "names the flat key: {e}");
+
+        // And neither form ALONE is touched: this refuses a double write, not
+        // the grouped shape the documentation recommends.
+        for body in [
+            "image: alpine\nresources: { memory: 1G }\n",
+            "image: alpine\nmemory: 1G\n",
+            // A group whose OTHER sub-key collides must not condemn this one.
+            "image: alpine\nresources: { memory: 1G }\ncpus: '2'\n",
+        ] {
+            let spec = super::container_spec_of(&doc(body))
+                .unwrap_or_else(|e| panic!("one spelling is not a collision: {body}: {e}"));
+            assert_eq!(spec.memory.as_deref(), Some("1G"), "{body}");
+        }
+    }
+
+    /// The same misspelling, by the OTHER door. `parse_restart_policy` was
+    /// reached by the `--restart` flag (a clap `value_parser`) and by the
+    /// Docker API shim, and by nothing on the manifest path — so a document
+    /// saying `restartPolicy: alway` applied rc=0 and stored the value
+    /// verbatim, where `policy_supervised` did not know it (no supervisor),
+    /// `boot::wants_to_be_up` did not know it (left out of boot persistence)
+    /// and `check_auto_remove` did not see the `--rm` conflict. Availability
+    /// lost in silence, exactly as through the flag.
+    #[test]
+    fn a_manifest_restart_policy_is_valid_or_it_is_refused() {
+        use super::super::manifest::{self, ManifestDoc};
+        let doc = |policy: &str| ManifestDoc {
+            api_version: "delonix.io/v1".into(),
+            kind: "Container".into(),
+            metadata: manifest::Metadata {
+                name: "web".into(),
+                namespace: None,
+                labels: Default::default(),
+                annotations: Default::default(),
+            },
+            spec: serde_yaml::from_str(&format!("image: alpine\nrestartPolicy: '{policy}'\n"))
+                .unwrap(),
+        };
+        for bad in ["alway", "talvez", "ALWAYS", "always:2", "on-failure:0"] {
+            // `RunOpts` has no `Debug`, so the Ok side is mapped away before
+            // the error is taken.
+            let e = super::doc_run_opts(&doc(bad))
+                .map(|_| ())
+                .expect_err(&format!("restartPolicy '{bad}' has to be refused"))
+                .to_string();
+            assert!(e.contains(bad), "names the refused value '{bad}': {e}");
+        }
+        // Both spellings of the key still work, and the value survives.
+        for key in ["restartPolicy", "restart"] {
+            let mut d = doc("on-failure:3");
+            d.spec =
+                serde_yaml::from_str(&format!("image: alpine\n{key}: on-failure:3\n")).unwrap();
+            let opts = super::doc_run_opts(&d).unwrap_or_else(|e| panic!("{key}: {e}"));
+            assert_eq!(opts.restart, "on-failure:3", "{key}");
+        }
+    }
+
+    /// The pattern the schema publishes and the parser that enforces it are one
+    /// constant, so they cannot disagree about the NAMES.
+    ///
+    /// What this does NOT prove: the regex syntax itself. There is no regex
+    /// crate in this tree and `AGENTS.md` forbids adding one, so the pattern
+    /// string is pinned by equality here rather than executed — a deliberate
+    /// limit, stated instead of implied. What it does catch is the drift that
+    /// actually happens: a name added to `parse_restart_policy` and not to the
+    /// published shape, or the other way round.
+    #[test]
+    fn the_published_restart_policy_pattern_agrees_with_the_parser() {
+        assert_eq!(
+            super::RESTART_POLICY_PATTERN,
+            "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$"
+        );
+        // Every bare name the parser accepts is named in the pattern...
+        for good in ["no", "always", "unless-stopped", "on-failure"] {
+            assert!(super::parse_restart_policy(good).is_ok(), "{good}");
+            assert!(
+                super::RESTART_POLICY_PATTERN.contains(good),
+                "the pattern does not offer '{good}', which the parser accepts"
+            );
+        }
+        // ...and the pattern names nothing the parser would refuse.
+        let names: Vec<&str> = super::RESTART_POLICY_PATTERN
+            .trim_start_matches("^(")
+            .trim_end_matches(")$")
+            .split('|')
+            .map(|n| n.split('(').next().unwrap_or(n))
+            .collect();
+        assert_eq!(names, ["no", "always", "unless-stopped", "on-failure"]);
+        for n in &names {
+            assert!(
+                super::parse_restart_policy(n).is_ok(),
+                "the pattern offers '{n}', which the parser refuses"
+            );
+        }
     }
 
     /// `--restart talvez` used to be ACCEPTED (rc=0) and leave
@@ -13084,5 +14506,209 @@ spec: { image: busybox:latest, apparmor: unconfined, restartPolicy: on-failure }
                 "{net}"
             );
         }
+    }
+}
+
+/// The text of the units `container activate --install-units` writes, and the
+/// refusals that run before a byte of it is written (ADR-0129 F5a).
+///
+/// Pinned, like the timer units in `system.rs`, because the units ARE the
+/// contract: the socket holds the port while the workload is stopped and the
+/// service's `ExecStartPre` is the only thing standing between a client's
+/// connection and a backend that has not come up.
+#[cfg(test)]
+mod activation_unit_tests {
+    use super::*;
+
+    #[test]
+    fn the_socket_holds_the_port_and_accepts_nothing_itself() {
+        assert_eq!(
+            activation_socket_unit_text("web", "127.0.0.1:8080"),
+            "# Written by `delonix container activate web --install-units`.\n\
+             # Revert: delonix container activate web --uninstall-units\n\
+             [Unit]\n\
+             Description=Delonix activation socket for web\n\
+             \n\
+             [Socket]\n\
+             ListenStream=127.0.0.1:8080\n\
+             Accept=no\n\
+             \n\
+             [Install]\n\
+             WantedBy=sockets.target\n"
+        );
+    }
+
+    /// `Accept=no` is not a detail: with `Accept=yes` systemd would hand the
+    /// service one ACCEPTED connection per instance, and `systemd-socket-proxyd`
+    /// needs the LISTENING descriptor — the spike measured this pair working,
+    /// and it is the pair that serves a client whose SYN is already queued.
+    #[test]
+    fn the_service_calls_the_verb_and_only_then_proxies() {
+        let text = activation_proxy_unit_text(
+            "delonix-activate-web",
+            "web",
+            "/usr/local/bin/delonix",
+            "/usr/lib/systemd/systemd-socket-proxyd",
+            "127.0.0.1:19880",
+            60,
+            300,
+        );
+        let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "[Unit]",
+                "Description=Delonix activation of web: start it on the first packet, then proxy",
+                "Requires=delonix-activate-web.socket",
+                "After=delonix-activate-web.socket",
+                "",
+                "[Service]",
+                "ExecStartPre=/usr/local/bin/delonix container activate web --timeout 60",
+                "ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=300s 127.0.0.1:19880",
+                "TimeoutStartSec=90s",
+            ]
+        );
+    }
+
+    /// systemd's own `TimeoutStartSec` would otherwise kill the readiness wait
+    /// at its default 90s whatever `--timeout` says — a workload given 300s to
+    /// come up would be cut off at 90 and the client would see the proxy fail
+    /// for a reason that is nowhere in the verb's output.
+    #[test]
+    fn the_start_budget_follows_the_timeout_instead_of_systemds_default() {
+        let text = activation_proxy_unit_text("s", "n", "d", "p", "127.0.0.1:1", 300, 10);
+        assert!(
+            text.contains("--timeout 300\n") && text.contains("TimeoutStartSec=330s\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_not_unit_safe_cannot_name_a_template() {
+        assert_eq!(activation_stem("web"), "delonix-activate-web");
+        assert_eq!(activation_stem("api.v2_1"), "delonix-activate-api.v2_1");
+        // `@` would make `delonix-activate-kk@default.socket` a TEMPLATE
+        // instance, which systemd resolves against a `delonix-activate-kk@.socket`
+        // that does not exist — the unit would simply never start.
+        assert_eq!(activation_stem("kk@default"), "delonix-activate-kk-default");
+        assert!(!activation_stem("a/b c").contains(['/', ' ']));
+    }
+
+    /// Sanitising is what makes the collision possible, so the refusal is
+    /// asserted on the very pair sanitising merges.
+    #[test]
+    fn two_names_that_sanitise_onto_one_unit_are_refused() {
+        let names = ["kk@default", "kk-default", "web"];
+        assert_eq!(
+            activation_stem_collision("kk@default", names.iter().copied()),
+            Some("kk-default".to_string())
+        );
+        assert_eq!(
+            activation_stem_collision("web", names.iter().copied()),
+            None,
+            "a name that collides with nothing but itself is not a collision"
+        );
+    }
+
+    /// One tcp port, or a refusal that says which of the three reasons it is.
+    #[test]
+    fn the_proxy_forwards_to_exactly_one_published_port() {
+        let one = activation_published("web", &["127.0.0.1:19880:80".to_string()]).unwrap();
+        assert_eq!(one.endpoint(), "127.0.0.1:19880");
+        assert_eq!((one.index, one.cont_port.as_str()), (0, "80"));
+        // A udp publish is not a backend a socket proxy can splice.
+        let none = activation_published("web", &["19880:80/udp".to_string()]);
+        assert!(
+            format!("{}", none.unwrap_err()).contains("no tcp port"),
+            "a udp-only publish leaves nothing to forward to"
+        );
+        let two = activation_published(
+            "web",
+            &[
+                "127.0.0.1:19880:80".to_string(),
+                "127.0.0.1:19881:443".to_string(),
+            ],
+        );
+        assert!(
+            format!("{}", two.unwrap_err()).contains("exactly one"),
+            "two published ports must not silently become one"
+        );
+    }
+
+    /// The swap writes the address into the socket's `ListenStream` AND the
+    /// proxy's target, so a spec that does not name one is refused instead of
+    /// being given the engine's default: inventing `127.0.0.1` for a record
+    /// that may have bound `0.0.0.0` would narrow a published service to
+    /// loopback in the course of a command about idle memory, and inventing
+    /// `0.0.0.0` would do the opposite.
+    #[test]
+    fn a_publish_with_no_address_is_refused_rather_than_guessed() {
+        let bare = activation_published("web", &["19880:80".to_string()]);
+        assert!(
+            format!("{}", bare.unwrap_err()).contains("does not say which address"),
+            "the one case where the record genuinely does not know"
+        );
+    }
+
+    /// The swap keeps the address and the container port, and changes exactly
+    /// the host port — the index is what makes it leave a second, non-tcp
+    /// publish alone.
+    #[test]
+    fn the_swap_moves_the_host_port_and_nothing_else() {
+        let ports = vec![
+            "127.0.0.1:53:53/udp".to_string(),
+            "127.0.0.1:19880:80".to_string(),
+        ];
+        let p = activation_published("web", &ports).unwrap();
+        assert_eq!(p.index, 1, "the tcp mapping, not the first spec");
+        assert_eq!(republish_on(&p, 32767), "127.0.0.1:32767:80");
+    }
+
+    /// The ledger, not the live socket. An ACTIVATED workload is stopped most
+    /// of the time, so its private port binds freely right now — handing that
+    /// same port to a second workload would make the two collide only once both
+    /// happened to be awake.
+    #[test]
+    fn a_sleeping_workloads_ports_are_still_spoken_for() {
+        let mut sleeping = Container::new(
+            "a1b2c3d4e5f60718".into(),
+            "a".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        sleeping.ports = vec!["127.0.0.1:32767:80".to_string()];
+        sleeping.activation_public = Some("127.0.0.1:19880".to_string());
+        let mut plain = Container::new(
+            "b1b2c3d4e5f60718".into(),
+            "b".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        plain.ports = vec!["127.0.0.1:8080:80".to_string()];
+        let reserved = reserved_host_ports([&sleeping, &plain].into_iter());
+        assert!(
+            reserved.contains(&32767) && reserved.contains(&19880),
+            "both ends of a swap are spoken for, not just the published one: {reserved:?}"
+        );
+        assert!(reserved.contains(&8080));
+        assert!(!reserved.contains(&80), "80 is the CONTAINER port");
+    }
+
+    /// The ACTIVATION cell's emptiness is information: a dash is «has not opted
+    /// in», which is what keeps a reclaim pass away from it.
+    #[test]
+    fn the_activation_cell_says_opted_in_or_dash() {
+        let mut c = Container::new(
+            "a1b2c3d4e5f60718".into(),
+            "a".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        assert_eq!(fmt_activation(&c), "-");
+        c.activation_public = Some("127.0.0.1:19880".to_string());
+        assert_eq!(fmt_activation(&c), "127.0.0.1:19880");
     }
 }

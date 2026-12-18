@@ -1,0 +1,39 @@
+# Vmfile — the monitoring host: Zabbix 7.0 + Grafana, Prometheus, Alertmanager,
+# blackbox and node exporters, Loki + Alloy and a NetFlow/sFlow collector
+# (goflow2), wired together, on Ubuntu 24.04 (ADR-0147 D3).
+#
+#   delonix vm image build -f images/monitoring/vm.yaml
+#
+# It starts FROM the published base (`delonix-vm-base:ubuntu-24.04`, pulled once
+# and reused, never rebuilt for this image). monitoring-install puts in the
+# packages, the binaries, the configuration and the dashboards; the versions it
+# pins, and where each was read, are at its top.
+#
+# The image carries NO database and NO password: `monitoring-first-boot` makes
+# them on each VM, the first time it boots (ADR-0138 A2, ADR-0146 D1), so two
+# VMs from this image never share a login or a database password.
+
+FROM ubuntu:24.04
+SIZE 20G
+VCPUS 2
+MEMORY 4G
+
+COPY monitoring-install /tmp/monitoring-install
+RUN bash /tmp/monitoring-install && rm -f /tmp/monitoring-install
+
+# ── the files that come from this folder ──────────────────────────────────
+COPY 90-delonix /etc/sudoers.d/90-delonix
+COPY monitoring-vpn /usr/local/sbin/monitoring-vpn
+COPY monitoring-first-boot /usr/local/sbin/monitoring-first-boot
+COPY monitoring-first-boot.service /etc/systemd/system/monitoring-first-boot.service
+COPY after-first-boot.conf /etc/systemd/system/zabbix-server.service.d/10-after-monitoring-first-boot.conf
+COPY after-first-boot.conf /etc/systemd/system/nginx.service.d/10-after-monitoring-first-boot.conf
+COPY after-first-boot.conf /etc/systemd/system/grafana-server.service.d/10-after-monitoring-first-boot.conf
+# root owns what COPY brought in: an older `delonix` keeps the builder's uid,
+# and sudo then ignores a sudoers file it does not own (measured 2026-12-16).
+RUN chown root:root /etc/sudoers.d/90-delonix /usr/local/sbin/monitoring-vpn /usr/local/sbin/monitoring-first-boot /etc/systemd/system/monitoring-first-boot.service /etc/systemd/system/*.service.d/10-after-monitoring-first-boot.conf \
+ && chmod 0440 /etc/sudoers.d/90-delonix \
+ && chmod 0755 /usr/local/sbin/monitoring-vpn /usr/local/sbin/monitoring-first-boot \
+ && chmod 0644 /etc/systemd/system/monitoring-first-boot.service /etc/systemd/system/*.service.d/10-after-monitoring-first-boot.conf
+
+AUTOSTART monitoring-first-boot

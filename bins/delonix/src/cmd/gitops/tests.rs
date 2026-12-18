@@ -119,6 +119,32 @@ fn an_interval_has_a_floor_and_a_ceiling() {
     }
 }
 
+/// The duration RULE is shared; the field name and the error code are the
+/// caller's. Both used to be the GitOpsSource's for everybody, so a Pipeline's
+/// `safety.timeout: 5s` was refused as `spec.source.interval` with DX-1601,
+/// «an invalid GitOpsSource» — about a field it does not have and a Kind it is
+/// not. ADR-0137 F5 would have added `observe.timeout` to the same mistake.
+#[test]
+fn a_duration_is_refused_by_the_name_of_its_own_field() {
+    assert_eq!(parse_duration("30s", "observe.timeout").unwrap(), 30);
+
+    let e = parse_duration("5s", "observe.timeout").unwrap_err();
+    assert!(e.to_string().contains("observe.timeout"), "{e}");
+    assert!(
+        !e.to_string().contains("source.interval"),
+        "not another field's name: {e}"
+    );
+    assert_eq!(number(&e), 1000, "a plain invalid argument, not DX-1601");
+
+    let e = parse_interval("5s").unwrap_err();
+    assert!(e.to_string().contains("spec.source.interval"), "{e}");
+    assert_eq!(
+        number(&e),
+        1601,
+        "a GitOpsSource's own interval still is one"
+    );
+}
+
 // --- the registration -------------------------------------------------------
 
 #[test]
@@ -448,7 +474,17 @@ fn a_pod_mounting_a_host_path_is_refused() {
 #[test]
 fn an_image_build_and_a_network_volume_are_refused() {
     let build = "apiVersion: delonix.io/v1\nkind: Image\nmetadata: {name: i}\nspec:\n  build: {context: .}\n";
-    assert!(!guard(&[build], &base_spec()).is_empty());
+    let refused = guard(&[build], &base_spec());
+    assert!(
+        refused
+            .iter()
+            .any(|r| r.contains("name Build in spec.safety.allow")),
+        "{refused:?}"
+    );
+    // ADR-0127 D6: a registration that names Build lets the pass build it.
+    let with_build =
+        spec("source:\n  url: file:///srv/repo.git\nsafety:\n  allow: [Create, Update, Build]\n");
+    assert!(guard(&[build], &with_build).is_empty(), "Build allowed");
     let pull = "apiVersion: delonix.io/v1\nkind: Image\nmetadata: {name: alpine:3.20}\nspec:\n  pull: alpine:3.20\n";
     assert!(guard(&[pull], &base_spec()).is_empty());
     let nfs = "apiVersion: delonix.io/v1\nkind: Volume\nmetadata: {name: v}\nspec:\n  nfs: {server: 10.0.0.1, share: /x}\n";
@@ -712,7 +748,9 @@ fn a_hand_run_command_on_the_passs_own_stack_is_refused_and_the_pass_is_not() {
 
 #[test]
 fn the_units_are_prefixed_and_carry_absolute_paths_only() {
-    let svc = service_unit(
+    let g = TimerOwner::GitOps;
+    let svc = pass_service_unit(
+        g,
         Path::new("/usr/bin/delonix"),
         Path::new("/var/lib/delonix 100%"),
         None,
@@ -721,14 +759,67 @@ fn the_units_are_prefixed_and_carry_absolute_paths_only() {
     )
     .unwrap();
     assert!(svc.contains("Type=oneshot"), "{svc}");
-    assert!(svc.contains("ExecStart=\"/usr/bin/delonix\" gitops reconcile web --namespace prod"));
+    assert!(
+        svc.contains("Description=delonix GitOps pass — prod/web"),
+        "{svc}"
+    );
+    assert!(svc.contains("ExecStart=\"/usr/bin/delonix\" gitops reconcile web --namespace prod\n"));
     assert!(svc.contains("DELONIX_ROOT=/var/lib/delonix 100%%"), "{svc}");
-    assert!(service_unit(Path::new("delonix"), Path::new("/r"), None, "a", "b").is_err());
-    assert!(service_unit(Path::new("/d"), Path::new("/r\"x"), None, "a", "b").is_err());
-    let t = timer_unit("prod", "web", 60);
+    assert!(pass_service_unit(g, Path::new("delonix"), Path::new("/r"), None, "a", "b").is_err());
+    assert!(pass_service_unit(g, Path::new("/d"), Path::new("/r\"x"), None, "a", "b").is_err());
+    let t = pass_timer_unit(g, "prod", "web", 60);
+    assert!(
+        t.contains("Description=delonix GitOps timer — prod/web"),
+        "{t}"
+    );
     assert!(t.contains("OnUnitInactiveSec=60s"), "{t}");
     assert!(t.contains("Unit=delonix-gitops-prod.web.service"), "{t}");
     assert_eq!(unit_base("prod", "web"), "delonix-gitops-prod.web");
+}
+
+/// ADR-0137 F3: a Pipeline's units are the same shape under its own name, and
+/// its fire is the `--if-moved` pass. A source and a pipeline of the same name
+/// never share a unit.
+#[test]
+fn a_pipeline_timer_is_the_same_shape_under_its_own_name() {
+    let p = TimerOwner::Pipeline;
+    let svc = pass_service_unit(
+        p,
+        Path::new("/usr/bin/delonix"),
+        Path::new("/var/lib/delonix"),
+        None,
+        "prod",
+        "web",
+    )
+    .unwrap();
+    assert!(
+        svc.contains(
+            "ExecStart=\"/usr/bin/delonix\" pipeline run web --namespace prod --if-moved\n"
+        ),
+        "{svc}"
+    );
+    let t = pass_timer_unit(p, "prod", "web", 60);
+    assert!(t.contains("Unit=delonix-pipeline-prod.web.service"), "{t}");
+    assert_ne!(
+        p.unit_base("prod", "web"),
+        TimerOwner::GitOps.unit_base("prod", "web")
+    );
+    // Daemonless (objection 1): a oneshot with nothing that restarts it and
+    // nothing that listens for it. A `Restart=`, a `ListenStream=` or a
+    // `Type=` other than oneshot here is a resident process by construction.
+    for unit in [&svc, &t] {
+        for resident in [
+            "Restart=",
+            "ListenStream",
+            "ListenDatagram",
+            "Sockets=",
+            "Type=simple",
+            "Type=notify",
+        ] {
+            assert!(!unit.contains(resident), "{resident} in:\n{unit}");
+        }
+    }
+    assert!(svc.contains("Type=oneshot"), "{svc}");
 }
 
 // --- against a real repository ------------------------------------------------
@@ -1089,4 +1180,185 @@ fn a_pulled_workload_cannot_reach_node_secrets_or_foreign_volumes() {
     assert!(why.contains("pgdata"), "{why}");
     assert!(!why.contains("appdata"), "its own volume: {why}");
     assert!(why.contains("--volumes-from"), "{why}");
+}
+
+// --- the attestation (ADR-0143 D7) -----------------------------------------
+
+const PINNED: &str = "sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12";
+const OTHER: &str = "sha256:cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34";
+
+fn pinned_container(name: &str, image: &str) -> String {
+    format!(
+        "apiVersion: delonix.io/v1\nkind: Container\nmetadata: {{name: {name}}}\nspec: {{image: {image}}}\n"
+    )
+}
+
+/// Only a PINNED reference is a subject. A tag names something that can move,
+/// so no record could answer for it, and reporting it unattested would make the
+/// count an operator reads mean something else.
+#[test]
+fn only_a_pinned_digest_is_an_attestation_subject() {
+    let docs: Vec<ManifestDoc> = [
+        pinned_container("web", &format!("registry.internal/apps/web@{PINNED}")),
+        pinned_container("api", "registry.internal/apps/api:v3"),
+        pinned_container("db", "postgres"),
+        VOLUME.to_string(),
+    ]
+    .iter()
+    .map(|y| doc(y))
+    .collect();
+
+    let found = pinned_images(&docs);
+    assert_eq!(found.len(), 1, "only the digest: {found:?}");
+    assert_eq!(found[0].0, "Container/web");
+    assert_eq!(found[0].2, PINNED);
+}
+
+/// A `Pod` pulls too, and each member carries its own reference — a pod with
+/// one pinned member and one tagged one reports exactly one subject.
+#[test]
+fn a_pods_members_are_each_a_subject() {
+    let y = format!(
+        "apiVersion: delonix.io/v1\nkind: Pod\nmetadata: {{name: app}}\nspec:\n  containers:\n    - name: web\n      image: registry.internal/apps/web@{PINNED}\n    - name: side\n      image: registry.internal/apps/side:v1\n"
+    );
+    let found = pinned_images(&[doc(&y)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "Pod/app");
+    assert_eq!(found[0].2, PINNED);
+}
+
+/// The attestation answers from the node's OWN release store: a digest a
+/// pipeline released here carries its release, commit, pipeline and run; one
+/// that was never released here comes back unattested rather than refused.
+#[test]
+fn the_node_attests_what_it_released_and_says_so_when_it_cannot() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    let store = delonix_state::release::ReleaseStore::open(root).unwrap();
+    store
+        .append(&delonix_state::release::ReleaseRecord {
+            namespace: "production".into(),
+            release: "web".into(),
+            digest: PINNED.into(),
+            image: "registry.internal/apps/web:abc1234".into(),
+            commit: "abc1234def56".into(),
+            pipeline: "production/web".into(),
+            run_id: "r-00007".into(),
+            step: "publish".into(),
+            source_url: "ssh://git@example.com/apps/web.git".into(),
+            source_ref: "refs/heads/main".into(),
+            created_unix: 1_765_900_000,
+        })
+        .unwrap();
+
+    let docs: Vec<ManifestDoc> = [
+        pinned_container("web", &format!("registry.internal/apps/web@{PINNED}")),
+        pinned_container("api", &format!("registry.internal/apps/api@{OTHER}")),
+    ]
+    .iter()
+    .map(|y| doc(y))
+    .collect();
+
+    let found = attest_images(root, &docs);
+    assert_eq!(found.len(), 2);
+    assert!(found[0].attested(), "{:?}", found[0]);
+    assert_eq!(found[0].release.as_deref(), Some("production/web"));
+    assert_eq!(found[0].commit.as_deref(), Some("abc1234def56"));
+    assert_eq!(found[0].pipeline.as_deref(), Some("production/web"));
+    assert_eq!(found[0].run_id.as_deref(), Some("r-00007"));
+    assert!(!found[1].attested(), "{:?}", found[1]);
+    assert_eq!(found[1].commit, None, "nothing is invented for it");
+
+    // One reason, naming the document that carries it and no other.
+    let why = attestation_reasons(&found);
+    assert_eq!(why.len(), 1, "{why:?}");
+    assert!(why[0].starts_with("Container/api:"), "{}", why[0]);
+    assert!(why[0].contains("sha256:cd34ef56ab12"), "{}", why[0]);
+    assert!(
+        !why[0].contains("Container/web"),
+        "the attested one is not complained about: {}",
+        why[0]
+    );
+}
+
+/// A node that never released anything attests nothing — and is not treated as
+/// having LOST a store: `open_existing` returns `None` and every digest comes
+/// back unattested, which is the honest answer there. It also creates no
+/// `releases` directory, because reading must not write.
+#[test]
+fn a_node_that_released_nothing_attests_nothing_and_creates_nothing() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    let docs = vec![doc(&pinned_container(
+        "web",
+        &format!("registry.internal/apps/web@{PINNED}"),
+    ))];
+
+    let found = attest_images(root, &docs);
+    assert_eq!(found.len(), 1);
+    assert!(!found[0].attested());
+    assert!(
+        !root.join("releases").exists(),
+        "asking must not create the store"
+    );
+}
+
+/// The summary distinguishes «no pinned digest» from «none attested»: a count
+/// of zero out of zero and a count of zero out of two are not the same answer.
+#[test]
+fn the_summary_keeps_nothing_pinned_apart_from_nothing_attested() {
+    assert_eq!(attestation_summary(&[]), "no pinned digest");
+    let unattested = ImageAttestation {
+        id: "Container/api".into(),
+        image: format!("registry.internal/apps/api@{OTHER}"),
+        digest: OTHER.into(),
+        release: None,
+        commit: None,
+        pipeline: None,
+        run_id: None,
+    };
+    let s = attestation_summary(std::slice::from_ref(&unattested));
+    assert!(s.contains("0 of 1"), "{s}");
+    assert!(attestation_reasons(std::slice::from_ref(&unattested)).len() == 1);
+    assert!(
+        attestation_reasons(&[]).is_empty(),
+        "nothing pinned refuses nothing, even under require"
+    );
+}
+
+/// `require` is opt-in and absent reads as `record`: the field is added without
+/// changing what any existing source does.
+#[test]
+fn attestation_defaults_to_record_and_is_spelled_in_the_manifest() {
+    assert_eq!(base_spec().safety.attestation, None);
+    assert_eq!(
+        spec("source:\n  url: file:///srv/repo.git\nsafety:\n  attestation: require\n")
+            .safety
+            .attestation,
+        Some(AttestationPolicy::Require)
+    );
+    assert_eq!(
+        spec("source:\n  url: file:///srv/repo.git\nsafety:\n  attestation: record\n")
+            .safety
+            .attestation,
+        Some(AttestationPolicy::Record)
+    );
+    assert!(
+        serde_yaml::from_str::<GitOpsSourceSpec>(
+            "source:\n  url: file:///srv/repo.git\nsafety:\n  attestation: whatever\n"
+        )
+        .is_err(),
+        "an unknown policy is not silently ignored"
+    );
+}
+
+/// A digest in a message is shortened to the algorithm plus enough hex to be
+/// recognised against the full one — and a short or malformed string is never
+/// sliced into a panic.
+#[test]
+fn a_digest_in_a_message_is_shortened_without_panicking() {
+    assert_eq!(short_digest(PINNED), "sha256:ab12cd34ef56");
+    assert_eq!(short_digest("sha256:ab"), "sha256:ab");
+    assert_eq!(short_digest("nope"), "nope");
+    assert_eq!(short_digest(""), "");
 }

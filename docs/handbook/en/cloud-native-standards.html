@@ -857,9 +857,12 @@ published files.</p>
   binaries. Verify with <code>gh attestation verify &lt;file&gt; --repo ngolacloud/delonix</code>.</li>
 <li><strong>Image signatures, cosign-compatible</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/sign.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/sign.rs</code></a>.
   <code>sign_image</code> (behind <code>delonix image sign</code>) publishes an ECDSA P-256 simple-signing payload as
-  the <code>.sig</code> artifact; <code>verify_signature</code> (behind <code>image pull --verify &lt;key&gt;</code> and <code>image verify</code>) checks the signature and
-  that the payload names the image digest. VM images use the same mechanism
-  (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a>).</li>
+  the <code>.sig</code> artifact; <code>verify_signature</code> (behind <code>image verify</code>) checks the signature and
+  that the payload names the image digest. Every check that runs AFTER a pull — <code>image pull
+  --verify &lt;key&gt;</code>, <code>vm pull --verify</code>, and the <code>trust.json</code> admission every pull goes through —
+  uses <code>verify_pulled_signature_at</code> instead, which pins the check to the manifest the pull read:
+  resolving the tag a second time can be answered with a manifest that was never delivered. VM
+  images use the same mechanism (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a>).</li>
 <li><strong>Image scanning</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-scanner/src/lib.rs</code></a>. <code>extract_sbom</code> reads the
   <code>apk</code>/<code>dpkg</code> databases (and Python requirements) straight from layers in the CAS without
   running the image; <code>advisories_from_osv</code> ingests OSV feeds.</li>

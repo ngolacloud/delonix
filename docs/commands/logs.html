@@ -469,7 +469,8 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="../commands/migrate.html">delonix migrate</a>
 <a href="../commands/stack.html">delonix stack</a>
 <a href="../commands/compose.html">delonix compose</a>
-<a href="../commands/gitops.html">delonix gitops</a></details>
+<a href="../commands/gitops.html">delonix gitops</a>
+<a href="../commands/pipeline.html">delonix pipeline</a></details>
 <details><summary><span class='lang-pt'>Recursos</span><span class='lang-en'>Resources</span><span class='chev' aria-hidden='true'></span></summary><a href="../commands/get.html">delonix get</a>
 <a href="../commands/describe.html">delonix describe</a>
 <a href="../commands/delete.html">delonix delete</a></details>
@@ -515,13 +516,13 @@ Options:
   -f, --follow
           Follow the log continuously (exits when the container stops)
 
-      --tail &lt;TAIL&gt;
-          Show only the last N lines. Requires the container to have been run with `--log-cri` (per-line timestamps needed to find &quot;the last N&quot; — see `--timestamps`&#x27;s doc for why)
+      --tail &lt;N&gt;
+          Show only the last N lines. Works on either log format
 
-      --since &lt;SINCE&gt;
-          Show only lines at or after this Unix timestamp (seconds). Same `--log-cri` requirement as `--tail`
+      --since &lt;WHEN&gt;
+          Show only lines at or after this point: a duration back from now (`30s`, `5m`, `2h`, `3d`, `1h30m`), a UTC instant (`2026-12-15`, `2026-12-15T10:00:00Z`) or Unix seconds (`1700000000`). Requires the container to have been run with `--log-cri` — a plain log carries no per-line timestamp to compare against
 
-      --timestamps
+  -t, --timestamps
           Prefix each line with its RFC3339 timestamp. Only available for containers run with `--log-cri` (`container run --log-cri`) — the plain log format is raw bytes with no per-line timestamp to show; a container without it gets a clear error naming the flag, not a silently-blank column
 
   -h, --help
@@ -534,8 +535,14 @@ EXAMPLES:
   # follow it live
   delonix logs -f web
 
-  # the last 50 lines with timestamps (needs --log-cri at run time)
-  delonix logs --tail 50 --timestamps web
+  # the last 50 lines, any container
+  delonix logs --tail 50 web
+
+  # what it wrote in the last five minutes (needs --log-cri at run time)
+  delonix logs --since 5m web
+
+  # with each line&#x27;s timestamp (needs --log-cri at run time)
+  delonix logs --tail 50 -t web
 
 SEE ALSO:
   delonix ps · delonix exec · delonix container logs

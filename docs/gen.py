@@ -228,6 +228,7 @@ SOURCE_FILES = {
     "explain": "schema.rs",
     "init": "init.rs",
     "gitops": "gitops.rs",
+    "pipeline": "pipeline.rs",
     "backup": "rbackup.rs",
 }
 SOURCE_BASE_URL = (
@@ -1413,6 +1414,24 @@ um namespace que não é o da fonte.""",
             ('Deixar o próximo disparo obter outra vez', 'delonix gitops resume production -n production'),
         ],
     },
+    "pipeline": {
+        "title": "delonix pipeline",
+        "tagline": "Pipelines (ADR-0137): correr uma agora, estado, suspender e retomar.",
+        "intro": """Uma pipeline declara-se com <code>kind: Pipeline</code> e <code>stack apply</code>, que arma um temporizador
+systemd (<code>delonix-pipeline-&lt;ns&gt;.&lt;nome&gt;.timer</code>): a cada <code>interval</code> dispara UMA passagem,
+<code>pipeline run --if-moved</code>, que obtém o ref e sai logo se a última corrida já correu esse commit. Entre dois
+disparos não fica nada a correr nem nada à escuta. <code>pipeline run</code> faz o checkout da <code>source</code> para um workspace efémero, corre cada passo como um
+<code>kind: Job</code> com o nome <code>&lt;pipeline&gt;-&lt;corrida&gt;-&lt;passo&gt;</code>, pela ordem de <code>needs</code>,
+com o workspace em <code>/workspace</code>, regista a corrida e sai. Um passo cuja imagem, <code>run</code>, nomes de
+segredos e workspace de entrada não mudaram vem da cache. Uma pipeline nunca aplica: propõe a um GitOpsSource.""",
+        "subs": {},
+        "examples": [
+            ('Correr uma pipeline agora: os passos como Jobs, pela ordem de needs', 'delonix pipeline run web -n production'),
+            ('O temporizador de cada pipeline, e a última corrida', 'delonix pipeline status'),
+            ('Parar as corridas do temporizador durante um incidente, sem um commit', 'delonix pipeline suspend web -n production'),
+            ('Deixar o próximo disparo obter o ref outra vez', 'delonix pipeline resume web -n production'),
+        ],
+    },
     "system": {
         "title": "delonix system",
         "tagline": "O motor em si: events, info, df, prune, monitor, thermal.",
@@ -2069,7 +2088,7 @@ vault credentials), or an isolated, quota'd slice carved out of an already-exist
 (<code>--parent</code>).""",
     },
     "network": {
-        "tagline": "User networks: create, ls, inspect, rm, apply — bridge and overlay are physically realized.",
+        "tagline": "The networks and routes you declare: create, ls, inspect, rm, apply — bridge and overlay are physically realized.",
         "intro": """For the <code>bridge</code> and <code>overlay</code> drivers,
 <code>create</code> orchestrates both the declarative record (<code>NetworkStore</code>) AND the
 rootless physical plane together — <code>bridge</code> inside the holder's netns;
@@ -2077,7 +2096,10 @@ rootless physical plane together — <code>bridge</code> inside the holder's net
 <code>dlxvx&lt;vni&gt;</code> device enslaved to the bridge, FDB seeded with the peers), all
 achievable without host privilege. <code>macvlan</code>/<code>ipvlan</code> only get recorded in
 the store — <code>create</code> WARNS loudly that the network wasn't physically realized (they
-need <code>CAP_NET_ADMIN</code> in the host's init-netns, outside the rootless model).""",
+need <code>CAP_NET_ADMIN</code> in the host's init-netns, outside the rootless model).<br><br>
+Everything on this page has a <code>kind:</code> and a registry record. For the firewall, the
+proxy and the live dataplane — the plumbing that CARRIES these networks — see <code>net</code>
+(ADR-0023). The two groups are not an abbreviation of each other.""",
     },
     "stack": {
         "tagline": "Applies a whole manifest (delonix-manifest.yaml) — every Kind, in dependency order.",
@@ -2377,13 +2399,16 @@ public URL. The five service templates (nginx, haproxy, httpd, odoo, wordpress) 
 image and no chart.""",
     },
     "net": {
-        "tagline": "The low-level network plumbing — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.",
-        "intro": """Low-level network/infra plumbing: <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
+        "tagline": "The plumbing that carries the networks — netns, flow, ingress, egress, httproute, tunnel, l4guard, capture.",
+        "intro": """The plumbing that carries the networks: <code>netns</code>/<code>flow</code>/<code>ingress</code>/<code>egress</code>/
 <code>httproute</code>/<code>tunnel</code>/<code>l4guard</code>/<code>capture</code>. Each
 subgroup here has its own page (see the sidebar) — this is just the front door.<br><br>
-Not to be confused with <code>network</code> (no "net"): that is the Kind the client creates
-(bridge, overlay, subnet); this is what runs underneath — the per-container firewall, the netns
-holder, the L7 proxy, the edge rate limiter.""",
+Not to be confused with <code>network</code> (no "net"), and the line between them is not the
+three characters: it is RESOURCE versus PLUMBING (ADR-0023). Everything under
+<code>network</code> has a <code>kind:</code> and a registry record — a network, a route — and
+everything here is a verb against the live dataplane: the per-container firewall, the netns
+holder, the L7 proxy, the edge rate limiter. To declare a network or a route, see
+<code>network</code>.""",
     },
     "l4guard": {
         "tagline": "The inbound L4 DDoS guard — per-source connection rate and a concurrent cap.",
@@ -2569,6 +2594,16 @@ commit it names (<code>gitops status</code>). Whatever the repository says, the 
 Kinds RuntimePolicy, Secret and App, an Image with <code>build:</code>, a container asking for the
 host, a Volume beyond a plain local one, the source's own credential, another source, and a
 namespace other than the source's.""",
+    },
+    "pipeline": {
+        "tagline": "Pipelines (ADR-0137): run one now, status, suspend and resume.",
+        "intro": """A pipeline is declared with <code>kind: Pipeline</code> and <code>stack apply</code>, which arms a systemd
+timer (<code>delonix-pipeline-&lt;ns&gt;.&lt;name&gt;.timer</code>): every <code>interval</code> it fires ONE pass,
+<code>pipeline run --if-moved</code>, which fetches the ref and exits at once when the last run already ran that
+commit. Between two fires nothing is running and nothing is listening. <code>pipeline run</code> checks the <code>source</code> out into an ephemeral workspace, runs each step as a
+<code>kind: Job</code> named <code>&lt;pipeline&gt;-&lt;run&gt;-&lt;step&gt;</code> in <code>needs</code> order with the
+workspace at <code>/workspace</code>, records the run and exits. A step whose image, <code>run</code>, secret names and
+incoming workspace did not change comes from the cache. A pipeline never applies: it proposes to a GitOpsSource.""",
     },
     "api-resources": {
         "tagline": "Every Kind this engine serves: plural, shortnames, apiVersion and form.",
@@ -3444,6 +3479,12 @@ EXAMPLES_EN = {
         "The commit each source saw, the one applied, and why",
         "Stop the passes during an incident, without a commit",
         "Let the next fire fetch again",
+    ],
+    ("pipeline", None): [
+        "Run a pipeline now: its steps as Jobs, in needs order",
+        "Each pipeline's timer, and its last run",
+        "Stop the timer's runs during an incident, without a commit",
+        "Let the next fire fetch the ref again",
     ],
     ("httproute", None): [
         "Proxy state + active routes",
@@ -7927,7 +7968,22 @@ def _schema_type(node):
         return _schema_type(node["allOf"][0])
     if "enum" in node:
         vals = node["enum"]
-        return "enum(" + "|".join(str(v) for v in vals[:4]) + ("|…" if len(vals) > 4 else "") + ")"
+        # `null` and not Python's `None`: the set is read by someone writing
+        # YAML, and what they write for the empty member is `null`. An `Option`
+        # carries `null` in its published enum (schemars emits
+        # `"type": ["string","null"]`, and a validator wants enum and type to
+        # agree), so this member appears the moment a nullable field publishes
+        # its set — `str(None)` would print the name of a language nobody is
+        # writing here.
+        def member(v):
+            return "null" if v is None else str(v)
+
+        return (
+            "enum("
+            + "|".join(member(v) for v in vals[:4])
+            + ("|…" if len(vals) > 4 else "")
+            + ")"
+        )
     t = node.get("type")
     if t == "array":
         return f"array<{_schema_type(node.get('items', {}))}>"

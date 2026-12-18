@@ -136,6 +136,71 @@ pub enum SystemCmd {
         #[arg(short = 'o', long = "output", value_enum, default_value_t)]
         output: super::output::OutputFormat,
     },
+    /// Meter what this node's workloads actually consume (ADR-0129).
+    ///
+    /// A ceiling can then be set from evidence instead of from a guess.
+    ///
+    /// Writes one line per workload per pass into a bounded usage ledger under
+    /// the state root: CUMULATIVE counters, never rates, so the reader
+    /// differences two lines and a missed pass costs resolution and never
+    /// correctness. The engine keeps no history otherwise — `system regulate`
+    /// decides from the last sixty seconds on purpose, and sixty seconds
+    /// right-sizes a nightly batch job to its 03:00 footprint.
+    ///
+    /// Quantities only: core-seconds and byte-seconds leave here, a price never
+    /// enters. What that costs is for whatever runs above this engine.
+    ///
+    /// Prints the ledger's state and writes nothing unless `--sample` is given.
+    Finops {
+        /// Sample every running workload and append what it has consumed.
+        ///
+        /// Without it this command reports what the ledger already holds and
+        /// writes nothing. With it and WITHOUT `--once` it keeps sampling
+        /// every `--interval` seconds until interrupted, the way `system
+        /// regulate --apply` does; `--sample --once` is the single pass a
+        /// timer fires.
+        #[arg(long)]
+        sample: bool,
+        /// Hand an idle workload's share back to the pool, and give it back
+        /// the moment it works again (ADR-0129 D4).
+        ///
+        /// The two SOFT knobs the regulator uses: `cpu.weight`, which is a
+        /// share and not a ceiling, and `memory.high`, which slows and never
+        /// kills. The memory ceiling and the CPU ceiling are never touched.
+        ///
+        /// And it STOPS an idle workload that carries an activation endpoint,
+        /// which gives back its whole resident set; one without an endpoint is
+        /// never stopped, since nothing would start it again.
+        ///
+        /// Slow in, fast out: a squeeze needs an hour of ledger, a release
+        /// needs one interval of work. Shows the plan; `--apply` carries it
+        /// out.
+        #[arg(long)]
+        reclaim: bool,
+        /// Carry the reclaim plan out instead of only showing it.
+        #[arg(long)]
+        apply: bool,
+        /// One pass and exit, for a systemd timer or a cron.
+        #[arg(long)]
+        once: bool,
+        /// Seconds between passes when looping.
+        #[arg(long, default_value_t = 60)]
+        interval: u64,
+        /// Install a systemd timer that takes one sample every `--interval`
+        /// seconds, and exit.
+        ///
+        /// A timer and not a daemon, for the reason `system regulate` gives:
+        /// this engine is daemonless by design. What the timer fixes is that a
+        /// meter nobody starts meters nothing.
+        #[arg(long = "install-timer")]
+        install_timer: bool,
+        /// Remove the timer this command installed, and exit.
+        #[arg(long = "uninstall-timer")]
+        uninstall_timer: bool,
+        /// Output format: `table` (default) or `json` (ADR-0005).
+        #[arg(short = 'o', long = "output", value_enum, default_value_t)]
+        output: super::output::OutputFormat,
+    },
     /// Disk usage by area (images, containers, volumes, VM images).
     Df,
     /// Point-in-time capture of this node's whole state — `create` saves it
@@ -428,6 +493,24 @@ pub fn run(action: SystemCmd) -> Result<()> {
                 cmd_regulate_timer(install_timer, interval, floor)
             } else {
                 cmd_regulate(apply, once, interval, floor, output)
+            }
+        }
+        SystemCmd::Finops {
+            sample,
+            reclaim,
+            apply,
+            once,
+            interval,
+            install_timer,
+            uninstall_timer,
+            output,
+        } => {
+            if install_timer || uninstall_timer {
+                cmd_finops_timer(install_timer, interval)
+            } else if reclaim {
+                cmd_finops_reclaim(apply, output)
+            } else {
+                cmd_finops(sample, once, interval, output)
             }
         }
         SystemCmd::Virt { tune } => cmd_virt(tune),
@@ -1141,9 +1224,40 @@ fn human(b: u64) -> String {
 /// `Persistent=false` on purpose: a decision missed while the machine was off
 /// is not a decision worth catching up on — pressure from last week is not
 /// pressure.
-fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
-    let rootless = runtime::is_rootless();
-    let (dir, user_mode) = if rootless {
+/// One timer this engine installs: a `Type=oneshot` service plus the timer that
+/// fires it. Daemonless by design (guardrail #1) — a timer leaves nothing
+/// running between fires, which is the shape ADR-0021 established and
+/// `system regulate` first shipped.
+struct TimerUnit<'a> {
+    /// Unit stem: `delonix-<stem>.service` / `.timer`.
+    stem: &'a str,
+    /// The command that wrote it, quoted back in the file's own header.
+    written_by: &'a str,
+    /// The command that undoes it.
+    revert: &'a str,
+    service_description: &'a str,
+    timer_description: &'a str,
+    /// Everything after the executable on `ExecStart`.
+    exec_args: String,
+    /// Why a fire missed while the machine was off is not caught up on. A
+    /// sentence per unit, because the reason differs: contention from last week
+    /// is not contention, while a missed SAMPLE costs resolution and not
+    /// correctness.
+    persistent_rationale: &'a str,
+    /// Error context carried on an I/O failure (ADR-0043).
+    context: &'static str,
+}
+
+/// Where a unit of ours goes, and whether `systemctl` needs `--user`.
+///
+/// Rootless (the engine's normal mode) has no business writing to
+/// `/etc/systemd/system`, and could not: the unit goes under the invoking
+/// user's own `~/.config/systemd/user`, which is also the only place
+/// `systemctl --user` reads. Shared with the ACTIVATION units of ADR-0129 F5a,
+/// so the timer and the socket cannot land in different places on the same
+/// host.
+pub(crate) fn systemd_unit_dir() -> (std::path::PathBuf, bool) {
+    if runtime::is_rootless() {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
         (
             std::path::PathBuf::from(home).join(".config/systemd/user"),
@@ -1151,22 +1265,39 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
         )
     } else {
         (std::path::PathBuf::from("/etc/systemd/system"), false)
-    };
-    let service = dir.join("delonix-regulate.service");
-    let timer = dir.join("delonix-regulate.timer");
-    let systemctl = |args: &[&str]| -> bool {
-        let mut c = std::process::Command::new("systemctl");
-        if user_mode {
-            c.arg("--user");
-        }
-        c.args(args)
-            .status()
-            .map(|st| st.success())
-            .unwrap_or(false)
-    };
+    }
+}
+
+/// One `systemctl` call, in the scope [`systemd_unit_dir`] chose. `true` on a
+/// zero exit; a missing `systemctl` is a `false`, never a panic, because every
+/// caller has something to say when the units are written but not enabled.
+pub(crate) fn systemctl(user_mode: bool, args: &[&str]) -> bool {
+    let mut c = std::process::Command::new("systemctl");
+    if user_mode {
+        c.arg("--user");
+    }
+    c.args(args)
+        .status()
+        .map(|st| st.success())
+        .unwrap_or(false)
+}
+
+/// `--install-timer` / `--uninstall-timer`, for any [`TimerUnit`].
+///
+/// Shared by `system regulate` and `system finops` rather than written twice:
+/// the second copy was eighty lines that differed only in the unit name, two
+/// descriptions and the `ExecStart`, and
+/// `the_regulate_timer_units_are_unchanged` pins the text the regulator already
+/// shipped so sharing this cannot have moved it.
+fn install_timer_unit(unit: &TimerUnit<'_>, install: bool, interval: u64) -> Result<()> {
+    let (dir, user_mode) = systemd_unit_dir();
+    let timer_unit = format!("delonix-{}.timer", unit.stem);
+    let service = dir.join(format!("delonix-{}.service", unit.stem));
+    let timer = dir.join(&timer_unit);
+    let systemctl = |args: &[&str]| -> bool { systemctl(user_mode, args) };
 
     if !install {
-        systemctl(&["disable", "--now", "delonix-regulate.timer"]);
+        systemctl(&["disable", "--now", &timer_unit]);
         let gone = std::fs::remove_file(&timer).is_ok() | std::fs::remove_file(&service).is_ok();
         systemctl(&["daemon-reload"]);
         println!(
@@ -1184,53 +1315,25 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "delonix".into());
     std::fs::create_dir_all(&dir).map_err(|e| delonix_model::Error::Runtime {
-        context: "regulate timer",
+        context: unit.context,
         message: format!("{}: {e}", dir.display()),
     })?;
     let interval = interval.max(1);
-    std::fs::write(
-        &service,
-        format!(
-            "# Written by `delonix system regulate --install-timer`.\n\
-             # Revert: delonix system regulate --uninstall-timer\n\
-             [Unit]\n\
-             Description=Delonix resource regulator (one decision)\n\
-             \n\
-             [Service]\n\
-             Type=oneshot\n\
-             ExecStart={exe} system regulate --apply --once --floor {floor}\n"
-        ),
-    )
-    .map_err(|e| delonix_model::Error::Runtime {
-        context: "regulate timer",
-        message: format!("{}: {e}", service.display()),
+    std::fs::write(&service, service_unit_text(unit, &exe)).map_err(|e| {
+        delonix_model::Error::Runtime {
+            context: unit.context,
+            message: format!("{}: {e}", service.display()),
+        }
     })?;
-    std::fs::write(
-        &timer,
-        format!(
-            "# Written by `delonix system regulate --install-timer`.\n\
-             [Unit]\n\
-             Description=Delonix resource regulator every {interval}s\n\
-             \n\
-             [Timer]\n\
-             OnBootSec={interval}s\n\
-             OnUnitActiveSec={interval}s\n\
-             AccuracySec=1s\n\
-             # A decision missed while the machine was off is not worth catching\n\
-             # up on: pressure from last week is not pressure.\n\
-             Persistent=false\n\
-             \n\
-             [Install]\n\
-             WantedBy=timers.target\n"
-        ),
-    )
-    .map_err(|e| delonix_model::Error::Runtime {
-        context: "regulate timer",
-        message: format!("{}: {e}", timer.display()),
+    std::fs::write(&timer, timer_unit_text(unit, interval)).map_err(|e| {
+        delonix_model::Error::Runtime {
+            context: unit.context,
+            message: format!("{}: {e}", timer.display()),
+        }
     })?;
 
     systemctl(&["daemon-reload"]);
-    let started = systemctl(&["enable", "--now", "delonix-regulate.timer"]);
+    let started = systemctl(&["enable", "--now", &timer_unit]);
     println!(
         "{}",
         super::po::tf(
@@ -1248,6 +1351,597 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// PURE, so the units can be asserted on without writing anything.
+fn service_unit_text(unit: &TimerUnit<'_>, exe: &str) -> String {
+    let TimerUnit {
+        written_by,
+        revert,
+        service_description,
+        exec_args,
+        ..
+    } = unit;
+    format!(
+        "# Written by `{written_by}`.\n\
+         # Revert: {revert}\n\
+         [Unit]\n\
+         Description={service_description}\n\
+         \n\
+         [Service]\n\
+         Type=oneshot\n\
+         ExecStart={exe} {exec_args}\n"
+    )
+}
+
+/// PURE, for the same reason as [`service_unit_text`].
+fn timer_unit_text(unit: &TimerUnit<'_>, interval: u64) -> String {
+    let TimerUnit {
+        written_by,
+        timer_description,
+        persistent_rationale,
+        ..
+    } = unit;
+    format!(
+        "# Written by `{written_by}`.\n\
+         [Unit]\n\
+         Description={timer_description} every {interval}s\n\
+         \n\
+         [Timer]\n\
+         OnBootSec={interval}s\n\
+         OnUnitActiveSec={interval}s\n\
+         AccuracySec=1s\n\
+         {persistent_rationale}\n\
+         Persistent=false\n\
+         \n\
+         [Install]\n\
+         WantedBy=timers.target\n"
+    )
+}
+
+fn cmd_finops_timer(install: bool, interval: u64) -> Result<()> {
+    install_timer_unit(
+        &TimerUnit {
+            stem: "finops",
+            written_by: "delonix system finops --install-timer",
+            revert: "delonix system finops --uninstall-timer",
+            service_description: "Delonix usage meter (one sample)",
+            timer_description: "Delonix usage meter",
+            exec_args: "system finops --sample --once".to_string(),
+            // Deliberately different from the regulator's: a sample missed while
+            // the machine was off is not worth catching up on either, but for
+            // the opposite reason — the counters are cumulative, so the next
+            // sample still accounts for everything that happened. Nothing is
+            // lost but resolution.
+            persistent_rationale:
+                "# A sample missed while the machine was off needs no catching up:\n\
+                 # the counters are cumulative, so the next pass still accounts\n\
+                 # for the whole gap — only the resolution inside it is lost.",
+            context: "finops timer",
+        },
+        install,
+        interval,
+    )
+}
+
+/// `system finops [--sample] [--once]`.
+///
+/// The read path and the write path in one verb on purpose: an operator asking
+/// "what has this node been using" and a timer taking a sample want the same
+/// ledger, and a separate read command would be a second place to teach about
+/// the same file.
+fn cmd_finops(
+    sample: bool,
+    once: bool,
+    interval: u64,
+    output: super::output::OutputFormat,
+) -> Result<()> {
+    let root = state_root();
+    let output = super::config::resolve_output(&root, output);
+    let json = output == super::output::OutputFormat::Json;
+    let (max_samples, retention_days) = super::config::finops_bounds(&root);
+    // Only the writing mode loops. A report has nothing to wait for: the ledger
+    // changes when a pass writes and at no other time, so repeating it would
+    // reprint identical lines every interval — measured doing exactly that
+    // while building this (2026-12-13). `--once` is how a timer asks the
+    // writing mode for the single pass it fires.
+    let repeat = sample && !once;
+
+    loop {
+        let (_, store) = open_stores()?;
+        let all = store.list()?;
+        // Sweeping is a WRITE, and it belongs to the pass that writes: a report
+        // asked for nothing to be deleted. A workload removed between two
+        // passes would otherwise leave a ledger nobody ever comes back for —
+        // the same sweep the regulator does for its memos.
+        let swept = if sample {
+            let live: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
+            delonix_linux::finops::forget_gone(&root, &live)
+        } else {
+            0
+        };
+
+        let now = delonix_node::now_unix();
+        let mut sampled = 0usize;
+        if sample {
+            for c in all.iter().filter(|c| c.pid.is_some()) {
+                let s = delonix_linux::finops::observe(c, now);
+                delonix_linux::finops::append(&root, &c.id, &s, max_samples)?;
+                sampled += 1;
+            }
+            // Retention is enforced by the pass that writes, not by a command
+            // somebody has to remember: `0` days keeps nothing, which is the off
+            // switch for an operator who wants no ledger at all.
+            let horizon = now.saturating_sub(retention_days.saturating_mul(86_400));
+            delonix_linux::finops::retain_since(&root, horizon)?;
+        }
+
+        let rows = delonix_linux::finops::rows(&root, &all);
+        // The findings come from the SAME ledger the rows print, and from a
+        // pure function over it (ADR-0129 D3): the evidence and the verdict
+        // reach the operator together, because a recommendation whose numbers
+        // nobody can see is one they have to take on faith.
+        let windows = delonix_linux::finops_advice::collect(&root, &all);
+        let findings = delonix_linux::finops_advice::advise(&windows);
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "schema": "delonix.finops.ledger/v1",
+                    "at_unix": now,
+                    "counters": "cumulative; two samples give a quantity, one gives nothing",
+                    "max_samples": max_samples,
+                    "retention_days": retention_days,
+                    "sampled_now": sampled,
+                    "forgotten": swept,
+                    "workloads": rows,
+                    "findings": findings.iter().map(|f| serde_json::json!({
+                        "id": f.id,
+                        "subject": f.subject,
+                        "severity": f.severity.as_str(),
+                        "class": f.class.as_str(),
+                        "gates": f.class.gates(),
+                        // English here, always, for the reason `system
+                        // resources` gives: a machine consumer that has to
+                        // guess the locale of a field breaks when somebody's
+                        // shell changes. The stable `id` is the key.
+                        "finding": f.finding.render(),
+                        "action": f.action.as_ref().map(|a| a.render()),
+                    })).collect::<Vec<_>>(),
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            print_finops_table(&rows, sampled, max_samples, retention_days);
+            print_finops_findings(&findings);
+        }
+
+        if !repeat {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(interval.max(1)));
+    }
+}
+
+/// Hand idle shares back to the pool, and give them back the moment the
+/// workload works again (ADR-0129 D4).
+///
+/// Reads the SAME ledger `--sample` writes and turns no knob the regulator does
+/// not already turn. The window that earns a squeeze comes from
+/// `finops_advice`, so the operator can see the evidence for a reclaim by
+/// running the plain command — there is no second, hidden verdict.
+fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Result<()> {
+    use delonix_linux::{finops_advice, finops_reclaim, regulate};
+
+    let root = state_root();
+    let output = super::config::resolve_output(&root, output);
+    let json = output == super::output::OutputFormat::Json;
+
+    let (_, store) = open_stores()?;
+    let running: Vec<_> = store
+        .list()?
+        .into_iter()
+        .filter(|c| c.pid.is_some())
+        .collect();
+    let live: Vec<String> = running.iter().map(|c| c.id.clone()).collect();
+    let swept = finops_reclaim::forget_gone(&root, &live);
+
+    // A ZERO window on purpose. The regulator samples for a second because it
+    // ranks workloads by `cpu_share_pct`; reclaim does not rank anything — it
+    // needs the live knob values and `memory.current`, and its idle verdict
+    // comes from an hour of ledger, which no one-second window could ever see.
+    let mut workloads = regulate::sample(&running, std::time::Duration::ZERO);
+    for w in &mut workloads {
+        w.original_weight = regulate::recorded_original(&root, &w.id);
+        w.memory_regulated = regulate::memory_is_regulated(&root, &w.id);
+    }
+
+    let windows = finops_advice::collect(&root, &running);
+    let candidates: Vec<finops_reclaim::Candidate> = workloads
+        .iter()
+        .map(|w| {
+            let window = windows.iter().find(|x| x.id == w.id);
+            finops_reclaim::Candidate {
+                workload: w.clone(),
+                // Slow in: the squeeze is earned by `DLX-FIN-006`, which only
+                // fires once `earns_a_verdict` is true — an hour of ledger and
+                // ten intervals of it.
+                idle_over_the_window: window
+                    .map(|x| {
+                        finops_advice::advise_one(x)
+                            .iter()
+                            .any(|a| a.id == "DLX-FIN-006")
+                    })
+                    .unwrap_or(false),
+                // Fast out: one clean interval of work is enough, and it is
+                // read from the newest pair of samples alone.
+                working_now: window
+                    .and_then(|x| finops_advice::latest_rate(&x.samples))
+                    .map(|cores| cores > finops_advice::IDLE_CORES)
+                    .unwrap_or(false),
+                declared_memory: window.and_then(|x| x.declared_memory),
+                // THE opt-in, read from the record and from nowhere else
+                // (ADR-0129 F5b): a workload with no activation endpoint has
+                // nothing to start it again, so nothing may stop it.
+                activation_public: running
+                    .iter()
+                    .find(|c| c.id == w.id)
+                    .and_then(|c| c.activation_public.clone()),
+            }
+        })
+        .collect();
+
+    // Planned BEFORE the knobs, and whatever it claims is then taken OUT of the
+    // knob plan: squeezing a cgroup that is about to disappear is work for
+    // nothing, and it would leave a claim file behind on a workload the next
+    // pass can no longer see.
+    let hibernations = finops_reclaim::plan_hibernation(&candidates);
+    let sleeping: std::collections::BTreeSet<&str> =
+        hibernations.iter().map(|h| h.id.as_str()).collect();
+    let knob_candidates: Vec<finops_reclaim::Candidate> = candidates
+        .iter()
+        .filter(|c| !sleeping.contains(c.workload.id.as_str()))
+        .cloned()
+        .collect();
+
+    let actions = finops_reclaim::plan(&root, &knob_candidates);
+    let mut done = Vec::new();
+    for a in &actions {
+        let Some(w) = workloads.iter().find(|w| w.id == a.id()) else {
+            continue;
+        };
+        if apply {
+            match finops_reclaim::apply(&root, w, a) {
+                Ok(()) => {
+                    delonix_node::events::emit(
+                        &root,
+                        "finops",
+                        &format!("{} {}", a.verb(), a.knob().as_str()),
+                        &w.id,
+                        &w.name,
+                        Some(a.reason()),
+                    );
+                    done.push((a, true));
+                }
+                Err(e) => {
+                    eprintln!("delonix: could not {} {}: {e}", a.verb(), w.name);
+                    done.push((a, false));
+                }
+            }
+        } else {
+            done.push((a, false));
+        }
+    }
+
+    let mut slept: Vec<(&finops_reclaim::Hibernation, bool)> = Vec::new();
+    for h in &hibernations {
+        if !apply {
+            slept.push((h, false));
+            continue;
+        }
+        // Through the engine's own stop, with the workload's OWN grace period:
+        // a hibernation is not a reason to kill a workload sooner than its
+        // operator said it may take to shut down. `stop_container` and not
+        // `cmd_stop` because this command may be printing a JSON document.
+        let grace = running
+            .iter()
+            .find(|c| c.id == h.id)
+            .and_then(|c| c.stop_timeout)
+            .unwrap_or(10);
+        match super::container::stop_container(&store, &h.id, grace) {
+            Ok(_) => {
+                // The stop is an event, and the activation is another
+                // (ADR-0129 F5c): two kinds of line in the same log, so an
+                // operator reading it afterwards can see a workload sleep and
+                // wake instead of inferring it from a gap.
+                delonix_node::events::emit(
+                    &root,
+                    "finops",
+                    "hibernate",
+                    &h.id,
+                    &h.name,
+                    Some(&h.reason),
+                );
+                slept.push((h, true));
+            }
+            Err(e) => {
+                eprintln!("delonix: could not stop {}: {e}", h.name);
+                slept.push((h, false));
+            }
+        }
+    }
+
+    if json {
+        let doc = serde_json::json!({
+            "schema": "delonix.finops.reclaim/v1",
+            "applied": apply,
+            "forgotten": swept,
+            "knobs": ["cpu.weight", "memory.high"],
+            "workloads": candidates.iter().map(|c| serde_json::json!({
+                "id": c.workload.id,
+                "name": c.workload.name,
+                "cpu_weight": c.workload.cpu_weight,
+                "memory_current": c.workload.memory_current,
+                "memory_high": c.workload.memory_high,
+                "declared_memory": c.declared_memory,
+                "idle_over_the_window": c.idle_over_the_window,
+                "working_now": c.working_now,
+                "activation_public": c.activation_public,
+                "finops_holds_cpu": finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::CpuWeight),
+                "finops_holds_memory": finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::MemoryHigh),
+                "regulator_holds_cpu": c.workload.original_weight.is_some(),
+                "regulator_holds_memory": c.workload.memory_regulated,
+            })).collect::<Vec<_>>(),
+            "actions": done.iter().map(|(a, ok)| match a {
+                regulate::Action::Throttle { id, name, knob, from, to, reason } => serde_json::json!({
+                    "action": "squeeze", "id": id, "name": name, "knob": knob.as_str(),
+                    "from": from, "to": to, "reason": reason, "applied": ok,
+                }),
+                regulate::Action::Restore { id, name, knob, to, reason } => serde_json::json!({
+                    "action": "release", "id": id, "name": name, "knob": knob.as_str(),
+                    "to": to, "reason": reason, "applied": ok,
+                }),
+            }).collect::<Vec<_>>(),
+            // Its own key, not an `actions` entry: those two turn a SOFT knob
+            // that cannot kill anything, and a stop is a different kind of act.
+            // An agent reading `actions` must not find a stop among them.
+            "hibernations": slept.iter().map(|(h, ok)| serde_json::json!({
+                "action": "hibernate", "id": h.id, "name": h.name,
+                "public": h.public, "gives_back_bytes": h.gives_back,
+                "reason": h.reason, "applied": ok,
+            })).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
+        return Ok(());
+    }
+
+    if candidates.is_empty() {
+        println!("{}", super::po::t("no workloads on this node to meter"));
+        return Ok(());
+    }
+    for c in &candidates {
+        let held = match (
+            finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::CpuWeight),
+            finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::MemoryHigh),
+        ) {
+            (false, false) => String::new(),
+            (cpu, mem) => {
+                let mut which = Vec::new();
+                if cpu {
+                    which.push("cpu.weight");
+                }
+                if mem {
+                    which.push("memory.high");
+                }
+                format!("  [{}]", which.join(" "))
+            }
+        };
+        println!(
+            "  {:<22}cpu.weight {:<5}{:>9} mem  {}{}",
+            c.workload.name,
+            c.workload.cpu_weight,
+            human(c.workload.memory_current),
+            if c.working_now {
+                super::po::t("working")
+            } else if c.idle_over_the_window {
+                super::po::t("idle over the window")
+            } else {
+                super::po::t("no verdict yet")
+            },
+            held
+        );
+    }
+    if done.is_empty() && slept.is_empty() {
+        println!("  {}", super::po::t("nothing to do"));
+    }
+    // The SAME shape `system regulate` prints, deliberately: these are the same
+    // two knobs, turned for the opposite reason, and an operator reading both
+    // commands should not have to learn two layouts to compare them.
+    for (a, applied) in &done {
+        let knob = a.knob();
+        let show = |v: u64| match knob {
+            regulate::Knob::MemoryHigh if v == regulate::MEMORY_NO_LIMIT => "max".to_string(),
+            regulate::Knob::MemoryHigh => human(v),
+            regulate::Knob::CpuWeight => v.to_string(),
+        };
+        let (verb, target, reason) = match a {
+            regulate::Action::Throttle {
+                name,
+                from,
+                to,
+                reason,
+                ..
+            } => (
+                super::po::t("squeeze"),
+                format!("{name}: {} {} → {}", knob.as_str(), show(*from), show(*to)),
+                reason,
+            ),
+            regulate::Action::Restore {
+                name, to, reason, ..
+            } => (
+                super::po::t("release"),
+                format!("{name}: {} → {}", knob.as_str(), show(*to)),
+                reason,
+            ),
+        };
+        let mark = if *applied {
+            super::po::t("applied now")
+        } else if apply {
+            super::po::t("FAILED")
+        } else {
+            super::po::t("would apply (use --apply)")
+        };
+        println!("  {verb} {target}  [{mark}]");
+        println!("    {reason}");
+    }
+    for (h, applied) in &slept {
+        let mark = if *applied {
+            super::po::t("applied now")
+        } else if apply {
+            super::po::t("FAILED")
+        } else {
+            super::po::t("would apply (use --apply)")
+        };
+        // What it gives back and what wakes it, on the line that proposes it:
+        // a stop whose undo is not named reads as an outage, not a saving.
+        println!(
+            "  {} {}  [{mark}]",
+            super::po::t("hibernate"),
+            super::po::tf(
+                "{name}: stop it, {amount} back, woken by {public}",
+                &[
+                    ("name", &h.name),
+                    ("amount", &human(h.gives_back)),
+                    ("public", &h.public)
+                ]
+            )
+        );
+        println!("    {}", h.reason);
+    }
+    Ok(())
+}
+
+/// The table a human reads.
+///
+/// No `(s)`, no bare zeros and no sentence dumped into a column: the elegance of
+/// the output is a feature of this product, not decoration. A count of nothing
+/// prints `-`, the long reason lives in the JSON, and the table carries a short
+/// word for it.
+/// The verdicts, under the evidence. Silence when there is nothing to say: a
+/// right-sized node prints its rows and stops, and an empty «findings» header
+/// is the kind of zero the house style refuses.
+fn print_finops_findings(findings: &[delonix_linux::resource_advice::Advice]) {
+    if findings.is_empty() {
+        return;
+    }
+    println!();
+    println!("{}", super::po::t("findings"));
+    for f in findings {
+        println!("  {:<14}{:<9}{}", f.id, f.subject, say(&f.finding));
+        if let Some(a) = &f.action {
+            println!("  {:<14}{:<9}→ {}", "", "", say(a));
+        }
+    }
+}
+
+fn print_finops_table(
+    rows: &[serde_json::Value],
+    sampled: usize,
+    max_samples: usize,
+    retention_days: u64,
+) {
+    if rows.is_empty() {
+        println!("{}", super::po::t("no workloads on this node to meter"));
+        return;
+    }
+    println!(
+        "{:<24} {:>8} {:>10} {:>14}  {}",
+        super::po::t("WORKLOAD"),
+        super::po::t("SAMPLES"),
+        super::po::t("WINDOW"),
+        super::po::t("CORE-SECONDS"),
+        super::po::t("WHY NOT"),
+    );
+    for row in rows {
+        let name = row["name"].as_str().unwrap_or("?");
+        let samples = row["samples"].as_u64().unwrap_or(0);
+        let samples = if samples == 0 {
+            "-".to_string()
+        } else {
+            samples.to_string()
+        };
+        // The SAME label the findings use. Printing `3600s` here and «1.0h»
+        // six lines below, for the one window, is the kind of seam that makes
+        // a reader check whether they are even the same number.
+        let window = row
+            .get("window_seconds")
+            .and_then(serde_json::Value::as_u64)
+            .map(delonix_linux::finops_advice::window_label)
+            .unwrap_or_else(|| "-".to_string());
+        let cores = row
+            .get("core_seconds")
+            .and_then(serde_json::Value::as_f64)
+            .map(|c| format!("{c:.1}"))
+            .unwrap_or_else(|| "-".to_string());
+        // The short form of whatever `unmeasured` says at length in the JSON.
+        let why = match row.get("unmeasured").and_then(serde_json::Value::as_str) {
+            Some(text) if text.starts_with("the workload restarted") => {
+                super::po::t("restarted in window")
+            }
+            Some(text) if text.starts_with("not running") => super::po::t("not running"),
+            // Zero samples and one sample are different facts: «needs a second
+            // sample» about a workload with none says a first one exists.
+            Some(text) if text.starts_with("never metered") => super::po::t("never metered"),
+            Some(_) => super::po::t("needs a second sample"),
+            None => "",
+        };
+        // `trim_end`: with nothing to explain the row must not carry the two
+        // spaces of an empty last column into the terminal.
+        println!(
+            "{}",
+            format!("{name:<24} {samples:>8} {window:>10} {cores:>14}  {why}").trim_end()
+        );
+    }
+    if sampled == 1 {
+        println!("{}", super::po::t("sampled one running workload"));
+    } else if sampled > 1 {
+        println!(
+            "{}",
+            super::po::tf(
+                "sampled {n} running workloads",
+                &[("n", &sampled.to_string())]
+            )
+        );
+    }
+    println!(
+        "{}",
+        super::po::tf(
+            "ledger: {max} samples per workload, {days} days",
+            &[
+                ("max", &max_samples.to_string()),
+                ("days", &retention_days.to_string())
+            ]
+        )
+    );
+}
+
+fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
+    install_timer_unit(
+        &TimerUnit {
+            stem: "regulate",
+            written_by: "delonix system regulate --install-timer",
+            revert: "delonix system regulate --uninstall-timer",
+            service_description: "Delonix resource regulator (one decision)",
+            timer_description: "Delonix resource regulator",
+            exec_args: format!("system regulate --apply --once --floor {floor}"),
+            persistent_rationale:
+                "# A decision missed while the machine was off is not worth catching\n\
+                 # up on: pressure from last week is not pressure.",
+            context: "regulate timer",
+        },
+        install,
+        interval,
+    )
 }
 
 /// `system regulate` — the deterministic half of resource management.
@@ -1284,6 +1978,10 @@ fn cmd_regulate(
         // would have removed its memo never comes. Swept here, every tick.
         let live: Vec<String> = running.iter().map(|c| c.id.clone()).collect();
         regulate::forget_gone(&root, &live);
+        // The other pass's claims are swept here too: whichever of the two runs
+        // on a timer, a claim on a workload that no longer exists is a claim on
+        // nothing, and only one of them may be installed.
+        delonix_linux::finops_reclaim::forget_gone(&root, &live);
 
         let mut workloads = regulate::sample(&running, window);
         for w in &mut workloads {
@@ -1297,6 +1995,56 @@ fn cmd_regulate(
         let (mem10, mem60) = regulate::stall("memory")
             .map(|p| (p.avg10, p.avg60))
             .unwrap_or((0.0, 0.0));
+        // THE ARBITER (ADR-0129 D4). The regulator memoises the value it
+        // FINDS as the original. If a FinOps squeeze got there first, it would
+        // bank the squeezed weight and its own restore would pin the workload
+        // to it forever — the claim is gone by then and nothing remembers the
+        // real value. So FinOps gives the knob back BEFORE anything is read for
+        // a throttle, and the regulator acts on the restored value.
+        //
+        // Only at the high-water mark, which is the only moment `plan_cpu` and
+        // `plan_memory` WRITE a throttle and therefore the only moment the
+        // defect can happen. Releasing on a calm host would undo the whole
+        // point of the reclaim pass, every tick.
+        let mut yields = Vec::new();
+        if avg10 >= regulate::HIGH_WATER || mem10 >= regulate::HIGH_WATER {
+            yields = delonix_linux::finops_reclaim::yield_to_regulator(&root, &workloads);
+            for a in &yields {
+                let Some(w) = workloads.iter().find(|w| w.id == a.id()) else {
+                    continue;
+                };
+                if apply {
+                    if let Err(e) = delonix_linux::finops_reclaim::apply(&root, w, a) {
+                        eprintln!("delonix: could not hand {} back: {e}", w.name);
+                        continue;
+                    }
+                    delonix_node::events::emit(
+                        &root,
+                        "finops",
+                        &format!("yield {}", a.knob().as_str()),
+                        &w.id,
+                        &w.name,
+                        Some(a.reason()),
+                    );
+                }
+            }
+            // In memory too, and in BOTH modes: a dry run that planned from the
+            // squeezed values would preview a decision the real pass would
+            // never take.
+            for a in &yields {
+                if let Some(w) = workloads.iter_mut().find(|w| w.id == a.id()) {
+                    match a.knob() {
+                        regulate::Knob::CpuWeight => {
+                            if let regulate::Action::Restore { to, .. } = a {
+                                w.cpu_weight = *to;
+                            }
+                        }
+                        regulate::Knob::MemoryHigh => w.memory_high = None,
+                    }
+                }
+            }
+        }
+
         // Two resources, two decisions, and never the same workload blamed for
         // both by accident: the biggest CPU consumer is rarely the biggest
         // memory holder.
@@ -1336,6 +2084,9 @@ fn cmd_regulate(
         if json {
             let doc = serde_json::json!({
                 "applied": apply,
+                "finops_yielded": yields.iter().map(|a| serde_json::json!({
+                    "id": a.id(), "knob": a.knob().as_str(), "reason": a.reason(),
+                })).collect::<Vec<_>>(),
                 "cpu_stall": { "avg10": avg10, "avg60": avg60 },
                 "memory_stall": { "avg10": mem10, "avg60": mem60 },
                 "workloads": workloads.iter().map(|w| serde_json::json!({
@@ -1374,6 +2125,25 @@ fn cmd_regulate(
                     ]
                 )
             );
+            for a in &yields {
+                println!(
+                    "  {}",
+                    super::po::tf(
+                        "finops handed {knob} of {name} back before this decision",
+                        &[
+                            ("knob", a.knob().as_str()),
+                            (
+                                "name",
+                                &workloads
+                                    .iter()
+                                    .find(|w| w.id == a.id())
+                                    .map(|w| w.name.clone())
+                                    .unwrap_or_default()
+                            ),
+                        ]
+                    )
+                );
+            }
             for w in &workloads {
                 println!(
                     "  {:<22}{:>6.1}% cpu  {:>9} mem  cpu.weight {}{}{}",
@@ -3360,6 +4130,82 @@ mod df_tests {
                 .filter(|r| !r.complete)
                 .map(|r| r.label.as_str())
                 .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// The text of the units `--install-timer` writes.
+///
+/// Promised by name in `install_timer_unit`'s own doc comment since ADR-0129
+/// F1 — and NOT WRITTEN until F5a, which is the whole reason that promise is
+/// worth keeping in a test and not in prose: the sharing it justifies (the
+/// regulator's units and the meter's, from one writer) is exactly the change
+/// that could have moved the regulator's text without anyone noticing.
+#[cfg(test)]
+mod timer_unit_text_tests {
+    use super::*;
+
+    fn regulate_unit(floor: u64) -> TimerUnit<'static> {
+        TimerUnit {
+            stem: "regulate",
+            written_by: "delonix system regulate --install-timer",
+            revert: "delonix system regulate --uninstall-timer",
+            service_description: "Delonix resource regulator (one decision)",
+            timer_description: "Delonix resource regulator",
+            exec_args: format!("system regulate --apply --once --floor {floor}"),
+            persistent_rationale:
+                "# A decision missed while the machine was off is not worth catching\n\
+                 # up on: pressure from last week is not pressure.",
+            context: "regulate timer",
+        }
+    }
+
+    #[test]
+    fn the_regulate_timer_units_are_unchanged() {
+        assert_eq!(
+            service_unit_text(&regulate_unit(128), "/usr/local/bin/delonix"),
+            "# Written by `delonix system regulate --install-timer`.\n\
+             # Revert: delonix system regulate --uninstall-timer\n\
+             [Unit]\n\
+             Description=Delonix resource regulator (one decision)\n\
+             \n\
+             [Service]\n\
+             Type=oneshot\n\
+             ExecStart=/usr/local/bin/delonix system regulate --apply --once --floor 128\n"
+        );
+        assert_eq!(
+            timer_unit_text(&regulate_unit(128), 60),
+            "# Written by `delonix system regulate --install-timer`.\n\
+             [Unit]\n\
+             Description=Delonix resource regulator every 60s\n\
+             \n\
+             [Timer]\n\
+             OnBootSec=60s\n\
+             OnUnitActiveSec=60s\n\
+             AccuracySec=1s\n\
+             # A decision missed while the machine was off is not worth catching\n\
+             # up on: pressure from last week is not pressure.\n\
+             Persistent=false\n\
+             \n\
+             [Install]\n\
+             WantedBy=timers.target\n"
+        );
+    }
+
+    /// `--apply` is the regulator's LICENCE TO WRITE, and `--once` is what
+    /// stops a timer's own service from looping forever beside the next fire.
+    /// Both live in `exec_args`, far from the text above, so they are asserted
+    /// where the unit actually carries them.
+    #[test]
+    fn the_timer_service_runs_once_and_is_allowed_to_write() {
+        let text = service_unit_text(&regulate_unit(256), "delonix");
+        let exec = text
+            .lines()
+            .find(|l| l.starts_with("ExecStart="))
+            .expect("the service has an ExecStart");
+        assert_eq!(
+            exec,
+            "ExecStart=delonix system regulate --apply --once --floor 256"
         );
     }
 }

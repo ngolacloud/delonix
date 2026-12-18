@@ -1,7 +1,8 @@
 # ADR-0023: `network` and `net` stay two groups, and the line between them is the RESOURCE/PLUMBING one
 
-**Status: Accepted (2026-08-25).** A naming decision, not an implementation one. What it costs is
-one alias and two `--help` sentences.
+**Status: Accepted (2026-08-25), BUILT 2026-12-15.** A naming decision, not an implementation one.
+What it costs is one alias and two `--help` sentences, and both are in — see the addendum at the
+end.
 
 ## Decision taken
 
@@ -93,3 +94,37 @@ a bare "unrecognized subcommand" does not help with.
 - The `--help` of two groups changes, which means two `pt.po` entries.
 - The alias is the only new surface, and it points from the wrong guess to the right place rather
   than creating a second way to do the same thing.
+
+## Addendum — built (2026-12-15)
+
+Three and a half months `Accepted` and unbuilt, which for an ADR whose whole cost is two sentences
+is itself the finding: nothing blocked it, it just never came up. What landed:
+
+- **The two summaries**, so the groups read side by side in `delonix --help` rather than as an
+  abbreviation of one another:
+
+  ```
+  network          The networks and routes you declare: ls/create/rm/inspect/route
+  net              The plumbing that carries the networks: firewall, proxy, tunnels, namespaces
+  ```
+
+  The cross-reference each way lives in the long `--help` (the body of the doc comment), which is
+  what `delonix network --help` and `delonix net --help` print — the two places a confused person
+  actually looks. The RESOURCE-versus-PLUMBING rule is spelled out there rather than implied.
+
+- **The alias, HIDDEN.** `delonix net network …` reaches `delonix network` (measured: identical
+  output). Hidden for the reason this ADR gives itself — an advertised entry would be «a second way
+  to do the same thing» — and for the reason the Docker/Podman shims in `main.rs` are hidden, in
+  their own words: «so they never advertise a feature that is not here, but still reachable so a
+  ported script meets an ACTIONABLE error instead of the bare `unrecognized subcommand`». Being
+  hidden it adds no line to `scripts/cli_baseline.tsv`, so the parity surface is unchanged.
+
+Two things the build found that the ADR could not have known:
+
+- **The group list in the ADR is three months stale.** `net` has gained `capture` and lost `boot`
+  since 2026-08-25. Nothing was moved to fix that — the decision is about the LINE, not the
+  inventory — but a reader comparing the table above with `delonix net --help` should expect the
+  difference.
+- **The docs do not come from the binary.** `docs/gen.py` carries the group taglines and intros by
+  hand, so changing the `--help` regenerated nothing. The `net` page already had a cross-reference
+  (phrased by what it is NOT) and the `network` page had none; both now carry the decided rule.

@@ -1,0 +1,13 @@
+# Read by ceph-first-boot. An operator overrides any of these through
+# cloud-init, by writing this same file (see README.md).
+#
+# CEPH_OSD_DEVICES: space-separated block devices to hand to Ceph, e.g.
+# "/dev/vdb /dev/vdc". When set, the loop files below are NOT created.
+CEPH_OSD_DEVICES=""
+CEPH_OSD_LOOP_COUNT=3
+CEPH_OSD_LOOP_SIZE_GB=8
+# The address the monitor binds and publishes. Empty = the address of the
+# interface that carries the default route.
+CEPH_MON_IP=""
+# The port RGW serves S3 on.
+CEPH_RGW_PORT=80

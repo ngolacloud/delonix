@@ -649,6 +649,76 @@ the Rocky 9 cloud image's 937.7 MiB and 436 packages. Debian bookworm: 422.2 MiB
 
 `VmImage.distro` records the bootstrapped release (`debian/trixie`).
 
+**The layers, exported** (ADR-0126 D-P1, `vm image build --layered`): a `FROM scratch` last
+stage also writes its tree's layers beside the disk, in `<store>/<name>.layers/`, for
+`vm image push --layered <name> <destination>`:
+
+- One gzip'd OCI layer per layer of the tree, bottom first, named by digest, with `layers.json`
+  (digest, `diff_id`, size) and `config.json`, the v2 config: boot mode, filesystem, size, UUID,
+  root mode, the device nodes `DISK_SH` writes, the package family and whether the pull must
+  relabel.
+- An upper is packed by `delonix_oci::upper_layer`. overlayfs's whiteout (a `0:0` character
+  device) becomes `.wh.<name>`, an opaque directory gets `.wh..wh..opq`, and other attributes
+  (`security.capability`) travel as PAX records. An upper with `*.overlay.redirect` or
+  `metacopy` is refused, because its content lives in a lower layer. The same upper packs to the
+  same bytes: entries in name order, a gzip header with no time and no name.
+- A cache entry is packed once and kept in the entry (`layer.tar.gz`, `layer.json`), then
+  hard-linked into the image's directory. Rootless, the packing runs in the build's user
+  namespace (`__ovlrun layer`), where the subordinate owners read as the ids the image means.
+- The tail (identity reset, kernel hold, footprint) goes into the finish layer even when the
+  appliance runs it again on the disk: the layers must say what the disk says. Grub stays the
+  appliance's, because it writes a disk, not files.
+- `push --layered` sends the layers and the config. A layer the registry already holds is
+  answered by `HEAD` and not sent. It needs a destination: the official repositories keep the
+  single-disk format until `vm image pull` reads layers (D4, D-P2).
+- Measured on 2026-12-18 against a local `registry:2` with an Ubuntu 24.04 recipe (`BOOT
+  firmware`, one `RUN`): 8 layers, 7 of them cache entries. The first push uploaded the config and
+  the 8 layers. The second sent nothing: 9 `HEAD`s and the manifest. The same recipe with one
+  more `RUN` has 9 layers, 5 shared, and its push uploaded the config and its own 4 layers:
+  7.6 MiB of 333.6 MiB.
+
+
+**The layers, pulled** (ADR-0126 D-P2, `vm image pull`): the manifest decides the format. A
+v2 config is a layered image, which is assembled on this host. Anything else is the single disk,
+pulled as before, pinned to the digest of the manifest just read. The layered pull lives in
+`vmimage_layered.rs`:
+
+- Before any layer moves, it reads the config and checks every value that reaches a command
+  line or a script: size, UUID, root mode, boot, family, device nodes, cmdline and `diff_id`s.
+  It then refuses a host without the tools the assembly runs, with rc 69: e2fsprogs, sfdisk and
+  qemu-img; `mkfs.vfat` for `BOOT firmware`; libguestfs for grub and for the rpm relabel. A
+  rootless user with no subordinate id range is refused too.
+- A layer another image of the store holds (`<name>.layers/<hex>.tar.gz`, by name and size) is
+  linked from there and announced as already there. So is a kernel or initrd another image
+  boots (`*.vmlinuz`, `*.initrd`, by size). The download checks every digest either way.
+  Pulling the manifest digest an image already has fetches nothing and assembles nothing.
+- The layers are applied over one tree by `delonix_oci::flat_layer`. A whiteout removes, an
+  opaque marker removes what the layers below left, and owners, modes, times and extended
+  attributes are kept. Each uncompressed tar is hashed as it streams and checked against its
+  `diff_id`. Rootless, this runs in the build's user namespace (`__ovlrun unpack`).
+- The tree becomes the disk with the build's own `DISK_SH`: the same layout, the UUID and root
+  mode from the config, and the device nodes written by `debugfs`. The appliance runs only for
+  grub and for the relabel, as in the build. The layers stay in `<name>.layers/` for the next
+  image on the same base. An interrupted pull resumes from `<name>.layers.pull/`, which
+  `vm image rm` also removes.
+- Measured on 2026-12-18 against a local `registry:2`, with Debian trixie `BOOT direct` and a
+  second image that adds one `INSTALL`:
+  - The first image, on an empty root: 5 layers, assembled in 1 min 14 s (46.5 s applying,
+    15.4 s for the disk).
+  - The second image: 6 layers, 3 shared. Its pull fetched the config and its own 3 layers,
+    36 686 980 bytes of the 339 282 250 its tree holds. The kernel and the initrd came from the
+    first image.
+  - Pulling the first image into the store that had built it fetched only the config.
+  - The pulled disk booted on cloud-hypervisor and on libvirt with ADR-0110's checks:
+    cloud-init done, 0 failed units, an address, the root grown to 7.8G, and a fresh machine-id.
+    Its files are those of the disk the build made: 31 449 entries with the same owners, modes,
+    sizes and link targets, and `/usr` (24 065 files) has the same content hash.
+  - `BOOT firmware` (Debian trixie) and Rocky 9 (`BOOT direct`, relabelled in the pull) were
+    proven the same way. Their pulled disks booted on both backends with the same checks: the
+    firmware one through grub, and the Rocky one SELinux Enforcing with 0 AVC and nothing
+    unlabeled.
+  - A binary older than this change (0.2.1) **does not refuse** a layered tag. It stores the
+    first layer as the qcow2 and returns rc 0 (D4).
 In a `vm.yaml` the same build is `bootstrap:` beside `distro` + `release` (see *`vm.yaml`: the
 compose-style front end*).
 

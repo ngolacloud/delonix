@@ -1,16 +1,17 @@
 # ADR-0092 — A `shareProcessNamespace` pod needs a pause process as PID 1
 
-**Status:** Proposed — **IMPLEMENTED and PROVEN** (2026-11-08). The `critest` PodPID
+**Status:** **Accepted** (2026-12-16, by the owner) — **IMPLEMENTED and PROVEN** since
+2026-11-08. The `critest` PodPID
 passes on rootful-VM+CNI with the pause as PID 1; the suite rose to **102/103** (only
-`rshared` remains, ADR-0093). Awaiting owner GO for Acceptance. Identified and measured in
+`rshared` remains, ADR-0093). Identified and measured in
 the CRI conformance campaign that took `critest v1.36.0` from **84 → 102/103** on
 rootful-VM+CNI
 (`reports/cri-conformance-0.1.1/00-baseline-develop.md`). The PID-sharing path
 on root-CNI was already wired (unnumbered ADR in this campaign: `apply_shared_pid_rootful`
 in `lifecycle.rs`, which closed HostNetwork×2/HostIpc×2/portforward-host), but the
 **PodPID** spec failed for a distinct architectural reason described here — now
-**implemented and proven** (see "RESOLVED" at the end). Awaiting owner GO for Acceptance
-(adds a per-pod shared pause process + a persisted state field).
+**implemented and proven** (see "RESOLVED" at the end). What the Accept takes on is a per-pod
+shared pause process and a persisted state field.
 **Relates to:** ADR-0020 (pod envelope/semantics), ADR-0093 (`rshared`, the only
 spec remaining), `reports/cri-conformance-0.1.1/00-baseline-develop.md`.
 

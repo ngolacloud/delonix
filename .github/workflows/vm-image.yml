@@ -5,7 +5,22 @@
 #
 # MANUAL trigger (`workflow_dispatch`) — publishing the official image is an
 # explicit decision, not a side effect of every push. The Actions
-# `GITHUB_TOKEN` already carries `packages: write`, so no secrets are needed.
+# `GITHUB_TOKEN` already carries `packages: write`, so the PUSH needs no
+# secret of its own.
+#
+# What publishing DOES need is `VM_IMAGE_SIGNING_KEY` (ADR-0017): the golden is
+# signed with cosign right after the push, by the digest the push printed, so
+# `delonix vm image pull --verify <PEM>` has something to check. A run with
+# `publish: true` and no usable key stops in its first step, before the build.
+# The tag does go live a moment before its signature: if signing then fails
+# (the registry refusing the `.sig`), the run fails red and that tag stays
+# unsigned until a re-run signs it. The secret is an ECDSA P-256
+# private key in PKCS#8 PEM, which is what both of these produce:
+#
+#   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out vm-image-signing.key
+#   openssl pkey -in vm-image-signing.key -pubout > vm-image-signing.pub
+#
+# `.pub` is what operators pass to `--verify`; the run's summary prints it too.
 #
 # Note: `virt-customize` runs with delonix's `--offline` mode (it fetches the
 # k8s .deb packages on the host, verified, and installs them without network in
@@ -44,7 +59,7 @@ on:
         default: "trixie"
       rocky_release:
         description: "Rocky major version (used when distro=rocky, --no-k8s builds)"
-        default: "9"
+        default: "10"
       fedora_release:
         description: "Fedora release AND build (e.g. 42-1.1) — the build is not deduced from the version"
         default: "44-1.7"
@@ -72,6 +87,31 @@ jobs:
   binaries:
     runs-on: ubuntu-22.04
     steps:
+      # First, before ~10 minutes of cargo and the image build: the push makes
+      # the tag live BEFORE the signature exists, so a key that cannot sign
+      # would leave an unsigned golden published. And `image sign` given a key
+      # path that does not exist GENERATES a fresh key there — a signature
+      # from a key no operator holds. So the key is checked here, and checked
+      # for what `image sign` accepts (PKCS#8, P-256), not only for presence:
+      # a SEC1 `EC PRIVATE KEY` or a P-384 key would pass a presence test and
+      # fail only after the push.
+      - name: Publishing needs the signing key (ADR-0017)
+        if: ${{ inputs.publish }}
+        env:
+          VM_IMAGE_SIGNING_KEY: ${{ secrets.VM_IMAGE_SIGNING_KEY }}
+        run: |
+          if [ -z "$VM_IMAGE_SIGNING_KEY" ]; then
+            echo "::error::publish=true needs the VM_IMAGE_SIGNING_KEY secret (an ECDSA P-256 private key, PKCS#8 PEM — see the header of vm-image.yml). Set it, or run with publish=false to build and probe only."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/vm-image-signing.key"
+          trap 'rm -f "$key"' EXIT
+          ( umask 077 && printf '%s\n' "$VM_IMAGE_SIGNING_KEY" > "$key" )
+          if ! head -1 "$key" | grep -qx -- '-----BEGIN PRIVATE KEY-----' \
+             || ! openssl pkey -in "$key" -noout -text 2>/dev/null | grep -q 'NIST CURVE: P-256'; then
+            echo "::error::VM_IMAGE_SIGNING_KEY is not an ECDSA P-256 private key in PKCS#8 PEM (-----BEGIN PRIVATE KEY-----, curve P-256) — see the header of vm-image.yml for the command that makes one."
+            exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # The shared, pinned protoc, as `ci.yml` and `release.yml` use. The
       # runner's apt `protobuf-compiler` on ubuntu-22.04 is 3.12, which refuses
@@ -271,6 +311,7 @@ jobs:
           img="${DELONIX_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/delonix}/vm-images/$(echo '${{ steps.vars.outputs.tag }}' | tr ':' '_').qcow2"
           scripts/vm_boot_probe.sh "$img" both
       - name: Login to ghcr and push
+        id: push
         if: ${{ inputs.publish }}
         env:
           # A PAT with `write:packages` (GHCR_TOKEN secret) takes precedence;
@@ -282,11 +323,73 @@ jobs:
         run: |
           echo "${GHCR_TOKEN:-$GITHUB_TOKEN}" | ./target/release/delonix image login ghcr.io \
             -u "${{ github.actor }}" --password-stdin
-          ./target/release/delonix vm image push \
+          # `vm image push` prints the manifest digest on stdout, and only that
+          # (progress goes to stderr). It is what gets signed below.
+          digest=$(./target/release/delonix vm image push \
             "${{ steps.vars.outputs.tag }}" \
-            "${{ steps.vars.outputs.dest_repo }}:${{ steps.vars.outputs.dest_tag }}"
+            "${{ steps.vars.outputs.dest_repo }}:${{ steps.vars.outputs.dest_tag }}")
+          echo "$digest" | grep -qxE 'sha256:[0-9a-f]{64}' \
+            || { echo "::error::vm image push printed '$digest', not a manifest digest"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # ADR-0017: cosign, not the release's minisign. Signed BY DIGEST, the one
+      # this run's push printed — signing the tag would sign whatever the
+      # registry serves under it at this instant, which is exactly the party a
+      # signature exists not to trust. `--force`: re-publishing bytes that are
+      # already signed must not fail the run; the signature is re-issued by the
+      # same key. The private key lives in $RUNNER_TEMP for this step only.
+      - name: Sign the golden (cosign, ADR-0017)
+        if: ${{ inputs.publish }}
+        env:
+          VM_IMAGE_SIGNING_KEY: ${{ secrets.VM_IMAGE_SIGNING_KEY }}
+          SIGNED: ${{ steps.vars.outputs.dest_repo }}@${{ steps.push.outputs.digest }}
+        run: |
+          key="$RUNNER_TEMP/vm-image-signing.key"
+          trap 'rm -f "$key"' EXIT
+          ( umask 077 && printf '%s\n' "$VM_IMAGE_SIGNING_KEY" > "$key" )
+          # Writes the PUBLIC key next to the private one, as `.pub`.
+          ./target/release/delonix image sign "$SIGNED" --key "$key" --force
+      # The proof, against the artefact as published and through the TAG an
+      # operator pulls: the right key verifies the very digest that was pushed,
+      # and a key nobody signed with is refused with DX-1414. The second half
+      # is the one that matters — a check that accepted anything would pass the
+      # first. Any other failure (network, registry) fails the step as well: it
+      # is not the verdict it is looking for.
+      - name: Verify the published signature (right key accepts, another refuses)
+        if: ${{ inputs.publish }}
+        env:
+          PUBLISHED: ${{ steps.vars.outputs.dest_repo }}:${{ steps.vars.outputs.dest_tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          pub="$RUNNER_TEMP/vm-image-signing.pub"
+          out=$(./target/release/delonix image verify "$PUBLISHED" "$pub")
+          echo "$out"
+          case "$out" in
+            *"($DIGEST)"*) ;;
+            *) echo "::error::$PUBLISHED verified, but not as $DIGEST — the tag no longer points at what this run pushed"; exit 1 ;;
+          esac
+          openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
+            | openssl pkey -pubout > "$RUNNER_TEMP/not-the-signing-key.pub"
+          if out=$(./target/release/delonix image verify "$PUBLISHED" "$RUNNER_TEMP/not-the-signing-key.pub" 2>&1); then
+            echo "$out"
+            echo "::error::a key that signed nothing verified $PUBLISHED — the check accepts anything"
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -q 'DX-1414' \
+            || { echo "::error::a foreign key failed for another reason than DX-1414 (invalid signature)"; exit 1; }
       - name: Summary
         if: ${{ inputs.publish }}
+        env:
+          PUBLISHED: ${{ steps.vars.outputs.dest_repo }}:${{ steps.vars.outputs.dest_tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          echo "### Golden VM image published" >> "$GITHUB_STEP_SUMMARY"
-          echo "\`${{ steps.vars.outputs.dest_repo }}:${{ steps.vars.outputs.dest_tag }}\` — test with \`delonix vm pull\`." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Golden VM image published and signed"
+            echo "\`$PUBLISHED\` (\`$DIGEST\`) — test with \`delonix vm pull\`."
+            echo
+            echo "Signed with cosign (ADR-0017). Save this public key as \`vm-image-signing.pub\` and pull with \`delonix vm image pull --verify vm-image-signing.pub $PUBLISHED\`:"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/vm-image-signing.pub"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,35 @@
+{
+  "input": {
+    "declared_cpus": 2.0,
+    "declared_memory": 1073741824,
+    "first_at": null,
+    "last_at": null,
+    "running": true,
+    "samples": 0
+  },
+  "name": "never-sampled",
+  "truth": {
+    "derived": {
+      "cores_max": null,
+      "cores_p95": null,
+      "earns_a_verdict": false,
+      "intervals": 0,
+      "memory_max": null,
+      "memory_p95": null,
+      "resets": 0,
+      "window": "0m",
+      "window_seconds": 0
+    },
+    "findings": [
+      {
+        "action": "delonix system finops --install-timer (a meter nobody starts meters nothing)",
+        "class": "config",
+        "finding": "never-sampled is running and the ledger has no two samples to difference: nothing about its consumption can be said",
+        "gates": true,
+        "id": "DLX-FIN-005",
+        "severity": "info",
+        "subject": "ledger"
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "input": {
+    "declared_cpus": 1.0,
+    "declared_memory": 536870912,
+    "first_at": 1700000000,
+    "last_at": 1700003600,
+    "running": true,
+    "samples": 61
+  },
+  "name": "right-sized",
+  "truth": {
+    "derived": {
+      "cores_max": 0.6,
+      "cores_p95": 0.6,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 314572800,
+      "memory_p95": 314572800,
+      "resets": 0,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": []
+  }
+}

@@ -1,0 +1,171 @@
+# database.yaml — this project's PostgreSQL, declared instead of hand-run.
+#
+# ⚠️  NOT APPLYABLE YET. `kind: DatabaseServer`, `kind: Database` and
+#     `kind: DatabasePooler` are decided (ADR-0131, accepted 2026-12-14) and
+#     **not built**: the Kind catalog holds 36 Kinds and none of these three, so
+#     `delonix stack apply -f database.yaml` refuses the document today. This
+#     file ships now because the odoo template is the only one in this repo whose
+#     primary database is PostgreSQL, and because the shape is worth reviewing
+#     before the code exists rather than after. When the Kinds land, the commands
+#     below are the ones that apply it:
+#
+#       delonix stack apply -f database.yaml      # the server and the database
+#       delonix describe databaseservers __NAME__-pg
+#
+#     A major version change is deliberately not among them. Changing `version`
+#     from 16 to 17 is refused in place, because it is neither an edit nor a
+#     recreate but a procedure (`pg_upgrade`, or logical replication and a
+#     switchover); the engine will carry a separate command for it, and the
+#     refusal you get names that command when the day comes.
+#
+# What this replaces: the `db:` service in compose.yaml (`postgres:16`, the
+# `db-data` volume, `pg_isready -U odoo -d postgres`). Compose stays the way to
+# run the whole project on one machine; this document is how the database is
+# declared when it outlives the compose file — its storage, its backups and who
+# may connect.
+#
+# Two things measured in this template that shaped the document:
+#
+#   1. **Odoo creates its own database.** `.env.tmpl` keeps `POSTGRES_DB=postgres`
+#      and says so, and `config/odoo.conf` sets `db_name = __NAME__` with
+#      `list_db = False`. So the `kind: Database` below declares the database
+#      Odoo expects to find; with `list_db = True` (config/odoo-dev.conf) Odoo
+#      wants to create databases itself, and the `odoo` role then needs CREATEDB.
+#      **ADR-0131's `roles` block has no `createdb` field** — this template is the
+#      first case that needs one, and the field is deliberately NOT invented here.
+#   2. **Odoo 20 refuses PostgreSQL older than 16** (`MIN_PG_VERSION = 16`, quoted
+#      in compose.yaml), so `version` is pinned at 16 rather than left to drift.
+#
+# No `kind: DatabasePooler` is shipped. Odoo holds server-side cursors and session
+# state, and whether it tolerates transaction-mode pooling is not something this
+# repo has measured — so the template ships no guess. Add one deliberately, in
+# session mode, after measuring it.
+
+apiVersion: data.delonix.io/v1beta1
+kind: DatabaseServer
+metadata:
+  name: __NAME__-pg
+  labels:
+    app.delonix.io/owner: __NAME__
+    data.delonix.io/classification: pii     # Odoo holds partners, employees, payroll
+    data.delonix.io/criticality: tier-1
+spec:
+  driver: postgres
+  version: "16"                             # Odoo 20 refuses anything older;
+                                            # a major bump is a procedure, not an edit
+  backend: engine
+  mode: single                              # single | cluster | sharded
+
+  storage:
+    pool: data                              # kind: StoragePool — a NAME only (ADR-0067)
+    size: 50Gi                              # grow-only
+    # `wal: { pool: nvme, size: 10Gi }`     # a WAL on its own device, when there is one
+
+  access:
+    defaultPolicy: reject
+    tls: required
+    rules:
+      - { type: hostssl, databases: [__NAME__], roles: [odoo], from: pod-cidr, method: scram-sha-256 }
+      - { type: local,   databases: [all],      roles: [postgres], method: peer }
+
+  parameters:
+    # THE HOST THESE NUMBERS ASSUME: ~8GiB of RAM, dedicated to this database.
+    # It has to be written down because `kind: DatabaseServer` has no memory
+    # field — ADR-0131 declares version, topology, storage, parameters, roles,
+    # access and backup, and nothing that says how large the machine is. So a
+    # `shared_buffers` here is a number without a denominator unless the
+    # denominator is stated. Scale all of them together:
+    #
+    #   shared_buffers        ~25% of RAM
+    #   effective_cache_size  ~75% of RAM — a PLANNER HINT, not an allocation
+    #   work_mem              per sort/hash NODE, so the ceiling is
+    #                         max_connections * nodes * work_mem; 150 * 16MB is
+    #                         already 2.4GiB before a single query nests two
+    #                         sorts. Raise it per session, not here, for the
+    #                         one report that needs it.
+    #   maintenance_work_mem  taken PER autovacuum worker as well as per
+    #                         VACUUM/CREATE INDEX
+    #
+    # WHICH EDITS COST A RESTART. ADR-0131 names `shared_buffers`,
+    # `max_connections` and `wal_level` as restart-class — applied inside
+    # `maintenanceWindow` and refused outside it — and `work_mem`, `log_*`,
+    # `statement_timeout`, `autovacuum_naptime` as live. For everything else
+    # the authority is PostgreSQL's own `context` column in `pg_settings`, and
+    # the comment on each line below carries it as MEASURED on postgres 16:
+    # `postmaster` means a restart, `sighup` a reload, `user` live.
+
+    # Sized for Odoo's own ceiling (config/odoo.conf's db_maxconn arithmetic)
+    # with room left for a dump, a replica and a superuser session.
+    max_connections: "150"            # postmaster — restart (default 100)
+    shared_buffers: 2GB               # postmaster — restart; 25% of the 8GiB
+                                      # above (the default is 128MB)
+    effective_cache_size: 6GB         # user — live. A planner hint; the
+                                      # default 4GB is a guess that is wrong
+                                      # in either direction depending on host
+    work_mem: 16MB                    # user — live (default 4MB)
+    maintenance_work_mem: 512MB       # user — live (default 64MB), and taken
+                                      # per autovacuum worker: there are 3
+
+    # WAL. `replica` is what `backup.pitr` below needs: at `minimal` the WAL
+    # does not carry enough to replay, so point-in-time recovery stops being
+    # possible and the nightly base backup becomes the whole story.
+    wal_level: replica                # postmaster — restart (already the
+                                      # default; stated because pitr needs it)
+    wal_buffers: 16MB                 # postmaster — restart (default 4MB)
+    min_wal_size: 1GB                 # sighup — reload (default 80MB)
+    max_wal_size: 4GB                 # sighup — reload (default 1GB); bigger
+                                      # means fewer checkpoints and more disk
+                                      # held under `storage.size` above
+
+    # 1.1 says the storage has no seeking head. It is right for the `data` pool
+    # when that pool is NVMe or SSD and WRONG when it spins — and the pool's
+    # driver is not visible from here (ADR-0067: a manifest carries the pool's
+    # NAME, the administrator's storage-pools.yaml carries what it is made of),
+    # so this is the one value you cannot verify from this file alone.
+    random_page_cost: "1.1"
+
+    # Odoo churns a handful of tables far harder than the rest, and the
+    # PostgreSQL default is 0.2 — it waits for 20% of a table to be dead before
+    # vacuuming it, which on a large table means a great deal of bloat before
+    # anything happens. 0.05 is a global compromise; the aggressive 0.01 that the tuning
+    # tables recommend belongs on the few tables that need it, and per ADR-0131
+    # per-table settings are the application's to make, not this document's.
+    # Find them in `pg_stat_user_tables` (n_dead_tup, last_autovacuum) rather
+    # than from a list someone posted.
+    autovacuum_vacuum_scale_factor: "0.05"
+
+  roles:
+    - name: odoo
+      login: true
+      superuser: false
+      passwordSecret: __NAME__-pg-odoo-pw   # kind: Secret — the SAME secret Odoo reads
+      connectionLimit: 100
+      settings:
+        idle_in_transaction_session_timeout: 60s
+
+  maintenanceWindow: { day: sunday, start: "02:00", duration: 2h, timezone: Africa/Luanda }
+
+  backup:
+    schedule: "0 2 * * *"
+    retention: 14d
+    destination: { bucketRef: { name: __NAME__-backups } }   # kind: Bucket
+    pitr: true
+    # A backup nobody restored is not a backup: this verifies one every week.
+    verify: { schedule: "0 4 * * 0", method: pg_verifybackup+amcheck }
+
+---
+apiVersion: data.delonix.io/v1beta1
+kind: Database
+metadata:
+  name: __NAME__
+spec:
+  serverRef: { name: __NAME__-pg }
+  dbName: __NAME__                          # what config/odoo.conf's `db_name` expects
+  owner: odoo                               # a role the server declares
+  encoding: UTF8
+  locale:
+    provider: icu
+    collation: pt-AO-x-icu
+  # Odoo installs its own extensions on first start; `unaccent` is the one it
+  # asks a superuser for, so it is declared here instead.
+  extensions: [unaccent]

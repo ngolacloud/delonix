@@ -1831,9 +1831,23 @@ fn transfer_client() -> Result<reqwest::blocking::Client> {
 }
 
 pub fn registry_client(store: &ImageStore, reference: &str) -> Result<RegistryClient> {
+    // The store is read for ONE thing here — `auth::lookup(store.root(), …)` —
+    // so everything this client does works just as well from a bare root. VM
+    // images live in a `VmImageStore`, not this one, and they already reach the
+    // registry through root-taking entry points (`list_remote_tags`,
+    // `pull_oci_artifact_layers_to_files`). Hence the split, kept as ONE
+    // definition with this as its wrapper: ADR-0017 needs the signature check
+    // from the VM side, and `verify_signature`'s other callers (including
+    // `delonix-scanner`'s admission) still hold an `ImageStore`.
+    registry_client_at(store.root(), reference)
+}
+
+/// [`registry_client`] from a bare state root — the half that does not need an
+/// `ImageStore`, which is all of it. See that function on why the pair exists.
+pub fn registry_client_at(root: &std::path::Path, reference: &str) -> Result<RegistryClient> {
     let (host, repo, refr) = parse_reference(reference);
     let http = transfer_client()?;
-    let creds = crate::auth::lookup(store.root(), &host);
+    let creds = crate::auth::lookup(root, &host);
     Ok(RegistryClient {
         inner: Client {
             http,
@@ -2251,7 +2265,7 @@ fn blob_cap(sizes: &std::collections::HashMap<String, u64>, digest: &str) -> u64
     }
 }
 
-fn verify_manifest_digest(reference: &str, manifest_bytes: &[u8]) -> Result<()> {
+pub(crate) fn verify_manifest_digest(reference: &str, manifest_bytes: &[u8]) -> Result<()> {
     // A digest in any other algorithm was passed to the registry and its
     // manifest never checked: `@sha512:…` was a pin in name only.
     if reference.contains(':') && !reference.to_ascii_lowercase().starts_with("sha256:") {
@@ -2287,21 +2301,15 @@ fn verify_manifest_digest(reference: &str, manifest_bytes: &[u8]) -> Result<()> 
 /// docker-API streamer (`dockerapi.rs`), which wants one running figure; it
 /// is derived here from the per-layer [`PullEvent`]s the pull itself now
 /// emits, so there is a single pull code path.
-pub fn pull_from_registry_with_creds_full(
+pub fn pull_image_with_creds_full(
     store: &ImageStore,
     reference: &str,
     creds_override: Option<(String, String)>,
     requested_arch: Option<&str>,
     progress: Option<PullProgressCb>,
-) -> Result<Image> {
+) -> Result<PulledImage> {
     let Some(cb) = progress else {
-        return pull_from_registry_with_events(
-            store,
-            reference,
-            creds_override,
-            requested_arch,
-            None,
-        );
+        return pull_image_with_events(store, reference, creds_override, requested_arch, None);
     };
     // Rebuilds the old aggregate semantics from the events: `total` counts
     // every real layer (Queued + AlreadyExists are emitted for all of them,
@@ -2337,13 +2345,29 @@ pub fn pull_from_registry_with_creds_full(
         // A pull never uploads.
         PullEvent::Uploading { .. } => {}
     };
-    pull_from_registry_with_events(
+    pull_image_with_events(
         store,
         reference,
         creds_override,
         requested_arch,
         Some(&adapter),
     )
+}
+
+/// [`pull_image_with_creds_full`] for a caller that wants only the stored image.
+///
+/// A caller that ADMITS what it pulled wants the other half too: the digest of
+/// the manifest the pull read. Asking the tag again — which is what the check
+/// did without it — can be answered with a manifest the pull never delivered.
+pub fn pull_from_registry_with_creds_full(
+    store: &ImageStore,
+    reference: &str,
+    creds_override: Option<(String, String)>,
+    requested_arch: Option<&str>,
+    progress: Option<PullProgressCb>,
+) -> Result<Image> {
+    pull_image_with_creds_full(store, reference, creds_override, requested_arch, progress)
+        .map(|pulled| pulled.image)
 }
 
 /// The pull itself, reporting per-layer [`PullEvent`]s — what `delonix image
@@ -2356,6 +2380,35 @@ pub fn pull_from_registry_with_events(
     requested_arch: Option<&str>,
     events: Option<PullEventCb>,
 ) -> Result<Image> {
+    pull_image_with_events(store, reference, creds_override, requested_arch, events)
+        .map(|pulled| pulled.image)
+}
+
+/// What [`pull_image_with_events`] stored, and which manifest it came from.
+#[derive(Debug)]
+pub struct PulledImage {
+    /// The image as stored (keyed by its CONFIG digest).
+    pub image: Image,
+    /// `sha256:<hex>` of the TOP-LEVEL manifest the pull read: the multi-arch
+    /// index when the reference names one, else the single manifest. It is
+    /// what cosign signs, and what a `--verify` after the pull must check:
+    /// asking the tag again fetches it a second time, and a tag that moved in
+    /// between (or a registry that answers the two fetches differently) would
+    /// vouch for a manifest the pull never delivered. The `Image` cannot say
+    /// it: its id is the config digest, and its `name@sha256:` names
+    /// accumulate across pulls.
+    pub manifest_digest: String,
+}
+
+/// [`pull_from_registry_with_events`], also returning the digest of the
+/// manifest it read (see [`PulledImage::manifest_digest`]).
+pub fn pull_image_with_events(
+    store: &ImageStore,
+    reference: &str,
+    creds_override: Option<(String, String)>,
+    requested_arch: Option<&str>,
+    events: Option<PullEventCb>,
+) -> Result<PulledImage> {
     let (host, repo, refr) = parse_reference(reference);
     let http = transfer_client()?;
     let creds = creds_override.or_else(|| crate::auth::lookup(store.root(), &host));
@@ -2666,7 +2719,10 @@ pub fn pull_from_registry_with_events(
         created_unix: now_unix(),
     };
     store.save_if_changed(&image)?;
-    Ok(image)
+    Ok(PulledImage {
+        image,
+        manifest_digest: top_manifest_digest,
+    })
 }
 
 /// Publishes a local image to an OCI registry (Docker Registry HTTP API V2).
@@ -3072,6 +3128,37 @@ pub fn push_oci_artifact_files(
     push_artifact_layers(root, target, artifact_type, layers, annotations, events)
 }
 
+/// As [`push_oci_artifact_files`], with a config of its own instead of the
+/// empty one: the layered VM image of ADR-0126 (D1), whose config says how its
+/// root-filesystem layers become a bootable disk. A layer the registry already
+/// holds is not sent (D3), which is the whole point of the format: an image on
+/// a published base sends only its own layers.
+#[allow(clippy::too_many_arguments)]
+pub fn push_oci_artifact_files_with_config(
+    root: &std::path::Path,
+    target: &str,
+    artifact_type: &str,
+    config_media_type: &str,
+    config: &[u8],
+    files: &[(&str, &std::path::Path)],
+    annotations: &BTreeMap<String, String>,
+    events: Option<PushEventCb>,
+) -> Result<String> {
+    let layers = files
+        .iter()
+        .map(|(media, path)| (*media, ArtifactLayer::File(path)))
+        .collect();
+    push_artifact_layers_with(
+        root,
+        target,
+        artifact_type,
+        Some((config_media_type, config)),
+        layers,
+        annotations,
+        events,
+    )
+}
+
 fn push_artifact(
     root: &std::path::Path,
     target: &str,
@@ -3089,10 +3176,34 @@ fn push_artifact(
     )
 }
 
+/// An artifact's config: its media type and its bytes. `None` is the OCI 1.1
+/// empty config (`{}`), what every artifact but a layered VM image carries.
+type ArtifactConfig<'a> = Option<(&'a str, &'a [u8])>;
+
 fn push_artifact_layers(
     root: &std::path::Path,
     target: &str,
     artifact_type: &str,
+    layers: Vec<(&str, ArtifactLayer<'_>)>,
+    annotations: &BTreeMap<String, String>,
+    events: Option<PushEventCb>,
+) -> Result<String> {
+    push_artifact_layers_with(
+        root,
+        target,
+        artifact_type,
+        None,
+        layers,
+        annotations,
+        events,
+    )
+}
+
+fn push_artifact_layers_with(
+    root: &std::path::Path,
+    target: &str,
+    artifact_type: &str,
+    config: ArtifactConfig<'_>,
     layers: Vec<(&str, ArtifactLayer<'_>)>,
     annotations: &BTreeMap<String, String>,
     events: Option<PushEventCb>,
@@ -3120,8 +3231,10 @@ fn push_artifact_layers(
 
     tracing::info!(repo = %repo, reference = %refr, host = %host, "pushing artifact {repo}:{refr} to {host}");
 
-    let config_digest = with_prefix(&sha256_hex(EMPTY_CONFIG_BYTES));
-    c.push_blob(&config_digest, EMPTY_CONFIG_BYTES)?;
+    let (config_media_type, config_bytes) =
+        config.unwrap_or((EMPTY_CONFIG_MEDIA_TYPE, EMPTY_CONFIG_BYTES));
+    let config_digest = with_prefix(&sha256_hex(config_bytes));
+    c.push_blob(&config_digest, config_bytes)?;
 
     // Every layer's digest first: the manifest needs them all anyway, and the
     // renderer lays out one line per layer before the first byte goes up.
@@ -3212,8 +3325,8 @@ fn push_artifact_layers(
         .media_type(MediaType::ImageManifest)
         .artifact_type(MediaType::from(artifact_type))
         .config(descriptor(
-            EMPTY_CONFIG_MEDIA_TYPE,
-            EMPTY_CONFIG_BYTES.len(),
+            config_media_type,
+            config_bytes.len(),
             &config_digest,
         )?)
         .layers(descriptors)
@@ -3225,7 +3338,11 @@ fn push_artifact_layers(
         )
         .build()
         .map_err(oci_err)?;
-    let manifest_bytes = serde_json::to_vec(&manifest)?;
+    // Through a `Value`, whose objects keep their keys sorted: the manifest's
+    // annotations are a `HashMap`, serialized in a different order on every
+    // run, so the same image pushed twice got two manifest digests (measured
+    // 2026-12-18: `e9361d9e…` then `945f97bb…` for one layered image).
+    let manifest_bytes = serde_json::to_vec(&serde_json::to_value(&manifest)?)?;
     c.push_manifest(&refr, &manifest_bytes, MediaType::ImageManifest.as_ref())?;
 
     let digest = format!("sha256:{}", sha256_hex(&manifest_bytes));
@@ -3497,6 +3614,11 @@ pub fn pull_oci_artifact_with_meta(
 pub struct PulledArtifact {
     /// `sha256:<hex>` of the blob — verified against the manifest.
     pub digest: String,
+    /// `sha256:<hex>` of the MANIFEST these bytes came from — what cosign
+    /// signs. A `--verify` after the pull checks THIS digest, never the tag
+    /// again: a tag fetched twice can name two manifests, and the second
+    /// fetch would vouch for bytes the first one did not deliver.
+    pub manifest_digest: String,
     /// Size in bytes.
     pub size: u64,
     /// The manifest annotations (see [`pull_oci_artifact_with_meta`]).
@@ -3586,6 +3708,7 @@ pub fn pull_oci_artifact_layers_to_files(
     // Same pin check as the in-memory path: a compromised registry must not be
     // able to swap the whole manifest under a `@sha256:` reference.
     verify_manifest_digest(&refr, &manifest_bytes)?;
+    let manifest_digest = format!("sha256:{}", sha256_hex(&manifest_bytes));
     let manifest: ImageManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|e| Error::Registry(format!("invalid artifact manifest: {e}")))?;
     let layer = manifest
@@ -3674,12 +3797,141 @@ pub fn pull_oci_artifact_layers_to_files(
     Ok((
         PulledArtifact {
             digest,
+            manifest_digest,
             size,
             annotations,
             downloaded,
         },
         pulled_extras,
     ))
+}
+
+/// One blob a manifest names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteBlob {
+    pub media_type: String,
+    /// `sha256:<hex>`.
+    pub digest: String,
+    pub size: u64,
+}
+
+/// A manifest read once, kept with the connection that read it, so every blob
+/// fetched afterwards belongs to that manifest and not to whatever the tag
+/// names a moment later (ADR-0126 D2: a layered VM image is decided by its
+/// config before any layer moves).
+pub struct ArtifactSession {
+    c: Client,
+    /// `sha256:<hex>` of the manifest's bytes: what cosign signs.
+    pub manifest_digest: String,
+    /// The source, pinned to [`Self::manifest_digest`].
+    pub pinned: String,
+    pub artifact_type: Option<String>,
+    pub config: RemoteBlob,
+    pub layers: Vec<RemoteBlob>,
+    pub annotations: BTreeMap<String, String>,
+}
+
+/// Reads the manifest `source` names (one GET, no blob).
+pub fn open_artifact(root: &std::path::Path, source: &str) -> Result<ArtifactSession> {
+    let (host, repo, refr) = parse_reference(source);
+    let creds = crate::auth::lookup(root, &host);
+    let cache = anonymous_cache(root, &creds);
+    let mut c = Client {
+        http: transfer_client()?,
+        host,
+        repo,
+        token: None,
+        creds,
+        mount_from: None,
+        token_cache: cache,
+        token_from_cache: false,
+        upload_chunk: UPLOAD_CHUNK,
+        chunked: false,
+    };
+    let url = c.manifest_url(&refr);
+    let bytes = read_capped(
+        c.fetch(&url, "application/vnd.oci.image.manifest.v1+json")?,
+        MAX_MANIFEST_BYTES,
+        "manifest",
+    )?;
+    verify_manifest_digest(&refr, &bytes)?;
+    let manifest_digest = format!("sha256:{}", sha256_hex(&bytes));
+    let manifest: ImageManifest = serde_json::from_slice(&bytes)
+        .map_err(|e| Error::Registry(format!("invalid artifact manifest: {e}")))?;
+    let blob = |d: &Descriptor| RemoteBlob {
+        media_type: d.media_type().to_string(),
+        digest: d.digest().to_string(),
+        size: d.size(),
+    };
+    let pinned = format!("{}/{}@{manifest_digest}", c.host, c.repo);
+    Ok(ArtifactSession {
+        manifest_digest,
+        pinned,
+        artifact_type: manifest.artifact_type().as_ref().map(|t| t.to_string()),
+        config: blob(manifest.config()),
+        layers: manifest.layers().iter().map(blob).collect(),
+        annotations: manifest
+            .annotations()
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        c,
+    })
+}
+
+impl ArtifactSession {
+    /// A small blob (a config), held in memory and checked against its digest.
+    pub fn small_blob(&mut self, b: &RemoteBlob, max: u64) -> Result<Vec<u8>> {
+        if b.size > max {
+            return Err(Error::Registry(format!(
+                "{} is {} bytes, more than the {max} a {} may be",
+                b.digest, b.size, b.media_type
+            )));
+        }
+        let bytes = self.c.blob_with_progress_capped(&b.digest, None, max)?;
+        let got = format!("sha256:{}", sha256_hex(&bytes));
+        if got != b.digest {
+            return Err(Error::Registry(format!(
+                "the blob {} arrived as {got}",
+                b.digest
+            )));
+        }
+        Ok(bytes)
+    }
+
+    /// Each blob into its file, with the resume, check and rename of
+    /// [`pull_oci_artifact_to_file`]. A file that already holds its blob is
+    /// announced [`PullEvent::AlreadyExists`] and not downloaded; the others
+    /// are announced [`PullEvent::Queued`] first, all of them, so the renderer
+    /// lays the block out once. Returns, per blob, whether it was downloaded.
+    pub fn pull_to_files(
+        &mut self,
+        wanted: &[(&RemoteBlob, &std::path::Path)],
+        events: Option<PullEventCb>,
+    ) -> Result<Vec<bool>> {
+        let mut present = Vec::with_capacity(wanted.len());
+        for (b, path) in wanted {
+            let here = blob_already_at(path, &b.digest, b.size)?;
+            if let Some(cb) = events {
+                cb(if here {
+                    PullEvent::AlreadyExists { digest: &b.digest }
+                } else {
+                    PullEvent::Queued {
+                        digest: &b.digest,
+                        size: b.size,
+                    }
+                });
+            }
+            present.push(here);
+        }
+        let mut downloaded = Vec::with_capacity(wanted.len());
+        for ((b, path), here) in wanted.iter().zip(present) {
+            let (_, _, d) = pull_layer_to_file(&mut self.c, &b.digest, b.size, path, here, events)?;
+            downloaded.push(d);
+        }
+        Ok(downloaded)
+    }
 }
 
 /// The hex of an artifact layer's digest, refused unless it is a sha256 —
@@ -3949,7 +4201,14 @@ pub(crate) fn serve_anon_registry() -> (
                             .push(desc);
                     }
                 }
-                manifests.lock().unwrap().insert(refr, body);
+                // A real registry serves a manifest pushed by tag under its
+                // digest too (`GET /v2/<name>/manifests/sha256:<hex>`): that is
+                // how a pull by tag is pinned afterwards. Without it, no test
+                // could check a pulled artefact by the digest it was pulled at.
+                let mut stored = manifests.lock().unwrap();
+                stored.insert(format!("sha256:{}", sha256_hex(&body)), body.clone());
+                stored.insert(refr, body);
+                drop(stored);
                 write_resp(&mut s, "201 Created", "", b"");
             } else if method == "GET" && path.contains("/referrers/") {
                 let subject = path.rsplit('/').next().unwrap_or("").to_string();
@@ -3974,12 +4233,24 @@ pub(crate) fn serve_anon_registry() -> (
             } else if method == "GET" && path.contains("/manifests/") {
                 let refr = path.rsplit('/').next().unwrap_or("").to_string();
                 match manifests.lock().unwrap().get(&refr) {
-                    Some(data) => write_resp(
-                        &mut s,
-                        "200 OK",
-                        "content-type: application/vnd.oci.image.manifest.v1+json\r\n",
-                        data,
-                    ),
+                    Some(data) => {
+                        // The media type the manifest declares, as a real
+                        // registry serves the one it was pushed with: a
+                        // multi-arch index served as a plain manifest would
+                        // never reach the pull's platform selection.
+                        let media_type = serde_json::from_slice::<serde_json::Value>(data)
+                            .ok()
+                            .and_then(|m| m.get("mediaType")?.as_str().map(str::to_string))
+                            .unwrap_or_else(|| {
+                                "application/vnd.oci.image.manifest.v1+json".to_string()
+                            });
+                        write_resp(
+                            &mut s,
+                            "200 OK",
+                            &format!("content-type: {media_type}\r\n"),
+                            data,
+                        )
+                    }
                     None => write_resp(&mut s, "404 Not Found", "", b""),
                 }
             } else {
@@ -4186,9 +4457,11 @@ mod tests {
 
     use super::{
         layer_media_type, matches_insecure, parse_content_range, parse_reference,
-        pull_from_registry_with_creds, pull_oci_artifact, push_oci_artifact, scheme_for_with,
-        serve_anon_registry, sha256_hex, with_prefix, Client,
+        pull_from_registry_with_creds, pull_image_with_events, pull_oci_artifact,
+        pull_oci_artifact_to_file, push_oci_artifact, registry_client_at, scheme_for_with,
+        serve_anon_registry, sha256_hex, target_arch, with_prefix, Client,
     };
+    use crate::Error;
 
     fn insecure(entries: &[&str]) -> Vec<String> {
         entries.iter().map(|e| e.to_string()).collect()
@@ -5296,6 +5569,200 @@ mod tests {
         assert!(!missing.exists());
     }
 
+    /// ADR-0126 D1/D3: a layered VM image carries its own config, and a second
+    /// image on the same base layer sends only its own layer: the shared one
+    /// is announced as already there and no byte of it goes up.
+    #[test]
+    fn a_layered_vm_image_carries_its_config_and_sends_only_its_own_layers() {
+        use super::{PullEvent, PushEventCb};
+        use std::collections::BTreeMap;
+        let (port, _gets, _h) = serve_anon_registry();
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (base, a, b) = (dir.join("base.tgz"), dir.join("a.tgz"), dir.join("b.tgz"));
+        std::fs::write(&base, vec![1u8; 150_000]).unwrap();
+        std::fs::write(&a, b"layer-of-a").unwrap();
+        std::fs::write(&b, b"layer-of-b").unwrap();
+        let digest =
+            |p: &std::path::Path| format!("sha256:{}", sha256_hex(&std::fs::read(p).unwrap()));
+        const L: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
+        const C: &str = "application/vnd.delonix.vmimage.v2.config+json";
+        const T: &str = "application/vnd.delonix.vmimage.v2";
+        let push = |tag: &str, config: &[u8], own: &std::path::Path| {
+            let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let sink = log.clone();
+            let cb: PushEventCb = std::sync::Arc::new(move |ev| {
+                let e = match ev {
+                    PullEvent::Queued { digest, .. } => format!("queued {digest}"),
+                    PullEvent::AlreadyExists { digest } => format!("exists {digest}"),
+                    PullEvent::Uploading { digest, .. } => format!("up {digest}"),
+                    _ => return,
+                };
+                let mut l = sink.lock().unwrap();
+                if l.last() != Some(&e) {
+                    l.push(e);
+                }
+            });
+            let m = crate::registry::push_oci_artifact_files_with_config(
+                dir,
+                &format!("127.0.0.1:{port}/vm:{tag}"),
+                T,
+                C,
+                config,
+                &[(L, base.as_path()), (L, own)],
+                &(0..12)
+                    .map(|i| (format!("io.delonix.test.k{i}"), format!("v{i}")))
+                    .collect::<BTreeMap<_, _>>(),
+                Some(cb),
+            )
+            .unwrap();
+            let got = log.lock().unwrap().clone();
+            (m, got)
+        };
+        let (_, first) = push("a", br#"{"boot":"firmware"}"#, &a);
+        assert_eq!(
+            first,
+            [
+                format!("queued {}", digest(&base)),
+                format!("queued {}", digest(&a)),
+                format!("up {}", digest(&base)),
+                format!("up {}", digest(&a)),
+            ]
+        );
+        // The same image, pushed again: the same manifest, byte for byte.
+        let (again, _) = push("a", br#"{"boot":"firmware"}"#, &a);
+        let (twice, _) = push("a", br#"{"boot":"firmware"}"#, &a);
+        assert_eq!(again, twice, "one image, one manifest digest");
+        let (_, second) = push("b", br#"{"boot":"direct"}"#, &b);
+        assert_eq!(
+            second,
+            [
+                format!("exists {}", digest(&base)),
+                format!("queued {}", digest(&b)),
+                format!("up {}", digest(&b)),
+            ],
+            "the base layer the registry holds is not sent again"
+        );
+
+        let body = reqwest::blocking::Client::new()
+            .get(format!("http://127.0.0.1:{port}/v2/vm/manifests/b"))
+            .header("Accept", "application/vnd.oci.image.manifest.v1+json")
+            .send()
+            .unwrap()
+            .bytes()
+            .unwrap();
+        let m: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(m["artifactType"], T);
+        assert_eq!(m["config"]["mediaType"], C);
+        assert_eq!(
+            m["config"]["digest"],
+            format!("sha256:{}", sha256_hex(br#"{"boot":"direct"}"#))
+        );
+        let layers: Vec<(String, String)> = m["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                (
+                    l["mediaType"].as_str().unwrap().to_string(),
+                    l["digest"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            layers,
+            [(L.to_string(), digest(&base)), (L.to_string(), digest(&b))]
+        );
+    }
+
+    /// The pull side of a layered VM image (ADR-0126 D2): the manifest is read
+    /// once, its config is fetched and checked, and the layers go into their
+    /// files, the one already on disk announced as there and not fetched.
+    /// Everything afterwards comes from the manifest read first, even when the
+    /// tag moves in between.
+    #[test]
+    fn a_layered_vm_image_is_read_by_its_manifest_and_pulls_only_what_is_missing() {
+        use super::PullEvent;
+        let (port, _gets, _h) = serve_anon_registry();
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (base, own) = (dir.join("base.tgz"), dir.join("own.tgz"));
+        std::fs::write(&base, vec![7u8; 90_000]).unwrap();
+        std::fs::write(&own, b"own-layer").unwrap();
+        let digest =
+            |p: &std::path::Path| format!("sha256:{}", sha256_hex(&std::fs::read(p).unwrap()));
+        const L: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
+        const C: &str = "application/vnd.delonix.vmimage.v2.config+json";
+        const T: &str = "application/vnd.delonix.vmimage.v2";
+        let source = format!("127.0.0.1:{port}/vm:x");
+        let push = |config: &[u8]| {
+            crate::registry::push_oci_artifact_files_with_config(
+                dir,
+                &source,
+                T,
+                C,
+                config,
+                &[(L, base.as_path()), (L, own.as_path())],
+                &Default::default(),
+                None,
+            )
+            .unwrap()
+        };
+        let first = push(br#"{"v":1}"#);
+        let mut s = super::open_artifact(dir, &source).unwrap();
+        assert_eq!(s.artifact_type.as_deref(), Some(T));
+        assert_eq!(s.config.media_type, C);
+        assert!(
+            s.pinned.ends_with(&format!("@{}", s.manifest_digest)),
+            "{}",
+            s.pinned
+        );
+        assert_eq!(
+            first, s.manifest_digest,
+            "the push names the manifest the pull reads"
+        );
+        // The tag moves to another config: the session still reads the first.
+        push(br#"{"v":2}"#);
+        let config = s.config.clone();
+        assert_eq!(s.small_blob(&config, 1024).unwrap(), br#"{"v":1}"#);
+        assert!(
+            s.small_blob(&config, 3).is_err(),
+            "a config past its ceiling"
+        );
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::copy(&base, out.join("base")).unwrap();
+        let log = std::sync::Mutex::new(Vec::new());
+        let cb = |ev: PullEvent<'_>| {
+            let e = match ev {
+                PullEvent::Queued { digest, .. } => format!("queued {digest}"),
+                PullEvent::AlreadyExists { digest } => format!("exists {digest}"),
+                _ => return,
+            };
+            log.lock().unwrap().push(e);
+        };
+        let layers = s.layers.clone();
+        let (pb, po) = (out.join("base"), out.join("own"));
+        let got = s
+            .pull_to_files(
+                &[(&layers[0], pb.as_path()), (&layers[1], po.as_path())],
+                Some(&cb),
+            )
+            .unwrap();
+        assert_eq!(got, [false, true]);
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                format!("exists {}", digest(&base)),
+                format!("queued {}", digest(&own))
+            ]
+        );
+        assert_eq!(std::fs::read(&po).unwrap(), b"own-layer");
+        // The pinned reference reads the same manifest.
+        let again = super::open_artifact(dir, &s.pinned).unwrap();
+        assert_eq!(again.manifest_digest, s.manifest_digest);
+    }
+
     /// `vm image pull`/`push` draw one line per layer of the artifact, so the
     /// artifact paths report per-layer events with the container pull's
     /// contract: every layer announced first (in manifest order), then its
@@ -6000,6 +6467,243 @@ mod tests {
         let store = crate::ImageStore::open(tmp.path()).unwrap();
         pull_from_registry_with_creds(&store, &target, None)
             .expect("a pull by the correct digest should pass manifest verification");
+    }
+
+    /// Security review 2026-12-16 (P2): `vm image pull --verify` pulled by tag
+    /// and then VERIFIED BY TAG, fetching it a second time. A tag that moves
+    /// between the two fetches — or a registry that answers the pull and the
+    /// check differently — handed over an unsigned disk and printed «valid
+    /// signature» for another one.
+    ///
+    /// The race is replayed for real: the pull gets the unsigned M1, the tag
+    /// then moves to a signed M2. The check by tag still says «valid» (that is
+    /// the defect, kept as an assertion so the test shows what it guards); the
+    /// check of the PULLED manifest is the verdict «not signed».
+    #[test]
+    fn a_tag_moved_after_the_pull_does_not_vouch_for_the_pulled_disk() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = format!("127.0.0.1:{port}/delonix-vm-k8s:1.37");
+        let disk = "application/vnd.delonix.vm.disk.qcow2";
+
+        push_oci_artifact(root, &source, disk, b"M1: unsigned, what the pull gets").unwrap();
+        let dest = root.join("k8s.qcow2");
+        let pulled = pull_oci_artifact_to_file(root, &source, &dest, None).unwrap();
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            b"M1: unsigned, what the pull gets"
+        );
+
+        // The tag moves on, and what it names now IS signed.
+        push_oci_artifact(root, &source, disk, b"M2: signed, never pulled").unwrap();
+        let store = crate::ImageStore::open(root).unwrap();
+        let key = root.join("keys").join("image-signing.key");
+        let (m2, pubkey_path) = crate::sign::sign_image(&store, &source, &key, false).unwrap();
+        let pem = std::fs::read_to_string(&pubkey_path).unwrap();
+        assert_ne!(pulled.manifest_digest, m2, "the tag must have moved");
+
+        // The defect: asking the tag again vouches for M2.
+        assert_eq!(
+            crate::sign::verify_signature_at(root, &source, &pem).unwrap(),
+            m2
+        );
+        // The fix: the check is about the manifest that was pulled.
+        let err =
+            crate::sign::verify_pulled_signature_at(root, &source, &pulled.manifest_digest, &pem)
+                .unwrap_err();
+        assert!(
+            matches!(err, Error::NotSigned(_)),
+            "the pulled, unsigned M1 must be the verdict «not signed», got {err:?}"
+        );
+        assert!(err.to_string().contains(&pulled.manifest_digest), "{err}");
+
+        // And the door still opens for the signed manifest when THAT is pulled.
+        let again = pull_oci_artifact_to_file(root, &source, &dest, None).unwrap();
+        assert_eq!(again.manifest_digest, m2);
+        assert_eq!(
+            crate::sign::verify_pulled_signature_at(root, &source, &again.manifest_digest, &pem)
+                .unwrap(),
+            m2
+        );
+    }
+
+    /// Pushes a layerless container image under `refr` (a tag, or its own
+    /// digest), its config carrying `marker` so two pushes are two manifests.
+    /// Returns the manifest bytes.
+    fn push_layerless_image(c: &mut Client, refr: &str, marker: &str) -> Vec<u8> {
+        let config_bytes = serde_json::to_vec(&serde_json::json!({
+            "architecture": target_arch(),
+            "os": "linux",
+            "rootfs": {"type": "layers", "diff_ids": []},
+            "config": {"Labels": {"marker": marker}},
+        }))
+        .unwrap();
+        let config_digest = format!("sha256:{}", sha256_hex(&config_bytes));
+        c.push_blob(&config_digest, &config_bytes).unwrap();
+        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "size": config_bytes.len(),
+                "digest": config_digest,
+            },
+            "layers": [],
+        }))
+        .unwrap();
+        c.push_manifest(
+            refr,
+            &manifest_bytes,
+            "application/vnd.oci.image.manifest.v1+json",
+        )
+        .unwrap();
+        manifest_bytes
+    }
+
+    /// The container side of the same review (plan item 25d): `image pull
+    /// --verify` pulled by tag and then verified by tag, fetching it a second
+    /// time. Replayed for real: the pull gets the unsigned M1, the tag moves
+    /// to a signed M2. The check by tag still says «valid» (the defect, kept
+    /// as an assertion); the check of the manifest the pull READ says «not
+    /// signed».
+    #[test]
+    fn a_tag_moved_after_an_image_pull_does_not_vouch_for_the_pulled_image() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = format!("127.0.0.1:{port}/app:1");
+        let mut c = test_client(&format!("127.0.0.1:{port}"), "app");
+        let store = crate::ImageStore::open(root).unwrap();
+
+        let m1 = push_layerless_image(&mut c, "1", "M1: unsigned, what the pull gets");
+        let pulled = pull_image_with_events(&store, &source, None, None, None).unwrap();
+        assert_eq!(
+            pulled.manifest_digest,
+            format!("sha256:{}", sha256_hex(&m1))
+        );
+
+        // The tag moves on, and what it names now IS signed.
+        push_layerless_image(&mut c, "1", "M2: signed, never pulled");
+        let key = root.join("keys").join("image-signing.key");
+        let (m2, pubkey_path) = crate::sign::sign_image(&store, &source, &key, false).unwrap();
+        let pem = std::fs::read_to_string(&pubkey_path).unwrap();
+        assert_ne!(pulled.manifest_digest, m2, "the tag must have moved");
+
+        // The defect: asking the tag again vouches for M2.
+        assert_eq!(
+            crate::sign::verify_signature(&store, &source, &pem).unwrap(),
+            m2
+        );
+        // The fix: the check is about the manifest that was pulled.
+        let err =
+            crate::sign::verify_pulled_signature_at(root, &source, &pulled.manifest_digest, &pem)
+                .unwrap_err();
+        assert!(
+            matches!(err, Error::NotSigned(_)),
+            "the pulled, unsigned M1 must be the verdict «not signed», got {err:?}"
+        );
+        assert!(err.to_string().contains(&pulled.manifest_digest), "{err}");
+
+        // And the signed manifest passes when THAT is what the pull read.
+        let again = pull_image_with_events(&store, &source, None, None, None).unwrap();
+        assert_eq!(again.manifest_digest, m2);
+        assert_eq!(
+            crate::sign::verify_pulled_signature_at(root, &source, &again.manifest_digest, &pem)
+                .unwrap(),
+            m2
+        );
+    }
+
+    /// A tag can name a multi-arch INDEX, and cosign signs the index. The
+    /// digest a pull reports is the index's, never the platform entry it
+    /// picked inside it: pinned to the entry, the check would look for a
+    /// signature nobody attached and refuse every signed multi-arch image.
+    #[test]
+    fn an_image_pull_of_an_index_names_the_index_not_the_platform_entry() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = format!("127.0.0.1:{port}/multi:1");
+        let mut c = test_client(&format!("127.0.0.1:{port}"), "multi");
+        let store = crate::ImageStore::open(root).unwrap();
+
+        // The platform entry, pushed by its own digest as a real index's are.
+        let probe = push_layerless_image(&mut c, "probe", "this host's entry");
+        let entry = format!("sha256:{}", sha256_hex(&probe));
+        push_layerless_image(&mut c, &entry, "this host's entry");
+        let index = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [{
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": entry,
+                "size": probe.len(),
+                "platform": {"os": "linux", "architecture": target_arch()},
+            }],
+        }))
+        .unwrap();
+        c.push_manifest("1", &index, "application/vnd.oci.image.index.v1+json")
+            .unwrap();
+        let index_digest = format!("sha256:{}", sha256_hex(&index));
+
+        let pulled = pull_image_with_events(&store, &source, None, None, None).unwrap();
+        assert_eq!(pulled.manifest_digest, index_digest);
+        assert_ne!(pulled.manifest_digest, entry);
+
+        let key = root.join("keys").join("image-signing.key");
+        let (signed, pubkey_path) = crate::sign::sign_image(&store, &source, &key, false).unwrap();
+        let pem = std::fs::read_to_string(&pubkey_path).unwrap();
+        assert_eq!(signed, index_digest, "cosign signs what the tag names");
+        assert_eq!(
+            crate::sign::verify_pulled_signature_at(root, &source, &pulled.manifest_digest, &pem)
+                .unwrap(),
+            index_digest
+        );
+    }
+
+    /// The other half of pinning the check: a reference pinned by digest is a
+    /// promise about those bytes. A registry that answers `@sha256:<X>` with a
+    /// DIFFERENT manifest that happens to be signed used to get «valid
+    /// signature» — the check hashed whatever came back and looked up the
+    /// signature of THAT. It is now the same refusal the pull gives.
+    #[test]
+    fn a_pinned_check_refuses_a_substituted_signed_manifest() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let signed = format!("127.0.0.1:{port}/golden:signed");
+        push_oci_artifact(root, &signed, "application/octet-stream", b"signed").unwrap();
+        let store = crate::ImageStore::open(root).unwrap();
+        let key = root.join("keys").join("image-signing.key");
+        let (_d, pubkey_path) = crate::sign::sign_image(&store, &signed, &key, false).unwrap();
+        let pem = std::fs::read_to_string(&pubkey_path).unwrap();
+
+        // The compromised registry stores the signed manifest's bytes under
+        // the digest the victim pinned.
+        let bytes = registry_client_at(root, &signed)
+            .unwrap()
+            .get_manifest("signed")
+            .unwrap();
+        let pinned = format!("sha256:{}", "b".repeat(64));
+        let mut c = test_client(&format!("127.0.0.1:{port}"), "golden");
+        c.push_manifest(
+            &pinned,
+            &bytes,
+            "application/vnd.oci.image.manifest.v1+json",
+        )
+        .unwrap();
+
+        let err = crate::sign::verify_signature_at(
+            root,
+            &format!("127.0.0.1:{port}/golden@{pinned}"),
+            &pem,
+        )
+        .expect_err("a substituted manifest must not earn «valid signature»");
+        assert!(
+            err.to_string().contains("manifest digest mismatch"),
+            "unexpected error: {err}"
+        );
     }
 
     /// Deterministic round-trip of the MANIFEST through the `oci_spec::image` types

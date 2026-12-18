@@ -8,6 +8,53 @@ msgstr ""
 "Language: pt_AO\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
+# ---- kind: Pipeline (ADR-0137 F1) ------------------------------------------
+
+msgid "Pipeline '{name}': source.ref is one ref, not a pattern — a ref pattern arrives with per-PR environments (ADR-0137 D11)"
+msgstr "Pipeline '{name}': source.ref é uma ref, não um padrão — o padrão de refs chega com os ambientes por PR (ADR-0137 D11)"
+
+msgid "Pipeline '{name}': forge is for mode: attached — a native pipeline writes status nowhere"
+msgstr "Pipeline '{name}': forge é para mode: attached — um pipeline nativo não escreve estado em lado nenhum"
+
+msgid "Pipeline '{name}': no steps"
+msgstr "Pipeline '{name}': sem passos"
+
+msgid "Pipeline '{name}': two steps named '{step}'"
+msgstr "Pipeline '{name}': dois passos chamados '{step}'"
+
+msgid "Pipeline '{name}', step '{step}': uses '{uses}' is not a container action — this engine runs `uses: docker://<reference>` and nothing else; a JavaScript action needs a node runtime in the image and the marketplace egress a confined site has not got (ADR-0137 F7)"
+msgstr "Pipeline '{name}', passo '{step}': uses '{uses}' não é uma acção em contentor — este motor corre `uses: docker://<referência>` e mais nada; uma acção em JavaScript precisa de um runtime node na imagem e da saída para o marketplace que um sítio confinado não tem (ADR-0137 F7)"
+
+msgid "Pipeline '{name}', step '{step}': with: is the inputs of a container action — this step has no uses: to give them to (ADR-0137 F7)"
+msgstr "Pipeline '{name}', passo '{step}': with: são as entradas de uma acção em contentor — este passo não tem uses: a quem as dar (ADR-0137 F7)"
+
+msgid "Pipeline '{name}', step '{step}': a container action runs its own entrypoint — drop '{field}' (its image is the uses: reference)"
+msgstr "Pipeline '{name}', passo '{step}': uma acção em contentor corre o seu próprio entrypoint — tira '{field}' (a imagem dela é a referência do uses:)"
+
+msgid "Pipeline '{name}', step '{step}': secretEnv is refused — a secret reaches a step as a file under /run/secrets, named in secretFiles (ADR-0137 D5)"
+msgstr "Pipeline '{name}', passo '{step}': secretEnv é recusado — um segredo chega a um passo como ficheiro em /run/secrets, nomeado em secretFiles (ADR-0137 D5)"
+
+msgid "Pipeline '{name}', step '{step}': mode: attached requires an image digest, '{image}' is a tag (ADR-0137 D8)"
+msgstr "Pipeline '{name}', passo '{step}': mode: attached exige um digest de imagem, '{image}' é uma tag (ADR-0137 D8)"
+
+msgid "Pipeline '{name}', step '{step}': needs '{missing}', which is not a step of this pipeline"
+msgstr "Pipeline '{name}', passo '{step}': depende de '{missing}', que não é um passo deste pipeline"
+
+msgid "Pipeline '{name}', step '{step}': needs itself"
+msgstr "Pipeline '{name}', passo '{step}': depende de si próprio"
+
+msgid "Pipeline '{name}': the steps form a cycle: {cycle}"
+msgstr "Pipeline '{name}': os passos formam um ciclo: {cycle}"
+
+msgid "pipeline/{name}: created, {steps} steps — a run each time {gitref} moves, asked every {interval}; `delonix pipeline run` runs it now"
+msgstr "pipeline/{name}: criada, {steps} passos — uma corrida de cada vez que {gitref} se mexe, perguntado a cada {interval}; `delonix pipeline run` corre-a já"
+
+msgid "pipeline/{name}: updated, {steps} steps, {gitref} asked every {interval}"
+msgstr "pipeline/{name}: actualizada, {steps} passos, {gitref} perguntado a cada {interval}"
+
+msgid "pipeline '{name}' removed"
+msgstr "pipeline '{name}' removido"
+
 # ---- help: comandos de topo (main.rs) --------------------------------------
 
 msgid "Delonix Engine — a daemonless, rootless-first container & microVM engine (kernel-native, Rust). The open-source engine that powers Delonix."
@@ -43,8 +90,11 @@ msgstr "microVMs declarativas: create/ls/start/stop/console.\n\n`describe`/`rm` 
 msgid "Named volumes and bind mounts: create/ls/rm/inspect."
 msgstr "Volumes nomeados e bind mounts: create/ls/rm/inspect."
 
-msgid "User networks: ls/create/rm/inspect."
-msgstr "Redes de utilizador: ls/create/rm/inspect."
+msgid "The networks and routes you declare: ls/create/rm/inspect/route."
+msgstr "As redes e as rotas que declaras: ls/create/rm/inspect/route."
+
+msgid "The networks and routes you declare: ls/create/rm/inspect/route.\n\nFor the firewall, the proxy and the live dataplane — the plumbing that carries these networks — see `delonix net` (ADR-0023)."
+msgstr "As redes e as rotas que declaras: ls/create/rm/inspect/route.\n\nPara a firewall, o proxy e o plano de dados vivo — a canalização que carrega estas redes — ver `delonix net` (ADR-0023)."
 
 msgid "Encrypted-at-rest secret vault — the producer of `run --secret`."
 msgstr "Cofre de segredos (cifrado em repouso) — o produtor do `run --secret`."
@@ -79,8 +129,14 @@ msgstr "Bootstrap `kubeadm` idempotente sobre SSH (`kind: KubernetesCluster`), p
 msgid "Generate a Kubernetes manifest from a container/pod already running locally (`kube generate`) — the \"ran it locally, now give me the YAML for k8s\" path (equivalent to `podman generate kube`)."
 msgstr "Gera um manifesto Kubernetes a partir de um container/pod já a correr localmente (`kube generate`) — o caminho \"correu localmente, agora dá-me o YAML para k8s\" (equivalente ao `podman generate kube`)."
 
-msgid "Low-level network/infra plumbing, grouped: netns/flow/ingress/egress/httproute/tunnel."
-msgstr "Plumbing de rede/infra de baixo nível, agrupada: netns/flow/ingress/egress/httproute/tunnel."
+msgid "The plumbing that carries the networks: firewall, proxy, tunnels, namespaces."
+msgstr "A canalização que carrega as redes: firewall, proxy, túneis, espaços de nomes."
+
+msgid "The plumbing that carries the networks: firewall, proxy, tunnels, namespaces.\n\nTo declare a network or a route, see `delonix network` (ADR-0023). The line is RESOURCE versus PLUMBING: everything under `delonix network` has a `kind:` and a registry record, everything here is a verb against the live dataplane."
+msgstr "A canalização que carrega as redes: firewall, proxy, túneis, espaços de nomes.\n\nPara declarar uma rede ou uma rota, ver `delonix network` (ADR-0023). A linha é RECURSO contra CANALIZAÇÃO: tudo o que está em `delonix network` tem um `kind:` e um registo, tudo o que está aqui é um verbo contra o plano de dados vivo."
+
+msgid "Alias for `delonix network`, where the networks you declare live (ADR-0023)."
+msgstr "Alias de `delonix network`, onde vivem as redes que declaras (ADR-0023)."
 
 msgid "Serve a protocol endpoint on a unix socket, grouped: cri/api/docker-api."
 msgstr "Serve um endpoint de protocolo num socket unix, agrupado: cri/api/docker-api."
@@ -279,6 +335,12 @@ msgstr "A arrancar o control-plane"
 
 msgid "Installing CNI (kindnet)"
 msgstr "A instalar a CNI (kindnet)"
+
+msgid "Installing default StorageClass (local-path)"
+msgstr "A instalar a StorageClass por omissão (local-path)"
+
+msgid "node image ships no {manifest}: the cluster has no default StorageClass, so a PersistentVolumeClaim that names none stays Pending"
+msgstr "a imagem do nó não traz {manifest}: o cluster fica sem StorageClass por omissão, e um PersistentVolumeClaim que não nomeie nenhuma fica Pending"
 
 msgid "Waiting for control-plane to be Ready"
 msgstr "À espera do control-plane ficar Ready"
@@ -1643,6 +1705,9 @@ msgstr "Puxa uma imagem de um registo."
 msgid "Verify the cosign signature with this public key (PEM) AFTER the pull, and fail if it does not match. Without this, a pull is not authenticated beyond the registry's own digest."
 msgstr "Verifica a assinatura cosign com esta chave pública (PEM) DEPOIS do pull, e falha se não bater. Sem isto, um pull não é autenticado além do digest do próprio registo."
 
+msgid "Verify the cosign signature with this public key (PEM) AFTER the pull, and fail if it does not match. Without this, a pull is not authenticated beyond the registry's own digest — and a VM image is the widest-blast-radius artefact this project publishes (ADR-0017)"
+msgstr "Verifica a assinatura cosign com esta chave pública (PEM) DEPOIS do pull, e falha se não bater. Sem isto, um pull não é autenticado além do digest do próprio registo — e uma imagem de VM é o artefacto de maior raio de impacto que este projecto publica (ADR-0017)"
+
 msgid "List local images."
 msgstr "Lista imagens locais."
 
@@ -2257,6 +2322,12 @@ msgstr "(interno) O reverse-proxy L7 embutido que serve os `kind: HTTPRoute`. N�
 
 msgid "JSON file with the `ProxyConfig` (listeners + already-resolved routes)."
 msgstr "Ficheiro JSON com a `ProxyConfig` (listeners + rotas já resolvidas)."
+
+msgid "(internal) The relay that forwards a libvirt nat VM's published ports (ADR-0130 D2). NOT for manual use — the libvirt backend's `boot` starts it on the host and its `stop` ends it (see `port_forward` in that provider)."
+msgstr "(interno) O relay que encaminha as portas publicadas de uma VM libvirt em nat (ADR-0130 D2). NÃO é para uso manual — o `boot` do backend libvirt arranca-o no hospedeiro e o `stop` termina-o (ver `port_forward` nesse provider)."
+
+msgid "JSON file with the VM and its canonical published ports."
+msgstr "Ficheiro JSON com a VM e as suas portas publicadas na forma canónica."
 
 msgid "Human-readable detail of one or more VM images, `kubectl describe` style."
 msgstr "Detalhe legível de uma ou mais imagens VM, ao estilo `kubectl describe`."
@@ -3747,8 +3818,8 @@ msgstr "stack apply abortado: {n} referência(s) por resolver (corrige o manifes
 msgid "Fail (exit != 0) when a field was ignored, instead of only warning about it — for CI."
 msgstr "Falha (exit != 0) quando um campo foi ignorado, em vez de apenas avisar — para CI."
 
-msgid "stack validate: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)"
-msgstr "stack validate: {n} documento(s), todas as referências resolvidas — mas {w} campo(s) foram ignorados (ver os avisos acima)"
+msgid "{cmd}: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)"
+msgstr "{cmd}: {n} documento(s), todas as referências resolvidas — mas {w} campo(s) foram ignorados (ver os avisos acima)"
 
 msgid "{w} ignored field(s) — refused by --strict"
 msgstr "{w} campo(s) ignorado(s) — recusado por --strict"
@@ -3759,8 +3830,8 @@ msgstr "a descompactar a imagem"
 msgid "{n} layer(s) in {t}"
 msgstr "{n} camada(s) em {t}"
 
-msgid "stack validate: OK — {n} document(s), all references resolved"
-msgstr "stack validate: OK — {n} documento(s), todas as referências resolvidas"
+msgid "{cmd}: OK — {n} document(s), all references resolved"
+msgstr "{cmd}: OK — {n} documento(s), todas as referências resolvidas"
 
 msgid "{n} unresolved reference(s)"
 msgstr "{n} referência(s) por resolver"
@@ -4127,6 +4198,9 @@ msgstr "sem manifesto: passa -f <ficheiro> ou cria um ./delonix-manifest.yaml"
 
 msgid "delonix: no route for this host/path"
 msgstr "delonix: sem rota para este host/path"
+
+msgid "delonix: this ingress does not carry WebSocket yet — the connection is not upgraded, and a plain response would look like a working app"
+msgstr "delonix: este ingress ainda não transporta WebSocket — a ligação não é promovida, e uma resposta normal pareceria uma aplicação a funcionar"
 
 msgid "delonix: invalid request"
 msgstr "delonix: pedido inválido"
@@ -4686,6 +4760,9 @@ msgstr "uma cópia de segurança"
 msgid "the data in a volume"
 msgstr "os dados de um volume"
 
+msgid "the run history"
+msgstr "o histórico das corridas"
+
 msgid "a VM's disk"
 msgstr "o disco de uma VM"
 
@@ -4737,8 +4814,8 @@ msgstr "Imprime QUE campos o plano compara, por Kind, e sai. Responde a «porque
 msgid "does not converge live: {fields}"
 msgstr "não converge a quente: {fields}"
 
-msgid "owned by the stack '{owner}'"
-msgstr "pertence à stack '{owner}'"
+msgid "the name is taken by another stack"
+msgstr "o nome está ocupado por outra stack"
 
 msgid "exists and belongs to no stack — will be taken over"
 msgstr "já existe e não pertence a nenhuma stack — vai ser adoptado"
@@ -5970,11 +6047,11 @@ msgstr "Partilha a namespace IPC do host"
 msgid "Share the host's PID namespace (`--pid host`)"
 msgstr "Partilha a namespace de PID do host (`--pid host`)"
 
-msgid "Show only lines at or after this Unix timestamp (seconds). Same `--log-cri` requirement as `--tail`"
-msgstr "Mostra só as linhas a partir deste timestamp Unix (segundos). Mesma exigência de `--log-cri` que o `--tail`"
+msgid "Show only lines at or after this point: a duration back from now (`30s`, `5m`, `2h`, `3d`, `1h30m`), a UTC instant (`2026-12-15`, `2026-12-15T10:00:00Z`) or Unix seconds (`1700000000`). Requires the container to have been run with `--log-cri` — a plain log carries no per-line timestamp to compare against"
+msgstr "Mostra só as linhas a partir deste ponto: uma duração para trás a contar de agora (`30s`, `5m`, `2h`, `3d`, `1h30m`), um instante UTC (`2026-12-15`, `2026-12-15T10:00:00Z`) ou segundos Unix (`1700000000`). Exige que o container tenha sido corrido com `--log-cri` — um log simples não carrega timestamp por linha para comparar"
 
-msgid "Show only the last N lines. Requires the container to have been run with `--log-cri` (per-line timestamps needed to find \"the last N\" — see `--timestamps`'s doc for why)"
-msgstr "Mostra só as últimas N linhas. Exige que o container tenha sido corrido com `--log-cri` (são precisos timestamps por linha para encontrar «as últimas N» — ver a documentação do `--timestamps` para saber porquê)"
+msgid "Show only the last N lines. Works on either log format"
+msgstr "Mostra só as últimas N linhas. Funciona em qualquer um dos dois formatos de log"
 
 msgid "Signal name (`KILL`, `SIGKILL`, case-insensitive, `SIG` prefix optional) or number (`9`)"
 msgstr "Nome do sinal (`KILL`, `SIGKILL`, indiferente a maiúsculas, prefixo `SIG` opcional) ou número (`9`)"
@@ -6741,8 +6818,14 @@ msgstr "tudo o que o container escreveu"
 msgid "follow it live"
 msgstr "segui-lo ao vivo"
 
-msgid "the last 50 lines with timestamps (needs --log-cri at run time)"
-msgstr "as últimas 50 linhas com timestamps (exige --log-cri no `run`)"
+msgid "the last 50 lines, any container"
+msgstr "as últimas 50 linhas, de qualquer container"
+
+msgid "what it wrote in the last five minutes (needs --log-cri at run time)"
+msgstr "o que escreveu nos últimos cinco minutos (exige --log-cri no `run`)"
+
+msgid "with each line's timestamp (needs --log-cri at run time)"
+msgstr "com o timestamp de cada linha (exige --log-cri no `run`)"
 
 msgid "the full record as JSON, for a script"
 msgstr "o registo completo em JSON, para um script"
@@ -10803,11 +10886,11 @@ msgstr "Volta a aplicar uma revisão registada (ADR-0019)"
 msgid ""
 "Re-apply a recorded revision (ADR-0019).\n"
 "\n"
-"A rollback IS an apply: it replays the manifest of revision N through the same path a normal apply takes, and gets a revision of its own. It is not a time machine, and the differences are printed before anything runs — what was created after N stays unless `--prune`, and data that was deleted does not come back."
+"A rollback IS an apply: it replays the manifest of revision N through the same path a normal apply takes, and gets a revision of its own. It is not a time machine, and the differences are printed before anything runs — what was created after N stays unless `--prune`, and a resource whose contents no manifest describes comes back empty. That last one is REFUSED until named with `--accept-partial` (ADR-0143 D2)."
 msgstr ""
 "Volta a aplicar uma revisão registada (ADR-0019).\n"
 "\n"
-"Um rollback É um apply: repete o manifesto da revisão N pelo mesmo caminho que um apply normal segue, e ganha uma revisão própria. Não é uma máquina do tempo, e as diferenças são impressas antes de correr fosse o que for — o que foi criado depois da N fica, a não ser com `--prune`, e dados apagados não voltam."
+"Um rollback É um apply: repete o manifesto da revisão N pelo mesmo caminho que um apply normal segue, e ganha uma revisão própria. Não é uma máquina do tempo, e as diferenças são impressas antes de correr fosse o que for — o que foi criado depois da N fica, a não ser com `--prune`, e um recurso cujo conteúdo nenhum manifesto descreve volta vazio. Esse último é RECUSADO até ser nomeado com `--accept-partial` (ADR-0143 D2)."
 
 msgid "Revision to replay. `stack history` lists them"
 msgstr "Revisão a repetir. O `stack history` lista-as"
@@ -10817,6 +10900,9 @@ msgstr "Mostra o plano e não muda nada"
 
 msgid "Authorize destroying and recreating a resource whose change does not converge live — same meaning as in `apply`"
 msgstr "Autoriza destruir e recriar um recurso cuja mudança não converge a quente — o mesmo sentido que tem no `apply`"
+
+msgid "Accept that this resource comes back WITHOUT its contents. One per resource, by name: there is no `all` (ADR-0143 D2)"
+msgstr "Aceita que este recurso volta SEM o seu conteúdo. Um por recurso, pelo nome: não há `all` (ADR-0143 D2)"
 
 msgid "Also REMOVE what this stack owns and the replayed revision does not declare — this is what makes a rollback actually undo a creation"
 msgstr "REMOVE também o que esta stack possui e a revisão repetida não declara — é isto que faz um rollback desfazer mesmo uma criação"
@@ -10836,8 +10922,14 @@ msgstr "Rollback da stack \"{stack}\" para a revisão {n} ({when})"
 msgid "{n} resource(s) exist that revision {rev} does not declare. A rollback does not delete on its own — pass `--prune` to remove them."
 msgstr "existem {n} recurso(s) que a revisão {rev} não declara. Um rollback não apaga por si — passa `--prune` para os remover."
 
-msgid "{n} resource(s) will be RECREATED, and a recreated resource is EMPTY — the record holds the manifest, never the data that was in it."
-msgstr "{n} recurso(s) vão ser RECRIADOS, e um recurso recriado está VAZIO — o registo guarda o manifesto, nunca os dados que estavam nele."
+msgid "{key} comes back WITHOUT {what} — the record holds the manifest, never the contents"
+msgstr "{key} volta SEM {what} — o registo guarda o manifesto, nunca o conteúdo"
+
+msgid "{key}: pass `--accept-partial {key}` to roll back without {what}"
+msgstr "{key}: passa `--accept-partial {key}` para reverter sem {what}"
+
+msgid "stack rollback refused: {n} resource(s) cannot be restored, only recreated (nothing was changed)"
+msgstr "stack rollback recusado: {n} recurso(s) não podem ser restaurados, apenas recriados (nada foi alterado)"
 
 msgid "ok (rollback of {n})"
 msgstr "ok (rollback da {n})"
@@ -16155,6 +16247,18 @@ msgstr "{kind}/{name}: scope inválido '{scope}' (usa container|network|vm|syste
 msgid "{kind} '{name}' → invalid scope '{scope}' (use container|network|vm|systemcontainer)"
 msgstr "{kind} '{name}' → scope inválido '{scope}' (usa container|network|vm|systemcontainer)"
 
+msgid "{kind}/{name}: selector matched no workloads — this policy governs nothing"
+msgstr "{kind}/{name}: o selector não casou com nenhuma carga — esta política não governa nada"
+
+msgid "{kind} '{name}' → names both a target and a selector — pick one (ADR-0024)"
+msgstr "{kind} '{name}' → nomeia um target E um selector — escolhe um (ADR-0024)"
+
+msgid "{kind} '{name}' → names neither a target nor a selector — it would govern nothing"
+msgstr "{kind} '{name}' → não nomeia target nem selector — não governaria nada"
+
+msgid "{kind} '{name}' → a selector only works with scope: container (got '{scope}'), because it reads a container's labels"
+msgstr "{kind} '{name}' → um selector só funciona com scope: container (veio '{scope}'), porque lê as etiquetas de um container"
+
 msgid "{kind} '{name}' (scope systemcontainer) → target '{target}' is not a declared or registered SystemContainer"
 msgstr "{kind} '{name}' (scope systemcontainer) → o target '{target}' não é um SystemContainer declarado ou registado"
 
@@ -17100,11 +17204,11 @@ msgstr "Remove um disco extra pelo seu alvo (`vdc`) ou caminho de origem — des
 msgid "Remove an extra NIC by its MAC — hot-detached on a running VM where the backend proves it, else at the next boot (ADR-0068 D10)"
 msgstr "Remove uma NIC extra pelo seu MAC — desligada a quente numa VM a correr onde o backend o prova, senão no próximo arranque (ADR-0068 D10)"
 
-msgid "--disk-add '{value}': expected `<path>[,bus=virtio|sata|scsi][,format=qcow2|raw][,ro]`"
-msgstr "--disk-add '{value}': esperava `<caminho>[,bus=virtio|sata|scsi][,format=qcow2|raw][,ro]`"
+msgid "--disk-add '{value}': expected `<path>[,bus=virtio|sata|scsi|ide][,format=qcow2|raw][,ro]`"
+msgstr "--disk-add '{value}': esperava `<caminho>[,bus=virtio|sata|scsi|ide][,format=qcow2|raw][,ro]`"
 
-msgid "--disk-add '{value}': '{part}' is not one of bus=virtio|sata|scsi, format=qcow2|raw, ro"
-msgstr "--disk-add '{value}': '{part}' não é um de bus=virtio|sata|scsi, format=qcow2|raw, ro"
+msgid "--disk-add '{value}': '{part}' is not one of bus=virtio|sata|scsi|ide, format=qcow2|raw, ro"
+msgstr "--disk-add '{value}': '{part}' não é um de bus=virtio|sata|scsi|ide, format=qcow2|raw, ro"
 
 msgid "--nic-add '{value}': expected `network:<name>`, `bridge:<name>` or `user`, then `[,model=…][,mac=…]`"
 msgstr "--nic-add '{value}': esperava `network:<nome>`, `bridge:<nome>` ou `user`, e depois `[,model=…][,mac=…]`"
@@ -17563,8 +17667,8 @@ msgstr "spec.source.ref '{ref}': esperava-se refs/heads/<ramo> ou refs/tags/<tag
 msgid "spec.source.path '{path}': a relative directory of plain components (no '..', no leading '/' or '-')"
 msgstr "spec.source.path '{path}': um directório relativo de componentes simples (sem '..', sem '/' ou '-' no início)"
 
-msgid "spec.source.interval '{value}': a number of seconds, minutes or hours (30s, 5m, 1h), from 15s to 24h"
-msgstr "spec.source.interval '{value}': um número de segundos, minutos ou horas (30s, 5m, 1h), de 15s a 24h"
+msgid "{field} '{value}': a number of seconds, minutes or hours (30s, 5m, 1h), from 15s to 24h"
+msgstr "{field} '{value}': um número de segundos, minutos ou horas (30s, 5m, 1h), de 15s a 24h"
 
 msgid "GitOpsSource '{ns}/{name}': the name and namespace are lowercase letters, digits and '-' (at most 63)"
 msgstr "GitOpsSource '{ns}/{name}': o nome e o namespace são letras minúsculas, dígitos e '-' (no máximo 63)"
@@ -17580,9 +17684,6 @@ msgstr "secretRef/knownHostsRef só se lêem numa fonte ssh:// (uma credencial h
 
 msgid "signedCommitsRequired and trustedKeysRef go together: one without the other would read as a protection that is not there"
 msgstr "signedCommitsRequired e trustedKeysRef vão juntos: um sem o outro leria-se como uma protecção que não existe"
-
-msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never)"
-msgstr "spec.safety.allow '{value}': as acções que uma passagem pode tomar são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca)"
 
 msgid "spec.safety.kinds '{kind}': a pull source never applies RuntimePolicy, Secret or App"
 msgstr "spec.safety.kinds '{kind}': uma fonte pull nunca aplica RuntimePolicy, Secret nem App"
@@ -17617,17 +17718,17 @@ msgstr "gitopssource/{ns}/{name}: registada — {url} {ref}, {timer}"
 msgid "gitopssource '{name}' exists in several namespaces — name it as <namespace>/{name}"
 msgstr "a gitopssource '{name}' existe em vários namespaces — nomeia-a como <namespace>/{name}"
 
-msgid "gitops: '{value}' cannot be written into a systemd unit (quote, backslash or newline)"
-msgstr "gitops: '{value}' não se pode escrever num unit systemd (aspas, barra invertida ou mudança de linha)"
+msgid "{who}: '{value}' cannot be written into a systemd unit (quote, backslash or newline)"
+msgstr "{who}: '{value}' não se pode escrever num unit systemd (aspas, barra invertida ou mudança de linha)"
 
-msgid "gitops: refusing to write a timer with a relative path — a timer does not run from your current directory"
-msgstr "gitops: recuso escrever um temporizador com um caminho relativo — um temporizador não corre a partir do teu directório actual"
+msgid "{who}: refusing to write a timer with a relative path — a timer does not run from your current directory"
+msgstr "{who}: recuso escrever um temporizador com um caminho relativo — um temporizador não corre a partir do teu directório actual"
 
 msgid "gitops: systemctl is not available ({err}) — a source with sync.automated needs systemd; set it to false and run `delonix gitops reconcile` from your own scheduler"
 msgstr "gitops: o systemctl não está disponível ({err}) — uma fonte com sync.automated precisa do systemd; põe-no a false e corre `delonix gitops reconcile` a partir do teu próprio agendador"
 
-msgid "gitops: `systemctl {args}` failed (see its output above)"
-msgstr "gitops: `systemctl {args}` falhou (vê a saída dele acima)"
+msgid "{who}: `systemctl {args}` failed (see its output above)"
+msgstr "{who}: `systemctl {args}` falhou (vê a saída dele acima)"
 
 msgid "gitops: a path in the commit is not UTF-8"
 msgstr "gitops: um caminho no commit não é UTF-8"
@@ -17679,9 +17780,6 @@ msgstr "{n} documentos — aplicam-se no máximo {max} de um commit"
 
 msgid "{id}: names the source's own credential — a workload never consumes the key that fetches its manifest"
 msgstr "{id}: nomeia a credencial da própria fonte — uma carga nunca consome a chave que obtém o seu manifesto"
-
-msgid "{id}: an Image with build: runs the repository's code on the node — pull a built image instead"
-msgstr "{id}: uma Image com build: corre o código do repositório no nó — puxa antes uma imagem já construída"
 
 msgid "{id}: spec.{key} reaches beyond a plain local volume"
 msgstr "{id}: spec.{key} vai além de um volume local simples"
@@ -17820,6 +17918,12 @@ msgstr "{n} spec(s) de GitOpsSource inválida(s)"
 
 msgid "{n} invalid container name(s)"
 msgstr "{n} nome(s) de container inválido(s)"
+
+msgid "{n} spec(s) the apply would refuse"
+msgstr "{n} spec(s) que o apply recusaria"
+
+msgid "{what} name the same field twice — the grouped value was discarded in silence, so write one or the other"
+msgstr "{what} nomeiam o mesmo campo duas vezes — o valor agrupado era deitado fora em silêncio, portanto escreva um ou o outro"
 
 msgid "GitOpsSource '{source}' applies its passes into stack '{stack}', the stack this command acts on: a local plan, apply or prune of it sees only this manifest, and would plan everything the passes applied for deletion. Give this stack another name (--name), or set the source's spec.stack to a stack of its own"
 msgstr "a GitOpsSource '{source}' aplica as suas passagens na stack '{stack}', a stack sobre a qual este comando age: um plan, apply ou prune local dela só vê este manifesto, e planearia apagar tudo o que as passagens aplicaram. Dá outro nome a esta stack (--name), ou põe na spec.stack da fonte uma stack só dela"
@@ -19950,6 +20054,9 @@ msgstr "{n} workload(s) abertos: a política deles está em vigor"
 msgid "stack: a reference cycle prevents ordering the apply: {path}"
 msgstr "stack: um ciclo de referências impede ordenar o apply: {path}"
 
+msgid "not reached, because the layer above stopped the apply — unattempted, not healthy: {left}"
+msgstr "não alcançado, porque a camada acima parou o apply — ficou por tentar, não está são: {left}"
+
 msgid "{kind} '{name}' → target '{target}' is a VirtualMachine — use `scope: vm`, which puts the policy on the provider's firewall"
 msgstr "{kind} '{name}' → o alvo '{target}' é uma VirtualMachine — usa `scope: vm`, que põe a política na firewall do provider"
 
@@ -20637,6 +20744,9 @@ msgstr "--memory-max: '{value}' não é um tamanho que este motor entenda (ex.: 
 
 msgid "image '{name}' boots directly, but its {what} {path} cannot be read ({err}) — rebuild the image, or pass --firmware to boot through its bootloader"
 msgstr "a imagem '{name}' arranca directamente, mas o seu {what} {path} não pode ser lido ({err}) — reconstrói a imagem, ou passa --firmware para arrancar pelo seu bootloader"
+
+msgid "--firmware: image '{name}' was built with `BOOT direct --purge-bootloader`, so it carries no bootloader for a firmware to hand control to — drop --firmware to boot its own kernel {kver}, or rebuild the image without --purge-bootloader"
+msgstr "--firmware: a imagem '{name}' foi construída com `BOOT direct --purge-bootloader`, por isso não leva bootloader nenhum a quem um firmware passe o controlo — tira o --firmware para arrancar o kernel dela, o {kver}, ou reconstrói a imagem sem --purge-bootloader"
 
 msgid "image '{name}': its {what} {path} is not the one the build recorded (sha256 {got}, expected {want}) — refusing to boot it"
 msgstr "imagem '{name}': o seu {what} {path} não é o que a build registou (sha256 {got}, esperado {want}) — recuso arrancá-lo"
@@ -21363,6 +21473,307 @@ msgstr "Stack '{name}': o spec.compose é o caminho de um ficheiro compose, rela
 msgid "Stack '{name}': spec.compose is read from the folder of the manifest, and this one was not read from a file — a `stack rollback` replays the recorded manifest, which does not hold '{file}'"
 msgstr "Stack '{name}': o spec.compose lê-se da pasta do manifesto, e este não foi lido de um ficheiro — um `stack rollback` repete o manifesto registado, que não guarda o '{file}'"
 
+msgid "Pod '{name}' comes from a compose file (spec.compose), and applying one is not built yet: its services would not find each other by name. `stack plan` and `manifest convert --to k8s` read it; run it with `delonix compose up` meanwhile"
+msgstr "O Pod '{name}' vem de um ficheiro compose (spec.compose), e aplicá-lo ainda não está construído: os serviços não se encontrariam pelo nome. O `stack plan` e o `manifest convert --to k8s` lêem-no; entretanto, corre-o com `delonix compose up`"
+
+# ---- system finops --reclaim: devolver e voltar a dar (ADR-0129 D4) --------
+msgid "Hand an idle workload's share back to the pool, and give it back the moment it works again (ADR-0129 D4)"
+msgstr "Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a dar-lha assim que ela trabalhar (ADR-0129 D4)"
+
+msgid ""
+"Hand an idle workload's share back to the pool, and give it back the moment it works again (ADR-0129 D4).\n"
+"\n"
+"The two SOFT knobs the regulator uses: `cpu.weight`, which is a share and not a ceiling, and `memory.high`, which slows and never kills. The memory ceiling and the CPU ceiling are never touched.\n"
+"\n"
+"And it STOPS an idle workload that carries an activation endpoint, which gives back its whole resident set; one without an endpoint is never stopped, since nothing would start it again.\n"
+"\n"
+"Slow in, fast out: a squeeze needs an hour of ledger, a release needs one interval of work. Shows the plan; `--apply` carries it out."
+msgstr ""
+"Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a dar-lha assim que ela trabalhar (ADR-0129 D4).\n"
+"\n"
+"Os dois botões SUAVES que o regulador usa: o `cpu.weight`, que é uma quota e não um tecto, e o `memory.high`, que abranda e nunca mata. O tecto de memória e o tecto de CPU nunca são tocados.\n"
+"\n"
+"E PARA uma carga ociosa que carregue um ponto de activação, o que devolve o conjunto residente inteiro; uma sem esse ponto nunca é parada, porque não havia nada para a voltar a arrancar.\n"
+"\n"
+"Devagar a entrar, depressa a sair: apertar exige uma hora de registo, devolver exige um intervalo de trabalho. Mostra o plano; o `--apply` leva-o a cabo."
+
+msgid "Carry the reclaim plan out instead of only showing it"
+msgstr "Levar a cabo o plano de devolução em vez de apenas o mostrar"
+
+# «apertar» e «devolver», não «limitar»: nenhum dos dois botões é um tecto, e
+# dizer «limitar» prometeria uma garantia que o cpu.weight não dá.
+msgid "finops handed {knob} of {name} back before this decision"
+msgstr "o finops devolveu o {knob} de {name} antes desta decisão"
+
+msgid "squeeze"
+msgstr "apertar"
+
+msgid "release"
+msgstr "devolver"
+
+msgid "working"
+msgstr "a trabalhar"
+
+msgid "idle over the window"
+msgstr "ocioso durante a janela"
+
+msgid "no verdict yet"
+msgstr "ainda sem veredicto"
+
+# ---- system finops: o contador de uso (ADR-0129) ---------------------------
+msgid "no workloads on this node to meter"
+msgstr "não há cargas de trabalho neste nó para contar"
+
+msgid "WORKLOAD"
+msgstr "CARGA"
+
+msgid "SAMPLES"
+msgstr "AMOSTRAS"
+
+msgid "WINDOW"
+msgstr "JANELA"
+
+msgid "CORE-SECONDS"
+msgstr "NÚCLEO-SEGUNDOS"
+
+msgid "WHY NOT"
+msgstr "PORQUE NÃO"
+
+msgid "restarted in window"
+msgstr "reiniciou na janela"
+
+msgid "never metered"
+msgstr "nunca medido"
+
+msgid "needs a second sample"
+msgstr "falta uma segunda amostra"
+
+msgid "sampled one running workload"
+msgstr "amostrada uma carga de trabalho a correr"
+
+msgid "sampled {n} running workloads"
+msgstr "amostradas {n} cargas de trabalho a correr"
+
+msgid "ledger: {max} samples per workload, {days} days"
+msgstr "registo: {max} amostras por carga de trabalho, {days} dias"
+
+msgid "{key} must be a whole number, got '{value}'"
+msgstr "o {key} tem de ser um número inteiro, e veio '{value}'"
+
+msgid "{key} must be a whole number of days, got '{value}'"
+msgstr "o {key} tem de ser um número inteiro de dias, e veio '{value}'"
+
+# ---- help: system finops (ADR-0129) ----------------------------------------
+
+msgid "Meter what this node's workloads actually consume (ADR-0129)"
+msgstr "Mede o que as cargas deste nó realmente consomem (ADR-0129)"
+
+msgid "Meter what this node's workloads actually consume (ADR-0129).\n\nA ceiling can then be set from evidence instead of from a guess.\n\nWrites one line per workload per pass into a bounded usage ledger under the state root: CUMULATIVE counters, never rates, so the reader differences two lines and a missed pass costs resolution and never correctness. The engine keeps no history otherwise — `system regulate` decides from the last sixty seconds on purpose, and sixty seconds right-sizes a nightly batch job to its 03:00 footprint.\n\nQuantities only: core-seconds and byte-seconds leave here, a price never enters. What that costs is for whatever runs above this engine.\n\nPrints the ledger's state and writes nothing unless `--sample` is given."
+msgstr "Mede o que as cargas deste nó realmente consomem (ADR-0129).\n\nAssim um tecto deduz-se de prova em vez de se adivinhar.\n\nEscreve uma linha por carga e por passagem num livro de consumo limitado, debaixo da raiz de estado: contadores CUMULATIVOS, nunca taxas, de modo que o leitor diferencia duas linhas e uma passagem falhada custa resolução e nunca correcção. O motor não guarda história de outra maneira — o `system regulate` decide dos últimos sessenta segundos de propósito, e sessenta segundos dimensionam um batch nocturno pela pegada das 03:00.\n\nSó quantidades: core-segundos e byte-segundos saem daqui, um preço nunca entra. Quanto isso custa é de quem corre acima deste motor.\n\nRelata o estado do livro e não escreve nada sem `--sample`."
+
+msgid "Sample every running workload and append what it has consumed"
+msgstr "Amostra cada carga a correr e acrescenta o que ela consumiu"
+
+msgid "Sample every running workload and append what it has consumed.\n\nWithout it this command reports what the ledger already holds and writes nothing. With it and WITHOUT `--once` it keeps sampling every `--interval` seconds until interrupted, the way `system regulate --apply` does; `--sample --once` is the single pass a timer fires."
+msgstr "Amostra cada carga a correr e acrescenta o que ela consumiu.\n\nSem isto, este comando relata o que o livro já tem e não escreve nada. Com isto e SEM `--once`, continua a amostrar de `--interval` em `--interval` segundos até ser interrompido, como o `system regulate --apply` faz; `--sample --once` é a passagem única que um timer dispara."
+
+msgid "One pass and exit, for a systemd timer or a cron"
+msgstr "Uma passagem e sai, para um timer do systemd ou um cron"
+
+msgid "Seconds between passes when looping"
+msgstr "Segundos entre passagens quando fica em laço"
+
+msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit"
+msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai"
+
+msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit.\n\nA timer and not a daemon, for the reason `system regulate` gives: this engine is daemonless by design. What the timer fixes is that a meter nobody starts meters nothing."
+msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai.\n\nUm timer e não um daemon, pela razão que o `system regulate` dá: este motor é sem daemon por desenho. O que o timer resolve é que um medidor que ninguém arranca não mede nada."
+
+msgid "what the ledger already holds, writing nothing"
+msgstr "o que o livro já tem, sem escrever nada"
+
+msgid "one metering pass and exit, for a systemd timer"
+msgstr "uma passagem de medição e sai, para um timer do systemd"
+
+msgid "meter every minute from now on, without a daemon"
+msgstr "medir de minuto a minuto daqui em diante, sem daemon"
+
+msgid "what an idle workload would give back, changing nothing"
+msgstr "o que uma carga de trabalho ociosa devolveria, sem mudar nada"
+
+msgid "give it back — it returns the moment the workload works again"
+msgstr "devolver — volta a ser dada assim que a carga de trabalho trabalhar"
+
+# ---- achados DLX-FIN do dimensionamento (ADR-0129 D3) ----------------------
+
+msgid "{name} is running and the ledger has no two samples to difference: nothing about its consumption can be said"
+msgstr "o {name} está a correr e o livro não tem duas amostras para diferenciar: nada se pode dizer do seu consumo"
+
+msgid "delonix system finops --install-timer (a meter nobody starts meters nothing)"
+msgstr "delonix system finops --install-timer (um medidor que ninguém arranca não mede nada)"
+
+msgid "{name} restarted {n} time(s) inside the ledger: the counters reset, so every claim below is made over its longest clean stretch of {window} and not over the whole file"
+msgstr "o {name} reiniciou {n} vez(es) dentro do livro: os contadores foram a zero, logo tudo o que se diz abaixo é medido no seu trecho limpo mais longo, de {window}, e não no ficheiro inteiro"
+
+msgid "{name} has {window} of history over {n} interval(s): a right-sizing verdict needs at least {need}, so none is published for it yet"
+msgstr "o {name} tem {window} de história em {n} intervalo(s): um veredicto de dimensionamento precisa de pelo menos {need}, logo ainda não se publica nenhum"
+
+msgid "{name} used at most {max} of a core over {window}: it is idle, not small"
+msgstr "o {name} usou no máximo {max} de um núcleo em {window}: está ocioso, não é pequeno"
+
+msgid "decide whether it should be running at all: `container activate --install-units` holds its port while it sleeps, and the reclaim pass then stops it when it is idle"
+msgstr "decidir se deve sequer estar a correr: o `container activate --install-units` segura-lhe a porta enquanto ele dorme, e a passagem de reclaim pára-o depois quando estiver ocioso"
+
+msgid "{name} was given {declared} CPU(s) and its p95 over {window} is {p95} (peak {max})"
+msgstr "ao {name} foram dados {declared} CPU(s) e o seu p95 em {window} é {p95} (pico {max})"
+
+msgid "delonix container update --cpus {want} {name} — the peak plus headroom, measured, not guessed"
+msgstr "delonix container update --cpus {want} {name} — o pico mais folga, medido e não adivinhado"
+
+msgid "{name} spent {window} with its peak at {max} of the {declared} CPU(s) it was given: it is running into its own ceiling"
+msgstr "o {name} passou {window} com o pico em {max} dos {declared} CPU(s) que lhe foram dados: está a bater no seu próprio tecto"
+
+msgid "{name} runs with no CPU ceiling and its p95 over {window} is {p95} (peak {max}): the evidence supports one"
+msgstr "o {name} corre sem tecto de CPU e o seu p95 em {window} é {p95} (pico {max}): a prova sustenta um"
+
+msgid "{name} was given {declared} of memory and its p95 over {window} is {p95} (peak {max})"
+msgstr "ao {name} foi dada {declared} de memória e o seu p95 em {window} é {p95} (pico {max})"
+
+msgid "{name} peaked at {max} of the {declared} it was given over {window}: the next burst is an OOM kill, not a slowdown"
+msgstr "o {name} chegou a {max} da {declared} que lhe foi dada, em {window}: a próxima rajada é um OOM kill, não um abrandamento"
+
+msgid "{name} runs with no memory ceiling and its peak over {window} is {max}: the evidence supports one"
+msgstr "o {name} corre sem tecto de memória e o seu pico em {window} é {max}: a prova sustenta um"
+
+msgid "not running"
+msgstr "não está a correr"
+
+msgid "Start it and wait until it serves, idempotently"
+msgstr "Arranca-o e espera até servir, de forma idempotente"
+
+msgid ""
+"Start it and wait until it serves, idempotently.\n"
+"\n"
+"The verb a systemd socket unit calls on the first packet, so an idle workload "
+"can be STOPPED and its memory given back while the port it serves on stays up "
+"(ADR-0129 F5). It answers 0 only once the health probe passes, because "
+"whatever called it splices a client's connection the moment it returns.\n"
+"\n"
+"`--install-units` also performs the SWAP: the socket takes the port the "
+"workload publishes, the workload moves to a private one, and both are shown "
+"by `container ls` and `container port`. Carrying a public endpoint is the "
+"opt-in — an idle workload is stopped only when something is there to start it "
+"again."
+msgstr ""
+"Arranca-o e espera até servir, de forma idempotente.\n"
+"\n"
+"É o verbo que uma unidade socket do systemd chama ao primeiro pacote, para que "
+"uma carga ociosa possa ser PARADA e a sua memória devolvida enquanto a porta "
+"onde serve fica de pé (ADR-0129 F5). Só responde 0 depois de a sonda de saúde "
+"passar, porque quem o chamou liga a ligação de um cliente no instante em que "
+"ele retorna.\n"
+"\n"
+"O `--install-units` faz também a TROCA: o socket fica com a porta que a carga "
+"publica, a carga muda-se para uma privada, e as duas aparecem no `container "
+"ls` e no `container port`. Carregar um ponto público é a adesão — uma carga "
+"ociosa só é parada quando há algo para a voltar a arrancar."
+
+msgid "Seconds to wait for the health probe to pass before giving up LOUDLY"
+msgstr "Segundos à espera de que a sonda de saúde passe, antes de desistir EM VOZ ALTA"
+
+msgid "Write the socket + proxy units that call this verb on the first packet, and enable them"
+msgstr "Escreve as unidades socket + proxy que chamam este verbo ao primeiro pacote, e liga-as"
+
+msgid "Remove the units written by `--install-units`"
+msgstr "Remove as unidades escritas pelo `--install-units`"
+
+msgid "Public address:port the socket holds while the workload is stopped — by default the one the workload already publishes"
+msgstr "Endereço:porta pública que o socket segura enquanto a carga está parada — por omissão, a mesma que a carga já publica"
+
+msgid "Seconds the proxy stays after the last connection closes, before the socket re-arms alone"
+msgstr "Segundos que o proxy fica depois de a última ligação fechar, antes de o socket voltar a armar sozinho"
+
+msgid "hibernate"
+msgstr "hibernar"
+
+msgid "{name}: stop it, {amount} back, woken by {public}"
+msgstr "{name}: pará-lo, {amount} de volta, acordado pelo {public}"
+
+msgid "activation units removed for {name}"
+msgstr "unidades de activação removidas para o {name}"
+
+msgid "no activation units were installed for {name}"
+msgstr "não havia unidades de activação instaladas para o {name}"
+
+msgid "activation armed at {listen}, forwarding to {backend}"
+msgstr "activação armada em {listen}, a encaminhar para {backend}"
+
+msgid "'{name}' publishes no tcp port: there is nothing for an activation proxy to forward to"
+msgstr "o '{name}' não publica porta tcp nenhuma: não há para onde um proxy de activação encaminhar"
+
+msgid "'{name}' publishes {count} tcp ports: an activation socket fronts exactly one"
+msgstr "o '{name}' publica {count} portas tcp: um socket de activação fica à frente de exactamente uma"
+
+msgid "'{name}' and '{other}' would share the unit file {stem}.socket: rename one of them"
+msgstr "o '{name}' e o '{other}' partilhariam o ficheiro de unidade {stem}.socket: mude o nome a um deles"
+
+msgid "'{name}' has no health probe, so activation cannot know when it serves: give it --health-cmd, --health-http or --health-tcp"
+msgstr "o '{name}' não tem sonda de saúde, logo a activação não pode saber quando ele serve: dê-lhe --health-cmd, --health-http ou --health-tcp"
+
+msgid "--listen '{listen}': expected an address and a port, as in 127.0.0.1:8080"
+msgstr "--listen '{listen}': esperava um endereço e uma porta, como em 127.0.0.1:8080"
+
+msgid "--listen '{listen}': another container on this node already holds that port"
+msgstr "--listen '{listen}': outro container neste nó já segura essa porta"
+
+msgid "'{name}' does not say which address it publishes '{spec}' on: republish it with an explicit address, as in 127.0.0.1:{spec}"
+msgstr "o '{name}' não diz em que endereço publica o '{spec}': volte a publicá-lo com um endereço explícito, como em 127.0.0.1:{spec}"
+
+msgid "no free port under {low} on {addr}: activation has nowhere private to move the workload to"
+msgstr "não há porta livre abaixo de {low} em {addr}: a activação não tem para onde mudar a carga em privado"
+
+msgid "'{name}' is paused and still holds its port: unpause or stop it before arming activation"
+msgstr "o '{name}' está em pausa e ainda segura a sua porta: tire-o da pausa, ou pare-o, antes de armar a activação"
+
+msgid "stopping {name} to hand its port to the socket"
+msgstr "a parar o {name} para entregar a sua porta ao socket"
+
+msgid "{name} publishes {endpoint} again at its next start"
+msgstr "o {name} volta a publicar {endpoint} no próximo arranque"
+
+msgid "{name} publishes {backend} from now on: {listen} is held by the socket, stopped or not"
+msgstr "o {name} passa a publicar {backend}: o {listen} fica seguro pelo socket, parado ou não"
+
+msgid "{cont_port}/{proto} -> {endpoint} (held by the activation socket)"
+msgstr "{cont_port}/{proto} -> {endpoint} (seguro pelo socket de activação)"
+
+msgid "systemd-socket-proxyd was not found under /usr/lib/systemd: install the systemd package that ships it, or activate this workload from your own front end"
+msgstr "o systemd-socket-proxyd não foi encontrado em /usr/lib/systemd: instale o pacote do systemd que o traz, ou active esta carga a partir da sua própria frente"
+
+msgid "start it and wait until the health probe passes — already running is a success"
+msgstr "arranca-o e espera até a sonda de saúde passar — já estar a correr é um sucesso"
+
+msgid "hold the port it publishes while it is stopped, and start it on the first packet"
+msgstr "segura a porta que ele publica enquanto está parado, e arranca-o ao primeiro pacote"
+
+msgid "front it on another port instead — the workload still moves to a private one"
+msgstr "põe-lhe à frente outra porta — a carga muda-se na mesma para uma privada"
+
+msgid "stop holding the port: the workload gets its public one back"
+msgstr "deixa de segurar a porta: a carga recebe de volta a sua porta pública"
+
+msgid "spec.safety.allow '{value}': the actions a pass may take are Create, Update, Adopt, Replace and Reboot (NoOp always; Delete is spec.safety.prune; Conflict never), and Build lets it build an Image"
+msgstr "spec.safety.allow '{value}': as acções que uma passagem pode fazer são Create, Update, Adopt, Replace e Reboot (NoOp sempre; Delete é o spec.safety.prune; Conflict nunca), e Build deixa-a construir uma Image"
+
+msgid "{id}: an Image with build: runs the repository's code on the node — name Build in spec.safety.allow to let a pass build it, or pull a built image"
+msgstr "{id}: uma Image com build: corre o código do repositório no nó — nomeia Build no spec.safety.allow para uma passagem a construir, ou puxa uma imagem já construída"
+
+msgid "renamed for Kubernetes, where a name takes no `_` or uppercase — the pods that mount it follow"
+msgstr "renomeado para o Kubernetes, onde um nome não leva `_` nem maiúsculas — os pods que o montam acompanham"
+
+msgid "two volumes become the same Kubernetes name once `_` and uppercase are replaced — rename one"
+msgstr "dois volumes ficam com o mesmo nome Kubernetes depois de trocados o `_` e as maiúsculas — renomeia um"
+
 msgid "application '{name}' is already registered at {dir} — `delonix app rm --name {name}` forgets it (the directory stays), or choose another --name"
 msgstr "a aplicação '{name}' já está registada em {dir} — o `delonix app rm --name {name}` esquece-a (a pasta fica), ou escolhe outro --name"
 
@@ -21477,9 +21888,6 @@ msgstr "Environment '{name}': `{key}` é um campo de um alvo cluster, e este é 
 msgid "Environment '{name}': no target — give `cluster: <name>` for a cluster this engine made, `kubeconfigSecretRef.name: <secret>` for one somewhere else (`delonix secret set <secret> --from-file kubeconfig=<file>`), or `target: cluster` alone for the first healthy one"
 msgstr "Environment '{name}': sem alvo — dá `cluster: <nome>` para um cluster que este motor fez, `kubeconfigSecretRef.name: <secret>` para um noutro lado (`delonix secret set <secret> --from-file kubeconfig=<ficheiro>`), ou só `target: cluster` para o primeiro saudável"
 
-msgid "app deploy: Environment '{env}' is `target: vm`, which is not built yet — deploy locally (no `-e`) or into a cluster (`target: cluster`)"
-msgstr "app deploy: o Environment '{env}' é `target: vm`, que ainda não está construído — faz o deploy localmente (sem `-e`) ou num cluster (`target: cluster`)"
-
 msgid "app deploy: {dir} has no stack.yaml — the local deploy applies the project's Stack (ADR-0127). `delonix app new` writes one; to deploy into a cluster instead, `-e <environment>` or `--cluster <name>`"
 msgstr "app deploy: {dir} não tem stack.yaml — o deploy local aplica o Stack do projecto (ADR-0127). O `delonix app new` escreve um; para fazer o deploy num cluster, `-e <ambiente>` ou `--cluster <nome>`"
 
@@ -21503,3 +21911,642 @@ msgstr "no ambiente staging que o cluster.yaml dele declara"
 
 msgid "into a cluster you name"
 msgstr "num cluster que nomeias"
+
+msgid "Publish another guest port on the host, the spelling of `vm create --publish` (repeatable). Recorded at once; a running VM gets it at its next boot (ADR-0130 D1)"
+msgstr "Publica mais uma porta do convidado no hospedeiro, na grafia do `vm create --publish` (repetível). Fica registada logo; uma VM a correr recebe-a no próximo arranque (ADR-0130 D1)"
+
+msgid "Stop publishing a port, named by `hostPort[/proto]`, `hostIp:hostPort` or the whole spec (repeatable). Applied before `--publish-add`; a running VM keeps it until its next boot"
+msgstr "Deixa de publicar uma porta, nomeada por `hostPort[/proto]`, `hostIp:hostPort` ou pela especificação inteira (repetível). Aplica-se antes do `--publish-add`; uma VM a correr mantém-na até ao próximo arranque"
+
+msgid "VM '{vm}' does not publish '{spec}' — `delonix describe vm {vm}` lists its ports"
+msgstr "a VM '{vm}' não publica '{spec}' — o `delonix describe vm {vm}` lista as suas portas"
+
+msgid "port {hp}/{proto} is already published by VM '{vm}' — remove it first with `--publish-rm {hp}`"
+msgstr "a porta {hp}/{proto} já é publicada pela VM '{vm}' — retire-a primeiro com `--publish-rm {hp}`"
+
+msgid "{name}: published ports → {list}"
+msgstr "{name}: portas publicadas → {list}"
+
+msgid "{name}: published ports → {list} (from the next boot; until then it keeps what it has)"
+msgstr "{name}: portas publicadas → {list} (a partir do próximo arranque; até lá mantém as que tem)"
+
+msgid "Publish a guest port on the host: `[hostIp:]hostPort:guestPort[/tcp|udp]`, the spelling of `container run -p` (repeatable); the host IP defaults to 127.0.0.1. Recorded and shown by `vm describe`; a host port another VM, a container or a host process holds is refused (ADR-0130)"
+msgstr "Publica uma porta do convidado no hospedeiro: `[hostIp:]hostPort:guestPort[/tcp|udp]`, a grafia do `container run -p` (repetível); o IP do hospedeiro é 127.0.0.1 por omissão. Fica no registo e o `vm describe` mostra-a; uma porta do hospedeiro que outra VM, um container ou um processo do hospedeiro segura é recusada (ADR-0130)"
+
+msgid "host port {hp} needs privilege to bind — rootless cannot publish ports below net.ipv4.ip_unprivileged_port_start\n\nfix it with:\n  {retry}"
+msgstr "a porta {hp} do hospedeiro precisa de privilégio para ser ligada — sem root não se publicam portas abaixo de net.ipv4.ip_unprivileged_port_start\n\nresolve com:\n  {retry}"
+
+msgid "invalid host port '{hp}'"
+msgstr "porta do hospedeiro inválida '{hp}'"
+
+msgid "port {hp} is already published by VM '{owner}', which keeps it until it is destroyed\n\nfix it with ONE of these:\n  delonix vm destroy {owner}    # releases port {hp}\n  {retry}    # or publish on another port"
+msgstr "a porta {hp} já está publicada pela VM '{owner}', que a segura até ser destruída\n\nresolve com UMA destas opções:\n  delonix vm destroy {owner}    # liberta a porta {hp}\n  {retry}    # ou publica noutra porta"
+
+msgid "port {hp} is already published by container '{owner}'\n\nfix it with ONE of these:\n  delonix container stop {owner}    # stops whoever holds port {hp}\n  {retry}    # or publish on another port"
+msgstr "a porta {hp} já está publicada pelo container '{owner}'\n\nresolve com UMA destas opções:\n  delonix container stop {owner}    # pára quem segura a porta {hp}\n  {retry}    # ou publica noutra porta"
+
+msgid "port {hp}/{proto} is already in use on the host by {who} — not a delonix container or VM\n\nfix it with ONE of these:\n  {retry}    # publish on another port\n  ss -tlnp | grep :{hp}    # or find and stop whoever holds it"
+msgstr "a porta {hp}/{proto} já está em uso no hospedeiro por {who} — não é um container nem uma VM do delonix\n\nresolve com UMA destas opções:\n  {retry}    # publica noutra porta\n  ss -tlnp | grep :{hp}    # ou encontra e pára quem a segura"
+
+msgid "port {hp}/{proto} is published twice for VM '{vm}'"
+msgstr "a porta {hp}/{proto} está publicada duas vezes para a VM '{vm}'"
+
+msgid "published ports recorded and held: {list} — the {backend} backend does not forward them to the guest yet (ADR-0130 P2)"
+msgstr "portas publicadas registadas e reservadas: {list} — o backend {backend} ainda não as encaminha para o convidado (ADR-0130 P2)"
+
+msgid "computeplacement '{name}' removed"
+msgstr "computeplacement '{name}' removido"
+
+msgid "computeplacement/{name}: created, {n} destinations, nothing decided yet (ADR-0141 F1)"
+msgstr "computeplacement/{name}: criado, {n} destinos, nada decidido ainda (ADR-0141 F1)"
+
+msgid "computeplacement/{name}: updated, {n} destinations"
+msgstr "computeplacement/{name}: actualizado, {n} destinos"
+
+msgid "the measured evidence behind a past decision"
+msgstr "a prova medida em que assentou uma decisão anterior"
+
+msgid "not evaluated"
+msgstr "não avaliado"
+
+msgid "decided: {dest}"
+msgstr "decidido: {dest}"
+
+msgid "never run, {n} step(s)"
+msgstr "nunca correu, {n} passo(s)"
+
+msgid "app deploy: {dir} has no vm.yaml — the `target: vm` deploy boots the image the project's vm.yaml builds (ADR-0130 D4); the service templates (nginx, haproxy, httpd, odoo, wordpress) ship none"
+msgstr "app deploy: {dir} não tem vm.yaml — o deploy `target: vm` arranca a imagem que o vm.yaml do projecto constrói (ADR-0130 D4); os templates de serviço (nginx, haproxy, httpd, odoo, wordpress) não trazem nenhum"
+
+msgid "app deploy: vm.yaml declares several images ({known}) and none is named '{name}' — the `target: vm` deploy boots the application's own image"
+msgstr "app deploy: o vm.yaml declara várias imagens ({known}) e nenhuma se chama '{name}' — o deploy `target: vm` arranca a imagem da própria aplicação"
+
+msgid "app deploy: image '{name}' of vm.yaml has no `tag:` — the VM is created from the image by its tag"
+msgstr "app deploy: a imagem '{name}' do vm.yaml não tem `tag:` — a VM é criada a partir da imagem pela sua tag"
+
+msgid "app deploy: vm.yaml copies {paths} into the image, and nothing has written it yet — the comment at the top of {file} names the step that does (`make dist`, `pnpm vmdist`, …)"
+msgstr "app deploy: o vm.yaml copia {paths} para a imagem, e nada o escreveu ainda — o comentário no topo de {file} diz que passo o escreve (`make dist`, `pnpm vmdist`, …)"
+
+msgid "building the VM image {tag}"
+msgstr "a construir a imagem de VM {tag}"
+
+msgid "creating the VM {name}"
+msgstr "a criar a VM {name}"
+
+msgid "starting the VM {name}"
+msgstr "a arrancar a VM {name}"
+
+msgid "app deploy: the VM '{name}' exists and boots {disk}, not the image {tag} — `delonix vm destroy {name}` lets the deploy create it from the image"
+msgstr "app deploy: a VM '{name}' existe e arranca {disk}, não a imagem {tag} — `delonix vm destroy {name}` deixa o deploy criá-la a partir da imagem"
+
+msgid "app deploy: the VM '{name}' publishes port {port} from its next boot, and it is running without it — `delonix vm restart {name}`"
+msgstr "app deploy: a VM '{name}' publica a porta {port} a partir do próximo arranque, e está a correr sem ela — `delonix vm restart {name}`"
+
+msgid "app deploy: the VM '{name}' exists and does not publish port {port}, the one the application listens on — `delonix vm update {name} --publish-add {spec}` records it for the VM's next boot"
+msgstr "app deploy: a VM '{name}' existe e não publica a porta {port}, a que a aplicação escuta — `delonix vm update {name} --publish-add {spec}` grava-a para o próximo arranque da VM"
+
+msgid "app deploy: only a cluster deploy reads {flags}, and Environment '{env}' is `target: vm` — drop them, or deploy into a cluster with an Environment that says `target: cluster`"
+msgstr "app deploy: só um deploy num cluster lê {flags}, e o Environment '{env}' é `target: vm` — retira-os, ou faz o deploy num cluster com um Environment que diga `target: cluster`"
+
+msgid "app deploy: {dir} has no stack.yaml — the `target: vm` deploy reads the port the application listens on from its Pod there (ADR-0130 D4)"
+msgstr "app deploy: {dir} não tem stack.yaml — o deploy `target: vm` lê aí, do Pod da aplicação, a porta em que ela escuta (ADR-0130 D4)"
+
+msgid "  target: the VM '{name}' (Environment '{env}'), from the image {tag} of vm.yaml"
+msgstr "  destino: a VM '{name}' (Environment '{env}'), da imagem {tag} do vm.yaml"
+
+msgid "  image {tag} is already built — `delonix vm image rm {tag}` to rebuild it"
+msgstr "  a imagem {tag} já está construída — `delonix vm image rm {tag}` para a reconstruir"
+
+msgid "  the VM {name} is already running"
+msgstr "  a VM {name} já está a correr"
+
+msgid "not published: no Pod of '{name}' declares the port the application listens on"
+msgstr "não publicado: nenhum Pod de '{name}' declara a porta em que a aplicação escuta"
+
+msgid "GitOpsSource {ns}/{target}, which Pipeline '{name}' proposes to — a Pipeline never applies, so with nothing to propose to it does not run (ADR-0137 D1)"
+msgstr "GitOpsSource {ns}/{target}, a quem a Pipeline '{name}' propõe — uma Pipeline nunca aplica, por isso sem nada a quem propor não corre (ADR-0137 D1)"
+
+msgid "Pipeline '{name}', step '{step}': a step name is lowercase letters, digits and '-', because it becomes part of the Job's name"
+msgstr "Pipeline '{name}', passo '{step}': o nome de um passo leva letras minúsculas, algarismos e '-', porque passa a fazer parte do nome do Job"
+
+msgid "Pipeline '{name}', step '{step}': cache path '{path}' must be a relative path inside the workspace, without '..'"
+msgstr "Pipeline '{name}', passo '{step}': o caminho de cache '{path}' tem de ser relativo e dentro do workspace, sem '..'"
+
+msgid "Pipeline '{name}', step '{step}': no image — a default runner image arrives with phase F7, so every step names its image"
+msgstr "Pipeline '{name}', passo '{step}': sem imagem — uma imagem de runner por omissão chega com a fase F7, por isso cada passo nomeia a sua imagem"
+
+msgid "Pipeline '{name}', step '{step}': no run — a step runs a command (image + run), builds one (image.build), runs a container action (uses), or judges one (scan, admit, publish)"
+msgstr "Pipeline '{name}', passo '{step}': sem run — um passo corre um comando (image + run), constrói uma imagem (image.build), corre uma acção em contentor (uses), ou julga uma (scan, admit, publish)"
+
+msgid "Pipeline '{name}', step '{step}': the step's container would be named with {n} characters and a name takes at most 63 — shorten the pipeline or the step name"
+msgstr "Pipeline '{name}', passo '{step}': o contentor do passo ficaria com um nome de {n} caracteres e um nome leva no máximo 63 — encurta o nome da pipeline ou do passo"
+
+msgid "Pipeline '{name}': propose.to is '{to}' — it must name a GitOpsSource, as GitOpsSource/<name> (ADR-0137 D1)"
+msgstr "Pipeline '{name}': o propose.to é '{to}' — tem de nomear um GitOpsSource, como GitOpsSource/<nome> (ADR-0137 D1)"
+
+msgid "Pipeline '{name}': workspace.size '{size}' is not a size (e.g. 8Gi)"
+msgstr "Pipeline '{name}': o workspace.size '{size}' não é um tamanho (p. ex. 8Gi)"
+
+msgid "cache hit"
+msgstr "da cache"
+
+msgid "could not restore the cached workspace from {path}"
+msgstr "não foi possível repor o workspace em cache a partir de {path}"
+
+msgid "exited {code}"
+msgstr "saiu com {code}"
+
+msgid "last run {result}, {n} step(s)"
+msgstr "última corrida {result}, {n} passo(s)"
+
+msgid "pipeline {ns}/{name} is already running — one run at a time"
+msgstr "a pipeline {ns}/{name} já está a correr — uma corrida de cada vez"
+
+msgid "pipeline/{name}: removing {pod}, left by an earlier run that did not finish"
+msgstr "pipeline/{name}: a remover {pod}, deixado por uma corrida anterior que não terminou"
+
+msgid "pipeline/{ns}.{name}: run {run} failed at step '{step}': {why} — the log is {log}"
+msgstr "pipeline/{ns}.{name}: a corrida {run} falhou no passo '{step}': {why} — o log está em {log}"
+
+msgid "pipeline/{ns}.{name}: run {run} of {commit}, {n} step(s)"
+msgstr "pipeline/{ns}.{name}: corrida {run} de {commit}, {n} passo(s)"
+
+msgid "pipeline/{ns}.{name}: run {run} succeeded, {hits} of {n} step(s) from the cache — nothing was proposed to {to}: the release record arrives with phase F4"
+msgstr "pipeline/{ns}.{name}: a corrida {run} passou, {hits} de {n} passo(s) da cache — nada foi proposto a {to}: o registo de release chega com a fase F4"
+
+msgid "ran, exit 0"
+msgstr "correu, saída 0"
+
+msgid "secret '{name}', named in secretFiles"
+msgstr "segredo '{name}', nomeado em secretFiles"
+
+msgid "skipped: it needs {steps}, which did not succeed"
+msgstr "saltado: precisa de {steps}, que não passou"
+
+msgid "stopped at safety.timeout, before it exited"
+msgstr "parado no safety.timeout, antes de sair"
+
+msgid "the workspace grew past workspace.size ({limit} bytes)"
+msgstr "o workspace passou o workspace.size ({limit} bytes)"
+
+msgid "Pipelines: run one now, status, suspend and resume (ADR-0137)"
+msgstr "Pipelines: correr uma agora, estado, suspender e retomar (ADR-0137)"
+
+msgid "Pipelines: run one now, status, suspend and resume (ADR-0137).\n\nA pipeline is declared with `kind: Pipeline` and `stack apply`, which arms a systemd timer that asks its ref every `interval`; `pipeline run` checks the source out, runs its steps as Jobs in `needs` order on an ephemeral workspace, records the run and exits. Nothing stays running between runs. It never applies: what it produces is proposed to a GitOpsSource, and that pass applies."
+msgstr "Pipelines: correr uma agora, estado, suspender e retomar (ADR-0137).\n\nUma pipeline declara-se com `kind: Pipeline` e `stack apply`, que arma um temporizador systemd que pergunta pelo seu ref a cada `interval`; `pipeline run` faz o checkout da fonte, corre os passos como Jobs pela ordem de `needs` num workspace efémero, regista a corrida e sai. Entre corridas não fica nada a correr. Nunca aplica: o que produz é proposto a um GitOpsSource, e é essa passagem que aplica."
+
+msgid "Run a pipeline now: check its source out, run its steps in `needs` order, record the run"
+msgstr "Correr uma pipeline agora: checkout da fonte, os passos pela ordem de `needs`, a corrida registada"
+
+msgid "Run a pipeline now: check its source out, run its steps in `needs` order, record the run.\n\nEach step runs as a `kind: Job` named `<pipeline>-<run>-<step>` on an ephemeral workspace mounted at /workspace; a step whose image, command, secret names and incoming workspace are unchanged is answered from the cache. The run is recorded under <root>/pipelines/<ns>.<name>/runs/ with its log, secret values redacted. Nothing is applied (ADR-0137 D1)."
+msgstr "Correr uma pipeline agora: checkout da fonte, os passos pela ordem de `needs`, a corrida registada.\n\nCada passo corre como um `kind: Job` com o nome `<pipeline>-<run>-<step>` num workspace efémero montado em /workspace; um passo cuja imagem, comando, nomes de segredos e workspace de entrada não mudaram vem da cache. A corrida fica registada em <root>/pipelines/<ns>.<name>/runs/ com o seu log, com os valores dos segredos redigidos. Nada é aplicado (ADR-0137 D1)."
+
+msgid "pipeline: systemctl is not available ({err}) — a pipeline is fired by a systemd timer and by nothing else (ADR-0137 D3), so this node needs a systemd manager for it (`loginctl enable-linger` on a rootless node)"
+msgstr "pipeline: o systemctl não está disponível ({err}) — uma pipeline é disparada por um temporizador systemd e por mais nada (ADR-0137 D3), por isso este nó precisa de um gestor systemd para ela (`loginctl enable-linger` num nó rootless)"
+
+msgid "pipeline {ns}/{name} is suspended — `delonix pipeline resume {name} -n {ns}` lifts it"
+msgstr "a pipeline {ns}/{name} está suspensa — `delonix pipeline resume {name} -n {ns}` levanta a suspensão"
+
+msgid "pipeline/{ns}.{name}: suspended — nothing fetched (`delonix pipeline resume {name} -n {ns}` lifts it)"
+msgstr "pipeline/{ns}.{name}: suspensa — nada obtido (`delonix pipeline resume {name} -n {ns}` levanta a suspensão)"
+
+msgid "pipeline/{ns}.{name}: a run is already going — this pass skipped"
+msgstr "pipeline/{ns}.{name}: já há uma corrida em curso — esta passagem foi saltada"
+
+msgid "pipeline/{ns}.{name}: {gitref} is still at {commit}, which run {run} already ran ({result}) — nothing to do"
+msgstr "pipeline/{ns}.{name}: {gitref} continua em {commit}, que a corrida {run} já correu ({result}) — nada a fazer"
+
+msgid "pipeline/{ns}.{name}: suspended — its timer fetches nothing until `delonix pipeline resume {name} -n {ns}`"
+msgstr "pipeline/{ns}.{name}: suspensa — o temporizador não obtém nada até `delonix pipeline resume {name} -n {ns}`"
+
+msgid "pipeline/{ns}.{name}: resumed — the next fire fetches {gitref}"
+msgstr "pipeline/{ns}.{name}: retomada — o próximo disparo obtém {gitref}"
+
+msgid "armed"
+msgstr "armado"
+
+msgid "not armed"
+msgstr "não armado"
+
+msgid "never run"
+msgstr "nunca correu"
+
+msgid "Show each pipeline's timer and last run: the commit it ran, the result and when"
+msgstr "Mostra o temporizador e a última corrida de cada pipeline: o commit que correu, o resultado e quando"
+
+msgid "Stop a pipeline's timed runs without a commit (a local marker outside the spec)"
+msgstr "Pára as corridas do temporizador de uma pipeline sem um commit (uma marca local fora do spec)"
+
+msgid "Lift a suspend: the next fire fetches the ref again"
+msgstr "Levanta uma suspensão: o próximo disparo volta a obter o ref"
+
+msgid "One pipeline; omitted, every pipeline"
+msgstr "Uma pipeline; omitida, todas as pipelines"
+
+msgid "Run only when the ref moved since the last recorded run — what the timer's pass runs. Suspended, already running or unmoved: exit 0, saying which"
+msgstr "Corre só quando o ref se mexeu desde a última corrida registada — é o que a passagem do temporizador corre. Suspensa, já a correr ou sem mexer: sai com 0, a dizer qual"
+
+msgid "each pipeline's timer and last run"
+msgstr "o temporizador de cada pipeline e a última corrida"
+
+msgid "stop the timed runs while you act by hand"
+msgstr "pára as corridas do temporizador enquanto actuas à mão"
+
+msgid "what the timer runs: nothing unless the ref moved since the last run"
+msgstr "o que o temporizador corre: nada, a menos que o ref se tenha mexido desde a última corrida"
+
+msgid "every pipeline: whether its timer is armed, and its last run"
+msgstr "todas as pipelines: se o temporizador está armado, e a última corrida"
+
+msgid "one pipeline, for a script"
+msgstr "uma pipeline, para um script"
+
+msgid "stop the timed runs during an incident, without a commit"
+msgstr "pára as corridas do temporizador durante um incidente, sem um commit"
+
+msgid "let the next fire fetch the ref again"
+msgstr "deixa o próximo disparo obter o ref outra vez"
+
+msgid "The pipeline's name"
+msgstr "O nome da pipeline"
+
+msgid "The pipeline's namespace"
+msgstr "O namespace da pipeline"
+
+msgid "run a pipeline now: its steps as Jobs, in needs order"
+msgstr "corre uma pipeline agora: os passos como Jobs, pela ordem de needs"
+
+msgid "check the source out, run every step, record the run, then exit"
+msgstr "faz o checkout da fonte, corre cada passo, regista a corrida e sai"
+
+msgid "Pipeline '{name}', step '{step}': a scan step runs nothing — drop '{field}' (its image is scan.image)"
+msgstr "Pipeline '{name}', passo '{step}': um passo scan não corre nada — tira o '{field}' (a imagem dele é o scan.image)"
+
+msgid "Pipeline '{name}', step '{step}': scan.failOn is '{value}' — one of low, medium, high, critical (ADR-0137 D6)"
+msgstr "Pipeline '{name}', passo '{step}': o scan.failOn é '{value}' — um de low, medium, high, critical (ADR-0137 D6)"
+
+msgid "scan.failOn is '{value}' — one of low, medium, high, critical (ADR-0137 D6)"
+msgstr "o scan.failOn é '{value}' — um de low, medium, high, critical (ADR-0137 D6)"
+
+msgid "refused before it ran: {why}"
+msgstr "recusado antes de correr: {why}"
+
+msgid "the advisories database is the embedded placeholder, not a synced feed — it cannot find anything in this image; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+msgstr "a base de avisos é o marcador embutido, não um feed sincronizado — não consegue achar nada nesta imagem; sincroniza: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+
+msgid "no package inventory could be read from the image — nothing to judge it by, which is not the same as nothing found (ADR-0137 D6)"
+msgstr "não se leu nenhum inventário de pacotes da imagem — não há com que a julgar, o que não é o mesmo que nada achado (ADR-0137 D6)"
+
+msgid "{why} — this scan cannot vouch for the image; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+msgstr "{why} — este scan não pode responder pela imagem; sincroniza: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+
+msgid "the advisories feed was synced {age} days ago, past the {days}-day threshold — the vulnerabilities published since are missing; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+msgstr "o feed de avisos foi sincronizado há {age} dias, para lá do limite de {days} dias — faltam as vulnerabilidades publicadas desde então; sincroniza: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+
+msgid "the advisories database records no sync time, so its age cannot be held to the {days}-day threshold; sync: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+msgstr "a base de avisos não regista a hora da sincronização, por isso a idade dela não se pode medir contra o limite de {days} dias; sincroniza: `delonix image scan --update --feed {feed}` (ADR-0137 D6)"
+
+msgid "{n} vulnerability(ies), the worst {worst} — at or above failOn {fail_on}"
+msgstr "{n} vulnerabilidade(s), a pior {worst} — no failOn {fail_on} ou acima"
+
+msgid "scanned: {n} vulnerability(ies), none at or above failOn {fail_on}"
+msgstr "analisado: {n} vulnerabilidade(s), nenhuma no failOn {fail_on} ou acima"
+
+msgid "Pipeline '{name}': propose.as '{as}' is not one of release, commit — a run proposes a release record by default and a commit by explicit opt-in, and nothing else (ADR-0137 D4)"
+msgstr "Pipeline '{name}': propose.as '{as}' não é nenhum de release, commit — por omissão uma corrida propõe um registo de release, e um commit só por adesão explícita, e nada mais (ADR-0137 D4)"
+
+msgid "Pipeline '{name}': forge.kind '{kind}' is not one of github, gitlab — a forge this engine cannot write a status to is refused, not stored (ADR-0137 D6 objection 4)"
+msgstr "Pipeline '{name}': forge.kind '{kind}' não é nenhum de github, gitlab — uma forja a que este motor não sabe escrever um estado é recusada, não guardada (ADR-0137 D6, objecção 4)"
+
+msgid "VirtualMachine '{name}': extraDisks bus '{bus}' is not one of {buses}"
+msgstr "VirtualMachine '{name}': o bus '{bus}' de extraDisks não é nenhum de {buses}"
+
+msgid "VirtualMachine '{name}': video '{video}' is not one of {models}"
+msgstr "VirtualMachine '{name}': o video '{video}' não é nenhum de {models}"
+
+msgid "VirtualMachine '{name}': extraNics type '{kind}' is not one of {kinds} — an unknown type used to become a NIC on the libvirt network of that name, or on 'default' when no source was given, instead of the attachment that was asked for"
+msgstr "VirtualMachine '{name}': o type '{kind}' de extraNics não é nenhum de {kinds} — um type desconhecido passava a ser uma NIC na rede libvirt com esse nome, ou na 'default' quando não se dava source, em vez da ligação que foi pedida"
+
+msgid "Pipeline '{name}', step '{step}': an admit step runs nothing — drop '{field}' (its image is admit.image)"
+msgstr "Pipeline '{name}', passo '{step}': um passo admit não corre nada — retire '{field}' (a imagem dele é admit.image)"
+
+msgid "admitted by {path}"
+msgstr "admitido por {path}"
+
+msgid "no runtime policy on this node ({path}) — an admit step cannot report a pass when nothing judged the image (ADR-0137 F4b)"
+msgstr "não há política de execução neste nó ({path}) — um passo admit não pode reportar aprovação quando nada julgou a imagem (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': admit.against is '{against}' — it must name RuntimePolicy, as RuntimePolicy/<name> (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': admit.against é '{against}' — tem de nomear RuntimePolicy, como RuntimePolicy/<nome> (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': a step is a scan or an admit, not both — they answer different questions and only one of them could report its verdict"
+msgstr "Pipeline '{name}', passo '{step}': um passo é um scan ou um admit, não os dois — respondem a perguntas diferentes e só um deles poderia reportar o seu veredicto"
+
+msgid "Pipeline '{name}', step '{step}': image.build.tag is empty — the built image needs a name to be scanned, admitted or run"
+msgstr "Pipeline '{name}', passo '{step}': image.build.tag está vazio — a imagem construída precisa de um nome para ser analisada, admitida ou corrida"
+
+msgid "Pipeline '{name}', step '{step}': image.build.{field} is '{path}' — it must be a relative path inside the run's workspace, without '..'"
+msgstr "Pipeline '{name}', passo '{step}': image.build.{field} é '{path}' — tem de ser um caminho relativo dentro do workspace da execução, sem '..'"
+
+msgid "Pipeline '{name}', step '{step}': {field} writes '{ph}', which this engine does not substitute — the ones it does: {known} (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': {field} escreve '{ph}', que este motor não substitui — os que substitui: {known} (ADR-0137 F4b)"
+
+msgid "built {tag} ({id})"
+msgstr "construída {tag} ({id})"
+
+msgid "Pipeline '{name}', step '{step}': a publish step runs nothing — drop '{field}' (its image is publish.image)"
+msgstr "Pipeline '{name}', passo '{step}': um passo de publicação não corre nada — tire '{field}' (a imagem dele é publish.image)"
+
+msgid "Pipeline '{name}', step '{step}': a step is a publish or a {other}, not both — each reports one verdict and only one of them could be this step's"
+msgstr "Pipeline '{name}', passo '{step}': um passo é uma publicação ou um {other}, não ambos — cada um dá um veredicto e só um deles podia ser o deste passo"
+
+msgid "Pipeline '{name}', step '{step}': publish.by is '{value}' — this engine publishes {known}, because a tag can move under a release (ADR-0137 D4)"
+msgstr "Pipeline '{name}', passo '{step}': publish.by é '{value}' — este motor publica {known}, porque uma etiqueta pode mudar debaixo de um lançamento (ADR-0137 D4)"
+
+msgid "Pipeline '{name}', step '{step}': publish.to is '{to}', a repository with no reference — it would publish as ':latest'; write the reference, e.g. '{example}' (ADR-0137 D4)"
+msgstr "Pipeline '{name}', passo '{step}': publish.to é '{to}', um repositório sem referência — publicaria como ':latest'; escreva a referência, por exemplo '{example}' (ADR-0137 D4)"
+
+msgid "published {to} ({digest})"
+msgstr "publicado {to} ({digest})"
+
+msgid "Pipeline '{name}', step '{step}': release '{release}' needs a publish step — a release record is named by the digest a publish reports, and this step reports none (ADR-0137 D4)"
+msgstr "Pipeline '{name}', passo '{step}': o lançamento '{release}' precisa de um passo de publicação — um registo de lançamento tem o nome do digest que uma publicação reporta, e este passo não reporta nenhum (ADR-0137 D4)"
+
+msgid "Pipeline '{name}', step '{step}': release '{release}' is not a name — lowercase letters, digits and '-', at most 63, not starting or ending with '-' (ADR-0137 D4)"
+msgstr "Pipeline '{name}', passo '{step}': o lançamento '{release}' não é um nome — minúsculas, dígitos e '-', no máximo 63, sem começar nem acabar em '-' (ADR-0137 D4)"
+
+msgid "pipeline/{ns}.{name}: run {run} succeeded, {hits} of {n} step(s) from the cache — {proposed}"
+msgstr "pipeline/{ns}.{name}: a execução {run} teve êxito, {hits} de {n} passo(s) vieram da cache — {proposed}"
+
+msgid "nothing was proposed to {to}: no step carries 'release:', so this run released nothing"
+msgstr "nada foi proposto a {to}: nenhum passo traz 'release:', portanto esta execução não lançou nada"
+
+msgid "proposed {releases} to {to} — the GitOpsSource applies it (ADR-0137 D1)"
+msgstr "propostos {releases} a {to} — é o GitOpsSource que os aplica (ADR-0137 D1)"
+
+msgid "already released: {releases} — nothing was proposed to {to}"
+msgstr "já lançados: {releases} — nada foi proposto a {to}"
+
+msgid "proposed {releases} to {to}; already released: {known}"
+msgstr "propostos {releases} a {to}; já lançados: {known}"
+
+msgid "Pipeline '{name}': observe.until is '{value}' — this engine waits for {known}, the state the run's own proposal reaches (ADR-0137 F5)"
+msgstr "Pipeline '{name}': observe.until é '{value}' — este motor espera por {known}, o estado a que a própria proposta da execução chega (ADR-0137 F5)"
+
+msgid "Pipeline '{name}': observe.gitopsSource is '{observed}' but propose.to is '{to}' — a run waits on what it proposed, so these name one source (ADR-0137 F5)"
+msgstr "Pipeline '{name}': observe.gitopsSource é '{observed}' mas propose.to é '{to}' — uma execução espera por aquilo que propôs, portanto estes nomeiam uma só fonte (ADR-0137 F5)"
+
+msgid "observing gitops/{who} until its plan is empty (up to {timeout}s)"
+msgstr "a observar gitops/{who} até o plano dela ficar vazio (até {timeout}s)"
+
+msgid "gitops/{who}: plan empty at {commit}"
+msgstr "gitops/{who}: plano vazio em {commit}"
+
+msgid "pipeline/{ns}.{name}: gitops/{who} {result} what this run proposed: {why}"
+msgstr "pipeline/{ns}.{name}: gitops/{who} deu {result} àquilo que esta execução propôs: {why}"
+
+msgid "pipeline/{ns}.{name}: gitops/{who} did not reach an empty plan within {timeout}s — last pass {seen}, plan {plan}"
+msgstr "pipeline/{ns}.{name}: gitops/{who} não chegou a um plano vazio em {timeout}s — último passo {seen}, plano {plan}"
+
+msgid "no pass recorded"
+msgstr "nenhum passo registado"
+
+msgid "{result} at {at}"
+msgstr "{result} em {at}"
+
+msgid "it applied a change"
+msgstr "aplicou uma alteração"
+
+msgid "empty"
+msgstr "vazio"
+
+msgid "unknown (the pass predates the field)"
+msgstr "desconhecido (o passo é anterior ao campo)"
+
+msgid "`kind: {kind}` is not a Kind this engine knows — did you mean `kind: {near}`? (`delonix api-resources` lists them all)"
+msgstr "`kind: {kind}` não é um Kind que este motor conheça — queria dizer `kind: {near}`? (o `delonix api-resources` lista-os todos)"
+
+msgid "`kind: {kind}` is not a Kind this engine knows (`delonix api-resources` lists them all)"
+msgstr "`kind: {kind}` não é um Kind que este motor conheça (o `delonix api-resources` lista-os todos)"
+
+msgid "release '{release}'{ns} — no run has published one under that name (delonix pipeline releases lists them)"
+msgstr "lançamento '{release}'{ns} — nenhuma execução publicou um com esse nome (delonix pipeline releases lista-os)"
+
+msgid "Show what this node has released: each digest, the commit it came from and the run that published it"
+msgstr "Mostra o que este nó lançou: cada digest, o commit de que veio e a corrida que o publicou"
+
+msgid "Show what this node has released: each digest, the commit it came from and the run that published it.\n\nReads the append-only release records a publish step's `release:` writes (ADR-0137 D4). The newest is first, and nothing here is live by itself: a release is applied by the `GitOpsSource` the pipeline proposes to, so `gitops status` is what says which of these is running."
+msgstr "Mostra o que este nó lançou: cada digest, o commit de que veio e a corrida que o publicou.\n\nLê os registos de lançamento append-only que o `release:` de um passo de publicação escreve (ADR-0137 D4). O mais recente vem primeiro, e nada aqui está vivo por si só: um lançamento é aplicado pelo `GitOpsSource` a que a pipeline propõe, por isso é o `gitops status` que diz qual destes está a correr."
+
+msgid "One release; omitted, every release this node holds"
+msgstr "Um lançamento; omitido, todos os lançamentos que este nó tem"
+
+msgid "what this node released, and from which commit"
+msgstr "o que este nó lançou, e de que commit"
+
+msgid "one release's history, for a script"
+msgstr "o histórico de um lançamento, para um script"
+
+msgid "default"
+msgstr "omissão"
+
+msgid "no pinned digest"
+msgstr "nenhum digest fixado"
+
+msgid "{ok} of {n} pinned digest(s) attested by a release record on this node"
+msgstr "{ok} de {n} digest(s) fixado(s) atestado(s) por um registo de release neste nó"
+
+msgid "{id}: this node holds no release record for {digest} — it cannot say what built it (spec.safety.attestation: record applies it and writes that down instead)"
+msgstr "{id}: este nó não tem registo de release para {digest} — não sabe dizer o que o construiu (spec.safety.attestation: record aplica-o e escreve isso em vez de recusar)"
+
+msgid "gitops: commit {commit} refused — {n} image(s) this node cannot attest, nothing was applied"
+msgstr "gitops: commit {commit} recusado — {n} imagem(ns) que este nó não consegue atestar, nada foi aplicado"
+
+msgid "{kind} '{name}': unknown field '{key}' at the top of the document (check the spelling)"
+msgstr "{kind} '{name}': campo desconhecido '{key}' no topo do documento (verifique a grafia)"
+
+msgid "{kind} '{name}': unknown field '{key}' in metadata (check the spelling)"
+msgstr "{kind} '{name}': campo desconhecido '{key}' em metadata (verifique a grafia)"
+
+msgid "Pipeline '{name}', step '{step}': produces '{produces}', but the step does not build an image — only a build makes a digest for a name to stand for (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': produces '{produces}', mas o passo não constrói nenhuma imagem — só uma construção faz um digest para um nome representar (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': produces is '{produces}' — it must be written '<name>{suffix}', the form a later step repeats to refer to it (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': produces é '{produces}' — tem de ser escrito '<nome>{suffix}', a forma que um passo posterior repete para lhe fazer referência (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': produces the artefact '{artefact}', which is not a name an image can be pushed under — lowercase letters, digits, '-', '_', '.' and '/' (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': produz o artefacto '{artefact}', que não é um nome sob o qual uma imagem possa ser empurrada — minúsculas, dígitos, '-', '_', '.' e '/' (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': {field} refers to '{artefact}', produced by step '{producer}', which this step does not need — add '{producer}' to its needs, or nothing orders the two (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': {field} refere '{artefact}', produzido pelo passo '{producer}', de que este passo não precisa — acrescente '{producer}' ao seu needs, ou nada ordena os dois (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}', step '{step}': {field} refers to the artefact '{artefact}', which no step of this pipeline produces — a step that builds it writes `produces: {artefact}{suffix}` (ADR-0137 F4b)"
+msgstr "Pipeline '{name}', passo '{step}': {field} refere o artefacto '{artefact}', que nenhum passo deste pipeline produz — o passo que o constrói escreve `produces: {artefact}{suffix}` (ADR-0137 F4b)"
+
+msgid "Pipeline '{name}': steps '{first}' and '{step}' both produce '{artefact}' — a name refers to ONE artefact, or a later step cannot say which it meant"
+msgstr "Pipeline '{name}': os passos '{first}' e '{step}' produzem ambos '{artefact}' — um nome refere UM artefacto, ou um passo posterior não consegue dizer qual queria"
+
+msgid "Pipeline '{name}': observe.soak is '{soak}' and observe.timeout is '{timeout}' — the soak must be shorter, or the wait it lives in ends before it can elapse (ADR-0143)"
+msgstr "Pipeline '{name}': observe.soak é '{soak}' e observe.timeout é '{timeout}' — o repouso tem de ser mais curto, ou a espera onde vive acaba antes de ele poder decorrer (ADR-0143)"
+
+msgid "and until it has stayed empty for {soak}s without interruption (ADR-0143)"
+msgstr "e até ter ficado vazio {soak}s sem interrupção (ADR-0143)"
+
+msgid "gitops/{ns}/{who} has no timer: the soak watches a state nothing is re-checking (sync.automated is false)"
+msgstr "gitops/{ns}/{who} não tem temporizador: o repouso vigia um estado que nada está a reverificar (sync.automated é false)"
+
+msgid "gitops/{who}: it stayed empty for {soak}s"
+msgstr "gitops/{who}: ficou vazio {soak}s"
+
+msgid "gitops/{who}: the plan is no longer empty — the soak restarts"
+msgstr "gitops/{who}: o plano já não está vazio — o repouso reinicia"
+
+msgid "pipeline/{ns}.{name}: gitops/{who} reached an empty plan but did not hold it for {soak}s within {timeout}s — empty for {held}s at the end, restarted {restarts} time(s)"
+msgstr "pipeline/{ns}.{name}: gitops/{who} chegou a um plano vazio mas não o segurou {soak}s dentro de {timeout}s — vazio {held}s no fim, reiniciado {restarts} vez(es)"
+
+msgid "{file} is not a workflow this can read: {why}"
+msgstr "{file} não é um workflow que isto consiga ler: {why}"
+
+msgid "job '{job}' in {file} — it has {ids}"
+msgstr "o job '{job}' em {file} — tem {ids}"
+
+msgid "{file} declares no jobs"
+msgstr "{file} não declara jobs nenhuns"
+
+msgid "{file} has {n} jobs ({ids}) — a Pipeline's steps share ONE workspace while a workflow's jobs run on separate runners, so pick one with --job"
+msgstr "{file} tem {n} jobs ({ids}) — os passos de um Pipeline partilham UM workspace e os jobs de um workflow correm em runners separados, por isso escolhe um com --job"
+
+msgid "job '{job}' calls the reusable workflow '{uses}' — import reads ONE file and resolves nothing, so the called workflow is imported on its own (ADR-0137 F7)"
+msgstr "o job '{job}' chama o workflow reutilizável '{uses}' — o import lê UM ficheiro e não resolve nada, por isso o workflow chamado importa-se à parte (ADR-0137 F7)"
+
+msgid "job '{job}' has a strategy.matrix — a Pipeline runs its steps once, and expanding a matrix here would invent a pipeline per combination that nothing would keep in step with the workflow (ADR-0137 F7)"
+msgstr "o job '{job}' tem strategy.matrix — um Pipeline corre os seus passos uma vez, e expandir uma matriz aqui inventaria um pipeline por combinação que nada manteria de acordo com o workflow (ADR-0137 F7)"
+
+msgid "job '{job}' has services: — those are containers the runner starts beside the step, and a Pipeline step is one Job; declare them as a kind: Pod the pipeline's GitOpsSource applies (ADR-0137 F7)"
+msgstr "o job '{job}' tem services: — são contentores que o runner arranca ao lado do passo, e um passo de Pipeline é um Job; declara-os como um kind: Pod que o GitOpsSource do pipeline aplica (ADR-0137 F7)"
+
+msgid "job '{job}' runs on the hosted runner image — this engine has no default step image, so write `container: {example}` on the job and import it again (ADR-0137 F7)"
+msgstr "o job '{job}' corre na imagem do runner alojado — este motor não tem imagem de passo por omissão, por isso escreve `container: {example}` no job e importa outra vez (ADR-0137 F7)"
+
+msgid "job '{job}': container.{field} has nowhere to go in a Pipeline step — only the image is read (ADR-0137 F7)"
+msgstr "job '{job}': container.{field} não tem onde ficar num passo de Pipeline — só a imagem é lida (ADR-0137 F7)"
+
+msgid "job '{job}': container.image '{image}' carries an Actions expression — this engine has no expression language, so the value would reach the step as it is written (ADR-0137 F7)"
+msgstr "job '{job}': container.image '{image}' traz uma expressão do Actions — este motor não tem linguagem de expressões, por isso o valor chegaria ao passo tal como está escrito (ADR-0137 F7)"
+
+msgid "job '{job}' has no steps"
+msgstr "o job '{job}' não tem passos"
+
+msgid "job '{job}', step '{step}': {what}"
+msgstr "job '{job}', passo '{step}': {what}"
+
+msgid "if: '{expr}' is an Actions expression, and this engine has none — a step runs when every step it needs succeeded, and nothing else (ADR-0137 F7)"
+msgstr "if: '{expr}' é uma expressão do Actions, e este motor não tem nenhuma — um passo corre quando todos os passos de que precisa tiveram sucesso, e mais nada (ADR-0137 F7)"
+
+msgid "env: is refused — a value a step reads arrives as a file under /run/secrets, named in secretFiles, or as a with: input to a container action (ADR-0137 D5)"
+msgstr "env: é recusado — um valor que um passo lê chega como ficheiro em /run/secrets, nomeado em secretFiles, ou como entrada with: de uma acção em contentor (ADR-0137 D5)"
+
+msgid "continue-on-error has no meaning here — a failed step fails the run, which is what makes the run's result worth reading (ADR-0137 D1)"
+msgstr "continue-on-error não tem sentido aqui — um passo falhado falha a corrida, que é o que torna o resultado da corrida digno de ser lido (ADR-0137 D1)"
+
+msgid "has both uses: and run: — a workflow step is one or the other"
+msgstr "tem uses: e run: — um passo de workflow é um ou o outro"
+
+msgid "uses '{uses}' is not a container action — this engine runs `uses: {scheme}<reference>` and nothing else; a JavaScript action needs a node runtime in the image and the marketplace egress a confined site has not got (ADR-0137 F7)"
+msgstr "uses '{uses}' não é uma acção em contentor — este motor corre `uses: {scheme}<referência>` e mais nada; uma acção em JavaScript precisa de um runtime node na imagem e da saída para o marketplace que um sítio confinado não tem (ADR-0137 F7)"
+
+msgid "with.{key} is a {kind} — a container action reads each input from ONE variable, so a list or a mapping has nowhere to go"
+msgstr "with.{key} é um {kind} — uma acção em contentor lê cada entrada de UMA variável, por isso uma lista ou um mapa não tem onde ficar"
+
+msgid "with.{key} carries an Actions expression — this engine has no expression language, so the value would reach the action as it is written (ADR-0137 F7)"
+msgstr "with.{key} traz uma expressão do Actions — este motor não tem linguagem de expressões, por isso o valor chegaria à acção tal como está escrito (ADR-0137 F7)"
+
+msgid "run: carries an Actions expression — this engine has no expression language, so the value would reach the shell as it is written (ADR-0137 F7)"
+msgstr "run: traz uma expressão do Actions — este motor não tem linguagem de expressões, por isso o valor chegaria à shell tal como está escrito (ADR-0137 F7)"
+
+msgid "working-directory '{dir}' is per STEP, and a Pipeline's source.path is per pipeline — write `cd {dir} && …` in run:, which is what the runner does (ADR-0137 F7)"
+msgstr "working-directory '{dir}' é por PASSO, e o source.path de um Pipeline é por pipeline — escreve `cd {dir} && …` no run:, que é o que o runner faz (ADR-0137 F7)"
+
+msgid "has neither uses: nor run: — there is nothing to translate"
+msgstr "não tem uses: nem run: — não há nada para traduzir"
+
+msgid "kind: Pipeline is not in the Kind table"
+msgstr "kind: Pipeline não está na tabela de Kinds"
+
+msgid "Translate a GitHub Actions workflow into a `kind: Pipeline`, refusing by name what it cannot honour"
+msgstr "Traduz um workflow do GitHub Actions para um `kind: Pipeline`, recusando pelo nome o que não consegue honrar"
+
+msgid "Translate a GitHub Actions workflow into a `kind: Pipeline`, refusing by name what it cannot honour.\n\nNo compatibility with Actions is promised: this writes the document an author can read, apply and own, and REFUSES — naming each one — every construct it cannot honour. The refusal list is the point: it says in ten seconds whether a workflow fits. Nothing is fetched and nothing is applied; the document goes to stdout (ADR-0137 F7)."
+msgstr "Traduz um workflow do GitHub Actions para um `kind: Pipeline`, recusando pelo nome o que não consegue honrar.\n\nNão se promete compatibilidade com o Actions: isto escreve o documento que um autor consegue ler, aplicar e ter como seu, e RECUSA — nomeando cada um — todo o construto que não consegue honrar. A lista de recusas é o ponto: diz em dez segundos se um workflow serve. Nada é buscado e nada é aplicado; o documento sai para o stdout (ADR-0137 F7)."
+
+msgid "The workflow file, e.g. `.github/workflows/ci.yml`"
+msgstr "O ficheiro do workflow, por exemplo `.github/workflows/ci.yml`"
+
+msgid "Which job to translate. Required when the workflow has more than one"
+msgstr "Que job traduzir. Obrigatório quando o workflow tem mais do que um"
+
+msgid "The Pipeline's name. Default: the job's id"
+msgstr "O nome do Pipeline. Por omissão: o id do job"
+
+msgid "The Pipeline's namespace"
+msgstr "O namespace do Pipeline"
+
+msgid "The repository the pipeline checks out — a Pipeline fetches its own source, which a workflow file does not name"
+msgstr "O repositório que a pipeline vai buscar — um Pipeline busca a sua própria fonte, que um ficheiro de workflow não nomeia"
+
+msgid "The ref to build"
+msgstr "A ref a construir"
+
+msgid "The `GitOpsSource` the pipeline proposes to — required, because a Pipeline never applies (ADR-0137 D1)"
+msgstr "O `GitOpsSource` a que a pipeline propõe — obrigatório, porque um Pipeline nunca aplica (ADR-0137 D1)"
+
+msgid "read a workflow and print the Pipeline it becomes, with every construct it refuses named"
+msgstr "ler um workflow e imprimir o Pipeline em que se torna, com cada construto que recusa nomeado"
+
+msgid "one job out of a workflow that has several, under a name of your own"
+msgstr "um job de um workflow que tem vários, com um nome à tua escolha"
+
+msgid "keep it: the document goes to stdout, so review it before it is applied"
+msgstr "guardá-lo: o documento sai para o stdout, por isso revê-o antes de ser aplicado"
+
+msgid "uses '{uses}' checks the source out, which a Pipeline has already done: its source: block resolves the repository and the ref and checks that commit out before the first step runs — delete the step (ADR-0137 F7)"
+msgstr "uses '{uses}' vai buscar a fonte, coisa que um Pipeline já fez: o seu bloco source: resolve o repositório e a ref e deixa esse commit no espaço de trabalho antes de o primeiro passo correr — apaga o passo (ADR-0137 F7)"
+
+msgid "packing the layers (--layered)"
+msgstr "a empacotar as camadas (--layered)"
+
+msgid "--layered exports the layers of a FROM scratch last stage, and this recipe's last stage starts from a disk"
+msgstr "--layered exporta as camadas de uma última etapa FROM scratch, e a última etapa desta receita parte de um disco"
+
+msgid "`--layered` is for VMfile builds"
+msgstr "`--layered` é para builds de VMfile"
+
+msgid "`--layered` needs a destination: the official repositories publish the single-disk format until `vm image pull` reads layers (ADR-0126 D4)"
+msgstr "`--layered` precisa de um destino: os repositórios oficiais publicam o formato de disco único até o `vm image pull` ler camadas (ADR-0126 D4)"
+
+msgid "{name} has no exported layers: build it with `vm image build --layered`"
+msgstr "{name} não tem camadas exportadas: constrói-a com `vm image build --layered`"
+
+msgid "{name}: the layer {digest} is not whole ({len} of {size} bytes) — build it again with `--layered`"
+msgstr "{name}: a camada {digest} não está inteira ({len} de {size} bytes) — constrói-a outra vez com `--layered`"
+
+msgid "Also write the root filesystem's layers and a v2 config beside the disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last stage is `FROM scratch`."
+msgstr "Escrever também as camadas do sistema de ficheiros raiz e um config v2 ao lado do disco, para o `vm image push --layered` (ADR-0126) — uma VMfile cuja última etapa é `FROM scratch`."
+
+msgid "Send the layers `vm image build --layered` exported, and the v2 config, instead of the disk (ADR-0126): a layer the registry already holds is not sent. Needs a destination."
+msgstr "Enviar as camadas que o `vm image build --layered` exportou, e o config v2, em vez do disco (ADR-0126): uma camada que o registo já tem não é enviada. Precisa de um destino."
+
+msgid "this image is assembled on this host and needs {tools}, which this host does not have — nothing was downloaded."
+msgstr "esta imagem é montada neste hospedeiro e precisa de {tools}, que este hospedeiro não tem — nada foi descarregado."
+
+msgid "this layered VM image's config is not one this engine assembles: {why}"
+msgstr "o config desta imagem de VM em camadas não é um que este motor saiba montar: {why}"
+
+msgid "a layered VM image is assembled in a user namespace, and this user has no subordinate id range: add one to /etc/subuid and /etc/subgid (`usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`)"
+msgstr "uma imagem de VM em camadas é montada num user namespace, e este utilizador não tem um intervalo de ids subordinados: acrescente um a /etc/subuid e /etc/subgid (`usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`)"
+
+msgid "{name} is already {digest}: nothing to assemble"
+msgstr "{name} já é {digest}: nada a montar"
+
+msgid "applying {n} layers"
+msgstr "a aplicar {n} camadas"

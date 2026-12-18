@@ -632,7 +632,7 @@ impl RunResolver for AdapterResolver {
                 // A test backing: no admission. Production
                 // (`delonix-node-api-bin`) composes
                 // `delonix_scanner::admission::admit_unattended` here.
-                admit: &|_, _| Ok(()),
+                admit: &|_, _, _| Ok(()),
                 unpacking: &unpacking,
                 user_error: &user_error,
             },

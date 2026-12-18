@@ -26,8 +26,17 @@ use super::util::state_root;
 const VM_IMAGE_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.qcow2";
 /// The kernel and initrd of a direct-boot image (ADR-0103 P3): two more layers
 /// of the same artifact, after the qcow2.
-const VM_IMAGE_KERNEL_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.kernel";
-const VM_IMAGE_INITRD_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.initrd";
+pub(crate) const VM_IMAGE_KERNEL_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.kernel";
+pub(crate) const VM_IMAGE_INITRD_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.initrd";
+/// The layered format (ADR-0126 D1): the artifact type, and its config's media
+/// type. The layers themselves are ordinary OCI layers.
+pub(crate) const VM_IMAGE_V2_ARTIFACT_TYPE: &str = "application/vnd.delonix.vmimage.v2";
+pub(crate) const VM_IMAGE_V2_CONFIG_MEDIA_TYPE: &str =
+    "application/vnd.delonix.vmimage.v2.config+json";
+/// In [`VmImageStore::layers_dir`]: the layers, bottom first.
+pub(crate) const LAYERS_INDEX: &str = "layers.json";
+/// In [`VmImageStore::layers_dir`]: the v2 config, as it is sent.
+pub(crate) const LAYERS_CONFIG: &str = "config.json";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VmImage {
@@ -134,6 +143,19 @@ pub struct ImageBoot {
     /// the disk at build time, never guessed (`/dev/vda1` is a different name
     /// under virtio-scsi).
     pub cmdline: String,
+    /// `BOOT direct --purge-bootloader`: grub, shim and the boot partitions
+    /// left this image, so there is nothing inside the disk for a firmware to
+    /// hand control to. ADR-0103 wrote the consequence down and left it
+    /// unrecorded — `vm create --firmware` of such an image reached a firmware
+    /// with no bootloader and hung, which is the failure mode
+    /// `microvm-setup.md` already documents («CH VM "running" but never
+    /// answers»). Recorded here, that becomes a refusal BY NAME.
+    ///
+    /// `false` for every record written before this field and for every image
+    /// that kept its bootloader — which is what those images are, so nothing
+    /// about them changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bootloader_purged: bool,
 }
 
 impl VmImage {
@@ -355,6 +377,14 @@ impl VmImageStore {
     /// The initrd a direct-boot image carries (`VmImage::boot`).
     pub fn initrd_path(&self, name: &str) -> PathBuf {
         self.root.join(format!("{}.initrd", Self::sanitize(name)))
+    }
+
+    /// What a `vm image build --layered` exported beside the disk (ADR-0126
+    /// D1): one gzip'd OCI layer per layer of the root filesystem,
+    /// [`LAYERS_INDEX`] listing them bottom first, and [`LAYERS_CONFIG`], the v2
+    /// config a `vm image push --layered` sends.
+    pub fn layers_dir(&self, name: &str) -> PathBuf {
+        self.root.join(format!("{}.layers", Self::sanitize(name)))
     }
 
     pub fn base_cache_path(&self, distro: Distro, release: &str) -> PathBuf {
@@ -658,6 +688,22 @@ fn cmd_rm_at(
                 }
             }
         }
+        // The exported or pulled layers go too: they describe this disk. So
+        // does what an interrupted layered pull left to resume from.
+        let layers = store.layers_dir(&img.name);
+        let _ = std::fs::remove_dir_all(format!("{}.pull", layers.display()));
+        if let Err(e) = std::fs::remove_dir_all(&layers) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                super::output::warn(&super::po::tf(
+                    "VM image '{name}': could not remove {path} ({err})",
+                    &[
+                        ("name", name),
+                        ("path", &layers.display().to_string()),
+                        ("err", &e.to_string()),
+                    ],
+                ));
+            }
+        }
         // Bookkeeping last: until this line the image is still listed, which is
         // what makes a failure above recoverable.
         store.remove_meta(&img.name)?;
@@ -728,6 +774,11 @@ pub enum VmImageCmd {
         /// the appliances repo, a Kubernetes golden to the k8s one). Give it
         /// to publish anywhere else.
         target: Option<String>,
+        /// Send the layers `vm image build --layered` exported, and the v2
+        /// config, instead of the disk (ADR-0126): a layer the registry
+        /// already holds is not sent. Needs a destination.
+        #[arg(long)]
+        layered: bool,
     },
     /// Convert a VM disk between `qcow2` and `raw`.
     ///
@@ -770,6 +821,17 @@ pub enum VmImageCmd {
         /// `delonix` engine, rootless-ready) instead of the Kubernetes one.
         #[arg(long)]
         no_k8s: bool,
+        // ADR-0017 writes this flag `--pubkey`. That name does not exist: the
+        // sibling it is meant to match is `image pull --verify <PEM>`, and
+        // following the ADR's letter would give the same idea two spellings on
+        // two commands. The ADR's decision — cosign, reusing the container
+        // check, opt-in — is what is honoured here.
+        /// Verify the cosign signature with this public key (PEM) AFTER the
+        /// pull, and fail if it does not match. Without this, a pull is not
+        /// authenticated beyond the registry's own digest — and a VM image is
+        /// the widest-blast-radius artefact this project publishes (ADR-0017).
+        #[arg(long, value_name = "PEM")]
+        verify: Option<std::path::PathBuf>,
     },
     /// List the tags available in a remote OCI repository.
     ///
@@ -836,7 +898,7 @@ pub struct BuildArgs {
     pub debian_release: String,
     /// Rocky Linux major version (`8`, `9`, `10`) — only used with `--distro
     /// rocky`. Rocky currently only supports `--no-k8s` builds.
-    #[arg(long, default_value = "9")]
+    #[arg(long, default_value = "10")]
     pub rocky_release: String,
     /// Fedora release AND build, as shown on Fedora's download page
     /// (e.g. `42-1.1`) — only used with `--distro fedora`. The build
@@ -875,6 +937,11 @@ pub struct BuildArgs {
     /// vm.yaml builds.
     #[arg(long)]
     pub no_cache: bool,
+    /// Also write the root filesystem's layers and a v2 config beside the
+    /// disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last
+    /// stage is `FROM scratch`.
+    #[arg(long)]
+    pub layered: bool,
     /// Give the guest network access during `RUN` — VMfile builds only.
     /// The golden recipe already decides this with `--offline`.
     #[arg(long)]
@@ -921,7 +988,11 @@ pub fn run(action: VmImageCmd) -> Result<()> {
         VmImageCmd::Rm { names, force } => cmd_rm(&store, &names, force),
         VmImageCmd::Ls { output } => cmd_ls(&store, output),
         VmImageCmd::Describe { names } => cmd_describe(&store, &names),
-        VmImageCmd::Push { name, target } => cmd_push(&store, &name, target.as_deref()),
+        VmImageCmd::Push {
+            name,
+            target,
+            layered,
+        } => cmd_push(&store, &name, target.as_deref(), layered),
         VmImageCmd::Convert {
             source,
             to,
@@ -933,6 +1004,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
             source,
             name,
             no_k8s,
+            verify,
         } => {
             // BUG FIXED HERE, found live, back when this was still two
             // separate CLI definitions: this is the shared engine command,
@@ -953,7 +1025,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 Some(s) => resolve_official_ref(&s)?,
                 None => default_pull_source(no_k8s).to_string(),
             };
-            cmd_pull(&store, &src, name)
+            cmd_pull(&store, &src, name, verify.as_deref())
         }
         VmImageCmd::LsRemote { source, no_k8s } => match source {
             // A bare name resolves against the official catalogue, so
@@ -988,6 +1060,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 cri_bin,
                 no_compress,
                 no_cache,
+                layered,
                 network,
                 offline,
                 no_k8s,
@@ -1047,6 +1120,11 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     super::output::info(&chosen_build_file_note(chosen, &context));
                 }
             }
+            if layered && vmfile.is_none() {
+                return Err(Error::Invalid(
+                    super::po::t("`--layered` is for VMfile builds").to_string(),
+                ));
+            }
             if let Some(path) = spec_path {
                 return build_spec(
                     &store,
@@ -1074,6 +1152,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     &tag,
                     super::vmfile::BuildOpts {
                         use_cache: !no_cache,
+                        layered,
                         ..super::vmfile::BuildOpts::new(!no_compress, network)
                     },
                 );
@@ -1706,7 +1785,7 @@ pub(crate) fn resolve_official_ref_local(reference: &str) -> Option<String> {
     for r in OFFICIAL_REPOS {
         if r.key == name || r.repo.rsplit('/').next() == Some(name) {
             // A tag that was written is kept even where the repository has
-            // no default: `delonix-vm-appliances:opnsense-26.1` is what
+            // no default: `delonix-vm-appliances:opnsense-26.1.2` is what
             // `vm image ls` prints for a pulled appliance.
             return Some(
                 match reference.split_once(':').map(|(_, t)| t).or(r.default_tag) {
@@ -2144,8 +2223,61 @@ pub(crate) fn official_tag_for(img: &VmImage, local_name: &str) -> String {
     }
 }
 
-pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -> Result<()> {
+/// What `vm image build --layered` exported for `name`: the layer files,
+/// bottom first, and the v2 config's bytes. Each file is checked against the
+/// size its index records, so a layer cut short is refused here and not
+/// published under a manifest that names it.
+fn read_layers(store: &VmImageStore, name: &str) -> Result<(Vec<PathBuf>, Vec<u8>)> {
+    let dir = store.layers_dir(name);
+    let missing = || {
+        Error::Invalid(super::po::tf(
+            "{name} has no exported layers: build it with `vm image build --layered`",
+            &[("name", name)],
+        ))
+    };
+    let index = std::fs::read(dir.join(LAYERS_INDEX)).map_err(|_| missing())?;
+    let config = std::fs::read(dir.join(LAYERS_CONFIG)).map_err(|_| missing())?;
+    let packed: Vec<delonix_oci::upper_layer::PackedLayer> =
+        serde_json::from_slice(&index).map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut files = Vec::with_capacity(packed.len());
+    for p in &packed {
+        let f = dir.join(format!("{}.tar.gz", p.digest.trim_start_matches("sha256:")));
+        let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+        if len != p.size {
+            return Err(Error::Invalid(super::po::tf(
+                "{name}: the layer {digest} is not whole ({len} of {size} bytes) — build it again with `--layered`",
+                &[
+                    ("name", name),
+                    ("digest", &p.digest),
+                    ("len", &len.to_string()),
+                    ("size", &p.size.to_string()),
+                ],
+            )));
+        }
+        files.push(f);
+    }
+    Ok((files, config))
+}
+
+pub(crate) fn cmd_push(
+    store: &VmImageStore,
+    name: &str,
+    target: Option<&str>,
+    layered: bool,
+) -> Result<()> {
     let img = store.get(name)?;
+    // The official repositories keep the single-disk format until a pull reads
+    // both (ADR-0126 D4): a layered tag there would be one no `vm image pull`
+    // of today can read.
+    if layered && target.is_none() {
+        return Err(Error::Invalid(
+            super::po::t(
+                "`--layered` needs a destination: the official repositories publish the single-disk format until `vm image pull` reads layers (ADR-0126 D4)",
+            )
+            .to_string(),
+        ));
+    }
+    let layers = layered.then(|| read_layers(store, name)).transpose()?;
     // A direct-boot image's kernel and initrd travel with it — checked first
     // against what the build recorded, so a swapped file is never published.
     let boot_files = direct_boot_files(store, &img)?;
@@ -2196,10 +2328,34 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
         let r = std::sync::Arc::clone(&renderer);
         Some(std::sync::Arc::new(move |ev| r.handle(ev)))
     };
-    let pushed = match &boot_files {
+    let pushed = match (&layers, &boot_files) {
+        // The layered format: the root filesystem's layers, bottom first, then
+        // the kernel and initrd of a direct-boot image, under the v2 config.
+        (Some((files, config)), boot) => {
+            let mut all: Vec<(&str, &Path)> = files
+                .iter()
+                .map(|f| (delonix_oci::upper_layer::LAYER_MEDIA_TYPE, f.as_path()))
+                .collect();
+            if let Some((kernel, initrd)) = boot {
+                all.push((VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()));
+                if let Some(i) = initrd {
+                    all.push((VM_IMAGE_INITRD_MEDIA_TYPE, i.as_path()));
+                }
+            }
+            delonix_oci::registry::push_oci_artifact_files_with_config(
+                &state_root(),
+                target,
+                VM_IMAGE_V2_ARTIFACT_TYPE,
+                VM_IMAGE_V2_CONFIG_MEDIA_TYPE,
+                config,
+                &all,
+                &annotations_of(&img),
+                progress,
+            )
+        }
         // One manifest: the qcow2 first (what a single-layer puller reads),
         // then the kernel and, when the image has one, the initrd.
-        Some((kernel, initrd)) => {
+        (None, Some((kernel, initrd))) => {
             let mut layers = vec![
                 (VM_IMAGE_MEDIA_TYPE, qcow2.as_path()),
                 (VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()),
@@ -2216,7 +2372,7 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
                 progress,
             )
         }
-        None => delonix_oci::registry::push_oci_artifact_file(
+        (None, None) => delonix_oci::registry::push_oci_artifact_file(
             &state_root(),
             target,
             VM_IMAGE_MEDIA_TYPE,
@@ -2421,6 +2577,9 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
             put("boot.initrd-sha256", i.clone());
         }
         put("boot.cmdline", b.cmdline.clone());
+        if b.bootloader_purged {
+            put("boot.bootloader-purged", "true".into());
+        }
     }
     a
 }
@@ -2541,7 +2700,48 @@ pub(crate) fn cmd_convert(
     Ok(())
 }
 
-pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>) -> Result<()> {
+impl VmImage {
+    /// The record of an image `vm image pull` brought from `source`, before
+    /// its manifest's annotations are applied. `digest` is the single-disk
+    /// blob's, or a layered image's manifest's (ADR-0126 D2): what a pull of
+    /// the same digest compares against.
+    pub(crate) fn pulled(name: &str, source: &str, digest: &str, size: u64) -> Self {
+        VmImage {
+            name: name.to_string(),
+            tag: source.to_string(),
+            digest: digest.to_string(),
+            size,
+            ubuntu_release: None,
+            k8s_version: None,
+            created_unix: now_unix(),
+            kernel_version: None,
+            distro: None,
+            // The OCI artifact carries no build metadata: the annotations
+            // fill in what the publisher set.
+            default_vcpus: None,
+            default_memory: None,
+            default_backend: None,
+            // Filled in from the manifest annotations when the publisher set
+            // them. Left `None` (= assume cloud-init, the historical
+            // behaviour) for an artifact that carries no annotations.
+            cloud_init: None,
+            // The OCI artifact / imported disk carry no inventory and no
+            // provenance — the same known gap as `kernel_version`.
+            packages: None,
+            packages_sha256: None,
+            built_by: None,
+            base_sha256: None,
+            boot: None,
+        }
+    }
+}
+
+pub(crate) fn cmd_pull(
+    store: &VmImageStore,
+    source: &str,
+    name: Option<String>,
+    verify: Option<&std::path::Path>,
+) -> Result<()> {
     // Per-layer progress (the golden is hundreds of MB), the container
     // pull's `docker pull`-style block: one line per layer of the artifact
     // — the qcow2, and the kernel and initrd of a direct-boot image — each
@@ -2550,9 +2750,18 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
     // line it replaces carried the whole source reference, wrapped on an
     // ordinary terminal, and stacked a new row on every repaint. Draws only
     // on a tty, throttled by the renderer (see `output::PullRenderer`).
+    let name = name.unwrap_or_else(|| source.rsplit('/').next().unwrap_or(source).to_string());
+    // The manifest decides the format (ADR-0126 D4): a v2 config is a layered
+    // image, assembled here; anything else is the single disk. Everything
+    // after this reads the manifest read now, pinned by its digest.
+    let session = delonix_oci::registry::open_artifact(&state_root(), source)?;
+    if session.config.media_type == VM_IMAGE_V2_CONFIG_MEDIA_TYPE {
+        return super::vmimage_layered::pull(store, session, source, &name, verify);
+    }
+    let pinned = session.pinned.clone();
+    drop(session);
     let renderer = super::output::PullRenderer::new();
     let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
-    let name = name.unwrap_or_else(|| source.rsplit('/').next().unwrap_or(source).to_string());
     // Straight to the image's final path through a verified, resumable
     // partial: the blob used to be held whole in memory, hashed twice, and
     // written in place — a crash mid-write left a truncated qcow2 behind.
@@ -2561,7 +2770,7 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
     // The kernel and initrd come from the SAME manifest as the qcow2.
     let pulled = delonix_oci::registry::pull_oci_artifact_layers_to_files(
         &state_root(),
-        source,
+        &pinned,
         &store.qcow2_path(&name),
         &[
             (VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()),
@@ -2581,6 +2790,30 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
             return Err(e.into());
         }
     };
+    // Verify AFTER the pull, exactly as `image pull --verify` does and for the
+    // same reason: the cosign signature lives in a tag ALONGSIDE the artefact in
+    // the registry, so it cannot be checked before fetching it. On failure the
+    // command fails and the image stays on disk — whoever asked for `--verify`
+    // now knows it is untrusted, and removing it would also remove the evidence.
+    // The check is pinned to the manifest the pull READ: verifying `source`
+    // fetched its tag a second time, and a tag that moved in between (or a
+    // registry serving two answers) got an unsigned disk «valid signature».
+    if let Some(key) = verify {
+        let pem = super::util::read_verify_key("--verify", key)?;
+        let digest = delonix_oci::verify_pulled_signature_at(
+            &state_root(),
+            source,
+            &pulled.manifest_digest,
+            &pem,
+        )?;
+        println!(
+            "{}",
+            super::po::tf(
+                "valid signature for {reference} ({digest})",
+                &[("reference", source), ("digest", &digest)],
+            )
+        );
+    }
     let annotations = pulled.annotations;
     let boot = match pulled_boot(&annotations, &extras) {
         Ok(b) => b,
@@ -2604,33 +2837,7 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
         }
         Some(_) => {}
     }
-    let img = VmImage {
-        name: name.clone(),
-        tag: source.to_string(),
-        digest: pulled.digest,
-        size: pulled.size,
-        ubuntu_release: None,
-        k8s_version: None,
-        created_unix: now_unix(),
-        kernel_version: None,
-        distro: None,
-        // The OCI artifact only carries the qcow2 blob, not build metadata —
-        // same known gap as `ubuntu_release`/`k8s_version` above.
-        default_vcpus: None,
-        default_memory: None,
-        default_backend: None,
-        // Filled in below from the manifest annotations when the publisher
-        // set them. Left `None` (= assume cloud-init, the historical
-        // behaviour) for an artifact that carries no annotations.
-        cloud_init: None,
-        // The OCI artifact / imported disk carry no inventory and no
-        // provenance — the same known gap as `kernel_version`.
-        packages: None,
-        packages_sha256: None,
-        built_by: None,
-        base_sha256: None,
-        boot: None,
-    };
+    let img = VmImage::pulled(&name, source, &pulled.digest, pulled.size);
     let mut img = apply_pulled_annotations(img, &annotations);
     img.boot = boot;
     store.save(&img)?;
@@ -2646,7 +2853,7 @@ pub(crate) fn cmd_pull(store: &VmImageStore, source: &str, name: Option<String>)
 /// the annotations name one — each with the sha256 the annotations name (the
 /// registry already verified each layer against the manifest; this ties the
 /// manifest's layers to the boot it declares).
-fn pulled_boot(
+pub(crate) fn pulled_boot(
     annotations: &std::collections::BTreeMap<String, String>,
     extras: &[Option<delonix_oci::registry::PulledLayer>],
 ) -> Result<Option<ImageBoot>> {
@@ -2851,7 +3058,11 @@ pub(crate) fn direct_boot_files(
 /// error, not a guess — an image that says it boots directly but cannot say
 /// with what is not one `vm create` can boot. `initrd-sha256` is there exactly
 /// when the image has an initrd (a `KERNEL --file=` image has none); alone,
-/// with no kernel, it is a partial set too.
+/// with no kernel, it is a partial set too. So is `bootloader-purged`
+/// (ADR-0103): that key sits OUTSIDE the all-or-none set because it qualifies a
+/// direct boot rather than describing one — but an artifact that claims to have
+/// no bootloader and names no kernel is the same unbootable partial set, and is
+/// refused the same way.
 pub(crate) fn boot_from_annotations(
     a: &std::collections::BTreeMap<String, String>,
 ) -> Result<Option<ImageBoot>> {
@@ -2865,8 +3076,11 @@ pub(crate) fn boot_from_annotations(
         .iter()
         .map(|k| a.get(&format!("io.delonix.vmimage.boot.{k}")))
         .collect();
+    let purged = a
+        .get("io.delonix.vmimage.boot.bootloader-purged")
+        .is_some_and(|v| v == "true");
     match vals.as_slice() {
-        [None, None, None, None] => Ok(None),
+        [None, None, None, None] if !purged => Ok(None),
         [Some(v), Some(k), Some(c), i] => {
             let hex = |h: &str| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
             if !hex(k) || i.is_some_and(|i| !hex(i)) {
@@ -2879,6 +3093,7 @@ pub(crate) fn boot_from_annotations(
                 kernel_sha256: k.to_string(),
                 initrd_sha256: i.cloned(),
                 cmdline: c.to_string(),
+                bootloader_purged: purged,
             }))
         }
         _ => Err(Error::Invalid(
@@ -6987,16 +7202,31 @@ pub(crate) fn tool_on_path_in(search: &std::ffi::OsStr, bin: &str) -> bool {
 
 /// The refusal for a build whose host lacks tools it is going to run: every
 /// missing tool named at once, and each install command once.
-pub(crate) fn missing_tools_error(missing: &[&str], fam: Family) -> Error {
+/// Who needs the tools, for the sentence that names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Needs {
+    Build,
+    /// `vm image pull` of a layered image (ADR-0126 D2), which assembles the
+    /// disk on this host.
+    Pull,
+}
+
+pub(crate) fn missing_tools_error_for(missing: &[&str], fam: Family, who: Needs) -> Error {
     let names = missing
         .iter()
         .map(|b| format!("`{b}`"))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut msg = super::po::tf(
-        "this build needs {tools}, which this host does not have — nothing was downloaded.",
-        &[("tools", &names)],
-    );
+    let mut msg = match who {
+        Needs::Build => super::po::tf(
+            "this build needs {tools}, which this host does not have — nothing was downloaded.",
+            &[("tools", &names)],
+        ),
+        Needs::Pull => super::po::tf(
+            "this image is assembled on this host and needs {tools}, which this host does not have — nothing was downloaded.",
+            &[("tools", &names)],
+        ),
+    };
     let mut hints: Vec<String> = Vec::new();
     for b in missing {
         if let Some((deb, rpm, arch)) = tool_package(b) {
@@ -7020,6 +7250,10 @@ pub(crate) fn missing_tools_error(missing: &[&str], fam: Family) -> Error {
 /// all). The tools a build tolerates losing (`virt-sparsify`, the footprint's
 /// `virt-cat` without a `BUDGET`) are not asked for.
 pub(crate) fn refuse_missing_tools(tools: &[&str]) -> Result<()> {
+    refuse_missing_tools_for(tools, Needs::Build)
+}
+
+pub(crate) fn refuse_missing_tools_for(tools: &[&str], who: Needs) -> Result<()> {
     // The sbin directories too: a user's `PATH` on Debian has none, and
     // `sfdisk`, `mkfs.ext4` and `debugfs` live there. The scripts that run
     // them add the same directories.
@@ -7033,7 +7267,7 @@ pub(crate) fn refuse_missing_tools(tools: &[&str]) -> Result<()> {
     if missing.is_empty() {
         return Ok(());
     }
-    Err(missing_tools_error(&missing, host_family()))
+    Err(missing_tools_error_for(&missing, host_family(), who))
 }
 
 pub(crate) fn host_family() -> Family {
@@ -7831,13 +8065,26 @@ mod tests {
         assert!(!tool_on_path_in(search, "qemu-img"), "absent");
     }
 
+    /// A layered pull refuses the same way, before anything is downloaded,
+    /// and says it is the assembly that needs the tools (ADR-0126 D2).
+    #[test]
+    fn a_layered_pull_without_libguestfs_is_refused_with_69() {
+        let e = missing_tools_error_for(&["virt-customize"], Family::Debian, Needs::Pull);
+        assert_eq!(delonix_model::exitcode::for_error(&e), 69, "{e:?}");
+        let s = e.to_string();
+        assert!(s.contains("assembled on this host"), "{s}");
+        assert!(s.contains("nothing was downloaded"), "{s}");
+        assert!(s.contains("sudo apt install libguestfs-tools"), "{s}");
+    }
+
     /// The refusal names every missing tool and gives each install command
     /// once, and it is an `Unavailable` (rc 69), not an `Invalid`.
     #[test]
     fn the_missing_tools_refusal_names_them_all_and_each_package_once() {
-        let e = missing_tools_error(
+        let e = missing_tools_error_for(
             &["virt-filesystems", "virt-resize", "qemu-img"],
             Family::Debian,
+            Needs::Build,
         );
         assert_eq!(delonix_model::exitcode::for_error(&e), 69, "{e:?}");
         let s = e.to_string();
@@ -7921,6 +8168,7 @@ mod tests {
             kernel_sha256: hex_sha256_file(&store.kernel_path("db:1")).unwrap(),
             initrd_sha256: Some(hex_sha256_file(&store.initrd_path("db:1")).unwrap()),
             cmdline: "root=UUID=x ro".into(),
+            bootloader_purged: false,
         });
         let (k, i) = direct_boot_files(&store, &img).unwrap().unwrap();
         assert_eq!(
@@ -7967,6 +8215,7 @@ mod tests {
                 kernel_sha256: sha('a'),
                 initrd_sha256: Some(sha('b')),
                 cmdline: "root=UUID=x ro console=ttyS0".into(),
+                bootloader_purged: false,
             }),
             ..Default::default()
         };
@@ -8045,11 +8294,63 @@ mod tests {
         assert_eq!(old.initrd_sha256.as_deref(), Some("b"));
         let none = ImageBoot {
             initrd_sha256: None,
-            ..old
+            ..old.clone()
         };
         let json = serde_json::to_string(&none).unwrap();
         assert!(!json.contains("initrd"), "{json}");
         assert_eq!(serde_json::from_str::<ImageBoot>(&json).unwrap(), none);
+        // ADR-0103: a record written before `bootloader_purged` existed says
+        // `false`, which is what those images ARE — nobody purged them. And a
+        // `false` is not written at all, so no on-disk record grows a key.
+        assert!(!old.bootloader_purged);
+        assert!(!json.contains("bootloader"), "{json}");
+        let purged = ImageBoot {
+            bootloader_purged: true,
+            ..old.clone()
+        };
+        let j = serde_json::to_string(&purged).unwrap();
+        assert!(j.contains(r#""bootloader_purged":true"#), "{j}");
+        assert_eq!(serde_json::from_str::<ImageBoot>(&j).unwrap(), purged);
+    }
+
+    /// ADR-0103: the purge travels with the artifact, and alone it is the same
+    /// unbootable partial set as a kernel-less boot annotation.
+    #[test]
+    fn a_purged_bootloader_travels_as_an_annotation_and_never_alone() {
+        let sha = |c: char| c.to_string().repeat(64);
+        let img = VmImage {
+            boot: Some(ImageBoot {
+                kernel_version: "6.12.41+deb13-cloud-amd64".into(),
+                kernel_sha256: sha('a'),
+                initrd_sha256: None,
+                cmdline: "root=UUID=x ro console=ttyS0".into(),
+                bootloader_purged: true,
+            }),
+            ..Default::default()
+        };
+        let a = annotations_of(&img);
+        assert_eq!(
+            a.get("io.delonix.vmimage.boot.bootloader-purged")
+                .map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(boot_from_annotations(&a).unwrap(), img.boot);
+
+        // An image that kept its bootloader writes no key at all — the same
+        // rule `annotations_only_carry_what_is_known` holds for every field.
+        let mut kept = img.clone();
+        kept.boot.as_mut().unwrap().bootloader_purged = false;
+        assert!(!annotations_of(&kept).contains_key("io.delonix.vmimage.boot.bootloader-purged"));
+
+        // Alone, with no kernel to boot, it is refused rather than read as an
+        // image with no direct boot at all.
+        let mut alone = std::collections::BTreeMap::new();
+        alone.insert(
+            "io.delonix.vmimage.boot.bootloader-purged".to_string(),
+            "true".to_string(),
+        );
+        let e = boot_from_annotations(&alone).unwrap_err().to_string();
+        assert!(e.contains("only part of it"), "{e}");
     }
 
     /// `vm image init` writes a `Vmfile`; over an existing recipe it refuses,

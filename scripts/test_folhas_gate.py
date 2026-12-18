@@ -50,12 +50,15 @@ def load(root: Path):
 
 
 # The counts the GOOD table below measures: cli 2 leaves (1 A, 1 E), mcp 2 (1 B, 1 C).
+# The `total` row adds that column up, and its ABSENCE is a failure — it was the
+# one line of the real table nothing compared, and it had drifted four columns.
 INVENTORY_OK = """\
 <!-- folhas:counts:begin -->
 | superficie | folhas | A | B | C | D | E | fonte |
 |---|---|---|---|---|---|---|---|
 | cli | **2** | 1 | 0 | 0 | 0 | 1 | x |
 | mcp | **2** | 0 | 1 | 1 | 0 | 0 | x |
+| **total** | **4** | **1** | **1** | **1** | **0** | **1** | — |
 <!-- folhas:counts:end -->
 """
 
@@ -112,6 +115,58 @@ class FolhasGate(unittest.TestCase):
         self.assertTrue(
             any("says 9 leaves" in f for f in failures),
             f"expected the drifted total to be named, got {failures}",
+        )
+
+    def test_a_total_row_that_does_not_add_up_its_own_column_is_named(self):
+        """The 2026-12-15 defect, reproduced in miniature.
+
+        The real table published `712 | 355 | 216 | 60 | 65 | 16` where its own
+        six surface rows — each of them checked, each of them agreeing with
+        folhas.tsv — added up to `721 | 429 | 154 | 63 | 65 | 10`: five of the
+        six columns adrift, `D` the only one that matched. Every other check in
+        this module passed over it, because `total` is not a surface.
+        """
+        drifted = INVENTORY_OK.replace(
+            "| **total** | **4** | **1** | **1** | **1** | **0** | **1** | — |",
+            "| **total** | **4** | **1** | **5** | **1** | **0** | **1** | — |",
+        )
+        _, failures = self.check(table=GOOD, inventory=drifted)
+        self.assertTrue(
+            any("total:" in f and "says 5 for 'B'" in f and "adds up to 1" in f
+                for f in failures),
+            f"expected the total's own column to be added up, got {failures}",
+        )
+
+    def test_a_drifted_total_leaf_count_is_named_too(self):
+        """`leaves` is the column the summary is read for, so it gets its own case."""
+        drifted = INVENTORY_OK.replace("| **total** | **4** |", "| **total** | **712** |")
+        _, failures = self.check(table=GOOD, inventory=drifted)
+        self.assertTrue(
+            any("says 712 for 'leaves'" in f and "adds up to 4" in f for f in failures),
+            f"expected the drifted leaf total to be named, got {failures}",
+        )
+
+    def test_a_missing_total_row_fails_instead_of_being_unchecked(self):
+        """Fail-closed: deleting the bottom line must not be how the check is dodged."""
+        without = INVENTORY_OK.replace(
+            "| **total** | **4** | **1** | **1** | **1** | **0** | **1** | — |\n", ""
+        )
+        _, failures = self.check(table=GOOD, inventory=without)
+        self.assertTrue(
+            any("has no `total` row" in f for f in failures),
+            f"expected the absent total row to fail, got {failures}",
+        )
+
+    def test_a_total_row_that_adds_up_raises_no_complaint(self):
+        """The fixture that DISTINGUISHES: a correct total must stay silent.
+
+        Without this, a check that always fires would pass the three cases
+        above and still be worthless.
+        """
+        _, failures = self.check(table=GOOD)
+        self.assertFalse(
+            [f for f in failures if f.startswith("total:") or "`total` row" in f],
+            f"a correct total row must raise nothing, got {failures}",
         )
 
     def test_a_missing_counts_block_fails_instead_of_covering_nothing(self):

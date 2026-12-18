@@ -3,8 +3,14 @@
 //! `#[ignore]`d, because it needs one — `cargo test` lists it as `ignored`,
 //! never as `passed`, and run with `--ignored` without its variables it fails
 //! naming them: a test that quietly passes when its target is absent proves
-//! nothing. Run it against the appliance this repo builds
-//! (`scripts/appliances/build-truenas.sh`):
+//! nothing.
+//!
+//! The appliance this repo builds (`scripts/appliances/build-truenas.sh`) comes
+//! up with NO data pool -- a pool lives on a data disk, and that image is one
+//! disk, the boot disk -- so pointing this test at a fresh one fails on the
+//! first dataset. `scripts/appliances/verify-truenas.sh` boots it with a data
+//! disk, creates `tank`, and will run this test against it
+//! (`DELONIX_LIVE_TEST=1`). To drive it by hand instead:
 //!
 //! ```text
 //! DELONIX_TRUENAS_TEST_URL=https://192.168.122.83 \

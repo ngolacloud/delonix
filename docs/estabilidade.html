@@ -469,7 +469,8 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="commands/migrate.html">delonix migrate</a>
 <a href="commands/stack.html">delonix stack</a>
 <a href="commands/compose.html">delonix compose</a>
-<a href="commands/gitops.html">delonix gitops</a></details>
+<a href="commands/gitops.html">delonix gitops</a>
+<a href="commands/pipeline.html">delonix pipeline</a></details>
 <details><summary><span class='lang-pt'>Recursos</span><span class='lang-en'>Resources</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/get.html">delonix get</a>
 <a href="commands/describe.html">delonix describe</a>
 <a href="commands/delete.html">delonix delete</a></details>
@@ -549,6 +550,9 @@ root      run  create  ps  start  stop  restart  kill  rm  exec  logs  attach  s
   and stderr, and with <code>-i</code> its stdin too, so the interactive shell,
   <code>test -t 0</code> and the exit code match <code>docker run -it</code>. Without <code>-i</code> the
   process's stdin is <code>/dev/null</code>: <code>echo x | run … cat</code> prints nothing.
+  <code>exec</code> follows the same rule: without <code>-i</code> (and without <code>-t</code>) the command
+  reads <code>/dev/null</code>, so <code>echo x | exec &lt;c&gt; cat</code> prints nothing and
+  <code>echo x | exec -i &lt;c&gt; cat</code> prints <code>x</code>.
   <code>-t</code> also changes behaviour: a foreground <code>run -t</code> synthesizes a pty (the same
   <code>setup_console</code> machinery as PID 1's console), connects it to the
   process's stdio (<code>setsid</code> + <code>TIOCSCTTY</code> + <code>dup2</code>) and pumps from the
@@ -1086,6 +1090,14 @@ in <code>delonix volume</code>.</p>
   the source is declared with <code>stack apply</code>, like any other Kind. The record and the
   state of each pass in <code>$DELONIX_ROOT/gitops/</code> are internal state (read
   with <code>gitops status -o json</code>, never from disk).
+* <strong><code>pipeline</code></strong> (<code>run</code>, <code>status</code>, <code>suspend</code>, <code>resume</code>, ADR-0137 F2/F3) — new
+  group, NOT stable. Acts on a <code>kind: Pipeline</code> that already exists; the
+  pipeline is declared with <code>stack apply</code>, which arms its
+  <code>delonix-pipeline-&lt;ns&gt;.&lt;name&gt;.timer</code>. The run records under
+  <code>$DELONIX_ROOT/pipelines/&lt;ns&gt;.&lt;name&gt;/runs/</code>, the <code>suspended</code> marker beside
+  them and the step cache entries in <code>build-cache/</code> are internal state (read
+  with <code>pipeline status -o json</code>, never from disk) — their shape may change
+  while F4 (the release record) is built.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the
   <code>runc</code>-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of <code>runc</code>/<code>crun</code>. New and EXPERIMENTAL surface — the

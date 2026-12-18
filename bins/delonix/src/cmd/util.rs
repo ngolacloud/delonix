@@ -95,8 +95,29 @@ pub(crate) fn pull_with_layer_progress(
     creds: Option<(String, String)>,
     platform: Option<&str>,
 ) -> Result<Image> {
+    pull_pinned_with_layer_progress(images, reference, creds, platform).map(|p| p.image)
+}
+
+/// What [`pull_pinned_with_layer_progress`] pulled: the image, the reference
+/// it actually came from (the distroless fallback can change it) and the
+/// digest of the manifest it read there.
+pub(crate) struct Pulled {
+    pub(crate) image: Image,
+    pub(crate) reference: String,
+    pub(crate) manifest_digest: String,
+}
+
+/// [`pull_with_layer_progress`], also saying WHICH manifest it pulled — what
+/// a `--verify` after the pull has to check, instead of asking the tag a
+/// second time (see `delonix_oci::registry::PulledImage::manifest_digest`).
+pub(crate) fn pull_pinned_with_layer_progress(
+    images: &ImageStore,
+    reference: &str,
+    creds: Option<(String, String)>,
+    platform: Option<&str>,
+) -> Result<Pulled> {
     match pull_once(images, reference, creds.clone(), platform) {
-        Ok(img) => Ok(img),
+        Ok(pulled) => Ok(pulled),
         // Distroless-by-default never becomes distroless-or-nothing. A
         // RECOGNISED distroless image that is genuinely absent — not a
         // network or auth failure, which must still surface — falls back to
@@ -137,21 +158,25 @@ fn pull_once(
     reference: &str,
     creds: Option<(String, String)>,
     platform: Option<&str>,
-) -> Result<Image> {
+) -> Result<Pulled> {
     let renderer = super::output::PullRenderer::new();
     let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
-    let img = delonix_oci::registry::pull_from_registry_with_events(
+    let pulled = delonix_oci::registry::pull_image_with_events(
         images,
         reference,
         creds,
         platform,
         Some(&on_event),
     );
-    match img {
-        Ok(img) => {
+    match pulled {
+        Ok(pulled) => {
             renderer.finish();
-            super::scan::admit_pulled(images, reference, &img)?;
-            Ok(img)
+            super::scan::admit_pulled(images, reference, &pulled.manifest_digest, &pulled.image)?;
+            Ok(Pulled {
+                image: pulled.image,
+                reference: reference.to_string(),
+                manifest_digest: pulled.manifest_digest,
+            })
         }
         // Settle the block BEFORE the error prints: unfinished layers get a
         // red ✗ instead of freezing mid-bar under the error message.
@@ -477,6 +502,29 @@ pub(crate) fn no_logs_hint(name: &str, path: &std::path::Path, err: &std::io::Er
 /// sentence) and the CLASS (exit **4**, *does not exist* — a payload can read
 /// perfectly while the variant is `Invalid` and the exit is 1, which is what
 /// `net tunnel describe`/`rm` did).
+/// Reads a signature public key, saying WHICH flag and WHICH file when it
+/// cannot.
+///
+/// `std::fs::read_to_string(key)?` alone gave `I/O error: No such file or
+/// directory (os error 2)` — no path, no flag, rc=74 — for a path the user had
+/// just typed on the command line. Measured 2026-12-15 at all three CLI sites
+/// that read one (`image pull --verify`, `image verify <PEM>` — positional
+/// there, hence the free-form label — and the
+/// `vm image pull --verify` ADR-0017 added). `delonix-scanner`'s admission
+/// already did this properly (`TrustPolicyError::KeyUnreadable`), which is what
+/// made the bare reads read as an oversight rather than a convention.
+///
+/// Shared from here, parameterised by the flag's own spelling, so the three
+/// cannot drift — the rule `LogsArgs`/`KillArgs` follow for shared flags.
+pub(crate) fn read_verify_key(flag: &str, key: &std::path::Path) -> Result<String> {
+    std::fs::read_to_string(key).map_err(|e| {
+        Error::Invalid(format!(
+            "{flag} {}: cannot read the public key: {e}",
+            key.display()
+        ))
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn assert_reads_as_a_noun(e: &Error) {
     let rendered = e.to_string();

@@ -195,6 +195,7 @@ const SUPPORTED_SERVICE: &[&str] = &[
     "configs",
     "shm_size",
     "stop_grace_period",
+    "stop_signal",
     "expose",
     "mem_limit",
     "cpus",
@@ -730,6 +731,12 @@ struct ComposeService {
     /// did. Parsed at `up` too, so a malformed value fails before anything is
     /// created rather than at the `down` that needed it.
     stop_grace_period: Option<String>,
+    /// `stop_signal:` — the signal `compose down` and a recreate send first,
+    /// before SIGKILL when the grace runs out (ADR-0135 D1). It lands in the
+    /// record's `stop_signal`, exactly what `run --stop-signal` does, and `up`
+    /// checks it with the parser `stop` uses: a stored value that does not
+    /// parse falls back to SIGTERM in silence, so none is let in.
+    stop_signal: Option<String>,
     /// `expose:` — the ports a service offers to the other services. In the
     /// specification it publishes nothing and opens nothing (Docker's own
     /// network is open between members); on this engine's SDN containers of
@@ -1216,6 +1223,7 @@ fn merge_service_overlay(base: ComposeService, overlay: ComposeService) -> Compo
         profiles: concat_dedup(base.profiles, overlay.profiles),
         shm_size: overlay.shm_size.or(base.shm_size),
         stop_grace_period: overlay.stop_grace_period.or(base.stop_grace_period),
+        stop_signal: overlay.stop_signal.or(base.stop_signal),
         expose: concat(base.expose, overlay.expose),
         mem_limit: overlay.mem_limit.or(base.mem_limit),
         cpus: overlay.cpus.or(base.cpus),
@@ -2481,9 +2489,10 @@ fn translate_with(
     check_drivers(compose)?;
     let active = active_services(compose, requested_profiles);
     for (name, svc) in compose.services.iter().filter(|(n, _)| active.contains(*n)) {
-        // Parsed here so a malformed grace fails `up`, not the `down` that
-        // needs it.
+        // Parsed here so a malformed grace or signal fails `up`, not the
+        // `down` that needs it.
         stop_grace(svc, name)?;
+        stop_signal_of(svc, name)?;
         if svc.image.is_none() && svc.build.is_none() {
             return Err(Error::Invalid(format!(
                 "compose: service '{name}' has neither `image` nor `build`"
@@ -3011,6 +3020,7 @@ fn service_to_run_opts(
     let secret_files = !secret_refs.is_empty();
 
     let mut opts = super::container::RunOpts {
+        stop_signal: stop_signal_of(svc, service)?.map(str::to_string),
         secret: secret_refs,
         secret_files,
         detach: true,
@@ -3226,6 +3236,31 @@ fn validate_expose(expose: &[StringOrNum], service: &str) -> Result<()> {
 /// `1500ms` grace is never cut to one second.
 fn ceil_secs(d: Duration) -> u64 {
     d.as_secs() + u64::from(d.subsec_nanos() > 0)
+}
+
+/// Compose's own grace when a service names a `stop_signal` and no
+/// `stop_grace_period` (docker's default, 10 s).
+const DEFAULT_STOP_GRACE_SECS: u64 = 10;
+
+/// `stop_signal:`, checked by the parser `container stop` uses (ADR-0135 D1).
+/// `None` when the service does not declare one.
+fn stop_signal_of<'a>(svc: &'a ComposeService, service: &str) -> Result<Option<&'a str>> {
+    let Some(sig) = svc.stop_signal.as_deref() else {
+        return Ok(None);
+    };
+    super::container::parse_signal(sig)
+        .map_err(|e| Error::Invalid(format!("compose: service '{service}': stop_signal: {e}")))?;
+    Ok(Some(sig))
+}
+
+/// How long `down` and a recreate give a service before SIGKILL, or `None` to
+/// remove it at once, as `down` always did for a service that declares
+/// nothing. A service that names a `stop_signal` and no grace gets compose's
+/// default: it asked for a graceful signal, and removing at once never sends it.
+fn stop_wait(svc: &ComposeService, service: &str) -> Result<Option<u64>> {
+    let grace = stop_grace(svc, service)?;
+    let signal = stop_signal_of(svc, service)?;
+    Ok(grace.or(signal.map(|_| DEFAULT_STOP_GRACE_SECS)))
 }
 
 /// `stop_grace_period:`, parsed. `None` when the service does not declare one.
@@ -3711,6 +3746,7 @@ fn merge_service(base: ComposeService, child: ComposeService) -> ComposeService 
         },
         shm_size: child.shm_size.or(base.shm_size),
         stop_grace_period: child.stop_grace_period.or(base.stop_grace_period),
+        stop_signal: child.stop_signal.or(base.stop_signal),
         expose: {
             let mut v = base.expose;
             v.extend(child.expose);
@@ -3953,7 +3989,7 @@ fn cmd_up(
                         started = true;
                     }
                     recreate::Existing::Recreate(why) => {
-                        let grace = stop_grace(&compose.services[name], name)?;
+                        let grace = stop_wait(&compose.services[name], name)?;
                         if let Some(secs) = grace.filter(|_| matches!(c.status, Status::Running)) {
                             super::container::cmd_stop(&store, &final_name, secs)?;
                         }
@@ -4080,7 +4116,7 @@ fn cmd_down(file: Vec<PathBuf>, project: Option<String>, remove_volumes: bool) -
             .labels
             .get(COMPOSE_SERVICE_LABEL)
             .and_then(|s| compose.services.get(s).map(|svc| (s, svc)))
-            .map(|(s, svc)| stop_grace(svc, s))
+            .map(|(s, svc)| stop_wait(svc, s))
             .transpose()?
             .flatten();
         if let Some(secs) = grace {
@@ -5508,7 +5544,8 @@ mod tests_unknown_keys {
         // `shm_size`/`mem_limit`/`expose` were here and are SERVED since
         // 2026-10-11 (the `examples/_labs/compose-webapp` sample); four keys that
         // are still not read take their place.
-        for key in ["init", "stop_signal", "pids_limit", "platform"] {
+        // `stop_signal` was here until ADR-0135 F1 served it (2026-12-15).
+        for key in ["init", "cgroup", "pids_limit", "platform"] {
             let e = err_of(&format!(
                 "services:\n  web:\n    image: nginx\n    {key}: x\n"
             ));
@@ -6175,6 +6212,60 @@ mod tests_sample_keys {
         assert_eq!(t.image_docs.len(), 1);
         let clash = "services:\n  web:\n    build: ./a\n    image: app:1\n  worker:\n    build: ./b\n    image: app:1\n";
         assert!(translate(&load(clash), "p", Path::new("/tmp"), &[]).is_err());
+    }
+
+    /// ADR-0135 D1: `stop_signal:` reaches the record, as `run --stop-signal`
+    /// does, and a value `stop` could not parse is refused at `up`.
+    #[test]
+    fn stop_signal_lands_in_the_record_and_a_bad_one_is_refused() {
+        let t = translate(
+            &load(&format!("{BASE}    stop_signal: SIGQUIT\n")),
+            "p",
+            Path::new("/tmp"),
+            &[],
+        )
+        .unwrap();
+        let (opts, _) = &t.containers["db"][0];
+        assert_eq!(opts.stop_signal.as_deref(), Some("SIGQUIT"));
+
+        let t = translate(&load(BASE), "p", Path::new("/tmp"), &[]).unwrap();
+        assert_eq!(t.containers["db"][0].0.stop_signal, None);
+
+        let e = translate(
+            &load(&format!("{BASE}    stop_signal: SIGNOPE\n")),
+            "p",
+            Path::new("/tmp"),
+            &[],
+        )
+        .err()
+        .expect("an unknown signal must be refused at `up`")
+        .to_string();
+        assert!(e.contains("service 'db': stop_signal:"), "{e}");
+    }
+
+    /// A service that names a signal and no grace is stopped with compose's
+    /// default grace — removing it at once would never send the signal. One
+    /// that names neither is removed at once, as `down` always did.
+    #[test]
+    fn a_stop_signal_without_a_grace_waits_the_compose_default() {
+        let svc = |extra: &str| load(&format!("{BASE}{extra}")).services["db"].clone();
+        assert_eq!(stop_wait(&svc(""), "db").unwrap(), None);
+        assert_eq!(
+            stop_wait(&svc("    stop_signal: SIGQUIT\n"), "db").unwrap(),
+            Some(DEFAULT_STOP_GRACE_SECS)
+        );
+        assert_eq!(
+            stop_wait(
+                &svc("    stop_signal: SIGQUIT\n    stop_grace_period: 30s\n"),
+                "db"
+            )
+            .unwrap(),
+            Some(30)
+        );
+        assert_eq!(
+            stop_wait(&svc("    stop_grace_period: 5s\n"), "db").unwrap(),
+            Some(5)
+        );
     }
 
     #[test]

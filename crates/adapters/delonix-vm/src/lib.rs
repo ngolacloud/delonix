@@ -65,7 +65,7 @@ pub use delonix_compute::vm_registry::set_process_leaves;
 #[cfg(test)]
 use delonix_compute::vm_registry::{auto_detect, unmet};
 use delonix_provider_libvirt::LibvirtBackend;
-pub use delonix_provider_libvirt::{libvirt_domain_xml, libvirt_uri};
+pub use delonix_provider_libvirt::{libvirt_domain_xml, libvirt_uri, port_forward};
 pub use local_ports::disk_backing_format;
 use local_ports::{CloudLocaldsSeed, QemuImgDisks, RegistryBackends};
 // The pure halves of the use cases, read by this crate's own tests by their
@@ -814,6 +814,13 @@ pub fn update(
 ) -> Result<(Vm, Vec<(&'static str, HotplugOutcome)>)> {
     let (ns, name) = split_ns(name);
     engine(base, ns)?.update(name, vcpus, memory, wait)
+}
+
+/// `vm update --publish-add/--publish-rm` (ADR-0130 D1); see
+/// `VmEngine::set_published_ports`.
+pub fn set_published_ports(base: &Path, name: &str, ports: Vec<String>) -> Result<(Vm, bool)> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.set_published_ports(name, ports)
 }
 
 /// One extra disk/NIC change (`vm update --disk-add/--nic-add/--disk-rm/

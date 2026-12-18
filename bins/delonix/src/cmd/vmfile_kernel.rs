@@ -458,7 +458,21 @@ pub(crate) fn hold_op() -> CustomizeOp {
 
 /// The packages of a bootloader, by name: grub (Debian's `grub-*`, Fedora's
 /// `grub2-*`) and shim, with their helpers. Nothing else goes by this rule.
-const BOOTLOADER_PKGS: &str = "^(grub|grub2|shim)(-|$)";
+///
+/// **`os-prober` is in the set because on rpm the set is not closed without
+/// it**, measured inside a stock Rocky 9 cloud image (2026-12-16): its only
+/// consumer is grub (`rpm -q --whatrequires os-prober` answers
+/// `grub2-tools`), it needs grub itself (`rpm -qR os-prober` lists
+/// `grub2-tools-minimal`), and its own summary is «Probes disks on the system
+/// for installed operating systems» — it exists to fill grub's menu with the
+/// other systems on the disk and has no purpose once grub is gone. Without it
+/// the guard below refused the whole purge by name, so
+/// `BOOT direct --purge-bootloader` could not complete on ANY rpm guest:
+/// `rpm -e --test` answered «grub2-tools-minimal is needed by (installed)
+/// os-prober». With it, the same `rpm -e --test` exits 0 and nothing outside
+/// the bootloader is touched — which is the property, not the width of the
+/// pattern.
+const BOOTLOADER_PKGS: &str = "^(grub|grub2|shim|os-prober)(-|$)";
 
 /// `BOOT direct --purge-bootloader`, inside the guest. One command, so a
 /// failure at any point fails the step:
@@ -678,6 +692,25 @@ pub(crate) fn purge_all_kernels_op() -> CustomizeOp {
 /// - dracut (Fedora/RHEL): `hostonly="no"` and `drivers+=` — dracut's exclusive
 ///   list, so the generic image's hundreds of drivers do not come along.
 pub(crate) fn initrd_op(modules: &[String]) -> CustomizeOp {
+    // Both generators take an EXACT list — `MODULES=list` for initramfs-tools,
+    // `--drivers` for dracut — so a list that does not name the ROOT
+    // filesystem's driver produces an image that builds cleanly, boots, and
+    // then stops at «Failed to mount /sysroot» in emergency mode. Measured
+    // twice on 2026-12-16 while proving `--purge-bootloader` on Rocky 9: once
+    // with no filesystem at all in the list, once with `xfs` because the distro
+    // suggested it when the base is `ext4`. The refusal below is not a
+    // heuristic: it fires only when the filesystem is neither in the list NOR
+    // built into this kernel, which is exactly when the mount cannot work.
+    // `fsck` «finishing OK» earlier in the boot proves nothing — `fsck.xfs` is
+    // a script that exits 0 without reading anything.
+    //
+    // On the tree path of a `FROM scratch` stage (ADR-0113) the step runs in a
+    // chroot of the build's overlay, so `/` reads `overlay`, and the disk it
+    // becomes is ext4 (`mkfs.ext4 -d`, `vmfile_tree::DISK_SH`). No VM disk has
+    // an overlay root. Read literally, every recipe whose list names `ext4`
+    // and not `overlay` was refused (measured 2026-12-18 with
+    // `scripts/appliances/scratch-base.sh`'s own recipe: «the root filesystem
+    // is overlay … Add overlay to --modules=»).
     let lines = modules
         .iter()
         .map(|m| format!("'{m}'"))
@@ -686,6 +719,13 @@ pub(crate) fn initrd_op(modules: &[String]) -> CustomizeOp {
     let spaced = modules.join(" ");
     CustomizeOp::RunCommand(format!(
         "{kver}; v=$(kver); if [ -z \"$v\" ]; then echo 'INITRD: the image has no kernel' >&2; exit 1; fi; \
+         rootfs=$(findmnt -no FSTYPE / 2>/dev/null || true); \
+         if [ \"$rootfs\" = overlay ]; then rootfs=ext4; fi; \
+         if [ -n \"$rootfs\" ] && ! printf '%s\\n' {lines} | grep -qx \"$rootfs\"; then \
+           if ! grep -q \"/$rootfs[.]ko\" \"/lib/modules/$v/modules.builtin\" 2>/dev/null; then \
+             echo \"INITRD: the root filesystem is $rootfs and --modules= does not name it, and this kernel carries it as a module rather than built in — the image would build and then boot into emergency mode with 'Failed to mount /sysroot'. Add $rootfs to --modules=.\" >&2; exit 1; \
+           fi; \
+         fi; \
          if command -v update-initramfs >/dev/null 2>&1; then \
            mkdir -p /etc/initramfs-tools/conf.d && printf 'MODULES=list\\n' > /etc/initramfs-tools/conf.d/90-delonix.conf \
            && printf '%s\\n' {lines} > /etc/initramfs-tools/modules \
@@ -982,6 +1022,43 @@ mod tests {
         assert!(!keep.contains("purge -y $others") && !keep.contains("remove -y $others"));
     }
 
+    /// An `INITRD --modules=` list that does not name the root filesystem's
+    /// driver is refused INSIDE the guest, before the initrd is built.
+    ///
+    /// The refusal is conditional on the driver not being built in, so a kernel
+    /// that carries the filesystem needs no mention of it; and it is ordered
+    /// before both generators, because an image that cannot mount its root must
+    /// not be produced at all.
+    #[test]
+    fn initrd_refuses_a_list_without_the_root_filesystem_driver() {
+        let c = cmd(initrd_op(&["virtio_blk".into(), "ext4".into()]));
+        assert!(c.contains("findmnt -no FSTYPE /"), "{c}");
+        assert!(c.contains("modules.builtin"), "{c}");
+        assert!(c.contains("Failed to mount /sysroot"), "{c}");
+        // Before the build, not after it: both generators come later.
+        let check = c.find("findmnt -no FSTYPE").expect("the check is there");
+        assert!(
+            check < c.find("update-initramfs").expect("apt branch"),
+            "{c}"
+        );
+        assert!(check < c.find("dracut").expect("dnf branch"), "{c}");
+        // The tree path's overlay is the ext4 the disk will be, read before
+        // the membership test.
+        let mapped = c
+            .find("if [ \"$rootfs\" = overlay ]; then rootfs=ext4; fi")
+            .expect("overlay reads as ext4");
+        assert!(
+            check < mapped && mapped < c.find("grep -qx").unwrap(),
+            "{c}"
+        );
+        // The membership test is against the SAME quoted list the generators
+        // get, so the two can never disagree about what was asked for.
+        assert!(
+            c.contains("printf '%s\\n' 'virtio_blk' 'ext4' | grep -qx"),
+            "{c}"
+        );
+    }
+
     #[test]
     fn initrd_op_targets_the_image_kernel_and_is_never_host_only() {
         let c = cmd(initrd_op(&[
@@ -1036,6 +1113,63 @@ mod tests {
                 "not valid shell ({}):\n{c}",
                 String::from_utf8_lossy(&out.stderr)
             );
+        }
+    }
+
+    /// The bootloader set names `os-prober`, and the pattern still refuses
+    /// everything else.
+    ///
+    /// The regression this pins is not hypothetical: without `os-prober` the
+    /// rpm guard refused the purge by name on a stock Rocky 9 cloud image
+    /// — `grub2-tools-minimal is needed by (installed) os-prober` — so
+    /// `BOOT direct --purge-bootloader` could not complete on any rpm guest,
+    /// while the dnf branch's only coverage was that the generated shell
+    /// parses. A name added to this set has to be bootloader machinery; the
+    /// negative half below is what says the set did not simply get wider.
+    #[test]
+    fn the_bootloader_set_is_grub_shim_and_os_prober_and_nothing_else() {
+        // Matched by `grep -E`, the tool the generated command uses inside the
+        // guest — not by a Rust regex engine that would only agree by luck.
+        let matches = |pkg: &str| -> bool {
+            let out = std::process::Command::new("grep")
+                .args(["-qE", BOOTLOADER_PKGS])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .and_then(|mut c| {
+                    use std::io::Write;
+                    c.stdin
+                        .as_mut()
+                        .expect("stdin")
+                        .write_all(format!("{pkg}\n").as_bytes())?;
+                    c.wait()
+                })
+                .expect("grep");
+            out.success()
+        };
+        for pkg in [
+            "grub-efi-amd64-signed",
+            "grub-common",
+            "grub2-pc",
+            "grub2-tools-minimal",
+            "shim-x64",
+            "shim",
+            "os-prober",
+        ] {
+            assert!(matches(pkg), "{pkg} is bootloader machinery");
+        }
+        // Neighbours a wider pattern would swallow. `grubby` is the one that
+        // matters: it is RHEL's kernel-entry editor, it is NOT grub, and the
+        // `(-|$)` boundary is the only thing keeping it out.
+        for pkg in [
+            "grubby",
+            "kernel-core",
+            "linux-image-cloud-amd64",
+            "dracut",
+            "efibootmgr",
+            "mokutil",
+        ] {
+            assert!(!matches(pkg), "{pkg} is not the bootloader");
         }
     }
 
@@ -1136,7 +1270,10 @@ mod tests {
     fn purge_bootloader_removes_only_the_bootloader() {
         let c = cmd(purge_bootloader_op());
         assert!(c.contains("apt-get -s purge $pkgs"), "{c}");
-        assert!(c.contains("grep -vE '^(grub|grub2|shim)(-|$)'"), "{c}");
+        // Derived from the constant, not a second copy of it: the set grew once
+        // (`os-prober`, 2026-12-16) and a literal here would have to be
+        // remembered every time it does.
+        assert!(c.contains(&format!("grep -vE '{BOOTLOADER_PKGS}'")), "{c}");
         assert!(
             c.contains(
                 "apt-get purge -y --allow-remove-essential $pkgs && apt-get autoremove -y --purge"

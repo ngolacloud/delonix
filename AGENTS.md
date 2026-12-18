@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (126 sections)
+## Index (133 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -138,6 +138,13 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [`kind: Service type VirtualIP` — the L4 VIP with readiness (ADR-0066, 2026-10-12)](#kind-service-type-virtualip--the-l4-vip-with-readiness-adr-0066-2026-10-12)
 - [The cgroup group also holds as root, and the Cloud Hypervisor VMM is born in a leaf (ADR-0079, proposed)](#the-cgroup-group-also-holds-as-root-and-the-cloud-hypervisor-vmm-is-born-in-a-leaf-adr-0079-proposed)
 - [The CDI path measured on a real GPU host (RTX 4060, 2026-11-21)](#the-cdi-path-measured-on-a-real-gpu-host-rtx-4060-2026-11-21)
+- [Consumption is read at the container's own cgroup leaf, never at its init's (ADR-0129, 2026-12-13)](#consumption-is-read-at-the-containers-own-cgroup-leaf-never-at-its-inits-adr-0129-2026-12-13)
+- [`DLX-FIN-nnn`: right-sizing is a pure function over the ledger (ADR-0129 F2, 2026-12-13)](#dlx-fin-nnn-right-sizing-is-a-pure-function-over-the-ledger-adr-0129-f2-2026-12-13)
+- [Two passes, two knobs, one arbiter (ADR-0129 F3, 2026-12-13)](#two-passes-two-knobs-one-arbiter-adr-0129-f3-2026-12-13)
+- [`finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)](#finops-on-the-mcp-what-the-agent-is-told-and-what-it-is-not-allowed-to-do-adr-0129-f4-2026-12-13)
+- [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
+- [A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)](#a-ledger-beats-a-probe-for-anything-that-is-absent-most-of-the-time-adr-0129-f5b-2026-12-14)
+- [When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)](#when-a-promise-stops-being-true-every-copy-of-it-is-a-defect-adr-0129-f5c-2026-12-14)
 - [The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)](#the-mcp-withholds-a-records-values-and-a-record-keeps-more-than-one-copy-adr-0128-2026-12-13)
 
 <!-- agents-toc:end -->
@@ -10880,6 +10887,287 @@ ending in `grep -c` returns 1 when the count is zero, which reads as the engine 
 `""` instead of falling back to the default, so a sloppy "measure without the isolated root" check
 measures nothing. Use `env -u`.
 
+## Consumption is read at the container's own cgroup leaf, never at its init's (ADR-0129, 2026-12-13)
+
+`live_cgroup` answers *where is the init process*. That is the right question whenever something
+has to reach the **process** — a freeze, a signal, an `exec` — and the wrong one for **accounting**,
+because a container that runs a cgroup manager of its own moves its init into `init.scope` and puts
+the work in sibling cgroups. It is also the wrong question for a cgroup **knob**, which governs the
+subtree it is written on: see the `regulate::sample` bullet below.
+
+Measured on this machine while building the FinOps meter, on a `kindest/node:v1.37.0` container:
+
+| read at | `cpu.stat usage_usec` | `memory.current` |
+|---|---:|---:|
+| `…/dlx-<id>/init.scope` (the init's cgroup) | 6 s | 18 MiB |
+| `…/dlx-<id>` (the container's own leaf) | 2 474 s | 920 MiB |
+
+0,25 % of the CPU and 2 % of the memory. The same container, live, after the fix: 7,9 core-seconds
+in a 30 s window instead of 0,005 in 60 s.
+
+- **`container_usage` resolves `accounting_cgroup`**: the nearest ancestor that `is_own_leaf`, which
+  is a no-op for a plain container (its init already sits in the leaf) and climbs one level for a
+  systemd one. Climbing is bounded and falls back to the live cgroup, because a container that
+  never got a leaf must be measured where it actually runs — not billed for the whole slice above
+  it. cgroup v2 aggregates a subtree into its root, so reading the leaf is both correct and
+  recursive.
+- **`live_cgroup` itself is untouched.** Anything that has to reach the process still uses it.
+- **`regulate::sample` resolves it too, since ADR-0129 F3** — and that was a second, larger instance
+  of the same defect, not a tidy-up. `Workload.cgroup` is both what the regulator READS its figures
+  from and where `apply` WRITES `cpu.weight` and `memory.high`, and both knobs are hierarchical. On
+  `delonix-control-plane` the init's cgroup reported `memory.current` **41 484 288** against the
+  leaf's **116 109 312** (36 %), and a throttle written there would have squeezed systemd while
+  leaving `kubelet.slice` — all of the actual work — untouched. After the change the regulator and
+  the kernel agree to the byte (114 548 736 both), and a non-systemd container on the same host
+  (`delonix-labs`, 109 514 752) did not move at all, which is the check that the fix is a no-op
+  where it should be.
+- **Everything reading `container_usage` was reading the same 0,25 %**: `system regulate`'s culprit
+  share, the node API's stats, `dash`. The fix is in the shared function, so all of them get the
+  real figure.
+- **Still open, same root cause, not fixed in either phase**: `limits_enforced` asks `is_own_leaf` of the
+  *init's* cgroup, so it answers `false` for a systemd container whose leaf one level up does carry
+  the knobs. That is a separate report and a separate decision.
+- **A ledger written before this fix is not comparable with one written after.** The counter jumps
+  *forwards*, and `counters_reset_since` only catches a jump backwards. Nothing shipped with the
+  old reading, so no operator has such a ledger — but a hand-made one on a dev box must be deleted,
+  not differenced.
+
+## `DLX-FIN-nnn`: right-sizing is a pure function over the ledger (ADR-0129 F2, 2026-12-13)
+
+`crates/adapters/delonix-linux/src/finops_advice.rs` turns the usage ledger into findings in
+`resource_advice`'s shape — same `Severity`/`Class`/`Message` split, so a FinOps finding
+translates, counts and suppresses like a host finding and the fleet above needs no second
+vocabulary. Nine ids: over-allocated CPU (001) and memory (002), memory at its ceiling (003), CPU
+at its ceiling (004), running and never sampled (005), idle (006), window too short to judge (007),
+no ceiling declared at all (008), restarted inside the ledger (009).
+
+**The one rule the module is arranged around: a finding never carries a window shorter than its
+claim.** Three mechanisms enforce it, and `tests/finops_fixtures.rs` asserts them over the whole
+corpus rather than over one example:
+
+- **One place formats a window.** `window_label` is public and every rule — and the CLI table —
+  calls it, so the fixture test can assert that the `window` argument of every finding equals that
+  of the derived view. A rule that formatted its own window could label four hours onto forty
+  minutes and no test could see it.
+- **`Class::Config` only once the history earns it** (`MIN_WINDOW_SECONDS` 3600 **and**
+  `MIN_INTERVALS` 10 — both load-bearing, and the `coarse-sampling` fixture exists because an hour
+  sampled every ten minutes has six intervals, where a p95 is a maximum wearing a percentile's
+  name). Before that the finding is `DLX-FIN-007`, which is `Class::Load` and gates nothing.
+- **A reset splits the window.** Rates are computed only inside a segment with no counter reset,
+  and the claim is the longest clean segment; `DLX-FIN-009` says so.
+
+Two traps that only the building found, both now fixtures:
+
+- **The recommendation has to clear the bar, not only the p95.** `spiky` is quiet at 0,05 of a core
+  with one three-core minute: its p95 is far under half of the four it was given, and the honest
+  ceiling is still 3, because this engine has ONE ceiling and the peak governs it. "Over-allocated,
+  drop 4 to 3" is the noise that teaches operators to ignore the report.
+- **A stopped, never-metered workload earns nothing.** Caught live: it fell through to the window
+  rule and announced "0m of history over 0 interval(s)" — true and useless. A stopped workload
+  *with* a ledger still earns its findings, which is the point.
+
+Measured live on a real record (2026-12-13): an idle `nginx` given 6727M of memory was told 38M,
+and its CPU was called idle rather than over-allocated, because the question there is whether it
+should be running at all (ADR-0129 F5, not built).
+
+## Two passes, two knobs, one arbiter (ADR-0129 F3, 2026-12-13)
+
+`system regulate` and `system finops --reclaim` write the SAME two cgroup files for opposite
+reasons — one because the host is contended, the other because a workload is idle — and the cost of
+leaving that uncoordinated is a nameable defect, not a vague risk.
+
+**The defect.** `regulate::apply` memoises *the value it finds* as the original. If a FinOps squeeze
+got there first, the regulator banks the **squeezed** weight; its own restore then pins the workload
+to it forever, because the FinOps claim is gone by then and nothing remembers the real value.
+`finops_reclaim::tests::regulator_never_memoises_a_squeezed_value` reproduces that first and then
+shows the arbiter closing it, and it is mutation-proven: stub `yield_to_regulator` to return nothing
+and exactly that test fails.
+
+**The four rules**, in `crates/adapters/delonix-linux/src/finops_reclaim.rs`:
+
+1. FinOps claims live in `<root>/finops/claims/<id>[.memory]`, never in `<root>/regulate/`. One file
+   per (workload, knob), because a workload can be held on both and one file would make the second
+   claim erase the first.
+2. FinOps refuses a knob the regulator already holds — **per knob**, not per workload.
+3. When the regulator wants a knob FinOps holds, FinOps gives it back BEFORE anything is read for a
+   throttle, and only at the high-water mark, which is the only moment a throttle is written.
+   `cmd_regulate` then mutates the in-memory workloads in **both** modes, so a dry run previews the
+   decision the real pass would take and not one computed from squeezed values.
+4. A claim whose workload is gone is swept, by whichever of the two passes runs on a timer.
+
+**Slow in, fast out.** A squeeze needs an hour of ledger and ten intervals of it (`DLX-FIN-006`); a
+release needs ONE clean interval of work (`finops_advice::latest_rate`, the newest pair of samples
+alone). Three events short-circuit the timer:
+
+| event | what runs | why not the other one |
+|---|---|---|
+| `container exec` | `release_all` + `apply` | the cgroup is live, so the knob can be written now |
+| `container start` | `forget_one` | the cgroup is NEW and carries the kernel's defaults: there is nothing to restore, and the old claim names a directory that is gone |
+| backend ready | not built | F4/F5 |
+
+`finops_release_now` returns early unless a claim exists, so the common `exec` reads nothing, and it
+is silent on failure by design: it is an optimisation of the timer's own release, not a replacement
+for it.
+
+**`cpu.weight` is a share, so squeezing it does not change consumption.** The ledger keeps reading
+the same core-seconds while a workload is squeezed on an uncontended host, which is exactly why the
+next pass can still see it wake. A reader who expects the meter to drop after a squeeze has the
+model backwards.
+
+## `finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)
+
+Three tools: `finops.usage` and `finops.recommend` at `Read`, `finops.apply` at `Disruptive`. The
+shape of the decision matters more than the code.
+
+- **`finops.apply` runs the VERB.** It spawns `delonix system finops --reclaim --apply --output
+  json` rather than reaching for `cpu.weight` itself, so the arbiter, the claims directory and the
+  event log are the same ones a timer uses. A tool that wrote the knob directly would be a second
+  writer of the very thing the arbiter exists to arbitrate.
+- **`Disruptive`, not `SafeWrite`,** although both knobs are soft and reversible: it changes how a
+  RUNNING workload is scheduled, and the level exists so that the operator decides that. The
+  refusal tells the model to report the plan and wait — never to resend the call with `confirm:
+  true` on its own initiative.
+- **`unmeasured` is not zero, and the description is written against that confusion.** An agent
+  that cannot tell «idle» from «never metered» will confidently recommend shrinking a workload
+  nobody has measured. So the usage document carries a `metering` line that says in words whether
+  anything writes the ledger on this node, and an unmetered row carries NO `core_seconds` key
+  rather than a `0`.
+- **Zero samples and one sample are different facts.** Caught driving `finops.usage` live: a
+  running workload with no samples was told «one sample bounds no quantity», which asserts a sample
+  exists. `never metered: no sample of this workload exists` and `one sample so far: a quantity
+  needs two` are now distinct, in the JSON and in the CLI's `WHY NOT` column.
+- **`recommend` has two halves that answer different questions, and says so.** A `DLX-FIN` finding
+  is about a DECLARED ceiling (`--cpus`, `--memory`) that only a human or a manifest can change;
+  `plan` is what `finops.apply` would turn. **Nothing applies a resize — not this tool, not any
+  tool.** An agent that conflated them would promise one.
+- **One shape for the rows.** `finops::rows` lives in `delonix_linux::finops`, not in the CLI, and a
+  test asserts the tool's rows equal that function's output over the same root. The agent and the
+  operator reading different numbers is the drift that matters most.
+- **An empty `plan` is not «nothing to do».** On a node with no ledger it means no evidence. The
+  tool's own description says to check `metering` first.
+
+**Still owed when ADR-0128 reaches this line.** ADR-0128 (#1406) is based on `main` and its
+`RECORD_BEARING`/`RECORD_FREE` gate does not exist here yet. These three tools already carry its
+`RISK <level>` + `Cost:` description discipline, and the port must add all three names to
+**`RECORD_FREE`**: they publish quantities keyed by id and name, and no container record — so there
+is no env, no annotation and no URL for them to leak.
+
+## The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)
+
+`container activate` starts a workload and does not answer until it SERVES. A systemd socket unit
+holds the port while the workload is stopped and calls this verb on the first packet; the socket's
+proxy splices the client's connection the moment the verb returns, so a `0` that is not true is a
+client's broken connection.
+
+- **A verb, not a generated shell loop.** The F5 spike's `ExecStartPre` was a 15-line script with a
+  polling loop, a budget and an `exit 1` — and its first version budgeted 20 s and returned 0
+  regardless, which is how a full disk got blamed on activation. Everything that loop did badly is
+  what `wait_until_healthy` already does well, including dying with the right error when the
+  container exits while we wait.
+- **A health reading from the previous incarnation is a lie, and it was believed.** Measured here:
+  `activate` on a stopped workload answered 0 in **0.09 s** with nothing listening, because
+  `wait_until_healthy` read the `healthy` the monitor wrote BEFORE the stop. `start_container` now
+  clears `health_state` next to where it drops the FinOps claim, and for the same reason: both
+  describe a process that no longer exists. `container ps` stops claiming `(healthy)` about a
+  service that has not come up, too.
+- **Readiness cannot be finer than `--health-interval`.** Measured, and separated: the same cold
+  activation took **3.26–3.36 s** with a 2 s probe interval and **2.16–2.25 s** with a 1 s one —
+  the difference is exactly the interval. The spike's own loop polled at 0.1 s and reported 0.5 s,
+  so the verb is SLOWER than the spike by design: it waits for a reading the monitor owns. An
+  activated workload wants a short interval, and the manual example says so.
+- **Idempotent through `start_verb`, not through a status check.** It is already a success there
+  for a running container and still a refusal for a paused one — and it prints the id exactly once.
+  Asking the status first and printing the id again made the verb print it twice, measured.
+- **Every refusal runs before a byte of unit text is written**: a workload with no health probe
+  (activation could not know when it serves), two container names that sanitise onto one unit file
+  (`kk@default` and `kk-default`) — an `@` in a unit name would make it a TEMPLATE instance that
+  systemd never starts — and, since F5b, a `--listen` on a port a SIBLING holds and a PAUSED
+  workload. A `--listen` on the port the workload publishes ITSELF was a refusal in F5a and is the
+  normal path from F5b on: taking that port is the swap.
+- **The unit text is pinned by tests**, like the timers' — including `Accept=no`, without which
+  systemd would hand the service one accepted connection instead of the listening descriptor
+  `systemd-socket-proxyd` needs, and `TimeoutStartSec=<timeout>+30`, without which systemd's own
+  90 s default would cut off a longer `--timeout` with an error that is nowhere in the verb's
+  output. The timer units' own pinned test — promised by name in `install_timer_unit`'s doc comment
+  since F1 and never written — is now written too.
+
+## A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)
+
+`container activate --install-units` performs the SWAP: the socket takes the port the workload
+already publishes, the workload is republished on a private one, and `activation_public` goes into
+the record. That field is the OPT-IN — the only thing that lets a reclaim pass stop this workload
+— and it is also the memory that makes the public port survive a stop/start round trip, because
+nothing re-derives the swap at start.
+
+- **Do not ask the kernel what is free when the thing you are placing is asleep.** The private port
+  is chosen against the engine's own records FIRST and bound only as a second question. Measured:
+  two armed workloads got 32767 and 32766; a live bind probe alone would have given both 32767,
+  because an activated workload is STOPPED most of the time and its port binds freely right now.
+  They would then have collided only once both happened to be awake — weeks later, under load, and
+  never on a re-run. The same shape applies to anything else this engine places while it is absent.
+- **And not with `bind(addr, 0)` either**, the obvious way to ask: it answers from
+  `ip_local_port_range`, which the kernel also hands out as outbound source ports, and nothing
+  holds that port between the command and a next start that may be days away. Below the range is a
+  port the kernel will not give away on its own.
+- **A guess about an address is a change to exposure.** A publish spec with no address is refused,
+  for the reason `fmt_ports` already refuses to print `0.0.0.0` for one: the swap writes that
+  address into both the socket's `ListenStream` and the proxy's target, and inventing it would
+  narrow a published service to loopback — or widen a loopback one — in a command about idle
+  memory.
+- **Ask the OS only about what you have reason to think is there.** A second `--uninstall-units`
+  printed two of systemd's own failures before this verb's own «no activation units were
+  installed», which reads like a broken uninstall rather than the no-op it is. `systemctl` is now
+  called only when the unit files exist OR the record says something was armed — that second
+  condition covers the operator who deleted the files by hand and left a socket loaded, still
+  holding the port.
+- **Say what a slow side effect is, while it happens.** Arming the swap STOPS the workload, because
+  the socket cannot take a port the workload is holding. That costs the workload's own grace period
+  — measured at 11 s and 20 s for a `python3 -m http.server` as pid 1, an init that ignores SIGTERM
+  — so the verb uses the record's `--stop-timeout` rather than a number of its own, and announces
+  the stop on stderr first. A command silent for twenty seconds looks hung, not careful.
+- **A column can earn its place by disappearing.** `ACTIVATION` sits beside `PORTS` and
+  `Table::drop_uninformative` removes it where nothing has opted in. Its emptiness is the
+  information: a dash means this workload will NOT be stopped when it goes idle. Both ports also
+  appear in `container port`, as a second line for the same container port — both are true, and
+  they are true at different times.
+
+## When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)
+
+The reclaim pass now STOPS an idle workload that carries an activation endpoint, and leaves one
+without an endpoint alone however idle it is. The opt-in is the only gate in this pass that is not
+about evidence, and it is the one that decides: the gate was asserted on two workloads that are
+identical in every other respect — same image, same probe, same declared memory, same forged hour
+of idleness — where one was stopped and the other only squeezed.
+
+- **FinOps used to promise it never touched «the process itself», in FOUR places.** The module doc
+  of `finops_reclaim`, the engine's `never_touched` key, the `finops.apply` tool description and
+  the `--reclaim` long help. The slice that made the promise false had to change all four, and the
+  JSON key is the one that mattered most: an agent reading `never_touched` would have told an
+  operator that nothing is ever stopped. Before adding a capability, grep for the sentence that
+  denied it.
+- **And the advice being implemented was itself a stale promise.** `DLX-FIN-006` told the operator
+  that «stopping it and starting it on demand is ADR-0129 F5 and is not built». It is built. An
+  advice that says a thing cannot be done, when it can, is worse than no advice.
+- **A stop is not a knob, so it does not travel as one.** `regulate::Action`'s two variants both
+  turn a SOFT knob that cannot kill anything, which is the entire argument for automating them, so
+  a hibernation gets its own type (`Hibernation`), its own planner (`plan_hibernation`) and its own
+  JSON key. An agent reading `actions` must not find a stop among them — asserted on the parsed
+  document in the live run.
+- **Whatever is about to be stopped comes OUT of the knob plan.** Squeezing a cgroup that is about
+  to disappear is work for nothing, and it leaves a claim file behind on a workload the next pass
+  can no longer see. The two plans are computed in that order, in the CLI and in
+  `Engine::finops_recommend` alike, so `recommend` cannot show a squeeze that `apply` will not do.
+- **A verb that prints cannot be reused inside a `--output json` command.** `container stop` prints
+  a line, and `system finops --reclaim --apply --output json` is what `finops.apply` runs and reads
+  back through the MCP: one bare name ahead of the document and it stops being JSON. The stop was
+  split into `stop_container`, which RETURNS that line. It still has to be that path and not
+  `runtime::stop`, because that is where the desired state is marked — without it a
+  `--restart always` supervisor resurrects what the pass just put to sleep.
+- **An hour of evidence can be forged, and saying so is the point.** The idle verdict needs
+  `MIN_WINDOW_SECONDS` of ledger, which no live run can wait for, so the proof wrote thirteen
+  samples over 3720 s exactly as `--sample` writes them. A forged INPUT is a measurement; a forged
+  output is a lie. Give the same input to the workload that should be acted on and to the one that
+  should not, and the difference you are claiming is the only thing left.
 ## The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)
 
 ADR-0025 hardened the MCP server's tool *inputs* — typed, schema-validated, and `audit::hash_args`

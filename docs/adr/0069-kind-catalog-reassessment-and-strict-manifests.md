@@ -165,3 +165,130 @@ catalog); no `Provider` Kind is added. OpenStack stays *Proposed*: no backend, n
   raise no warning» tests.
 - A second `stack apply` of an unchanged `App` prints `up to date` and builds nothing.
 - Rollback: each decision is a separate commit on `kinds/refactor-canonical`.
+
+## Addendum 2026-12-16 — `stack validate` did not run the spec validators at all
+
+D6b fixed one instance of a defect and named it in passing: «a `NetworkPolicy` naming a Pod used
+to **pass `stack validate` and fail at apply**». That was treated as a Pod problem. It is not. It
+is the door.
+
+Measured on `develop` `06bd34fd7`, each of these printed `stack validate: OK — 1 document(s), all
+references resolved` and was then refused by `stack plan` with `DX-1000`:
+
+| manifest | `validate` | `plan` |
+|---|---|---|
+| `kind: VirtualMachine`, `restartPolicy: alway` | **OK** | refused |
+| `kind: VirtualMachine`, `restart_policy: alway` (the legacy spelling of the same field) | **OK** | refused |
+| `kind: VirtualMachine`, `extraNics: [{ type: brige }]` | **OK** | refused |
+| `kind: Container`, `restartPolicy: alway` | **OK** | refused |
+
+`kind: FirewallPolicy` with `scope: netowrk` was refused by both, which is what made the pattern
+legible rather than looking like four unrelated gaps: the firewall's checks live in
+`validate_graph_both`, and everything that does **not** live there was invisible from this door.
+
+Reading `validate` says why. It ran the reference graph, plus exactly three narrow probes — a VM's
+`shape_problem`, a `GitOpsSource`'s `spec_problem`, a container's `name_problem` — and **not one of
+the `*_spec_of` validators that `plan` and `apply` run**. So every refusal written at those
+chokepoints was enforced at apply and absent from the command whose whole job is to say, before
+anything happens, whether the manifest is good.
+
+This is the wrong way round for the command a pipeline runs as its gate. `--strict` exists on this
+subcommand with the stated reason «for CI», and the help calls it a dry-run of the manifest. A
+dry-run that green-ticks what the next step refuses is not a safety net.
+
+### What was done
+
+`spec_problem_of` calls the **same** functions `plan` calls — `vm::vm_spec_of`,
+`container::container_spec_of`, `httproute::spec_problem`, `storage_pool::spec_of` — and `validate`
+folds their errors into its issue list. Calling them rather than re-deriving the rules is the whole
+point: a second list of what a spec may hold is the thing that drifts, and `domain/kinds.rs` exists
+to have removed the sixth such list.
+
+Nothing here touches a store or a node. Every one of these takes a document and returns a spec, so
+`validate` remains the command that touches nothing.
+
+`GitOpsSource` is deliberately **not** in the match: `spec_problem` already covers it and the
+summary counts it separately, so listing it twice would report one problem twice. The count line
+gains its own category, «N spec(s) the apply would refuse», and subtracts from the reference count
+like the other three — an unreadable spec is not an unresolved reference.
+
+### The mistake this made, and what caught it
+
+The first version of the probe sent `kind: HTTPRoute` through `httproute::ingress_spec_of`. That
+function is for `kind: Ingress`, the k8s spelling, which **converts** before validating; a real
+HTTPRoute through it fails with «invalid type: map, expected a sequence». The result was that
+`examples/gateway/httproute.yaml` — a published, working example that `plan` accepts — turned red.
+
+A validator that refuses what the engine accepts is worse than the gap it closes, and nothing in
+the unit tests would have found it. What found it was running `stack validate` over **all 49**
+manifests under `examples/`, which is now the check this kind of change is measured by:
+**49 files, 0 refused**, with the four cases above still red.
+
+`httproute::spec_problem` now takes each Kind through its own door, and both arms run
+`validate_spec`, so `validate` refuses what `apply` refuses and not one thing more.
+
+### Still open
+
+`stack validate` is still not `plan`. It does not resolve what already exists in the stores the way
+an apply does, and Kinds whose validation lives inside their apply rather than in a `*_spec_of`
+remain outside this probe. Closing that is a bigger decision about what `validate` promises; this
+addendum closes the part where the promise was already made and not kept.
+
+## Addendum 2026-12-16, part two — one field written twice, resolved in silence
+
+The addendum above closed the door through which a refusal was invisible. This one closes a
+case where there was no refusal to be invisible: **a field written in its group and flat at the
+same time.**
+
+`hoist` opens with `if m.contains_key(to) { return; }`. That single line is the whole behaviour:
+the flat spelling wins and the grouped value is discarded with no warning, **in either file
+order**. Measured on `develop` `7ae9c7702`:
+
+```yaml
+spec:
+  image: alpine:3
+  memory: 256M
+  resources:
+    memory: 1G          # discarded, silently
+```
+
+`stack validate` said OK, `stack plan` said OK, and `manifest render` printed `memory: 256M` —
+and printed the same when the group came first. On a memory ceiling that is not a cosmetic
+difference: the author who moved to the grouped shape the handbook recommends and left one stale
+flat field runs with the stale one and is told nothing.
+
+It is the failure mode the comment inside `normalize_container_spec` already names, for the
+sibling `env:` bug it fixed: «Accepted-then-ignored is the failure mode this repo has removed
+everywhere else; it survived here because **nothing ever compared the parsed spec against the
+file**.» It survived in `hoist` for the same reason.
+
+### What was done
+
+`container::group_and_flat_collisions` and its VM twin walk `CONTAINER_GROUPS` and `VM_GROUPS` —
+the tables the hoist itself uses, not a copy — and refuse the document by name, at the same two
+chokepoints (`container_spec_of`, `vm_spec_of`) the rest of this work uses. Seven groups,
+`resources`, `security`, `limits`, `storage` on a Container and `resources`, `boot`, `cloudInit`,
+`libvirt` on a VM. A group added to either table is covered without anyone remembering to come
+back, and a test asserts exactly that by walking the table.
+
+**Equal values are refused too**, and that is the decision rather than an oversight. serde already
+answers `duplicate field` for a field written under both its canonical name and its alias, equal
+values included — measured on `restartPolicy`/`restart_policy`, `sshKeys`/`ssh_keys`,
+`extraNics`/`extra_nics`, `cpuModel`/`cpu_model` and `vcpusMax`/`vcpus_max`. Leaving the grouped
+collision tolerant would have been two doors to one field answering differently, which is the
+ambiguity this removes, by another name. Equal today also means one of the two is edited tomorrow
+and the other is not.
+
+### What this is NOT
+
+The canonical/alias pair was never ambiguous in the engine. That was checked and found the other
+way round: serde refuses `duplicate field` on every pair tried, and has all along. The reason it
+briefly looked ambiguous is itself the subject of the addendum above — the measurement was taken
+through `stack validate`, which at the time ran no spec validator at all and therefore answered
+`OK` to a document the engine refuses. A door that reports nothing makes everything behind it look
+permissive.
+
+### Measured
+
+69 manifests under `examples/`, `images/`, `docs/` and `scripts/` carry **zero** such collisions,
+so nothing that exists is turned red by this. `cmd::container` 152 passed, `cmd::vm` 404 passed.

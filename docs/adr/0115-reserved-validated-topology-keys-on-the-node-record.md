@@ -1,8 +1,10 @@
 # ADR-0115: `topology.delonix.io/region` and `/zone` are a reserved, validated vocabulary on the node record — and a zone without its region is refused
 
-- **Status:** Proposed (2026-12-05) — the code is written, the gates run and the behaviour is
-  tested, so an Accept here is a decision and not a build. Awaiting the owner's GO, and
-  independent of ADR-0114 D1: both of its options need this.
+- **Status:** **Accepted** (2026-12-14, by the owner) — and it was a decision, not a build: the
+  code was already in the tree and is **re-verified at the Accept**, not taken on the word of a
+  status line written nine days earlier (see «What the Accept verified»). Open question 2 is
+  answered by it, because ADR-0141 arrived as the first consumer; open question 1 stays open on
+  purpose.
 - **Date:** 2026-12-05
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0101 (A6 — the node record, its labels and the two writers that share it;
@@ -148,5 +150,46 @@ region" is most of the work:
 
 1. **Does a third dimension arrive (rack / failure domain)?** Not added speculatively; the closed
    set is what makes adding one safe.
-2. **Should `region` without a zone be enough for topology spread?** A consumer's question, under
-   ADR-0114 D1(a). Recorded so the first consumer does not invent an answer silently.
+2. ~~**Should `region` without a zone be enough for topology spread?**~~ **Answered by the Accept
+   (2026-12-14)** — see below. It was recorded so the first consumer would not invent an answer
+   silently, and the first consumer has arrived.
+
+## What the Accept verified (2026-12-14)
+
+The status line claimed the work was already done. That claim is nine days old, so it was
+measured again rather than believed — this repository has an `adr_status_gate.py` precisely
+because a status line that is not re-read starts lying in both directions.
+
+| Claim | Measured against `develop` `b7eaa4707` |
+|---|---|
+| One validator, in the foundation crate | `validate_topology`, `node_meta.rs:199`, with `validate_topology_change` at `:356` |
+| **Both** writers call it | the declarative one at `bins/delonix/src/cmd/node.rs:210` and the `node/v1` RPC at `crates/interfaces/delonix-node-api/src/service.rs:235` — **the same function**, which was the point |
+| The node API stops wiping bookkeeping | `set_node_labels` no longer assigns the whole map; it goes through `write_node_record`, and `replace_user_labels_swaps_user_data_and_keeps_bookkeeping` passes |
+| One dictionary number | DX-1001 `node.invalid_topology_label`, `codes.rs:448`, with the refusal naming *which* of the three faults it found |
+| The behaviour is tested | `cargo test -p delonix-model --lib node_meta`: **31 passed, 0 failed**, covering a free label, a region alone, a zone with its region, a zone without one, and `Luanda` refused for its capital letter. Plus `bins/delonix/tests/node_topology_gravity.rs` |
+
+So the Accept adds no code and removes no promise.
+
+### Open question 2, answered: `region` alone is enough
+
+**Yes — and the reason is that nothing infers anything from the hierarchy.**
+
+ADR-0141 is the first consumer, Accepted the same day with its D1 at (a). Its D5 says latency is
+**measured and never deduced from geography**, and that distance is never a proxy for a round
+trip. A region and a zone are therefore *identifiers of an origin*, not a distance metric: they
+say which stated vantage point a measurement was taken from, so that two figures are only ever
+compared when they came from the same one.
+
+That makes a zone a convenience and not a requirement. A node that declares only its region names
+a valid origin, and a measurement taken from it is comparable with any other measurement from the
+same region. What a missing zone costs is precision in *naming* the origin, never correctness of
+the comparison — because the comparison rests on the measurement, and the label is only its
+address.
+
+The rule this fixes for every later consumer: **a consumer may group by these keys and must never
+compute with them.** Deriving "closer" from two region strings is exactly the inference D5 of
+ADR-0141 forbids, and the first consumer to do it would be reintroducing gap #4 of ADR-0114 under
+a different name.
+
+Open question 1 — a third dimension such as rack or failure domain — stays open, and deliberately:
+the closed set is what makes adding one safe later, and nothing has asked for it.

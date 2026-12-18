@@ -331,6 +331,7 @@ pub(crate) fn cmd_drift(
             false,
             None,
             super::gitops::Applier::Operator,
+            None,
         )?;
         return Ok(());
     }

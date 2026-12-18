@@ -36,13 +36,13 @@
 
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
-| cli | **383** | 346 | 31 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
-| node-api | **69** | 18 | 7 | 15 | 29 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
+| cli | **391** | 346 | 39 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
+| node-api | **72** | 18 | 7 | 18 | 29 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
-| mcp | **15** | 0 | 5 | 10 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
+| mcp | **18** | 0 | 5 | 13 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
-| kinds | **170** | 40 | 90 | 8 | 28 | 4 | `kinds.rs` `FACTS` — 34 kinds × 5 verbs |
-| **total** | **703** | **355** | **210** | **57** | **65** | **16** | — |
+| kinds | **180** | 40 | 100 | 8 | 28 | 4 | `kinds.rs` `FACTS` — 36 kinds × 5 verbs |
+| **total** | **727** | **429** | **160** | **63** | **65** | **10** | — |
 
 <!-- folhas:counts:end -->
 
@@ -51,6 +51,21 @@
 > diverged at the first review — the CLI said 7 `B` and 12 `E` where the
 > measurement says 9 and 10 —, which is precisely the defect of a line whose
 > state lives in two files with nobody comparing them.
+>
+> **The `total` row WAS the exception, and it had drifted.** Until 2026-12-15
+> the gate read only the rows whose first cell names a surface (`inventory_counts`
+> filtered on `surface not in SURFACES`), so the total was the one line in the
+> table that nothing compared — one line below a docstring about exactly that
+> defect. Measured 2026-12-15: it said `712 | 355 | 216 | 60 | 65 | 16` while
+> the six surface rows above it, which ARE checked and DO match the tsv, sum to
+> `721 | 429 | 154 | 63 | 65 | 10`. **Five of the six columns were adrift** —
+> `D` was the only one that matched. (This note first said "four"; the check,
+> run against those very numbers, named five.)
+>
+> **The gate now adds the column up**, and the absence of a `total` row is
+> itself a failure, so the bottom line cannot go unchecked by being deleted
+> either. Proven against these numbers: restoring the drifted row makes the
+> gate print one `FAIL` per wrong column and nothing for `D`.
 
 Three denominator notes, because the count above is the **gate**'s and there
 are legitimate different readings:

@@ -11,6 +11,7 @@ pub mod cas;
 pub mod detect;
 pub mod dockerignore;
 mod error;
+pub mod flat_layer;
 pub mod image;
 pub mod internal_registry;
 pub mod load;
@@ -23,6 +24,7 @@ pub mod run_images;
 pub mod save;
 pub mod sign;
 mod token_cache;
+pub mod upper_layer;
 pub mod uring;
 
 pub use buildpack::CnbPlan;
@@ -33,10 +35,10 @@ pub use image::{Image, ImageConfig, ImageStore};
 pub use load::load_docker_archive;
 pub use registry::{
     build_manifest, http_get, http_get_feed, pull_from_registry, pull_from_registry_with_creds,
-    push_to_registry,
+    pull_image_with_creds_full, push_to_registry, PulledImage,
 };
 pub use save::{write_oci_archive, write_oci_media_archive, OciArchive};
-pub use sign::verify_signature;
+pub use sign::{verify_pulled_signature_at, verify_signature, verify_signature_at};
 
 #[cfg(test)]
 mod tests {

@@ -206,6 +206,8 @@ write_files:
         echo "  \"openstack_release\": \"@RELEASE@\","
         echo "  \"kolla_base_distro\": \"@BASE_DISTRO@\","
         echo "  \"kolla_ansible\": \"$(pip show kolla-ansible | awk '/^Version:/{print $2}')\","
+        echo "  \"base\": \"@BASE_REF@\","
+        echo "  \"base_digest\": \"@BASE_DIGEST@\","
         echo "  \"images\": $(docker images -q | sort -u | wc -l),"
         echo "  \"venv\": \"/opt/kolla-venv\""
         echo "}"
@@ -214,6 +216,16 @@ write_files:
 
       apt-get clean
       rm -rf /var/lib/apt/lists/*
+
+      # kolla's `bootstrap-servers` maps this machine's name to its address
+      # in /etc/hosts (`10.0.2.15 openstack-build`, the QEMU slirp address),
+      # and cloud-init left the build's name in /etc/hostname. A clone that
+      # booted without a seed would answer to both. Measured 2026-12-18 by
+      # verify-openstack.sh on the first build from the published base. The
+      # base ships `localhost`; the deploy runs `bootstrap-servers` again on
+      # the target, which writes the target's own line.
+      echo localhost > /etc/hostname
+      sed -i '/[[:space:]]openstack-build$/d' /etc/hosts
 
       # The image must not carry this boot's identity. Without this every VM
       # cloned from it comes up with the same machine-id, and systemd-networkd

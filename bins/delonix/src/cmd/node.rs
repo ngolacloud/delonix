@@ -48,6 +48,12 @@ pub struct TaintSpec {
     #[serde(default)]
     pub value: String,
     /// `NoSchedule`, `PreferNoSchedule` or `NoExecute`.
+    ///
+    /// Published as an `enum` so an editor refuses `NoScheduel` too, not just
+    /// `validate_node`'s `node_meta::TAINT_EFFECTS` check at apply; kept in
+    /// step with that constant by
+    /// `the_published_schema_offers_the_same_taint_effects_as_the_code`.
+    #[schemars(extend("enum" = ["NoSchedule", "PreferNoSchedule", "NoExecute"]))]
     pub effect: String,
 }
 
@@ -141,7 +147,7 @@ fn local_only(volumes: impl IntoIterator<Item = (String, String)>) -> Vec<String
 /// same two functions the `node/v1` surface calls. This used to be a second
 /// implementation of those three rules and it had already drifted — its damaged-record
 /// error named neither the path nor the way out.
-fn load() -> Result<NodeRecord> {
+pub(crate) fn load() -> Result<NodeRecord> {
     node_meta::decode_read(std::fs::read(path()), &path())
 }
 

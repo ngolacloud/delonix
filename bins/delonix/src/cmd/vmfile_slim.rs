@@ -459,6 +459,21 @@ pub(crate) fn slim_ops(s: &Slim) -> Vec<CustomizeOp> {
     ops
 }
 
+/// `apt-get update`, tried up to five times with a growing pause.
+///
+/// The archive is served by several hosts behind one name, and they do not
+/// always agree. Measured on 2026-12-16: 91.189.91.81–83 served a
+/// `noble-updates/main/binary-amd64/Packages.xz` of 1 549 324 bytes while the
+/// `InRelease` they signed said 1 549 340, and 185.125.190.81–82 served the
+/// right one. apt refuses the short file ("Mirror sync in progress?"), and
+/// `Acquire::Retries` asks the same host again, so three builds failed in a
+/// row. A fresh `apt-get update` resolves the name again and can land on a
+/// host that agrees.
+pub(crate) const APT_UPDATE_RETRIED: &str = "n=0; until apt-get update -q; do \
+     n=$((n+1)); [ \"$n\" -ge 5 ] && exit 1; \
+     echo \"apt-get update failed (attempt $n of 5); trying again in $((n*20)) s\" >&2; \
+     sleep $((n*20)); done";
+
 /// `INSTALL` — through the package manager, so `SLIM`'s rules apply to it.
 /// The index is refreshed on every `INSTALL`: an earlier one in the stage may
 /// have been followed by a `RUN` that changed the sources.
@@ -467,7 +482,7 @@ pub(crate) fn install_op(pkgs: &[String]) -> CustomizeOp {
     CustomizeOp::RunCommand(pm_switch(
         "INSTALL",
         &format!(
-            "export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q {list}"
+            "export DEBIAN_FRONTEND=noninteractive; {APT_UPDATE_RETRIED} && apt-get install -y -q {list}"
         ),
         &format!("dnf install -y {list}"),
     ))
@@ -804,6 +819,66 @@ pub(crate) fn check_budget(f: &Footprint, budget: u64) -> Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Runs [`APT_UPDATE_RETRIED`] against a fake `apt-get` that fails the
+    /// first `fails` calls, with `sleep` stubbed so the test takes no time.
+    /// Returns the exit code and how many times `apt-get` was called.
+    fn run_apt_retry(fails: u32) -> (i32, u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("count");
+        let stub = |name: &str, body: String| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        stub(
+            "apt-get",
+            format!(
+                "#!/bin/sh\nn=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}\n[ $n -gt {fails} ]\n",
+                c = count.display()
+            ),
+        );
+        stub("sleep", "#!/bin/sh\nexit 0\n".to_string());
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let st = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{APT_UPDATE_RETRIED} && echo installed"))
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let calls = std::fs::read_to_string(&count)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        (st.status.code().unwrap_or(-1), calls)
+    }
+
+    #[test]
+    fn install_tries_apt_update_again_when_a_mirror_disagrees() {
+        // Two hosts in a row serve a short index, the third agrees: INSTALL goes on.
+        assert_eq!(run_apt_retry(2), (0, 3));
+        // It never stops at the first try when the first try works.
+        assert_eq!(run_apt_retry(0), (0, 1));
+        // And it gives up after five, failing the step rather than installing
+        // from indexes it could not read.
+        assert_eq!(run_apt_retry(9), (1, 5));
+        let CustomizeOp::RunCommand(cmd) = install_op(&["curl".into()]) else {
+            panic!("INSTALL is a command")
+        };
+        let update = cmd
+            .find("until apt-get update -q")
+            .expect("INSTALL retries the update");
+        let install = cmd
+            .find("apt-get install -y -q curl")
+            .expect("INSTALL installs");
+        assert!(update < install, "{cmd}");
+    }
 
     /// Every guest command this module generates, for the `sh -n` check in
     /// `vmfile_kernel::tests::generated_shell_parses`.

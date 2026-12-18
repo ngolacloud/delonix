@@ -28,6 +28,9 @@
 //! 5. **`conntrack.maxPerCore/min = 0`** in the kube-proxy — `nf_conntrack_max` is a
 //!    global sysctl, not writable from a userns (otherwise: CrashLoopBackOff).
 //! 6. **CNI** — the `/kind/manifests/default-cni.yaml` from the image itself.
+//! 7. **Default StorageClass** — the image's `/kind/manifests/default-storage.yaml`
+//!    (local-path-provisioner), as real `kind` installs it; see
+//!    [`install_default_storage`].
 
 use std::time::{Duration, Instant};
 
@@ -55,7 +58,9 @@ pub(crate) struct KindCluster {
     /// (the node stays `NotReady` until the user applies theirs — behavior
     /// of plain `kubeadm`, deliberate and documented).
     pub cni: String,
-    /// Kubernetes version (e.g. "1.34"). `None` = whatever the image ships.
+    /// Kubernetes version (e.g. "1.34"). `None` = the version the node
+    /// image's tag names (`kindest/node:v1.34.0` -> `v1.34.0`), see
+    /// `kubeadm_version_line`.
     pub k8s_version: Option<String>,
     /// How many workers to join to the control-plane (0 = control-plane only, no taint).
     pub workers: u32,
@@ -427,15 +432,77 @@ const CNI_APPLY_ATTEMPTS: u32 = 60;
 /// kubectl's last answer, which `node_must` puts in the error.
 fn kindnet_apply_script(manifest: &str, pod_subnet: &str, attempts: u32) -> String {
     format!(
-        "m=$(sed 's|{{{{ .PodSubnet }}}}|{pods}|g; s|{{{{.PodSubnet}}}}|{pods}|g' {manifest}) || exit 1; \
-         i=0; \
+        "m=$(sed 's|{{{{ .PodSubnet }}}}|{pods}|g; s|{{{{.PodSubnet}}}}|{pods}|g' {manifest}) || exit 1; {apply}",
+        pods = pod_subnet,
+        apply = apply_retrying(attempts),
+    )
+}
+
+/// The local-path-provisioner manifest the `kindest/node` image ships: its
+/// Deployment, its RBAC and the `standard` StorageClass marked default. Its
+/// two images (`kindest/local-path-provisioner`, `kindest/local-path-helper`)
+/// are already in the node's containerd, as kindnet's are, so applying it
+/// pulls nothing.
+const STORAGE_MANIFEST: &str = "/kind/manifests/default-storage.yaml";
+
+/// The in-node script that installs the default StorageClass. The manifest
+/// is applied as the image wrote it — unlike kindnet's it has no template
+/// field — with the same bounded retry as the CNI, for the same apiserver.
+fn storage_apply_script(manifest: &str, attempts: u32) -> String {
+    format!(
+        "m=$(cat {manifest}) || exit 1; {apply}",
+        apply = apply_retrying(attempts)
+    )
+}
+
+/// The tail both apply scripts share: `kubectl apply` the manifest held in
+/// `$m`, retrying `attempts` times 2 s apart, and on the last failure print
+/// kubectl's own answer to stderr so `node_must` can carry it.
+fn apply_retrying(attempts: u32) -> String {
+    format!(
+        "i=0; \
          while :; do \
            if out=$(printf '%s\\n' \"$m\" | KUBECONFIG=/etc/kubernetes/admin.conf kubectl apply -f - 2>&1); then exit 0; fi; \
            i=$((i+1)); [ \"$i\" -ge {attempts} ] && break; sleep 2; \
          done; \
-         printf '%s\\n' \"$out\" >&2; exit 1",
-        pods = pod_subnet,
+         printf '%s\\n' \"$out\" >&2; exit 1"
     )
+}
+
+/// Installs the default StorageClass, as real `kind` does right after the CNI.
+///
+/// Without it the cluster had NO StorageClass at all, and every
+/// PersistentVolumeClaim that names none sat `Pending` forever on «pod has
+/// unbound immediate PersistentVolumeClaims» (init audit 2026-12-04, B11):
+/// every stateful chart was untestable here, and `app deploy` had to fall
+/// back to an `emptyDir` database. The provisioner keeps the volumes under
+/// `/var/local-path-provisioner` on the node that runs the pod, so the data
+/// lives as long as the node does.
+///
+/// A node image that ships no manifest (a custom one) still makes a working
+/// cluster — only one without a default class — so that is a warning naming
+/// the consequence, not a failed create.
+fn install_default_storage(c: &Container, p: &mut super::output::Progress) -> Result<()> {
+    let (shipped, _) = node_exec_capture(c, &format!("[ -f {STORAGE_MANIFEST} ]"))?;
+    if shipped != 0 {
+        super::output::warn(&super::po::tf(
+            "node image ships no {manifest}: the cluster has no default StorageClass, \
+             so a PersistentVolumeClaim that names none stays Pending",
+            &[("manifest", STORAGE_MANIFEST)],
+        ));
+        return Ok(());
+    }
+    p.step(
+        super::po::t("Installing default StorageClass (local-path)"),
+        "💾",
+    );
+    node_must(
+        c,
+        "StorageClass",
+        &storage_apply_script(STORAGE_MANIFEST, CNI_APPLY_ATTEMPTS),
+    )?;
+    p.ok();
+    Ok(())
 }
 
 fn node_must(c: &Container, what: &str, script: &str) -> Result<()> {
@@ -836,11 +903,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
 
     // --- kubeadm config on the leader: controlPlaneEndpoint = the LB ---
     p.step(super::po::t("Writing configuration"), "📜");
-    let version = cfg
-        .k8s_version
-        .as_deref()
-        .map(|v| format!("kubernetesVersion: v{v}\n"))
-        .unwrap_or_default();
+    let version = kubeadm_version_line(cfg);
     let kubeadm_conf = format!(
         "apiVersion: kubeadm.k8s.io/v1beta4\n\
          kind: InitConfiguration\n\
@@ -853,14 +916,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
          networking:\n  podSubnet: {pods}\n  serviceSubnet: {svcs}\n\
          apiServer:\n  certSANs:\n  - \"127.0.0.1\"\n  - \"localhost\"\n  - \"{lb_ip}\"\n\
          ---\n\
-         apiVersion: kubelet.config.k8s.io/v1beta1\n\
-         kind: KubeletConfiguration\n\
-         # `systemd` because a kind node's runtime is containerd, which reports it.\n\
-         # The vm/ssh path's runtime is `delonix-cri`, which answers `cgroupfs` — the\n\
-         # two paths say opposite things here, each true for its own runtime (ADR 0038).\n\
-         cgroupDriver: systemd\n\
-         failSwapOn: false\n\
-         featureGates:\n  KubeletInUserNamespace: true\n\
+         {kubelet}\
          ---\n\
          apiVersion: kubeproxy.config.k8s.io/v1alpha1\n\
          kind: KubeProxyConfiguration\n\
@@ -868,6 +924,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
         ip = cp_ips[0],
         pods = cfg.pod_subnet,
         svcs = cfg.service_subnet,
+        kubelet = kubelet_config_yaml(),
     );
     std::fs::write(cluster_dir(&cfg.name).join("kubeadm.conf"), &kubeadm_conf)?;
     p.ok();
@@ -908,6 +965,9 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
         )?;
         p.ok();
     }
+
+    // --- default StorageClass, once (cluster-scoped, like the CNI) ---
+    install_default_storage(leader, &mut p)?;
 
     // --- the other control-planes join (sequential: etcd membership changes) ---
     node_must(
@@ -1407,11 +1467,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
     // A config file carries the 3 tweaks BEFORE the kubelet boots —
     // a single pass, no patches. It is also what `kind` does (/kind/kubeadm.conf).
     p.step(super::po::t("Writing configuration"), "📜");
-    let version = cfg
-        .k8s_version
-        .as_deref()
-        .map(|v| format!("kubernetesVersion: v{v}\n"))
-        .unwrap_or_default();
+    let version = kubeadm_version_line(cfg);
     let kubeadm_conf = format!(
         "apiVersion: kubeadm.k8s.io/v1beta4\n\
          kind: InitConfiguration\n\
@@ -1428,15 +1484,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
          \x20 # `x509: certificate is valid for 10.0.2.100, not 127.0.0.1`.\n\
          \x20 - \"127.0.0.1\"\n  - \"localhost\"\n\
          ---\n\
-         apiVersion: kubelet.config.k8s.io/v1beta1\n\
-         kind: KubeletConfiguration\n\
-         # `systemd` because a kind node's runtime is containerd, which reports it.\n\
-         # The vm/ssh path's runtime is `delonix-cri`, which answers `cgroupfs` — the\n\
-         # two paths say opposite things here, each true for its own runtime (ADR 0038).\n\
-         cgroupDriver: systemd\n\
-         # A container inherits the HOST's /proc/swaps — without this the kubelet refuses to start.\n\
-         failSwapOn: false\n\
-         featureGates:\n  # The decisive step in rootless: without it the kubelet dies on `open /dev/kmsg`.\n  KubeletInUserNamespace: true\n\
+         {kubelet}\
          ---\n\
          apiVersion: kubeproxy.config.k8s.io/v1alpha1\n\
          kind: KubeProxyConfiguration\n\
@@ -1444,6 +1492,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
         ip = cp_ip,
         pods = cfg.pod_subnet,
         svcs = cfg.service_subnet,
+        kubelet = kubelet_config_yaml(),
     );
     std::fs::write(cluster_dir(&cfg.name).join("kubeadm.conf"), &kubeadm_conf)?;
     p.ok();
@@ -1473,6 +1522,9 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
         )?;
         p.ok();
     }
+
+    // --- default StorageClass (otherwise every unnamed PVC stays Pending) ---
+    install_default_storage(&c, &mut p)?;
 
     // Single node: without removing the taint, nothing user (not even coredns) schedules.
     // With workers, the taint STAYS — that is what they exist for (it is what kind does).
@@ -3188,6 +3240,103 @@ fn k8s_version_from_image(image: &str) -> Option<String> {
     version.starts_with('v').then(|| version.to_string())
 }
 
+/// The `KubeletConfiguration` document both kind-mode paths write, in one place.
+///
+/// It used to be typed out twice — once in the HA `create` and once in the
+/// single-node one — with the SAME fields and DIFFERENT comments. Two copies of
+/// a generator is the shape this repository keeps paying for: they drift on
+/// whatever detail the day one of them is fixed, and the eviction settings
+/// below were added to neither.
+///
+/// # Why the disk thresholds are zero
+///
+/// A kind node is a CONTAINER, and its kubelet sees the HOST's filesystem
+/// through the inner runtime. Left to its defaults the kubelet reads the host
+/// disk, concludes the node is under disk pressure, and starts evicting pods
+/// and garbage-collecting images that the host's own free space has nothing to
+/// do with. Upstream kind disables disk resource management for exactly that
+/// reason, and these are its values verbatim
+/// (`pkg/cluster/internal/kubeadm/config.go`, identical in its beta v2, v3 and
+/// v4 templates):
+///
+/// ```yaml
+/// imageGCHighThresholdPercent: 100
+/// evictionHard:
+///   nodefs.available: "0%"
+///   nodefs.inodesFree: "0%"
+///   imagefs.available: "0%"
+/// ```
+///
+/// # What setting them costs, stated rather than discovered
+///
+/// Setting ONE `evictionHard` threshold zeroes the others — «the values of
+/// other parameters will not be inherited as the default values and will be set
+/// to zero». These three are disk signals, so `memory.available` and
+/// `pid.available` go to zero with them: a kind-mode node does not evict under
+/// memory pressure either, it lets the OOM killer act. That is upstream kind's
+/// accepted trade for a development cluster and this follows it, rather than
+/// inventing a fourth and fifth number nobody measured.
+///
+/// `MergeDefaultEvictionSettings: true` would override only the disk signals
+/// and keep the rest — and is deliberately NOT used: it does not exist before
+/// Kubernetes 1.32, kind mode takes whatever version the node image names (the
+/// tests here cover `v1.31`), and a kubelet that does not know a field refuses
+/// the config outright. Parity with kind is worth more here than a nicety that
+/// breaks an older node image.
+///
+/// This does NOT claim the kubelet's image GC and eviction then WORK: with the
+/// `fuse-overlayfs` snapshotter the `imageFs` stats have been measured absent,
+/// so those loops have nothing to read. That is a separate finding needing a
+/// live cluster to re-measure; what this closes is the half where the
+/// thresholds, once they do read, would measure the wrong disk.
+///
+/// `vm/ssh` is NOT this path, and its `KubeletConfiguration`
+/// ([`super::kubeadm_config`]) omits `evictionHard` on purpose, with a test
+/// pinning the absence: there the kubelet sees a real node's own filesystem, so
+/// the kubelet's own defaults are the right answer and writing numbers would be
+/// a guess. The two paths differ because the disk underneath them differs.
+fn kubelet_config_yaml() -> &'static str {
+    "apiVersion: kubelet.config.k8s.io/v1beta1\n\
+     kind: KubeletConfiguration\n\
+     # `systemd` because a kind node's runtime is containerd, which reports it.\n\
+     # The vm/ssh path's runtime is `delonix-cri`, which answers `cgroupfs` — the\n\
+     # two paths say opposite things here, each true for its own runtime (ADR 0038).\n\
+     cgroupDriver: systemd\n\
+     # A container inherits the HOST's /proc/swaps — without this the kubelet refuses to start.\n\
+     failSwapOn: false\n\
+     # Disk resource management OFF, upstream kind's values: the kubelet would\n\
+     # otherwise see the host disk the inner runtime is backed by and try to\n\
+     # reclaim space. Three disk signals zero the memory and pid ones too — see\n\
+     # this function's doc-comment, which states that cost.\n\
+     imageGCHighThresholdPercent: 100\n\
+     evictionHard:\n\
+     \x20 nodefs.available: \"0%\"\n\
+     \x20 nodefs.inodesFree: \"0%\"\n\
+     \x20 imagefs.available: \"0%\"\n\
+     featureGates:\n  # The decisive step in rootless: without it the kubelet dies on `open /dev/kmsg`.\n  KubeletInUserNamespace: true\n"
+}
+
+/// The `kubernetesVersion:` line of the kubeadm config, or nothing.
+///
+/// Without that line `kubeadm init` does not use the binaries the node image
+/// ships: it resolves `stable-1` from `dl.k8s.io`, so creating a cluster
+/// needed the Internet and, on a slow link, took over 25 minutes pulling a
+/// version the image did not even carry. The `create` path never set
+/// `k8s_version`, so every `cluster create` hit it. An explicit version wins;
+/// otherwise the node image's tag pins it (the same source `cluster ls`
+/// reads); an image with no `v` tag keeps the old behaviour rather than
+/// inventing a version.
+fn kubeadm_version_line(cfg: &KindCluster) -> String {
+    cfg.k8s_version
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| {
+            k8s_version_from_image(&cfg.image).map(|v| v.trim_start_matches('v').to_string())
+        })
+        .map(|v| format!("kubernetesVersion: v{v}\n"))
+        .unwrap_or_default()
+}
+
 /// `all` = show clusters with every node stopped as well.
 ///
 /// The default hides them, the same split `docker ps` / `ps -a` makes. The
@@ -3705,28 +3854,46 @@ mod tests {
     /// times (printing an apiserver error) before succeeding. Returns the exit
     /// code, the combined output and how many times kubectl ran.
     fn run_kindnet_script(fails: u32, attempts: u32) -> (i32, String, u32) {
+        let (code, out, ran, _) = run_apply_script(
+            "subnet: {{ .PodSubnet }}\n",
+            |m| kindnet_apply_script(m, "10.244.0.0/16", attempts),
+            fails,
+        );
+        (code, out, ran)
+    }
+
+    /// Runs an in-node apply script (built by `script` from the manifest's
+    /// path) against a fake `kubectl` that fails `fails` times before
+    /// succeeding, with `body` as the manifest. Returns the exit code, the
+    /// combined output, how many times kubectl ran, and what the last
+    /// `kubectl apply -f -` read on its stdin.
+    fn run_apply_script(
+        body: &str,
+        script: impl Fn(&str) -> String,
+        fails: u32,
+    ) -> (i32, String, u32, String) {
         let dir = tempfile::tempdir().unwrap();
-        let manifest = dir.path().join("default-cni.yaml");
-        std::fs::write(&manifest, "subnet: {{ .PodSubnet }}\n").unwrap();
+        let manifest = dir.path().join("manifest.yaml");
+        std::fs::write(&manifest, body).unwrap();
         let count = dir.path().join("count");
+        let applied = dir.path().join("applied");
         let kubectl = dir.path().join("kubectl");
         std::fs::write(
             &kubectl,
             format!(
                 "#!/bin/sh\nn=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}\n\
-                 cat >/dev/null\n\
+                 cat > {a}\n\
                  if [ \"$n\" -le {fails} ]; then echo 'The connection to the server 172.18.0.2:6443 was refused' >&2; exit 1; fi\n\
                  echo applied\n",
-                c = count.display()
+                c = count.display(),
+                a = applied.display()
             ),
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
         // The script sleeps 2 s between attempts; a test does not need to.
-        let script =
-            kindnet_apply_script(&manifest.display().to_string(), "10.244.0.0/16", attempts)
-                .replace("sleep 2", "sleep 0");
+        let script = script(&manifest.display().to_string()).replace("sleep 2", "sleep 0");
         let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!("{{ {script} ; }} 2>&1"))
@@ -3742,7 +3909,69 @@ mod tests {
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stdout).into_owned(),
             ran,
+            std::fs::read_to_string(&applied).unwrap_or_default(),
         )
+    }
+
+    /// B11: the storage manifest reaches `kubectl apply` exactly as the node
+    /// image wrote it — the StorageClass and its default-class annotation
+    /// included — after the same bounded retry the CNI gets.
+    #[test]
+    fn the_storage_manifest_is_applied_verbatim_after_a_refused_apiserver() {
+        let body = "kind: StorageClass\nmetadata:\n  name: standard\n  annotations:\n    \
+                    storageclass.kubernetes.io/is-default-class: \"true\"\n\
+                    provisioner: rancher.io/local-path\n";
+        let (code, _, ran, applied) = run_apply_script(body, |m| storage_apply_script(m, 60), 2);
+        assert_eq!(
+            code, 0,
+            "two refused applies then one that passes must succeed"
+        );
+        assert_eq!(ran, 3, "kubectl must have been retried until it passed");
+        assert_eq!(applied, body, "the manifest must be applied unchanged");
+    }
+
+    #[test]
+    fn a_storage_apply_that_never_passes_fails_with_kubectls_own_message() {
+        let (code, out, ran, _) = run_apply_script(
+            "kind: StorageClass\n",
+            |m| storage_apply_script(m, 3),
+            u32::MAX,
+        );
+        assert_ne!(code, 0);
+        assert_eq!(ran, 3, "bounded: exactly the attempts asked for");
+        assert!(
+            out.contains("connection to the server") && out.contains("was refused"),
+            "the reason must reach node_must's error, got: {out:?}"
+        );
+    }
+
+    /// Both create paths install it: a single control-plane and HA alike.
+    /// Without the call the cluster comes up with no StorageClass at all and
+    /// every unnamed PVC stays `Pending` — the defect this guards.
+    #[test]
+    fn both_create_paths_install_the_default_storage_class() {
+        let src = include_str!("kindmode.rs");
+        for f in ["fn create(", "fn create_ha("] {
+            let start = src.find(f).unwrap_or_else(|| panic!("{f} not found"));
+            let body = &src[start..];
+            // The function ends where the next top-level item starts.
+            let end = ["\nfn ", "\npub(crate) fn ", "\npub fn "]
+                .iter()
+                .filter_map(|next| body[1..].find(next))
+                .min()
+                .unwrap();
+            let body = &body[..=end];
+            assert!(
+                body.contains("install_default_storage("),
+                "{f} must install the default StorageClass"
+            );
+            let cni = body.find("kindnet_apply_script(").unwrap();
+            let sc = body.find("install_default_storage(").unwrap();
+            assert!(
+                cni < sc,
+                "{f}: the StorageClass goes in after the CNI, as kind does"
+            );
+        }
     }
 
     #[test]
@@ -4356,7 +4585,24 @@ mod tests {
             .filter(|(_, l)| l.trim_start().starts_with("cgroupDriver:"))
             .map(|(i, _)| i)
             .collect();
-        assert_eq!(sites.len(), 2, "the kind configs that set a cgroup driver");
+        // ONE site since 2026-12-18: the `KubeletConfiguration` document was
+        // typed out twice, in the HA `create` and the single-node one, and both
+        // copies now come from `kubelet_config_yaml`. The guarantee this test
+        // exists to give — every place that sets a cgroup driver says why it
+        // differs from the CRI's — is unchanged; what dropped is the number of
+        // places. A second inline copy would push this back to 2 and be caught.
+        assert_eq!(sites.len(), 1, "the kind configs that set a cgroup driver");
+        // And both kubeadm documents must reach it through that one function,
+        // so re-inlining a copy (with or without the comment) fails here first.
+        let through_the_function = "{kubelet}";
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.trim_start().starts_with(through_the_function))
+                .count(),
+            2,
+            "both kind-mode kubeadm configs interpolate the shared kubelet document"
+        );
         for at in sites {
             let above = lines[at.saturating_sub(4)..at].join(" ");
             assert!(
@@ -4389,6 +4635,58 @@ mod tests {
         );
     }
 
+    /// A kind node is a container, so its kubelet reads the HOST's disk and,
+    /// left to its defaults, evicts pods and garbage-collects images over free
+    /// space that has nothing to do with the node. Measured 2026-12-18: neither
+    /// kind-mode `KubeletConfiguration` set a single eviction or image-GC
+    /// field.
+    ///
+    /// Pinned by VALUE, not by presence: `imageGCHighThresholdPercent` at 99
+    /// instead of 100 still GCs, and a threshold written `0` instead of `"0%"`
+    /// is a different signal (absolute bytes, not a percentage) that the
+    /// kubelet reads as "evict when free space drops below zero bytes" —
+    /// accidentally the same intent, and not what upstream kind writes. Both
+    /// mistakes keep the field present, so a presence check would pass over
+    /// either one.
+    #[test]
+    fn the_kind_node_kubelet_does_not_manage_the_host_disk() {
+        let y = kubelet_config_yaml();
+        assert!(
+            y.starts_with("apiVersion: kubelet.config.k8s.io/v1beta1\n"),
+            "{y}"
+        );
+        assert!(y.contains("kind: KubeletConfiguration\n"), "{y}");
+        // Upstream kind's values, verbatim (`pkg/cluster/internal/kubeadm/config.go`).
+        assert!(
+            y.contains("\nimageGCHighThresholdPercent: 100\n"),
+            "image GC must be off, not merely configured: {y}"
+        );
+        assert!(y.contains("evictionHard:\n"), "{y}");
+        for signal in [
+            "  nodefs.available: \"0%\"\n",
+            "  nodefs.inodesFree: \"0%\"\n",
+            "  imagefs.available: \"0%\"\n",
+        ] {
+            assert!(
+                y.contains(signal),
+                "missing {signal:?} under evictionHard: {y}"
+            );
+        }
+        // The three disk signals and NOT a fourth: adding `memory.available`
+        // here would be inventing a number, and the doc-comment says why the
+        // zeroing that follows from these three is accepted instead.
+        assert!(!y.contains("memory.available"), "{y}");
+        assert!(!y.contains("pid.available"), "{y}");
+        // `MergeDefaultEvictionSettings` does not exist before Kubernetes 1.32
+        // and a kubelet refuses a field it does not know; kind mode takes the
+        // node image's version, `v1.31` included.
+        assert!(!y.contains("MergeDefaultEvictionSettings"), "{y}");
+        // What was already there and must stay.
+        assert!(y.contains("cgroupDriver: systemd\n"), "{y}");
+        assert!(y.contains("failSwapOn: false\n"), "{y}");
+        assert!(y.contains("KubeletInUserNamespace: true\n"), "{y}");
+    }
+
     #[test]
     fn context_has_the_product_prefix() {
         assert_eq!(context_name("njinga-huila-65"), "delonix-njinga-huila-65");
@@ -4415,6 +4713,37 @@ mod tests {
         // front — never fake a version that was not read.
         assert_eq!(k8s_version_from_image("sha256:abcdef"), None);
         assert_eq!(k8s_version_from_image("myregistry.local/node:custom"), None);
+    }
+
+    fn cluster_for(image: &str, k8s_version: Option<&str>) -> KindCluster {
+        KindCluster {
+            name: "c".into(),
+            image: image.into(),
+            api_port: None,
+            pod_subnet: "10.244.0.0/16".into(),
+            service_subnet: "10.96.0.0/12".into(),
+            control_planes: 1,
+            cni: "default".into(),
+            k8s_version: k8s_version.map(str::to_string),
+            workers: 0,
+        }
+    }
+
+    #[test]
+    fn kubeadm_version_comes_from_the_image_tag_when_create_gives_none() {
+        // `cluster create` passes `k8s_version: None`; without the line,
+        // kubeadm fetched stable-1 from the Internet instead of using the
+        // binaries in the node image.
+        let c = cluster_for("kindest/node:v1.34.0@sha256:7416a61b", None);
+        assert_eq!(kubeadm_version_line(&c), "kubernetesVersion: v1.34.0\n");
+    }
+
+    #[test]
+    fn kubeadm_version_explicit_wins_and_untagged_image_writes_nothing() {
+        let c = cluster_for("kindest/node:v1.34.0", Some("1.31"));
+        assert_eq!(kubeadm_version_line(&c), "kubernetesVersion: v1.31\n");
+        let c = cluster_for("myregistry.local/node:custom", None);
+        assert_eq!(kubeadm_version_line(&c), "");
     }
 }
 

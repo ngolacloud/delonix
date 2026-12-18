@@ -191,6 +191,147 @@ impl Engine {
         })
     }
 
+    /// What this node's workloads have actually CONSUMED, as the MCP's
+    /// `finops.usage` publishes it (ADR-0129 F4).
+    ///
+    /// Quantities, never a price: core-seconds and byte-seconds, which is what a
+    /// consumption bill is computed FROM and not the bill itself — pricing lives
+    /// above this repo (guardrail #2). The rows come from
+    /// `delonix_linux::finops::rows`, the same function `delonix system finops`
+    /// prints, so the agent and the operator can never read different numbers.
+    ///
+    /// Carries no timestamp: the INTERFACE stamps what it serves (the MCP adds
+    /// `sampled_at_unix_ms`, as it already does for `workload.usage`), and the
+    /// engine does not take a dependency on the clock crate to repeat it.
+    ///
+    /// Reads the ledger and nothing else: it does NOT take a sample. A ledger
+    /// nobody is writing answers honestly — every row says `unmeasured` with its
+    /// reason — because an agent that cannot tell "idle" from "unmetered" will
+    /// confidently recommend shrinking a workload nobody ever measured.
+    pub fn finops_usage(&self) -> serde_json::Value {
+        let root = self.root();
+        let all = self.containers().list().unwrap_or_default();
+        json!({
+            "schema": "delonix.finops.usage/v1",
+            "counters": "cumulative; two samples give a quantity, one gives nothing",
+            "quantities": "core-seconds and byte-seconds — quantities, never a price",
+            "metering": if root.join("finops").join("usage").is_dir() {
+                "a ledger exists on this node"
+            } else {
+                "NOTHING has been metered on this node yet: run `delonix system finops --install-timer`"
+            },
+            "workloads": delonix_linux::finops::rows(root, &all),
+        })
+    }
+
+    /// What the deterministic passes WOULD do about it, as the MCP's
+    /// `finops.recommend` publishes it (ADR-0129 F4).
+    ///
+    /// Two halves, and they answer different questions. The `findings` are the
+    /// `DLX-FIN-nnn` right-sizing verdicts — what the DECLARED ceilings should
+    /// be, which only a human or a manifest can change. The `plan` is what the
+    /// reclaim pass would turn on the two soft cgroup knobs right now, which
+    /// `finops.apply` carries out. Neither half is applied here: this call
+    /// changes nothing.
+    ///
+    /// `plan` is empty on a node with no ledger, and that is not the same as
+    /// "nothing to do" — read `metering` in `finops_usage` before believing an
+    /// empty plan.
+    pub fn finops_recommend(&self) -> serde_json::Value {
+        use delonix_linux::{finops_advice, finops_reclaim, regulate};
+        let root = self.root();
+        let all = self.containers().list().unwrap_or_default();
+        let windows = finops_advice::collect(root, &all);
+        let findings = finops_advice::advise(&windows);
+
+        let running: Vec<_> = all.iter().filter(|c| c.pid.is_some()).cloned().collect();
+        // A ZERO window: reclaim needs the live knob values and `memory.current`,
+        // not a CPU share — its idle verdict comes from the ledger, which no
+        // one-second window could see.
+        let mut workloads = regulate::sample(&running, std::time::Duration::ZERO);
+        for w in &mut workloads {
+            w.original_weight = regulate::recorded_original(root, &w.id);
+            w.memory_regulated = regulate::memory_is_regulated(root, &w.id);
+        }
+        let candidates: Vec<finops_reclaim::Candidate> = workloads
+            .iter()
+            .map(|w| {
+                let window = windows.iter().find(|x| x.id == w.id);
+                finops_reclaim::Candidate {
+                    workload: w.clone(),
+                    idle_over_the_window: window
+                        .map(|x| {
+                            finops_advice::advise_one(x)
+                                .iter()
+                                .any(|a| a.id == "DLX-FIN-006")
+                        })
+                        .unwrap_or(false),
+                    working_now: window
+                        .and_then(|x| finops_advice::latest_rate(&x.samples))
+                        .map(|cores| cores > finops_advice::IDLE_CORES)
+                        .unwrap_or(false),
+                    declared_memory: window.and_then(|x| x.declared_memory),
+                    activation_public: running
+                        .iter()
+                        .find(|c| c.id == w.id)
+                        .and_then(|c| c.activation_public.clone()),
+                }
+            })
+            .collect();
+
+        // The same two-step the CLI does, and for the same reason: what is going
+        // to be STOPPED is taken out of the knob plan, so `recommend` cannot
+        // show a squeeze that `apply` will not carry out.
+        let hibernations = finops_reclaim::plan_hibernation(&candidates);
+        let sleeping: std::collections::BTreeSet<&str> =
+            hibernations.iter().map(|h| h.id.as_str()).collect();
+        let knob_candidates: Vec<finops_reclaim::Candidate> = candidates
+            .iter()
+            .filter(|c| !sleeping.contains(c.workload.id.as_str()))
+            .cloned()
+            .collect();
+
+        json!({
+            "schema": "delonix.finops.recommend/v1",
+            "applied": false,
+            // Rendered in English, for the reason `host_resources` gives: the
+            // stable `id` is for machines, the sentence for humans, and only the
+            // CLI knows which language to render a template in.
+            "findings": findings.iter().map(|f| json!({
+                "id": f.id,
+                "subject": f.subject,
+                "severity": f.severity.as_str(),
+                "class": f.class.as_str(),
+                "gates": f.class.gates(),
+                "finding": f.finding.render(),
+                "action": f.action.as_ref().map(|a| a.render()),
+            })).collect::<Vec<_>>(),
+            "plan": finops_reclaim::plan(root, &knob_candidates).iter().map(|a| match a {
+                regulate::Action::Throttle { id, name, knob, from, to, reason } => json!({
+                    "action": "squeeze", "id": id, "name": name, "knob": knob.as_str(),
+                    "from": from, "to": to, "reason": reason,
+                }),
+                regulate::Action::Restore { id, name, knob, to, reason } => json!({
+                    "action": "release", "id": id, "name": name, "knob": knob.as_str(),
+                    "to": to, "reason": reason,
+                }),
+            }).collect::<Vec<_>>(),
+            // Its own key, never an entry in `plan`: those all turn a soft knob
+            // that cannot kill anything, and a stop is a different kind of act.
+            // An agent that reads only `plan` must not find a stop in it.
+            "hibernations": hibernations.iter().map(|h| json!({
+                "action": "hibernate", "id": h.id, "name": h.name,
+                "public": h.public, "gives_back_bytes": h.gives_back, "reason": h.reason,
+            })).collect::<Vec<_>>(),
+            "knobs": ["cpu.weight", "memory.high"],
+            // NOT «the process itself» any more, and the correction matters:
+            // since F5c the pass stops a workload that carries an activation
+            // endpoint. An agent reading this key would otherwise promise an
+            // operator that nothing is ever stopped.
+            "never_touched": ["memory.max", "cpu.max", "the process of a workload that has not opted in to activation"],
+        })
+    }
+
     /// A point-in-time [`DashSummary`] — engine-wide counts, cgroup memory, and
     /// (optionally) per-container network totals and the per-area disk walk
     /// (R3f-B). The single place that aggregates "how much is this node using",
@@ -886,15 +1027,23 @@ impl ImageService<'_> {
 
     /// Pull an image from its registry, optionally with `(username, password)`
     /// the caller resolved (a Pod's `imagePullSecrets`); returns the stored id
-    /// (R3h). The CRI `PullImage` path, composed away from `delonix-oci`.
+    /// and the digest of the manifest the pull READ (R3h). The CRI `PullImage`
+    /// path, composed away from `delonix-oci`.
+    ///
+    /// The digest is returned because the caller's admission needs it and
+    /// cannot recover it: an `Image`'s id is the digest of its CONFIG blob, and
+    /// its `name@sha256:` tags accumulate across pulls. Dropping it here is what
+    /// made the trust policy verify the signature by asking the TAG a second
+    /// time, so a registry (or a tag pushed in between) could answer the pull
+    /// with an unsigned manifest and the check with a signed one.
     pub fn pull(
         &self,
         reference: &str,
         creds: Option<(String, String)>,
-    ) -> delonix_model::Result<String> {
+    ) -> delonix_model::Result<(String, String)> {
         let store = self.store()?;
-        delonix_oci::pull_from_registry_with_creds(&store, reference, creds)
-            .map(|img| img.id)
+        delonix_oci::pull_image_with_creds_full(&store, reference, creds, None, None)
+            .map(|pulled| (pulled.image.id, pulled.manifest_digest))
             .map_err(delonix_model::Error::from)
     }
 

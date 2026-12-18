@@ -29,6 +29,15 @@ use delonix_model::{Error, Result};
 
 /// `spec` of `kind: Dependency`.
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+/// `to` is REQUIRED in the published schema even though serde defaults it.
+///
+/// Measured on `54f78a81c`: the schema said `required: ["from"]`, so an editor
+/// green-ticked `{from: a}` — and the engine refused that exact document with
+/// «Dependency 'x': `to` cannot be empty». The default exists for
+/// `string_or_vec`, which needs one to accept `to: db` as well as `to: [db]`;
+/// it is not a statement that a Dependency without a target is a Dependency.
+/// A document is what the schema describes, so the schema names both ends.
+#[schemars(extend("required" = ["from", "to"]))]
 pub struct DependencySpec {
     /// Container/VM that INITIATES the connection (the one that "knows"). Gains access to `to`.
     pub from: String,

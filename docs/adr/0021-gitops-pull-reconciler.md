@@ -1,6 +1,11 @@
 # ADR-0021: A pull reconciler (`delonix gitops`) — opt-in, and still daemonless
 
-- **Status:** Accepted (2026-10-10, by the owner) — to build (completion plan Sprint 24)
+- **Status:** Accepted (2026-10-10, by the owner) — **phases 1–6 built, phase 7 all but its gauges,
+  phase 8 half**. The phases were measured one by one on 2026-12-15 (second measurement, see the
+  addendum); the two gaps that remain are both behind a path this repo's own policy closes, and are
+  named there rather than left as «to build».
+  **First measurement, 2026-12-15:** «to build» was stale — `kind: GitOpsSource` is on `develop`
+  (`3861e884a`, #900) and `bins/delonix/src/cmd/gitops.rs` is 2 892 lines.
 - **Date:** 2026-08-27
 - **Deciders:** Walter Angolar
 - **Related:** ADR-0010 (remote management API, **rejected**), ADR-0019 (stack
@@ -389,3 +394,53 @@ destructive commit leaves the previous infrastructure **byte for byte intact**
 and says exactly which action was blocked, by which rule, at which commit.
 
 Neither half alone is the feature.
+
+
+## Addendum, 2026-12-15 — the eight phases, measured one by one
+
+The first correction of the day only removed the claim that nothing existed. This one answers the
+question that claim was hiding: **which phases are built**. Every row was measured against
+`develop` at `dd2b1413f`, with the command that produced it, so the next reader does not have to
+take the row on trust.
+
+| phase | state | measured by |
+|---|---|---|
+| 1–2 (the Kind, the plan) | built | `kind: GitOpsSource` applies; `gitops status -o json` answers |
+| 3 (source, verification) | built | `cosign\|verify_signature\|gpg` → 4 hits in `gitops.rs` |
+| 4 (`reconcile --once`) | built | `delonix gitops reconcile` is a leaf; `once` → 8 hits |
+| 5 (safety policy) | built | `prune\|Delete` → 31 hits; the E2E battery blocks a `Replace` (DX-1604) and a `--prune` that would delete what a pass applied |
+| 6 (timer, lock, backoff, reboot) | built | `OnCalendar\|timer` → 50 hits, `jitter\|backoff` → 3; the battery asserts the `.timer` and the `ExecStart` |
+| 7 (observability) | **events built, redaction answered, gauges NOT** | `events::emit` → 7 hits; `metrics\|gauge\|Gauge` → **0** |
+| 8 (E2E and failure injection) | **half** | 16 `gitops:` checks in `scripts/e2e.sh`; 5 of the 10 injections this ADR lists are absent |
+
+### Phase 7: the redaction this ADR asked for was answered by a refusal
+
+The phase asks for «events, gauges on the existing registry, **redaction**». There is no redactor
+in `gitops.rs`, and there should not be: a credential never reaches the spec to be redacted. The
+source URL is refused BY NAME when it carries one — `carries credentials in the URL — name a
+kind: Secret instead` and `carries a password in the URL` — and an `ssh://` source is refused
+unless it names both a `secretRef` (the key) and a `knownHostsRef` (the pinned host keys), because
+«a host key is never accepted on first sight». Refusing the input is strictly stronger than
+redacting the output: redaction has to be remembered at every print site, a refusal has to hold in
+one. **Phase 7's redaction is therefore closed, by a different mechanism than the phase named**,
+and this row is the record of that.
+
+### What remains, and the exact reason it is not in this slice
+
+Both gaps are blocked by `.reversa/reversa-config.json`, whose `allowedPaths` this session may not
+edit — changing it is the owner's act alone:
+
+- **The gauges (phase 7).** The shared registry lives in
+  `crates/adapters/delonix-telemetry/src/metrics.rs`, beside `set_containers`, `set_vms`,
+  `set_storage` and the rest; a `set_gitops` belongs there and nowhere else. That path is not in
+  `allowedPaths`.
+- **Five of the ten injections (phase 8):** remote down, two concurrent fires, crash mid-apply,
+  a secret in the tree, and a source that declares another one. They belong in `scripts/e2e.sh`,
+  which is not in `allowedPaths` either — only `scripts/e2e_grupos.sh` is. The five that ARE
+  covered are the invalid commit, the drift of a hot field, the blocked prune, the self-declaring
+  source and the suspend/resume pair.
+
+Nothing else in this ADR is waiting on a decision: the acceptance criterion’s first half — «a valid
+merge converges without anyone touching the node» — is exercised by the battery, and so is the
+second — «an invalid or destructive commit leaves the previous infrastructure intact and says which
+action was blocked».

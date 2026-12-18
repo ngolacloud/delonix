@@ -100,6 +100,9 @@ fn filled_spec(doc: &ManifestDoc) -> Result<serde_yaml::Value> {
         k::SECRET => cmd::secret::spec_with_defaults(doc),
         // A Config round-trips too, and its values ARE shown (cleartext).
         k::CONFIG => cmd::config_kind::spec_with_defaults(doc),
+        // A Pipeline shows its step order and the `propose.as` default (D4).
+        k::PIPELINE => cmd::pipeline::spec_with_defaults(doc),
+        k::COMPUTE_PLACEMENT => cmd::compute_placement::spec_with_defaults(doc),
         k::IMAGE => cmd::image::spec_with_defaults(doc),
         k::APP => cmd::app::spec_with_defaults(doc),
         k::VM => cmd::vm::spec_with_defaults(doc),
@@ -564,6 +567,8 @@ pub(crate) fn spec_fields_for(kind: &str) -> Option<&'static [&'static str]> {
         k::IMAGE => Some(crate::cmd::image::IMAGE_SPEC_FIELDS),
         k::SECRET => Some(crate::cmd::secret::SECRET_SPEC_FIELDS),
         k::CONFIG => Some(crate::cmd::config_kind::CONFIG_SPEC_FIELDS),
+        k::PIPELINE => Some(crate::cmd::pipeline::PIPELINE_SPEC_FIELDS),
+        k::COMPUTE_PLACEMENT => Some(crate::cmd::compute_placement::COMPUTE_PLACEMENT_SPEC_FIELDS),
         k::APP => Some(crate::cmd::app::APP_SPEC_FIELDS),
         k::INGRESS => Some(crate::cmd::httproute::INGRESS_SPEC_FIELDS),
         k::FIREWALL_POLICY => Some(crate::cmd::firewall::FW_SPEC_FIELDS),
@@ -701,7 +706,26 @@ fn check_unknown_fields(doc: &ManifestDoc) {
 /// cannot disagree.
 pub fn plan_name(doc: &ManifestDoc) -> String {
     match doc.kind.as_str() {
-        k::CONTAINER | k::SERVICE | k::GITOPS_SOURCE => scoped_plan_name(
+        // This list is NOT «every `Namespaced::Always` Kind»: it is every Kind
+        // whose `actual()` also scopes. The two sides have to agree, and the
+        // membership below is measured against them, not assumed:
+        //
+        // - `Container`, `Service`, `GitOpsSource`, `Pipeline` — `actual()`
+        //   builds its name with `scoped_plan_name`, so the plan name must too.
+        // - `Pod` and `VirtualMachine` are `Namespaced::Always` and are
+        //   deliberately NOT here: their `actual()` yields the bare name on both
+        //   sides. Scoping one side only is the defect this comment exists to
+        //   stop; making both sides scope is ADR-0069 Pending #2, a structural
+        //   change that touches the pod netns and the live VM adapter.
+        //
+        // `Pipeline` was missing and `actual()` scoped: measured 2026-12-15, a
+        // pipeline in namespace `production` was written to
+        // `<root>/pipelines/production.web.json` and then reported by every
+        // later `plan` as `+ Pipeline/web` — «to create», forever, because
+        // `desired` called it `web` and `actual` called it `production/web`. A
+        // `--prune` would have seen the record as an orphan, and the ownership
+        // stamp looked up `default/web` and failed.
+        k::CONTAINER | k::SERVICE | k::GITOPS_SOURCE | k::PIPELINE => scoped_plan_name(
             doc.metadata.namespace.as_deref().unwrap_or_default(),
             &doc.metadata.name,
         ),
@@ -1101,9 +1125,9 @@ fn check_pod_members(doc: &ManifestDoc) {
 /// other, among the other warnings of the same load, with the cause left for
 /// the reader to pick out.
 pub fn load(path: &Path) -> Result<Vec<ManifestDoc>> {
-    let before = thread_unknown_fields().len();
+    let before = thread_unknown_len();
     let docs = load_lenient(path)?;
-    let unknown = thread_unknown_fields().split_off(before);
+    let unknown = take_thread_unknown_from(before);
     if unknown.is_empty() {
         return Ok(docs);
     }
@@ -1121,6 +1145,57 @@ pub fn load(path: &Path) -> Result<Vec<ManifestDoc>> {
         &[("path", &path), ("n", &n), ("fields", &fields)],
     ));
     Ok(docs)
+}
+
+/// The two levels serde drops in silence: the top of a document and its
+/// `metadata`.
+///
+/// Every Kind's own group checks `spec`, because it knows its fields; nobody
+/// checked these. `Metadata` carries no capture for extras and neither does
+/// `ManifestDoc`, so `labells:` under `metadata` deserialized clean, validated
+/// clean, and applied as *no labels at all* -- and `--strict`, whose whole
+/// promise is to refuse an ignored field, said `OK` with exit 0. The same typo
+/// one level down, in `spec`, was refused.
+///
+/// `raw` is the same document as `doc`, as YAML: `doc` is what serde kept, and
+/// the difference between them is what this reports.
+///
+/// Called only for a document that DESERIALIZED. An unknown field is a property
+/// of a document the engine understood; one it could not read is reported by the
+/// deserialization itself, with the line and column serde gives it. Running this
+/// first instead cost 600x on the loader's fuzz campaign: every mutated input
+/// that was never going to load printed warnings on the way to being rejected.
+///
+/// Measured against the published examples: 49 files, 163 manifest documents,
+/// every one using exactly these four top-level keys and these four `metadata`
+/// keys, so nothing here flags what the engine already accepts.
+fn warn_unknown_document_fields(raw: &serde_yaml::Value, doc: &ManifestDoc) {
+    const TOP: &[&str] = &["apiVersion", "kind", "metadata", "spec"];
+    const META: &[&str] = &["name", "namespace", "labels", "annotations"];
+    let Some(map) = raw.as_mapping() else {
+        return;
+    };
+    let (kind, name) = (doc.kind.as_str(), doc.metadata.name.as_str());
+    for key in map.keys().filter_map(serde_yaml::Value::as_str) {
+        if !TOP.contains(&key) {
+            count_unknown_at(kind, name, &format!("{key} (top level)"));
+            super::output::warn(&super::po::tf(
+                "{kind} '{name}': unknown field '{key}' at the top of the document (check the spelling)",
+                &[("kind", kind), ("name", name), ("key", key)],
+            ));
+        }
+    }
+    if let Some(meta) = map.get("metadata").and_then(serde_yaml::Value::as_mapping) {
+        for key in meta.keys().filter_map(serde_yaml::Value::as_str) {
+            if !META.contains(&key) {
+                count_unknown_at(kind, name, &format!("metadata.{key}"));
+                super::output::warn(&super::po::tf(
+                    "{kind} '{name}': unknown field '{key}' in metadata (check the spelling)",
+                    &[("kind", kind), ("name", name), ("key", key)],
+                ));
+            }
+        }
+    }
 }
 
 fn manifest_lenient() -> bool {
@@ -1165,9 +1240,33 @@ pub(crate) fn raw_docs(text: &str, label: &str, base: Option<&Path>) -> Result<V
     Ok(docs)
 }
 
-/// Every unknown field this thread has counted, in order.
+/// Every unknown field this thread has counted, in order. Clones, so the
+/// hot paths use the two below instead -- which is why only the tests call
+/// this one, and why it is `cfg(test)`: in a release build it is dead code.
+#[cfg(test)]
 fn thread_unknown_fields() -> Vec<String> {
     THREAD_UNKNOWN.with(|c| c.borrow().clone())
+}
+
+/// How many this thread has counted, without copying any of them.
+fn thread_unknown_len() -> usize {
+    THREAD_UNKNOWN.with(|c| c.borrow().len())
+}
+
+/// Takes out the fields counted since `from`, leaving the earlier ones.
+///
+/// `thread_unknown_fields().split_off(n)` split off a CLONE and dropped it, so
+/// the list only ever grew: each `load` then copied every entry of every load
+/// before it, twice. A fuzz campaign over the loader made that quadratic.
+fn take_thread_unknown_from(from: usize) -> Vec<String> {
+    THREAD_UNKNOWN.with(|c| {
+        let mut v = c.borrow_mut();
+        if from >= v.len() {
+            Vec::new()
+        } else {
+            v.split_off(from)
+        }
+    })
 }
 
 /// [`load`] without the refusal: unknown fields are warned about and counted.
@@ -1213,6 +1312,12 @@ pub(crate) fn load_str_in(
             &[("path", label)],
         )));
     }
+    // The same documents as YAML, read in lockstep with the loop below: two
+    // iterators over one string yield in the same order, and `Value` accepts
+    // everything `ManifestDoc` does, so the pair always lines up. Lazy, so a
+    // document is parsed a second time only when the first parse succeeded.
+    let mut raws =
+        serde_yaml::Deserializer::from_str(text).map(|de| serde_yaml::Value::deserialize(de).ok());
     let mut docs = Vec::new();
     // `kind: Application` documents met on the way in, announced once at the end.
     let mut applications = 0usize;
@@ -1222,12 +1327,16 @@ pub(crate) fn load_str_in(
     let mut workload_entries = 0usize;
     let mut application_entries = 0usize;
     for de in serde_yaml::Deserializer::from_str(text) {
+        let raw = raws.next().flatten();
         let mut doc = ManifestDoc::deserialize(de).map_err(|e| {
             Error::Invalid(format!(
                 "{}: {e}",
                 super::po::tf("invalid manifest in {path}", &[("path", label)],)
             ))
         })?;
+        if let Some(raw) = &raw {
+            warn_unknown_document_fields(raw, &doc);
+        }
         // Canonicalize early: everything else (of_kind, stack::KINDS, describe) speaks
         // only the canonical form, and a `kind: VirtualMachine` becomes a `Vm`.
         let canon = canonical_kind(&doc.kind);
@@ -1532,7 +1641,91 @@ fn lower_legacy_kind(doc: &mut ManifestDoc) -> Result<()> {
             &[("kind", &doc.kind), ("write", write), ("why", why)],
         )));
     }
+    // A `kind` this engine does not know is REFUSED BY NAME, here, before the
+    // apiVersion is looked at.
+    //
+    // Measured on `54f78a81c`: `kind: Contaienr` under the legacy
+    // `apiVersion: delonix.io/v1` passed `stack validate --strict` with «OK — 1
+    // document(s), all references resolved» and `stack plan` answered «the
+    // manifest declares nothing», rc 0 from both. Nothing downstream refuses an
+    // unknown name: `canonical_kind` ends in `.unwrap_or(kind)` (a RESOLVER must,
+    // or an alias table would swallow every new Kind), `api_version_accepted`
+    // takes the legacy version for any `kind`, and the apply then has no handler
+    // to run — so the document silently becomes nothing. Under a GROUP apiVersion
+    // the document was refused, but for the apiVersion, blaming the one thing the
+    // author got right.
+    //
+    // A typo in `kind:` is the one mistake a declarative file cannot afford to
+    // survive: the pipeline goes green and the resource was never created.
+    if !kind_is_known(&doc.kind) {
+        let msg = match nearest_kind(&doc.kind) {
+            Some(near) => super::po::tf(
+                "`kind: {kind}` is not a Kind this engine knows — did you mean `kind: {near}`? \
+                 (`delonix api-resources` lists them all)",
+                &[("kind", &doc.kind), ("near", near)],
+            ),
+            None => super::po::tf(
+                "`kind: {kind}` is not a Kind this engine knows (`delonix api-resources` lists \
+                 them all)",
+                &[("kind", &doc.kind)],
+            ),
+        };
+        return Err(Error::Invalid(msg));
+    }
     Ok(())
+}
+
+/// Whether the engine has a Kind under this spelling: the registry, or one of
+/// the alias spellings `canonical_kind` resolves.
+///
+/// Case-insensitive, like `canonical_kind` — `kind: vm` reaches the VM handler,
+/// so it must not be refused here.
+fn kind_is_known(kind: &str) -> bool {
+    super::kinds::all().any(|f| f.kind.eq_ignore_ascii_case(kind))
+        || KIND_ALIASES
+            .iter()
+            .any(|(spelling, _)| spelling.eq_ignore_ascii_case(kind))
+}
+
+/// The known Kind closest to a misspelling, when one is close enough to name.
+///
+/// Edit distance over the lower-cased names, with the threshold tied to the
+/// LENGTH of what was written: a third of it, at most three. A fixed threshold
+/// of, say, two would answer `kind: Pid` with «did you mean `Pod`?» (useful) and
+/// `kind: Job2` with «did you mean `Job`?» (useful), but also `kind: Node` typed
+/// as `kind: Code` — and a wrong guess sends the author to rewrite a line that
+/// was never the problem. Nothing close enough: the message names no candidate
+/// rather than inventing one.
+fn nearest_kind(kind: &str) -> Option<&'static str> {
+    let typed = kind.to_ascii_lowercase();
+    let budget = (typed.chars().count() / 3).min(3);
+    if budget == 0 {
+        return None;
+    }
+    super::kinds::all()
+        .map(|f| f.kind)
+        .filter_map(|known| {
+            let d = edit_distance(&typed, &known.to_ascii_lowercase());
+            (d <= budget).then_some((d, known))
+        })
+        .min_by_key(|(d, known)| (*d, known.len()))
+        .map(|(_, known)| known)
+}
+
+/// Levenshtein distance, two rows instead of the full matrix.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for (i, ca) in a.chars().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
 }
 
 /// What to write instead of a Kind that was removed, and why.
@@ -1643,10 +1836,15 @@ pub fn unknown_field_warnings() -> usize {
 /// Counts one unknown field, and keeps where it was (`<Kind> '<name>'
 /// spec.<path>`) for the refusal [`load`] ends on.
 pub(crate) fn count_unknown_field_warning(doc: &ManifestDoc, path: &str) {
-    THREAD_UNKNOWN.with(|c| {
-        c.borrow_mut()
-            .push(format!("{} '{}' {path}", doc.kind, doc.metadata.name))
-    });
+    count_unknown_at(&doc.kind, &doc.metadata.name, path);
+}
+
+/// The same, named rather than taken off a document: the checks over the two
+/// levels serde owns run before any `ManifestDoc` exists, because a document
+/// whose `metadata` has a typo still deserializes -- in silence, which is the
+/// defect.
+pub(crate) fn count_unknown_at(kind: &str, name: &str, path: &str) {
+    THREAD_UNKNOWN.with(|c| c.borrow_mut().push(format!("{kind} '{name}' {path}")));
     UNKNOWN_FIELD_WARNINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -2278,6 +2476,125 @@ spec: { disk: k8s-golden }
     }
 
     #[test]
+    fn a_misspelt_kind_is_refused_by_name_under_the_legacy_api_version() {
+        // The P1 of 2026-12-16: this document passed `stack validate --strict`
+        // with «OK» and planned as «the manifest declares nothing», rc 0 both.
+        let err =
+            triage("delonix.io/v1", "Contaienr").expect_err("a misspelt kind must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Contaienr"),
+            "the refusal must name what was written, got: {msg}"
+        );
+        assert!(
+            msg.contains("Container"),
+            "and point at the Kind meant, got: {msg}"
+        );
+    }
+
+    /// Runs the kind triage on a document built from the two fields it reads.
+    fn triage(api_version: &str, kind: &str) -> Result<()> {
+        let yaml =
+            format!("apiVersion: {api_version}\nkind: {kind}\nmetadata:\n  name: t\nspec: {{}}\n");
+        let mut doc: ManifestDoc =
+            serde_yaml::from_str(&yaml).expect("the test document must parse");
+        lower_legacy_kind(&mut doc)
+    }
+
+    #[test]
+    fn every_kind_of_the_registry_and_every_alias_passes() {
+        // The guard that stops this refusal from eating a new Kind: the
+        // registry IS the denominator, and the alias table its second column.
+        for facts in super::super::kinds::all() {
+            assert!(
+                triage(facts.api_version, facts.kind).is_ok(),
+                "registered kind {} must load",
+                facts.kind
+            );
+        }
+        for (spelling, _) in KIND_ALIASES {
+            assert!(
+                triage(LEGACY_API_VERSION, spelling).is_ok(),
+                "alias spelling {spelling} must load"
+            );
+        }
+        // And the casings `canonical_kind` promises.
+        for k in ["vm", "VM", "virtualmachine", "pod", "POD"] {
+            assert!(
+                triage(LEGACY_API_VERSION, k).is_ok(),
+                "casing {k} must load"
+            );
+        }
+    }
+
+    #[test]
+    fn every_kind_written_in_the_published_examples_passes_the_triage() {
+        // `examples/` is the corpus the repo tells people to copy. A refusal
+        // that eats one of these is a refusal that eats a working manifest.
+        for kind in [
+            "Bucket",
+            "ComputePlacement",
+            "Config",
+            "Dependency",
+            "Environment",
+            "Gateway",
+            "GitOpsSource",
+            "HTTPRoute",
+            "Image",
+            "Ingress",
+            "IPAddress",
+            "IPPool",
+            "Job",
+            "KubernetesCluster",
+            "Network",
+            "NetworkAccessRule",
+            "NetworkPolicy",
+            "NetworkRoute",
+            "Pipeline",
+            "Pod",
+            "Router",
+            "RuntimePolicy",
+            "Secret",
+            "Service",
+            "Snapshot",
+            "Stack",
+            "SystemContainer",
+            "VirtualMachine",
+            "Vm",
+            "Volume",
+        ] {
+            assert!(
+                triage(LEGACY_API_VERSION, kind).is_ok(),
+                "kind {kind} is written in examples/ and must load"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_too_far_from_any_kind_gets_no_guess() {
+        // Better no candidate than the wrong one: `nearest_kind` must not
+        // answer a word that happens to be short.
+        assert_eq!(nearest_kind("Zzzzzzzzzzzz"), None);
+        assert_eq!(nearest_kind("x"), None, "a 1-char name has no budget");
+        // And it must find the obvious one.
+        assert_eq!(nearest_kind("Contaienr"), Some("Container"));
+        assert_eq!(nearest_kind("Volumne"), Some("Volume"));
+    }
+
+    #[test]
+    fn edit_distance_is_symmetric_and_zero_on_equals() {
+        assert_eq!(edit_distance("pod", "pod"), 0);
+        assert_eq!(edit_distance("pod", "pid"), 1);
+        assert_eq!(edit_distance("", "pod"), 3);
+        assert_eq!(edit_distance("pod", ""), 3);
+        assert_eq!(edit_distance("kitten", "sitting"), 3);
+        assert_eq!(
+            edit_distance("contaienr", "container"),
+            edit_distance("container", "contaienr")
+        );
+    }
+
+    #[test]
     fn canonical_kind_is_case_insensitive_for_vm() {
         // Any plausible casing from another tool resolves to `Vm`.
         for k in [
@@ -2330,6 +2647,48 @@ spec: {}
         // Without a labels/annotations block → empty maps, never an error.
         assert!(docs[1].metadata.labels.is_empty());
         assert!(docs[1].metadata.annotations.is_empty());
+    }
+
+    /// **A Kind whose `actual()` scopes by namespace must scope in the plan name
+    /// too**, or the two sides name the same resource differently and the plan
+    /// never converges.
+    ///
+    /// `kind: Pipeline` shipped in exactly that state: `pipeline::actual()`
+    /// built `scoped_plan_name(&rec.namespace, &rec.name)` while `plan_name`
+    /// left it bare, because the match below listed `Container`, `Service` and
+    /// `GitOpsSource` only. Measured 2026-12-15 against the real binary: a
+    /// pipeline in namespace `production` was created, its record written to
+    /// `<root>/pipelines/production.web.json`, and the NEXT `plan` of the same
+    /// file still reported `+ Pipeline/web` — «to create» — beside
+    /// `= Pipeline/api` in `default`, which did converge. The ownership stamp
+    /// looked up `default/web` and failed with a warning, and a `--prune` would
+    /// have read the record as an orphan.
+    ///
+    /// `Pod` and `VirtualMachine` are deliberately absent: they are
+    /// `Namespaced::Always` and their `actual()` yields the bare name on BOTH
+    /// sides, which is consistent. Scoping one side only is the defect; scoping
+    /// both for them is ADR-0069 Pending #2.
+    #[test]
+    fn a_namespaced_pipeline_has_the_same_plan_name_on_both_sides() {
+        let docs = load_str(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Pipeline\nmetadata: { name: web, namespace: production }\nspec: {}\n---\napiVersion: core.delonix.io/v1beta1\nkind: Pipeline\nmetadata: { name: web }\nspec: {}\n",
+            "t",
+        )
+        .unwrap();
+        let names: Vec<String> = docs.iter().map(plan_name).collect();
+        assert_eq!(
+            names,
+            ["production/web", "web"],
+            "a Pipeline outside `default` must carry its namespace in the plan name, \
+             because `pipeline::actual()` builds the same form from the record"
+        );
+        // The round trip is what the ownership stamp and `destroy_one` rely on:
+        // they split the plan name back into `(namespace, name)` to reach the
+        // record. A one-way scoping is what made `stamp` look for `default/web`.
+        for n in &names {
+            let (ns, name) = split_plan_name(n);
+            assert_eq!(scoped_plan_name(ns, name), *n);
+        }
     }
 
     #[test]
@@ -2708,6 +3067,21 @@ spec: { image: nginx }
             "networkZones" => ("{ vnets: [{ name: prod }] }", "NetworkZone"),
             "storagePools" => ("{ alertPct: 85 }", "StoragePool"),
             "volumes" => ("{}", "Volume"),
+            // `run: echo ok` and not `run: true`: in YAML the bare `true` is
+            // the BOOLEAN, and the step would fail to parse as a command.
+            "pipelines" => (
+                "{ mode: native, source: { url: 'file:///srv/x', ref: refs/heads/main }, \
+steps: [{ name: t, run: echo ok }], propose: { to: GitOpsSource/local } }",
+                "Pipeline",
+            ),
+            // ADR-0141 F1: the minimum a ComputePlacement accepts. Every
+            // refusal `validate` carries is deliberately NOT exercised here —
+            // this test asks only that a child survives `load` from inside a
+            // `kind: Stack`, and the refusals have their own tests.
+            "computePlacements" => (
+                "{ target: { kind: Pod, manifestRef: ./pod.yaml }, destinations: { kubeconfigContexts: [prod-ao] }, policy: { residency: { continent: AF, allowedCountries: [AO] }, strategy: MostHeadroom } }",
+                "ComputePlacement",
+            ),
             // Renamed to `Bucket` by the catalog v1 (ADR-0086 D3); the group key
             // stays `objectStorages` but the Kind that survives the load is the
             // new canonical spelling.
@@ -2956,5 +3330,139 @@ spec:
             .unwrap();
             assert!(lower_legacy_kind(&mut doc).is_err(), "accepted: {spec}");
         }
+    }
+}
+
+#[cfg(test)]
+mod document_level_unknown_fields {
+    use super::*;
+
+    /// What the loader counted while reading `text`, as the thread sees it.
+    ///
+    /// Through `load_str`, the real path, and not the check in isolation: the
+    /// check now runs only for a document that deserialized, so calling it
+    /// directly would prove something the loader does not do.
+    ///
+    /// The thread-local list and not `unknown_field_warnings()`: that counter is
+    /// a process-wide atomic, and the suite runs these in parallel with every
+    /// other test that loads a manifest.
+    fn counted(text: &str) -> Vec<String> {
+        let before = thread_unknown_len();
+        let _ = load_str(text, "test.yaml");
+        THREAD_UNKNOWN.with(|c| c.borrow().iter().skip(before).cloned().collect())
+    }
+
+    const CLEAN: &str = "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\n  namespace: n\n  labels:\n    a: b\n  annotations:\n    c: d\nspec:\n  stringData:\n    k: v\n";
+
+    #[test]
+    fn every_key_the_engine_reads_is_accepted() {
+        assert!(
+            counted(CLEAN).is_empty(),
+            "a clean document counted a field"
+        );
+    }
+
+    #[test]
+    fn a_typo_in_metadata_is_counted_by_name_and_place() {
+        let got = counted(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\n  labells:\n    a: b\nspec:\n  stringData:\n    k: v\n",
+        );
+        assert_eq!(got, vec!["Secret 's1' metadata.labells".to_string()]);
+    }
+
+    #[test]
+    fn a_typo_at_the_top_of_the_document_is_counted() {
+        let got = counted(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\nspeec: 1\nspec:\n  stringData:\n    k: v\n",
+        );
+        assert_eq!(got, vec!["Secret 's1' speec (top level)".to_string()]);
+    }
+
+    /// The defect this exists for, stated as the comparison that showed it: the
+    /// same word misspelt one level down was already refused, and in `metadata`
+    /// it was not.
+    #[test]
+    fn metadata_and_spec_now_agree_that_a_typo_is_a_typo() {
+        let meta = counted(
+            "apiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s1\n  labells: {}\nspec:\n  stringData:\n    k: v\n",
+        );
+        assert_eq!(meta.len(), 1, "a typo in metadata must count exactly once");
+    }
+
+    /// A document the loader cannot read is reported BY the loader, with the
+    /// line and column serde gives it. Three Grafana provisioning files under
+    /// `examples/_labs` carry `apiVersion: 1` and no `kind`; «missing field
+    /// `kind`» is the message that helps, and a warning about `datasources` in
+    /// front of it is noise.
+    ///
+    /// This is also what keeps the loader's fuzz campaign cheap: every mutated
+    /// input that was never going to load used to print warnings on the way to
+    /// being rejected, and that cost 600x.
+    #[test]
+    fn a_document_the_loader_rejects_counts_nothing() {
+        assert!(counted("apiVersion: 1\ndatasources:\n  - name: loki\n").is_empty());
+        assert!(counted("- a\n- b\n").is_empty());
+        assert!(counted("null\n").is_empty());
+        assert!(counted("{{{{ not yaml\n").is_empty());
+    }
+
+    /// Several documents in one file are each checked.
+    #[test]
+    fn every_document_of_a_multi_document_file_is_checked() {
+        let text = format!(
+            "{CLEAN}---\napiVersion: core.delonix.io/v1beta1\nkind: Secret\nmetadata:\n  name: s2\n  labells: {{}}\nspec:\n  stringData:\n    k: v\n"
+        );
+        assert_eq!(
+            counted(&text),
+            vec!["Secret 's2' metadata.labells".to_string()]
+        );
+    }
+
+    /// The whole published example tree, as the measure: this check must not
+    /// flag a single field the engine already accepts.
+    ///
+    /// Through `load_lenient`, so a `kind: Stack` resolves the files it names
+    /// against its own folder, as it does in use.
+    #[test]
+    fn no_published_example_is_flagged() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("repository root")
+            .join("examples");
+        // Files, not documents: 49 YAML files under `examples/` on 2026-12-17,
+        // holding 163 documents between them. The floor only has to catch a
+        // walk that silently found nothing.
+        let mut seen = 0usize;
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if !matches!(
+                    p.extension().and_then(|x| x.to_str()),
+                    Some("yaml") | Some("yml")
+                ) {
+                    continue;
+                }
+                let before = thread_unknown_len();
+                let _ = load_lenient(&p);
+                let got: Vec<String> =
+                    THREAD_UNKNOWN.with(|c| c.borrow().iter().skip(before).cloned().collect());
+                let flagged: Vec<&String> = got
+                    .iter()
+                    .filter(|g| g.contains("(top level)") || g.contains("metadata."))
+                    .collect();
+                assert!(flagged.is_empty(), "{}: {flagged:?}", p.display());
+                seen += 1;
+            }
+        }
+        assert!(seen >= 40, "only {seen} example files were read");
     }
 }

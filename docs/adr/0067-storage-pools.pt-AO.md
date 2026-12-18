@@ -6,7 +6,11 @@
 
 - **Estado:** Aceite (2026-10-06, pelo dono), **P0 implementado** a 2026-10-03 (#689: a porta, o contexto
   `delonix-storage`, a allowlist do administrador, o `kind: StoragePool` e o driver `dir` — ver o
-  addendum no fim). O P1–P6 precisa de root e de discos numa VM de laboratório e não está feito.
+  addendum no fim). **Medido a 2026-12-15:** «o P1–P6 … não está feito» é **falso para cinco dos seis**: o P1
+  (#830), o P2 (`9b5e9efd4`, btrfs), o P3 (`d3cd213ca`, zfs), o P4 (`944d7861d`, lvm-thin) e o P6
+  (`43e7a4b7b`) estão na `develop`, e os três crates de fornecedor existem. **O P5 é o único sem
+  commit.** Que precisem de root e de discos numa VM de laboratório para serem PROVADOS continua
+  verdade, e é afirmação diferente de não estarem feitos.
   As decisões do dono de 2026-10-02 estão
   registadas em D3 e D5; ficam três perguntas em aberto (fim do documento).
 - **Data:** 2026-10-02

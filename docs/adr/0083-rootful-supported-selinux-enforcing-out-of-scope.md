@@ -1,9 +1,11 @@
 # ADR-0083 — Rootful is supported; SELinux-enforcing (with relabel) is out of scope for the 0.x line
 
-**Status:** Proposed (2026-11-01) — evaluation of item (f) of gate G1 of the
+**Status:** **Accepted** (2026-12-16, by the owner) — the GO this line waited for since
+2026-11-01, when it was written as the evaluation of item (f) of gate G1 of the
 NO-GO→GO plan (`reports/go-nogo-alta-criticidade-20261101/`). Rootful **measured**
 on this host; SELinux-enforcing **evaluated by code reading** and declared out of
-scope, with the support path described. Awaiting the owner's GO.
+scope, with the support path described. The Accept is what puts the exclusion on the record
+for the 0.x line.
 **Relates to:** `reports/go-nogo-alta-criticidade-20261101/g1f-rootful-selinux.md`
 (the battery), ADR-0079 (group honoured in root mode), ADR-0077 (rootless sensor).
 

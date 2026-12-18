@@ -220,6 +220,9 @@ pub(super) struct TreeStage<'a> {
     pub(super) use_cache: bool,
     /// The version of a `KERNEL --file=` kernel, for the measurement.
     pub(super) file_kernel: Option<&'a str>,
+    /// `vm image build --layered` (ADR-0126 D1): where the last stage's
+    /// layers and v2 config are written, beside the disk.
+    pub(super) layered: Option<&'a Path>,
 }
 
 /// Builds a scratch stage into `t.disk`, and returns what the last stage
@@ -451,11 +454,28 @@ impl Run<'_> {
         prog.step(super::po::t("finishing the tree"), "🧾");
         let log = self.log("finish");
         let apt = matches!(family, Family::Apt);
+        // The tail goes into the tree unless the appliance runs it on the disk.
+        // A layered build puts it in the tree EITHER WAY (the appliance still
+        // runs it on the disk afterwards): the layers are published, and they
+        // must say what the disk says (no build's machine-id or host keys).
+        // Grub alone stays the appliance's: it writes a disk, not files.
+        let bootloader = firmware.then(|| {
+            super::vmfile_kernel::bootloader_op(
+                t.vf.boot.as_ref().and_then(|b| b.cmdline.as_deref()),
+            )
+        });
+        let in_tree: Vec<&CustomizeOp> = if !appliance {
+            tail.iter().collect()
+        } else if t.layered.is_some() {
+            tail.iter()
+                .filter(|op| Some(*op) != bootloader.as_ref())
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.layer(&mut tree, None, |run, step| {
-            if !appliance {
-                for op in &tail {
-                    run.op(step, op, false, &log)?;
-                }
+            for op in in_tree {
+                run.op(step, op, false, &log)?;
             }
             run.sh(
                 &[&step.dir],
@@ -472,12 +492,34 @@ impl Run<'_> {
         })?;
         prog.ok();
 
-        prog.step(super::po::t("turning the tree into a disk"), "💽");
         let size = t
             .stage
             .size
             .as_deref()
             .expect("parse refuses FROM scratch without SIZE");
+        if let Some(out) = t.layered {
+            prog.step(super::po::t("packing the layers (--layered)"), "📦");
+            let config = LayeredConfig {
+                size,
+                fs_uuid: &uuid,
+                root_mode: mode_of(tree.top().unwrap_or(Path::new("/")))?,
+                boot: if firmware {
+                    "firmware"
+                } else if t.vf.boot.as_ref().is_some_and(|b| b.direct) {
+                    "direct"
+                } else {
+                    "plain"
+                },
+                cmdline: t.vf.boot.as_ref().and_then(|b| b.cmdline.as_deref()),
+                family: if apt { "apt" } else { "dnf" },
+                device_nodes: apt,
+                relabel: matches!(family, Family::Dnf(_)),
+            };
+            export_layers(&tree, out, &config)?;
+            prog.ok();
+        }
+
+        prog.step(super::po::t("turning the tree into a disk"), "💽");
         let out = t.work_dir.join(format!("{}-disk", t.label));
         std::fs::create_dir_all(&out)?;
         let view = layers::prepare_new(self.images, &tree, &mut self.ids)?;
@@ -669,6 +711,219 @@ impl Run<'_> {
     fn log(&self, name: &str) -> PathBuf {
         self.logs.join(format!("{name}.log"))
     }
+}
+
+/// The device nodes [`DISK_SH`] writes into an apt image's `/dev` with
+/// `debugfs` (`name:major:minor`): an unprivileged namespace cannot create
+/// them in the tree. A layered image's config names them so its pull writes
+/// the same ones.
+pub(super) const DEVICE_NODES: &[&str] = &[
+    "console:5:1",
+    "full:1:7",
+    "null:1:3",
+    "ptmx:5:2",
+    "random:1:8",
+    "tty:5:0",
+    "urandom:1:9",
+    "zero:1:5",
+];
+
+/// What turns a layered image's tree into the disk this build made: the v2
+/// config (ADR-0126 D1).
+struct LayeredConfig<'a> {
+    size: &'a str,
+    fs_uuid: &'a str,
+    root_mode: u32,
+    /// `firmware` (grub, written by the pull), `direct` (the kernel and initrd
+    /// travel as layers of their own) or `plain`.
+    boot: &'a str,
+    cmdline: Option<&'a str>,
+    family: &'a str,
+    device_nodes: bool,
+    relabel: bool,
+}
+
+impl LayeredConfig<'_> {
+    fn json(&self, diff_ids: &[String]) -> serde_json::Value {
+        serde_json::json!({
+            "architecture": "amd64",
+            "os": "linux",
+            "rootfs": { "type": "layers", "diff_ids": diff_ids },
+            "delonix": {
+                "format": "vmimage.v2",
+                "filesystem": "ext4",
+                "size": self.size,
+                "fs_uuid": self.fs_uuid,
+                "root_mode": format!("{:o}", self.root_mode & 0o7777),
+                "boot": self.boot,
+                "cmdline": self.cmdline,
+                "family": self.family,
+                "device_nodes": if self.device_nodes { DEVICE_NODES } else { &[] as &[&str] },
+                "relabel": self.relabel,
+            }
+        })
+    }
+}
+
+/// Writes the tree's layers into `out`, bottom first, as gzip'd OCI layers
+/// named by digest, with [`super::vmimage::LAYERS_INDEX`] and
+/// [`super::vmimage::LAYERS_CONFIG`] beside them.
+///
+/// A cache entry is packed once and kept in the entry
+/// ([`layers::entry_layer`]); its blob is linked here, not copied. A layer
+/// with no entry (the per-build finish, a step after a password) is packed
+/// here, now, because its directory goes with the build.
+fn export_layers(tree: &Layers, out: &Path, config: &LayeredConfig<'_>) -> Result<()> {
+    export_layers_with(tree, out, config, layers::entry_layer, layers::pack_upper)
+}
+
+type PackedLayer = delonix_oci::upper_layer::PackedLayer;
+
+/// [`export_layers`], with how a cache entry and a bare upper are packed
+/// handed in: rootless, both reexec into `__ovlrun`, which a test binary does
+/// not answer.
+fn export_layers_with(
+    tree: &Layers,
+    out: &Path,
+    config: &LayeredConfig<'_>,
+    entry_layer: impl Fn(&Path) -> Result<(PathBuf, PackedLayer)>,
+    pack_upper: impl Fn(&Path, &Path) -> Result<PackedLayer>,
+) -> Result<()> {
+    std::fs::create_dir_all(out)?;
+    let name = |p: &PackedLayer| format!("{}.tar.gz", p.digest.trim_start_matches("sha256:"));
+    let mut packed = Vec::new();
+    for dir in tree.dirs().iter().rev() {
+        let p = if layers::is_entry_diff(dir) {
+            let (blob, p) = entry_layer(dir)?;
+            let dst = out.join(name(&p));
+            if !dst.exists() && std::fs::hard_link(&blob, &dst).is_err() {
+                std::fs::copy(&blob, &dst)?;
+            }
+            p
+        } else {
+            let tmp = out.join(".packing.tar.gz");
+            let p = pack_upper(dir, &tmp)?;
+            std::fs::rename(&tmp, out.join(name(&p)))?;
+            p
+        };
+        packed.push(p);
+    }
+    let diff_ids: Vec<String> = packed.iter().map(|p| p.diff_id.clone()).collect();
+    let cfg =
+        serde_json::to_vec(&config.json(&diff_ids)).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(out.join(super::vmimage::LAYERS_CONFIG), cfg)?;
+    let index = serde_json::to_vec_pretty(&packed).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(out.join(super::vmimage::LAYERS_INDEX), index)?;
+    Ok(())
+}
+
+/// Applies a pulled image's layers over `tree`, bottom first, each checked
+/// against its `diff_id` (ADR-0126 D2). The child runs as root of the build's
+/// user namespace when rootless, where the owners the layers record are the
+/// image's own users.
+pub(super) fn apply_layers(tree: &Path, layers: &[(PathBuf, String)]) -> Result<()> {
+    let tree = path(tree);
+    let pairs: Vec<String> = layers
+        .iter()
+        .flat_map(|(f, d)| [path(f), d.clone()])
+        .collect();
+    let mut op: Vec<&str> = vec!["unpack", &tree];
+    op.extend(pairs.iter().map(String::as_str));
+    ovl(&[], &op)
+}
+
+/// What turns a pulled image's tree into its disk (ADR-0126 D2): the script
+/// the build ends with ([`DISK_SH`]), on a tree its layers made instead of one
+/// its steps made, and the appliance only for what needs a disk.
+pub(super) struct PulledTree<'a> {
+    pub(super) tree: &'a Path,
+    /// Scratch for the raw disk and the script's log.
+    pub(super) work: &'a Path,
+    /// Where the qcow2 goes.
+    pub(super) disk: &'a Path,
+    pub(super) size: &'a str,
+    pub(super) fs_uuid: &'a str,
+    pub(super) root_mode: u32,
+    /// `BOOT firmware`: the GPT with a BIOS boot partition and an ESP, and grub
+    /// written by the appliance, as the build writes it.
+    pub(super) firmware: bool,
+    pub(super) cmdline: Option<&'a str>,
+    /// The static device nodes of a Debian-family `/dev` ([`DEVICE_NODES`]).
+    pub(super) device_nodes: bool,
+    /// The rpm family's SELinux relabel.
+    pub(super) relabel: bool,
+}
+
+pub(super) fn pulled_tree_to_disk(
+    p: &PulledTree<'_>,
+    prog: &mut super::output::Progress,
+) -> Result<()> {
+    prog.step(super::po::t("turning the tree into a disk"), "💽");
+    let out = p.work.join("disk");
+    std::fs::create_dir_all(&out)?;
+    let log = p.work.join("disk.log");
+    // The script writes the tree's own mode as the root directory's: the one
+    // the image was built with. Put back after, so the tree can be removed.
+    set_mode(p.tree, p.root_mode)?;
+    let ran = ovl(
+        &[],
+        &[
+            "sh",
+            DISK_SH,
+            &path(&log),
+            &path(p.tree),
+            &path(&out),
+            p.size,
+            p.fs_uuid,
+            if p.firmware { "firmware" } else { "plain" },
+            if p.device_nodes { "1" } else { "0" },
+        ],
+    );
+    let _ = set_mode(p.tree, 0o755);
+    ran.map_err(|e| {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let tail = lines[lines.len().saturating_sub(30)..].join("\n");
+        Error::Invalid(format!("{e}\n{tail}"))
+    })?;
+    super::vmimage::run_tool(
+        "qemu-img",
+        &[
+            "convert",
+            "-O",
+            "qcow2",
+            &path(&out.join("disk.raw")),
+            &path(p.disk),
+        ],
+    )?;
+    let _ = std::fs::remove_dir_all(&out);
+    prog.ok();
+    if !(p.firmware || p.relabel) {
+        return Ok(());
+    }
+    // As the build's appliance: grub, then `/etc/machine-id` back the way the
+    // tree has it (virt-customize writes one first), and the relabel
+    // [`super::vmimage::customize_args`] adds last. Never the network.
+    let mut tail: Vec<CustomizeOp> = Vec::new();
+    if p.firmware {
+        tail.push(super::vmfile_kernel::bootloader_op(p.cmdline));
+    }
+    let mut flat = Layers::default();
+    flat.push(p.tree.to_path_buf());
+    tail.extend(machine_id_back(&flat));
+    let mut args = super::vmimage::customize_args(p.disk, &tail);
+    args.push("--no-network".into());
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    prog.step(
+        &super::po::tf(
+            "{n} steps inside the guest",
+            &[("n", &(tail.len() + 1).to_string())],
+        ),
+        "🔧",
+    );
+    super::vmimage::run_tool("virt-customize", &argv)?;
+    prog.ok();
+    Ok(())
 }
 
 /// The `PATH` the builder's commands run with: the bootstrap script names its
@@ -865,6 +1120,144 @@ fn dracut_devnodes_cpio() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The config names the same device nodes the disk gets: a pull that
+    /// wrote others would make a different disk from the same layers.
+    #[test]
+    fn the_config_names_the_device_nodes_disk_sh_writes() {
+        let list = DISK_SH
+            .lines()
+            .find(|l| l.trim_start().starts_with("for n in console:"))
+            .expect("DISK_SH lists its nodes");
+        let written: Vec<&str> = list
+            .split_once(" in ")
+            .unwrap()
+            .1
+            .trim_end_matches("; do")
+            .split_whitespace()
+            .collect();
+        assert_eq!(written, DEVICE_NODES);
+    }
+
+    /// The v2 config says how the layers become this disk (ADR-0126 D1).
+    #[test]
+    fn the_v2_config_carries_what_turns_the_tree_into_the_disk() {
+        let c = LayeredConfig {
+            size: "4G",
+            fs_uuid: "11111111-2222-4333-8444-555555555555",
+            root_mode: 0o40755,
+            boot: "firmware",
+            cmdline: Some("quiet"),
+            family: "apt",
+            device_nodes: true,
+            relabel: false,
+        };
+        let j = c.json(&["sha256:a".into(), "sha256:b".into()]);
+        assert_eq!(
+            j["rootfs"]["diff_ids"],
+            serde_json::json!(["sha256:a", "sha256:b"])
+        );
+        let d = &j["delonix"];
+        assert_eq!(d["format"], "vmimage.v2");
+        assert_eq!(d["filesystem"], "ext4");
+        assert_eq!(d["size"], "4G");
+        assert_eq!(d["fs_uuid"], "11111111-2222-4333-8444-555555555555");
+        assert_eq!(
+            d["root_mode"], "755",
+            "the type bits are not part of the mode"
+        );
+        assert_eq!(d["boot"], "firmware");
+        assert_eq!(d["cmdline"], "quiet");
+        assert_eq!(
+            d["device_nodes"].as_array().unwrap().len(),
+            DEVICE_NODES.len()
+        );
+        let rpm = LayeredConfig {
+            family: "dnf",
+            device_nodes: false,
+            relabel: true,
+            cmdline: None,
+            ..c
+        }
+        .json(&[]);
+        assert_eq!(rpm["delonix"]["device_nodes"], serde_json::json!([]));
+        assert_eq!(rpm["delonix"]["relabel"], true);
+        assert!(rpm["delonix"]["cmdline"].is_null());
+    }
+
+    /// Bottom first, named by digest, a cache entry's blob linked rather than
+    /// packed again, and the index and config beside them.
+    #[test]
+    fn exported_layers_go_bottom_first_named_by_digest() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A committed cache entry (the base) and a step's own upper (the top).
+        let entry = tmp.path().join("cache").join("abc");
+        let base = entry.join("diff");
+        std::fs::create_dir_all(base.join("etc")).unwrap();
+        std::fs::write(base.join("etc/os-release"), b"ID=ubuntu").unwrap();
+        std::fs::write(entry.join("committed"), b"").unwrap();
+        let top = tmp.path().join("step").join("upper");
+        std::fs::create_dir_all(top.join("etc")).unwrap();
+        std::fs::write(top.join("etc/hostname"), b"localhost").unwrap();
+        let mut tree = Layers::default();
+        tree.push(base.clone());
+        tree.push(top.clone());
+        assert!(layers::is_entry_diff(&base) && !layers::is_entry_diff(&top));
+        let out = tmp.path().join("out");
+        let c = LayeredConfig {
+            size: "4G",
+            fs_uuid: "u",
+            root_mode: 0o755,
+            boot: "plain",
+            cmdline: None,
+            family: "apt",
+            device_nodes: true,
+            relabel: false,
+        };
+        let packs = std::cell::Cell::new(0);
+        let pack = |u: &Path, o: &Path| -> Result<PackedLayer> {
+            packs.set(packs.get() + 1);
+            delonix_oci::upper_layer::pack_upper(u, o).map_err(Into::into)
+        };
+        let entry_layer = |d: &Path| -> Result<(PathBuf, PackedLayer)> {
+            let blob = d.parent().unwrap().join("layer.tar.gz");
+            let p = delonix_oci::upper_layer::pack_upper(d, &blob)?;
+            Ok((blob, p))
+        };
+        export_layers_with(&tree, &out, &c, entry_layer, pack).unwrap();
+        assert_eq!(packs.get(), 1, "only the step's own upper is packed here");
+        let index: Vec<delonix_oci::upper_layer::PackedLayer> = serde_json::from_slice(
+            &std::fs::read(out.join(super::super::vmimage::LAYERS_INDEX)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(index.len(), 2);
+        // Bottom first: the base's layer, then the step's.
+        let names = |p: &PackedLayer| {
+            let f = out.join(format!("{}.tar.gz", p.digest.trim_start_matches("sha256:")));
+            let mut a = tar::Archive::new(flate2::read::GzDecoder::new(
+                std::fs::File::open(f).unwrap(),
+            ));
+            a.entries()
+                .unwrap()
+                .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&index[0]), ["etc", "etc/os-release"]);
+        assert_eq!(names(&index[1]), ["etc", "etc/hostname"]);
+        for p in &index {
+            let f = out.join(format!("{}.tar.gz", p.digest.trim_start_matches("sha256:")));
+            assert_eq!(std::fs::metadata(&f).unwrap().len(), p.size);
+        }
+        assert!(
+            entry.join("layer.tar.gz").exists(),
+            "the entry keeps its packed layer"
+        );
+        let cfg: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(out.join(super::super::vmimage::LAYERS_CONFIG)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cfg["rootfs"]["diff_ids"][0], index[0].diff_id.as_str());
+    }
 
     /// The machine-id goes back the way the tree left it: the highest layer
     /// answers, a whiteout hides a lower one, and an id the recipe kept stays.

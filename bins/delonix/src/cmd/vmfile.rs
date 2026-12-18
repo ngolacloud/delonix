@@ -944,6 +944,9 @@ pub(crate) struct BuildOpts {
     /// Stack a `FROM scratch` stage's cached layers (ADR-0113); `--no-cache`
     /// runs every line again.
     pub(crate) use_cache: bool,
+    /// Export the last stage's layers and v2 config beside the disk
+    /// (`--layered`, ADR-0126 D1). Only a `FROM scratch` last stage has layers.
+    pub(crate) layered: bool,
 }
 
 impl BuildOpts {
@@ -954,8 +957,20 @@ impl BuildOpts {
             network,
             verbose: false,
             use_cache: true,
+            layered: false,
         }
     }
+}
+
+/// Copies the files of `from` (no subdirectories: the exported layers are
+/// flat) into a new `to`, when a rename cannot cross filesystems.
+fn copy_dir_flat(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        std::fs::copy(e.path(), to.join(e.file_name()))?;
+    }
+    Ok(())
 }
 
 /// The build itself, from a recipe that is already parsed — what a `vm.yaml`
@@ -991,7 +1006,18 @@ pub(crate) fn build_parsed_with(
         network,
         verbose,
         use_cache,
+        layered,
     } = opts;
+    // Refused before any disk work, like the other recipe errors: a disk built
+    // through virt-customize is one blob, with no layers to export.
+    if layered && vf.stages.last().is_none_or(|s| s.bootstrap.is_none()) {
+        return Err(Error::Invalid(
+            super::po::t(
+                "--layered exports the layers of a FROM scratch last stage, and this recipe's last stage starts from a disk",
+            )
+            .to_string(),
+        ));
+    }
     // Refused before any disk work: finding out after a multi-GiB flatten
     // that the recipe could never run as asked is a slow way to read an error.
     if !extra.is_empty() && vf.stages.last().is_none_or(|s| s.bootstrap.is_none()) {
@@ -1021,13 +1047,20 @@ pub(crate) fn build_parsed_with(
     let file_kernel = final_kernel_file(vf)
         .map(|f| read_kernel_file(context, f))
         .transpose()?;
-    let work_dir = std::env::temp_dir().join(format!("delonix-vmfile-{}", std::process::id()));
-    std::fs::create_dir_all(&work_dir)?;
+    // Removed when this function returns, by any path: a failed step returns
+    // through `?`, and each stage's disk is GiBs (a failed wazuh build left
+    // 2.5 GiB in /tmp, measured 2026-12-16).
+    let scratch = ScratchDir::new(
+        std::env::temp_dir().join(format!("delonix-vmfile-{}", std::process::id())),
+    )?;
+    let work_dir = scratch.path().to_path_buf();
     // Every stage's disk, by name, so `COPY --from=` can reach it. Unnamed
     // stages are not addressable and so are not kept — matching the Dockerfile
     // rule, and avoiding a directory that grows with every anonymous stage.
     let mut built = Built::default();
     let total = vf.stages.len();
+    // `--layered`: the last stage's layers, moved into the store with the disk.
+    let layers_out = work_dir.join("layers");
     let mut last: Option<PathBuf> = None;
     // What the final stage measured inside the image — the source of
     // `kernel_version` when the build could read it.
@@ -1126,6 +1159,7 @@ pub(crate) fn build_parsed_with(
                 disk: &disk,
                 use_cache,
                 file_kernel: file_kernel.as_ref().map(|k| k.version.as_str()),
+                layered: (layered && i + 1 == total).then_some(layers_out.as_path()),
             };
             if let Some(f) = super::vmfile_tree::build_stage(&tree, &mut prog)? {
                 measured = Some(f);
@@ -1257,6 +1291,14 @@ pub(crate) fn build_parsed_with(
     for side in [store.kernel_path(tag), store.initrd_path(tag)] {
         let _ = std::fs::remove_file(side);
     }
+    // Nor the previous build's layers: they describe another disk.
+    let _ = std::fs::remove_dir_all(store.layers_dir(tag));
+    if layered {
+        let to = store.layers_dir(tag);
+        if std::fs::rename(&layers_out, &to).is_err() {
+            copy_dir_flat(&layers_out, &to)?;
+        }
+    }
     if let Some(d) = &direct {
         let mut sides = vec![(&d.kernel, store.kernel_path(tag))];
         if let Some(i) = &d.initrd {
@@ -1266,7 +1308,7 @@ pub(crate) fn build_parsed_with(
             std::fs::rename(from, &to).or_else(|_| std::fs::copy(from, &to).map(|_| ()))?;
         }
     }
-    let _ = std::fs::remove_dir_all(&work_dir);
+    drop(scratch);
 
     let img = VmImage {
         name: tag.to_string(),
@@ -1466,6 +1508,7 @@ fn file_boot(
                 &kernel::RootRef::PartUuid(root),
                 spec.cmdline.as_deref(),
             ),
+            bootloader_purged: spec.purge_bootloader,
         },
         kernel,
         initrd: None,
@@ -1539,6 +1582,7 @@ fn extract_boot(
             kernel_sha256: super::vmimage::hex_sha256_file(&k)?,
             initrd_sha256: Some(super::vmimage::hex_sha256_file(&i)?),
             cmdline: kernel::boot_cmdline(&kernel::RootRef::Uuid(uuid), spec.cmdline.as_deref()),
+            bootloader_purged: spec.purge_bootloader,
         },
         kernel: k,
         initrd: Some(i),
@@ -1801,6 +1845,13 @@ fn resolve_base(store: &VmImageStore, from: &str, built: &Built) -> Result<PathB
 /// copied into a scratch directory and moved by the guest's own shell. Deciding
 /// it here would have to guess — and guessing «a file path» for `COPY app.conf
 /// /etc` would have put a file named `etc` over a directory.
+///
+/// What lands is owned by root (`0:0`), as a Dockerfile's `COPY` without
+/// `--chown` leaves it. `--copy-in` keeps the HOST owner, so before this every
+/// copied file belonged to uid 1000 in the guest, and sudo then IGNORED a
+/// copied `/etc/sudoers.d/90-delonix` ("is owned by uid 1000, should be 0"):
+/// the `delonix` user had no sudo on the glpi image published on 2026-12-16
+/// (measured on the monitoring image built the same night).
 fn copy_ops(src: &std::path::Path, dst: &str, step: usize) -> Result<Vec<CustomizeOp>> {
     let q = super::remote::shell_quote;
     let dir_of = |d: &str| {
@@ -1818,28 +1869,46 @@ fn copy_ops(src: &std::path::Path, dst: &str, step: usize) -> Result<Vec<Customi
             .collect::<std::io::Result<Vec<_>>>()?;
         kids.sort();
         let mut ops = vec![CustomizeOp::RunCommand(format!("mkdir -p {}", q(&to)))];
-        ops.extend(kids.into_iter().map(|k| CustomizeOp::CopyIn(k, to.clone())));
+        let mut landed = Vec::new();
+        for k in kids {
+            if let Some(n) = k.file_name() {
+                landed.push(q(&format!(
+                    "{}/{}",
+                    to.trim_end_matches('/'),
+                    n.to_string_lossy()
+                )));
+            }
+            ops.push(CustomizeOp::CopyIn(k, to.clone()));
+        }
+        if !landed.is_empty() {
+            ops.push(CustomizeOp::RunCommand(format!(
+                "chown -R 0:0 {}",
+                landed.join(" ")
+            )));
+        }
         return Ok(ops);
-    }
-    if dst.ends_with('/') {
-        let to = dir_of(dst);
-        return Ok(vec![
-            CustomizeOp::RunCommand(format!("mkdir -p {}", q(&to))),
-            CustomizeOp::CopyIn(src.to_path_buf(), to),
-        ]);
     }
     let name = src
         .file_name()
         .ok_or_else(|| Error::Invalid(format!("COPY: bad source '{}'", src.display())))?
         .to_string_lossy()
         .into_owned();
+    if dst.ends_with('/') {
+        let to = dir_of(dst);
+        let landed = format!("{}/{name}", to.trim_end_matches('/'));
+        return Ok(vec![
+            CustomizeOp::RunCommand(format!("mkdir -p {}", q(&to))),
+            CustomizeOp::CopyIn(src.to_path_buf(), to),
+            CustomizeOp::RunCommand(format!("chown -R 0:0 {}", q(&landed))),
+        ]);
+    }
     let scratch = format!("/tmp/.delonix-copy-{step}");
     let landed = format!("{scratch}/{name}");
     Ok(vec![
         CustomizeOp::RunCommand(format!("mkdir -p {}", q(&scratch))),
         CustomizeOp::CopyIn(src.to_path_buf(), scratch.clone()),
         CustomizeOp::RunCommand(format!(
-            "if [ -d {d} ]; then mv -f {f} {d}/; else mkdir -p \"$(dirname {d})\" && mv -f {f} {d}; fi && rmdir {s}",
+            "chown -R 0:0 {f} && if [ -d {d} ]; then mv -f {f} {d}/; else mkdir -p \"$(dirname {d})\" && mv -f {f} {d}; fi && rmdir {s}",
             d = q(dst),
             f = q(&landed),
             s = q(&scratch),
@@ -2347,6 +2416,28 @@ fn expand_tilde(p: &str) -> String {
 /// same and it is not obvious: this image becomes the read-only backing file
 /// of every VM made from it, so decompression speed is a runtime property, not
 /// a build one. zstd over zlib for that.
+/// A build's scratch directory, removed when it goes out of scope, whatever the
+/// exit path. It holds every stage's disk, so a build that fails half-way must
+/// not leave it behind.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new(path: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn finalize(work_dir: &std::path::Path, disk: &std::path::Path, compress: bool) -> Result<PathBuf> {
     if !compress {
         return Ok(disk.to_path_buf());
@@ -2447,7 +2538,14 @@ mod tests {
             matches!(&ops[0], CustomizeOp::RunCommand(c) if c == "mkdir -p '/tmp/repo'"),
             "{ops:?}"
         );
-        let into: Vec<_> = ops[1..]
+        // The last op hands what landed to root, and names each entry that
+        // landed (not the directory, which may hold the guest's own files).
+        assert!(
+            matches!(ops.last(), Some(CustomizeOp::RunCommand(c))
+                if c == "chown -R 0:0 '/tmp/repo/README' '/tmp/repo/main'"),
+            "{ops:?}"
+        );
+        let into: Vec<_> = ops[1..ops.len() - 1]
             .iter()
             .map(|o| match o {
                 CustomizeOp::CopyIn(s, d) => (
@@ -2471,6 +2569,11 @@ mod tests {
             matches!(&ops[1], CustomizeOp::CopyIn(s, d) if s == &app && d == "/opt/bin"),
             "{ops:?}"
         );
+        assert!(
+            matches!(&ops[2], CustomizeOp::RunCommand(c) if c == "chown -R 0:0 '/opt/bin/app'"),
+            "{ops:?}"
+        );
+        assert_eq!(ops.len(), 3, "{ops:?}");
 
         // A file to a path: the guest decides, so a directory is never overwritten.
         let ops = copy_ops(&app, "/usr/local/bin/app", 5).unwrap();
@@ -2480,7 +2583,8 @@ mod tests {
         );
         match &ops[2] {
             CustomizeOp::RunCommand(c) => {
-                assert!(c.starts_with("if [ -d '/usr/local/bin/app' ]; then mv -f '/tmp/.delonix-copy-5/app' '/usr/local/bin/app'/;"), "{c}");
+                // Root owns it BEFORE it moves: `--copy-in` kept the host uid.
+                assert!(c.starts_with("chown -R 0:0 '/tmp/.delonix-copy-5/app' && if [ -d '/usr/local/bin/app' ]; then mv -f '/tmp/.delonix-copy-5/app' '/usr/local/bin/app'/;"), "{c}");
                 assert!(c.contains("else mkdir -p \"$(dirname '/usr/local/bin/app')\" && mv -f '/tmp/.delonix-copy-5/app' '/usr/local/bin/app';"), "{c}");
             }
             other => panic!("{other:?}"),
@@ -2588,6 +2692,43 @@ mod tests {
         );
     }
 
+    /// Every `Vmfile` shipped under `images/` parses, and every file it `COPY`s
+    /// is next to it.
+    ///
+    /// The sibling test over `vm.yaml` (`every_shipped_recipe_is_valid_and_complete`)
+    /// proves the recipe names a Vmfile; nothing read that Vmfile. A `COPY` of a
+    /// file nobody shipped fails after the base has already been pulled and the
+    /// packages installed -- minutes into a build, for a typo.
+    #[test]
+    fn every_shipped_vmfile_parses_and_its_copies_exist() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../images");
+        let mut seen = 0usize;
+        for entry in std::fs::read_dir(&root).expect("images/ exists") {
+            let dir = entry.unwrap().path();
+            let f = dir.join("Vmfile");
+            if !f.is_file() {
+                continue;
+            }
+            seen += 1;
+            let text = std::fs::read_to_string(&f).unwrap();
+            let vf = parse(&text).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            assert!(!vf.stages.is_empty(), "{}: no stage", f.display());
+            for stage in &vf.stages {
+                for step in &stage.steps {
+                    // `Step::CopyFrom` names another stage, not a file here.
+                    if let Step::Copy { src, .. } = step {
+                        assert!(
+                            dir.join(src).exists(),
+                            "{}: COPY {src} -- no such file next to the Vmfile",
+                            f.display()
+                        );
+                    }
+                }
+            }
+        }
+        assert!(seen >= 2, "only {seen} shipped Vmfile(s) were read");
+    }
+
     #[test]
     fn parses_the_scaffold_we_write() {
         // The scaffold is documentation people actually run — if it does not
@@ -2657,6 +2798,22 @@ mod tests {
     fn instruction_before_from_is_an_error() {
         let e = parse("RUN echo oi\nFROM ubuntu:24.04\n").unwrap_err();
         assert!(e.to_string().contains("before any FROM"), "{e}");
+    }
+
+    #[test]
+    fn a_failed_build_leaves_no_scratch_dir_behind() {
+        // A step that fails returns through `?`; the stage disks it already
+        // wrote must go with it, not stay in /tmp (2.5 GiB per failed wazuh
+        // build, measured 2026-12-16).
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("delonix-vmfile-test");
+        let failing_build = |dir: PathBuf| -> Result<()> {
+            let scratch = ScratchDir::new(dir)?;
+            std::fs::write(scratch.path().join("stage-1.qcow2"), b"disk")?;
+            Err(Error::Invalid("a step failed".into()))
+        };
+        assert!(failing_build(dir.clone()).is_err());
+        assert!(!dir.exists(), "the scratch dir outlived a failed build");
     }
 
     #[test]

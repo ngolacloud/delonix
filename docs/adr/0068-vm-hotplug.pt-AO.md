@@ -1,6 +1,10 @@
 # ADR-0068: Hotplug de VM — CPU, memória, disco e NIC com a VM a correr
 
-- **Estado:** Accepted (2026-10-10, pelo dono). A Fase 1 está construída no Cloud Hypervisor (#749); o resto é a Sprint 18 do plano de conclusão. O spike está no Anexo A. As respostas do
+- **Estado:** Accepted (2026-10-10, pelo dono). A Fase 1 está construída no Cloud Hypervisor (#749). **Medido a 2026-12-15:** «o resto é a Sprint 18 do plano
+  de conclusão» está **desactualizado**: as fases 2–3 estão na `develop` para o libvirt
+  (`ef73fca8e`) e o proxmox (`ded784508`), as 4–5 como `vm update` a acrescentar e remover discos
+  e NICs (`e2bf1bf4f`), a 6 como remoção a quente no libvirt (`2c0883528`), e ainda o add a quente
+  de CPU/memória no Cloud Hypervisor (`e6c5026d0`). O spike está no Anexo A. As respostas do
   dono de 2026-10-02 estão registadas como decisões (D2, D4, D8, D10); as questões que deixou em
   aberto continuam abertas, com recomendação.
 - **Data:** 2026-10-02
@@ -401,3 +405,63 @@ Domínio com `<maxMemory slots='4' unit='MiB'>2048</maxMemory>`, `<memory>256</m
 - Proxmox: nenhuma chamada; os factos da secção «Contexto» são por leitura.
 - virtio-mem no libvirt, vCPUs `hotpluggable='yes'` no libvirt, NIC a quente no CH com tap.
 - Se cada distro já traz uma regra de online de CPU/memória (a D8 mede-o).
+
+## Aditamento, 2026-12-16 — os dois conjuntos fechados de um dispositivo extra iam directos ao provider
+
+Achado ao varrer o schema publicado à procura de conjuntos fechados (aditamento do ADR-0007 do
+mesmo dia). O `extraDisks[].bus` e o `extraNics[].type` são documentados como fechados e **nunca
+eram validados no caminho do manifesto**: o `vm_spec_of` desserializava-os e o valor seguia para o
+provider.
+
+**O da NIC não é um defeito de «falha mais tarde» — é uma reinterpretação silenciosa.** A
+`libvirt_extra_nic_xml` casa `bridge` e `user`, e o braço `_` cai em **`network`**:
+
+```rust
+"bridge" => ("bridge", …),
+"user"   => ("user", None),
+_        => ("network", Some(format!("<source network='{}'/>",
+                                     n.source.as_deref().unwrap_or("default")))),
+```
+
+Logo um `type: brige` passava a ser `<interface type='network'><source network='brige'/>`, e com o
+`source` omitido ficava **`default`** — um `bridge` mal escrito ligava a VM, em silêncio, à rede
+`default` do libvirt em vez da ponte do hospedeiro que foi pedida. É o palpite que este motor se
+recusa a dar noutro sítio exactamente pelos mesmos motivos: o `FwDocRule::from_workload` existe
+porque «um valor que não parseia como CIDR a cair em *trata-o como nome* seria uma reinterpretação
+silenciosa num campo de segurança, que é o único sítio onde este motor se recusa a adivinhar». Uma
+ligação de rede é um campo desses.
+
+O `bus` falha em vez de mentir — o libvirt interpola-o em `<target bus='…'/>`, com escape de XML, e
+recusa o domínio — mas recusa-o longe do manifesto, depois de o apply já ter feito outro trabalho.
+
+### Qual das listas é a verdadeira foi medido, não escolhido
+
+Isto importava, porque as duas portas para o `bus` discordavam: o `--disk-add bus=` aceitava
+`virtio|sata|scsi` e **omitia o `ide` que a documentação do próprio campo nomeia**, por isso o mesmo
+valor era aceite num manifesto e recusado na linha de comando. Os providers decidem: o
+`delonix-provider-proxmox` indexa as ranhuras de disco por exactamente
+`["scsi", "virtio", "sata", "ide"]`, e o libvirt passa o valor adiante. Os quatro documentados são o
+conjunto; os três da CLI eram o defeito. O `parse_disk_add` passa a ler o `EXTRA_DISK_BUSES`, por
+isso há uma lista só e as duas portas respondem o mesmo — provado pelo
+`the_cli_and_the_manifest_accept_the_same_disk_buses`.
+
+Os dois conjuntos são agora recusados pelo nome no `check_extra_device_enums`, chamado a partir do
+`vm_spec_of` — o ponto único por onde o `apply`, o `plan` e o `validate` passam todos — com o valor
+recusado na mensagem; a da NIC nomeia `type`, que é o que o manifesto escreve (`kind` fica como
+alias: nomear o campo de Rust mandaria o autor procurar uma chave que o documento dele não tem). Os
+dois são também publicados como `enum` no `docs/schema/v1/delonix.json`, para um editor responder o
+mesmo.
+
+### O que ficou aberto de propósito
+
+O `format` e o `device` de um disco, e o `model` de uma NIC, são documentados com listas curtas e
+**não** foram fechados, pela razão que o aditamento do ADR-0007 estabelece: um conjunto fechado só é
+seguro de impor onde algo já o impõe, e aqui quem impõe é o libvirt, cujos conjuntos são MAIS LARGOS
+do que os nossos comentários. O `<driver type=>` aceita mais do que `qcow2|raw` (vmdk, vdi, qed), o
+`device=` mais do que `disk|cdrom` (floppy, lun), e o comentário do `model` acaba em «…». Recusá-los
+seria recusar o que o motor aceita hoje.
+
+Medido a 2026-12-16: `cargo test -p delonix-bin -- cmd::vm` **402 passaram, 0 falharam** (399 antes,
+3 acrescentados); o `examples/compute/virtualmachine.yaml`, que usa `type: network`, `type: bridge`
+e `bus: sata`, continua a validar (`OK — 13 document(s)`); nenhum exemplo, receita de imagem ou
+documento da árvore usa um valor fora de qualquer dos conjuntos.

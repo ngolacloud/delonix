@@ -1,0 +1,44 @@
+{
+  "input": {
+    "declared_cpus": 2.0,
+    "declared_memory": 1073741824,
+    "first_at": 1700000000,
+    "last_at": 1700003600,
+    "running": true,
+    "samples": 61
+  },
+  "name": "idle",
+  "truth": {
+    "derived": {
+      "cores_max": 0.0,
+      "cores_p95": 0.0,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 20971520,
+      "memory_p95": 20971520,
+      "resets": 0,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": [
+      {
+        "action": "decide whether it should be running at all: `container activate --install-units` holds its port while it sleeps, and the reclaim pass then stops it when it is idle",
+        "class": "config",
+        "finding": "idle used at most 0.00 of a core over 1.0h: it is idle, not small",
+        "gates": true,
+        "id": "DLX-FIN-006",
+        "severity": "info",
+        "subject": "cpu"
+      },
+      {
+        "action": "delonix container update --memory 26M idle",
+        "class": "config",
+        "finding": "idle was given 1024M of memory and its p95 over 1.0h is 20M (peak 20M)",
+        "gates": true,
+        "id": "DLX-FIN-002",
+        "severity": "info",
+        "subject": "memory"
+      }
+    ]
+  }
+}

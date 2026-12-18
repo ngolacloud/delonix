@@ -760,24 +760,47 @@ pub(crate) fn sweep_containers(
     // its own partial list. The type exists to force the claim to be made out
     // loud; making it here is only truthful when this root IS the one that owns
     // the ingress.
-    if owns_shared_ingress_at(&super::util::state_root()) {
-        let live_ports: HashSet<u32> = store
-            .list()?
-            .iter()
-            .filter(|c| c.is_live())
-            .flat_map(|c| c.ports.iter())
-            .filter_map(|p| {
-                delonix_sdn::parse_publish(p)
-                    .ok()
-                    .and_then(|(hp, _, _)| hp.parse::<u32>().ok())
-            })
-            .collect();
-        out.ports = delonix_sdn::infra::reap_orphan_hostfwds(
-            delonix_sdn::infra::AuthoritativeLivePorts::new(&live_ports),
-        );
+    //
+    // A VM's published ports are on the same ingress (ADR-0130 D2), and a VM
+    // holds them for as long as its record exists (D3) — a stopped VM's too, so
+    // its next start finds the port where it left it. Without them the set is
+    // not the whole picture and the sweep takes every VM's port down. A VM list
+    // that cannot be read is the same partial picture: no sweep at all then.
+    let root = super::util::state_root();
+    if owns_shared_ingress_at(&root) {
+        if let Ok(vms) = delonix_vm::list(&root) {
+            let containers = store.list()?;
+            let live_ports = live_host_ports(
+                containers
+                    .iter()
+                    .filter(|c| c.is_live())
+                    .flat_map(|c| c.ports.iter()),
+                &vms,
+            );
+            out.ports = delonix_sdn::infra::reap_orphan_hostfwds(
+                delonix_sdn::infra::AuthoritativeLivePorts::new(&live_ports),
+            );
+        }
     }
 
     Ok(out)
+}
+
+/// **PURE** — the host ports the live containers' publish specs
+/// (`[addr:]hostPort:port[/proto]`) and every recorded VM's published ports
+/// hold; a spec that does not parse holds none.
+fn live_host_ports<'a>(
+    container_specs: impl Iterator<Item = &'a String>,
+    vms: &'a [delonix_compute::Vm],
+) -> HashSet<u32> {
+    container_specs
+        .chain(vms.iter().flat_map(|vm| vm.held_ports()))
+        .filter_map(|p| {
+            delonix_sdn::parse_publish(p)
+                .ok()
+                .and_then(|(hp, _, _)| hp.parse::<u32>().ok())
+        })
+        .collect()
 }
 
 /// **PURE** — is `root` the one the per-UID network infra belongs to?
@@ -2320,6 +2343,31 @@ pub(crate) fn sweep_vms(base: &std::path::Path, stopped: bool) -> Result<VmSweep
 
 #[cfg(test)]
 mod tests {
+    /// ADR-0130 D3: a VM's published ports — canonical, with their bind
+    /// address — are live for the hostfwd reaper as a container's `-p` is, a
+    /// stopped VM's included: leaving them out took every VM's port down.
+    #[test]
+    fn a_vm_published_port_is_live_for_the_reaper() {
+        let mut vm = delonix_compute::Vm::new(
+            "web".into(),
+            "d".into(),
+            "o".into(),
+            1,
+            "1G".into(),
+            "default".into(),
+            "t".into(),
+            "m".into(),
+            "s".into(),
+        );
+        vm.boot.published_ports = vec![
+            "127.0.0.1:8080:8000/tcp".into(),
+            "0.0.0.0:5353:53/udp".into(),
+        ];
+        let containers = ["9090:80".to_string(), "junk".to_string()];
+        let live = live_host_ports(containers.iter(), std::slice::from_ref(&vm));
+        assert_eq!(live, [8080u32, 5353, 9090].into_iter().collect());
+    }
+
     #[test]
     fn a_displaced_layer_copy_is_recognised() {
         let hex = "a".repeat(64);

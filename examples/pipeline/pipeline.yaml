@@ -1,0 +1,233 @@
+# ============================================================================
+# kind: Pipeline — CI inside the engine (ADR-0137). **F3: run on a timer.**
+#
+# Applying writes a record, validates the document and arms a systemd timer,
+#     `delonix-pipeline-<ns>.<name>.timer`; it runs no step. Every `interval`
+#     the timer fires ONE pass, `delonix pipeline run <name> -n <ns> --if-moved`,
+#     which fetches the ref and exits at once when the last run already ran
+#     that commit — a run per push, not per interval. Nothing stays running
+#     between two fires: the service is a oneshot, and nothing listens (D3).
+#
+# A run: the source is checked out into an ephemeral workspace, each step
+#     runs as a `kind: Job` named `<pipeline>-<run>-<step>` in `needs` order
+#     with the workspace at /workspace, and the run is recorded under
+#     <root>/pipelines/<ns>.<name>/runs/ with its log (secret values redacted).
+#     A step whose image, `run`, secret names and incoming workspace did not
+#     change comes from the cache.
+#
+# By hand:  delonix pipeline run web -n production       (now, moved or not)
+#           delonix pipeline status                      (timer and last run)
+#           delonix pipeline releases                    (what was released, and from which commit)
+#           delonix pipeline suspend web -n production   (the timer runs nothing)
+#           delonix pipeline resume web -n production
+#
+# A run refuses to start when `propose.to` names no existing GitOpsSource (D1),
+#     and a step with neither `image` + `run` nor one of `scan`/`admit`/
+#     `publish` is refused: the default runner image is F7, the release record
+#     is the rest of F4b.
+#
+# A `scan` step (F4a, D6) judges an image against this node's advisories and
+#     runs nothing. A vulnerability at or above `failOn` (default `high`) fails
+#     the run, and so does a database that could not have found one — the
+#     embedded placeholder, a feed with nothing for the image's release, or a
+#     feed synced more than 14 days ago: «no findings» and «nothing to find
+#     with» never read the same. A step whose image the pull's admission or
+#     this node's RuntimePolicy refuses is recorded as failed, with the rule
+#     that refused it, and the steps that need it are skipped.
+#
+# The pipeline NEVER applies (D1). It produces an admitted artefact and a
+#     PROPOSAL; what applies is the `kind: GitOpsSource` named in `propose.to`.
+#     A document with no `propose` is refused: a pipeline with nothing to propose
+#     to has nothing it could do.
+#
+# Credentials are NAMED, never carried, exactly as in a GitOpsSource: every
+#     `*Ref` is a `kind: Secret` that already exists on the node. A step's
+#     secrets arrive as FILES under `/run/secrets` through `secretFiles`;
+#     `secretEnv` is refused by name (D5).
+#
+# Apply:    delonix stack apply -f examples/pipeline/pipeline.yaml
+# ============================================================================
+
+# ── 1. attached — hosted on GitHub, the node polls and executes ─────────────
+# Nothing inbound: no runner is registered, no webhook is received, nothing
+# long-polls api.github.com. The node asks about one ref every `interval` (D3),
+# which is also why this works over a read-only mirror.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Pipeline
+metadata:
+  name: web
+  namespace: production
+spec:
+  mode: attached                 # attached | native
+
+  source:                        # the GitOpsSource block, unchanged (ADR-0021)
+    url: ssh://git@github.com/ngolacloud/web.git
+    ref: refs/heads/main         # ONE ref — a pattern is refused (D11)
+                                 # no `path`: the steps start at the repository's
+                                 # root (`path: .` is refused, as in a GitOpsSource)
+    interval: 60s                # 15s to 24h
+    secretRef: web-deploy-key
+    knownHostsRef: git-known-hosts
+    signedCommitsRequired: true  # the commit is the authorisation control
+    trustedKeysRef: web-signers
+
+  forge:                         # attached only; gated on the F6 egress spike
+    kind: github                 # github | gitlab
+    statusRef: forge-status-token  # a Secret with a statuses:write token ONLY
+    checkName: delonix/pipeline
+    reportSteps: true
+
+  workspace:
+    size: 8Gi                    # the run's ephemeral volume
+
+  steps:
+    # A step is `image` + `run` (+ `needs`, `secretFiles`, `cache`), or a
+    # `scan`, or an `admit`, or a `publish`. `image:` takes TWO shapes: a
+    # reference, or a `build:` block that makes one (F4b, below). The step
+    # types still to come — `release` and `uses: docker://…` — arrive with the
+    # rest of F4b and with F7, and until then a step that declares one is
+    # REFUSED BY NAME rather than ignored: a binary that quietly dropped a
+    # `release:` would run a pipeline whose author believed it was recording
+    # one.
+    #
+    # The only placeholder substituted today is ${commit}. ${digest} belongs to
+    # `publish by digest` and is REFUSED by name until it arrives — left alone
+    # it would reach the image resolver as a literal and come back as «no such
+    # image», sending you to a registry for a problem that is not there.
+    - name: test
+      # A DIGEST, because this is mode: attached (D8). A tag here is refused.
+      image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
+      run: cargo test --locked
+      secretFiles: [ci-cargo-token]   # files under /run/secrets, never env
+      cache: [target/]                # the ADR-0122 per-step cache
+
+    - name: lint
+      image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
+      run: cargo clippy -- -D warnings
+
+    - name: build
+      needs: [test, lint]             # the graph is the Pipeline's, not the Job's
+      image: ghcr.io/ngolacloud/rust-ci@sha256:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12
+      run: make binaries
+      cache: [target/]
+
+  propose:                       # REQUIRED — the pipeline does not apply (D1)
+    to: GitOpsSource/production
+    as: release                  # release (default) | commit  — D4
+
+  # F5: the single end-to-end state. After the steps and the release record,
+  # the run WAITS for the GitOpsSource it proposed to — reading the status that
+  # source records, never running a pass of its own (a second writer on one
+  # stack is what DX-1601 exists to prevent, and reconciling would be applying,
+  # which D1 forbids).
+  #
+  # Green ONLY on a pass that ran after this one and CHANGED NOTHING: that is
+  # the plan being empty. A refused pass fails the run with the pass's own
+  # sentence; a pass whose plan cannot be determined is reported as unknown and
+  # never as empty.
+  #
+  # `gitopsSource` is the bare name and must be the same source `propose.to`
+  # names: observing one source while proposing to another is a run that goes
+  # green or red for reasons that have nothing to do with it.
+  observe:
+    gitopsSource: production
+    until: plan-empty            # the only value; `until: applied` is refused
+    timeout: 15m                 # 15s to 24h, bounding the wait after the steps
+
+  safety:
+    allow: [Create, Update]
+    prune: false
+    maximumDeletes: 0
+    protectedResources: [Volume/*]
+    timeout: 30m
+    maxConcurrentRuns: 1
+
+  retention:
+    runs: 50                     # a COUNT of runs, never days (D7)
+
+# ── 2. native — a local project, and a site with no egress ──────────────────
+# The engine is the whole CI. `file://` is already accepted by the source block,
+# so the trigger is a local repository and nothing leaves the machine. A tag is
+# tolerated here (D8): this is the shape that runs on a developer's machine, from
+# the same file the node reads.
+---
+apiVersion: core.delonix.io/v1beta1
+kind: Pipeline
+metadata:
+  name: api
+  namespace: default
+spec:
+  mode: native
+  source:
+    url: file:///srv/src/api
+    ref: refs/heads/main
+    interval: 30s
+    # No forge block: a native pipeline writes status nowhere, and declaring one
+    # here is refused rather than ignored.
+  steps:
+    - name: test
+      image: alpine:3.20         # a tag — tolerated in native
+      run: ./scripts/test.sh
+
+    # F4b: `image: { build: … }` — the SAME `build_from_spec` that a
+    # `kind: Image` with a `build:` block calls, so `noCache`, `platform` and
+    # `target` cannot come to mean one thing here and another there.
+    #
+    # `context` and `file` are joined onto the run's EPHEMERAL WORKSPACE and
+    # are refused if absolute or climbing out with `..`: a build whose context
+    # could be a path on the node would build from something the checked-out
+    # source does not contain.
+    - name: build
+      needs: [test]
+      image:
+        build: { tag: 'web:${commit}', file: Delonixfile }
+
+    - name: scan                 # D6: judges the image, runs nothing
+      needs: [build]
+      scan: { image: 'alpine:3.20', failOn: high }
+
+    # F4b: the REAL admission, before any apply. Judged by this node's
+    # `gate::decide` — the SAME point the node API and the CRI go through — so
+    # a pipeline cannot be told «admitted» here and refused at apply.
+    #
+    # `against` names the KIND that judges and not a choice among policies:
+    # `RuntimePolicy` is a node-wide singleton (one `<state>/policy.json`, and
+    # `SecurityPolicy` has no name field), so the verdict line prints the PATH
+    # that judged. A node with no policy at all FAILS this step rather than
+    # passing it: a step whose whole purpose is to say «this image passed
+    # admission» must not report success when nothing judged it.
+    - name: admit
+      needs: [scan]
+      admit: { image: 'alpine:3.20', against: RuntimePolicy/production }
+
+    # F4b: `publish by digest`. The push is the SAME `push_to_registry` that
+    # `delonix image push` calls, and what the step REPORTS is the registry's
+    # manifest digest — recorded as the run's `published`, not only printed.
+    #
+    # `to` carries the REFERENCE, tag included. A bare repository is refused by
+    # name: `parse_reference` resolves a reference-less target to `:latest`
+    # (measured), so `to: reg.io/ngolacloud/web` would put every run of every
+    # commit behind one moving tag, which is what D4 spends three guards
+    # avoiding.
+    #
+    # `by` names which identifier is recorded, not whether a tag is written — a
+    # registry publishes under a reference or not at all, and `to` carries it.
+    # `digest` is the only value: a tag can move under a release.
+    # `release:` (D4) records the published digest in the node's APPEND-ONLY
+    # release store, `<root>/releases/<ns>.<release>/<digest>.json` — the digest
+    # IS the file name, so nothing is mutated in place. A second run that
+    # produces the same digest changes nothing and says which run released it.
+    # Writing that record is the PROPOSAL: the pipeline never applies (D1), and
+    # the `GitOpsSource` in `propose.to` is what resolves the release at apply.
+    - name: publish
+      needs: [admit]
+      publish:
+        image: 'alpine:3.20'
+        to: 'registry.internal/apps/web:${commit}'
+        by: digest               # the only value; `by: tag` is refused by name
+      release: web               # digest + commit + provenance, append-only
+  propose:
+    to: GitOpsSource/local
+  retention:
+    runs: 10

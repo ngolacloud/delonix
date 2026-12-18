@@ -15,7 +15,9 @@
 //! image digest (prevents reusing a signature on another image).
 
 use crate::cas::{sha256_hex, strip};
-use crate::registry::{parse_reference, registry_client, RegistryClient};
+use crate::registry::{
+    parse_reference, registry_client_at, verify_manifest_digest, RegistryClient,
+};
 use crate::ImageStore;
 use crate::{Error, Result};
 use base64::Engine;
@@ -108,11 +110,30 @@ fn verify_ecdsa_p256(point: &[u8], msg: &[u8], sig_der: &[u8]) -> bool {
 /// Returns the digest of the verified manifest, or an instructive error if the image
 /// is not signed or the signature does not check out.
 pub fn verify_signature(store: &ImageStore, reference: &str, pubkey_pem: &str) -> Result<String> {
+    verify_signature_at(store.root(), reference, pubkey_pem)
+}
+
+/// [`verify_signature`] from a bare state root, for an artefact that is NOT in
+/// the container image store — a VM golden, whose bytes live in a
+/// `VmImageStore` but whose cosign signature sits in the same registry, under
+/// the same `sha256-<hex>.sig` tag. ADR-0017 decided VM images are signed with
+/// cosign and NOT with the release keypair, "reusing" this very check; this is
+/// what reusing it looks like, because the store was only ever read for the
+/// registry credentials.
+pub fn verify_signature_at(
+    root: &std::path::Path,
+    reference: &str,
+    pubkey_pem: &str,
+) -> Result<String> {
     let point = p256_point_from_pem(pubkey_pem)?;
-    let mut c: RegistryClient = registry_client(store, reference)?;
+    let mut c: RegistryClient = registry_client_at(root, reference)?;
 
     // 1) digest of the image manifest (what cosign signs for the tag).
     let manifest_bytes = c.get_manifest(&c.reference())?;
+    // A reference pinned by digest is a promise about THESE bytes. Without the
+    // check, a registry that answers `@sha256:<X>` with another signed
+    // manifest got «valid signature» — for an image nobody asked about.
+    verify_manifest_digest(&c.reference(), &manifest_bytes)?;
     let hex = sha256_hex(&manifest_bytes);
     let digest = format!("sha256:{hex}");
 
@@ -167,6 +188,28 @@ registry did not answer for {sig_tag}: {}",
     Err(Error::Signature(format!(
         "invalid signature: no signature for {reference} matches the given key"
     )))
+}
+
+/// [`verify_signature_at`] for an artefact ALREADY PULLED: checks the manifest
+/// the pull read (`manifest_digest`, see `PulledArtifact::manifest_digest`),
+/// not whatever `source`'s tag names now.
+///
+/// Verifying by the tag after the pull fetched the tag TWICE: a registry (or a
+/// tag pushed in between) could serve an unsigned M1 to the pull and a signed
+/// M2 to the check, and `--verify` answered «valid signature» for bytes it
+/// never vouched for. Pinning the check to the pulled digest closes that.
+pub fn verify_pulled_signature_at(
+    root: &std::path::Path,
+    source: &str,
+    manifest_digest: &str,
+    pubkey_pem: &str,
+) -> Result<String> {
+    let (host, repo, _) = parse_reference(source);
+    verify_signature_at(
+        root,
+        &format!("{host}/{repo}@{manifest_digest}"),
+        pubkey_pem,
+    )
 }
 
 /// Wraps a PEM body (base64, 64 chars/line) between the given `label`'s
@@ -279,7 +322,7 @@ pub fn sign_image(
     key_path: &Path,
     force: bool,
 ) -> Result<(String, PathBuf)> {
-    let mut c: RegistryClient = registry_client(store, reference)?;
+    let mut c: RegistryClient = registry_client_at(store.root(), reference)?;
     let manifest_bytes = c.get_manifest(&c.reference())?;
     let hex = sha256_hex(&manifest_bytes);
     let digest = format!("sha256:{hex}");
@@ -354,7 +397,7 @@ the registry did not answer for {sig_tag}: {}",
 mod tests {
     use super::{
         default_signing_key_path, ensure_signing_key, p256_point_from_pem, p256_point_to_pem,
-        sign_image, verify_ecdsa_p256, verify_signature,
+        pem_wrap, sign_image, verify_ecdsa_p256, verify_signature, verify_signature_at, Error,
     };
 
     #[test]
@@ -438,6 +481,92 @@ mod tests {
             default_signing_key_path(root),
             root.join("keys").join("image-signing.key")
         );
+    }
+
+    /// ADR-0017's half of this file, proven: a VM golden is NOT in the
+    /// container image store, and its signature still checks out from a bare
+    /// state root.
+    ///
+    /// This is the test that distinguishes `verify_signature_at` from
+    /// `verify_signature` — the artefact is pushed with a disk media type, no
+    /// `ImageStore` is ever handed to the verifier, and the key is the one
+    /// `sign_image` wrote. If the store were load-bearing for anything beyond
+    /// the registry credentials, this could not pass.
+    #[test]
+    fn a_vm_artifact_verifies_from_a_bare_root_with_no_image_store() {
+        use crate::registry::{push_oci_artifact, serve_anon_registry};
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let reference = format!("127.0.0.1:{port}/delonix-vm-k8s:1.37");
+        let key_path = root.join("keys").join("image-signing.key");
+
+        // A disk, not a container image: the media type says so, and nothing
+        // below ever opens an `ImageStore` on this artefact.
+        push_oci_artifact(
+            root,
+            &reference,
+            "application/vnd.delonix.vm.disk.qcow2",
+            b"not really a qcow2, but it is what gets signed",
+        )
+        .unwrap();
+
+        // Signing still goes through the store-shaped entry point — that half
+        // is `vm-image.yml`'s job and is not what this test is about.
+        let signing_store = crate::ImageStore::open(root).unwrap();
+        let (digest, pubkey_path) =
+            sign_image(&signing_store, &reference, &key_path, false).unwrap();
+        let pubkey_pem = std::fs::read_to_string(&pubkey_path).unwrap();
+
+        // THE POINT: a `&Path`, not a store.
+        let verified = verify_signature_at(root, &reference, &pubkey_pem).unwrap();
+        assert_eq!(verified, digest);
+
+        // And the wrong key is still refused through this door too — a check
+        // that accepted anything would pass the assertion above.
+        let other = pem_wrap("PUBLIC KEY", b"this is not a P-256 SubjectPublicKeyInfo");
+        assert!(verify_signature_at(root, &reference, &other).is_err());
+    }
+
+    /// An artefact that exists and is NOT signed must earn the VERDICT
+    /// (`NotSigned`), not the "I could not tell" — through the root-based door
+    /// as much as through the store-based one. The distinction is the whole
+    /// point of the error split above it, and a new entry point that lost it
+    /// would tell an operator to go re-sign an image over a network blip.
+    #[test]
+    fn an_unsigned_vm_artifact_is_a_verdict_from_a_bare_root_too() {
+        use crate::registry::{push_oci_artifact, serve_anon_registry};
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let reference = format!("127.0.0.1:{port}/delonix-vm-base:24.04");
+        push_oci_artifact(
+            root,
+            &reference,
+            "application/vnd.delonix.vm.disk.qcow2",
+            b"unsigned",
+        )
+        .unwrap();
+        // A valid P-256 public key, so the refusal is about the ARTEFACT and
+        // not about the key being unreadable.
+        let signing_store = crate::ImageStore::open(root).unwrap();
+        let other = format!("127.0.0.1:{port}/other:tag");
+        push_oci_artifact(root, &other, "application/octet-stream", b"x").unwrap();
+        let (_d, pubkey_path) = sign_image(
+            &signing_store,
+            &other,
+            &root.join("keys").join("k.key"),
+            false,
+        )
+        .unwrap();
+        let pubkey_pem = std::fs::read_to_string(&pubkey_path).unwrap();
+
+        let err = verify_signature_at(root, &reference, &pubkey_pem).unwrap_err();
+        assert!(
+            matches!(err, Error::NotSigned(_)),
+            "an unsigned artefact must be a verdict, got {err:?}"
+        );
+        assert!(err.to_string().contains("not signed"), "{err}");
     }
 
     /// `parse_reference` round-trips host/repo through `host/repo:tag` —

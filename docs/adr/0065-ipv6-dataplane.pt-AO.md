@@ -3,7 +3,18 @@
 
 # ADR-0065: IPv6 no dataplane da SDN — uma tabela `inet`, endereços derivados do lease v4, anti-spoof na família `bridge`
 
-- **Estado:** Accepted (2026-10-10, pelo dono); P1–P6 são a Sprint 17 do plano de conclusão. Nada implementado ainda; o spike está feito e registado abaixo. O
+- **Estado:** Accepted (2026-10-10, pelo dono); P1–P6 eram a Sprint 17 do plano de conclusão. O spike está feito e registado abaixo.
+  **Medido a 2026-12-15:** «Nada implementado ainda» está **desactualizado** — o plano de dados v6 aterrou,
+  mas pelo **ADR-0082** (fases 3–4, `2bc00caf2`) e pelo **ADR-0112** (passos 1–3, `edc78a5fe`),
+  e nenhum deles cita este ADR.
+  **A D8 estava contrariada pelo código, e o dono resolveu-o a 2026-12-16: a D8 FICA SUBSTITUÍDA**
+  pela fase 4 do **ADR-0082**, que esse aceite tomou tal como foi construída. A D8
+  decidiu «IPv6 é opt-in por rede, agora» e «a omissão só muda numa major, depois dos portões». O
+  que está publicado é o contrário: `crates/adapters/delonix-sdn/src/infra.rs:4222` diz, por
+  palavras suas, que a recusa passou a ser «the `DELONIX_DISABLE_IPV6=1` **opt-out** — ADR-0082
+  phase 4 GOVERNS v6 by default». O interruptor que a D8 nomeia (`DELONIX_ENABLE_IPV6`)
+  desapareceu. Até essa data nenhum ADR registava a reversão; agora os dois registam-na, na
+  adenda no fim deste documento. O
   dono decidiu a D2 (pré-requisito), a D7 (publicação de portas) e a D8 (opt-in) a 2026-10-02.
 - **Data:** 2026-10-02
 - **Decisores:** Walter Angolar
@@ -423,3 +434,23 @@ Em aberto, com a recomendação:
    os workloads — aceitável como custo único do upgrade? Recomendação: sim; a alternativa é
    converter a tabela por baixo de workloads vivos (rejeitada na D1).
 4. **Número do ADR:** 0065 não foi verificado contra outros PRs abertos.
+## Adenda — a D8 fica substituída pela fase 4 do ADR-0082 (2026-12-16)
+
+A D8 deste ADR decidiu, a 2026-10-02, que o IPv6 seria **opt-in por rede** e que «a omissão só
+muda numa major, depois dos portões». A 2026-12-16 o dono aceitou o **ADR-0082** tal como foi
+construído, e o que foi construído inclui a sua **fase 4**, que pôs o v6 **ligado por omissão**:
+o `crates/adapters/delonix-sdn/src/infra.rs:4222` descreve hoje a recusa que resta como o
+**opt-out** `DELONIX_DISABLE_IPV6=1`, e o `DELONIX_ENABLE_IPV6`, o interruptor que a D8 nomeia,
+desapareceu.
+
+**A D8 fica portanto substituída pela fase 4 do ADR-0082.** Esta adenda não reescreve a D8 — uma
+decisão aceite substitui-se, não se emenda — e o resto deste ADR mantém-se: a D1 até à D7 e a D9
+até à D11 ficam intactas, a P6 continua a nomear os seis portões da D10 como condição para
+`net.ipv6` → `supported` na matriz de capacidades, e nenhum desses portões é dado aqui como
+verde.
+
+O que isto fecha é mais estreito do que o comportamento: entre o `2bc00caf2` e esta data a
+reversão existia **no código e em decisão nenhuma**, sem que nenhum dos dois ADRs citasse o
+outro. O ADR-0082 passa a levar a adenda correspondente. A escolha do dono foi aceitar o estado
+em que o motor já está, em vez de o desfazer; o que mudou nesta data foi o registo, não o plano
+de dados.

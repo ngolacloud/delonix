@@ -1,0 +1,35 @@
+{
+  "input": {
+    "declared_cpus": 4.0,
+    "declared_memory": 4294967296,
+    "first_at": 1700000000,
+    "last_at": 1700000600,
+    "running": true,
+    "samples": 11
+  },
+  "name": "window-too-short",
+  "truth": {
+    "derived": {
+      "cores_max": 0.1,
+      "cores_p95": 0.1,
+      "earns_a_verdict": false,
+      "intervals": 10,
+      "memory_max": 209715200,
+      "memory_p95": 209715200,
+      "resets": 0,
+      "window": "10m",
+      "window_seconds": 600
+    },
+    "findings": [
+      {
+        "action": null,
+        "class": "load",
+        "finding": "window-too-short has 10m of history over 10 interval(s): a right-sizing verdict needs at least 1.0h, so none is published for it yet",
+        "gates": false,
+        "id": "DLX-FIN-007",
+        "severity": "info",
+        "subject": "ledger"
+      }
+    ]
+  }
+}

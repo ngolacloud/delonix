@@ -1,8 +1,19 @@
 # ADR-0082 — Dual-stack IPv6 (phased plan)
 
-**Status:** Proposed (Phase 1 — design). **Date:** 2026-11-01.
-**Relates to:** the current deliberate refusal in `delonix-sdn/src/infra.rs`
-(`ipv6_sdn_enabled`, `disable_ipv6_argv`, `ingress_v6_refusal_ruleset`).
+**Status:** **Accepted** (2026-12-16, by the owner). **Date:** 2026-11-01.
+**Measured 2026-12-15:** «Phase 1 — design» is **stale**: phases 3–4 are on `develop` (`2bc00caf2`), and
+phase 4 is what made v6 **default-on** — `infra.rs:4222` calls the old refusal «the
+`DELONIX_DISABLE_IPV6=1` opt-out». **That reverses ADR-0065's D8**, an owner decision of
+2026-10-02 that IPv6 would be opt-in per network and that «the default changes only in a major,
+after the gates». **Settled by this Accept, 2026-12-16:** the owner accepted this ADR *as it
+was built*, which accepts phase 4, so v6 default-on is the decided state and **ADR-0065's D8 is
+superseded** by it. The reversal lived in the code and in no decision until then; it is now
+written in both documents — see «Addendum — D8 of ADR-0065 is superseded» below, and the dated
+addendum ADR-0065 carries. The switch D8 named (`DELONIX_ENABLE_IPV6`) is gone; the opt-out
+`DELONIX_DISABLE_IPV6=1` is what ships.
+**Relates to:** the former deliberate refusal in `delonix-sdn/src/infra.rs`. Of the three symbols
+this line used to name, `ipv6_sdn_enabled` no longer exists; `disable_ipv6_argv` and
+`ingress_v6_refusal_ruleset` do, and now serve the opt-out.
 
 ## Context
 
@@ -61,3 +72,28 @@ Phase 1 is design, for integrity's sake: enabling v6 in any slice before Phase 3
 would reintroduce exactly the hole the current refusal closes (v6 with no egress
 policy). The first safe code is Phase 2 (v6 IPAM, inert). "IPv6 supported" is not
 faked with a partial, unfiltered change.
+
+## Addendum — D8 of ADR-0065 is superseded (2026-12-16)
+
+The owner accepted this ADR **as it was built**, and what was built includes phase 4. That
+settles a contradiction this document carried since 2026-12-15 without being able to resolve it
+itself.
+
+**What the contradiction was.** ADR-0065's **D8**, an owner decision of 2026-10-02, reads «IPv6
+is opt-in per network, now» and «the default changes only in a major, after the gates». Phase 4
+of this ADR shipped the opposite: `crates/adapters/delonix-sdn/src/infra.rs:4222` describes the
+remaining refusal as «the `DELONIX_DISABLE_IPV6=1` **opt-out**», and the switch D8 named,
+`DELONIX_ENABLE_IPV6`, no longer exists. Neither ADR cited the other, so the reversal lived in
+the code and in no decision — which is the one shape this repository treats as a defect in
+itself, whatever the merits of the behaviour.
+
+**What is decided.** v6 default-on is the decided state, by this Accept. **D8 of ADR-0065 is
+superseded** by phase 4 of this ADR. D8 is not rewritten: ADR-0065 is an accepted decision and
+takes a dated addendum, which it now carries, pointing here.
+
+**What this does NOT claim.** It does not claim the six gates D10 of ADR-0065 lists are green —
+they are not all measured, and D8's reasoning about *when* a default should change stands as
+reasoning. The owner chose to accept the state the engine is already in rather than unship it;
+that is a decision about this repository's record catching up with its code, and it is recorded
+as such. Phase 5 (v6 `--ip`, v6 port publishing, internal AAAA DNS, `net.ipv6` → supported) is
+untouched by this addendum and stays unbuilt.

@@ -1084,8 +1084,78 @@ the Rocky 9 cloud image's 937.7 MiB and 436 packages. Debian bookworm: 422.2 MiB
 270.7 MiB, against its cloud image's 1.86 GiB and 679. Rocky 10: 410.5 MiB, 211 packages,
 193.0 MiB, against the Rocky 10.3 cloud image's 803.2 MiB and 443 packages.</p>
 <p><code>VmImage.distro</code> records the bootstrapped release (<code>debian/trixie</code>).</p>
-<p>In a <code>vm.yaml</code> the same build is <code>bootstrap:</code> beside <code>distro</code> + <code>release</code> (see <em><code>vm.yaml</code>: the
-compose-style front end</em>).</p>
+<p><strong>The layers, exported</strong> (ADR-0126 D-P1, <code>vm image build --layered</code>): a <code>FROM scratch</code> last
+stage also writes its tree's layers beside the disk, in <code>&lt;store&gt;/&lt;name&gt;.layers/</code>, for
+<code>vm image push --layered &lt;name&gt; &lt;destination&gt;</code>:</p>
+<ul>
+<li>One gzip'd OCI layer per layer of the tree, bottom first, named by digest, with <code>layers.json</code>
+  (digest, <code>diff_id</code>, size) and <code>config.json</code>, the v2 config: boot mode, filesystem, size, UUID,
+  root mode, the device nodes <code>DISK_SH</code> writes, the package family and whether the pull must
+  relabel.</li>
+<li>An upper is packed by <code>delonix_oci::upper_layer</code>. overlayfs's whiteout (a <code>0:0</code> character
+  device) becomes <code>.wh.&lt;name&gt;</code>, an opaque directory gets <code>.wh..wh..opq</code>, and other attributes
+  (<code>security.capability</code>) travel as PAX records. An upper with <code>*.overlay.redirect</code> or
+  <code>metacopy</code> is refused, because its content lives in a lower layer. The same upper packs to the
+  same bytes: entries in name order, a gzip header with no time and no name.</li>
+<li>A cache entry is packed once and kept in the entry (<code>layer.tar.gz</code>, <code>layer.json</code>), then
+  hard-linked into the image's directory. Rootless, the packing runs in the build's user
+  namespace (<code>__ovlrun layer</code>), where the subordinate owners read as the ids the image means.</li>
+<li>The tail (identity reset, kernel hold, footprint) goes into the finish layer even when the
+  appliance runs it again on the disk: the layers must say what the disk says. Grub stays the
+  appliance's, because it writes a disk, not files.</li>
+<li><code>push --layered</code> sends the layers and the config. A layer the registry already holds is
+  answered by <code>HEAD</code> and not sent. It needs a destination: the official repositories keep the
+  single-disk format until <code>vm image pull</code> reads layers (D4, D-P2).</li>
+<li>Measured on 2026-12-18 against a local <code>registry:2</code> with an Ubuntu 24.04 recipe (<code>BOOT
+  firmware</code>, one <code>RUN</code>): 8 layers, 7 of them cache entries. The first push uploaded the config and
+  the 8 layers. The second sent nothing: 9 <code>HEAD</code>s and the manifest. The same recipe with one
+  more <code>RUN</code> has 9 layers, 5 shared, and its push uploaded the config and its own 4 layers:
+  7.6 MiB of 333.6 MiB.</li>
+</ul>
+<p><strong>The layers, pulled</strong> (ADR-0126 D-P2, <code>vm image pull</code>): the manifest decides the format. A
+v2 config is a layered image, which is assembled on this host. Anything else is the single disk,
+pulled as before, pinned to the digest of the manifest just read. The layered pull lives in
+<code>vmimage_layered.rs</code>:</p>
+<ul>
+<li>Before any layer moves, it reads the config and checks every value that reaches a command
+  line or a script: size, UUID, root mode, boot, family, device nodes, cmdline and <code>diff_id</code>s.
+  It then refuses a host without the tools the assembly runs, with rc 69: e2fsprogs, sfdisk and
+  qemu-img; <code>mkfs.vfat</code> for <code>BOOT firmware</code>; libguestfs for grub and for the rpm relabel. A
+  rootless user with no subordinate id range is refused too.</li>
+<li>A layer another image of the store holds (<code>&lt;name&gt;.layers/&lt;hex&gt;.tar.gz</code>, by name and size) is
+  linked from there and announced as already there. So is a kernel or initrd another image
+  boots (<code>*.vmlinuz</code>, <code>*.initrd</code>, by size). The download checks every digest either way.
+  Pulling the manifest digest an image already has fetches nothing and assembles nothing.</li>
+<li>The layers are applied over one tree by <code>delonix_oci::flat_layer</code>. A whiteout removes, an
+  opaque marker removes what the layers below left, and owners, modes, times and extended
+  attributes are kept. Each uncompressed tar is hashed as it streams and checked against its
+  <code>diff_id</code>. Rootless, this runs in the build's user namespace (<code>__ovlrun unpack</code>).</li>
+<li>The tree becomes the disk with the build's own <code>DISK_SH</code>: the same layout, the UUID and root
+  mode from the config, and the device nodes written by <code>debugfs</code>. The appliance runs only for
+  grub and for the relabel, as in the build. The layers stay in <code>&lt;name&gt;.layers/</code> for the next
+  image on the same base. An interrupted pull resumes from <code>&lt;name&gt;.layers.pull/</code>, which
+  <code>vm image rm</code> also removes.</li>
+<li>Measured on 2026-12-18 against a local <code>registry:2</code>, with Debian trixie <code>BOOT direct</code> and a
+  second image that adds one <code>INSTALL</code>:</li>
+<li>The first image, on an empty root: 5 layers, assembled in 1 min 14 s (46.5 s applying,
+    15.4 s for the disk).</li>
+<li>The second image: 6 layers, 3 shared. Its pull fetched the config and its own 3 layers,
+    36 686 980 bytes of the 339 282 250 its tree holds. The kernel and the initrd came from the
+    first image.</li>
+<li>Pulling the first image into the store that had built it fetched only the config.</li>
+<li>The pulled disk booted on cloud-hypervisor and on libvirt with ADR-0110's checks:
+    cloud-init done, 0 failed units, an address, the root grown to 7.8G, and a fresh machine-id.
+    Its files are those of the disk the build made: 31 449 entries with the same owners, modes,
+    sizes and link targets, and <code>/usr</code> (24 065 files) has the same content hash.</li>
+<li><code>BOOT firmware</code> (Debian trixie) and Rocky 9 (<code>BOOT direct</code>, relabelled in the pull) were
+    proven the same way. Their pulled disks booted on both backends with the same checks: the
+    firmware one through grub, and the Rocky one SELinux Enforcing with 0 AVC and nothing
+    unlabeled.</li>
+<li>A binary older than this change (0.2.1) <strong>does not refuse</strong> a layered tag. It stores the
+    first layer as the qcow2 and returns rc 0 (D4).
+In a <code>vm.yaml</code> the same build is <code>bootstrap:</code> beside <code>distro</code> + <code>release</code> (see <em><code>vm.yaml</code>: the
+compose-style front end</em>).</li>
+</ul>
 <h3 id="what-from-accepts">What <code>FROM</code> accepts<a class="hanchor" href="#what-from-accepts" aria-label="#">#</a></h3>
 <p><code>classify_base</code> is pure and decides the kind of reference. <code>scratch</code> is not a reference: the
 parser treats it before <code>classify_base</code> (see <em>Building from scratch</em>).</p>

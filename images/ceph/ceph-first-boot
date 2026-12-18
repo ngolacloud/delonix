@@ -1,0 +1,261 @@
+#!/bin/bash
+# Install MicroCeph at the pinned revision, give THIS VM its own Ceph cluster,
+# enable RGW, and leave behind the `/etc/ceph` a delonix node needs to drive it.
+#
+# Run once, by ceph-first-boot.service, guarded by /etc/delonix/ceph/initialised.
+# Nothing here is in the golden image on purpose: a cluster's fsid, its monitor
+# keyring and its `client.admin` key are this VM's identity, and an image that
+# carried them would hand every clone the same cluster and the same admin key.
+#
+# The four things that broke the cluster ADR-0081 was proven against are
+# recorded in reports/ceph-live/cluster-access.md. Each is handled here:
+#   1. the monitor could not bind when the host's address churned (errno 99)
+#      -- the bootstrap address is pinned and anchored on `lo` as a /32, at
+#      every boot, by ceph-mon-address.service;
+#   2. the monitor died before reading centralized config because its
+#      filesystem was ~94% full -- free space is CHECKED before bootstrap and
+#      this refuses rather than bootstrap into that;
+#   3. a snap auto-refresh tore the cluster down mid-bootstrap -- microceph is
+#      installed BY REVISION and refreshes are held before the cluster exists;
+#   4. services were down after a reboot -- the snap's own daemons are
+#      enabled, and `ceph -s` is waited on rather than assumed.
+set -uo pipefail
+
+STATE=/etc/delonix/ceph
+LOG=/var/log/delonix-ceph-first-boot.log
+exec > >(tee -a "$LOG") 2>&1
+echo "=== delonix ceph first boot: $(date -Is) ==="
+
+fail() { echo "!! $*"; echo "DELONIX-CEPH-FIRSTBOOT-FAIL $*" > /dev/console; exit 1; }
+
+# shellcheck disable=SC1091
+[ -r "$STATE/defaults" ] && . "$STATE/defaults"
+CEPH_OSD_DEVICES=${CEPH_OSD_DEVICES:-}
+CEPH_OSD_LOOP_COUNT=${CEPH_OSD_LOOP_COUNT:-3}
+CEPH_OSD_LOOP_SIZE_GB=${CEPH_OSD_LOOP_SIZE_GB:-8}
+CEPH_MON_IP=${CEPH_MON_IP:-}
+CEPH_RGW_PORT=${CEPH_RGW_PORT:-80}
+
+# --------------------------------------------------------------------------
+#  2. Free space, before anything is bootstrapped
+# --------------------------------------------------------------------------
+# Ceph's own default warns under 30% free on the monitor's filesystem and the
+# monitor exits under 5%. The OSD loop files are written to this filesystem
+# too, so the need is theirs plus the monitor's margin.
+NEED_GB=4
+[ -z "$CEPH_OSD_DEVICES" ] && NEED_GB=$(( CEPH_OSD_LOOP_COUNT * CEPH_OSD_LOOP_SIZE_GB + 4 ))
+FREE_GB=$(df -BG --output=avail /var | tail -1 | tr -dc '0-9')
+echo "==> /var has ${FREE_GB} GiB free; this layout needs ${NEED_GB} GiB"
+[ "${FREE_GB:-0}" -ge "$NEED_GB" ] || fail "only ${FREE_GB} GiB free on /var, ${NEED_GB} GiB needed. Grow the disk (the image expects 60 GiB), or lower CEPH_OSD_LOOP_COUNT/CEPH_OSD_LOOP_SIZE_GB in $STATE/defaults."
+
+# --------------------------------------------------------------------------
+#  MicroCeph, at the pinned revision
+# --------------------------------------------------------------------------
+# Not in the image: a Vmfile's RUN is `virt-customize` against the mounted
+# filesystem, with no systemd, and a strict snap cannot install there. So this
+# VM fetches it, once, on its first boot -- which is the one thing here that
+# needs the network. BY REVISION, so the channel's moving head cannot change
+# what gets installed.
+MICROCEPH_REVISION=${MICROCEPH_REVISION:-2136}
+CEPH_RELEASE_PINNED=${CEPH_RELEASE_PINNED:-19.2.3}
+if snap list microceph >/dev/null 2>&1; then
+  echo "==> microceph is already installed"
+else
+  echo "==> snap install microceph --revision=$MICROCEPH_REVISION"
+  snap wait system seed.loaded || fail "snapd never finished seeding"
+  n=0
+  until snap install microceph --revision="$MICROCEPH_REVISION"; do
+    n=$((n + 1))
+    [ "$n" -ge 5 ] && fail "could not install microceph revision $MICROCEPH_REVISION. This VM's first boot needs the snap store; see images/ceph/Vmfile for why the snap is not in the image."
+    echo "==> attempt $n failed, retrying in $((n * 15))s"
+    sleep $((n * 15))
+  done
+fi
+GOT_REV=$(snap list microceph | awk 'NR==2{print $3}')
+[ "$GOT_REV" = "$MICROCEPH_REVISION" ] || fail "microceph installed as revision $GOT_REV, expected $MICROCEPH_REVISION"
+
+# --------------------------------------------------------------------------
+#  3. The refresh hold, before the cluster exists
+# --------------------------------------------------------------------------
+snap refresh --hold microceph >/dev/null 2>&1 || snap refresh --hold=forever microceph >/dev/null 2>&1 || true
+if snap refresh --time 2>/dev/null | grep -qi hold; then
+  echo "==> snap refreshes are held"
+else
+  echo "==> WARNING: could not confirm a refresh hold; an auto-refresh during"
+  echo "    bootstrap has torn a cluster down before. Continuing."
+fi
+
+# The cluster and the node's tools must be the same release; the image checked
+# the apt side at build time, and this is the snap side, on the real thing.
+GOT_SNAP_CEPH=$(microceph.ceph --version 2>/dev/null | awk '{print $3}')
+[ "$GOT_SNAP_CEPH" = "$CEPH_RELEASE_PINNED" ] \
+  || fail "revision $MICROCEPH_REVISION carries Ceph $GOT_SNAP_CEPH, the image was built for $CEPH_RELEASE_PINNED"
+echo "==> microceph revision $GOT_REV, Ceph $GOT_SNAP_CEPH"
+
+# --------------------------------------------------------------------------
+#  1. The address the monitor will own
+# --------------------------------------------------------------------------
+if [ -z "$CEPH_MON_IP" ]; then
+  CEPH_MON_IP=$(ip -4 -json route get 1.1.1.1 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["prefsrc"])' 2>/dev/null)
+fi
+[ -n "$CEPH_MON_IP" ] || fail "no IPv4 address to put the monitor on. Set CEPH_MON_IP in $STATE/defaults through cloud-init."
+echo "==> monitor address: $CEPH_MON_IP"
+
+# A monitor binds to the address it was bootstrapped with, every boot, and
+# exits with errno 99 ("cannot assign requested address") when that address is
+# not on the host. A DHCP lease that comes back different is enough. Anchoring
+# it on the loopback as a /32 makes the bind always succeed; it does NOT make a
+# changed address reachable from outside, which is why a storage appliance
+# wants a reservation or a static address. Said again in the summary below.
+cat > /etc/systemd/system/ceph-mon-address.service <<UNIT
+[Unit]
+Description=Keep the address this Ceph monitor was bootstrapped on bindable
+Before=snap.microceph.mon.service
+DefaultDependencies=no
+After=network-pre.target
+Wants=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'ip addr show dev lo | grep -q "$CEPH_MON_IP/32" || ip addr add $CEPH_MON_IP/32 dev lo'
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now ceph-mon-address.service || fail "could not anchor $CEPH_MON_IP on lo"
+
+# --------------------------------------------------------------------------
+#  Bootstrap
+# --------------------------------------------------------------------------
+echo "==> microceph cluster bootstrap"
+microceph cluster bootstrap --mon-ip "$CEPH_MON_IP" \
+  || fail "microceph cluster bootstrap failed (see $LOG)"
+
+# --------------------------------------------------------------------------
+#  Storage
+# --------------------------------------------------------------------------
+if [ -n "$CEPH_OSD_DEVICES" ]; then
+  for dev in $CEPH_OSD_DEVICES; do
+    [ -b "$dev" ] || fail "CEPH_OSD_DEVICES names $dev, which is not a block device"
+    echo "==> microceph disk add $dev"
+    microceph disk add "$dev" --wipe || fail "could not add $dev as an OSD"
+  done
+else
+  echo "==> microceph disk add loop,${CEPH_OSD_LOOP_SIZE_GB}G,${CEPH_OSD_LOOP_COUNT}"
+  echo "    (loop FILES on this VM's root filesystem: a demonstration cluster."
+  echo "     Pass CEPH_OSD_DEVICES for real devices.)"
+  microceph disk add "loop,${CEPH_OSD_LOOP_SIZE_GB}G,${CEPH_OSD_LOOP_COUNT}" \
+    || fail "could not create the loop OSDs"
+fi
+
+# --------------------------------------------------------------------------
+#  RGW: the S3 endpoint `backend: cephRgw` talks to
+# --------------------------------------------------------------------------
+echo "==> microceph enable rgw --port $CEPH_RGW_PORT"
+microceph enable rgw --port "$CEPH_RGW_PORT" || fail "could not enable RGW"
+
+# --------------------------------------------------------------------------
+#  4. Wait for the cluster, rather than assume it
+# --------------------------------------------------------------------------
+echo "==> waiting for the cluster to report a usable state"
+OK=no
+for _ in $(seq 1 60); do
+  H=$(microceph.ceph health 2>/dev/null | head -1)
+  case "$H" in
+    HEALTH_OK*) OK=yes; break ;;
+    # A one-host cluster is legitimately WARN while it settles; the OSDs being
+    # up and in is what this actually needs.
+    HEALTH_WARN*)
+      UP=$(microceph.ceph osd stat --format json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["num_up_osds"], d["num_in_osds"])' 2>/dev/null)
+      set -- ${UP:-0 0}
+      if [ "${1:-0}" -ge 1 ] && [ "${2:-0}" -ge 1 ]; then OK=warn; break; fi
+      ;;
+  esac
+  sleep 10
+done
+[ "$OK" = no ] && fail "the cluster never came up. \`microceph.ceph -s\` says: $(microceph.ceph -s 2>&1 | head -20)"
+echo "==> cluster state: $(microceph.ceph health 2>/dev/null | head -1) (OSDs up and in)"
+
+# RGW answers before its pools exist, so the S3 endpoint is probed, not assumed.
+RGW_OK=no
+for _ in $(seq 1 30); do
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://$CEPH_MON_IP:$CEPH_RGW_PORT/" 2>/dev/null)
+  # An unsigned request to an S3 endpoint is answered, not ignored: anything
+  # that is an HTTP status at all proves RGW is listening and serving.
+  case "$CODE" in 2??|3??|4??) RGW_OK=$CODE; break ;; esac
+  sleep 5
+done
+[ "$RGW_OK" = no ] && fail "RGW is not answering on port $CEPH_RGW_PORT"
+echo "==> RGW answers on http://$CEPH_MON_IP:$CEPH_RGW_PORT/ (HTTP $RGW_OK to an unsigned request)"
+
+# --------------------------------------------------------------------------
+#  What a delonix node needs
+# --------------------------------------------------------------------------
+# `radosgw-admin` authenticates as `client.admin` from a keyring and finds the
+# monitors through ceph.conf. The snap keeps both under its own tree, confined;
+# the unconfined apt tools read /etc/ceph. Both are wanted: this VM's own
+# checks use /etc/ceph, and the bundle is the copy for the node.
+SNAPCONF=/var/snap/microceph/current/conf
+install -d -m 0755 /etc/ceph
+install -m 0644 "$SNAPCONF/ceph.conf" /etc/ceph/ceph.conf \
+  || fail "microceph left no ceph.conf at $SNAPCONF"
+install -m 0600 "$SNAPCONF/ceph.client.admin.keyring" /etc/ceph/ceph.client.admin.keyring \
+  || fail "microceph left no admin keyring at $SNAPCONF"
+
+BUNDLE=/root/ceph-node-bundle
+install -d -m 0700 "$BUNDLE"
+install -m 0644 /etc/ceph/ceph.conf "$BUNDLE/ceph.conf"
+install -m 0600 /etc/ceph/ceph.client.admin.keyring "$BUNDLE/ceph.client.admin.keyring"
+FSID=$(microceph.ceph fsid 2>/dev/null)
+cat > "$BUNDLE/README" <<BUNDLEREADME
+This cluster's admin credentials. Treat the keyring as a secret: it is full
+administrative access to every pool, every CephFS and every S3 identity here.
+
+Put them on the delonix node that will run `kind: Bucket` with
+\`backend: cephRgw\`:
+
+    sudo apt-get install -y ceph-common
+    sudo install -d -m 0755 /etc/ceph
+    sudo install -m 0644 ceph.conf                 /etc/ceph/ceph.conf
+    sudo install -m 0600 ceph.client.admin.keyring /etc/ceph/ceph.client.admin.keyring
+    radosgw-admin user list        # proves the node can drive this cluster
+
+fsid:         $FSID
+monitor:      $CEPH_MON_IP
+S3 endpoint:  http://$CEPH_MON_IP:$CEPH_RGW_PORT
+Ceph release: $(ceph --version 2>/dev/null | awk '{print $3}')
+
+The Bucket's own S3 credentials are NOT here and are not meant to be: that
+backend has delonix create the S3 identity itself, with \`radosgw-admin\`.
+BUNDLEREADME
+chmod 600 "$BUNDLE/README"
+
+# --------------------------------------------------------------------------
+#  Record and report
+# --------------------------------------------------------------------------
+install -d -m 0755 "$STATE"
+cat > "$STATE/cluster.json" <<JSON
+{
+  "fsid": "$FSID",
+  "mon_ip": "$CEPH_MON_IP",
+  "s3_endpoint": "http://$CEPH_MON_IP:$CEPH_RGW_PORT",
+  "health": "$(microceph.ceph health 2>/dev/null | head -1)",
+  "osd_layout": "$([ -n "$CEPH_OSD_DEVICES" ] && echo "$CEPH_OSD_DEVICES" || echo "${CEPH_OSD_LOOP_COUNT} loop file(s) of ${CEPH_OSD_LOOP_SIZE_GB} GiB")",
+  "bootstrapped_at": "$(date -Is)"
+}
+JSON
+touch "$STATE/initialised"
+
+cat <<SUMMARY | tee /dev/console
+DELONIX-CEPH-FIRSTBOOT-OK
+  fsid          $FSID
+  monitor       $CEPH_MON_IP (anchored on lo by ceph-mon-address.service)
+  S3 endpoint   http://$CEPH_MON_IP:$CEPH_RGW_PORT
+  node bundle   $BUNDLE  (ceph.conf + client.admin keyring, mode 600)
+  health        $(microceph.ceph health 2>/dev/null | head -1)
+
+  This monitor owns $CEPH_MON_IP for the life of the cluster. Give this VM a
+  DHCP reservation or a static address: a new lease does not move the monitor,
+  and clients would keep asking the old address.
+SUMMARY

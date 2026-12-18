@@ -364,6 +364,34 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // than a silent move.
         // `reclaimPolicy` is a label too: it changes what a later `--prune`
         // does, never the data.
+        // ADR-0137: every reconciled field of a Pipeline is bookkeeping on the
+        // record — there is no live process to reconfigure, because a run is
+        // short-lived by design (the daemonless guardrail, objection 1). Without
+        // this arm the Kind would be create-only in SILENCE, which is the defect
+        // `kind: Node` had and the parity test could not see. `interval` (F3)
+        // rewrites the timer's unit, which systemd reloads; still nothing
+        // resident to restart.
+        k::PIPELINE => &["mode", "proposeTo", "steps", "interval"],
+        // ADR-0141. Every reconciled field of a ComputePlacement is bookkeeping
+        // on the record for the same reason as a Pipeline's: the Kind decides
+        // and never creates (D1(a)), so there is nothing live anywhere for a
+        // changed field to reconfigure. An edited destination list or latency
+        // budget is answered by re-measuring at the next apply — from F3 on —
+        // and in F1 by rewriting the record. Without this arm the Kind would be
+        // create-only in SILENCE, which the parity test is there to catch.
+        //
+        // The names are the RECORD's compared fields
+        // (`RECONCILED_COMPUTE_PLACEMENT_FIELDS`), not the spec's blocks — a hot
+        // field has to be one of the compared ones or nothing ever reports it as
+        // changed, which `hot_fields_are_a_subset_of_the_compared` refuses.
+        //
+        // `targetKind` and `targetRef` are NOT hot. They name the resource the
+        // decision was made ABOUT; pointing them somewhere else makes the
+        // evidence in the record evidence about a different resource, with its
+        // own CPU and memory request, so a headroom reading taken for the old
+        // one would be reported as if it answered the new one. That is a
+        // `Replace`, and D9 is the text it has to print.
+        k::COMPUTE_PLACEMENT => &["strategy", "destinations", "headroom", "residency"],
         k::VOLUME => &["quota", "alertPct", "reclaimPolicy", "labels"],
         // `objectstorage::converge_doc` re-materializes WHOLE, so the fields
         // that are bookkeeping on the record — the endpoint a consumer reads,
@@ -406,10 +434,11 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         k::SYSTEM_CONTAINER => &["memory", "swap", "cores"],
         // The only things about a VM that change without recreating it: its
         // labels and its declared login reference, both bookkeeping on the
-        // record. Every other compared field
+        // record, and its published ports, recorded at once and published
+        // from the next boot (ADR-0130 D1). Every other compared field
         // defines the machine, and stays a refused `Replace` — which discards
         // the disk.
-        k::VM => &["labels", "credentials"],
+        k::VM => &["labels", "credentials", "ports"],
         k::NETWORK => &["peers", "labels"],
         // Fetching a ref destroys nothing — an image is shared cache, so its
         // whole comparable surface converges without recreating anything.
@@ -855,10 +884,17 @@ pub fn plan_with_facts(
         // Owned by another stack: refuse before computing anything. Two stacks
         // converging the same resource would flap it between two shapes on
         // every apply, and neither owner would understand why.
+        //
+        // The reason does NOT name the other stack (ADR-0022): the node-scoped
+        // Kinds share one registry, so a platform that runs one stack per tenant
+        // over this engine would hand tenant B the name tenant A chose. What the
+        // reader has to do about it is pick another name, and that does not need
+        // the holder's name. The name stays in `owner`, which is the structured
+        // field the owning caller reads, not the sentence the refusal prints.
         if let Some(owner) = &a.owner {
             if owner != stack {
                 let mut c = Change::new(&d.kind, &d.name, Action::Conflict)
-                    .with_reason(format!("owned by stack '{owner}'"));
+                    .with_reason("the name is taken by another stack".to_string());
                 c.owner = Some(owner.clone());
                 out.push(c);
                 continue;
@@ -1453,15 +1489,30 @@ mod tests {
     }
 
     /// Two stacks converging the same resource would flap it on every apply.
+    ///
+    /// The holder's name is in `owner` and NOT in the reason (ADR-0022): the
+    /// probe name is deliberately one that cannot appear by accident, because
+    /// the sentence itself ends in «another stack» and a shorter name like
+    /// `other` is a substring of it — the assertion would pass on a reason that
+    /// still leaked.
     #[test]
     fn a_resource_of_another_stack_is_a_conflict_and_never_touched() {
         let p = plan(
             &[desired("web", &[("image", "nginx:1.27")])],
-            &[actual("web", &[("image", "nginx:1.24")], Some("other"))],
+            &[actual(
+                "web",
+                &[("image", "nginx:1.24")],
+                Some("pilha-alheia"),
+            )],
             "s",
         );
         assert_eq!(p[0].action, Action::Conflict);
-        assert!(p[0].reason.as_deref().unwrap().contains("other"));
+        let reason = p[0].reason.as_deref().unwrap();
+        assert!(
+            !reason.contains("pilha-alheia"),
+            "the refusal names the other tenant's stack: {reason}"
+        );
+        assert_eq!(p[0].owner.as_deref(), Some("pilha-alheia"));
         assert!(
             p[0].diffs.is_empty(),
             "a conflict must not even compute a diff — there is nothing to offer"
@@ -1654,12 +1705,13 @@ mod tests {
         }
     }
 
-    /// A VM's hot fields are bookkeeping on its record — `labels` and the
-    /// declared login reference (ADR-0048 D4) — and nothing that defines the
-    /// machine: everything else stays a refused `Replace`.
+    /// A VM's hot fields are bookkeeping on its record — `labels`, the
+    /// declared login reference (ADR-0048 D4) and the published ports, which
+    /// take effect at the next boot (ADR-0130 D1) — and nothing that defines
+    /// the machine: everything else stays a refused `Replace`.
     #[test]
     fn only_bookkeeping_changes_a_vm_without_recreating_it() {
-        assert_eq!(hot_fields(k::VM), ["labels", "credentials"]);
+        assert_eq!(hot_fields(k::VM), ["labels", "credentials", "ports"]);
         assert!(hot_fields(k::NETWORK).contains(&"labels"));
         assert!(hot_fields(k::VOLUME).contains(&"labels"));
     }

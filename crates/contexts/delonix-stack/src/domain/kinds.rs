@@ -160,6 +160,16 @@ pub const STACK: &str = "Stack";
 /// repository, a ref and a path, applied by a short-lived pass — never a
 /// resident process.
 pub const GITOPS_SOURCE: &str = "GitOpsSource";
+/// CI that runs inside the engine (ADR-0137): a source, a graph of steps that
+/// each lower to a `kind: Job`, and a proposal to a `GitOpsSource`. It NEVER
+/// applies — D1 — so a document with no `propose` is refused at apply time.
+pub const PIPELINE: &str = "Pipeline";
+/// Where a resource CAN run (ADR-0141): the destinations the operator already
+/// authorized, a residency policy, a measured latency budget and an origin to
+/// measure it from. It DECIDES and never CREATES — D1(a) — so the record is a
+/// recommendation with its evidence, and a document carrying `create:` or
+/// `actuate:` is refused by name.
+pub const COMPUTE_PLACEMENT: &str = "ComputePlacement";
 /// The three Kinds a `Workload` becomes, in the slash spelling `lowers_to`
 /// splits on. A `const` and not a literal for the same reason as the names it
 /// joins: it stopped being true the moment `Vm` was renamed, and only a test
@@ -332,7 +342,7 @@ pub enum ReplaceLoss {
     /// A recreate rebuilds the resource from its document, so `--replace all`
     /// authorises it. Measured on the table itself by
     /// `every_kind_with_a_teardown_has_answered_what_it_destroys`: fourteen of
-    /// the eighteen Kinds that tear down, plus the sixteen that never do.
+    /// the nineteen Kinds that tear down, plus the sixteen that never do.
     Rebuilt,
     /// EVERY `Replace` of this Kind destroys bytes nobody can rebuild. The text
     /// is the object of «does not authorise destroying …» in the refusal.
@@ -343,6 +353,24 @@ pub enum ReplaceLoss {
     /// `Replace` IS a re-point now — but if `labels` ever becomes compared,
     /// changing it must stay covered by `all` with no second decision.
     WhenPlanned(&'static str),
+}
+
+/// Whether applying the same document twice leaves the same state — the
+/// precondition ADR-0134 puts on running a Kind's documents concurrently.
+///
+/// An enum and not a `bool`, deliberately: `false` would read «shown NOT to be
+/// idempotent» when what every row can honestly say today is «nobody measured
+/// it». O-F4 is where a Kind earns `Measured`, by the gate that applies the
+/// same documents twice and compares the state; the text is that evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Idempotency {
+    /// Not measured. The safe answer, and the only one a Kind can give without
+    /// a measurement behind it.
+    Unproven,
+    /// Measured: the same documents applied twice produce the same state. The
+    /// text names the measurement (the test or the run), so the claim can be
+    /// re-checked rather than believed.
+    Measured(&'static str),
 }
 
 /// Everything the rest of the code asks about a Kind.
@@ -400,6 +428,15 @@ pub struct KindFacts {
     pub presence: Presence,
     /// What a `Replace` of this Kind destroys for good (ADR-0120 D4).
     pub replace_loss: ReplaceLoss,
+    /// The apply may run this Kind's documents concurrently (ADR-0134): the
+    /// documents of one row in parallel, the rows strictly in order. `false`
+    /// on every row until O-F4, so a Kind is sequential until someone proves
+    /// it need not be — and a Kind added later is not parallel by accident.
+    /// `true` requires `idempotency: Measured`, and
+    /// [`parallel_without_idempotency`] is the gate that says so by name.
+    pub parallel_within_kind: bool,
+    /// Whether applying the same document twice leaves the same state.
+    pub idempotency: Idempotency,
 }
 
 /// The table. Rows are in APPLY ORDER for everything with `in_stack: true` —
@@ -426,6 +463,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: SECRET,
@@ -445,6 +484,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0086 D3 / ADR-0090: the ConfigMap-shaped sibling of `Secret`, now
@@ -475,6 +516,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: NETWORK,
@@ -490,6 +533,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: NETWORK_ROUTE,
@@ -505,6 +550,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: NETWORK_ZONE,
@@ -527,6 +574,8 @@ const FACTS: &[KindFacts] = &[
         // `/cluster/sdn/*`, not a local resource.
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0067. BEFORE `Volume`: a volume with `spec.pool` is allocated in
@@ -551,6 +600,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: VOLUME,
@@ -568,6 +619,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::PerDocument,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Always("the data in a volume"),
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: OBJECT_STORAGE,
@@ -587,6 +640,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: IMAGE,
@@ -604,6 +659,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: APP,
@@ -624,6 +681,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: VM,
@@ -639,6 +698,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Always("a VM's disk"),
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: SYSTEM_CONTAINER,
@@ -663,6 +724,8 @@ const FACTS: &[KindFacts] = &[
         // IS is read back from the provider.
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Always("a container's volume"),
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: CONTAINER,
@@ -683,6 +746,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: POD,
@@ -698,6 +763,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::Derived,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0086 D3/D5d, ADR-0090. LIVE: a convergent declarative snapshot of a
@@ -726,6 +793,8 @@ const FACTS: &[KindFacts] = &[
         // same shape `IPAddress` keeps beside the IPAM ledger.
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::WhenPlanned("a backup"),
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0032: a selector-matched set, DNS round-robin, no VIP. Placed
@@ -746,6 +815,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: INGRESS,
@@ -761,6 +832,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Declarative,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: FIREWALL_POLICY,
@@ -776,6 +849,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Declarative,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: NETWORK_ACCESS_RULE,
@@ -794,6 +869,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Declarative,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: NETWORK_GATEWAY,
@@ -821,6 +898,8 @@ const FACTS: &[KindFacts] = &[
         // on a target container.
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0046 D3: a reservation ledger routes claim addresses from. It sits
@@ -839,6 +918,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0086 D3/D4c, ADR-0090: a declarative claim of ONE address from the
@@ -866,6 +947,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: HTTP_ROUTE,
@@ -881,6 +964,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Declarative,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: GATEWAY,
@@ -896,6 +981,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0101 (A6). This node as a declarative resource — its placement labels,
@@ -924,6 +1011,38 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
+    },
+    KindFacts {
+        // ADR-0137. Applied after `Secret` and `RuntimePolicy` (it NAMES both:
+        // the forge token and the ceiling its `admit` step checks against) and
+        // before `GitOpsSource`, which is what applies what a run proposes. A
+        // Pipeline whose token and ceiling are not yet written applies green and
+        // fails on its first run, which is the ordering defect this row avoids.
+        kind: PIPELINE,
+        plural: "pipelines",
+        // No shortname: `pl` collides with `Pod` and with `NetworkPolicy`, and
+        // the module keeps them sparse on purpose.
+        short: &[],
+        api_version: "core.delonix.io/v1beta1",
+        domain: Domain::Composition,
+        form: Form::Primary,
+        in_stack: true,
+        stack_group: "pipelines",
+        converges: true,
+        teardown: true,
+        // Two namespaces may each name their pipeline `web`.
+        namespaced: Namespaced::Always,
+        presence: Presence::Registry,
+        // ADR-0137 D7: a `Replace` destroys the run history and nothing else.
+        // The step cache is NOT in this text — an ADR-0122 entry is
+        // content-addressed and shared by whatever builds the same step, so it
+        // is not this Kind's to lose, and the next run after a Replace is as
+        // fast as the last.
+        replace_loss: ReplaceLoss::Always("the run history"),
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0021. LAST in apply order, after everything it could pull: the
@@ -946,9 +1065,66 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::Registry,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     // --- Not resources of the stack: they become one of the above, or are not
     // local resources at all. ---
+    KindFacts {
+        // ADR-0141. `in_stack: true` and a `LAYERS` row, because F1's whole
+        // claim is that the document APPLIES: a `ComputePlacement` is written,
+        // read back and decides nothing. The alternative, `in_stack: false`
+        // like `Environment` and `KubernetesCluster`, was measured and refused
+        // — `apply` ignores such a document with a warning (stack.rs), so the
+        // ONE verb the ADR promises would not reach the Kind.
+        //
+        // Ordered LAST of the stack layers, after `GitOpsSource`: it names a
+        // target manifest and a set of destinations, and depends on nothing in
+        // the manifest that declares it. Nothing below it depends on it either
+        // — by D1(a) nothing is ever created from what it decides — so its
+        // position is the one place a new layer cannot reorder an old one.
+        kind: COMPUTE_PLACEMENT,
+        plural: "computeplacements",
+        // `cp` is the shell's copy and `pl` is already refused on `Pipeline`
+        // for colliding; `cpl` reads as neither. Kept sparse on purpose.
+        short: &["cpl"],
+        api_version: "compute.delonix.io/v1beta1",
+        // `v1beta1` and NOT `v1alpha1`, though F1 ships the Kind with no
+        // evaluation and its spec is still answerable by F2/F3/F4. The catalog
+        // leaves no choice: ADR-0086 D5 made `v1alpha1` the name of the
+        // PRE-catalog spelling, and `convert_api_version` rewrites
+        // `compute.delonix.io/v1alpha1` to `compute.delonix.io/v1beta1` for
+        // every Kind in the nine original domain groups. A Kind born at
+        // `v1alpha1` in `compute` is indistinguishable from a legacy file, so it
+        // loaded with a deprecation WARNING and then failed as an unknown
+        // apiVersion — measured 2026-12-14 against the real binary. A new
+        // alpha-level Kind would need its own group, which ADR-0086 D6 reserves
+        // for providers.
+        domain: Domain::Composition,
+        form: Form::Primary,
+        in_stack: true,
+        stack_group: "computePlacements",
+        // It converges on nothing it does not own: an apply writes the record
+        // and validates it. From F2 on, a re-apply re-measures — which is still
+        // convergence toward the document, not toward a destination.
+        converges: true,
+        teardown: true,
+        // `Namespaced::Never`: the destinations are this operator's own
+        // kubeconfig contexts. Two namespaces naming the same context would be
+        // making the same statement about the same places, and a placement
+        // scoped per namespace would invite a tenant to read a context list it
+        // was never shown.
+        namespaced: Namespaced::Never,
+        presence: Presence::Registry,
+        // ADR-0141 D9. A `Replace` throws away the measurements the previous
+        // decision rested on, and measurements are the only thing in the record
+        // that cannot be recomputed from the document. The destinations and the
+        // policy come straight back from the manifest; the p95 samples and the
+        // headroom readings were taken at a moment that has passed.
+        replace_loss: ReplaceLoss::Always("the measured evidence behind a past decision"),
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
+    },
     KindFacts {
         // Deprecated by ADR-0123 (it was ADR-0086 D4's service Kind): a `Pod`
         // with `replicas` says the same. Still lowers at load into its
@@ -968,6 +1144,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::NotObservable,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // ADR-0086 D3: run-to-completion. Lowers to one `Pod` (`cmd::job`), so
@@ -986,6 +1164,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::NotObservable,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: WORKLOAD,
@@ -1002,6 +1182,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::NotObservable,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: DEPENDENCY,
@@ -1020,6 +1202,8 @@ const FACTS: &[KindFacts] = &[
         // rather than called unsupported.
         presence: Presence::Declarative,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: STACK,
@@ -1036,6 +1220,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Always,
         presence: Presence::NotObservable,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         // Where `app deploy` sends an application. A sibling of `CLUSTER`
@@ -1066,6 +1252,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::NotObservable,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
     KindFacts {
         kind: CLUSTER,
@@ -1091,6 +1279,8 @@ const FACTS: &[KindFacts] = &[
         namespaced: Namespaced::Never,
         presence: Presence::NotObservable,
         replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
     },
 ];
 
@@ -1293,8 +1483,91 @@ pub fn domain_label(kind: &str) -> &'static str {
     facts(kind).map(|f| f.domain.label()).unwrap_or("-")
 }
 
+/// Whether the apply may run this Kind's documents concurrently (ADR-0134).
+/// `false` for a Kind this engine does not know.
+pub fn parallel_within_kind(kind: &str) -> bool {
+    facts(kind).is_some_and(|f| f.parallel_within_kind)
+}
+
+/// ADR-0134 O-F2's gate: the Kinds declared `parallel_within_kind` whose apply
+/// is not `Measured` idempotent, by name. Parallelism multiplies work that
+/// repeats — an `Image` with `spec.build` would build once per concurrent
+/// document — so the pair is a rule of the table, not a sentence in an ADR.
+/// Pure over any rows, so a test can show it firing on a row the real table
+/// does not have yet.
+pub fn parallel_without_idempotency<'a>(
+    rows: impl IntoIterator<Item = &'a KindFacts>,
+) -> Vec<&'static str> {
+    rows.into_iter()
+        .filter(|f| f.parallel_within_kind && !matches!(f.idempotency, Idempotency::Measured(_)))
+        .map(|f| f.kind)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// ADR-0134 O-F2: no Kind of the real table is parallel without a measured
+    /// idempotency. Today none is parallel at all — O-F4 is the slice that
+    /// turns on `Volume`, `Network`, `Secret` and `Config` (O4), each with the
+    /// measurement that earns it.
+    #[test]
+    fn no_kind_is_parallel_without_measured_idempotency() {
+        assert_eq!(
+            parallel_without_idempotency(all()),
+            Vec::<&str>::new(),
+            "a Kind is `parallel_within_kind` without `Idempotency::Measured` — \
+             measure it (the same documents applied twice, the same state) or \
+             keep it sequential"
+        );
+        let parallel: Vec<&str> = all()
+            .filter(|f| f.parallel_within_kind)
+            .map(|f| f.kind)
+            .collect();
+        assert_eq!(
+            parallel,
+            Vec::<&str>::new(),
+            "a Kind became parallel: ADR-0134 O-F4 is where that happens, with \
+             the barrier of O-F3 already in place"
+        );
+    }
+
+    /// The gate fires, and names the Kind: a row declared parallel without a
+    /// measurement is caught; the same row with one is not.
+    #[test]
+    fn the_parallel_gate_names_the_kind_that_is_not_measured() {
+        let mut row = *facts(VOLUME).unwrap();
+        row.parallel_within_kind = true;
+        row.idempotency = Idempotency::Unproven;
+        let sequential = *facts(NETWORK).unwrap();
+        assert_eq!(
+            parallel_without_idempotency([&row, &sequential]),
+            vec!["Volume"]
+        );
+
+        row.idempotency = Idempotency::Measured("applied twice, same state");
+        assert!(parallel_without_idempotency([&row]).is_empty());
+        assert!(
+            !parallel_within_kind("Volume"),
+            "the real table is untouched"
+        );
+        assert!(!parallel_within_kind("NoSuchKind"));
+    }
+
+    /// A `Measured` claim names its evidence: an empty text is a claim nobody
+    /// can re-check.
+    #[test]
+    fn a_measured_idempotency_names_its_evidence() {
+        for f in all() {
+            if let Idempotency::Measured(why) = f.idempotency {
+                assert!(
+                    !why.trim().is_empty(),
+                    "{}: Measured with no evidence",
+                    f.kind
+                );
+            }
+        }
+    }
 
     /// The compiler already forces every Kind to ANSWER the `replace_loss`
     /// question — a row that omits the field does not build. What it cannot force
@@ -1319,7 +1592,26 @@ mod tests {
             .collect();
         assert_eq!(
             declared,
-            vec!["Volume", "VirtualMachine", "SystemContainer", "Snapshot"],
+            vec![
+                "Volume",
+                "VirtualMachine",
+                "SystemContainer",
+                "Snapshot",
+                // ADR-0137 D7: a `Replace` of a Pipeline destroys its run
+                // history, which nothing rebuilds from the document. The step
+                // cache is deliberately NOT in that text — an ADR-0122 entry is
+                // content-addressed and shared, so it is not this Kind's to
+                // lose. Named in ADR-0120's addendum of 2026-12-14, which is
+                // what this assertion asks for.
+                "Pipeline",
+                // ADR-0141 D9: a `Replace` throws away the measurements the
+                // previous decision rested on. Everything else in the record —
+                // the destinations, the residency policy, the latency budget —
+                // comes straight back from the manifest; a p95 over a window
+                // that has passed does not. Named in ADR-0120's addendum of
+                // 2026-12-14, which is what this assertion asks for.
+                "ComputePlacement",
+            ],
             "the set of Kinds whose `Replace` destroys unrebuildable data changed. \
              If a Kind was ADDED here, ADR-0120 D4's scope paragraph names the set \
              and has to name it too. If one was REMOVED, say what measurement \
@@ -1347,7 +1639,9 @@ mod tests {
                 (t, r)
             }
         });
-        assert_eq!((with_teardown, rebuilt), (18, 14));
+        // 19 tear down since `Pipeline` (ADR-0137); 14 of them rebuild, which is
+        // the number that did NOT move — the new Kind declares a real loss.
+        assert_eq!((with_teardown, rebuilt), (20, 14));
     }
 
     /// `ReplaceLoss::Always`/`WhenPlanned` carry the object of «does not authorise

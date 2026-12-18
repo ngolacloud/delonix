@@ -15,6 +15,9 @@ use std::time::Duration;
 pub mod capabilities;
 pub mod cdi;
 mod error;
+pub mod finops;
+pub mod finops_advice;
+pub mod finops_reclaim;
 pub mod launch_spec;
 pub mod pressure;
 pub mod provider_report;
@@ -11180,6 +11183,32 @@ pub struct ExecOverrides<'a> {
     /// step fails. Redirecting inside the `RUN`'s shell instead would write a
     /// file into the rootfs being built, which is part of the image.
     pub output_fd: Option<i32>,
+    /// The exec'd command reads `/dev/null` instead of the caller's stdin —
+    /// `container exec` without `-i`, as docker and podman do. `false` keeps
+    /// the inherited stdin, which every other caller needs or never reads: the
+    /// kind-mode `kubectl` relay reads a piped manifest through it. Ignored
+    /// with a pty, whose slave is the command's stdin.
+    pub stdin_null: bool,
+}
+
+/// Points fd 0 at `/dev/null`, for a forked child about to exec — what
+/// [`ExecOverrides::stdin_null`] asks. A failed open keeps the inherited stdin,
+/// as the `exec -d` redirect does.
+fn stdin_to_devnull() {
+    if let Ok(devnull) = open(
+        "/dev/null",
+        OFlag::O_RDONLY | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    ) {
+        // SAFETY: `devnull` is the fd just opened; `dup2` onto 0 is valid and
+        // `devnull` is closed once when it is not 0 itself.
+        unsafe {
+            libc::dup2(devnull, 0);
+            if devnull > 0 {
+                libc::close(devnull);
+            }
+        }
+    }
 }
 
 pub fn exec(container: &Container, argv: &[String], tty: bool) -> Result<i32> {
@@ -11440,6 +11469,13 @@ pub fn exec_with(
                                 }
                             }
                         }
+                    }
+                    // `stdin_null`: an `exec` without `-i` reads nothing from the
+                    // operator. Without it the command inherited the terminal, so
+                    // `exec c cat` waited on the keyboard and a piped stdin was
+                    // consumed by a command that was never asked to read it.
+                    if overrides.stdin_null && pty_sock.is_none() {
+                        stdin_to_devnull();
                     }
                     // `output_fd`: the caller's pipe as this command's stdout and
                     // stderr. The pipe's own fd is O_CLOEXEC, so only the two
@@ -13552,8 +13588,8 @@ pub fn live_cgroup(container: &Container) -> String {
 
 /// Whether the kernel enforces this container's recorded limits
 /// (`memory_max`, `cpus`, `pids`): `Some(true)` when its init runs in a cgroup
-/// leaf of its own, `Some(false)` when it stayed in the caller's cgroup,
-/// `None` when it is not running (nothing to ask the kernel).
+/// leaf of its own, or below one, `Some(false)` when it stayed in the caller's
+/// cgroup, `None` when it is not running (nothing to ask the kernel).
 ///
 /// BUG FIXED HERE: without cgroup delegation `run` warns once that the limits
 /// are NOT enforced and goes on, and the record keeps the requested values,
@@ -13565,7 +13601,25 @@ pub fn limits_enforced(container: &Container) -> Option<bool> {
     if !container.is_live() {
         return None;
     }
-    Some(is_own_leaf(&live_cgroup(container), &container.id))
+    Some(limits_enforced_at(&live_cgroup(container), &container.id))
+}
+
+/// The path half of [`limits_enforced`], pure so it can be tested without a
+/// kernel: whether `live` (the init's cgroup) is this container's own leaf or
+/// sits below it.
+///
+/// The knobs are written on the leaf, and cgroup v2 limits are hierarchical:
+/// `memory.max`, `cpu.max` and `pids.max` on `…/dlx-<id>` hold every process
+/// in its subtree. So the question is the one [`accounting_cgroup`] already
+/// answers, not «is the init's own cgroup the leaf».
+///
+/// BUG FIXED HERE: the check asked [`is_own_leaf`] of the init's cgroup, and a
+/// container running systemd — `kind` nodes, this engine's `SystemContainer` —
+/// moves its init into `…/dlx-<id>/init.scope`, so `container inspect` said
+/// `limits_enforced: false` for a container the kernel was capping. Same root
+/// cause as the 0,25 % CPU reading of ADR-0129 F1.
+fn limits_enforced_at(live: &str, id: &str) -> bool {
+    is_own_leaf(&accounting_cgroup_path(live, id), id)
 }
 
 /// The leaf names the engine gives a container's cgroup: `delonix-<id>` (root
@@ -13601,11 +13655,57 @@ pub struct ContainerUsage {
     pub io_write_bytes: Option<u64>,
 }
 
+/// The cgroup a container's CONSUMPTION is read from, which is not always the
+/// cgroup its init process sits in.
+///
+/// [`live_cgroup`] answers «where is the init», and that is the right question
+/// whenever something has to reach the PROCESS: a freeze, a signal, an exec.
+/// It is the wrong question for accounting as soon as the container runs a
+/// cgroup manager of its own — and, for the same reason, the wrong question
+/// for a hierarchical cgroup KNOB, which governs the subtree it is written on
+/// and therefore belongs on the container's own leaf (see `regulate::sample`). systemd moves its init into `init.scope` and puts every
+/// unit in sibling cgroups, so `cpu.stat` read at the init's own cgroup counts
+/// pid 1 and nothing else — and `kind` nodes, and this engine's own
+/// `SystemContainer`, are exactly that shape.
+///
+/// BUG FIXED HERE (measured 2026-12-13, this node's `kindest/node:v1.37.0`):
+/// `…/dlx-<id>/init.scope/cpu.stat` said 6 s of CPU and 18 MiB of memory where
+/// the container's own leaf `…/dlx-<id>` said 2 474 s and 920 MiB — **0,25 %
+/// of the CPU and 2 % of the memory**. A meter that wrong is worse than no
+/// meter, because a ceiling would be set from it. cgroup v2 aggregates a whole
+/// subtree into its root, so reading the container's OWN leaf is both correct
+/// and recursive: it is the init's cgroup for a plain container (nothing to
+/// walk) and the parent of `init.scope` for a systemd one.
+pub fn accounting_cgroup(container: &Container) -> String {
+    accounting_cgroup_path(&live_cgroup(container), &container.id)
+}
+
+/// The path half of [`accounting_cgroup`], pure so it can be tested without a
+/// kernel: walks up from `live` to the nearest ancestor that is this
+/// container's own leaf, and returns `live` unchanged when there is none (a
+/// container that never got a leaf is measured where it actually runs, which
+/// is the honest reading and the one [`limits_enforced`] reports as `false`).
+fn accounting_cgroup_path(live: &str, id: &str) -> String {
+    let mut path = live;
+    // Bounded: a delegated leaf is one or two levels above the init at most,
+    // and an unbounded walk would climb out to `/sys/fs/cgroup` itself.
+    for _ in 0..8 {
+        if is_own_leaf(path, id) {
+            return path.to_string();
+        }
+        match path.rsplit_once('/') {
+            Some((parent, _)) if !parent.is_empty() => path = parent,
+            _ => break,
+        }
+    }
+    live.to_string()
+}
+
 /// Collects [`ContainerUsage`] for one container from its live cgroup.
 /// Best-effort per field: a stopped container (dead/missing cgroup) simply
 /// reads back all-`None`, never a fabricated zero.
 pub fn container_usage(container: &Container) -> ContainerUsage {
-    let base = live_cgroup(container);
+    let base = accounting_cgroup(container);
     let mem_bytes = std::fs::read_to_string(format!("{base}/memory.current"))
         .ok()
         .and_then(|s| s.trim().parse().ok());
@@ -13654,6 +13754,103 @@ fn parse_io_stat_totals(s: &str) -> (u64, u64) {
 #[cfg(test)]
 mod container_usage_tests {
     use super::*;
+
+    /// The measured defect: a systemd container's init sits in `init.scope`,
+    /// whose `cpu.stat` counts pid 1 alone. Accounting has to climb to the
+    /// container's own leaf, which cgroup v2 reports for the whole subtree.
+    #[test]
+    fn accounting_climbs_out_of_the_init_scope_of_a_systemd_container() {
+        let id = "0df0ec3f035cbc58";
+        let live = format!("/sys/fs/cgroup/user.slice/app.slice/dlx-{id}/init.scope");
+        assert_eq!(
+            accounting_cgroup_path(&live, id),
+            format!("/sys/fs/cgroup/user.slice/app.slice/dlx-{id}")
+        );
+    }
+
+    /// And deeper nesting than one level, because a unit of that systemd is
+    /// one more level down again.
+    #[test]
+    fn accounting_climbs_out_of_a_nested_unit_too() {
+        let id = "0df0ec3f035cbc58";
+        let live = format!("/sys/fs/cgroup/app.slice/dlx-{id}/kubelet.slice/kubelet.service");
+        assert_eq!(
+            accounting_cgroup_path(&live, id),
+            format!("/sys/fs/cgroup/app.slice/dlx-{id}")
+        );
+    }
+
+    /// A plain container's init IS in the leaf: the walk must be a no-op, or
+    /// the fix would start measuring the whole `dlx-containers` slice — every
+    /// container on the node — as if it were this one.
+    #[test]
+    fn accounting_leaves_a_plain_container_where_it_is() {
+        let id = "2475904bff219b82";
+        let live = format!("/sys/fs/cgroup/user.slice/dlx-containers/dlx-{id}");
+        assert_eq!(accounting_cgroup_path(&live, id), live);
+    }
+
+    /// The CRI transient scope is a leaf of its own, under a kubelet parent.
+    #[test]
+    fn accounting_accepts_the_cri_transient_scope_as_the_leaf() {
+        let id = "abc123";
+        let live = format!("/sys/fs/cgroup/kubepods.slice/delonix-{id}-4242.scope");
+        assert_eq!(accounting_cgroup_path(&live, id), live);
+    }
+
+    /// No leaf anywhere above: the container stayed in the caller's cgroup and
+    /// is measured there. Climbing on would bill it for the whole session.
+    #[test]
+    fn accounting_without_a_leaf_measures_where_the_process_actually_is() {
+        let live = "/sys/fs/cgroup/user.slice/user-1000.slice/session-3.scope";
+        assert_eq!(accounting_cgroup_path(live, "deadbeef"), live);
+    }
+
+    /// The defect `limits_enforced` carried after the accounting fix: a
+    /// systemd container's init sits in `init.scope`, one level below the leaf
+    /// that holds `memory.max`/`cpu.max`/`pids.max`, and the old check judged
+    /// `init.scope` — `false` for a container the kernel was capping.
+    #[test]
+    fn limits_hold_for_a_systemd_container_whose_init_is_below_its_leaf() {
+        let id = "0df0ec3f035cbc58";
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/user.slice/app.slice/dlx-{id}/init.scope"),
+            id
+        ));
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/app.slice/dlx-{id}/kubelet.slice/kubelet.service"),
+            id
+        ));
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/delonix.slice/web/delonix-{id}/init.scope"),
+            id
+        ));
+    }
+
+    /// And the fix must not turn the honest `false` into a `true`: a plain
+    /// container and the CRI scope are their own leaf, and a process left in
+    /// the session's scope — or in ANOTHER container's leaf — is capped by
+    /// nothing of this container's.
+    #[test]
+    fn limits_enforced_still_says_false_without_a_leaf_of_this_container() {
+        let id = "2475904bff219b82";
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/user.slice/dlx-containers/dlx-{id}"),
+            id
+        ));
+        assert!(limits_enforced_at(
+            &format!("/sys/fs/cgroup/kubepods.slice/delonix-{id}-4242.scope"),
+            id
+        ));
+        assert!(!limits_enforced_at(
+            "/sys/fs/cgroup/user.slice/user-1000.slice/session-3.scope",
+            id
+        ));
+        assert!(!limits_enforced_at(
+            &format!("/sys/fs/cgroup/delonix.slice/dlx-{id}ff/init.scope"),
+            id
+        ));
+    }
 
     #[test]
     fn parse_cpu_stat_usage_usec_reads_the_right_field() {
@@ -14681,6 +14878,37 @@ mod limit_update_tests {
 
 #[cfg(test)]
 mod tests {
+    /// `exec` without `-i`: the command reads `/dev/null`, so data waiting on
+    /// the caller's stdin never reaches it. The control half is the same `cat`
+    /// without the redirect, which prints what it was given.
+    #[test]
+    fn a_child_whose_stdin_is_pointed_at_dev_null_reads_nothing() {
+        use std::io::Write;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let run = |redirect: bool| {
+            let mut cmd = Command::new("cat");
+            cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+            if redirect {
+                // SAFETY: `stdin_to_devnull` only opens, dup2s and closes, all
+                // async-signal-safe after fork.
+                unsafe {
+                    cmd.pre_exec(|| {
+                        super::stdin_to_devnull();
+                        Ok(())
+                    });
+                }
+            }
+            let mut child = cmd.spawn().unwrap();
+            // With the redirect `cat` may have exited before this write, and
+            // the pipe then has no reader (EPIPE) — which is the point.
+            let _ = child.stdin.take().unwrap().write_all(b"hello");
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
+        assert_eq!(run(false), "hello", "the control: cat reads its stdin");
+        assert_eq!(run(true), "", "pointed at /dev/null, it reads nothing");
+    }
+
     /// A policy restart takes the record's mounts, not the first start's.
     #[test]
     fn a_policy_restart_starts_with_the_records_mounts() {

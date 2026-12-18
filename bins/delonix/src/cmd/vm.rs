@@ -133,7 +133,12 @@ pub(crate) struct VmSpec {
     user_data: Option<String>,
     /// Canonical `restartPolicy` (uniform with `Container`); `restart_policy`
     /// stays accepted so earlier manifests don't break.
+    ///
+    /// Published as a `pattern`, the same one `kind: Container` publishes: the
+    /// `on-failure:<max>` form rules out an `enum`. An absent field is not
+    /// constrained by a pattern, so the `Option` needs no null case here.
     #[serde(rename = "restartPolicy", alias = "restart_policy")]
+    #[schemars(extend("pattern" = super::container::RESTART_POLICY_PATTERN))]
     restart_policy: Option<String>,
     #[serde(default)]
     hugepages: bool,
@@ -187,6 +192,12 @@ pub(crate) struct VmSpec {
         skip_serializing_if = "Vec::is_empty"
     )]
     allowed_sources: Vec<String>,
+    /// Guest ports published on the host (`vm create --publish`, ADR-0130):
+    /// `[hostIp:]hostPort:guestPort[/tcp|udp]`, the host IP `127.0.0.1` when
+    /// omitted. A host port another VM, a container or a host process holds is
+    /// refused before the VM is created. Empty = none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ports: Vec<String>,
     /// HTTP/S services listening inside the guest, published by name (ADR-0046).
     /// Lowered at load into a synthetic `kind: HTTPRoute` named `<vm>-expose`; the
     /// key never reaches the VM apply. See [`super::vm_expose`].
@@ -206,6 +217,11 @@ pub(crate) struct VmSpec {
     #[serde(default)]
     tpm: bool,
     /// Video model (`virtio`|`qxl`|`vga`|`none`).
+    ///
+    /// Published as an `enum` because `check_video_model` refuses anything
+    /// else; kept in step with `VM_VIDEO_MODELS` by
+    /// `the_published_schema_offers_the_same_extra_device_sets_as_the_code`.
+    #[schemars(extend("enum" = ["virtio", "qxl", "vga", "none", null]))]
     video: Option<String>,
     /// OS boot device order, e.g. `[cdrom, hd]`.
     #[serde(default, rename = "bootOrder", alias = "boot_order")]
@@ -249,6 +265,11 @@ struct ExtraDiskSpec {
     /// `disk` (default) or `cdrom`.
     device: Option<String>,
     /// Bus: `virtio` (default), `sata`, `scsi`, `ide`.
+    ///
+    /// Published as an `enum` because `check_extra_device_enums` now refuses
+    /// anything else; kept in step with `EXTRA_DISK_BUSES` by
+    /// `the_published_schema_offers_the_same_extra_device_sets_as_the_code`.
+    #[schemars(extend("enum" = ["virtio", "sata", "scsi", "ide", null]))]
     bus: Option<String>,
     /// Format: `qcow2` (default) or `raw`.
     format: Option<String>,
@@ -265,6 +286,11 @@ struct ExtraNicSpec {
     /// Stable name of this NIC: what `provider.spec.devices.<name>` refers to.
     name: Option<String>,
     /// `network` (libvirt network), `bridge` (host bridge) or `user`.
+    ///
+    /// Published as an `enum`, and REQUIRED (no `null`): the field has no
+    /// default here — it is the attachment itself. See
+    /// `check_extra_device_enums` for what an unknown value used to become.
+    #[schemars(extend("enum" = ["network", "bridge", "user"]))]
     #[serde(rename = "type", alias = "kind")]
     kind: String,
     /// Network/bridge name.
@@ -294,6 +320,7 @@ struct VmVolumeSpec {
 /// test `manifest::tests::examples_have_no_unknown_fields`.
 pub(crate) const VM_SPEC_FIELDS: &[&str] = &[
     "expose",
+    "ports",
     "disk",
     "build",
     "vcpus",
@@ -367,7 +394,17 @@ pub(crate) const VM_SPEC_FIELDS: &[&str] = &[
 /// `Value` — see `normalize_vm_spec` — BEFORE the strongly-typed `VmSpec`
 /// (unchanged) ever sees it, so every existing field/alias/default keeps
 /// working exactly as before for both shapes.
-fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
+pub(crate) fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
+    // Same defect, same door, same `hoist`: see
+    // `container::group_and_flat_collisions`. A VM carries it on `resources`,
+    // `boot`, `cloudInit` and `libvirt`, which is where `memoryMax` and the
+    // kernel `cmdline` live.
+    if let Some(collisions) = group_and_flat_collisions(&doc.spec) {
+        return Err(Error::Invalid(format!(
+            "VirtualMachine '{}': {collisions}",
+            doc.metadata.name
+        )));
+    }
     let normalized = normalize_vm_spec(doc.spec.clone());
     let spec: VmSpec = serde_yaml::from_value(normalized).map_err(|e| {
         Error::Invalid(format!(
@@ -382,13 +419,177 @@ fn vm_spec_of(doc: &ManifestDoc) -> Result<VmSpec> {
         c.validate()
             .map_err(|e| Error::Invalid(format!("VirtualMachine '{}': {e}", doc.metadata.name)))?;
     }
+    check_extra_device_enums(&doc.metadata.name, &spec)?;
+    check_video_model(&doc.metadata.name, &spec)?;
+    // A VM's `restartPolicy` reached NO validator at all. The consequence is
+    // double silence, measured: libvirt's `<on_crash>` matches `always` and
+    // `on-failure` and its `_` arm emits **`destroy`**, so `alway` means the
+    // VM does not come back from a crash — and `restart_policy_unsupervised`
+    // matches the same two names, so the warning that a backend does not
+    // supervise natively is not printed either. The author wrote «always»,
+    // got no restart, and was told nothing.
+    //
+    // Validated through `container::parse_restart_policy`, the validator the
+    // `--restart` flag already uses, rather than a second list: the names and
+    // the `on-failure:<max>` form are the same on both Kinds (the field's own
+    // doc comment says «uniform with `kind: Container`»), and two lists would
+    // be one more thing to keep in step.
+    if let Some(policy) = &spec.restart_policy {
+        super::container::parse_restart_policy(policy)
+            .map_err(|e| Error::Invalid(format!("VirtualMachine '{}': {e}", doc.metadata.name)))?;
+    }
     Ok(spec)
 }
+
+/// The two closed sets of an extra device, refused by NAME here rather than
+/// reinterpreted by a provider.
+///
+/// Both were passed straight through. The NIC one is the worse of the two and
+/// is not a «fails later» defect at all: `libvirt_extra_nic_xml` matches
+/// `bridge` and `user` and its `_` arm falls back to **`network`**, so
+/// `kind: brige` becomes `<interface type='network'>` with
+/// `<source network='brige'/>` — and with `source` omitted it defaults to
+/// `default`, which means a typo'd `bridge` silently attaches the VM to the
+/// `default` libvirt network instead of to the host bridge that was asked for.
+/// That is a silent reinterpretation of a network attachment, the thing this
+/// engine refuses to do on a security surface (see `FwDocRule::from_workload`,
+/// which refuses the same guess for the same reason).
+///
+/// `bus` fails rather than lies — libvirt interpolates it into
+/// `<target bus='…'/>` (escaped, so nothing is injected) and refuses the
+/// domain — but it refuses it far from the manifest, after the apply has
+/// already done other work.
+///
+/// **Which list is the true one was measured, not chosen.** The CLI's
+/// `--disk-add bus=` accepted only three, OMITTING the `ide` this field's own
+/// documentation names. The providers settle it: `delonix-provider-proxmox`
+/// indexes its slots by exactly `["scsi", "virtio", "sata", "ide"]`, and
+/// libvirt passes the value through. So the documented four is the set, and the
+/// CLI's three was the defect; `parse_disk_add` now takes `ide` too, and both
+/// entry points answer the same.
+///
+/// `format` and `device` on a disk, and `model` on a NIC, are deliberately NOT
+/// closed here: libvirt's `<driver type=>` takes more than `qcow2|raw` (vmdk,
+/// vdi, qed), its `device=` more than `disk|cdrom` (floppy, lun), and `model`'s
+/// own doc comment ends in «…». Closing those would refuse what the engine
+/// accepts today, which is worse than publishing nothing.
+fn check_extra_device_enums(name: &str, spec: &VmSpec) -> Result<()> {
+    for d in &spec.extra_disks {
+        if let Some(bus) = d.bus.as_deref() {
+            if !EXTRA_DISK_BUSES.contains(&bus) {
+                return Err(Error::Invalid(super::po::tf(
+                    "VirtualMachine '{name}': extraDisks bus '{bus}' is not one of {buses}",
+                    &[
+                        ("name", name),
+                        ("bus", bus),
+                        ("buses", &EXTRA_DISK_BUSES.join(", ")),
+                    ],
+                )));
+            }
+        }
+    }
+    for n in &spec.extra_nics {
+        if !EXTRA_NIC_KINDS.contains(&n.kind.as_str()) {
+            return Err(Error::Invalid(super::po::tf(
+                "VirtualMachine '{name}': extraNics type '{kind}' is not one of {kinds} — an unknown type used to become a NIC on the libvirt network of that name, or on 'default' when no source was given, instead of the attachment that was asked for",
+                &[
+                    ("name", name),
+                    ("kind", &n.kind),
+                    ("kinds", &EXTRA_NIC_KINDS.join(", ")),
+                ],
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The buses an extra disk can sit on. `delonix-provider-proxmox` indexes its
+/// slots by exactly these four; libvirt passes the value into
+/// `<target bus='…'/>`.
+pub(crate) const EXTRA_DISK_BUSES: &[&str] = &["virtio", "sata", "scsi", "ide"];
+
+/// A VM's `video` is refused by NAME, for the same reason as the two sets
+/// above: only libvirt reads it, and it reads it twice, in ways that disagree
+/// about an unknown name.
+///
+/// `libvirt_domain_xml` passes the value straight into
+/// `<video><model type='…'/>`, so `bochs` or `cirrus` reached the domain —
+/// and libvirt may well take them. But the PCI root-port count in the same
+/// provider (`matches!(cfg.video, Some("virtio" | "qxl"))`) only knows the
+/// documented names, so a PCI model it does not know (`bochs` is one) is
+/// counted as taking no root port: the ports reserved for hotplug are counted
+/// for a machine that is not the one being defined. A typo (`virito`) fails at libvirt, far from the
+/// manifest and after the apply has done other work.
+///
+/// Proxmox refuses the field whatever its value and cloud-hypervisor does not
+/// read it, so closing the set to the four documented models refuses nothing
+/// that any backend handled correctly. Absent stays absent: the default
+/// (`virtio` with VNC, `vga` without) is chosen by the provider, not here.
+fn check_video_model(name: &str, spec: &VmSpec) -> Result<()> {
+    let Some(video) = spec.video.as_deref() else {
+        return Ok(());
+    };
+    if VM_VIDEO_MODELS.contains(&video) {
+        return Ok(());
+    }
+    Err(Error::Invalid(super::po::tf(
+        "VirtualMachine '{name}': video '{video}' is not one of {models}",
+        &[
+            ("name", name),
+            ("video", video),
+            ("models", &VM_VIDEO_MODELS.join(", ")),
+        ],
+    )))
+}
+
+/// The video models a VM can ask for: the four `VmSpec.video` documents, and
+/// the only names the libvirt provider's PCI slot count reasons about.
+pub(crate) const VM_VIDEO_MODELS: &[&str] = &["virtio", "qxl", "vga", "none"];
+
+/// The three attachments an extra NIC can have, the same three
+/// `parse_nic_add` takes. The manifest spells the field `type` (`kind` is kept
+/// as an alias), so the refusal names `type` — naming the Rust field would send
+/// the author looking for a key their document does not have.
+pub(crate) const EXTRA_NIC_KINDS: &[&str] = &["network", "bridge", "user"];
 
 /// The grouped form's tables: group name -> (sub-key, flat field it becomes).
 /// ONE source for both the hoist and the unknown-sub-key check below —
 /// two copies would drift, and the drift would be silent in exactly the way
 /// this check exists to stop.
+/// A VM field written in its GROUP and flat at once — the same refusal the
+/// Container carries, over `VM_GROUPS`.
+///
+/// The reasoning is written once, on `container::group_and_flat_collisions`.
+/// What differs here is only which groups exist, and that is read from
+/// `VM_GROUPS` rather than retyped, so a group added there is covered by this
+/// without anybody remembering to come back.
+fn group_and_flat_collisions(spec: &serde_yaml::Value) -> Option<String> {
+    let m = spec.as_mapping()?;
+    let mut hits: Vec<String> = Vec::new();
+    for (group, pairs) in VM_GROUPS {
+        let Some(g) = m
+            .get(serde_yaml::Value::from(*group))
+            .and_then(|g| g.as_mapping())
+        else {
+            continue;
+        };
+        for (from, to) in pairs.iter() {
+            if g.contains_key(serde_yaml::Value::from(*from))
+                && m.contains_key(serde_yaml::Value::from(*to))
+            {
+                hits.push(format!("`{group}.{from}` and `{to}`"));
+            }
+        }
+    }
+    if hits.is_empty() {
+        return None;
+    }
+    Some(super::po::tf(
+        "{what} name the same field twice — the grouped value was discarded in silence, so write one or the other",
+        &[("what", &hits.join(", "))],
+    ))
+}
+
 const VM_GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "resources",
@@ -772,6 +973,7 @@ const VM_NETWORK_KEYS: &[&str] = &[
     "staticIp",
     "allowMacSpoofing",
     "allowedSources",
+    "ports",
 ];
 
 /// Sub-keys inside a grouped spec that the hoist does not know — and therefore
@@ -835,6 +1037,7 @@ fn normalize_vm_spec(mut v: serde_yaml::Value) -> serde_yaml::Value {
         hoist(m, &net, "staticIp", "ip");
         hoist(m, &net, "allowMacSpoofing", "allowMacSpoofing");
         hoist(m, &net, "allowedSources", "allowedSources");
+        hoist(m, &net, "ports", "ports");
     }
     if let Some(Value::Mapping(p)) = m.get("provider").cloned() {
         m.remove("provider");
@@ -1056,6 +1259,9 @@ pub enum VmCmd {
         /// cloud-hypervisor only: a source prefix this VM may send from beyond its own address — the addresses a nested hypervisor's guests use (repeatable). The node policy must grant it (allowedSourcePrefixes); persisted, shown by `vm describe` (ADR-0121)
         #[arg(long = "allow-source", value_name = "PREFIX")]
         allow_source: Vec<String>,
+        /// Publish a guest port on the host: `[hostIp:]hostPort:guestPort[/tcp|udp]`, the spelling of `container run -p` (repeatable); the host IP defaults to 127.0.0.1. Recorded and shown by `vm describe`; a host port another VM, a container or a host process holds is refused (ADR-0130)
+        #[arg(long = "publish", short = 'p', value_name = "SPEC")]
+        publish: Vec<String>,
         /// VNC graphical console (libvirt backend only — Cloud Hypervisor has no display).
         #[arg(long)]
         vnc: bool,
@@ -1474,6 +1680,12 @@ pub enum VmCmd {
         /// Remove an extra NIC by its MAC — hot-detached on a running VM where the backend proves it, else at the next boot (ADR-0068 D10).
         #[arg(long = "nic-rm", value_name = "MAC")]
         nic_rm: Vec<String>,
+        /// Publish another guest port on the host, the spelling of `vm create --publish` (repeatable). Recorded at once; a running VM gets it at its next boot (ADR-0130 D1)
+        #[arg(long = "publish-add", value_name = "SPEC")]
+        publish_add: Vec<String>,
+        /// Stop publishing a port, named by `hostPort[/proto]`, `hostIp:hostPort` or the whole spec (repeatable). Applied before `--publish-add`; a running VM keeps it until its next boot
+        #[arg(long = "publish-rm", value_name = "PORT")]
+        publish_rm: Vec<String>,
     },
     /// Move a VM to another node of its cluster — same VM, same record.
     ///
@@ -1711,7 +1923,70 @@ pub(crate) const RECONCILED_VM_FIELDS: &[&str] = &[
     "backend",
     "labels",
     "credentials",
+    "ports",
 ];
+
+/// The `ports` field the plan compares: every spec expanded and normalised
+/// the way `vm_publish::resolve` records it (`127.0.0.1:8080:8000/tcp`),
+/// sorted and comma-joined, so `8080:8000` in a manifest equals the record
+/// it produced and the order of the list is not a change. A spec that does
+/// not parse is kept as written: it differs, and the apply that tries it is
+/// refused by name in `vm_publish::update`. **Pure.**
+pub(crate) fn ports_field<S: AsRef<str>>(specs: &[S]) -> String {
+    let mut out: Vec<String> = specs
+        .iter()
+        .flat_map(|s| {
+            let s = s.as_ref();
+            match delonix_sdn::expand_publish_range(s) {
+                Ok(v) => v
+                    .iter()
+                    .map(|one| {
+                        delonix_sdn::normalize_publish_spec(one).unwrap_or_else(|_| one.clone())
+                    })
+                    .collect(),
+                Err(_) => vec![s.to_string()],
+            }
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out.join(",")
+}
+
+/// The line `vm update --publish-*` and a stack apply both print after
+/// `vm_publish::update`: the next set, and whether it waits for a boot.
+fn print_published_ports(name: &str, vm: &delonix_compute::Vm, pending: bool) {
+    let list = super::vm_publish::shown(vm.next_published_ports())
+        .unwrap_or_else(|| super::po::t("none").to_string());
+    let line = if pending {
+        super::po::tf(
+            "{name}: published ports → {list} (from the next boot; until then it keeps what it has)",
+            &[("name", name), ("list", &list)],
+        )
+    } else {
+        super::po::tf(
+            "{name}: published ports → {list}",
+            &[("name", name), ("list", &list)],
+        )
+    };
+    println!("{line}");
+}
+
+/// What a `ports` change asks of `vm_publish::update`: the canonical specs to
+/// add and to remove, from the two sides of the plan's diff. **Pure.**
+pub(crate) fn ports_delta(from: Option<&str>, to: Option<&str>) -> (Vec<String>, Vec<String>) {
+    let split = |v: Option<&str>| -> Vec<String> {
+        v.unwrap_or_default()
+            .split(',')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let (old, new) = (split(from), split(to));
+    let add = new.iter().filter(|p| !old.contains(p)).cloned().collect();
+    let rm = old.iter().filter(|p| !new.contains(p)).cloned().collect();
+    (add, rm)
+}
 
 /// The spec fields this manifest declares that the reconciler does NOT compare
 /// — named, on a VM that already exists, instead of dropped in silence.
@@ -1848,6 +2123,9 @@ fn desired_vm_fields(
     if let Some(b) = backend {
         f.insert("backend".into(), b);
     }
+    // Always present, empty included: removing the last port from a manifest
+    // is a change to apply, not a field that stops being compared.
+    f.insert("ports".into(), ports_field(&spec.ports));
     // Validated in `vm_spec_of`; only encoded here.
     if let Some(c) = &spec.credentials {
         f.insert(
@@ -1996,6 +2274,9 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
             f.insert("memoryMax".into(), mmax);
             f.insert("network".into(), vm.network.clone());
             f.insert("backend".into(), vm.backend.clone());
+            // What the next boot publishes: a pending change counts, so a
+            // second plan after an apply is clean before the VM reboots.
+            f.insert("ports".into(), ports_field(vm.next_published_ports()));
             if let Some(labels) = super::reconcile::user_labels_field(&vm.labels) {
                 f.insert(super::reconcile::LABELS_FIELD.into(), labels);
             }
@@ -2220,7 +2501,7 @@ fn parse_disk_add(spec: &str) -> Result<delonix_vm::ExtraDisk> {
     let path = parts.next().unwrap_or("").trim();
     if path.is_empty() {
         return Err(Error::Invalid(super::po::tf(
-            "--disk-add '{value}': expected `<path>[,bus=virtio|sata|scsi][,format=qcow2|raw][,ro]`",
+            "--disk-add '{value}': expected `<path>[,bus=virtio|sata|scsi|ide][,format=qcow2|raw][,ro]`",
             &[("value", spec)],
         )));
     }
@@ -2233,12 +2514,14 @@ fn parse_disk_add(spec: &str) -> Result<delonix_vm::ExtraDisk> {
     };
     for p in parts {
         match p.trim().split_once('=') {
-            Some(("bus", v)) if matches!(v, "virtio" | "sata" | "scsi") => d.bus = v.into(),
+            // `ide` was missing here while the manifest documented it and both
+            // providers take it: the two entry points to one field disagreed.
+            Some(("bus", v)) if EXTRA_DISK_BUSES.contains(&v) => d.bus = v.into(),
             Some(("format", v)) if matches!(v, "qcow2" | "raw") => d.format = v.into(),
             None if p.trim() == "ro" => d.read_only = true,
             _ => {
                 return Err(Error::Invalid(super::po::tf(
-                    "--disk-add '{value}': '{part}' is not one of bus=virtio|sata|scsi, \
+                    "--disk-add '{value}': '{part}' is not one of bus=virtio|sata|scsi|ide, \
                      format=qcow2|raw, ro",
                     &[("value", spec), ("part", p.trim())],
                 )))
@@ -2967,6 +3250,13 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
             }
             // Written by `stamp` with the rest of what this apply declared.
             "credentials" => {}
+            // ADR-0130 D1: recorded at once, published from the next boot
+            // (the same path as `vm update --publish-add/--publish-rm`).
+            "ports" => {
+                let (add, rm) = ports_delta(d.from.as_deref(), d.to.as_deref());
+                let (vm, pending) = super::vm_publish::update(&state_root(), name, &add, &rm)?;
+                print_published_ports(name, &vm, pending);
+            }
             other => {
                 return Err(Error::Invalid(format!(
                     "vm/{name}: '{other}' does not converge hot — bug in \
@@ -3353,6 +3643,14 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             &spec.allowed_sources,
             spec.allow_mac_spoofing,
         )?;
+        // `ports` from a manifest is checked like `--publish` (ADR-0130 D3),
+        // before the disk is resolved.
+        let published_ports = super::vm_publish::resolve(
+            &base,
+            super::vm_publish::Asked::Manifest(name),
+            &spec.ports,
+            &[],
+        )?;
         let (disk, image_meta) = resolve_vm_disk(&images, name, &spec, base_dir)?;
         // The image's own `VCPUS`/`MEMORY`/`HYPERVISOR`, applied only where the
         // manifest said nothing — the same precedence, through the same
@@ -3514,6 +3812,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             allow_mac_spoofing: spec.allow_mac_spoofing,
             // ADR-0121 step 5: the manifest's field, after the flag was measured.
             allowed_source_prefixes: spec.allowed_sources,
+            published_ports,
             machine: spec.machine,
             cpu_model: spec.cpu_model,
             cpu_topology: spec.cpu_topology.map(|t| delonix_vm::CpuTopology {
@@ -3565,6 +3864,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
         let vm = delonix_vm::create(&base, &cfg)?;
         announce_source_grants(&base, &vm);
         println!("{}", super::po::tf("vm/{name}: ensured", &[("name", name)]));
+        super::vm_publish::warn_not_forwarded(&vm);
         // The document's own labels, for the path that does not stamp (`vm
         // apply` outside a stack). Additive — removal is the plan's.
         let own = super::reconcile::user_labels_field(&doc.metadata.labels);
@@ -3613,7 +3913,10 @@ fn resolve_vm_defaults(
 /// refusal, not a VM booting someone else's kernel. A caller's `--cmdline`
 /// still wins over the image's. Anything the caller chose is left alone, and
 /// an image without `boot` changes nothing. An image whose kernel boots with
-/// no initrd (`KERNEL --file=`) gets none.
+/// no initrd (`KERNEL --file=`) gets none. The ONE thing not left alone is
+/// `--firmware` on an image whose bootloader was purged: that is refused by
+/// name rather than booted into a firmware with nothing to hand control to
+/// (ADR-0103).
 type BootFields = (Option<String>, Option<String>, Option<String>);
 
 fn image_boot_defaults(
@@ -3622,6 +3925,22 @@ fn image_boot_defaults(
     image: Option<&super::vmimage::VmImage>,
     store: &super::vmimage::VmImageStore,
 ) -> Result<BootFields> {
+    // ADR-0103 left this consequence written down and unenforced: an image
+    // built with `BOOT direct --purge-bootloader` has no grub, no shim and no
+    // boot partitions, so a firmware boot of it hands control to nothing. The
+    // ADR's own words — «Recording this in the image, so that `--firmware` is
+    // refused by name instead of reaching a firmware with no bootloader». The
+    // check comes FIRST, because every other branch of this function returns
+    // the caller's choice untouched.
+    let purged = image
+        .and_then(|i| i.boot.as_ref().map(|b| (i, b)))
+        .filter(|(_, b)| b.bootloader_purged);
+    if let (Some(_), Some((img, b))) = (firmware, purged) {
+        return Err(Error::Invalid(super::po::tf(
+            "--firmware: image '{name}' was built with `BOOT direct --purge-bootloader`, so it carries no bootloader for a firmware to hand control to — drop --firmware to boot its own kernel {kver}, or rebuild the image without --purge-bootloader",
+            &[("name", &img.name), ("kver", &b.kernel_version)],
+        )));
+    }
     let (Some(img), None, None) = (image, kernel.as_ref(), firmware) else {
         return Ok((kernel, initrd, cmdline));
     };
@@ -3709,6 +4028,7 @@ pub fn run(action: VmCmd) -> Result<()> {
             ip,
             allow_mac_spoofing,
             allow_source,
+            publish,
             vnc,
             console,
             wait,
@@ -3750,6 +4070,14 @@ pub fn run(action: VmCmd) -> Result<()> {
                 &name,
                 &allow_source,
                 allow_mac_spoofing,
+            )?;
+            // A host port another holder has is refused here, before the
+            // image is resolved or a byte is written (ADR-0130 D3).
+            let published_ports = super::vm_publish::resolve(
+                &base,
+                super::vm_publish::Asked::Flag(&name),
+                &publish,
+                &[],
             )?;
             // No --disk: the single golden VM image (same resolution as
             // `cluster kubeadm` — 0 or several images give a clear error, never
@@ -4010,6 +4338,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                 static_ip: ip,
                 allow_mac_spoofing,
                 allowed_source_prefixes: allow_source,
+                published_ports: published_ports.clone(),
                 // Off by default so `vm console` stays interactive; `--capture-serial`
                 // redirects ttyS0 to a file instead, which `vm logs` and a log
                 // shipper read. One guest serial port, so it is one or the other.
@@ -4106,6 +4435,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                     "user-mode network: this VM will have no reachable IP — join the `libvirt` group (nat mode then becomes the default), or pass `--net-mode nat|bridge`",
                 ));
             }
+            super::vm_publish::warn_not_forwarded(&vm);
             // Dynamic boot: --console attaches to the serial console (watch the
             // boot live); --wait shows a spinner until the VM gets an IP.
             if console {
@@ -4287,6 +4617,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                 "NAMESPACE",
                 "ROLE",
                 "GPU",
+                "PUBLISHED",
             ];
             if ports {
                 cols.push("PORTS OPEN");
@@ -4330,6 +4661,11 @@ pub fn run(action: VmCmd) -> Result<()> {
                     },
                     vm_role(&vm.name).to_string(),
                     fmt_vm_gpu(&vm.devices),
+                    // The host ports the record holds (ADR-0130 D3); a dash
+                    // when none, so `drop_uninformative` hides the column on a
+                    // host where no VM publishes anything.
+                    super::vm_publish::shown(&vm.boot.published_ports)
+                        .unwrap_or_else(|| "-".to_string()),
                 ];
                 if let Some(cell) = ports_cell {
                     row.push(cell);
@@ -4562,8 +4898,16 @@ pub fn run(action: VmCmd) -> Result<()> {
             nic_add,
             disk_rm,
             nic_rm,
+            publish_add,
+            publish_rm,
         } => {
             let wait = std::time::Duration::from_secs(wait_secs);
+            let ports_asked = !publish_add.is_empty() || !publish_rm.is_empty();
+            if ports_asked {
+                let (vm, pending) =
+                    super::vm_publish::update(&base, &name, &publish_add, &publish_rm)?;
+                print_published_ports(&name, &vm, pending);
+            }
             let changes = device_changes(&disk_add, &nic_add, &disk_rm, &nic_rm)?;
             // A hot-added host block device is passthrough into a RUNNING
             // guest — the same hole `vm create --device` and a manifest's
@@ -4607,6 +4951,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                     && nic_add.is_empty()
                     && disk_rm.is_empty()
                     && nic_rm.is_empty()
+                    && !ports_asked
                 {
                     // The engine's own refusal names what to give.
                     delonix_vm::update(&base, &name, None, None, wait)?;
@@ -4987,6 +5332,11 @@ struct VmLsRow {
     created_unix: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     ports_open: Option<String>,
+    /// The host ports this VM's record publishes and holds (ADR-0130), each
+    /// canonical `addr:hostPort:guestPort/proto`; absent when none. Not
+    /// `ports_open`, which is a live probe of the guest's listeners.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    published: Vec<String>,
     /// What a browser can open for this VM (ADR-0048); absent when nothing is.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     services: Vec<super::svc::SvcRow>,
@@ -5015,6 +5365,7 @@ fn ls_row(vm: &delonix_compute::Vm) -> VmLsRow {
         network: delonix_compute::vm::attached_network(vm),
         created_unix: vm.created_unix,
         ports_open: None,
+        published: vm.boot.published_ports.clone(),
         services: Vec::new(),
         credentials: None,
     }
@@ -6819,6 +7170,18 @@ fn describe_one(
     d.sub("MAC", &vm.mac);
     d.sub_opt("Antispoof", antispoof_describe(vm));
     d.sub_opt("Allowed sources", allowed_sources_describe(vm));
+    d.sub_opt(
+        "Published",
+        super::vm_publish::shown(&vm.boot.published_ports),
+    );
+    // A change recorded while the VM ran (ADR-0130 D1): shown as pending until
+    // the VM boots with it. `none` when the change removes every port.
+    d.sub_opt(
+        "Published (next boot)",
+        vm.pending_published_ports.as_deref().map(|p| {
+            super::vm_publish::shown(p).unwrap_or_else(|| super::po::t("none").to_string())
+        }),
+    );
 
     if vm.status == delonix_model::records::Status::Running {
         d.section("Guest");
@@ -7577,9 +7940,10 @@ mod tests {
     use super::{
         allowed_sources_describe, antispoof_describe, created_spec_of, fmt_vm_gpu, fmt_vm_status,
         fmt_vm_uptime, looks_like_address, manifest, manifest_passthrough, normalize_vm_spec,
-        parse_ip_gateways, parse_proc_net_binds, resolve_vm_defaults, unconverged_fields_condition,
-        vm_cluster_member, vm_role, vm_spec_of, ManifestDoc, VmSpec, RECONCILED_VM_FIELDS,
-        VM_SPEC_FIELDS,
+        parse_disk_add, parse_ip_gateways, parse_proc_net_binds, ports_delta, ports_field,
+        resolve_vm_defaults, unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of,
+        ManifestDoc, VmSpec, EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, RECONCILED_VM_FIELDS,
+        VM_SPEC_FIELDS, VM_VIDEO_MODELS,
     };
     use delonix_model::records::Status;
 
@@ -7638,6 +8002,7 @@ mod tests {
             kernel_sha256: sha(store.kernel_path("img:1")),
             initrd_sha256: Some(sha(store.initrd_path("img:1"))),
             cmdline: "root=UUID=abcd ro console=ttyS0".into(),
+            bootloader_purged: false,
         });
         let none = (None, None, None);
 
@@ -7694,6 +8059,59 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("cannot be read"), "{e}");
+    }
+
+    /// ADR-0103 `BOOT direct --purge-bootloader`: the image has no bootloader,
+    /// so `--firmware` is refused BY NAME instead of handing control to nothing.
+    ///
+    /// The test that MATTERS is the pair. The sibling above already proves
+    /// that `--firmware` on an ordinary direct-boot image is left alone
+    /// (`image_boot_defaults(none, Some("/fw"), …) == none`), and that is the
+    /// assertion this change could have broken: a refusal that fired on every
+    /// direct-boot image would still look «correct» on its own test. So the
+    /// same image is asked twice, with the flag the only difference.
+    #[test]
+    fn firmware_on_an_image_whose_bootloader_was_purged_is_refused_by_name() {
+        let (_tmp, store) = test_store();
+        std::fs::write(store.kernel_path("slim:1"), b"kernel").unwrap();
+        let sha = |p: std::path::PathBuf| super::super::vmimage::hex_sha256_file(&p).unwrap();
+        let mut img = test_image("slim:1");
+        img.boot = Some(super::super::vmimage::ImageBoot {
+            kernel_version: "6.12.41+deb13-cloud-amd64".into(),
+            kernel_sha256: sha(store.kernel_path("slim:1")),
+            initrd_sha256: None,
+            cmdline: "root=UUID=abcd ro console=ttyS0".into(),
+            bootloader_purged: true,
+        });
+        let none = (None, None, None);
+
+        let e = super::image_boot_defaults(none.clone(), Some("/fw"), Some(&img), &store)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("slim:1"), "names the image: {e}");
+        assert!(e.contains("--purge-bootloader"), "names the cause: {e}");
+        assert!(
+            e.contains("6.12.41+deb13-cloud-amd64"),
+            "names the kernel it would boot instead: {e}"
+        );
+
+        // Without the flag the SAME image boots its own kernel, as always.
+        let (k, i, c) = super::image_boot_defaults(none.clone(), None, Some(&img), &store).unwrap();
+        assert_eq!(
+            k.as_deref(),
+            Some(store.kernel_path("slim:1").to_str().unwrap())
+        );
+        assert_eq!(i, None);
+        assert_eq!(c.as_deref(), Some("root=UUID=abcd ro console=ttyS0"));
+
+        // And the refusal is the PURGE, not the firmware flag: the same image
+        // with its bootloader intact accepts `--firmware` untouched.
+        let mut kept = img.clone();
+        kept.boot.as_mut().unwrap().bootloader_purged = false;
+        assert_eq!(
+            super::image_boot_defaults(none, Some("/fw"), Some(&kept), &store).unwrap(),
+            (None, None, None)
+        );
     }
 
     #[test]
@@ -7886,6 +8304,194 @@ delonix0         UNKNOWN        10.200.0.1/16";
         assert_eq!(canon.net_mode.as_deref(), Some("nat"));
     }
 
+    /// A NIC's `type` is refused by name. The defect this closes is NOT «it
+    /// fails later»: `libvirt_extra_nic_xml` matches `bridge` and `user` and
+    /// its `_` arm falls back to **`network`**, so `type: brige` became
+    /// `<interface type='network'><source network='brige'/>`, and with no
+    /// `source` it defaulted to `default` — a typo'd `bridge` silently put the
+    /// VM on the `default` libvirt network instead of the host bridge asked
+    /// for. The message names `type`, which is what the manifest writes.
+    #[test]
+    fn an_unknown_extra_nic_type_is_refused_rather_than_becoming_a_network() {
+        for bad in ["brige", "bridges", "Bridge", "netowrk", ""] {
+            let e = vm_spec_of(&vm_doc(&format!(
+                "disk: d\nextraNics: [{{ type: '{bad}' }}]\n"
+            )))
+            .expect_err(&format!("extraNics type '{bad}' has to be refused"))
+            .to_string();
+            assert!(e.contains(bad), "names the refused value '{bad}': {e}");
+            assert!(e.contains("type"), "names the field as written: {e}");
+            for good in EXTRA_NIC_KINDS {
+                assert!(e.contains(good), "lists '{good}': {e}");
+            }
+        }
+        // The three still pass, through BOTH spellings of the key.
+        for good in EXTRA_NIC_KINDS {
+            for key in ["type", "kind"] {
+                vm_spec_of(&vm_doc(&format!(
+                    "disk: d\nextraNics: [{{ {key}: {good}, source: br0 }}]\n"
+                )))
+                .unwrap_or_else(|e| panic!("{key}: {good} is an attachment: {e}"));
+            }
+        }
+    }
+
+    /// A disk's `bus` is refused by name, and the set is the one the PROVIDERS
+    /// use — `delonix-provider-proxmox` indexes its slots by exactly these
+    /// four. Absent stays absent: the default is applied downstream, not here.
+    #[test]
+    fn an_unknown_extra_disk_bus_is_refused_and_ide_is_accepted() {
+        for bad in ["idee", "nvme", "VirtIO", "virtio-scsi"] {
+            let e = vm_spec_of(&vm_doc(&format!(
+                "disk: d\nextraDisks: [{{ name: data, source: /a, bus: '{bad}' }}]\n"
+            )))
+            .expect_err(&format!("bus '{bad}' has to be refused"))
+            .to_string();
+            assert!(e.contains(bad), "names the refused value: {e}");
+        }
+        for good in EXTRA_DISK_BUSES {
+            let spec = vm_spec_of(&vm_doc(&format!(
+                "disk: d\nextraDisks: [{{ name: data, source: /a, bus: {good} }}]\n"
+            )))
+            .unwrap_or_else(|e| panic!("bus {good} is a bus: {e}"));
+            assert_eq!(spec.extra_disks[0].bus.as_deref(), Some(*good));
+        }
+        // No bus at all is still fine — `virtio` is applied by the provider.
+        let spec = vm_spec_of(&vm_doc(
+            "disk: d\nextraDisks: [{ name: data, source: /a }]\n",
+        ))
+        .unwrap();
+        assert_eq!(spec.extra_disks[0].bus, None);
+    }
+
+    /// A VM's `video` is refused by name, whether written flat or in the
+    /// `libvirt:` group, and the four documented models still pass through
+    /// both. `bochs` and `cirrus` are in the list on purpose: libvirt itself
+    /// may take them, but the provider's PCI slot count does not know them.
+    #[test]
+    fn an_unknown_video_model_is_refused_and_the_four_documented_pass() {
+        for bad in ["bochs", "cirrus", "virito", "VGA", ""] {
+            for body in [
+                format!("disk: d\nvideo: '{bad}'\n"),
+                format!("disk: d\nlibvirt: {{ video: '{bad}' }}\n"),
+            ] {
+                let e = vm_spec_of(&vm_doc(&body))
+                    .expect_err(&format!("video '{bad}' has to be refused: {body}"))
+                    .to_string();
+                assert!(
+                    e.contains(&format!("'{bad}'")),
+                    "names the refused value: {e}"
+                );
+                assert!(e.contains("video"), "names the field: {e}");
+                for good in VM_VIDEO_MODELS {
+                    assert!(e.contains(good), "lists '{good}': {e}");
+                }
+            }
+        }
+        for good in VM_VIDEO_MODELS {
+            for body in [
+                format!("disk: d\nvideo: {good}\n"),
+                format!("disk: d\nlibvirt: {{ video: {good} }}\n"),
+            ] {
+                let spec = vm_spec_of(&vm_doc(&body))
+                    .unwrap_or_else(|e| panic!("video {good} is a model: {e}"));
+                assert_eq!(spec.video.as_deref(), Some(*good));
+            }
+        }
+        // No video at all is still fine — the provider picks the default.
+        assert_eq!(vm_spec_of(&vm_doc("disk: d\n")).unwrap().video, None);
+    }
+
+    /// The two entry points to one field answer the same. `--disk-add bus=`
+    /// used to omit the `ide` the manifest documented and both providers take,
+    /// so the same value was accepted in a manifest and refused on the command
+    /// line.
+    #[test]
+    fn the_cli_and_the_manifest_accept_the_same_disk_buses() {
+        for good in EXTRA_DISK_BUSES {
+            let d = parse_disk_add(&format!("/a,bus={good}"))
+                .unwrap_or_else(|e| panic!("--disk-add bus={good}: {e}"));
+            assert_eq!(&d.bus, good);
+        }
+        let e = parse_disk_add("/a,bus=nvme").unwrap_err().to_string();
+        assert!(e.contains("ide"), "the help lists every bus it takes: {e}");
+    }
+
+    /// The VM half of the grouped-and-flat refusal. Reads `VM_GROUPS`, so a
+    /// group added there is covered without anyone coming back to this test.
+    #[test]
+    fn a_vm_field_written_grouped_and_flat_is_refused() {
+        // One case per group, to prove the walk is over the table and not over
+        // a hard-coded pair.
+        for (body, grouped) in [
+            (
+                "disk: d\nmemoryMax: 8G\nresources: { memoryMax: 16G }\n",
+                "resources.memoryMax",
+            ),
+            (
+                "disk: d\ncmdline: quiet\nboot: { cmdline: 'console=ttyS0' }\n",
+                "boot.cmdline",
+            ),
+        ] {
+            let e = vm_spec_of(&vm_doc(body))
+                .expect_err(&format!("a double write has to be refused: {body}"))
+                .to_string();
+            assert!(e.contains("twice"), "says what is wrong: {e}");
+            assert!(e.contains(grouped), "names the grouped key: {e}");
+        }
+        // Every group of the table is walked: none of them may be a group the
+        // refusal silently skips.
+        for (group, pairs) in super::VM_GROUPS {
+            let (from, to) = pairs[0];
+            let e = vm_spec_of(&vm_doc(&format!(
+                "disk: d\n{to}: a\n{group}: {{ {from}: b }}\n"
+            )));
+            assert!(
+                e.is_err(),
+                "group '{group}' is walked too (`{group}.{from}` beside `{to}`)"
+            );
+        }
+        // The grouped shape ALONE still reads, and still wins over nothing.
+        let spec = vm_spec_of(&vm_doc("disk: d\nresources: { memoryMax: 16G }\n")).unwrap();
+        assert_eq!(spec.memory_max.as_deref(), Some("16G"));
+    }
+
+    /// A VM's `restartPolicy` reached NO validator at all, and the consequence
+    /// was double silence: libvirt's `<on_crash>` matches `always` and
+    /// `on-failure` and its `_` arm emits `destroy`, so `alway` meant the VM
+    /// did not come back from a crash — and `restart_policy_unsupervised`
+    /// matches the same two names, so the warning that the backend does not
+    /// supervise natively was not printed either.
+    #[test]
+    fn a_vm_restart_policy_is_valid_or_it_is_refused() {
+        for bad in ["alway", "talvez", "ALWAYS", "always:2", "on-failure:0"] {
+            let e = vm_spec_of(&vm_doc(&format!("disk: d\nrestartPolicy: '{bad}'\n")))
+                .expect_err(&format!("restartPolicy '{bad}' has to be refused"))
+                .to_string();
+            assert!(e.contains(bad), "names the refused value '{bad}': {e}");
+        }
+        for good in [
+            "no",
+            "always",
+            "unless-stopped",
+            "on-failure",
+            "on-failure:3",
+        ] {
+            // Both spellings of the key, because the alias is what older
+            // manifests write.
+            for key in ["restartPolicy", "restart_policy"] {
+                let spec = vm_spec_of(&vm_doc(&format!("disk: d\n{key}: {good}\n")))
+                    .unwrap_or_else(|e| panic!("{key}: {good}: {e}"));
+                assert_eq!(spec.restart_policy.as_deref(), Some(good), "{key}");
+            }
+        }
+        // Absent stays absent: a VM with no policy is not given one here.
+        assert_eq!(
+            vm_spec_of(&vm_doc("disk: d\n")).unwrap().restart_policy,
+            None
+        );
+    }
+
     /// ADR-0055: the opt-out is off unless written, both spellings read, and a
     /// typo is not silently the filtered default (it lands in the unknown-field
     /// warning, which reads `VM_SPEC_FIELDS`).
@@ -7923,6 +8529,65 @@ delonix0         UNKNOWN        10.200.0.1/16";
         assert!(VM_SPEC_FIELDS.contains(&"allowedSources"));
         let raw: serde_yaml::Value = serde_yaml::from_str(grouped_yaml).unwrap();
         assert!(super::unknown_group_keys(&raw).is_empty());
+    }
+
+    /// ADR-0130 D1: `ports` reads flat and inside `network:`, and is a known
+    /// field either way.
+    #[test]
+    fn ports_read_flat_and_grouped() {
+        let flat: VmSpec = vm_spec_of(&vm_doc("disk: d\nports: [\"8080:8000\"]\n")).unwrap();
+        assert_eq!(flat.ports, ["8080:8000"]);
+        let grouped_yaml =
+            "disk: d\nnetwork:\n  name: vm-net\n  ports: [\"127.0.0.1:8080:8000/tcp\"]\n";
+        let grouped: VmSpec = vm_spec_of(&vm_doc(grouped_yaml)).unwrap();
+        assert_eq!(grouped.ports, ["127.0.0.1:8080:8000/tcp"]);
+        assert_eq!(grouped.network, "vm-net");
+        assert!(VM_SPEC_FIELDS.contains(&"ports"));
+        let raw: serde_yaml::Value = serde_yaml::from_str(grouped_yaml).unwrap();
+        assert!(super::unknown_group_keys(&raw).is_empty());
+    }
+
+    /// `ports` is now compared and converged by the plan (ADR-0130 D1), so a
+    /// changed list on an existing VM is a planned change, no longer named as
+    /// a field the apply ignores.
+    #[test]
+    fn ports_changed_on_an_existing_vm_are_planned_not_named() {
+        let base = "disk: d\nvcpus: 2\nmemory: 2G\nnetwork: ingress\nbackend: cloud-hypervisor\n";
+        let old = created_spec_of(&vm_doc(base));
+        let published = vm_doc(&format!("{base}ports: [\"8080:8000\"]\n"));
+        assert!(RECONCILED_VM_FIELDS.contains(&"ports"));
+        let named = unconverged_fields_condition(&published, Some(&old));
+        assert!(
+            named.as_ref().is_none_or(|c| !c.message.contains("ports")),
+            "{:?}",
+            named.map(|c| c.message)
+        );
+    }
+
+    /// The manifest's spelling and the record's canonical form compare equal,
+    /// whatever the order, so a VM applied with ports is clean on the next plan.
+    #[test]
+    fn ports_field_is_canonical_and_order_free() {
+        let manifest = ports_field(&["9090:9000", "8080:8000"]);
+        let record = ports_field(&["127.0.0.1:8080:8000/tcp", "127.0.0.1:9090:9000/tcp"]);
+        assert_eq!(manifest, record);
+        assert_eq!(manifest, "127.0.0.1:8080:8000/tcp,127.0.0.1:9090:9000/tcp");
+        assert_eq!(ports_field::<&str>(&[]), "");
+    }
+
+    /// A diff of the field asks `vm_publish::update` for exactly what changed.
+    #[test]
+    fn ports_delta_adds_and_removes_only_the_difference() {
+        let (add, rm) = ports_delta(
+            Some("127.0.0.1:8080:8000/tcp,127.0.0.1:9090:9000/tcp"),
+            Some("127.0.0.1:9090:9000/tcp,127.0.0.1:7070:7000/tcp"),
+        );
+        assert_eq!(add, ["127.0.0.1:7070:7000/tcp"]);
+        assert_eq!(rm, ["127.0.0.1:8080:8000/tcp"]);
+        let (add, rm) = ports_delta(Some("127.0.0.1:8080:8000/tcp"), Some(""));
+        assert!(add.is_empty());
+        assert_eq!(rm, ["127.0.0.1:8080:8000/tcp"]);
+        assert_eq!(ports_delta(None, None), (vec![], vec![]));
     }
 
     /// A VM created before the field existed carries a creation record

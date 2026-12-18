@@ -1,8 +1,12 @@
 # ADR-0127: A generated application is one `compose.yaml`, a `Stack` that points at it, and a name the node registers
 
 - **Status:** Accepted (2026-12-11, by the owner) — the seven decisions and the six
-  recommendations of «Open questions» were accepted together. Nothing built: the phases at the
-  end are the order of the work.
+  recommendations of «Open questions» were accepted together. **Measured 2026-12-15: «nothing
+  built» is stale.** On `develop`: F2 (`d6dd40f43` #1401, `b6210969b` #1405, `351ecc71e` #1408),
+  F3 (`afd38923e` #1418, `9949ba2d5` #1413), F4 (`3054e0e8f` #1433), F5 (`bd4259efd` #1432),
+  F6 (`ec8bc4dca` #1434, preview) and F7 (`9f343d06f` #1429). The phases at the end stay as the
+  order of the work. F4b (`target: vm`, ADR-0130 P3) is built since 2026-12-15; F5's `env_file`
+  question is what remains open.
 - **Date:** 2026-12-11
 - **Deciders:** Walter Angolar (owner)
 - **Supersedes:** in part, the owner decision of 2026-12-02 (#1116, «the stack comes
@@ -270,6 +274,7 @@ table does not place.
 | `configs` | refused: a `kind: Secret` cannot yet hold a whole file under one key |
 | `shm_size` | refused: an emptyDir has no size here, and compose's /dev/shm has one |
 | `stop_grace_period` | spec.terminationGracePeriodSeconds |
+| `stop_signal` | refused: a Pod has no `lifecycle.stopSignal` yet (ADR-0135 F1, its Pod half) |
 | `expose` | checked and left out, as `compose up` does: every port of a service is reachable on its network |
 | `mem_limit` | containers[0].resources.limits.memory, in binary units (512m → 512Mi) |
 | `cpus` | containers[0].resources.limits.cpu, in millicores (0.5 → 500m) |
@@ -319,6 +324,85 @@ Following from D5's «today's default becomes `-e` with `target: cluster`»: an 
 cluster this engine made, or creates one (`--no-create-cluster` refuses that). Without `-e`,
 `--cluster <name>` still deploys into that cluster; every other cluster flag on a local deploy is
 refused by name. `target: vm` is refused until F4b builds it.
+
+## F4b (2026-12-15)
+
+`target: vm` is built, as ADR-0130 D4 lays it out — the native image the owner chose on
+2026-12-13, not the engine inside the VM, so D5's «applies the Stack inside it» does not hold:
+
+1. The image is the one the project's `vm.yaml` declares, by its `tag:` (with several images, the
+   one keyed by the application's name). `app deploy` builds it with `vm image build -f vm.yaml`
+   only when `vm image ls` does not hold it, and before building refuses, naming them, the paths
+   the image copies in that nothing has written yet — the `dist/` or `vmdist/` a toolchain step
+   (`make dist`, `pnpm vmdist`, `composer vmdist`) writes, which the deploy does not run.
+2. The VM is named after the application. Absent, it is created from the image with
+   `--publish 127.0.0.1:<port>:<port>` for the `containerPort` of the application's own Pod;
+   stopped, it is started; running, it is left alone. A VM of that name that boots another disk,
+   or does not publish the port, is refused by name with the command that fixes it — never
+   destroyed to make the deploy fit.
+3. The tunnel goes to `localhost:<port>`, the same step the local target takes.
+
+The cluster flags are refused by name, as on the local target. An image already built is not
+rebuilt: the deploy says so and names `vm image rm <tag>`.
+
+Measured in a throwaway VM (2026-12-15): the image is built, the VM created with
+`127.0.0.1:<port>` bound, a second deploy builds and creates nothing, a stopped VM is started, a VM
+that does not publish the port is refused and kept, and the tunnel comes up with a public URL. What
+does **not** answer is the guest's service, and the cause is outside this phase: the user-data
+`vm create` generates (`delonix-vm`'s `cloudinit::build_user_data`) carries its own `write_files`
+and `runcmd`, and cloud-init lets user-data replace those keys of the image's
+`/etc/cloud/cloud.cfg.d` — so the `runcmd` a template's `cloud_init:` bakes never runs. The same
+user-data passed with `--user-data` to a VM of the base image serves through the published port.
+It hits every application template's VM image booted by `vm create`, with or without `app deploy`.
+
+## F5, first part (2026-12-14)
+
+D6's guard is built: a pass applies an `Image` with `build:` only when the source's
+`spec.safety.allow` names `Build`, and refuses it by name otherwise.
+
+What D6 assumed and does not hold yet — «nothing new in the reconciler» for a `stack.yaml` in a
+repository: every template's compose reads an `env_file`, which lowers to a `kind: Secret` with
+`fromEnvFile`, and a pass never applies a `Secret` (a credential does not come from the repository
+it unlocks). The `.env` is not in the repository either. Open for the owner: where an
+application deployed from git takes its environment — the node's vault (`spec.safety.secrets`,
+named by the source), or the lowering skipping `env_file` under GitOps.
+
+## F6, first part (2026-12-14)
+
+`AppService` in `proto/delonix/node/v1/apps.proto`, preview: `ListApps` (`GET /v1/apps`, paged),
+`GetApp` (`GET /v1/apps/{name}`, with whether the project's directory still exists) and
+`DeleteApp` (`DELETE /v1/apps/{name}`, which forgets the record, never the directory, and replays
+by `request_id`). They read the record `app new` writes through `delonix_model::app_record`, the
+same module the CLI uses.
+
+What `DeployApp` needs that D7 did not say: `ApplyStack` writes the manifest it receives to a
+temporary file and re-runs `stack apply -f` on it, so a `Stack` with `spec.compose` sent through
+the API looks for `compose.yaml` beside the temporary file. `DeployApp` therefore deploys from
+the application's registered directory (`app deploy --name`), not through `ApplyStack`'s
+manifest. `CreateApp`, `DeployApp` and `StreamAppLogs` are the next part.
+
+## F7: the chart/translation gate (2026-12-14)
+
+`scripts/chart_parity.py` is D3's gate. Per template with a chart, it generates the project
+(isolated `DELONIX_ROOT`), runs `helm template` and `manifest convert --to k8s -f stack.yaml`,
+and records each difference as a sentence in `scripts/chart_parity_baseline.json`. It fails when
+a difference appears (drift) or disappears unrecorded (a gain to write down); a template with
+none is green, and its chart goes in the PR that switches `app deploy` to the translated YAML.
+The CI has no `helm`, so it is a local gate, like the ones that need the binary.
+
+The first measurement: 140 differences over the 8 templates, of five kinds —
+
+* objects only the chart renders: the `Service`, `Ingress`, `ConfigMap`, `PodDisruptionBudget`
+  and `ServiceAccount` of the application, and the chart's own database (django, laravel);
+* workloads only the translation renders: the compose services the chart leaves to the
+  cluster (redis, rabbitmq, the consumer/worker), and a `PersistentVolumeClaim` for every
+  top-level volume, the quality profile's included;
+* the readiness probe: an HTTP probe on `/api/v1/health/ready` in the chart, the compose
+  healthcheck's `exec` in the translation; and the liveness probe, which only the chart has;
+* the limits: the chart sets memory only, compose sets CPU too, and the go and rust charts ask
+  for twice the memory;
+* the claim names: `<project>_<key>` keeps parity with `compose up`, and `_` is not valid in a
+  Kubernetes name — the translation has to make it one.
 
 ## Phases
 

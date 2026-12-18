@@ -74,6 +74,7 @@ cli	container cp	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 F
 cli	container describe	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	container diff	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	container exec	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	container activate	B	driven live on this machine (2026-12-14): idempotent on a running workload in 0.06s, and on a stopped one it starts and waits 3.26s before answering, serving http=200 the instant it returns; 3/3 cold activations through an installed socket unit, with zero listeners on the backend before each; both refusals (the workload's own published port, and a workload with no health probe) measured. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
 cli	container healthcheck	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	container init	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	container inspect	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
@@ -105,6 +106,12 @@ cli	gitops reconcile	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=15
 cli	gitops resume	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)
 cli	gitops status	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)
 cli	gitops suspend	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)
+cli	pipeline run	B	new leaf (ADR-0137 F2); proved live in an isolated DELONIX_ROOT on 2026-12-15 — three steps in needs order, the re-run 3 of 3 from the cache, a failing step skipping its dependant (rc=1), a secret redacted from the log, a killed run's Job and workspace swept by the next, a missing GitOpsSource refused (rc=4); the committed cli_exec trace predates it
+cli	pipeline import	B	new leaf (ADR-0137 F7); proved live on 2026-12-17 — a workflow with a run: step and a container action imported, validated by stack validate (rc=0), applied and RAN; measured against the eight real workflows of this repo (41 jobs): 0 import as written (the no-image guard), 17 import and all 17 validate once a container: is declared and actions/checkout deleted, and the 24 that do not name their reason; the committed cli_exec trace predates it
+cli	pipeline releases	B	new leaf (ADR-0137 D4 guard 3, the reading half); proved live in an isolated DELONIX_ROOT on 2026-12-16 — an empty node printing the header at rc=0, a name that matches nothing refused at rc=4 both with and without -n, two releases listed newest first across releases, one release filtered by name, and -o json carrying the whole digest, the commit and the source URL; the committed cli_exec trace predates it
+cli	pipeline resume	B	new leaf (ADR-0137 F3); proved live in an isolated DELONIX_ROOT on 2026-12-15 against the user's systemd — resumed, and the next fire of the pipeline's timer fetched the ref again; the committed cli_exec trace predates it
+cli	pipeline status	B	new leaf (ADR-0137 F3); proved live in an isolated DELONIX_ROOT on 2026-12-15 — TIMER read from systemd (armed / suspended), the last run with its commit, -o json, an unknown name refused (rc=4); the committed cli_exec trace predates it
+cli	pipeline suspend	B	new leaf (ADR-0137 F3); proved live in an isolated DELONIX_ROOT on 2026-12-15 — the next timer fire logged «suspended — nothing fetched» and exited 0, a hand `pipeline run` was refused (rc=5); the committed cli_exec trace predates it
 cli	hosts sync	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image apply	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	image describe	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
@@ -246,6 +253,7 @@ cli	system df	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL
 cli	system doctor	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system events	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system features	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	system finops	B	runs live on this machine (2026-12-13, 6 workloads measured: two `--sample --once` passes gave 7.9 core-seconds to gdg-control-plane and 0.0 to an idle nginx over 30 s, and the report returns in 0.04 s), but the portable battery does not exercise it yet — it is not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace, not declarable here
 cli	system info	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system metrics	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system monitor	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
@@ -342,6 +350,9 @@ cli	save	B	atalho Docker/Podman; partilha a struct de 'image save' (classe A no 
 cli	load	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
 cli	push	B	atalho Docker/Podman; partilha a struct de 'image push' (classe E, registry OCI local); a bateria nao exerce a forma canonica
 cli	container create	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
+node-api	DeleteApp	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
+node-api	GetApp	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
+node-api	ListApps	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
 node-api	ApplyStack	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
 node-api	BuildImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
 node-api	CancelOperation	C	implementada mas por desenho nunca cancela (DX-5002); so componente
@@ -435,6 +446,9 @@ mgmt-api	/v1/volumes	C	so componente via Router::oneshot com bin=/bin/false — 
 mgmt-api	/v1/volumes/:name	C	so componente via Router::oneshot com bin=/bin/false — nenhum caminho de sucesso de shell-out testado
 mcp	audit.query	C	so unidade/componente in-process; nunca pelo protocolo (nao existe tools/call no repo)
 mcp	container.restart	C	so unidade/componente in-process; nunca pelo protocolo (nao existe tools/call no repo)
+mcp	finops.apply	C	in-process unit tests over a real store and a real ledger; the stdio protocol path was driven by hand against a live node (2026-12-13), not by a committed test
+mcp	finops.recommend	C	in-process unit tests over a real store and a real ledger; the stdio protocol path was driven by hand against a live node (2026-12-13), not by a committed test
+mcp	finops.usage	C	in-process unit tests over a real store and a real ledger; the stdio protocol path was driven by hand against a live node (2026-12-13), not by a committed test
 mcp	logs.query	C	so unidade/componente in-process; nunca pelo protocolo (nao existe tools/call no repo)
 mcp	metrics.query	B	nenhum teste de especie alguma; 0 invocacoes pelo protocolo (nao existe tools/call no repo)
 mcp	network.inspect	B	nenhum teste de especie alguma; 0 invocacoes pelo protocolo (nao existe tools/call no repo)
@@ -642,6 +656,16 @@ kinds	nodes diff	B	kind catalog-v1 (ADR-0086); no real run drives this verb on t
 kinds	nodes plan	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	nodes delete	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	nodes drift	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
+kinds	pipelines apply	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	pipelines diff	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	pipelines plan	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	pipelines delete	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	pipelines drift	B	kind catalog-v1 (ADR-0137); no real run drives this verb on this kind yet
+kinds	computeplacements apply	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
+kinds	computeplacements diff	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
+kinds	computeplacements plan	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
+kinds	computeplacements delete	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
+kinds	computeplacements drift	B	kind catalog-v1 (ADR-0141 F1); driven by hand against the real binary on 2026-12-14 (apply, plan, get, describe, delete, stack destroy), which is not a check in this tree — scripts/e2e_grupos.sh applying examples/compute/computeplacement.yaml is what would make it A
 kinds	routers apply	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	routers diff	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet
 kinds	routers plan	B	kind catalog-v1 (ADR-0086); no real run drives this verb on this kind yet

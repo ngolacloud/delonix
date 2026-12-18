@@ -77,6 +77,8 @@ const TYPED_KINDS: &[&str] = &[
     k::SNAPSHOT,
     k::STORAGE_POOL,
     k::GITOPS_SOURCE,
+    k::PIPELINE,
+    k::COMPUTE_PLACEMENT,
     k::WORKLOAD,
     k::ENVIRONMENT,
     k::CLUSTER,
@@ -86,11 +88,10 @@ const TYPED_KINDS: &[&str] = &[
 /// Fields of NESTED types that serde accepts under a second name, as
 /// `(def, canonical, alias)`.
 ///
-/// **schemars does not see `#[serde(alias = ...)]`** — only `rename`. At the TOP
-/// level of a Kind that costs nothing, because the accept list injected below
-/// comes from the `*_SPEC_FIELDS` constants and those already carry both
-/// spellings (`sshKeys` and `ssh_keys` are both in `VM_SPEC_FIELDS`). A nested
-/// type has no such list, so nothing put the second spelling anywhere.
+/// **schemars does not see `#[serde(alias = ...)]`** — only `rename`. A nested
+/// type has no accept list, so nothing put the second spelling anywhere; the
+/// top of a Kind has one, and the alias there was published as `{}` (see
+/// `TOP_ALIASES`).
 ///
 /// Found by validating `examples/` against the generated schema, which rejected
 /// `examples/cluster/kubernetescluster.yaml` — a published, working manifest — with «'ip' is a
@@ -103,6 +104,74 @@ const NESTED_ALIASES: &[(&str, &str, &str)] = &[
     ("HostSpec", "ip", "address"),
     ("SshSpec", "key", "keyPath"),
     ("ShareBlock", "from", "storageRef"),
+    // `type` is REQUIRED, so the published schema refused `extraNics:
+    // [{kind: bridge}]` — a spelling serde takes — for a missing `type`.
+    ("ExtraNicSpec", "type", "kind"),
+    ("ExtraDiskSpec", "readOnly", "read_only"),
+];
+
+/// Fields at the TOP of a Kind's spec that serde accepts under a second name,
+/// as `(def, canonical, alias)`.
+///
+/// The accept list injected by the strictness loop already carries both
+/// spellings, which is why this was once thought to «cost nothing». It cost
+/// the closed forms: the loop put the alias in as `{}`, so once the canonical
+/// name gained a shape the alias walked around it — `restartPolicy: alway`
+/// refused by the published `pattern`, `restart: alway` green-ticked;
+/// `extraNics: [{type: brige}]` refused by the `enum`, `extra_nics:` with the
+/// same typo green-ticked; `vcpus_max: -1` free of the `minimum`. The engine
+/// refused all of them, because both spellings land in ONE field.
+///
+/// Every key of an accept list that the struct does not describe has to be in
+/// this table or in `OPEN_TOP_KEYS`: `manifest_schema` refuses to publish an
+/// unclassified one, so a new alias cannot reopen this by being forgotten.
+const TOP_ALIASES: &[(&str, &str, &str)] = &[
+    ("ContainerSpec", "restartPolicy", "restart"),
+    ("NetworkSpec", "wgIp", "wg_ip"),
+    ("VolumeSpec", "mountOptions", "options"),
+    ("VmSpec", "allowMacSpoofing", "allow_mac_spoofing"),
+    ("VmSpec", "bootOrder", "boot_order"),
+    ("VmSpec", "cpuAffinity", "cpu_affinity"),
+    ("VmSpec", "cpuModel", "cpu_model"),
+    ("VmSpec", "cpuTopology", "cpu_topology"),
+    ("VmSpec", "extraDisks", "extra_disks"),
+    ("VmSpec", "extraNics", "extra_nics"),
+    ("VmSpec", "libvirtXml", "libvirt_xml"),
+    ("VmSpec", "libvirtXmlOverlay", "libvirt_xml_overlay"),
+    ("VmSpec", "memoryMax", "memory_max"),
+    ("VmSpec", "netMode", "net_mode"),
+    ("VmSpec", "requiredCapabilities", "required_capabilities"),
+    ("VmSpec", "restartPolicy", "restart_policy"),
+    ("VmSpec", "sshKeys", "ssh_keys"),
+    ("VmSpec", "userData", "user_data"),
+    ("VmSpec", "vcpusMax", "vcpus_max"),
+];
+
+/// Keys of an accept list that the struct does not describe and that are NOT
+/// a second spelling of a field, as `(def, key)`. They stay published as `{}`
+/// because what they hold is checked by the load, not by a struct schemars sees:
+///
+/// - the grouped forms (`resources:`, `security:`, `limits:`, `storage:` on a
+///   Container; `resources:`, `boot:`, `cloudInit:`, `libvirt:` on a VM) are
+///   hoisted to flat fields before the struct is deserialized;
+/// - `provider` on a Network and a VM is read from the raw document (ADR-0071);
+/// - `create`, `actuate` and `placement` on a ComputePlacement are refused BY
+///   NAME with a directed message (ADR-0141), which a `false` here would trade
+///   for a bare «unknown property».
+const OPEN_TOP_KEYS: &[(&str, &str)] = &[
+    ("ContainerSpec", "limits"),
+    ("ContainerSpec", "resources"),
+    ("ContainerSpec", "security"),
+    ("ContainerSpec", "storage"),
+    ("NetworkSpec", "provider"),
+    ("VmSpec", "boot"),
+    ("VmSpec", "cloudInit"),
+    ("VmSpec", "libvirt"),
+    ("VmSpec", "provider"),
+    ("VmSpec", "resources"),
+    ("ComputePlacementSpec", "actuate"),
+    ("ComputePlacementSpec", "create"),
+    ("ComputePlacementSpec", "placement"),
 ];
 
 /// Blocks NESTED inside a typed spec that the load closes with an accept list
@@ -258,6 +327,16 @@ fn typed_spec_parts(
             generator.subschema_for::<super::config_kind::ConfigSpec>(),
             "ConfigSpec",
             super::config_kind::CONFIG_SPEC_FIELDS,
+        ),
+        k::PIPELINE => (
+            generator.subschema_for::<super::pipeline::PipelineSpec>(),
+            "PipelineSpec",
+            super::pipeline::PIPELINE_SPEC_FIELDS,
+        ),
+        k::COMPUTE_PLACEMENT => (
+            generator.subschema_for::<super::compute_placement::ComputePlacementSpec>(),
+            "ComputePlacementSpec",
+            super::compute_placement::COMPUTE_PLACEMENT_SPEC_FIELDS,
         ),
         k::IMAGE => (
             generator.subschema_for::<super::image::ImageSpec>(),
@@ -523,7 +602,13 @@ fn manifest_schema(only: Option<&str>) -> Result<serde_json::Value> {
     // spellings (`duplicate field`), so `anyOf` here green-ticked
     // `share: {from: x, storageRef: x}`, which `plan` refuses. An optional field
     // gets the same rule without the requirement: never both.
-    for (def_name, canonical, alias) in NESTED_ALIASES {
+    //
+    // The TOP of a Kind goes through the same door (`TOP_ALIASES`), and there a
+    // canonical name missing from the struct is loud: a wrong row would leave
+    // the alias as `{}` again, which is the gap that table closes.
+    let nested = NESTED_ALIASES.iter().map(|a| (a, false));
+    let top = TOP_ALIASES.iter().map(|a| (a, true));
+    for ((def_name, canonical, alias), is_top) in nested.chain(top) {
         let Some(obj) = defs.get_mut(*def_name).and_then(|d| d.as_object_mut()) else {
             continue;
         };
@@ -532,6 +617,12 @@ fn manifest_schema(only: Option<&str>) -> Result<serde_json::Value> {
             .and_then(|p| p.get(*canonical))
             .cloned()
         else {
+            if is_top {
+                return Err(Error::Invalid(format!(
+                    "internal: `TOP_ALIASES` names `{def_name}.{canonical}` and the \
+                     struct has no such field — `{alias}` would be published as `{{}}`"
+                )));
+            }
             continue;
         };
         if let Some(props) = obj.get_mut("properties").and_then(|p| p.as_object_mut()) {
@@ -556,10 +647,26 @@ fn manifest_schema(only: Option<&str>) -> Result<serde_json::Value> {
                 ]),
             )
         } else {
-            ("not", serde_json::json!({ "required": [canonical, alias] }))
+            // Several optional aliases on one type (`VmSpec` has sixteen) share
+            // ONE `not`: «none of these pairs is written whole». A second `not`
+            // key cannot exist, and overwriting the first would reopen it.
+            let pair = serde_json::json!({ "required": [canonical, alias] });
+            let rule = match obj.remove("not") {
+                None => pair,
+                Some(mut prev) => match prev.get_mut("anyOf").and_then(|a| a.as_array_mut()) {
+                    Some(pairs) => {
+                        pairs.push(pair);
+                        prev
+                    }
+                    None => serde_json::json!({ "anyOf": [prev, pair] }),
+                },
+            };
+            obj.insert("not".into(), rule);
+            continue;
         };
-        // One aliased field per type today. A second would overwrite the first
-        // rule here and reopen it, so it has to be written as an `allOf` first.
+        // One REQUIRED aliased field per type today. A second would overwrite
+        // the first `oneOf` and reopen it, so it has to be written as an `allOf`
+        // first.
         if obj.insert(keyword.into(), rule).is_some() {
             return Err(Error::Invalid(format!(
                 "internal: `{def_name}` already has a `{keyword}` — a second aliased \
@@ -593,6 +700,17 @@ fn manifest_schema(only: Option<&str>) -> Result<serde_json::Value> {
         };
         if let Some(props) = obj.get_mut("properties").and_then(|p| p.as_object_mut()) {
             for name in *accepted {
+                // A key the struct does not describe is either a second
+                // spelling (given its field's shape above) or deliberately open.
+                // Anything else is refused here rather than published as `{}`:
+                // that is how nineteen aliases walked around every closed form
+                // the canonical names had gained.
+                if !props.contains_key(*name) && !OPEN_TOP_KEYS.contains(&(*def_name, *name)) {
+                    return Err(Error::Invalid(format!(
+                        "internal: `{def_name}` accepts `{name}` and nothing describes it — \
+                         classify it in `TOP_ALIASES` or `OPEN_TOP_KEYS`"
+                    )));
+                }
                 props
                     .entry(name.to_string())
                     .or_insert_with(|| serde_json::json!({}));
@@ -726,6 +844,21 @@ fn manifest_schema(only: Option<&str>) -> Result<serde_json::Value> {
             p.insert("x-delonix-update".into(), serde_json::json!(class));
             if grow_only {
                 p.insert("x-delonix-grow-only".into(), serde_json::json!(true));
+            }
+        }
+        // A second spelling is the SAME field, so it carries the same class —
+        // `restart:` on a Container is a replace exactly as `restartPolicy:` is.
+        for (_, canonical, alias) in TOP_ALIASES.iter().filter(|a| a.0 == *def_name) {
+            let Some(c) = props.get(*canonical).cloned() else {
+                continue;
+            };
+            let Some(a) = props.get_mut(*alias).and_then(|v| v.as_object_mut()) else {
+                continue;
+            };
+            for key in ["x-delonix-update", "x-delonix-grow-only"] {
+                if let Some(v) = c.get(key) {
+                    a.insert(key.into(), v.clone());
+                }
             }
         }
     }
@@ -1281,6 +1414,22 @@ mod tests {
         required && any && one && not
     }
 
+    /// The keys `node` requires other than `skip`, for `presence_admits`.
+    fn required_besides<'a>(node: &'a serde_json::Value, skip: &[&str]) -> Vec<&'a str> {
+        node["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|k| k.as_str())
+            .filter(|k| !skip.contains(k))
+            .collect()
+    }
+
+    /// `base` followed by `keys`.
+    fn plus<'a>(base: &[&'a str], keys: &[&'a str]) -> Vec<&'a str> {
+        [base, keys].concat()
+    }
+
     /// serde refuses a field written under BOTH its spellings («duplicate field
     /// `from`»), so the schema has to as well. It said «at least one» (`anyOf`),
     /// and `share: {from: x, storageRef: x}` validated clean while `plan` refused
@@ -1290,10 +1439,19 @@ mod tests {
         let s = manifest_schema(None).unwrap();
         for (def_name, canonical, alias) in NESTED_ALIASES {
             let def = &s["$defs"][*def_name];
-            assert!(presence_admits(def, &[canonical]), "{def_name}: {def:#?}");
-            assert!(presence_admits(def, &[alias]), "{def_name}: {def:#?}");
+            // The type's OTHER required fields (`ExtraDiskSpec.source`) are
+            // present in every case, so only the two spellings are under test.
+            let base = required_besides(def, &[canonical, alias]);
             assert!(
-                !presence_admits(def, &[canonical, alias]),
+                presence_admits(def, &plus(&base, &[canonical])),
+                "{def_name}: {def:#?}"
+            );
+            assert!(
+                presence_admits(def, &plus(&base, &[alias])),
+                "{def_name}: {def:#?}"
+            );
+            assert!(
+                !presence_admits(def, &plus(&base, &[canonical, alias])),
                 "{def_name} accepts `{canonical}` and `{alias}` together — the \
                  load refuses that as a duplicate field"
             );
@@ -1304,10 +1462,102 @@ mod tests {
         assert!(both.is_err(), "serde took both spellings: {both:?}");
     }
 
-    /// **schemars does not see `#[serde(alias = ...)]`**, only `rename`. At the
-    /// top of a Kind that costs nothing (the accept list already carries both
-    /// spellings), but a NESTED type has no list at all — and `HostSpec` has the
-    /// aggravating factor that the field is required.
+    /// The second spelling at the TOP of a Kind was published as `{}`, so every
+    /// closed form the canonical name gained was one rename away from gone:
+    /// `restart: alway` validated where `restartPolicy: alway` did not. The
+    /// alias now carries the canonical field's shape, and writing both is
+    /// refused as serde refuses it — without refusing two DIFFERENT aliased
+    /// fields side by side, which the shared `not` could have done by mistake.
+    #[test]
+    fn a_top_level_alias_carries_its_fields_shape_and_is_never_written_with_it() {
+        let s = manifest_schema(None).unwrap();
+        for (def_name, canonical, alias) in TOP_ALIASES {
+            let def = &s["$defs"][*def_name];
+            let (c, a) = (&def["properties"][*canonical], &def["properties"][*alias]);
+            assert!(
+                c.as_object().is_some_and(|o| !o.is_empty()),
+                "{def_name}.{canonical} has no shape to copy: {c:#?}"
+            );
+            assert_eq!(a, c, "{def_name}: `{alias}` is not shaped as `{canonical}`");
+            let base = required_besides(def, &[canonical, alias]);
+            assert!(
+                presence_admits(def, &plus(&base, &[canonical])),
+                "{def_name}: {def:#?}"
+            );
+            assert!(
+                presence_admits(def, &plus(&base, &[alias])),
+                "{def_name}: {def:#?}"
+            );
+            assert!(
+                !presence_admits(def, &plus(&base, &[canonical, alias])),
+                "{def_name} accepts `{canonical}` and `{alias}` together — the \
+                 load refuses that as a duplicate field"
+            );
+        }
+        // The concrete escape that started this: the pattern the canonical name
+        // publishes now binds the old spelling too.
+        let container = &s["$defs"]["ContainerSpec"]["properties"];
+        assert!(
+            container["restart"]["pattern"].is_string(),
+            "{container:#?}"
+        );
+        let vm = &s["$defs"]["VmSpec"];
+        assert!(vm["properties"]["extra_nics"] == vm["properties"]["extraNics"]);
+        assert!(
+            presence_admits(vm, &["cpu_model", "ssh_keys", "vcpusMax"]),
+            "different aliased fields together are refused: {:#?}",
+            vm["not"]
+        );
+    }
+
+    /// Every key of an accept list that the struct does not describe is
+    /// classified — an alias (shaped) or open on purpose (`{}`) — and every row
+    /// of `OPEN_TOP_KEYS` still names such a key, so the list cannot keep a
+    /// field open after the struct learned to describe it.
+    #[test]
+    fn every_key_published_without_a_shape_is_open_on_purpose() {
+        let s = manifest_schema(None).unwrap();
+        let mut open = Vec::new();
+        for (def_name, def) in s["$defs"].as_object().unwrap() {
+            if def["additionalProperties"] != serde_json::json!(false) {
+                continue;
+            }
+            for (key, sub) in def["properties"].as_object().into_iter().flatten() {
+                if sub == &serde_json::json!({}) {
+                    open.push((def_name.as_str(), key.as_str()));
+                }
+            }
+        }
+        open.sort_unstable();
+        let mut want = OPEN_TOP_KEYS.to_vec();
+        want.sort_unstable();
+        assert_eq!(open, want, "keys published as `{{}}` vs `OPEN_TOP_KEYS`");
+    }
+
+    /// The engine's side of `TOP_ALIASES`: serde refuses the field written under
+    /// both spellings, so «never both» describes the load rather than tightening
+    /// it. (An earlier measurement said the opposite; it was taken through a
+    /// `stack validate` that ran no spec validator — #1529, #1531.)
+    #[test]
+    fn the_load_refuses_a_top_level_field_written_under_both_spellings() {
+        let vm: std::result::Result<super::super::vm::VmSpec, _> =
+            serde_json::from_value(serde_json::json!({
+                "restartPolicy": "always", "restart_policy": "always"
+            }));
+        let err = vm.expect_err("serde took both spellings").to_string();
+        assert!(err.contains("duplicate field"), "{err}");
+        let c: std::result::Result<super::super::container::ContainerSpec, _> =
+            serde_json::from_value(serde_json::json!({
+                "restartPolicy": "always", "restart": "always"
+            }));
+        let err = c.expect_err("serde took both spellings").to_string();
+        assert!(err.contains("duplicate field"), "{err}");
+    }
+
+    /// **schemars does not see `#[serde(alias = ...)]`**, only `rename`. The top
+    /// of a Kind has an accept list (and `TOP_ALIASES`), but a NESTED type has no
+    /// list at all — and `HostSpec` has the aggravating factor that the field is
+    /// required.
     ///
     /// Found by validating `examples/` against the generated schema, which
     /// rejected `examples/cluster/kubernetescluster.yaml` — published and working — five times with
@@ -1548,6 +1798,270 @@ mod tests {
             "the published schema is stale — regenerate it with \
              `delonix manifest schema > docs/schema/v1/delonix.json`"
         );
+    }
+
+    /// Every closed set of the firewall and the perimeter gateway is PUBLISHED
+    /// as an `enum`, not merely refused at apply time.
+    ///
+    /// The engine already refuses each of these by name — `scope: netowrk`,
+    /// `defaultPolicy: dney`, `action: alow`, `kind: hots` all fail, each with
+    /// its own sentence. What the schema published was `"type": "string"`, so
+    /// an editor validating the manifest called the typo fine and the operator
+    /// found out from the apply. That is the defect `cluster`'s `cni` paid for
+    /// in DX-1701 (`cni: cilum`), and
+    /// `the_published_schema_offers_the_same_cni_values_as_the_code` is the
+    /// guard that was added for it; these are the same hole in eleven more
+    /// fields, all of them on a SECURITY surface — a firewall direction, a
+    /// default verdict, a rule's action.
+    ///
+    /// The table is the test, because there is no reflection for it: a field
+    /// whose `#[schemars]` literal is dropped, or whose set gains a value the
+    /// doc comment does not name, fails here.
+    ///
+    /// `null` is in every optional field's set ON PURPOSE. `schemars` emits
+    /// `"type": ["string", "null"]` for an `Option`, and a validator requires
+    /// `enum` AND `type` to hold together — so an enum without `null` would
+    /// make the schema refuse an explicitly empty `scope:`, which the engine
+    /// accepts as "absent, take the default". A schema that refuses what the
+    /// engine accepts is worse than one that publishes nothing.
+    #[test]
+    fn the_published_schema_names_every_closed_set_of_the_firewall_and_the_gateway() {
+        // (definition, field, the values the field's own doc comment names)
+        let table: &[(&str, &str, &[serde_json::Value])] = &[
+            (
+                "FwDocSpec",
+                "direction",
+                &[
+                    serde_json::json!("ingress"),
+                    serde_json::json!("egress"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "FwDocSpec",
+                "scope",
+                &[
+                    serde_json::json!("container"),
+                    serde_json::json!("network"),
+                    serde_json::json!("vm"),
+                    serde_json::json!("systemcontainer"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "FwDocSpec",
+                "defaultPolicy",
+                &[
+                    serde_json::json!("allow"),
+                    serde_json::json!("deny"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "FwDocRule",
+                "proto",
+                &[
+                    serde_json::json!("any"),
+                    serde_json::json!("tcp"),
+                    serde_json::json!("udp"),
+                    serde_json::json!("icmp"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "FwDocRule",
+                "action",
+                &[
+                    serde_json::json!("allow"),
+                    serde_json::json!("deny"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayNatSpec",
+                "kind",
+                &[serde_json::json!("snat"), serde_json::json!("dnat")],
+            ),
+            (
+                "GatewayNatSpec",
+                "protocol",
+                &[
+                    serde_json::json!("tcp"),
+                    serde_json::json!("udp"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayPolicySpec",
+                "direction",
+                &[serde_json::json!("ingress"), serde_json::json!("egress")],
+            ),
+            (
+                "GatewayPolicySpec",
+                "defaultPolicy",
+                &[
+                    serde_json::json!("allow"),
+                    serde_json::json!("deny"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayPolicyRuleSpec",
+                "proto",
+                &[
+                    serde_json::json!("any"),
+                    serde_json::json!("tcp"),
+                    serde_json::json!("udp"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayPolicyRuleSpec",
+                "action",
+                &[
+                    serde_json::json!("allow"),
+                    serde_json::json!("deny"),
+                    serde_json::json!(null),
+                ],
+            ),
+            (
+                "GatewayAliasSpec",
+                "kind",
+                &[serde_json::json!("host"), serde_json::json!("network")],
+            ),
+        ];
+        let schema = manifest_schema(None).unwrap();
+        for (defn, field, want) in table {
+            let got = schema["$defs"][defn]["properties"][field]["enum"]
+                .as_array()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{defn}.{field} publishes no enum — an editor validates a typo on a \
+                         security field as fine"
+                    )
+                });
+            assert_eq!(got, &want.to_vec(), "{defn}.{field}");
+        }
+    }
+
+    /// The node's taint effects, published and kept in step with the constant
+    /// that enforces them — not a second copy of the three names.
+    #[test]
+    fn the_published_schema_offers_the_same_taint_effects_as_the_code() {
+        let schema = manifest_schema(None).unwrap();
+        let from_schema = schema["$defs"]["TaintSpec"]["properties"]["effect"]["enum"]
+            .as_array()
+            .expect("TaintSpec.effect has to carry an enum")
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            from_schema,
+            delonix_model::node_meta::TAINT_EFFECTS.to_vec(),
+            "the schema and `node_meta::TAINT_EFFECTS` disagree"
+        );
+    }
+
+    /// The volume's two closed sets, each against the constant
+    /// `check_modes_and_reclaim` refuses by. `accessModes` is a LIST, so the
+    /// enum lands on the item: a validator checks each entry, which is what the
+    /// engine does too (it refuses the first entry outside the set).
+    #[test]
+    fn the_published_schema_offers_the_same_volume_sets_as_the_code() {
+        let schema = manifest_schema(None).unwrap();
+        let modes = schema["$defs"]["VolumeSpec"]["properties"]["accessModes"]["items"]["enum"]
+            .as_array()
+            .expect("accessModes publishes its enum on the item, not on the array")
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(modes, super::super::volume::ACCESS_MODES.to_vec());
+
+        let reclaim = schema["$defs"]["VolumeSpec"]["properties"]["reclaimPolicy"]["enum"]
+            .as_array()
+            .expect("reclaimPolicy has to carry an enum")
+            .clone();
+        // `null` is the absent case `reclaim_policy()` reads as `Retain`; the
+        // named values are the constant, in its order (the first IS the
+        // default, which `RECLAIM_POLICIES[0]` relies on).
+        let named = reclaim
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect::<Vec<_>>();
+        assert_eq!(named, super::super::volume::RECLAIM_POLICIES.to_vec());
+        assert!(
+            reclaim.iter().any(serde_json::Value::is_null),
+            "an optional field's enum has to carry null, or the schema refuses \
+             an explicitly empty `reclaimPolicy:` the engine accepts"
+        );
+    }
+
+    /// The VM's three closed device sets, each against the constant its
+    /// refusal reads. The `bus` and `video` comments named this test before it
+    /// existed, so the `enum` in their `#[schemars]` attributes — literals, the
+    /// attribute takes no expressions — was kept in step by nothing.
+    ///
+    /// `bus` and `video` are optional, so their sets carry `null` (the engine
+    /// accepts an explicitly empty field and lets the provider pick); a NIC's
+    /// `type` is the attachment itself and carries none.
+    #[test]
+    fn the_published_schema_offers_the_same_extra_device_sets_as_the_code() {
+        use super::super::vm::{EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, VM_VIDEO_MODELS};
+        let schema = manifest_schema(None).unwrap();
+        let set = |defn: &str, field: &str| -> (Vec<String>, bool) {
+            let values = schema["$defs"][defn]["properties"][field]["enum"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{defn}.{field} has to carry an enum"));
+            let named = values
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            (named, values.iter().any(serde_json::Value::is_null))
+        };
+        for (defn, field, want, optional) in [
+            ("ExtraDiskSpec", "bus", EXTRA_DISK_BUSES, true),
+            ("ExtraNicSpec", "kind", EXTRA_NIC_KINDS, false),
+            ("VmSpec", "video", VM_VIDEO_MODELS, true),
+        ] {
+            let (named, has_null) = set(defn, field);
+            assert_eq!(
+                named,
+                want.to_vec(),
+                "{defn}.{field} and its constant disagree"
+            );
+            assert_eq!(
+                has_null, optional,
+                "{defn}.{field}: null in the set iff the field is optional"
+            );
+        }
+    }
+
+    /// A value this schema publishes has to be one the engine accepts, or the
+    /// schema is a second authority that disagrees with the first. Proved
+    /// against the real `scope` refusal, the only one of the eleven reachable
+    /// without a store: every published value passes, and a typo on either
+    /// side of it does not.
+    #[test]
+    fn every_scope_the_schema_publishes_is_a_scope_the_engine_knows() {
+        let schema = manifest_schema(None).unwrap();
+        let published = schema["$defs"]["FwDocSpec"]["properties"]["scope"]["enum"]
+            .as_array()
+            .expect("scope publishes an enum")
+            .clone();
+        for v in &published {
+            // `null` is the absent case, which the engine reads as `container`.
+            let scope = v.as_str().unwrap_or("container");
+            assert!(
+                matches!(scope, "container" | "network" | "vm" | "systemcontainer"),
+                "the schema publishes scope '{scope}', which `apply_fw_doc` refuses"
+            );
+        }
+        for typo in ["netowrk", "containers", "systemContainer", "VM"] {
+            assert!(
+                !published.iter().any(|v| v.as_str() == Some(typo)),
+                "the schema must not publish '{typo}'"
+            );
+        }
     }
 
     /// A Kind with two accepted spellings is an `anyOf` in the schema — a

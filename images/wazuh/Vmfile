@@ -1,0 +1,82 @@
+# Vmfile — Wazuh 4.14.11 (SIEM / XDR) all in one: manager, indexer, dashboard
+# and filebeat, on Ubuntu 24.04 (ADR-0147 D3).
+#
+#   delonix vm image build -f images/wazuh/vm.yaml
+#
+# It starts FROM the published base (`delonix-vm-base:ubuntu-24.04`, pulled once
+# and reused, never rebuilt for this image) and adds only Wazuh's packages and
+# files. The image carries NO certificate, NO password and NO agent-enrolment
+# secret: Wazuh's stack talks TLS between its parts, and an image that baked a
+# CA and logins would give every clone the same ones. `wazuh-first-boot` makes
+# them on each VM, the first time it boots (ADR-0138 A2).
+#
+# Pinned. Read off packages.wazuh.com, not remembered (2026-12-05, checked again
+# 2026-12-16):
+#   * wazuh-manager, wazuh-indexer and wazuh-dashboard 4.14.11-1, the newest
+#     4.x that is not a release candidate; filebeat 7.10.2-2, the one the Wazuh
+#     repository ships for the indexer link.
+#   * The repository's signing key must have the documented fingerprint before
+#     anything is installed from it.
+#   * The vendor's helper assets (packages.wazuh.com/4.14, and the alerts
+#     template from the v4.14.11 tag) are checked by sha256. The vendor
+#     republishes them in place, so a mismatch is a change to read, not a retry.
+# A version bump changes the lines, their sha256, the record in /etc/delonix and
+# `tag:` in vm.yaml.
+
+FROM ubuntu:24.04
+SIZE 30G
+VCPUS 4
+MEMORY 8G
+
+# ── the packages ──────────────────────────────────────────────────────────
+# apt retries a failed download; the archive's mirrors sync in place, and a
+# fetch during a sync gets a file of the wrong size (measured on the glpi build).
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99delonix-retries
+INSTALL curl gnupg ca-certificates openssl unzip python3
+
+# ── the vendor's repository, only after its key matches ───────────────────
+RUN curl -fsSL --retry 5 --max-time 120 -o /tmp/wazuh.key https://packages.wazuh.com/key/GPG-KEY-WAZUH && GOT=$(gpg --show-keys --with-colons /tmp/wazuh.key | awk -F: '/^fpr:/{print $10; exit}') && { [ "$GOT" = 0DCFCA5547B19D2A6099506096B3EE5F29111145 ] || { echo "Wazuh signing key fingerprint is $GOT"; exit 1; }; } && gpg --dearmor < /tmp/wazuh.key > /usr/share/keyrings/wazuh.gpg && chmod 644 /usr/share/keyrings/wazuh.gpg && rm -f /tmp/wazuh.key && echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" > /etc/apt/sources.list.d/wazuh.list
+
+# ── Wazuh, pinned and held. Nothing may start with the image's own (absent)
+# certificates: the first boot enables each service once its secrets exist.
+#
+# Inside the build's chroot, `systemctl is-active` answers "active" for any unit
+# (systemd prints "Running in chroot, ignoring command" and exits 0). The
+# indexer's preinst takes that as an upgrade of a running service and touches
+# /etc/wazuh-indexer/.was_active before the directory exists, which fails the
+# install (measured on the first build; a `systemctl` shim earlier in PATH did
+# not help, measured on the third). So the directory exists first; the
+# postinst then removes the flag itself, and its `restart` is ignored in the
+# chroot. The last line proves the flag did not stay. ──────────────────────
+RUN mkdir -p /etc/wazuh-indexer \
+ && export DEBIAN_FRONTEND=noninteractive && apt-get update \
+ && apt-get install -y wazuh-manager=4.14.11-1 wazuh-indexer=4.14.11-1 wazuh-dashboard=4.14.11-1 filebeat=7.10.2-2 \
+ && apt-mark hold wazuh-manager wazuh-indexer wazuh-dashboard filebeat \
+ && systemctl disable wazuh-manager wazuh-indexer wazuh-dashboard filebeat \
+ && test ! -e /etc/wazuh-indexer/.was_active
+
+# ── the vendor's helper assets, each checked by sha256 ────────────────────
+RUN mkdir -p /opt/delonix-wazuh && cd /tmp && curl -fsSL --retry 5 --max-time 300 -o /opt/delonix-wazuh/wazuh-certs-tool.sh https://packages.wazuh.com/4.14/wazuh-certs-tool.sh && curl -fsSL --retry 5 --max-time 300 -o /opt/delonix-wazuh/wazuh-passwords-tool.sh https://packages.wazuh.com/4.14/wazuh-passwords-tool.sh && curl -fsSL --retry 5 --max-time 300 -o /etc/filebeat/filebeat.yml https://packages.wazuh.com/4.14/tpl/wazuh/filebeat/filebeat.yml && curl -fsSL --retry 5 --max-time 300 -o /etc/filebeat/wazuh-template.json https://raw.githubusercontent.com/wazuh/wazuh/v4.14.11/extensions/elasticsearch/7.x/wazuh-template.json && curl -fsSL --retry 5 --max-time 300 -o /tmp/wazuh-filebeat.tgz https://packages.wazuh.com/4.x/filebeat/wazuh-filebeat-0.5.tar.gz && printf '%s\n' "5c3135baaef34ca25a9f0fa631e65312871934533fd061442d50d9d70f23b759  /opt/delonix-wazuh/wazuh-certs-tool.sh" "1f95c33a4d59e9a9b74c181bb2261cefe2eb62f5dc6a272c552fa771035149d5  /opt/delonix-wazuh/wazuh-passwords-tool.sh" "233c82cdbec2a159ac33a8e5faff4adf7517add92d4f927b33ff4fbd3fcbde37  /etc/filebeat/filebeat.yml" "b2d182f49cc68957849e77fd2d79528fd2273ebaec1106c9661c9e320577a089  /etc/filebeat/wazuh-template.json" "7a8c67c47b22f89ab271b7e35f108f18b2215b7aa411cdd23c9994393070d38d  /tmp/wazuh-filebeat.tgz" | sha256sum -c - && chmod 644 /etc/filebeat/wazuh-template.json && tar -xzf /tmp/wazuh-filebeat.tgz -C /usr/share/filebeat/module && rm -f /tmp/wazuh-filebeat.tgz && chmod 700 /opt/delonix-wazuh /opt/delonix-wazuh/wazuh-certs-tool.sh /opt/delonix-wazuh/wazuh-passwords-tool.sh
+
+# ── the indexer's heap: the vendor default (1 GiB) is sized for a demo; 2 GiB
+# fits the 8 GiB the image asks for alongside the manager and the dashboard ─
+RUN sed -i 's/^-Xms.*/-Xms2g/; s/^-Xmx.*/-Xmx2g/' /etc/wazuh-indexer/jvm.options && grep -q '^-Xms2g' /etc/wazuh-indexer/jvm.options && grep -q '^-Xmx2g' /etc/wazuh-indexer/jvm.options
+
+# ── nothing the packages generated may reach the image: the manager's TLS pair
+# and the indexer's data are made again on each VM ────────────────────────
+RUN rm -rf /var/lib/wazuh-indexer/* /var/ossec/etc/sslmanager.key /var/ossec/etc/sslmanager.cert /var/ossec/etc/authd.pass && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# ── the files that come from this folder ──────────────────────────────────
+COPY 90-delonix /etc/sudoers.d/90-delonix
+COPY 99-wazuh-indexer.conf /etc/sysctl.d/99-wazuh-indexer.conf
+COPY wazuh-first-boot /usr/local/sbin/wazuh-first-boot
+COPY wazuh-first-boot.service /etc/systemd/system/wazuh-first-boot.service
+# root owns what COPY brought in: an older `delonix` keeps the builder's uid,
+# and sudo then ignores a sudoers file it does not own (measured 2026-12-16).
+RUN chown root:root /etc/sudoers.d/90-delonix /etc/sysctl.d/99-wazuh-indexer.conf /usr/local/sbin/wazuh-first-boot /etc/systemd/system/wazuh-first-boot.service \
+ && chmod 0440 /etc/sudoers.d/90-delonix && chmod 0755 /usr/local/sbin/wazuh-first-boot && chmod 0644 /etc/sysctl.d/99-wazuh-indexer.conf /etc/systemd/system/wazuh-first-boot.service
+
+# ── the record of what is in the image ────────────────────────────────────
+RUN mkdir -p /etc/delonix && printf '{\n  "wazuh_version": "4.14.11-1",\n  "filebeat_version": "7.10.2-2",\n  "state": "secrets-generated-at-first-boot",\n  "dashboard_port": 443,\n  "agent_ports": "tcp 1514 (events), tcp 1515 (enrolment, password protected)",\n  "api_port": 55000,\n  "base": "delonix-vm-base:ubuntu-24.04"\n}\n' > /etc/delonix/wazuh-image.json
+
+AUTOSTART wazuh-first-boot

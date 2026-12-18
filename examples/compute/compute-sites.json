@@ -1,0 +1,17 @@
+{
+  "_comment": [
+    "The operator's own inventory (ADR-0141 D7, F4a): which country a cluster region is in.",
+    "Copy to <root>/compute-sites.json, where <root> is the engine's state root.",
+    "It WINS over the shipped africa-cloud catalogue, because this is a declaration by",
+    "whoever runs the cluster and the catalogue is a measurement taken from outside.",
+    "A region that is in neither leaves the destination INDETERMINATE, never eligible.",
+    "clusterRegion is the value the nodes carry in topology.delonix.io/region, or in the",
+    "upstream topology.kubernetes.io/region on a cluster delonix did not build."
+  ],
+  "schemaVersion": 1,
+  "sites": [
+    { "clusterRegion": "ao-lda-1", "country": "AO" },
+    { "clusterRegion": "na-wdh-1", "country": "NA" },
+    { "clusterRegion": "za-jnb-1", "country": "ZA" }
+  ]
+}

@@ -899,18 +899,29 @@ fn cmd_pull(images: &ImageStore, reference: &str, verify: Option<&std::path::Pat
     // shows them all. History of the aggregate line — a pull that looked
     // hung for hundreds of MB — in `pull_from_registry_with_creds_full`'s
     // doc comment.
-    let img = super::util::pull_with_layer_progress(images, reference, None, None)?;
+    let pulled = super::util::pull_pinned_with_layer_progress(images, reference, None, None)?;
+    let img = pulled.image;
     // Verify AFTER the pull (the cosign signature lives in a tag alongside the
     // image in the registry, so we need it here). If it fails, the command fails —
     // the image stays local, but whoever asked for `--verify` knows it is untrusted.
+    //
+    // The check is pinned to the manifest the pull READ. Verifying `reference`
+    // again fetched the tag a second time: a tag moved in between (or a
+    // registry answering the two fetches differently) handed over an unsigned
+    // image and printed «valid signature» for another one.
     if let Some(key) = verify {
-        let pem = std::fs::read_to_string(key)?;
-        let digest = delonix_oci::verify_signature(images, reference, &pem)?;
+        let pem = super::util::read_verify_key("--verify", key)?;
+        let digest = delonix_oci::verify_pulled_signature_at(
+            images.root(),
+            &pulled.reference,
+            &pulled.manifest_digest,
+            &pem,
+        )?;
         println!(
             "{}",
             super::po::tf(
                 "valid signature for {reference} ({digest})",
-                &[("reference", reference), ("digest", &digest)],
+                &[("reference", &pulled.reference), ("digest", &digest)],
             )
         );
     }
@@ -1067,7 +1078,7 @@ fn cmd_tree(images: &ImageStore, image: &str) -> Result<()> {
 
 /// `image verify` — cosign signature against a public key.
 fn cmd_verify(images: &ImageStore, image: &str, key: &std::path::Path) -> Result<()> {
-    let pem = std::fs::read_to_string(key)?;
+    let pem = super::util::read_verify_key("<PEM>", key)?;
     let digest = delonix_oci::verify_signature(images, image, &pem)?;
     println!(
         "{}",

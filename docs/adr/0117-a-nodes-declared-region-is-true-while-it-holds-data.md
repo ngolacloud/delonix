@@ -1,8 +1,9 @@
 # ADR-0117: A node's declared region is true for as long as it holds data — topology is measured against gravity, not promised
 
-- **Status:** Proposed (2026-12-05) — the rule and its three enforcement points are implemented
-  (the `node/v1` service, the declarative `apply`, and the planner — §6); the behaviour change is
-  named in full below because it turns an accepted write into a refusal.
+- **Status:** **Accepted** (2026-12-16, by the owner) — the rule and its three enforcement
+  points have been implemented since 2026-12-05 (the `node/v1` service, the declarative `apply`,
+  and the planner — §6); the behaviour change is named in full below because it turns an
+  accepted write into a refusal.
 - **Date:** 2026-12-05
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0114 (**D1 = (a)**, decided 2026-12-05: the fleet lives one layer above, so a

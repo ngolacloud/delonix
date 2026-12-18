@@ -428,7 +428,10 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::objectstorage::ObjectStorageCmd,
     },
-    /// User networks: ls/create/rm/inspect.
+    /// The networks and routes you declare: ls/create/rm/inspect/route.
+    ///
+    /// For the firewall, the proxy and the live dataplane — the plumbing that
+    /// carries these networks — see `delonix net` (ADR-0023).
     Network {
         #[command(subcommand)]
         action: cmd::network::NetworkCmd,
@@ -706,6 +709,18 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::gitops::GitopsCmd,
     },
+    /// Pipelines: run one now, status, suspend and resume (ADR-0137).
+    ///
+    /// A pipeline is declared with `kind: Pipeline` and `stack apply`, which
+    /// arms a systemd timer that asks its ref every `interval`; `pipeline run`
+    /// checks the source out, runs its steps as Jobs in `needs` order on an
+    /// ephemeral workspace, records the run and exits. Nothing stays running
+    /// between runs. It never applies: what it produces is proposed to a
+    /// GitOpsSource, and that pass applies.
+    Pipeline {
+        #[command(subcommand)]
+        action: cmd::pipeline::PipelineCmd,
+    },
     /// Applications: generated from a template, registered on this node, deployed.
     ///
     /// `app new` writes a project and records it under its name; `app ls`,
@@ -742,7 +757,12 @@ enum Cmd {
         #[command(subcommand)]
         action: Option<cmd::cluster::ClusterCmd>,
     },
-    /// Low-level network/infra plumbing, grouped: netns/flow/ingress/egress/httproute/tunnel.
+    /// The plumbing that carries the networks: firewall, proxy, tunnels, namespaces.
+    ///
+    /// To declare a network or a route, see `delonix network` (ADR-0023). The
+    /// line is RESOURCE versus PLUMBING: everything under `delonix network` has
+    /// a `kind:` and a registry record, everything here is a verb against the
+    /// live dataplane.
     Net {
         #[command(subcommand)]
         action: cmd::net::NetCmd,
@@ -856,6 +876,15 @@ enum Cmd {
         /// Per-port connect timeout.
         #[arg(long = "timeout-ms", default_value = "300")]
         timeout_ms: u64,
+    },
+    /// (internal) The relay that forwards a libvirt nat VM's published ports
+    /// (ADR-0130 D2). NOT for manual use — the libvirt backend's `boot` starts it
+    /// on the host and its `stop` ends it (see `port_forward` in that provider).
+    #[command(hide = true)]
+    VmPortForward {
+        /// JSON file with the VM and its canonical published ports.
+        #[arg(value_hint = clap::ValueHint::FilePath, long)]
+        config: std::path::PathBuf,
     },
     /// (internal) The embedded L7 reverse-proxy that serves the `kind: HTTPRoute`.
     /// NOT for manual use — `stack apply` launches it inside the holder's netns
@@ -2068,6 +2097,7 @@ fn run() -> Result<()> {
     // provider may not reach the cgroup adapter, so the composition root hands
     // it over. Without it, every Cloud Hypervisor VM would be refused (DX-6515).
     delonix_vm::set_process_leaves(Box::new(delonix_linux::HostProcessLeaves));
+    delonix_compute::vm_registry::set_port_relay(Box::new(cmd::vm_publish::PortRelay));
     match cli.cmd {
         Cmd::Container { action } => cmd::container::run(action),
         // Docker/Podman root verbs — forward into the SAME group handler with
@@ -2252,6 +2282,7 @@ fn run() -> Result<()> {
         Cmd::Builder { action } => cmd::builder::run(action),
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
+        Cmd::Pipeline { action } => cmd::pipeline::run(action),
         Cmd::App { action } => cmd::appdeploy::run(action),
         Cmd::Cluster {
             name,
@@ -2277,6 +2308,7 @@ fn run() -> Result<()> {
             timeout_ms,
         } => cmd::vm::run_probe_ports(&ip, &ports, timeout_ms),
         Cmd::IngressProxy { config } => cmd::ingress_proxy::run(&config),
+        Cmd::VmPortForward { config } => cmd::vm_publish::run_port_forward(&config),
         Cmd::Swarm { .. } => docker_api_shim("swarm"),
         Cmd::Node { .. } => docker_api_shim("node"),
         Cmd::Service { .. } => docker_api_shim("service"),
@@ -3028,6 +3060,7 @@ mod cli_stability_classification_tests {
         "node-ca",
         "node-enroll",
         "oci-runtime",
+        "pipeline",
         "plan",
         "pod",
         "policy",
@@ -3058,6 +3091,7 @@ mod cli_stability_classification_tests {
         "help",
         "ingress-proxy",
         "probe-ports",
+        "vm-port-forward",
         "swarm",
         "node",
         "service",
@@ -3340,7 +3374,8 @@ mod dead_command_reference_tests {
     ///
     /// **The majority rule is what makes this usable.** The same punctuation
     /// carries prose that only LOOKS like a verb list — `Archives of ONE
-    /// resource (container/pod/vm/stack)`, `Low-level network/infra plumbing`,
+    /// resource (container/pod/vm/stack)`, ``The plumbing that carries the
+    /// networks: firewall, proxy, tunnels, namespaces`` (ADR-0023),
     /// ``Kubernetes clusters: `kubeadm` bootstrap, VM provisioning`` — and
     /// demanding those resolve would flood this test with noise until somebody
     /// deleted it. So a candidate list is JUDGED only when more than half of

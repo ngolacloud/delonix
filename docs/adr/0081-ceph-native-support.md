@@ -1,8 +1,12 @@
 # ADR-0081: Native Ceph support — four surfaces of one cluster, read and served over the node API
 
-- **Status:** Proposed (2026-10-27). Implemented on branch `feat/ceph-native-storage` and proved live
+- **Status:** **Accepted** (2026-12-16, by the owner) — the integration GO this line waited
+  for since 2026-10-27. **Measured 2026-12-15:** it is **not on a branch**:
+  `feat/ceph-native-storage` no longer exists on `origin`, and `delonix-provider-ceph` is a
+  workspace dependency of three binaries (`bins/delonix`, `bins/delonix-node-api-bin`,
+  `bins/delonix-storage-helper`). Originally implemented on that branch and proved live
   against a single-node MicroCeph (Ceph Squid 19.2.3) stood up on the test host — all four surfaces
-  (`reports/ceph-live/`). Awaiting the owner's integration GO.
+  (`reports/ceph-live/`).
 - **Date:** 2026-10-27
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0067 (the storage-pool driver port and the administrator's allowlist), ADR-0040

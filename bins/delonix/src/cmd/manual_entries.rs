@@ -132,7 +132,9 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("everything the container has written", "delonix logs web"),
             ("follow it live", "delonix logs -f web"),
-            ("the last 50 lines with timestamps (needs --log-cri at run time)", "delonix logs --tail 50 --timestamps web"),
+            ("the last 50 lines, any container", "delonix logs --tail 50 web"),
+            ("what it wrote in the last five minutes (needs --log-cri at run time)", "delonix logs --since 5m web"),
+            ("with each line's timestamp (needs --log-cri at run time)", "delonix logs --tail 50 -t web"),
         ],
         see_also: &["ps", "exec", "container logs"],
     },
@@ -898,6 +900,17 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["container commit", "container cp"],
     },
     Entry {
+        path: "container activate",
+        group: "Lifecycle",
+        examples: &[
+            ("start it and wait until the health probe passes — already running is a success", "delonix container activate web"),
+            ("hold the port it publishes while it is stopped, and start it on the first packet", "delonix container activate web --install-units"),
+            ("front it on another port instead — the workload still moves to a private one", "delonix container activate web --install-units --listen 127.0.0.1:8080"),
+            ("stop holding the port: the workload gets its public one back", "delonix container activate web --uninstall-units"),
+        ],
+        see_also: &["container start", "container healthcheck", "system finops"],
+    },
+    Entry {
         path: "container healthcheck",
         group: "Inspect",
         examples: &[
@@ -927,7 +940,9 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("everything the container has written", "delonix container logs web"),
             ("follow it live", "delonix container logs -f web"),
-            ("the last 50 lines with timestamps (needs --log-cri at run time)", "delonix container logs --tail 50 --timestamps web"),
+            ("the last 50 lines, any container", "delonix container logs --tail 50 web"),
+            ("what it wrote in the last five minutes (needs --log-cri at run time)", "delonix container logs --since 5m web"),
+            ("with each line's timestamp (needs --log-cri at run time)", "delonix container logs --tail 50 -t web"),
         ],
         see_also: &["container attach", "container ps", "container describe"],
     },
@@ -1571,8 +1586,9 @@ pub static ENTRIES: &[Entry] = &[
             ("the Kubernetes-free golden instead: the same base with `delonix` on board and rootless already set up", "delonix vm image pull --no-k8s"),
             ("a specific published version", "delonix vm image pull ghcr.io/ngolacloud/delonix-vm-k8s:1.34"),
             ("under a local name of your own, so `vm create --disk base` finds it", "delonix vm image pull ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04 --name base"),
+            ("refuse the image unless it carries a cosign signature made by this key", "delonix vm image pull --verify cosign.pub ghcr.io/ngolacloud/delonix-vm-k8s:1.37"),
         ],
-        see_also: &["vm image ls-remote", "vm image ls", "vm create", "cluster kubeadm"],
+        see_also: &["vm image ls-remote", "vm image ls", "vm create", "cluster kubeadm", "image verify"],
     },
     Entry {
         path: "vm image push",
@@ -3081,6 +3097,69 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["dashboard", "system events", "container stats", "image ls"],
     },
     Entry {
+        path: "pipeline",
+        group: "Declarative",
+        examples: &[
+            ("run a pipeline now: its steps as Jobs, in needs order", "delonix pipeline run web -n production"),
+            ("each pipeline's timer and last run", "delonix pipeline status"),
+            ("stop the timed runs while you act by hand", "delonix pipeline suspend web -n production"),
+        ],
+        see_also: &["pipeline import", "pipeline run", "pipeline status", "pipeline suspend"],
+    },
+    Entry {
+        path: "pipeline import",
+        group: "Create",
+        examples: &[
+            ("read a workflow and print the Pipeline it becomes, with every construct it refuses named", "delonix pipeline import .github/workflows/ci.yml --source-url https://github.com/acme/web.git --propose-to GitOpsSource/web"),
+            ("one job out of a workflow that has several, under a name of your own", "delonix pipeline import .github/workflows/ci.yml --job build --name web-build -n production --source-url https://github.com/acme/web.git --propose-to GitOpsSource/web"),
+            ("keep it: the document goes to stdout, so review it before it is applied", "delonix pipeline import .github/workflows/ci.yml --source-url https://github.com/acme/web.git --propose-to GitOpsSource/web > pipeline.yaml"),
+        ],
+        see_also: &["pipeline run", "stack validate", "stack apply", "get pipelines"],
+    },
+    Entry {
+        path: "pipeline run",
+        group: "Lifecycle",
+        examples: &[
+            ("check the source out, run every step, record the run, then exit", "delonix pipeline run web -n production"),
+            ("what the timer runs: nothing unless the ref moved since the last run", "delonix pipeline run web -n production --if-moved"),
+        ],
+        see_also: &["pipeline status", "describe", "gitops reconcile"],
+    },
+    Entry {
+        path: "pipeline status",
+        group: "Inspect",
+        examples: &[
+            ("every pipeline: whether its timer is armed, and its last run", "delonix pipeline status"),
+            ("one pipeline, for a script", "delonix pipeline status web -n production -o json"),
+        ],
+        see_also: &["pipeline run", "describe", "system events"],
+    },
+    Entry {
+        path: "pipeline suspend",
+        group: "Configure",
+        examples: &[
+            ("stop the timed runs during an incident, without a commit", "delonix pipeline suspend web -n production"),
+        ],
+        see_also: &["pipeline resume", "pipeline status"],
+    },
+    Entry {
+        path: "pipeline resume",
+        group: "Configure",
+        examples: &[
+            ("let the next fire fetch the ref again", "delonix pipeline resume web -n production"),
+        ],
+        see_also: &["pipeline suspend", "pipeline run"],
+    },
+    Entry {
+        path: "pipeline releases",
+        group: "Inspect",
+        examples: &[
+            ("what this node released, and from which commit", "delonix pipeline releases"),
+            ("one release's history, for a script", "delonix pipeline releases web -n production -o json"),
+        ],
+        see_also: &["pipeline status", "gitops status", "stack history"],
+    },
+    Entry {
         path: "gitops",
         group: "Declarative",
         examples: &[
@@ -3333,6 +3412,18 @@ pub static ENTRIES: &[Entry] = &[
             ("the same screen in Portuguese", "delonix --l18n pt system info"),
         ],
         see_also: &["system setup", "system df", "system virt", "dashboard"],
+    },
+    Entry {
+        path: "system finops",
+        group: "Configure",
+        examples: &[
+            ("what the ledger already holds, writing nothing", "delonix system finops"),
+            ("one metering pass and exit, for a systemd timer", "delonix system finops --sample --once"),
+            ("meter every minute from now on, without a daemon", "delonix system finops --install-timer"),
+            ("what an idle workload would give back, changing nothing", "delonix system finops --reclaim"),
+            ("give it back — it returns the moment the workload works again", "delonix system finops --reclaim --apply"),
+        ],
+        see_also: &["system regulate", "system resources", "system df"],
     },
     Entry {
         path: "system regulate",

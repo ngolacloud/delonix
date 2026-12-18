@@ -1,6 +1,6 @@
 # ADR-0084 — The rootless overlay routes its WireGuard to the holder (hostfwd)
 
-**Status:** Proposed (2026-11-02) — the "proven" path of G4 (inter-node overlay),
+**Status:** **Accepted** (2026-12-16, by the owner) — proposed 2026-11-02 as the "proven" path of G4 (inter-node overlay),
 **PROVEN end-to-end on 2 real VMs from the golden k8s**: container-to-container
 **0 % loss in both directions** (~0.7 ms), with the VXLAN decapsulating on the
 peer (`VXLAN RX > 0`). Took THREE fixes to get there, each necessary and all
@@ -9,7 +9,11 @@ measured: **#1** this ADR's WireGuard hostfwd (without it nothing listened on
 `--subnet` (both nodes on the same `/16`+gateway); **#2B** the holder's firewall
 (`dlxinput`) accepting inbound VXLAN (`iifname "wgo*" udp dport 4789 accept`) —
 without it the frame reached `wgN` decrypted but the terminal `ct state new drop`
-ate it (`VXLAN RX=0`). Implemented on `feat/ipv6-gonogo`. Awaiting the owner's GO.
+ate it (`VXLAN RX=0`).
+**Measured 2026-12-15:** it is **no longer on a branch**: `feat/ipv6-gonogo` does not exist on `origin`,
+and all four artefacts are on `develop` — `create_overlay` (`delonix-sdn/src/lib.rs`,
+`cmd/network.rs`), the WireGuard port 51820 (`delonix-sdn/src/wg.rs`, `infra.rs`), the
+`udp dport 4789` accept and the `wgo*` interfaces (`infra.rs`).
 **Capabilities:** `net.overlay.vxlan`, `net.overlay.encrypted`
 **Relates to:** `reports/go-nogo-alta-criticidade-20261101/g4-overlay-forwarding.md`
 (the measurement that motivated it), ADR-0013 (inter-network routes), ADR-0082

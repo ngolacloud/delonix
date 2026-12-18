@@ -14,6 +14,19 @@ use delonix_model::Result;
 
 #[derive(Subcommand)]
 pub enum NetCmd {
+    // ADR-0023 keeps `net` and `network` as two groups and adds ONE alias, in
+    // the direction the wrong guess is actually made. HIDDEN for the same
+    // reason the Docker/Podman shims in `main.rs` are: an advertised entry here
+    // would be a second way to reach `delonix network`, which the ADR refuses
+    // by name ("rather than creating a second way to do the same thing"), while
+    // a hidden one still turns `delonix net network ls` into the right answer
+    // instead of a bare `unrecognized subcommand`.
+    /// Alias for `delonix network`, where the networks you declare live (ADR-0023).
+    #[command(hide = true)]
+    Network {
+        #[command(subcommand)]
+        action: super::network::NetworkCmd,
+    },
     /// Low-level management of the rootless ingress infra (up/status/attach/publish/firewall).
     Netns {
         #[command(subcommand)]
@@ -84,6 +97,7 @@ pub enum NetCmd {
 
 pub fn run(action: NetCmd) -> Result<()> {
     match action {
+        NetCmd::Network { action } => super::network::run(action),
         NetCmd::Netns { action } => super::netns::run(action),
         NetCmd::Flow { iface, watch } => super::flow::run(iface, watch),
         NetCmd::Capture {

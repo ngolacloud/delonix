@@ -231,6 +231,35 @@ const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// Ceiling for the TLS handshake to complete — cuts the handshake slowloris.
 const TLS_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Whether this request asks to switch to **WebSocket**, which this proxy
+/// cannot carry.
+///
+/// The distinction matters and a blanket answer would be a regression. RFC 9110
+/// says a proxy that does not support an upgrade MUST ignore the `Upgrade`
+/// header and serve the request as it stands — and that is right for `h2c` and
+/// `TLS/1.2`, which a client offers opportunistically and does not need. For
+/// `websocket` it is a trap: the client gets a plain `200` where it required a
+/// `101`, the switch never happens, and nothing anywhere says why. So only
+/// `websocket` is refused, by name, and every other token keeps the ignoring
+/// behaviour.
+///
+/// The token is matched case-insensitively (`Upgrade: WebSocket` is as valid as
+/// the lowercase spelling) and inside a list (`Upgrade: websocket, h2c`).
+fn asks_for_websocket(headers: &hyper::HeaderMap) -> bool {
+    headers
+        .get_all(hyper::header::UPGRADE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .any(|tok| {
+            tok.trim()
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .eq_ignore_ascii_case("websocket")
+        })
+}
+
 /// Removes the **hop-by-hop** headers (RFC 7230 §6.1) from a `HeaderMap`, including
 /// the tokens listed in the `Connection:` header itself. A proxy MUST NOT forward
 /// them: they belong to ONE connection (ours with the client / ours with the
@@ -401,6 +430,22 @@ async fn handle(
         let (p, b) = req.into_parts();
         (p.method, p.headers, b)
     };
+    // A WebSocket handshake cannot be carried by this proxy (see `serve_io`), and
+    // forwarding it with the `Upgrade` header stripped answers the client a plain
+    // `200` where it required a `101`: the app behind the ingress simply does not
+    // work, and no line anywhere says why. It is told instead.
+    if asks_for_websocket(&headers) {
+        return Ok(text_response(
+            StatusCode::NOT_IMPLEMENTED,
+            &format!(
+                "{}\n",
+                super::po::t(
+                    "delonix: this ingress does not carry WebSocket yet — the connection is \
+                     not upgraded, and a plain response would look like a working app"
+                )
+            ),
+        ));
+    }
     // Removes the hop-by-hop headers BEFORE forwarding (the Host stays end-to-end —
     // the backend may need it for virtual-hosting).
     strip_hop_by_hop(&mut headers);
@@ -474,6 +519,12 @@ async fn serve_io<I>(
     // `Upgrade` header (hop-by-hop) in forwarding. Tunneling upgrades (hyper::upgrade::on
     // on both sides + bidirectional copy) is a follow-up; today only HTTP
     // request/response is proxied.
+    //
+    // What DID change: a `websocket` handshake is now REFUSED with 501 and a
+    // sentence (`asks_for_websocket` in `handle`), instead of being forwarded
+    // with the header stripped — which answered the client a plain 200 where it
+    // required a 101 and made a working proxy look like a broken app. Other
+    // upgrade tokens (`h2c`, `TLS/1.2`) keep being ignored, as RFC 9110 asks.
     //
     // `header_read_timeout` cuts the classic slowloris (headers dripped out) — the
     // `timer` is mandatory for hyper to be able to apply it.
@@ -1793,6 +1844,48 @@ mod compose_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// Only `websocket` is refused. `h2c` and `TLS/1.2` are offered
+    /// opportunistically by clients that work perfectly without them, and RFC
+    /// 9110 says to ignore an upgrade one cannot do — refusing those would turn
+    /// an ordinary `curl --http2` against the ingress into a 501.
+    #[test]
+    fn only_a_websocket_upgrade_is_refused() {
+        let probe = |v: &str| {
+            let mut h = hyper::HeaderMap::new();
+            h.insert(hyper::header::UPGRADE, v.parse().unwrap());
+            super::asks_for_websocket(&h)
+        };
+        for yes in [
+            "websocket",
+            "WebSocket",
+            "WEBSOCKET",
+            "websocket, h2c",
+            "h2c, WebSocket",
+        ] {
+            assert!(probe(yes), "{yes} is a WebSocket handshake");
+        }
+        for no in [
+            "h2c",
+            "TLS/1.2",
+            "TLS/1.2, HTTP/1.1",
+            "websocketx",
+            "my-websocket",
+        ] {
+            assert!(!probe(no), "{no} is not a WebSocket handshake");
+        }
+        // And no `Upgrade` header at all is the ordinary case.
+        assert!(!super::asks_for_websocket(&hyper::HeaderMap::new()));
+    }
+
+    /// `Upgrade: websocket/13` — the token may carry a version after a slash,
+    /// and the name is what decides.
+    #[test]
+    fn a_versioned_websocket_token_is_still_a_websocket() {
+        let mut h = hyper::HeaderMap::new();
+        h.insert(hyper::header::UPGRADE, "websocket/13".parse().unwrap());
+        assert!(super::asks_for_websocket(&h));
+    }
     /// An auto-route is the container's: namespace and name.
     #[test]
     fn an_auto_route_belongs_to_its_namespace() {

@@ -1,5 +1,24 @@
 {
   "$defs": {
+    "AdmitStep": {
+      "additionalProperties": false,
+      "description": "`admit: { image, against }` (ADR-0137 F4b).\n\n`against` names the Kind doing the judging and **not a choice among\npolicies**: `RuntimePolicy` is a node-wide singleton — `cmd/policy.rs`\nresolves it to one `<root>/policy.json`, and `SecurityPolicy` carries no\nname field at all, so there is nothing for a name to select. It is still\nrequired, and still checked for its form, because a step that wrote\n`against: NetworkPolicy/x` meant something this does not do.",
+      "properties": {
+        "against": {
+          "description": "`RuntimePolicy/<name>`. The prefix is the part that is enforced.",
+          "type": "string"
+        },
+        "image": {
+          "description": "The image to judge, resolved or pulled the way a `scan` step's is.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "against"
+      ],
+      "type": "object"
+    },
     "AppSpec": {
       "additionalProperties": false,
       "properties": {
@@ -29,6 +48,21 @@
         "image"
       ],
       "type": "object"
+    },
+    "AttestationPolicy": {
+      "description": "What a pass does about an image digest the node holds **no release record**\nfor — ADR-0143 D7.\n\nD7 chose the market pattern: a manifest carries a pinned OCI reference and\nnothing else, so there is no release name for the node to resolve. What is\nleft of D4's second guard is the useful half, and it is an **attestation**:\nthe pass asks its own release store \"was this built here, and by what\", and\nrecords the answer whether or not it is yes.\n\nAbsent (the `Option` is `None`) reads as [`Record`], which is why adding the\nfield changes no existing source's behaviour: before it, every pass applied\nevery pinned digest without asking.\n\n[`Record`]: AttestationPolicy::Record",
+      "oneOf": [
+        {
+          "const": "record",
+          "description": "Apply it, and record what the node could and could not attest. The\ndefault, because a node that has never run a pipeline attests nothing,\nand refusing there would refuse every commit.",
+          "type": "string"
+        },
+        {
+          "const": "require",
+          "description": "Refuse the commit when any pinned digest it names has no release record.\nNothing is applied — a partial apply is the one outcome a guard must not\nproduce.",
+          "type": "string"
+        }
+      ]
     },
     "Backend": {
       "description": "The destination of a path: a container (by name) and the port it listens on.",
@@ -123,6 +157,61 @@
         "target": {
           "default": null,
           "description": "Name or index of a multi-stage `FROM ... AS <name>` stage to stop the\nbuild at — same as the CLI's `--target`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tag"
+      ],
+      "type": "object"
+    },
+    "BuildStep": {
+      "additionalProperties": false,
+      "description": "`image: { build: { … } }` (ADR-0137 F4b) — «reusing `kind: Image`».\n\nThe fields are the ones `kind: Image`'s `BuildSpec` already carries and the\nexecution is `build::build_from_spec`, the same function `image::apply`\ncalls. A second build path would be a second set of answers to «what does\n`noCache` mean here», which is the kind of divergence this engine spends\nits tests preventing.\n\n`context` and `file` are resolved INSIDE the run's ephemeral workspace, so\na pipeline cannot build from a path on the node that the checked-out source\ndoes not contain.",
+      "properties": {
+        "buildArgs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "context": {
+          "default": null,
+          "description": "Relative to the run's workspace. Defaults to the workspace root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "default": null,
+          "description": "The build file, relative to `context`. Defaults the way\n`kind: Image` defaults it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "noCache": {
+          "default": false,
+          "type": "boolean"
+        },
+        "platform": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "description": "The tag the built image gets. `${commit}` is substituted with the\ncommit the run is building.",
+          "type": "string"
+        },
+        "target": {
+          "default": null,
           "type": [
             "string",
             "null"
@@ -256,6 +345,42 @@
       },
       "type": "object"
     },
+    "ComputePlacementSpec": {
+      "additionalProperties": false,
+      "description": "`spec` of `kind: ComputePlacement`.",
+      "properties": {
+        "actuate": {},
+        "create": {},
+        "destinations": {
+          "$ref": "#/$defs/DestinationsSpec",
+          "x-delonix-update": "live"
+        },
+        "placement": {},
+        "policy": {
+          "$ref": "#/$defs/PolicySpec"
+        },
+        "suggest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuggestSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "target": {
+          "$ref": "#/$defs/TargetSpec"
+        }
+      },
+      "required": [
+        "target",
+        "destinations",
+        "policy"
+      ],
+      "type": "object"
+    },
     "ConfigSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: Config` — a bag of key/value pairs in CLEARTEXT, consumed by\n`Container.config` (env/files). The ConfigMap shape: the inline field is\n`data` (not `stringData`), because the values are not secret.",
@@ -292,6 +417,12 @@
     },
     "ContainerSpec": {
       "additionalProperties": false,
+      "not": {
+        "required": [
+          "restartPolicy",
+          "restart"
+        ]
+      },
       "properties": {
         "addHost": {
           "default": [],
@@ -556,10 +687,17 @@
           "type": "boolean"
         },
         "resources": {},
-        "restart": {},
+        "restart": {
+          "default": "no",
+          "description": "`no` (default) | `on-failure[:max]` | `always` | `unless-stopped` —\na detached supervisor becomes the container's parent and restarts it (see\n`run_supervised`). This is what makes a manifest resilient. Canonical\nfield name is `restartPolicy` (uniform with `kind: VirtualMachine`); the legacy\n`restart` stays accepted so existing manifests don't break.\n\nPublished as a `pattern` and not an `enum`: `on-failure` takes a\n`:max`, so no finite list can express the field. Kept in step with\n`parse_restart_policy`, which is what enforces it, by\n`the_published_restart_policy_pattern_agrees_with_the_parser`.",
+          "pattern": "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$",
+          "type": "string",
+          "x-delonix-update": "replace"
+        },
         "restartPolicy": {
           "default": "no",
-          "description": "`no` (default) | `on-failure[:max]` | `always` | `unless-stopped` —\na detached supervisor becomes the container's parent and restarts it (see\n`run_supervised`). This is what makes a manifest resilient. Canonical\nfield name is `restartPolicy` (uniform with `kind: VirtualMachine`); the legacy\n`restart` stays accepted so existing manifests don't break.",
+          "description": "`no` (default) | `on-failure[:max]` | `always` | `unless-stopped` —\na detached supervisor becomes the container's parent and restarts it (see\n`run_supervised`). This is what makes a manifest resilient. Canonical\nfield name is `restartPolicy` (uniform with `kind: VirtualMachine`); the legacy\n`restart` stays accepted so existing manifests don't break.\n\nPublished as a `pattern` and not an `enum`: `on-failure` takes a\n`:max`, so no finite list can express the field. Kept in step with\n`parse_restart_policy`, which is what enforces it, by\n`the_published_restart_policy_pattern_agrees_with_the_parser`.",
+          "pattern": "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$",
           "type": "string",
           "x-delonix-update": "replace"
         },
@@ -694,7 +832,7 @@
     },
     "DependencySpec": {
       "additionalProperties": false,
-      "description": "`spec` of `kind: Dependency`.",
+      "description": "`spec` of `kind: Dependency`.\n`to` is REQUIRED in the published schema even though serde defaults it.\n\nMeasured on `54f78a81c`: the schema said `required: [\"from\"]`, so an editor\ngreen-ticked `{from: a}` — and the engine refused that exact document with\n«Dependency 'x': `to` cannot be empty». The default exists for\n`string_or_vec`, which needs one to accept `to: db` as well as `to: [db]`;\nit is not a statement that a Dependency without a target is a Dependency.\nA document is what the schema describes, so the schema names both ends.",
       "properties": {
         "from": {
           "description": "Container/VM that INITIATES the connection (the one that \"knows\"). Gains access to `to`.",
@@ -733,8 +871,32 @@
         }
       },
       "required": [
-        "from"
+        "from",
+        "to"
       ],
+      "type": "object"
+    },
+    "DestinationsSpec": {
+      "additionalProperties": false,
+      "description": "`spec.destinations` — what the operator already authorized (D3).",
+      "properties": {
+        "kubeconfigContexts": {
+          "default": [],
+          "description": "Trusted kubeconfig contexts, named one by one. There is deliberately no\n`all: true` and no discovery: D3's subtraction — destinations are read\nper invocation and never stored as authority — is what separates this\nKind from the fleet registry ADR-0114 D1 put one layer up.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "nodes": {
+          "default": [],
+          "description": "Engine nodes this CLI is already a client of (ADR-0116).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "DhcpRangeInput": {
@@ -917,9 +1079,22 @@
     },
     "ExtraDiskSpec": {
       "description": "One entry of `spec.extraDisks`.",
+      "not": {
+        "required": [
+          "readOnly",
+          "read_only"
+        ]
+      },
       "properties": {
         "bus": {
-          "description": "Bus: `virtio` (default), `sata`, `scsi`, `ide`.",
+          "description": "Bus: `virtio` (default), `sata`, `scsi`, `ide`.\n\nPublished as an `enum` because `check_extra_device_enums` now refuses\nanything else; kept in step with `EXTRA_DISK_BUSES` by\n`the_published_schema_offers_the_same_extra_device_sets_as_the_code`.",
+          "enum": [
+            "virtio",
+            "sata",
+            "scsi",
+            "ide",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -951,6 +1126,11 @@
           "description": "Mount read-only.",
           "type": "boolean"
         },
+        "read_only": {
+          "default": false,
+          "description": "Mount read-only.",
+          "type": "boolean"
+        },
         "source": {
           "description": "Host path of the disk image.",
           "type": "string"
@@ -970,7 +1150,28 @@
     },
     "ExtraNicSpec": {
       "description": "One entry of `spec.extraNics`.",
+      "oneOf": [
+        {
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "required": [
+            "kind"
+          ]
+        }
+      ],
       "properties": {
+        "kind": {
+          "description": "`network` (libvirt network), `bridge` (host bridge) or `user`.\n\nPublished as an `enum`, and REQUIRED (no `null`): the field has no\ndefault here — it is the attachment itself. See\n`check_extra_device_enums` for what an unknown value used to become.",
+          "enum": [
+            "network",
+            "bridge",
+            "user"
+          ],
+          "type": "string"
+        },
         "mac": {
           "description": "Fixed MAC (random when omitted).",
           "type": [
@@ -1000,12 +1201,47 @@
           ]
         },
         "type": {
-          "description": "`network` (libvirt network), `bridge` (host bridge) or `user`.",
+          "description": "`network` (libvirt network), `bridge` (host bridge) or `user`.\n\nPublished as an `enum`, and REQUIRED (no `null`): the field has no\ndefault here — it is the attachment itself. See\n`check_extra_device_enums` for what an unknown value used to become.",
+          "enum": [
+            "network",
+            "bridge",
+            "user"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ForgeSpec": {
+      "properties": {
+        "checkName": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`github` or `gitlab` — and nothing else; see `FORGE_KIND_CHOICES`.",
+          "enum": [
+            "github",
+            "gitlab"
+          ],
+          "type": "string"
+        },
+        "reportSteps": {
+          "default": false,
+          "type": "boolean"
+        },
+        "statusRef": {
+          "description": "A `kind: Secret` holding a token whose only scope writes status.",
           "type": "string"
         }
       },
       "required": [
-        "type"
+        "kind",
+        "statusRef"
       ],
       "type": "object"
     },
@@ -1031,6 +1267,11 @@
         "action": {
           "default": null,
           "description": "`allow` (default) or `deny`.",
+          "enum": [
+            "allow",
+            "deny",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1066,6 +1307,13 @@
         "proto": {
           "default": null,
           "description": "`tcp`/`udp`/`any` (default `any`).",
+          "enum": [
+            "any",
+            "tcp",
+            "udp",
+            "icmp",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1108,6 +1356,11 @@
         "defaultPolicy": {
           "default": null,
           "description": "`allow` or `deny` when no rule matches. Default `deny` (allowlist).",
+          "enum": [
+            "allow",
+            "deny",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1116,6 +1369,11 @@
         },
         "direction": {
           "description": "`ingress`|`egress` — only for `kind: NetworkPolicy` (the direction comes\nfrom the Kind for the legacy `Egress`). Captured so the dry-run round-trip\npreserves it; `apply` reads it directly from `doc.spec`.",
+          "enum": [
+            "ingress",
+            "egress",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1153,21 +1411,52 @@
         "scope": {
           "default": null,
           "description": "`container` (default), `network`, `vm` or `systemcontainer`. In `network`\n(only `Egress`), the `target` is a NETWORK NAME and the per-network egress\npolicy + CIDR/FQDN allowlist + L4 rate-limit apply — not per-container L4\nrules. In `vm`, the `target` is a VM NAME and the rules land on the\nfirewall of the node the VM runs on — today a Proxmox node; any other\nbackend refuses (ADR-0052). In `systemcontainer`, the `target` is a\n`SystemContainer` and the rules land on its own firewall on the node, the\nsame way (ADR-0058).",
+          "enum": [
+            "container",
+            "network",
+            "vm",
+            "systemcontainer",
+            null
+          ],
           "type": [
             "string",
             "null"
           ],
           "x-delonix-update": "live"
         },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FwSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`spec.selector` — the SET of workloads this policy governs, by the labels\na container already carries (ADR-0024). `target` and `selector` together\nare refused: two answers to \"which workloads\" is a contradiction, and on\na firewall a contradiction is not something to resolve by precedence.",
+          "x-delonix-update": "replace"
+        },
         "target": {
-          "description": "`container` (default): container name. `network`: network name. `vm`: VM name.",
+          "default": "",
+          "description": "`container` (default): container name. `network`: network name. `vm`: VM name.\n\nEMPTY means absent, and absent is legal only with a `selector`\n(ADR-0024). It is `#[serde(default)]` rather than `Option<String>` on\npurpose: sixteen call sites read `spec.target` for the one-workload case\nthat stays the common one, and turning all of them into an unwrap would\nbe a bigger change than the feature.",
           "type": "string",
           "x-delonix-update": "replace"
         }
       },
-      "required": [
-        "target"
-      ],
+      "type": "object"
+    },
+    "FwSelector": {
+      "description": "`spec.selector` — `matchLabels` only (ADR-0024).\n\nNo `matchExpressions`. `matchLabels` is an AND of equalities and it is what\nthe overwhelming majority of real policies use; `In`/`NotIn`/`Exists` is a\nsmall language, and a small language in a firewall selector is a place where\n\"I thought this matched\" becomes a hole. It can be added later against a\nconcrete need; it cannot be removed.",
+      "properties": {
+        "matchLabels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Every pair has to match for a workload to be governed. An EMPTY map\nmatches nothing rather than everything — a selector that governs every\ncontainer on the node is not something to reach by leaving a field out.",
+          "type": "object"
+        }
+      },
       "type": "object"
     },
     "GatewayAliasSpec": {
@@ -1184,6 +1473,10 @@
         },
         "kind": {
           "description": "`host` or `network` — the two shapes `delonix_sdn::gateway::AliasKind`\nknows (ADR-0051 Phase 1: the only two a v1 client needs).",
+          "enum": [
+            "host",
+            "network"
+          ],
           "type": "string"
         },
         "name": {
@@ -1210,6 +1503,10 @@
         },
         "kind": {
           "description": "`snat` (source NAT) or `dnat` (destination NAT, a port forward).",
+          "enum": [
+            "snat",
+            "dnat"
+          ],
           "type": "string"
         },
         "port": {
@@ -1224,6 +1521,11 @@
         },
         "protocol": {
           "description": "`dnat` only: `tcp` or `udp`.",
+          "enum": [
+            "tcp",
+            "udp",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1266,6 +1568,11 @@
       "properties": {
         "action": {
           "description": "`allow` or `deny`; `allow` when omitted.",
+          "enum": [
+            "allow",
+            "deny",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1289,6 +1596,12 @@
         },
         "proto": {
           "description": "`tcp`, `udp` or `any`; `any` when omitted. With a port, `any` is TCP\nand UDP.",
+          "enum": [
+            "any",
+            "tcp",
+            "udp",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1314,6 +1627,11 @@
       "properties": {
         "defaultPolicy": {
           "description": "`allow` or `deny`; `deny` when omitted.",
+          "enum": [
+            "allow",
+            "deny",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -1321,6 +1639,10 @@
         },
         "direction": {
           "description": "`ingress` (traffic to the target) or `egress` (traffic from it).",
+          "enum": [
+            "ingress",
+            "egress"
+          ],
           "type": "string"
         },
         "name": {
@@ -1433,6 +1755,33 @@
       "required": [
         "source"
       ],
+      "type": "object"
+    },
+    "HeadroomSpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy.headroom` — the configured figures of D6 (F2).\n\n`operationalMarginPercent` defaults to **zero** and the evidence prints it\nanyway. A default of, say, ten would be a policy this document never decided,\nand silently reserving a tenth of every cluster is worse than reserving\nnothing: nothing is what the operator asked for, and the record says so.",
+      "properties": {
+        "inventoryMaxAgeSeconds": {
+          "default": 120,
+          "description": "How old an inventory may be and still decide. D3 reads destinations per\ninvocation, so in practice this bounds a stale answer from a cache or a\nproxy rather than a stored registry.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operationalMarginPercent": {
+          "default": 0.0,
+          "description": "Held back from each node's `allocatable` before anything is subtracted\n(D6's «configured operational margin»).",
+          "format": "double",
+          "type": "number"
+        },
+        "readTimeoutSeconds": {
+          "default": 15,
+          "description": "The bounded timeout of F2's parallel reads. A destination that does not\nanswer within it is INDETERMINATE and never «no capacity».",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
       "type": "object"
     },
     "HostAlias": {
@@ -2061,6 +2410,92 @@
       ],
       "type": "object"
     },
+    "LatencySpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy.latency` (D5).",
+      "properties": {
+        "baselineRef": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxAgeSeconds": {
+          "default": 60,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxFailureRatio": {
+          "default": 0.05,
+          "description": "Above this share of failed attempts the series is discarded (D5).",
+          "format": "double",
+          "type": "number"
+        },
+        "maxMs": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "metric": {
+          "default": "tcpConnectP95",
+          "description": "Only `tcpConnectP95` in v1. A second metric is a second thing two\nfigures could silently differ by, and D5 compares only like with like.",
+          "type": "string"
+        },
+        "minSamples": {
+          "default": 30,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OriginSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional to SERDE and required by [`validate`], which is the difference\nbetween «missing field `origin`» and the sentence D5 is owed. An absent\norigin is the exact mistake the decision was written against — the\nreader assumed the engine would measure from wherever the CLI happens to\nrun — so the refusal has to say that, not name a struct field."
+        },
+        "toleranceMs": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "windowSeconds": {
+          "default": 300,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Mode": {
+      "description": "Which half of ADR-0137 this Pipeline is.",
+      "oneOf": [
+        {
+          "const": "attached",
+          "description": "Hosted on GitHub or GitLab: the forge keeps the pull request and the\nmerge button, the node polls the ref and executes.",
+          "type": "string"
+        },
+        {
+          "const": "native",
+          "description": "A local project, or a site with no egress: the engine is the whole CI.",
+          "type": "string"
+        }
+      ]
+    },
     "NetShareSpec": {
       "additionalProperties": false,
       "description": "A network share, as declared inside a `kind: Volume` (`spec.nfs`,\n`spec.cifs`, `spec.webdav`).\n\nThis is `StorageSpec` minus the `type` field — the type is now the BLOCK's\nname, the same shape `kind: Workload` uses (`spec.container`/`spec.vm`), and\nfor the same reason: a type that names its own block cannot contradict it.\n\n`kind: Volume` and `kind: Storage` used to describe the SAME mount two ways\nand land in the SAME store, with nothing to say which to use — `volumes ls`\nshowed both (one store) while `storage ls` showed only some, so the same\nquestion got different answers depending on the command.",
@@ -2321,6 +2756,12 @@
     "NetworkSpec": {
       "additionalProperties": false,
       "description": "`spec` for `kind: Network` — mirrors the fields of `NetworkCmd::Create`.",
+      "not": {
+        "required": [
+          "wgIp",
+          "wg_ip"
+        ]
+      },
       "properties": {
         "driver": {
           "default": "bridge",
@@ -2379,7 +2820,13 @@
             "null"
           ]
         },
-        "wg_ip": {}
+        "wg_ip": {
+          "description": "Canonical `wgIp` (camelCase, uniform with the rest of the schema); `wg_ip`\nis still accepted (backward compat).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       },
       "type": "object"
     },
@@ -2491,6 +2938,10 @@
       "properties": {
         "backend": {
           "description": "Which store backs this: `cephRgw` (the engine provisions an S3 identity\non the node's Ceph gateway) or `external` (bring your own S3).",
+          "enum": [
+            "cephRgw",
+            "external"
+          ],
           "type": "string",
           "x-delonix-update": "replace"
         },
@@ -2526,6 +2977,74 @@
         "backend",
         "bucket"
       ],
+      "type": "object"
+    },
+    "ObserveSpec": {
+      "additionalProperties": false,
+      "description": "F5 — the single end-to-end state. The `dead_code` allow is GONE, because the\nphase that reads a block is the phase that removes it, and this is that\nphase.",
+      "properties": {
+        "gitopsSource": {
+          "description": "The `GitOpsSource` to watch, as a BARE name — the spelling the ADR\nwrites, and deliberately not `propose.to`'s `GitOpsSource/<name>`: this\nfield names a source to read, while `propose.to` names a Kind and a\nname because a proposal has to say what sort of thing it is addressed\nto. It must resolve to the SAME source: observing one source while\nproposing to another is a run waiting on something it did not cause,\nwhich would go green or red for reasons that have nothing to do with it.",
+          "type": "string"
+        },
+        "soak": {
+          "default": null,
+          "description": "How long the plan must stay empty **continuously** before the run is\ngreen — ADR-0143's second mitigation, Kargo's `requiredSoakTime`.\n\nAbsent is zero, which is byte-for-byte the behaviour before this field:\ngreen at the first pass with an empty plan. With a value, the observer\nkeeps reading, and anything that is not «synced with an empty plan»\n**restarts** the window — that is what «continuously occupied» has to\nmean, and a soak that merely totalled up empty moments would go green\nfor a source that flapped.\n\nIt must be shorter than `timeout`, which bounds the whole wait: a soak\nat least as long as the window it lives in could never elapse inside it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout": {
+          "default": null,
+          "description": "How long to wait for it. The run's own `safety.timeout` bounds the\nsteps; this bounds the wait after them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "default": "plan-empty",
+          "description": "`plan-empty`, and nothing else. The state the ADR's gate names: green\nonly once that stack's plan is empty.",
+          "enum": [
+            "plan-empty"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "gitopsSource"
+      ],
+      "type": "object"
+    },
+    "OriginSpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy.latency.origin` — the stated vantage point (D5).",
+      "properties": {
+        "hostRef": {
+          "default": null,
+          "description": "An explicitly chosen host.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "regionRef": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zoneRef": {
+          "default": null,
+          "description": "A zone in ADR-0115's reserved vocabulary. ADR-0115 was accepted on\n2026-12-14 and its open question 2 answered: a REGION on its own is a\ncomplete origin, because nothing is inferred from the hierarchy — these\nkeys address a vantage point, they do not measure a distance.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "Overcommit": {
@@ -2601,6 +3120,93 @@
       },
       "required": [
         "backend"
+      ],
+      "type": "object"
+    },
+    "PipelineSpec": {
+      "additionalProperties": false,
+      "description": "`spec` of `kind: Pipeline`.\n\n`source` is **the GitOpsSource block itself** (`super::gitops::SourceSpec`),\nnot a copy of it: the ADR's claim is that a Pipeline borrows that shape, and\na second struct with the same field names would be a second thing to keep in\nagreement — the defect `domain/kinds.rs` exists to have removed.",
+      "properties": {
+        "forge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForgeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only meaningful in `mode: attached`, and gated on the egress spike of the\nADR's objection 4 — F1 stores it and nothing reads it yet."
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode",
+          "x-delonix-update": "live"
+        },
+        "observe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObserveSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "propose": {
+          "$ref": "#/$defs/ProposeSpec",
+          "description": "D1: required. A Pipeline never applies, so it must say what it proposes to."
+        },
+        "retention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetentionSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "safety": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SafetySpec2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "$ref": "#/$defs/SourceSpec"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/StepSpec"
+          },
+          "type": "array",
+          "x-delonix-update": "live"
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "mode",
+        "source",
+        "steps",
+        "propose"
       ],
       "type": "object"
     },
@@ -3863,6 +4469,79 @@
       ],
       "type": "object"
     },
+    "PolicySpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy`.",
+      "properties": {
+        "headroom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeadroomSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The figures of D6 (ADR-0141 F2). Absent means the defaults, which the\nevidence prints rather than assumes."
+        },
+        "latency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LatencySpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "requireBestOffer": {
+          "default": false,
+          "description": "The winner is never silently substituted: if it cannot be used, the\nanswer is a refusal naming which, not the runner-up.",
+          "type": "boolean"
+        },
+        "residency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResidencySpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "strategy": {
+          "$ref": "#/$defs/Strategy"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "type": "object"
+    },
+    "ProposeSpec": {
+      "properties": {
+        "as": {
+          "default": "release",
+          "description": "D4: `release` by default, `commit` by explicit opt-in — and those two\nnames are the whole set. A third value used to be STORED: the field is a\nfree `String`, so `as: comit` parsed, reached a record, and then read\nback as neither of the two things the author could have meant. D4 is a\ndecision about what a run PROPOSES, so a value outside the pair is a\npipeline whose proposal is undefined, not a typo to round off; the\ndefault would quietly make it `release`, which is exactly the silent\ndivergence guardrail #6 forbids. Refused by name, like `secretEnv`.\n\nThe `#[schemars]` literal publishes the same pair, so a client\nvalidating the manifest gets the same answer as the engine — kept in\nstep with `PROPOSE_AS_CHOICES` by\n`the_published_schema_offers_the_same_propose_as_values_as_the_code`.",
+          "enum": [
+            "release",
+            "commit"
+          ],
+          "type": "string"
+        },
+        "to": {
+          "description": "The `GitOpsSource` that applies what this pipeline produces.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "to"
+      ],
+      "type": "object"
+    },
     "ProvisionSpec": {
       "additionalProperties": false,
       "properties": {
@@ -3877,6 +4556,33 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "PublishStep": {
+      "additionalProperties": false,
+      "description": "`publish: { image, to, by }` (ADR-0137 F4b).\n\nThe image is named EXPLICITLY, as `scan.image` and `admit.image` are, and\nnot taken from whatever step this one `needs`. The ADR's example omits it\nbecause the step before happens to build the image; \"the image of the step\nI need\" is a coupling that cannot be read off the step, and a pipeline with\ntwo `needs` would have made it undefined.",
+      "properties": {
+        "by": {
+          "default": "digest",
+          "description": "What the step REPORTS: `digest`, the registry's manifest digest.\n\n`by` does not choose whether a tag is written — a registry publishes\nunder a reference or not at all, and `to` carries it. It names which\nidentifier the run records and the release record will name, and\n`digest` is the only answer this engine gives: a tag can move under a\nrelease, which is the thing D4 guard 1 exists to prevent. `by: tag` is\ntherefore refused by name rather than accepted and then contradicted.",
+          "enum": [
+            "digest"
+          ],
+          "type": "string"
+        },
+        "image": {
+          "description": "The image to publish, resolved or pulled the way a `scan` step's is.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Where it goes, **reference included**: `registry/repo:tag`. `${commit}`\nis substituted.\n\nA bare repository is refused by name. `parse_reference` resolves a\nreference-less target to **`latest`** (measured), so `to:\nregistry.internal/apps/web` would publish every run of every\ncommit over one moving tag — the mutable reference D4 spends three\nguards avoiding. The engine knows which tag the author meant no better\nthan the author does, so it asks instead of picking.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "to"
+      ],
       "type": "object"
     },
     "QuotaBlock": {
@@ -4164,6 +4870,53 @@
       ],
       "type": "object"
     },
+    "ResidencySpec": {
+      "additionalProperties": false,
+      "description": "`spec.policy.residency` — intersected with the project's own policy (D7).",
+      "properties": {
+        "allowedCountries": {
+          "default": [],
+          "description": "ISO 3166-1 alpha-2, upper case. Validated here because a lowercase or\nthree-letter code would match no destination and read as «no eligible\ndestination» rather than as the typo it is.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "continent": {
+          "default": null,
+          "description": "The continent the destination must sit in: `AF`, `AN`, `AS`, `EU`, `NA`,\n`OC` or `SA`.",
+          "enum": [
+            "AF",
+            "AN",
+            "AS",
+            "EU",
+            "NA",
+            "OC",
+            "SA",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RetentionSpec": {
+      "properties": {
+        "runs": {
+          "description": "D7: a COUNT of runs, never a number of days — a count is bounded on disk\nand a duration is not.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "type": "object"
+    },
     "RollingUpdate": {
       "additionalProperties": false,
       "description": "k8s `rollingUpdate`.",
@@ -4315,6 +5068,11 @@
         "mode": {
           "default": null,
           "description": "`enforce` (refuse) or `warn` (allow and report). Omitted = `enforce`.",
+          "enum": [
+            "enforce",
+            "warn",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -4345,11 +5103,22 @@
             "Create",
             "Update"
           ],
-          "description": "The plan actions a pass may carry out, in the reconciler's own names.\n`NoOp` is always allowed; `Delete` is `prune`'s, `Conflict` never is.",
+          "description": "The plan actions a pass may carry out, in the reconciler's own names.\n`NoOp` is always allowed; `Delete` is `prune`'s, `Conflict` never is.\n`Build` lets a pass build an `Image` from the repository's Dockerfile,\nwhich runs the repository's code on this node.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "attestation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttestationPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether a pinned image digest must have a release record on this node\n(ADR-0143 D7). Absent: `record` — the pass applies it and writes down\nwhat it could attest, so `delonix describe gitopssources` can be asked\n\"was this built here\". `require`: a digest with no record is refused and\nnothing is applied."
         },
         "kinds": {
           "default": [],
@@ -4388,6 +5157,74 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "SafetySpec2": {
+      "description": "The same shape as a `GitOpsSource`'s `safety`, and deliberately NOT a\n`#[serde(flatten)]` of it: the two diverge at `timeout` and\n`maxConcurrentRuns`, and a flatten would leave a reader unable to tell which\nKind owns which field.",
+      "properties": {
+        "allow": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxConcurrentRuns": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maximumDeletes": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "protectedResources": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prune": {
+          "default": false,
+          "type": "boolean"
+        },
+        "timeout": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ScanStep": {
+      "additionalProperties": false,
+      "description": "`scan: { image, failOn }` (ADR-0137 D6).",
+      "properties": {
+        "failOn": {
+          "default": "high",
+          "description": "The lowest severity that fails the run: `low`, `medium`, `high` or\n`critical`. `high` when not written (D6).",
+          "type": "string"
+        },
+        "image": {
+          "description": "The image to judge, pulled the way a step's image is when it is not\nhere yet.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image"
+      ],
       "type": "object"
     },
     "SecretKeyRef": {
@@ -4870,6 +5707,39 @@
         "compose": {
           "description": "A compose file, relative to this manifest, whose services, volumes and networks lower into this Stack's Pods, Volumes and Networks when it loads (ADR-0127).",
           "type": "string"
+        },
+        "computePlacements": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "annotations": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "labels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "spec": {
+                "$ref": "#/$defs/ComputePlacementSpec"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "configs": {
           "items": {
@@ -5472,6 +6342,39 @@
           },
           "type": "array"
         },
+        "pipelines": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "annotations": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "labels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "spec": {
+                "$ref": "#/$defs/PipelineSpec"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "pods": {
           "items": {
             "additionalProperties": false,
@@ -5838,6 +6741,149 @@
       },
       "type": "object"
     },
+    "StepImage": {
+      "anyOf": [
+        {
+          "description": "`image: ghcr.io/x@sha256:…`",
+          "type": "string"
+        },
+        {
+          "description": "`image: { build: { … } }`",
+          "properties": {
+            "build": {
+              "$ref": "#/$defs/BuildStep"
+            }
+          },
+          "required": [
+            "build"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A step's `image:` — one of two shapes, which is why it is an enum and not\ntwo fields.\n\nThe ADR writes the build NESTED under `image:`\n(`image: { build: { tag, file } }`) rather than as a sibling `build:`, and\nthat is the shape built here: a step has one image, obtained one of two\nways, and two sibling fields would have made «both at once» expressible and\nthen needed a refusal for it.\n\n`untagged` is kept for SERIALIZING and for the published schema (which\nbecomes an `anyOf`, the honest description of a field with two shapes), and\n`Deserialize` is written by hand instead of derived.\n\nThe reason is a message, and it was found by the test below rather than\nreasoned about: with a derived untagged enum, `build: { tag: 'x', fil: D }`\nis refused with **«data did not match any variant of untagged enum\nStepImage»**. serde tries each variant, discards each variant's error, and\nreports only that nothing matched. An author who typed `fil` is told about\nan enum they never wrote and never learns which key is wrong.\n\nDeciding on the YAML shape first — a string is a reference, anything else\nis the build block — means the build block's own error is the one that\nreaches the author, naming the key."
+    },
+    "StepSpec": {
+      "additionalProperties": false,
+      "description": "`deny_unknown_fields` on purpose: the richer step types of the ADR —\n`admit`, `publish`, `release` and `uses` — arrive with F4b and F7, and a\nbinary that silently ignored one would run a pipeline whose author believed\nit was admitting. Refused by name, like everything else here. `scan` is\nhere since F4a.",
+      "properties": {
+        "admit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdmitStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "F4b: «the REAL admission, before any apply». Judges an image against\nthis node's runtime policy, through the same `gate::decide` the node\nAPI and the CRI share — so a pipeline cannot be told «admitted» by one\ncode path and «refused» by another at apply. Runs nothing, like `scan`."
+        },
+        "cache": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The image the step runs: a REFERENCE, or a `build:` block that makes\none. D8: a digest in `attached`, a tag tolerated in `native` — a rule\nabout references, so it does not reach a build, which produces the\ndigest rather than naming it."
+        },
+        "name": {
+          "type": "string"
+        },
+        "needs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "produces": {
+          "default": null,
+          "description": "F4b: the artefact this step produced, as `<name>@${digest}` — the ADR's\nown spelling.\n\nA later step refers to it by writing the SAME token, and the engine\nresolves the whole thing to what the build actually produced. It is a\nreference to an artefact, not a string template: `${digest}` is never\nsubstituted into text, because `<name>@<the digest>` is not a reference\nthis node's image store can resolve — only the digest is.\n\nOnly beside `image: { build: … }`. A step that does not build produced\nno digest, so there is nothing for the name to stand for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublishStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "F4b: `publish by digest` — the step that puts an image in a registry and\nreports the **manifest digest** the registry stored it under. Runs\nnothing, like `scan` and `admit`."
+        },
+        "release": {
+          "default": null,
+          "description": "F4b (D4): the release this step's published digest is recorded under —\nthe append-only record a run PROPOSES, in place of a commit back to the\nconfiguration repository.\n\nOnly beside `publish:`. A `release:` on any other step is refused by\nname: nothing there produced a digest, and a release record is named by\ndigest, so the step is one whose author expected something to be\nrecorded that cannot be.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScanStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "F4a (D6): a step that judges an image against this node's advisories\ninstead of running a command. It runs nothing, so it takes none of\n`image`, `run`, `cache` or `secretFiles`."
+        },
+        "secretFiles": {
+          "default": [],
+          "description": "D5: secrets arrive as FILES under `/run/secrets`, by the `secretFiles`\nthe `kind: Job` this step lowers to (D2) already understands.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "uses": {
+          "default": null,
+          "description": "F7: a CONTAINER ACTION, `uses: docker://<reference>`.\n\nThis is a step type, not a workflow engine. The ADR says so in as many\nwords — «no compatibility with Actions is promised» — and the scheme is\nwhat draws the line: `docker://` names an OCI image, which this engine\nalready runs, while `actions/checkout@v4` names a JavaScript action that\nneeds a node runtime in the image and the marketplace egress a confined\nsite does not have. Anything that is not `docker://` is REFUSED BY NAME\nrather than resolved, because the refusal list is the honest product:\nit tells someone in ten seconds whether their workflow fits.\n\nThe reference is an ordinary step image once the scheme is off, so D8\nreaches it: a digest in `attached`, a tag tolerated in `native`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "with": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "F7: the container action's inputs, each reaching the step as\n`INPUT_<NAME>`.\n\nOnly beside `uses:`. A `with:` on any other step would be an author\nexpecting inputs to reach something that reads none.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "StoragePoolSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: StoragePool`.",
@@ -5866,6 +6912,31 @@
         }
       },
       "type": "object"
+    },
+    "Strategy": {
+      "description": "How the ranking is ordered (ADR-0141 D5 and the ranking section).",
+      "oneOf": [
+        {
+          "const": "LowestLatency",
+          "description": "Minimise p95 within `maxMs`.",
+          "type": "string"
+        },
+        {
+          "const": "MatchBaseline",
+          "description": "`p95 <= min(maxMs, baseline p95 + toleranceMs)`.",
+          "type": "string"
+        },
+        {
+          "const": "MostHeadroom",
+          "description": "The margin of D6 as the first criterion; no latency block needed.",
+          "type": "string"
+        },
+        {
+          "const": "Balanced",
+          "description": "A group of everything within `toleranceMs` of the LOWEST eligible p95,\nthen the largest comparable margin inside it. The strategy where the\nlargest margin can sit outside the group — which is the case a reviewer\nshould check, and the one the ADR works through.",
+          "type": "string"
+        }
+      ]
     },
     "SubnetInput": {
       "description": "A subnet inside a vnet.",
@@ -5898,6 +6969,18 @@
       "required": [
         "cidr"
       ],
+      "type": "object"
+    },
+    "SuggestSpec": {
+      "additionalProperties": false,
+      "description": "`spec.suggest` — the advisory half (D7).",
+      "properties": {
+        "externalOffers": {
+          "default": false,
+          "description": "External offers are advisory and never a write target. A catalogue entry\nnever confers the authorization of D3, which is why this lives beside\n`destinations` and not inside it.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "SyncSpec": {
@@ -6074,7 +7157,12 @@
       "additionalProperties": false,
       "properties": {
         "effect": {
-          "description": "`NoSchedule`, `PreferNoSchedule` or `NoExecute`.",
+          "description": "`NoSchedule`, `PreferNoSchedule` or `NoExecute`.\n\nPublished as an `enum` so an editor refuses `NoScheduel` too, not just\n`validate_node`'s `node_meta::TAINT_EFFECTS` check at apply; kept in\nstep with that constant by\n`the_published_schema_offers_the_same_taint_effects_as_the_code`.",
+          "enum": [
+            "NoSchedule",
+            "PreferNoSchedule",
+            "NoExecute"
+          ],
           "type": "string"
         },
         "key": {
@@ -6106,10 +7194,49 @@
         },
         {
           "const": "vm",
-          "description": "A VM booted from the project's `vm.yaml`, the Stack applied inside it.\nNot built yet: `app deploy` refuses it by name.",
+          "description": "A VM booted from the image the project's `vm.yaml` builds, publishing\nthe port the application listens on (ADR-0130 D4) — the native image,\nnot the engine inside the VM (owner decision of 2026-12-13).",
           "type": "string"
         }
       ]
+    },
+    "TargetKind": {
+      "description": "What is being placed. The three targets of ADR-0141 D8, each of which\nREFERENCES a Kind that already exists rather than redefining it.",
+      "oneOf": [
+        {
+          "enum": [
+            "VirtualMachine"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "Pod",
+          "description": "ADR-0123's written Kind and its Kubernetes translation.",
+          "type": "string"
+        },
+        {
+          "const": "Database",
+          "description": "ADR-0131's `DatabaseServer`/`Database`. This Kind contributes *which\ndestination*; ADR-0133 contributes what it runs on and where the bytes\nland, and neither is restated here.",
+          "type": "string"
+        }
+      ]
+    },
+    "TargetSpec": {
+      "additionalProperties": false,
+      "description": "`spec.target` — exactly one target per request (D8).",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        },
+        "manifestRef": {
+          "description": "The manifest the target is read from, resolved relative to THIS\nmanifest (D8). F1 records it and does not open it: reading it is the\nevaluator's job, and a path that is valid now may not be when F2 runs.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "manifestRef"
+      ],
+      "type": "object"
     },
     "TcpReadinessSpec": {
       "additionalProperties": false,
@@ -6502,13 +7629,117 @@
     "VmSpec": {
       "additionalProperties": false,
       "description": "`spec` for `kind: VirtualMachine` — mirrors `delonix_vm::VmConfig` (minus `name`, which\ncomes from `metadata.name`).",
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "allowMacSpoofing",
+              "allow_mac_spoofing"
+            ]
+          },
+          {
+            "required": [
+              "bootOrder",
+              "boot_order"
+            ]
+          },
+          {
+            "required": [
+              "cpuAffinity",
+              "cpu_affinity"
+            ]
+          },
+          {
+            "required": [
+              "cpuModel",
+              "cpu_model"
+            ]
+          },
+          {
+            "required": [
+              "cpuTopology",
+              "cpu_topology"
+            ]
+          },
+          {
+            "required": [
+              "extraDisks",
+              "extra_disks"
+            ]
+          },
+          {
+            "required": [
+              "extraNics",
+              "extra_nics"
+            ]
+          },
+          {
+            "required": [
+              "libvirtXml",
+              "libvirt_xml"
+            ]
+          },
+          {
+            "required": [
+              "libvirtXmlOverlay",
+              "libvirt_xml_overlay"
+            ]
+          },
+          {
+            "required": [
+              "memoryMax",
+              "memory_max"
+            ]
+          },
+          {
+            "required": [
+              "netMode",
+              "net_mode"
+            ]
+          },
+          {
+            "required": [
+              "requiredCapabilities",
+              "required_capabilities"
+            ]
+          },
+          {
+            "required": [
+              "restartPolicy",
+              "restart_policy"
+            ]
+          },
+          {
+            "required": [
+              "sshKeys",
+              "ssh_keys"
+            ]
+          },
+          {
+            "required": [
+              "userData",
+              "user_data"
+            ]
+          },
+          {
+            "required": [
+              "vcpusMax",
+              "vcpus_max"
+            ]
+          }
+        ]
+      },
       "properties": {
         "allowMacSpoofing": {
           "default": false,
           "description": "Opt THIS VM's primary NIC out of the MAC anti-spoofing: the libvirt\nnwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the\nengine network's MAC pin, whose source-address check stays (ADR-0121).\nThe guest may then send frames with any source MAC — what a\nhypervisor-in-a-VM needs for its own guests, and what a hostile guest\nneeds to impersonate a neighbour. Off by default; granted only by the\nnode policy (`allowSourceCheckOptOut`); refused where there is no filter.",
           "type": "boolean"
         },
-        "allow_mac_spoofing": {},
+        "allow_mac_spoofing": {
+          "default": false,
+          "description": "Opt THIS VM's primary NIC out of the MAC anti-spoofing: the libvirt\nnwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the\nengine network's MAC pin, whose source-address check stays (ADR-0121).\nThe guest may then send frames with any source MAC — what a\nhypervisor-in-a-VM needs for its own guests, and what a hostile guest\nneeds to impersonate a neighbour. Off by default; granted only by the\nnode policy (`allowSourceCheckOptOut`); refused where there is no filter.",
+          "type": "boolean"
+        },
         "allowedSources": {
           "description": "Source prefixes this VM may send from beyond its own address — the\naddresses a nested hypervisor's guests use (`vm create --allow-source`,\nADR-0121). Canonical `a.b.c.d/len`, each inside one the node policy\ngrants (`allowedSourcePrefixes`); cloud-hypervisor only, refused on any\nother backend. Empty = none.",
           "items": {
@@ -6532,7 +7763,14 @@
           },
           "type": "array"
         },
-        "boot_order": {},
+        "boot_order": {
+          "default": [],
+          "description": "OS boot device order, e.g. `[cdrom, hd]`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "bridge": {
           "type": [
             "string",
@@ -6583,9 +7821,31 @@
           ],
           "description": "CPU topology (sockets/cores/threads)."
         },
-        "cpu_affinity": {},
-        "cpu_model": {},
-        "cpu_topology": {},
+        "cpu_affinity": {
+          "description": "Canonical `cpuAffinity`; `cpu_affinity` stays accepted (back-compat).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cpu_model": {
+          "description": "CPU mode/model: `host-passthrough` (default), `host-model`, or a named model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cpu_topology": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CpuTopologySpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CPU topology (sockets/cores/threads)."
+        },
         "credentials": {
           "anyOf": [
             {
@@ -6634,8 +7894,22 @@
           },
           "type": "array"
         },
-        "extra_disks": {},
-        "extra_nics": {},
+        "extra_disks": {
+          "default": [],
+          "description": "Extra disks beyond the main overlay + seed.",
+          "items": {
+            "$ref": "#/$defs/ExtraDiskSpec"
+          },
+          "type": "array"
+        },
+        "extra_nics": {
+          "default": [],
+          "description": "Extra network interfaces beyond the primary one.",
+          "items": {
+            "$ref": "#/$defs/ExtraNicSpec"
+          },
+          "type": "array"
+        },
         "firmware": {
           "type": [
             "string",
@@ -6689,8 +7963,21 @@
           },
           "type": "array"
         },
-        "libvirt_xml": {},
-        "libvirt_xml_overlay": {},
+        "libvirt_xml": {
+          "description": "Full `<domain>` XML used verbatim (ultimate escape hatch; trusted only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "libvirt_xml_overlay": {
+          "default": [],
+          "description": "Raw libvirt XML fragments injected before `</devices>` (trusted manifests).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "machine": {
           "description": "Machine type (default `q35`).",
           "type": [
@@ -6716,7 +8003,15 @@
           ],
           "x-delonix-update": "replace"
         },
-        "memory_max": {},
+        "memory_max": {
+          "default": null,
+          "description": "The memory hotplug ceiling, same rule as `vcpusMax`\n(`4G`, `4096M`, `4Gi`). Never below `memory`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-delonix-update": "replace"
+        },
         "netMode": {
           "description": "Canonical `netMode`; `net_mode` stays accepted (back-compat).",
           "type": [
@@ -6724,7 +8019,13 @@
             "null"
           ]
         },
-        "net_mode": {},
+        "net_mode": {
+          "description": "Canonical `netMode`; `net_mode` stays accepted (back-compat).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "network": {
           "anyOf": [
             {
@@ -6737,6 +8038,14 @@
           ],
           "x-delonix-update": "replace"
         },
+        "ports": {
+          "description": "Guest ports published on the host (`vm create --publish`, ADR-0130):\n`[hostIp:]hostPort:guestPort[/tcp|udp]`, the host IP `127.0.0.1` when\nomitted. A host port another VM, a container or a host process holds is\nrefused before the VM is created. Empty = none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-delonix-update": "live"
+        },
         "provider": {},
         "requiredCapabilities": {
           "default": [],
@@ -6746,16 +8055,31 @@
           },
           "type": "array"
         },
-        "required_capabilities": {},
+        "required_capabilities": {
+          "default": [],
+          "description": "Capabilities the backend must support on this host, by catalog name\n(`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider\nls` lists them; CLI `--require`). An unknown name is refused as invalid;\na backend that lacks one is refused before anything is created, and\nauto-detection only picks a backend that has them all (ADR-0050 D6).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "resources": {},
         "restartPolicy": {
-          "description": "Canonical `restartPolicy` (uniform with `Container`); `restart_policy`\nstays accepted so earlier manifests don't break.",
+          "description": "Canonical `restartPolicy` (uniform with `Container`); `restart_policy`\nstays accepted so earlier manifests don't break.\n\nPublished as a `pattern`, the same one `kind: Container` publishes: the\n`on-failure:<max>` form rules out an `enum`. An absent field is not\nconstrained by a pattern, so the `Option` needs no null case here.",
+          "pattern": "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$",
           "type": [
             "string",
             "null"
           ]
         },
-        "restart_policy": {},
+        "restart_policy": {
+          "description": "Canonical `restartPolicy` (uniform with `Container`); `restart_policy`\nstays accepted so earlier manifests don't break.\n\nPublished as a `pattern`, the same one `kind: Container` publishes: the\n`on-failure:<max>` form rules out an `enum`. An absent field is not\nconstrained by a pattern, so the `Option` needs no null case here.",
+          "pattern": "^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "seed": {
           "type": [
             "string",
@@ -6770,7 +8094,14 @@
           },
           "type": "array"
         },
-        "ssh_keys": {},
+        "ssh_keys": {
+          "default": [],
+          "description": "cloud-init: authorized public SSH keys (CLI `--ssh-key`, repeatable).\nEach is `ssh-ed25519 AAAA…` or `@/path` to read from a file.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "tpm": {
           "default": false,
           "description": "Emulated TPM 2.0.",
@@ -6784,7 +8115,14 @@
             "null"
           ]
         },
-        "user_data": {},
+        "user_data": {
+          "default": null,
+          "description": "cloud-init: your own `user-data` (replaces the generated one) — a path or\n`@/path` (CLI `--user-data`). Full control for whoever needs it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "vcpus": {
           "default": null,
           "description": "vCPUs. **Optional so that \"omitted\" and \"1\" are different things**: an\nimage built from a `VMfile` records its own `VCPUS`/`MEMORY`, and those\nonly apply where the manifest said nothing. `default_value_t` had to go\nfrom the CLI flags for exactly this reason — the declarative path is the\nsame problem. Nothing is declared ⇒ [`resolve_vm_defaults`] falls back\nto 1.",
@@ -6807,9 +8145,26 @@
           ],
           "x-delonix-update": "replace"
         },
-        "vcpus_max": {},
+        "vcpus_max": {
+          "default": null,
+          "description": "The vCPU hotplug CEILING, fixed at boot (ADR-0068 D3): the most this\nVM can be grown to LIVE. Never below `vcpus`. Omitted = no headroom, so\nany growth converges across a reboot (`stack apply --reboot`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-delonix-update": "replace"
+        },
         "video": {
-          "description": "Video model (`virtio`|`qxl`|`vga`|`none`).",
+          "description": "Video model (`virtio`|`qxl`|`vga`|`none`).\n\nPublished as an `enum` because `check_video_model` refuses anything\nelse; kept in step with `VM_VIDEO_MODELS` by\n`the_published_schema_offers_the_same_extra_device_sets_as_the_code`.",
+          "enum": [
+            "virtio",
+            "qxl",
+            "vga",
+            "none",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -6856,10 +8211,22 @@
     "VolumeSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: Volume` — mirrors the fields of `VolumeCmd::Create`.",
+      "not": {
+        "required": [
+          "mountOptions",
+          "options"
+        ]
+      },
       "properties": {
         "accessModes": {
-          "description": "How the volume may be mounted, with Kubernetes' names (ADR-0123 D4):\n`ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` or `ReadWriteOncePod`.\nAbsent, `ReadWriteMany` for `nfs:`/`cifs:`/`share:` and `ReadWriteOnce`\notherwise. On one node `ReadWriteOnce` and `ReadWriteMany` mount alike;\n`ReadOnlyMany` refuses a mount without `readOnly: true`, and\n`ReadWriteOncePod` refuses a second Pod mounting it.",
+          "description": "How the volume may be mounted, with Kubernetes' names (ADR-0123 D4):\n`ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` or `ReadWriteOncePod`.\nAbsent, `ReadWriteMany` for `nfs:`/`cifs:`/`share:` and `ReadWriteOnce`\notherwise. On one node `ReadWriteOnce` and `ReadWriteMany` mount alike;\n`ReadOnlyMany` refuses a mount without `readOnly: true`, and\n`ReadWriteOncePod` refuses a second Pod mounting it.\n\nPublished as an `enum` on the ITEM, so an editor refuses\n`ReadWriteOncePid` where `check_modes_and_reclaim` already does; kept in\nstep with `ACCESS_MODES` by\n`the_published_schema_offers_the_same_volume_sets_as_the_code`.",
           "items": {
+            "enum": [
+              "ReadWriteOnce",
+              "ReadOnlyMany",
+              "ReadWriteMany",
+              "ReadWriteOncePod"
+            ],
             "type": "string"
           },
           "type": "array"
@@ -6920,7 +8287,14 @@
           "default": null,
           "description": "NFS export. One of the three network-share blocks — the block's NAME is\nthe type, so a type cannot contradict its own declaration (the same shape\n`kind: Workload` uses for `spec.container`/`spec.vm`)."
         },
-        "options": {},
+        "options": {
+          "description": "Canonical `mountOptions` (uniform with `kind: Storage`); `options`\nis still accepted (backward-compat).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-delonix-update": "replace"
+        },
         "pool": {
           "description": "The storage pool this volume is allocated in (ADR-0067) — the NAME of a\n`kind: StoragePool`. Needs `size`; exclusive with every other backing.",
           "type": [
@@ -6948,7 +8322,12 @@
           "x-delonix-update": "live"
         },
         "reclaimPolicy": {
-          "description": "What happens to the data when the volume leaves the manifest: `Retain`\n(the default) keeps it — `--prune` and `stack destroy` leave the volume\nand say so, and `delonix volume rm` removes it —; `Delete` lets them\nremove it with its data.",
+          "description": "What happens to the data when the volume leaves the manifest: `Retain`\n(the default) keeps it — `--prune` and `stack destroy` leave the volume\nand say so, and `delonix volume rm` removes it —; `Delete` lets them\nremove it with its data.\n\nPublished as an `enum`, with `null` for the absent case the engine reads\nas `Retain`; kept in step with `RECLAIM_POLICIES` by\n`the_published_schema_offers_the_same_volume_sets_as_the_code`.",
+          "enum": [
+            "Retain",
+            "Delete",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -7052,6 +8431,18 @@
           "default": null
         }
       },
+      "type": "object"
+    },
+    "WorkspaceSpec": {
+      "properties": {
+        "size": {
+          "description": "The ceiling on the run's ephemeral workspace (`8Gi`), which is removed\nwhen the run ends. A step that leaves it larger fails the run.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "size"
+      ],
       "type": "object"
     }
   },
@@ -7818,6 +9209,56 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "Pipeline"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "apiVersion": {
+            "enum": [
+              "core.delonix.io/v1beta1",
+              "delonix.io/v1"
+            ]
+          },
+          "spec": {
+            "$ref": "#/$defs/PipelineSpec"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "ComputePlacement"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "apiVersion": {
+            "enum": [
+              "compute.delonix.io/v1beta1",
+              "delonix.io/v1"
+            ]
+          },
+          "spec": {
+            "$ref": "#/$defs/ComputePlacementSpec"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "Workload"
           }
         },
@@ -7934,6 +9375,7 @@
         "Application",
         "Bucket",
         "Cluster",
+        "ComputePlacement",
         "Config",
         "Container",
         "Dependency",
@@ -7957,6 +9399,7 @@
         "NetworkZone",
         "Node",
         "ObjectStorage",
+        "Pipeline",
         "Pod",
         "Router",
         "RuntimePolicy",

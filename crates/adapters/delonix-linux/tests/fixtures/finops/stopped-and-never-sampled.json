@@ -1,0 +1,25 @@
+{
+  "input": {
+    "declared_cpus": 2.0,
+    "declared_memory": 1073741824,
+    "first_at": null,
+    "last_at": null,
+    "running": false,
+    "samples": 0
+  },
+  "name": "stopped-and-never-sampled",
+  "truth": {
+    "derived": {
+      "cores_max": null,
+      "cores_p95": null,
+      "earns_a_verdict": false,
+      "intervals": 0,
+      "memory_max": null,
+      "memory_p95": null,
+      "resets": 0,
+      "window": "0m",
+      "window_seconds": 0
+    },
+    "findings": []
+  }
+}

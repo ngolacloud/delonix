@@ -56,7 +56,7 @@ cd images/rocky && delonix vm image build .
 
 `vm image build .` looks for a `vm.yaml` in the folder (then a `VMfile`, then falls back
 to the built-in golden recipe). With `-t` omitted, the image's own `tag:` is used
-(`rocky-9` here). To name the image differently from the major version, read the
+(`rocky-10` here). To name the image differently from the major version, read the
 major version from another variable: change `release:` to `"${RELEASE:-9}"` and run
 `RELEASE=10 delonix vm image build … -t rocky-10`. Any `${NAME}` other than
 `TAG` is read from the environment.
