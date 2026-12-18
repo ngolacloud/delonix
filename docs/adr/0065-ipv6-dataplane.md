@@ -6,12 +6,14 @@
   **ADR-0082** (phases 3–4, `2bc00caf2`) and **ADR-0112** (steps 1–3, `edc78a5fe`: a ULA prefix
   per network and each workload's address inside its network's `/64`), neither of which cites
   this ADR.
-  **AND D8 IS CONTRADICTED BY THE CODE — this one is for the owner, not for a doc edit.** D8
+  **D8 was contradicted by the code, and the owner settled it on 2026-12-16: D8 IS SUPERSEDED**
+  by phase 4 of **ADR-0082**, which that Accept took as built. D8
   decided «IPv6 is opt-in per network, now» and «the default changes only in a major, after the
-  gates». What ships today is the opposite: `crates/adapters/delonix-sdn/src/infra.rs:4222` says,
+  gates». What ships is the opposite: `crates/adapters/delonix-sdn/src/infra.rs:4222` says,
   in its own words, «the refusal below is now the `DELONIX_DISABLE_IPV6=1` **opt-out** — ADR-0082
-  phase 4 GOVERNS v6 by default». The switch D8 names (`DELONIX_ENABLE_IPV6`) is gone. No ADR
-  records that reversal: ADR-0082 never mentions ADR-0065, and ADR-0065 never mentions ADR-0082.
+  phase 4 GOVERNS v6 by default», and the switch D8 names (`DELONIX_ENABLE_IPV6`) is gone. Until
+  that date no ADR recorded the reversal — ADR-0082 never mentioned ADR-0065 and ADR-0065 never
+  mentioned ADR-0082. Both now do: see the addendum at the end of this document.
 - **Date:** 2026-10-02
 - **Deciders:** Walter Angolar
 - **Relates to:** decision D4 of the maturity plan (`docs/discovery/65_PLANO_MATURIDADE.md`,
@@ -432,3 +434,21 @@ Open, with the recommendation:
    restarts the workloads — acceptable as a one-time upgrade cost? Recommendation: yes; the
    alternative is converting the table under live workloads (rejected in D1).
 4. **ADR number:** 0065 was not checked against other open PRs.
+## Addendum — D8 is superseded by phase 4 of ADR-0082 (2026-12-16)
+
+D8 of this ADR decided, on 2026-10-02, that IPv6 would be **opt-in per network** and that «the
+default changes only in a major, after the gates». On 2026-12-16 the owner accepted **ADR-0082**
+as it was built, and what was built includes its **phase 4**, which made v6 **default-on**:
+`crates/adapters/delonix-sdn/src/infra.rs:4222` now describes the remaining refusal as the
+`DELONIX_DISABLE_IPV6=1` **opt-out**, and `DELONIX_ENABLE_IPV6`, the switch D8 named, is gone.
+
+**D8 is therefore superseded by phase 4 of ADR-0082.** This addendum does not rewrite D8 — an
+accepted decision is superseded, never edited — and the rest of this ADR stands: D1 to D7 and
+D9 to D11 are untouched, P6 still names the six gates of D10 as the condition for
+`net.ipv6` → `supported` in the capability matrix, and none of those gates is claimed green
+here.
+
+What this closes is narrower than the behaviour: between `2bc00caf2` and this date the reversal
+existed **in the code and in no decision**, with neither ADR citing the other. ADR-0082 now
+carries the matching addendum. The owner's choice was to accept the state the engine is already
+in rather than unship it; the record, not the dataplane, is what moved on this date.

@@ -1,12 +1,12 @@
 # ADR-0095 — Lessons from the Kiri runtime: what we adopt, what we don't, and the only real gain
 
-**Status:** Proposed (2026-11-18) — analysis of the **Kiri** runtime
+**Status:** **Accepted** (2026-12-16, by the owner) — proposed 2026-11-18 as an analysis of the **Kiri** runtime
 (`github.com/libracoder/kiri`, Docker-compatible container runtime in Rust) at
 the owner's request, to see what we can extract from its ~2 ms startup. Conclusion:
 delonix **already implements, and well, all of Kiri's startup techniques that
 respect its philosophy**; the only real gain missing is the **warm plane/pool**
-— work for its own slice, not a drop-in. **Nothing to implement in this ADR.**
-The owner's GO is what makes it Accepted. **Relates to:** ADR-0040 (multicall binary,
+— work for its own slice, not a drop-in. **Nothing to implement in this ADR.** The Accept is
+therefore the whole of it: what it decides is what NOT to do. **Relates to:** ADR-0040 (multicall binary,
 daemonless), ADR-0094 (isolated network by default), ADR-0056 (`volatile` overlay).
 
 > **The decision, in one line:** we adopt **zero startup changes** from Kiri (the

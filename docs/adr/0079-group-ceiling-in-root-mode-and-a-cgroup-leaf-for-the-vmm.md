@@ -1,10 +1,11 @@
 # ADR-0079: A container group is honoured as root, and a VMM starts in a cgroup leaf with the VM's ceilings
 
-- **Status:** Proposed — slice 1 is MERGED on `develop` (`06474568e`, #899: the group level in
-  root mode, the process leaf, the Cloud Hypervisor VMM in it), measured 2026-12-15; the line
-  used to say «written on a branch; not yet built». Whether the ADR is accepted stays with the
-  owner — this corrects the build fact, not the decision. libvirt session, disk/network rate
-  limiters and queue counts are slice 2 (see «What this does not do»).
+- **Status:** **Accepted** (2026-12-16, by the owner) — slice 1 is MERGED on `develop`
+  (`06474568e`, #899: the group level in root mode, the process leaf, the Cloud Hypervisor VMM
+  in it), measured 2026-12-15. This line said «written on a branch; not yet built» until that
+  measurement, and then that acceptance was still the owner's to give; it has been given.
+  libvirt session, disk/network rate limiters and queue counts are slice 2 (see «What this does
+  not do»), which the Accept decides and does not build.
 - **Date:** 2026-10-12
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0015 (the intermediate cgroup level — this supersedes two of its details,
