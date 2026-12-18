@@ -22598,3 +22598,66 @@ msgstr "spec.to[{at}]: '{key}' não pode receber {signal} — {why}"
 
 msgid "a Telemetry is read from a manifest, never stored — `delonix manifest validate -f <file>` checks it"
 msgstr "uma Telemetry lê-se de um manifesto, nunca fica guardada — o `delonix manifest validate -f <ficheiro>` verifica-a"
+
+msgid "spec.to[{at}]: '{key}' needs a port — the '{exporter}' exporter answers `address {host}: missing port in address` and refuses to start, whatever the scheme (measured on contrib 0.161.0)"
+msgstr "spec.to[{at}]: '{key}' precisa de porta — o exportador '{exporter}' responde `address {host}: missing port in address` e recusa-se a arrancar, seja qual for o esquema (medido no contrib 0.161.0)"
+
+msgid "spec.to[{at}]: '{key}' takes no secretRef — the '{exporter}' exporter answers `has invalid keys: headers` and authenticates through a block of its own, which this slice does not render"
+msgstr "spec.to[{at}]: '{key}' não leva secretRef — o exportador '{exporter}' responde `has invalid keys: headers` e autentica-se por um bloco próprio, que esta fatia não escreve"
+
+msgid "spec.to[{at}]: '{key}' needs a secretRef — the '{exporter}' exporter answers `requires a non-empty \"token\"` and refuses to start without one"
+msgstr "spec.to[{at}]: '{key}' precisa de secretRef — o exportador '{exporter}' responde `requires a non-empty \"token\"` e recusa-se a arrancar sem uma"
+
+msgid "spec.from.cluster '{cluster}' is not collected yet — a cluster's own metrics need a scrape inside it, which this slice does not render (ADR-0124 D3)"
+msgstr "o spec.from.cluster '{cluster}' ainda não é recolhido — as métricas próprias de um cluster precisam de uma recolha lá dentro, que esta fatia não escreve (ADR-0124 D3)"
+
+msgid "spec.from.vms is not collected yet — a VM is reached through the node_exporter its image ships and OTLP from inside the guest, which this slice does not render (ADR-0124 D3)"
+msgstr "o spec.from.vms ainda não é recolhido — uma VM alcança-se pelo node_exporter que a imagem traz e por OTLP de dentro do hóspede, que esta fatia não escreve (ADR-0124 D3)"
+
+msgid "spec.from.engine needs the engine's /metrics over TCP, and the API is on '{addr}' — serve it with `delonix serve api --addr <host:port>` (or $DELONIX_API_ADDR), because Prometheus cannot scrape a unix socket"
+msgstr "o spec.from.engine precisa do /metrics do motor por TCP, e a API está em '{addr}' — sirva-a com `delonix serve api --addr <máquina:porta>` (ou $DELONIX_API_ADDR), porque o Prometheus não recolhe de um socket unix"
+
+msgid "{file}: no kind: Telemetry document{named}"
+msgstr "{file}: nenhum documento kind: Telemetry{named}"
+
+msgid "Telemetry: what a `kind: Telemetry` document renders to (ADR-0124)"
+msgstr "Telemetria: o que um documento `kind: Telemetry` rende (ADR-0124)"
+
+msgid ""
+"Telemetry: what a `kind: Telemetry` document renders to (ADR-0124).\n"
+"\n"
+"The document says what is collected and where it goes; the engine renders it into the configuration of one OpenTelemetry Collector per node and never reimplements a telemetry stack. `telemetry config` prints that configuration, so the abstraction hides nothing."
+msgstr ""
+"Telemetria: o que um documento `kind: Telemetry` rende (ADR-0124).\n"
+"\n"
+"O documento diz o que se recolhe e para onde vai; o motor rende-o na configuração de um OpenTelemetry Collector por nó e nunca reimplementa uma pilha de telemetria. O `telemetry config` imprime essa configuração, por isso a abstracção não esconde nada."
+
+msgid "Print the collector configuration a `kind: Telemetry` document renders to"
+msgstr "Imprimir a configuração do collector que um documento `kind: Telemetry` rende"
+
+msgid ""
+"Print the collector configuration a `kind: Telemetry` document renders to.\n"
+"\n"
+"The point of the command is that the abstraction hides nothing: what it prints is byte for byte what the collector will be given. Every refusal the document earns is reported here, before anything runs."
+msgstr ""
+"Imprimir a configuração do collector que um documento `kind: Telemetry` rende.\n"
+"\n"
+"O objectivo do comando é que a abstracção não esconda nada: o que ele imprime é, byte a byte, o que o collector vai receber. Cada recusa que o documento merece é relatada aqui, antes de alguma coisa arrancar."
+
+msgid "The manifest to read"
+msgstr "O manifesto a ler"
+
+msgid "Which document, when the file holds more than one Telemetry"
+msgstr "Qual documento, quando o ficheiro tem mais do que uma Telemetry"
+
+msgid "see the collector configuration a kind: Telemetry document renders to"
+msgstr "ver a configuração do collector que um documento kind: Telemetry rende"
+
+msgid "pick one document when the file holds several"
+msgstr "escolher um documento quando o ficheiro tem vários"
+
+msgid "print it: what you read is byte for byte what the collector is given"
+msgstr "imprimi-la: o que se lê é, byte a byte, o que o collector recebe"
+
+msgid "keep it, and let the collector itself check it"
+msgstr "guardá-la, e deixar o próprio collector verificá-la"

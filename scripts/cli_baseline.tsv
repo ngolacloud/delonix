@@ -324,6 +324,7 @@
 ~	system thermal
 ~	system virt
 ~	tag
+~	telemetry config
 ~	top
 ~	unpause
 ~	untag

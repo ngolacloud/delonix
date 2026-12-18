@@ -60,7 +60,7 @@ spec:
     - prometheus: http://prometheus:9090
     - loki: http://loki:3100
     - graylog: graylog:4317
-    - otlp: https://otlp.example.com   # anything that speaks OTLP: Tempo, Jaeger, a vendor
+    - otlp: https://otlp.example.com:4317   # anything that speaks OTLP: Tempo, Jaeger, a vendor
 ```
 
 Each destination is named by its **kind**, with a URL and, when it needs one, a credential
@@ -142,6 +142,31 @@ abstraction never hides what is running.
   *input diagnosis page* showed UDP because it infers the protocol from the `tcp_keepalive`
   attribute, which the OTLP input does not have. Fixed in the 7.1.0 changelog (#24646); no
   backport to 6.x is noted. The transport was TCP throughout.
+
+**What each exporter accepts was measured too** (2026-12-18, `validate` on the pinned
+`otel/opentelemetry-collector-contrib:0.161.0`), because a rendered file that the collector refuses
+to start with, or silently drops a credential from, is exactly the failure D5 exists to catch:
+
+| the renderer writes | for | because the collector answered |
+| --- | --- | --- |
+| `endpoint: <address>` | `prometheus`, `loki`, `graylog`, `otlp`, `elasticsearch`, `splunk`, `syslog` | they validated with it |
+| `brokers: [<address>]` | `kafka` | `'kafkaexporter.Config' has invalid keys: endpoint` |
+| `http: {endpoint: <address>}` | `opensearch` | `'opensearchexporter.Config' has invalid keys: endpoint` |
+| `headers: {Authorization: "Bearer ${env:...}"}` | `prometheus`, `loki`, `graylog`, `otlp`, `elasticsearch` (and nested under `http:` for `opensearch`) | they validated with it |
+| `token: ${env:...}` | `splunk` | `exporters::splunk_hec: requires a non-empty "token"` — it will not start without one |
+| *nothing, and a `secretRef` there is refused* | `kafka`, `syslog` | both answered `has invalid keys: headers`: they authenticate through blocks of their own |
+
+Two more rules came out of the same run:
+
+- **An `otlp_grpc` destination needs an explicit port**, whatever the scheme:
+  `endpoint: https://otlp.example.com` was refused with `exporters::otlp_grpc::clientconfig:
+  address otlp.example.com: missing port in address`, while both `https://otlp.example.com:4317`
+  and the bare `otlp.example.com:4317` validated. `otlp_http` has no such rule. So the engine
+  refuses a portless gRPC endpoint in the document, where the person can still see it.
+- **An unset `${env:VAR}` expands to the empty string**, and the collector then starts with an
+  empty credential. Measured: `splunk_hec` refused, and the exporters that carry a header started
+  and would have exported unauthenticated. The rendered file therefore names, in its header, every
+  variable it references and does not contain.
 
 ### D5. "Is it arriving?" is answered by the destination, not by the sender
 
@@ -287,7 +312,7 @@ Graylog — the Loki canary came back, and the five images are pinned.
 | phase | what | done when |
 |---|---|---|
 | 1 | Pin the collector, Loki, Prometheus, Grafana and Graylog versions; measure Loki's and Graylog's OTLP inputs and Graylog's memory | the canary of D5 read back from each, by hand, with the commands written down — **done except the Graylog canary**: five images pinned by digest, both OTLP inputs read in the artefacts, Loki's canary back |
-| 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
+| 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document and the renderer are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
 | 3 | `telemetry status` and `telemetry probe` | a stopped destination turns red, and a restarted one green, without reading a log |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it |

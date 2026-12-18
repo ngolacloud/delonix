@@ -24,5 +24,5 @@ spec:
         name: graylog-otlp
         key: bearerToken
     # Anything that speaks OTLP — Tempo, Jaeger, a vendor — takes all three.
-    - otlp: https://otlp.example.com
+    - otlp: https://otlp.example.com:4317
       signals: [logs, metrics, traces]

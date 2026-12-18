@@ -3107,6 +3107,24 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["pipeline import", "pipeline run", "pipeline status", "pipeline suspend"],
     },
     Entry {
+        path: "telemetry",
+        group: "Declarative",
+        examples: &[
+            ("see the collector configuration a kind: Telemetry document renders to", "delonix telemetry config -f telemetry.yaml"),
+            ("pick one document when the file holds several", "delonix telemetry config -f telemetry.yaml --name observability"),
+        ],
+        see_also: &["telemetry config", "manifest validate", "stack apply"],
+    },
+    Entry {
+        path: "telemetry config",
+        group: "Declarative",
+        examples: &[
+            ("print it: what you read is byte for byte what the collector is given", "delonix telemetry config -f telemetry.yaml"),
+            ("keep it, and let the collector itself check it", "delonix telemetry config -f telemetry.yaml > otel.yaml"),
+        ],
+        see_also: &["telemetry", "manifest validate", "serve api"],
+    },
+    Entry {
         path: "pipeline import",
         group: "Create",
         examples: &[
