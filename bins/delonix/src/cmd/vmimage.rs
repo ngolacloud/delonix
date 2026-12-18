@@ -2227,7 +2227,11 @@ pub(crate) fn official_tag_for(img: &VmImage, local_name: &str) -> String {
 /// bottom first, and the v2 config's bytes. Each file is checked against the
 /// size its index records, so a layer cut short is refused here and not
 /// published under a manifest that names it.
-fn read_layers(store: &VmImageStore, name: &str) -> Result<(Vec<PathBuf>, Vec<u8>)> {
+/// The exported layers of `name`, bottom first, the boot area its config
+/// names (`BOOT firmware`), and the config.
+type ExportedLayers = (Vec<PathBuf>, Option<PathBuf>, Vec<u8>);
+
+fn read_layers(store: &VmImageStore, name: &str) -> Result<ExportedLayers> {
     let dir = store.layers_dir(name);
     let missing = || {
         Error::Invalid(super::po::tf(
@@ -2256,7 +2260,35 @@ fn read_layers(store: &VmImageStore, name: &str) -> Result<(Vec<PathBuf>, Vec<u8
         }
         files.push(f);
     }
-    Ok((files, config))
+    let named: Option<super::vmimage_bootarea::BootArea> =
+        serde_json::from_slice::<serde_json::Value>(&config)
+            .ok()
+            .and_then(|c| c.get("delonix")?.get("boot_area").cloned())
+            // `null` is no boot area, as the pull reads it.
+            .filter(|a| !a.is_null())
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+    let area = match named {
+        None => None,
+        Some(a) => {
+            let f = dir.join(super::vmimage_bootarea::FILE);
+            let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+            if len != a.size {
+                return Err(Error::Invalid(super::po::tf(
+                    "{name}: the layer {digest} is not whole ({len} of {size} bytes) — build it again with `--layered`",
+                    &[
+                        ("name", name),
+                        ("digest", &a.digest),
+                        ("len", &len.to_string()),
+                        ("size", &a.size.to_string()),
+                    ],
+                )));
+            }
+            Some(f)
+        }
+    };
+    Ok((files, area, config))
 }
 
 pub(crate) fn cmd_push(
@@ -2330,8 +2362,9 @@ pub(crate) fn cmd_push(
     };
     let pushed = match (&layers, &boot_files) {
         // The layered format: the root filesystem's layers, bottom first, then
-        // the kernel and initrd of a direct-boot image, under the v2 config.
-        (Some((files, config)), boot) => {
+        // the kernel and initrd of a direct-boot image or the boot area of a
+        // firmware one, under the v2 config.
+        (Some((files, area, config)), boot) => {
             let mut all: Vec<(&str, &Path)> = files
                 .iter()
                 .map(|f| (delonix_oci::upper_layer::LAYER_MEDIA_TYPE, f.as_path()))
@@ -2341,6 +2374,9 @@ pub(crate) fn cmd_push(
                 if let Some(i) = initrd {
                     all.push((VM_IMAGE_INITRD_MEDIA_TYPE, i.as_path()));
                 }
+            }
+            if let Some(a) = area {
+                all.push((super::vmimage_bootarea::MEDIA_TYPE, a.as_path()));
             }
             delonix_oci::registry::push_oci_artifact_files_with_config(
                 &state_root(),
@@ -11984,5 +12020,36 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             }
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
         }
+    }
+
+    /// `push --layered` sends the boot area the config names, and refuses one
+    /// that is not whole: the registry would serve a blob the pull refuses.
+    #[test]
+    fn the_push_carries_the_boot_area_the_config_names() {
+        let (store, _g) = tmp_store();
+        let dir = store.layers_dir("fw");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(LAYERS_INDEX), b"[]").unwrap();
+        let config = |area: serde_json::Value| {
+            serde_json::to_vec(&serde_json::json!({"delonix": {"boot_area": area}})).unwrap()
+        };
+        std::fs::write(dir.join(LAYERS_CONFIG), config(serde_json::Value::Null)).unwrap();
+        let (_, area, _) = read_layers(&store, "fw").unwrap();
+        assert!(area.is_none());
+        let named = serde_json::json!({
+            "digest": format!("sha256:{}", "e".repeat(64)),
+            "size": 5,
+            "mbr_bytes": 440,
+            "first_sector": 2048,
+            "end_sector": 135168,
+        });
+        std::fs::write(dir.join(LAYERS_CONFIG), config(named)).unwrap();
+        let file = dir.join(super::super::vmimage_bootarea::FILE);
+        std::fs::write(&file, b"1234").unwrap();
+        let e = read_layers(&store, "fw").unwrap_err().to_string();
+        assert!(e.contains("4 of 5"), "{e}");
+        std::fs::write(&file, b"12345").unwrap();
+        let (_, area, _) = read_layers(&store, "fw").unwrap();
+        assert_eq!(area.as_deref(), Some(file.as_path()));
     }
 }

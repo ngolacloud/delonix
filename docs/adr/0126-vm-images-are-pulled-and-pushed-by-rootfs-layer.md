@@ -9,11 +9,13 @@
   script. Measured against a local registry: a second image on the same base fetched its own
   3 layers (36.7 MB of 339.3 MB), and pulling the digest an image already has fetches nothing.
   Debian `BOOT direct`, Debian `BOOT firmware` and Rocky 9 pulled disks booted on cloud-hypervisor
-  and libvirt with ADR-0110's checks; Rocky came up SELinux Enforcing with 0 AVC. D-P3 (CI) is
-  still to do. **Open, for the owner:**
-  - `BOOT firmware` needs libguestfs to pull: grub is written into the disk by the appliance, as
-    in the build. D2 says Debian and Ubuntu images need none, and the official bases are
-    `BOOT firmware`.
+  and libvirt with ADR-0110's checks; Rocky came up SELinux Enforcing with 0 AVC. **Boot area
+  built (2026-12-18, the owner's decision of that day):** a `BOOT firmware` image carries the
+  bytes grub writes outside the root filesystem as a blob of its own (D1), so its pull needs no
+  libguestfs. A Debian trixie firmware image was pulled with a `virt-customize` that fails if
+  called, and it was never called. Its disk booted through EFI on cloud-hypervisor and through
+  BIOS on libvirt. A Rocky 9 firmware image ran the appliance for the relabel only, and booted
+  both ways, SELinux Enforcing with 0 AVC. D-P3 (CI) is still to do. **Open, for the owner:**
   - Measured for D4: `delonix` 0.2.1 does not refuse a layered tag. It stores the first layer as
     the qcow2 and returns rc 0.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
@@ -68,6 +70,15 @@ A VM image is published as an OCI image manifest:
   (`application/vnd.oci.image.layer.v1.tar+gzip`, with whiteouts), as produced by the build cache
   of ADR-0113 and ADR-0122.
 - **Kernel and initrd:** layers of their own, with the media types used today.
+- **Boot area (`BOOT firmware`):** a blob of its own,
+  `application/vnd.delonix.vmimage.v2.bootarea.raw+gzip`. It holds the bytes grub writes outside
+  the root filesystem: the MBR's boot code (bytes 0–439, not the partition table) and sectors
+  2048–135167, which are the BIOS boot partition and the ESP of the layout the disk script makes.
+  The config names it (`delonix.boot_area`: digest, size and that layout), and the pull refuses
+  another layout. grub's files inside the root filesystem (`/boot/grub` or `/boot/grub2`,
+  `/etc/default/grub`, `/etc/fstab`, the `/boot/efi` mount point) are one more layer on top.
+  This is the owner's decision of 2026-12-18. Without it, grub is written by the appliance on
+  every pull, and a Debian or Ubuntu image would need libguestfs, against D2.
 - **Config:** a Delonix VM config blob, `application/vnd.delonix.vmimage.v2.config+json`. It
   carries what turns the tree into a bootable disk:
   - boot mode;
@@ -99,7 +110,9 @@ layers. This covers the k8s golden image, the appliances and the recipes in `ima
    reboot.
    - If the image needs a relabel and the host has no libguestfs, the pull is refused with
      rc 69 **before anything is downloaded**. This is the same rule #1375 gave `vm image build`.
-   - Debian and Ubuntu images do not need libguestfs to be pulled.
+   - Debian and Ubuntu images do not need libguestfs to be pulled. A `BOOT firmware` image
+     carries grub in its boot area (D1), which the pull writes over the disk it made. The
+     appliance writes grub only for a firmware image published without a boot area.
 4. **Result:** the assembled qcow2 is stored under the image's local name, as today. It is
    keyed by the manifest digest, so pulling the same digest again assembles nothing.
 

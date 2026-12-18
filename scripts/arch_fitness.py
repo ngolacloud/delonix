@@ -488,6 +488,7 @@ CLI_DESTINATION = {
     "vmfile_kernel": "delonix-artifact", "vmspec_small": "delonix-artifact",
     "vmfile_bootstrap": "delonix-artifact", "vmfile_tree": "delonix-artifact",
     "vmimage": "delonix-artifact", "vmimage_layered": "delonix-artifact",
+    "vmimage_bootarea": "delonix-artifact",
     # `distroless` straddles two consumers — `scaffold` (delonix-cli) reads the
     # registry and the token it substitutes, `util` (delonix-engine) reads the
     # fallback on the pull path — and the substance decides: the module IS a table
