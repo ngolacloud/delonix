@@ -5,7 +5,7 @@
 #   build-openstack.sh [release]
 #
 #   build-openstack.sh                   # the pinned release below
-#   build-openstack.sh 2025.2            # another release, from its stable branch
+#   build-openstack.sh 2025.2            # another release, with its mapped kolla-ansible
 #
 # This is NOT an appliance. The other four products in this directory install
 # themselves from vendor media and configure themselves through a web UI;
@@ -23,7 +23,8 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT_DIR:-$(pwd)}
-CACHE=${MEDIA_CACHE:-$HERE/.media}
+DELONIX=${DELONIX:-delonix}
+STORE=${DELONIX_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/delonix}/vm-images
 
 # Pinned. Read off the vendor on 2026-08-26, not remembered:
 #   * OpenStack 2026.1 "Gazpacho" is the current SLURP release -- the one whose
@@ -87,18 +88,40 @@ RAW="$OUT/$SLUG.raw.qcow2"
 FINAL="$OUT/$SLUG.qcow2"
 LOG="$OUT/$SLUG-build.log"
 SEED="$HERE/.$SLUG-seed.iso"
-BASE_IMG="scratch-ubuntu-$UBUNTU_VER.qcow2"
+# The base this project publishes for the host OS (ADR-0147 D3), the same one a
+# Vmfile `FROM ubuntu:24.04` names.
+BASE_REF=${BASE_REF:-ghcr.io/ngolacloud/delonix-vm-base:ubuntu-$UBUNTU_VER}
+BASE_NAME="openstack-build-base-$$:1"
 
 echo "############ OpenStack $RELEASE on $BASE_DISTRO $UBUNTU_VER (kolla-ansible $KOLLA_VERSION)"
 
 # --------------------------------------------------------------------------
-#  The base image: built from an empty disk (ADR-0110), not downloaded
+#  The base image: the one this project publishes (ADR-0147 T4)
 # --------------------------------------------------------------------------
-# The distro's cloud image brought ~670 packages nobody here asked for. The
-# base is now the engine's floor plus a kernel and grub (scratch-base.sh), and
-# what the seed below installs on top is all the rest. Rebuilt every time: a
-# cached floor would be an archive snapshot of whatever day it was made.
-"$HERE/scratch-base.sh" "ubuntu:$UBUNTU_VER" "$CACHE/$BASE_IMG"
+# Not a Vmfile like the other ubuntu products: kolla's `bootstrap-servers` and
+# `pull` need systemd and dockerd RUNNING, and a Vmfile step (virt-customize)
+# has neither. So the build still boots a VM, but from the published
+# `delonix-vm-base` and not from a floor this script assembles itself
+# (`scratch-base.sh`, ADR-0110), which was one more ubuntu to keep in step.
+#
+# Pulled every time, under a name of this build, and not taken from the local
+# `delonix-vm-base:ubuntu-24.04` that `FROM` prefers: a local copy is whatever
+# day it was pulled. Measured 2026-12-18 on this workspace: the local one was
+# from 2026-12-11 and a different disk from the published one. The base is
+# ~170 MiB against a ~20 GiB pull, so being sure costs nothing.
+TMP=$(mktemp -d)
+cleanup() {
+  rm -rf "$TMP"
+  "$DELONIX" vm image rm "$BASE_NAME" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+echo "==> the base: $BASE_REF"
+"$DELONIX" vm image pull "$BASE_REF" --name "$BASE_NAME"
+BASE_QCOW2="$STORE/${BASE_NAME//:/_}.qcow2"
+# What was pulled, by content: recorded in the image's own json below, so a
+# clone can tell which base it was built on after the tag has moved.
+BASE_DIGEST="sha256:$(sha256sum "$BASE_QCOW2" | cut -d' ' -f1)"
+echo "    $BASE_DIGEST"
 
 # --------------------------------------------------------------------------
 #  The seed
@@ -106,10 +129,9 @@ echo "############ OpenStack $RELEASE on $BASE_DISTRO $UBUNTU_VER (kolla-ansible
 # `instance-id` changes per build on purpose: cloud-init only re-runs when it
 # sees an instance it does not recognise, and a fixed one turns a rebuild into
 # a boot that does nothing and reports success.
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
 sed -e "s/@RELEASE@/$RELEASE/g" -e "s/@BASE_DISTRO@/$BASE_DISTRO/g" \
     -e "s/@KOLLA_VERSION@/$KOLLA_VERSION/g" \
+    -e "s|@BASE_REF@|$BASE_REF|g" -e "s/@BASE_DIGEST@/$BASE_DIGEST/g" \
     "$HERE/openstack-build.yaml" > "$TMP/user-data"
 cat > "$TMP/meta-data" <<META
 instance-id: delonix-osbuild-$RELEASE-$$
@@ -121,11 +143,13 @@ cloud-localds "$SEED" "$TMP/user-data" "$TMP/meta-data"
 #  Build
 # --------------------------------------------------------------------------
 rm -f "$RAW" "$LOG"
-cp --reflink=auto "$CACHE/$BASE_IMG" "$RAW"
-# GROW FIRST. The base is a 4 GiB disk (scratch-base.sh `SIZE 4G`) whose root
-# cloud-init's growpart extends to the disk at the first boot. Twenty gigabytes
-# of container images do not fit in 4 GiB, and a pull that runs out of space
-# halfway leaves an image that boots and lies.
+cp --reflink=auto "$BASE_QCOW2" "$RAW"
+"$DELONIX" vm image rm "$BASE_NAME" >/dev/null
+# GROW FIRST. The base is a small disk whose root cloud-init's growpart
+# extends to the whole disk at the first boot (measured 2026-12-18: 12 GiB
+# after a resize to 12G). Twenty gigabytes of container images do not fit in
+# the base as published, and a pull that runs out of space halfway leaves an
+# image that boots and lies.
 qemu-img resize "$RAW" "${DISK_GB}G" >/dev/null
 
 # KVM when the host has it, TCG when it does not. Same rule as the other
@@ -213,8 +237,8 @@ echo "  delonix vm image import $FINAL -t openstack:$RELEASE \\"
 echo "      --distro ubuntu --release $UBUNTU_VER \\"
 echo "      --default-vcpus 6 --default-memory 16G"
 echo
-echo "PROVEN by this script: the release is pinned, the base was bootstrapped"
-echo "  from the distro archive, the guest's own script ran to the end, and"
+echo "PROVEN by this script: the release is pinned, the base is the published"
+echo "  $BASE_REF ($BASE_DIGEST), the guest's own script ran to the end, and"
 echo "  $IMAGES container images were read back out of the finished disk."
 echo "NOT PROVEN by this script: that OpenStack deploys from it. That needs a"
 echo "  host with a real VIP and real interfaces -- playbooks/openstack.yml in"

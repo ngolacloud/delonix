@@ -17,15 +17,23 @@ host run a file of its choosing.
 
 ## 1. What you need
 
-- `qemu-system-x86_64` with **KVM**, `qemu-img`, `xorriso`/`cloud-localds`, `curl`
+- `qemu-system-x86_64` with **KVM**, `qemu-img`, `cloud-localds`, `virt-cat` and `virt-sparsify`
+- access to `ghcr.io`: the build starts from the published
+  `delonix-vm-base:ubuntu-24.04` (~170 MiB) and pulls it on every build, under a
+  name of its own that it removes afterwards. A local copy is not used, because
+  it may be older than the published one.
 - ~4 GiB of RAM and 4 vCPUs for the build
 - a 60 GiB **ceiling** (thin qcow2) — the pulled container images are ~20 GiB
 - a good link: the pull is ~20 GiB
 
 Build from a **checkout of this repository**: the builder is looked up as
 `scripts/appliances/build-<name>.sh` in the folder of `vm.yaml` or any folder
-above it. The build downloads vendor media and **verifies its published SHA-256**
-before using it; it is cached under `scripts/appliances/.media/` and reused.
+above it.
+
+Why a builder and not a `Vmfile` like glpi or wazuh: kolla's `bootstrap-servers`
+and `pull` need systemd and dockerd **running**, and a `Vmfile` step runs in a
+chroot with neither. So the builder boots the published base in QEMU, and
+cloud-init runs the build inside it.
 
 ## 2. Build it
 
@@ -35,7 +43,9 @@ From the repository root:
 delonix vm image build -f images/openstack/vm.yaml -t 2026.1
 ```
 
-Expect over an hour on a slow link (the build allows up to 4 hours).
+Measured on 2026-12-18 on this workspace: 30 min 48 s (56 min when the host was
+compiling at the same time), for a 4.04 GiB image with 38 container images. Expect
+over an hour on a slow link (the build allows up to 4 hours).
 
 **Note.** The release name (`2026.1`) is what `-t` means here, as in `-t 2025.2`.
 
@@ -54,7 +64,7 @@ The builder prints an `vm image import …` command at the end: that is what
 
 `--network` means nothing here and is refused: the builder decides its own
 network. Tune the build with `appliance.env` (for example `MEM`, `SMP`,
-`DISK_GB`, `BUILD_TIMEOUT`, `MEDIA_CACHE`) — the names each script reads are at
+`DISK_GB`, `BUILD_TIMEOUT`, `BASE_REF`) — the names each script reads are at
 the top of `scripts/appliances/build-openstack.sh`.
 
 ## 3. Check the result
@@ -64,7 +74,15 @@ delonix vm image ls
 delonix vm image describe 2026.1
 ```
 
-## 4. Check the result
+## 4. What is inside
+
+`/etc/delonix/openstack-image.json` in the image records the release, the
+kolla-ansible version, the number of container images and the base it was built
+on (`base` and `base_digest`).
+
+`scripts/appliances/verify-openstack.sh <image.qcow2>` boots a clone in QEMU and
+checks that claim: the clone has its own identity, kolla-ansible is runnable, and
+docker holds every image the record names, all tagged for the release.
 
 `delonix vm image ls` and `delonix vm image describe <name>` show the size, the recorded defaults and whether the image runs cloud-init. OpenStack itself is deployed later, on the real host, by `openstack_aio` in `delonix-deploy`.
 
@@ -83,7 +101,7 @@ once, next to the scripts that set them.
 ## 6. Publish it
 
 ```bash
-delonix vm image push 2026.1 ghcr.io/angolardevops/delonix-vm-appliances:<tag>
+delonix vm image push 2026.1 ghcr.io/ngolacloud/delonix-vm-appliances:openstack-2026.1
 ```
 
 ## Troubleshooting
