@@ -1,13 +1,14 @@
 # ADR-0085 — `cluster create` (kind-mode) provisions a multi-control-plane HA setup
 
-**Status:** Proposed (2026-11-03) — closes the gap that the G4 proof revealed: the
+**Status:** **Accepted** (2026-12-16, by the owner) — the GO this line waited for since
+2026-11-03. It closes the gap that the G4 proof revealed: the
 turnkey `delonix cluster create` (kind-mode, containerized nodes) refused
 `--control-planes > 1` because it did not provision the stable endpoint (LB/VIP) that
 kubeadm HA requires. **Implemented and proven live**; **Measured 2026-12-15:** it is on `develop`
 (`de0caa5d0`, kind-mode provisions HA multi-control-plane), not on `feat/ipv6-gonogo`, which no
 longer exists on `origin`. The original proof:
 `cluster create --control-planes 3` brings up 3 CPs + an HAProxy container + stacked
-etcd + kindnet, 3/3 Ready, and **survives one CP going down**. Awaiting the owner's GO.
+etcd + kindnet, 3/3 Ready, and **survives one CP going down**.
 **Relates to:** ADR-0084 (cross-node overlay), `reports/go-nogo-alta-criticidade-20261101/g4-ha-controlplane.md`.
 
 ## Context

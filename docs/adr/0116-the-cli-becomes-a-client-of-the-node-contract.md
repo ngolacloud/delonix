@@ -1,9 +1,10 @@
 # ADR-0116: `delonix node-api` — the CLI becomes a client of the contract the engine already serves, so a fleet can be read without `ssh`
 
-- **Status:** Proposed (2026-12-05) — **implemented** by PR #1187 (`bins/delonix/src/cmd/node_api.rs`,
-  four read leaves, 1950 tests green); an Accept is therefore a decision and not a build. Reads only
-  in this pass; mutations are deliberately out of scope (D4). §6 records the architecture exception
-  the implementation needed, and the guard that keeps it narrow.
+- **Status:** **Accepted** (2026-12-16, by the owner) — **implemented** by PR #1187
+  (`bins/delonix/src/cmd/node_api.rs`, four read leaves, 1950 tests green) since 2026-12-05, so
+  this Accept was a decision and not a build. Reads only in this pass; mutations are
+  deliberately out of scope (D4). §6 records the architecture exception the implementation
+  needed, and the guard that keeps it narrow.
 - **Date:** 2026-12-05
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0096 (A1 — the contract over TCP + mTLS: this is the client that transport
