@@ -350,6 +350,7 @@ pub(crate) const KIND_ALIASES: &[(&str, &str)] = &[
     // `kube play`, and one word meaning two things in one CLI is the drift this
     // table exists to prevent.
     ("Environment", k::ENVIRONMENT),
+    ("Telemetry", k::TELEMETRY),
 ];
 
 pub fn canonical_kind(kind: &str) -> &str {
@@ -568,6 +569,7 @@ pub(crate) fn spec_fields_for(kind: &str) -> Option<&'static [&'static str]> {
         k::SECRET => Some(crate::cmd::secret::SECRET_SPEC_FIELDS),
         k::CONFIG => Some(crate::cmd::config_kind::CONFIG_SPEC_FIELDS),
         k::PIPELINE => Some(crate::cmd::pipeline::PIPELINE_SPEC_FIELDS),
+        k::TELEMETRY => Some(crate::cmd::telemetry::TELEMETRY_SPEC_FIELDS),
         k::COMPUTE_PLACEMENT => Some(crate::cmd::compute_placement::COMPUTE_PLACEMENT_SPEC_FIELDS),
         k::APP => Some(crate::cmd::app::APP_SPEC_FIELDS),
         k::INGRESS => Some(crate::cmd::httproute::INGRESS_SPEC_FIELDS),

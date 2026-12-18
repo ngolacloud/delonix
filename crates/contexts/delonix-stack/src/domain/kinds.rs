@@ -170,6 +170,14 @@ pub const PIPELINE: &str = "Pipeline";
 /// recommendation with its evidence, and a document carrying `create:` or
 /// `actuate:` is refused by name.
 pub const COMPUTE_PLACEMENT: &str = "ComputePlacement";
+/// Telemetry from a source to a destination (ADR-0124 D1): one document says
+/// what is collected and where it goes, and the engine renders it into the
+/// configuration of one OpenTelemetry Collector per node. It is the owner's
+/// decision of 2026-12-18 that this is a Kind of its own and not a
+/// `telemetry:` block on the four Kinds that carry workloads — one pipeline
+/// spans several workloads AND an engine-wide source, which a block bound to a
+/// single workload cannot express.
+pub const TELEMETRY: &str = "Telemetry";
 /// The three Kinds a `Workload` becomes, in the slash spelling `lowers_to`
 /// splits on. A `const` and not a literal for the same reason as the names it
 /// joins: it stopped being true the moment `Vm` was renamed, and only a test
@@ -1256,6 +1264,38 @@ const FACTS: &[KindFacts] = &[
         idempotency: Idempotency::Unproven,
     },
     KindFacts {
+        kind: TELEMETRY,
+        plural: "telemetries",
+        // `otel` and not `tel`: the thing the document configures is an
+        // OpenTelemetry Collector, and `tel` reads as nothing. Kept to one.
+        short: &["otel"],
+        // `core` is the owner's decision (ADR-0124 D1): a Telemetry is about
+        // several Kinds at once — a stack, a cluster, VMs and the engine — so
+        // it belongs to none of the domain groups. `v1beta1` for the reason
+        // ComputePlacement's row writes out at length: ADR-0086 D5 made
+        // `v1alpha1` the name of the PRE-catalog spelling, so a Kind born there
+        // is indistinguishable from a legacy file.
+        api_version: "core.delonix.io/v1beta1",
+        domain: Domain::Composition,
+        form: Form::Primary,
+        // Not in the apply, and the reason is in `stack_group_absent_reason`:
+        // this slice is the DOCUMENT — the spec, what it may say, and the
+        // refusals. The renderer and the `delonix-otel` system container that
+        // runs the rendered configuration (ADR-0124 D2) are the slices after
+        // it, and they are what turns these two columns around.
+        in_stack: false,
+        stack_group: "",
+        converges: false,
+        teardown: false,
+        // `Namespaced::Never`: a pipeline collects from a stack, a cluster, VMs
+        // and the engine itself, and the engine is not in anybody's namespace.
+        namespaced: Namespaced::Never,
+        presence: Presence::NotObservable,
+        replace_loss: ReplaceLoss::Rebuilt,
+        parallel_within_kind: false,
+        idempotency: Idempotency::Unproven,
+    },
+    KindFacts {
         kind: CLUSTER,
         plural: "kubernetesclusters",
         // "clusters" is not the plural (that is "kubernetesclusters", the
@@ -1383,6 +1423,13 @@ pub fn stack_group_absent_reason(kind: &str) -> Option<&'static str> {
             "a Node is the compute host itself, a node-wide singleton — `stack apply -f node.yaml` \
              applies it, but nesting it in a `kind: Stack` aggregate would make a tenant's stack \
              own and prune the node it runs on (ADR-0101)"
+        }
+        TELEMETRY => {
+            "a Telemetry is rendered, not applied: this slice is the document — its spec, what \
+             the spec may say, and the refusals — while the renderer and the `delonix-otel` \
+             system container that runs the rendered configuration are the slices after it \
+             (ADR-0124 D2). Grouping it in a Stack before that supervisor exists would promise \
+             an apply that nothing performs"
         }
         _ => return None,
     })

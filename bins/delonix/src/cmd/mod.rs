@@ -120,6 +120,7 @@ pub mod support_bundle;
 pub mod svc;
 pub mod system;
 pub mod system_container;
+pub mod telemetry;
 pub mod tunnel;
 pub mod util;
 pub(crate) mod verbs;
