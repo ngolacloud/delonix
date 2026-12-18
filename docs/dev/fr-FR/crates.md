@@ -253,7 +253,7 @@ appelle des traits que des adapters implémentent.
 | `network::wire_network` | publie les ports, enregistre réseau/IP, isolement de namespace, shaping — avant le démarrage | `crates/contexts/delonix-compute/src/app/network.rs:wire_network` |
 | `launch::start` | démarrage supervisé ou direct, et nettoyage d’un démarrage qui n’a jamais eu lieu | `crates/contexts/delonix-compute/src/domain/launch.rs:start` |
 | `launch::WorkloadRuntime` | port qui transforme un `Launch` en processus | `crates/contexts/delonix-compute/src/domain/launch.rs:WorkloadRuntime` |
-| `ports::NetworkProvider` | port pour attach/publish/pare-feu/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:NetworkProvider` |
+| `ports::WorkloadNetwork` | port pour attach/publish/pare-feu/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:WorkloadNetwork` |
 | `ports::VmNetwork` | port pour un tap de VM sur le réseau rootless | `crates/contexts/delonix-compute/src/app/ports.rs:VmNetwork` |
 | `vm::VmEngine` | les cas d’usage des VM sur des ports injectés ; n’ouvre jamais un store, n’exécute jamais une commande et ne nomme jamais un backend | `crates/contexts/delonix-compute/src/app/vm.rs:VmEngine` |
 | `vm::valid_vm_name` | validation de nom à la frontière du moteur (ré-exportée par `delonix-vm`) | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
@@ -1278,7 +1278,7 @@ appartiennent au contrat de nœud de l’ADR-0040/0041 plutôt qu’à ces route
 | Élément | Ce que c’est | Où |
 |---|---|---|
 | `serve_blocking` | exécute le serveur | `crates/interfaces/delonix-mgmt/src/lib.rs:serve_blocking` |
-| `dashstats::collect` | le résumé partagé par `delonix dashboard` et `/metrics` | `crates/interfaces/delonix-mgmt/src/dashstats.rs:collect` |
+| `dashstats::collect_with_timeout` | le résumé partagé par `delonix dashboard` et `/metrics` | `crates/interfaces/delonix-mgmt/src/dashstats.rs:collect_with_timeout` |
 
 **Parle à.** Appels directs vers `delonix-state` (`Store`, `SecretStore`),
 `delonix-model`, `delonix-node` (`peer_cred`, `dispatch`), `delonix-compute`

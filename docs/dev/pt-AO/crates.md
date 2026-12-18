@@ -245,7 +245,7 @@ redes; chama traits que os adapters implementam.
 | `network::wire_network` | publica portas, regista rede/IP, isolamento de namespace, shaping — antes de arrancar | `crates/contexts/delonix-compute/src/app/network.rs:wire_network` |
 | `launch::start` | arranque supervisionado ou directo, e limpeza de um arranque que nunca aconteceu | `crates/contexts/delonix-compute/src/domain/launch.rs:start` |
 | `launch::WorkloadRuntime` | porta que transforma um `Launch` num processo | `crates/contexts/delonix-compute/src/domain/launch.rs:WorkloadRuntime` |
-| `ports::NetworkProvider` | porta para attach/publish/firewall/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:NetworkProvider` |
+| `ports::WorkloadNetwork` | porta para attach/publish/firewall/shaping | `crates/contexts/delonix-compute/src/app/ports.rs:WorkloadNetwork` |
 | `ports::VmNetwork` | porta para um tap de VM na rede rootless | `crates/contexts/delonix-compute/src/app/ports.rs:VmNetwork` |
 | `vm::VmEngine` | os casos de uso de VM sobre portas injectadas; nunca abre um store, corre um comando nem nomeia um backend | `crates/contexts/delonix-compute/src/app/vm.rs:VmEngine` |
 | `vm::valid_vm_name` | validação do nome na fronteira do motor (reexportada pelo `delonix-vm`) | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
@@ -1241,7 +1241,7 @@ destas rotas.
 | Item | O que é | Onde |
 |---|---|---|
 | `serve_blocking` | corre o servidor | `crates/interfaces/delonix-mgmt/src/lib.rs:serve_blocking` |
-| `dashstats::collect` | o resumo partilhado pelo `delonix dashboard` e pelo `/metrics` | `crates/interfaces/delonix-mgmt/src/dashstats.rs:collect` |
+| `dashstats::collect_with_timeout` | o resumo partilhado pelo `delonix dashboard` e pelo `/metrics` | `crates/interfaces/delonix-mgmt/src/dashstats.rs:collect_with_timeout` |
 
 **Fala com.** Chamadas directas ao `delonix-state` (`Store`, `SecretStore`),
 `delonix-model`, `delonix-node` (`peer_cred`, `dispatch`), `delonix-compute`
