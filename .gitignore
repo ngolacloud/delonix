@@ -31,3 +31,15 @@ lab.env
 
 # Stray cargo build log committed by accident (see fix/ci-green); never a tracked artefact.
 /build-cri.log
+
+# Chaves privadas de laboratório, pelo mesmo motivo do bloco acima: o repo é
+# PÚBLICO e um ficheiro destes na raiz está a um `git add -A` de ser publicado.
+# Medido a 2026-12-18: `vm-image-signing.key`, gerada a 2026-12-16 para assinar
+# imagens de VM, estava na raiz da árvore de trabalho sem nada a ignorá-la
+# (`git check-ignore -v` não devolvia regra nenhuma).
+#
+# Nenhum ficheiro `.key` ou `.pem` é seguido pelo git neste repo (medido com
+# `git ls-files | grep -E '\.(key|pem)$'`), por isso o padrão por extensão não
+# esconde nada que devesse estar versionado.
+*.key
+*.pem
