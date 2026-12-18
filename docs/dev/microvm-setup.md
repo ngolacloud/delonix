@@ -268,8 +268,11 @@ delonix vm image pull --no-k8s             # the official base image
 delonix vm image pull <oci-ref> --name <local-name>
 ```
 
-Images are single-blob OCI artifacts; the pull verifies the manifest and blob digests and restores
-the metadata from manifest annotations.
+Images are single-blob OCI artifacts, or layered ones under an OCI index
+([ADR-0126](../adr/0126-vm-images-are-pulled-and-pushed-by-rootfs-layer.md)); the pull reads both,
+verifies the manifest and blob digests and restores the metadata from manifest annotations. The
+bases `vm-image.yml` publishes with `from_scratch` and `layered` (both on by default) are layered:
+the appliances built on them share their layers in the registry.
 **Note:** `vm create` with no `--disk` and no local image downloads the official golden image, so it
 needs network.
 
@@ -328,6 +331,15 @@ manifest records `DELONIX_BASE_IMAGE=scratch (BOOTSTRAP <distro>:<release>)` and
 checksum. `vm-image.yml` passes the flag unless `from_scratch` is unticked, and prepares the runner
 for the tree: a subordinate id range, `uidmap`, `fdisk`, and unprivileged user namespaces, which
 Ubuntu 24.04 restricts through AppArmor.
+
+**`--layered`** with `--from-scratch` (ADR-0126 D-P3 c) also exports the tree's layers and the v2
+config, as a `VMfile` build does: `build_scratch_floor` moves the floor's `.layers` directory to the
+golden's tag. The recipe runs in the tree, so the disk differs from the layers only by its
+compression. Without `--from-scratch` there are no layers, and the flag is refused. A golden built
+without it under a tag that had layers loses them, so a `vm image push --layered` cannot publish a
+previous disk's. `vm-image.yml` builds and pushes a base (`no_k8s`) with `--layered` unless `layered`
+is unticked. The tag then names an OCI index, which 0.2.1 cannot pull (rc 4, ADR-0126 D4). The k8s
+golden stays one disk.
 
 A floor carries nothing the recipe does not name, so the k8s recipe names what a node calls on the
 host (`K8S_NODE_PACKAGES`: `iptables`, `nftables`, `open-iscsi`, `multipath-tools`, `xfsprogs`).

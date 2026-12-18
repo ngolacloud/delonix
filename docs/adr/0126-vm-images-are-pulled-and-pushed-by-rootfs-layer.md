@@ -22,8 +22,9 @@
   published base and share its layers (D1). D-P3 (a) and (b) are built: a `--layered` build on a
   layered base publishes the base's blobs under the base's digests, then its own, and a push
   to another repository mounts them from the base's. Measured with the GLPI: 290 MB of its
-  662 MB are the base's, neither sent nor fetched again. D-P3 (c) and
-  (d), publishing the bases and the appliances layered, are still to do.
+  662 MB are the base's, neither sent nor fetched again. D-P3 (c) is built: the golden recipe
+  takes `--layered` with `--from-scratch`, and `vm-image.yml` builds and pushes the bases
+  layered. D-P3 (d), publishing the appliances layered, is still to do.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
   are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
   either» was true when written and is not true now.
@@ -138,6 +139,16 @@ Ubuntu 24.04 `BOOT firmware` base built `--layered`):
   up: its 20 layers, its config and its boot area.
 - Pulled into a store that already held the base, the GLPI fetched those 22 and none of the
   base's 9.
+
+**Measured 2026-12-18, D-P3 (c)** (the `vm-image.yml` steps run here against `registry:2`, the
+Ubuntu 24.04 base, `--no-k8s --from-scratch --layered`):
+- The build exported 28 layers, 411,115,165 bytes. The qcow2, compressed with zstd, is 166 MB.
+  A first pull of the base alone downloads more, and the gain comes with every appliance on it.
+- The boot probe reached the kernel under SeaBIOS and OVMF. The push printed the index digest,
+  `image sign` signed it, and `image verify` on the tag named that digest. A key that signed
+  nothing was refused with DX-1414.
+- `vm image pull --verify` assembled the disk in a clean store, with `distro` recorded (a base
+  for a `--layered` build). The pulled disk passed the boot probe under both firmwares.
 - The first build did not boot: grub stopped, with the base's `grub.cfg`, which names the
   base's filesystem UUID. The recipe says no `BOOT`, so grub was never written on the new
   disk. It is now written whenever the base boots through firmware. The rebuilt GLPI, pulled
@@ -216,7 +227,7 @@ ADR-0113's P1–P3 come first. This ADR adds:
 |---|---|---|
 | D-P1 | The layered format: export a built tree's layers and the v2 config; push with per-layer skip | A Vmfile `FROM scratch` image pushed to a local registry has one layer per cached step, and a second push uploads nothing |
 | D-P2 | Pull: missing layers only, local assembly, `debugfs` fixes, rpm relabel, rc 69 without libguestfs, both formats | The same image pulled on a clean root boots with ADR-0110's checks (cloud-init done, 0 failed units, address, root grown, fresh machine-id, SELinux Enforcing with 0 AVC on rpm) on both backends; pulling a second image on the same base downloads only its own layers (measured in bytes) |
-| D-P3 | CI publishes the official images in the layered format, derived images built `FROM` the published base. In slices: (a) `FROM <distro>` pulls a layered official base; (b) `--layered` on `FROM <layered image>` (both built, 2026-12-18); (c) `vm-image.yml` publishes the bases layered; (d) the appliances are published layered on them | `vm-image.yml` publishes layered tags; `delonix-vm-k8s` and the appliances share the `delonix-vm-base` layers in the registry (same digests) |
+| D-P3 | CI publishes the official images in the layered format, derived images built `FROM` the published base. In slices: (a) `FROM <distro>` pulls a layered official base; (b) `--layered` on `FROM <layered image>` (both built, 2026-12-18); (c) `vm-image.yml` publishes the bases layered (built 2026-12-18); (d) the appliances are published layered on them | `vm-image.yml` publishes layered tags; `delonix-vm-k8s` and the appliances share the `delonix-vm-base` layers in the registry (same digests) |
 
 ## Alternatives considered
 

@@ -22518,8 +22518,8 @@ msgstr "a empacotar as camadas (--layered)"
 msgid "--layered exports the layers of a FROM scratch last stage, and this recipe's last stage starts from a disk"
 msgstr "--layered exporta as camadas de uma última etapa FROM scratch, e a última etapa desta receita parte de um disco"
 
-msgid "`--layered` is for VMfile builds"
-msgstr "`--layered` é para builds de VMfile"
+msgid "`--layered` is for VMfile builds and the golden recipe with `--from-scratch`"
+msgstr "`--layered` é para builds de VMfile e para a receita golden com `--from-scratch`"
 
 msgid "`--layered` needs a destination: the official repositories publish the single-disk format until `vm image pull` reads layers (ADR-0126 D4)"
 msgstr "`--layered` precisa de um destino: os repositórios oficiais publicam o formato de disco único até o `vm image pull` ler camadas (ADR-0126 D4)"

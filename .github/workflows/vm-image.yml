@@ -71,6 +71,10 @@ on:
         description: "Push the image to ghcr after the boot probe (false: build and probe only)"
         type: boolean
         default: true
+      layered:
+        description: "Publish a base (no_k8s + from_scratch) in the layered format, under an OCI index (ADR-0126 D-P3 c); the k8s golden stays one disk"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -270,6 +274,10 @@ jobs:
           LIBGUESTFS_BACKEND: direct
           XDG_RUNTIME_DIR: /tmp/delonix-run
           SCRATCH: ${{ inputs.from_scratch && '--from-scratch' || '' }}
+          # A base is published by layer (ADR-0126 D-P3 c): the appliances
+          # built on it share its layers in the registry instead of each
+          # carrying a copy. Only the tree path (`--from-scratch`) has layers.
+          LAYERED: ${{ inputs.from_scratch && inputs.layered && '--layered' || '' }}
         run: |
           # The passt step makes this dir only when it runs.
           mkdir -p /tmp/delonix-run && chmod 700 /tmp/delonix-run
@@ -279,27 +287,27 @@ jobs:
               --distro debian \
               --debian-release "${{ inputs.debian_release }}" \
               --delonix-bin ./target/release/delonix \
-              --no-k8s $SCRATCH
+              --no-k8s $SCRATCH $LAYERED
           elif [ "${{ inputs.distro }}" = "rocky" ]; then
             ./target/release/delonix vm image build \
               --tag "${{ steps.vars.outputs.tag }}" \
               --distro rocky \
               --rocky-release "${{ inputs.rocky_release }}" \
               --delonix-bin ./target/release/delonix \
-              --no-k8s $SCRATCH
+              --no-k8s $SCRATCH $LAYERED
           elif [ "${{ inputs.distro }}" = "fedora" ]; then
             ./target/release/delonix vm image build \
               --tag "${{ steps.vars.outputs.tag }}" \
               --distro fedora \
               --fedora-release "${{ inputs.fedora_release }}" \
               --delonix-bin ./target/release/delonix \
-              --no-k8s $SCRATCH
+              --no-k8s $SCRATCH $LAYERED
           else
             ./target/release/delonix vm image build \
               --tag "${{ steps.vars.outputs.tag }}" \
               --ubuntu-release "${{ inputs.ubuntu_release }}" \
               --delonix-bin ./target/release/delonix \
-              --no-k8s $SCRATCH
+              --no-k8s $SCRATCH $LAYERED
           fi
           ./target/release/delonix vm image ls
       # A build that exits 0 is not a disk that boots: the 1.36 tag published on
@@ -320,12 +328,15 @@ jobs:
           # Actions → General).
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
+          # The layers the build exported, under an OCI index whose digest is
+          # what the push prints and what is signed below (ADR-0126 D4).
+          LAYERED: ${{ inputs.no_k8s && inputs.from_scratch && inputs.layered && '--layered' || '' }}
         run: |
           echo "${GHCR_TOKEN:-$GITHUB_TOKEN}" | ./target/release/delonix image login ghcr.io \
             -u "${{ github.actor }}" --password-stdin
           # `vm image push` prints the manifest digest on stdout, and only that
           # (progress goes to stderr). It is what gets signed below.
-          digest=$(./target/release/delonix vm image push \
+          digest=$(./target/release/delonix vm image push $LAYERED \
             "${{ steps.vars.outputs.tag }}" \
             "${{ steps.vars.outputs.dest_repo }}:${{ steps.vars.outputs.dest_tag }}")
           echo "$digest" | grep -qxE 'sha256:[0-9a-f]{64}' \

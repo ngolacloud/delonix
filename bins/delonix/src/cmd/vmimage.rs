@@ -939,7 +939,8 @@ pub struct BuildArgs {
     pub no_cache: bool,
     /// Also write the root filesystem's layers and a v2 config beside the
     /// disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last
-    /// stage is `FROM scratch`.
+    /// stage is `FROM scratch` or a layered image, or the golden recipe with
+    /// `--from-scratch`.
     #[arg(long)]
     pub layered: bool,
     /// Give the guest network access during `RUN` — VMfile builds only.
@@ -1120,9 +1121,12 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     super::output::info(&chosen_build_file_note(chosen, &context));
                 }
             }
-            if layered && vmfile.is_none() {
+            // The golden recipe has layers only on the tree path
+            // (`--from-scratch`, ADR-0113 P3): the official bases are
+            // published that way (ADR-0126 D-P3 c).
+            if layered && vmfile.is_none() && !(spec_path.is_none() && from_scratch) {
                 return Err(Error::Invalid(
-                    super::po::t("`--layered` is for VMfile builds").to_string(),
+                    super::po::t("`--layered` is for VMfile builds and the golden recipe with `--from-scratch`").to_string(),
                 ));
             }
             if let Some(path) = spec_path {
@@ -1189,6 +1193,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 offline,
                 no_k8s,
                 from_scratch,
+                layered,
                 delonix_bin,
                 root_password,
                 node_exporter,
@@ -1351,6 +1356,7 @@ fn build_spec(
                     compress,
                     g.offline,
                     g.no_k8s,
+                    false,
                     false,
                     None,
                     g.root_password,
@@ -3319,6 +3325,7 @@ pub(crate) fn cmd_build(
     offline: bool,
     no_k8s: bool,
     from_scratch: bool,
+    layered: bool,
     delonix_bin: Option<PathBuf>,
     root_password: Option<String>,
     node_exporter: Option<String>,
@@ -3440,7 +3447,8 @@ pub(crate) fn cmd_build(
         // the floor is built on its own first, to be read; the build with the
         // recipe below then stacks the same layers from the cache.
         if offline && !no_k8s {
-            let floor = build_scratch_floor(store, distro, release, &work_dir, Vec::new(), false)?;
+            let floor =
+                build_scratch_floor(store, distro, release, &work_dir, Vec::new(), false, None)?;
             std::fs::rename(&floor, &work_qcow2)?;
         }
         None
@@ -3838,6 +3846,7 @@ pub(crate) fn cmd_build(
             &work_dir,
             golden_groups(ops),
             offline,
+            layered.then(|| store.layers_dir(tag)).as_deref(),
         )?;
         std::fs::rename(&floor, &work_qcow2)?;
     } else {
@@ -3987,6 +3996,12 @@ platform cannot learn a VM's address and a backup is not quiesced",
     let size = data.len() as u64;
     refuse_replacing_in_use(&state_root(), &store.qcow2_path(tag), tag)?;
     install_image_file(&final_qcow2, &store.qcow2_path(tag))?;
+    // A golden built without `--layered` under a tag that had layers: they
+    // describe the previous disk, and a `vm image push --layered` would
+    // publish them as this one.
+    if !layered {
+        let _ = std::fs::remove_dir_all(store.layers_dir(tag));
+    }
     let _ = std::fs::remove_dir_all(&work_dir);
 
     let img = VmImage {
@@ -4464,6 +4479,7 @@ fn build_scratch_floor(
     work_dir: &Path,
     recipe: Vec<super::vmfile::OpGroup>,
     offline: bool,
+    layers_to: Option<&Path>,
 ) -> Result<PathBuf> {
     let vf = super::vmfile::parse(&scratch_floor_vmfile(distro, release))?;
     let tag = format!(
@@ -4477,12 +4493,27 @@ fn build_scratch_floor(
         &vf,
         work_dir,
         &tag,
-        super::vmfile::BuildOpts::new(false, true),
+        super::vmfile::BuildOpts {
+            layered: layers_to.is_some(),
+            ..super::vmfile::BuildOpts::new(false, true)
+        },
         &recipe,
         offline,
     )?;
     let floor = work_dir.join("floor.qcow2");
     let moved = std::fs::rename(store.qcow2_path(&tag), &floor);
+    // `--layered` (ADR-0126 D-P3 c): the floor's layers are the golden's, and
+    // go where the golden's tag keeps them. The recipe's tail runs in the
+    // tree, so the disk after this point differs from them only by its
+    // compression.
+    if let Some(to) = layers_to {
+        let from = store.layers_dir(&tag);
+        let _ = std::fs::remove_dir_all(to);
+        if std::fs::rename(&from, to).is_err() {
+            super::vmfile::copy_dir_flat(&from, to)?;
+            let _ = std::fs::remove_dir_all(&from);
+        }
+    }
     for p in [
         store.qcow2_path(&tag),
         store.kernel_path(&tag),
@@ -10508,6 +10539,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             false,
             false, // no_k8s = false — Rocky doesn't support the k8s path yet
             false, // from_scratch
+            false, // layered
             None,
             None, // no password: the default path, and what the image publishes
             None, // node_exporter: no agent, which is the default
@@ -11130,6 +11162,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
                 offline,
                 true,  // no_k8s
                 false, // from_scratch
+                false, // layered
                 None,
                 None, // root_password
                 None, // node_exporter
@@ -11178,6 +11211,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             false,
             false, // no_k8s = false
             false, // from_scratch
+            false, // layered
             Some(missing.clone()),
             None, // root_password
             None, // node_exporter
@@ -11223,6 +11257,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             false,
             false, // no_k8s = false
             false, // from_scratch
+            false, // layered
             None,
             None, // root_password
             None, // node_exporter
@@ -11800,6 +11835,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             false,
             false,
             false, // from_scratch
+            false, // layered
             None,
             None, // root_password
             None, // node_exporter
