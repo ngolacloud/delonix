@@ -222,6 +222,15 @@ struct EtcdBlock {
 /// field out keeps the kubelet's own defaults, whatever they are, which is
 /// strictly better than baking in a guess.
 ///
+/// **Kind mode DOES set it, and that is not an inconsistency to fix.** A kind
+/// node is a container whose kubelet reads the HOST's filesystem through the
+/// inner runtime, so the defaults measure a disk the node has nothing to do
+/// with; there the numbers are not a guess but upstream kind's, copied with its
+/// reason (see `super::kindmode::kubelet_config_yaml`). A vm/ssh node sees its
+/// own filesystem, which is why the defaults are right HERE. The two paths
+/// differ because the disk underneath them differs — not because one of them
+/// has been forgotten.
+///
 /// **`enforceNodeAllocatable` beyond its default `[pods]`.** Enforcing
 /// `kube-reserved` or `system-reserved` requires `kubeReservedCgroup` /
 /// `systemReservedCgroup` to name cgroups that must already EXIST, and the
