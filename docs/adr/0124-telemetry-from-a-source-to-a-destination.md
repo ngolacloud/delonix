@@ -3,9 +3,10 @@
 - **Status:** **Accepted** (2026-12-18, by the owner) — both of the owner's decisions were made
   the same day, each with its evidence: **D1**, the new `kind: Telemetry` (see D1), and **D7**,
   Graylog behind `--with graylog` and out of the default stack, decided with phase 1's measured
-  figure in hand (see D7). **Nothing is built yet.** Phase 1 is partly measured: the Graylog
-  memory cost and the three pinned digests are in; the OTLP inputs of Loki and Graylog, the D5
-  canary and the Prometheus/Grafana versions are not. Phases 2-5 are free to be built.
+  figure in hand (see D7). **Nothing is built yet.** Phase 1 is measured except for one thing:
+  the five images are pinned by digest, both OTLP inputs were read in the artefacts, and Loki's
+  canary came back; what is left is the D5 canary against Graylog. Phases 2-5 are free to be
+  built, and phase 2 is under way.
 - **Date:** 2026-12-10
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0040 P3 (the engine's own observability: `delonix-telemetry`, OTLP spans,
@@ -33,8 +34,9 @@ Today, to watch the `gdg-arvore` demo in Grafana, a person has to: run a collect
 receivers, processors, exporters and pipelines; write a Prometheus scrape config for the engine
 and for each app; find the container log files and add a file receiver per path; learn that the
 collector-contrib `0.161.0` has **no** Loki exporter and **no** GELF exporter (measured with
-`otelcol-contrib components`: 108 receivers, 48 exporters, neither of those two), so Loki and
-Graylog are reached some other way; and finally set `OTEL_EXPORTER_OTLP_ENDPOINT` in every app.
+`otelcol-contrib components`: 108 receivers, 48 exporters, neither of those two), so both are
+reached over OTLP instead — and that it takes Graylog **7.2** for the OTLP/HTTP leg to exist at
+all (D4); and finally set `OTEL_EXPORTER_OTLP_ENDPOINT` in every app.
 Each of these is a configuration nobody on the team wants to own, and none of them says whether
 data is arriving.
 
@@ -106,14 +108,37 @@ abstraction never hides what is running.
 | `to:` kind | signals by default | how the collector reaches it |
 |---|---|---|
 | `prometheus` | metrics | `prometheus_remote_write` (the destination must have the remote-write receiver on), or a scrape endpoint the collector exposes |
-| `loki` | logs | OTLP/HTTP to Loki's native OTLP endpoint (there is no Loki exporter in contrib 0.161.0) |
-| `graylog` | logs | OTLP to a Graylog OpenTelemetry input; `syslog` as the fallback (there is no GELF exporter) |
+| `loki` | logs | OTLP/HTTP to Loki's native OTLP endpoint, `POST /otlp/v1/logs` — measured on Loki 3.3.2: HTTP 204, and the canary came back through `query_range` with `service.name` as an indexed label (there is no Loki exporter in contrib 0.161.0) |
+| `graylog` | **logs only** | OTLP/gRPC to Graylog's `OTelGrpcInput` on **4317** (`otlp_grpc`, logs *Stable*), or OTLP/HTTP to `OTelHttpInput` on **4318** `/v1/logs` from Graylog 7.x. **Needs Graylog >= 6.2**; there is no GELF exporter, and the `syslog` fallback is withdrawn — see below |
 | `otlp` | traces, metrics, logs | `otlp_grpc` / `otlp_http` |
 | `elasticsearch`, `opensearch`, `kafka`, `splunk`, `syslog` | logs (metrics where the exporter has them) | the contrib exporter of the same name |
 
-The versions of Loki and Graylog whose OTLP endpoints this table relies on are **to be measured in
-phase 1**, not assumed: the table is the intent, and the phase pins each version that passes the
-canary of D5.
+**The two OTLP endpoints this table relies on were measured, not assumed** (2026-12-18; proof in
+`.handoffs/delonix/adr-0124-phase1/` and `.handoffs/delonix/adr-0124-fase2/`):
+
+- **Loki 3.3.2 has one.** `POST /otlp/v1/logs` answered HTTP 204 and the canary came back.
+- **Graylog's arrived in 6.2.0**, and the version this ADR first pinned — `6.1` — does not have
+  it. Read in each image's `graylog.jar`, with the configuration read out of the bytecode
+  (`javap -c`): `6.2` has `OTelGrpcInput` (`AbstractGrpcTransport$Config`: `port=4317`, plus
+  `bind_address`, `bearer_token`, `tls_cert`, `tls_key`, `tls_client_ca`); `7.2` adds
+  `OTelHttpInput` (`port=4318`, `max_chunk_size=4194304`, path `/v1/logs`,
+  `application/x-protobuf` and `application/json`). `6.1` has neither.
+- **The input takes logs and nothing else.** `org/graylog/inputs/otel` holds `OTelLogsCodec` and
+  `OTelLogsService`, and the handler knows only `ExportLogsServiceRequest`: no
+  `ExportMetricsServiceRequest`, no `ExportTraceServiceRequest`. A `to: graylog` destination can
+  therefore never carry this document's metrics or traces, and the renderer must refuse to send
+  them there rather than send them into a silence. The Graylog 6.2.0 changelog says the same in
+  one line: "Add input for OpenTelemetry logs."
+- **The `syslog` fallback is withdrawn.** It existed only because the draft believed no direct
+  path existed. The `syslog` exporter is *Alpha* for logs and flattens the OTLP record; the
+  indirect paths that contrib does offer (`kafka` Beta, `rabbitmq` Alpha, feeding Graylog's
+  `*KafkaInput`/`*AMQPInput`) each add a broker to the stack. None of that is worth avoiding a
+  minor version bump, so the decision is the direct path and a newer pin.
+- **One reported defect, checked and dismissed.** `graylog2-server#22691`, "OpenTelemetry (gRPC)
+  Input is listening on UDP instead of TCP", is closed and was never about the transport: the
+  *input diagnosis page* showed UDP because it infers the protocol from the `tcp_keepalive`
+  attribute, which the OTLP input does not have. Fixed in the 7.1.0 changelog (#24646); no
+  backport to 6.x is noted. The transport was TCP throughout.
 
 ### D5. "Is it arriving?" is answered by the destination, not by the sender
 
@@ -148,8 +173,26 @@ the others have. This is an amendment to ADR-0061 D6.
 delonix telemetry stack up      # Prometheus, Loki and Grafana; the destinations of D4 pre-wired
 ```
 
-Pinned images, Grafana with the Prometheus and Loki data sources provisioned, and a `Telemetry`
-document pointing at them, so `telemetry probe` is green on a fresh machine.
+Grafana with the Prometheus and Loki data sources provisioned, and a `Telemetry` document
+pointing at them, so `telemetry probe` is green on a fresh machine.
+
+**The pinned images** — tag *and* digest, every one of them read in the registry, resolved for
+`linux/amd64` through the OCI index:
+
+| image | digest | bytes |
+|---|---|---|
+| `otel/opentelemetry-collector-contrib:0.161.0` | `sha256:fd328de2552466ad78385e1b1289c3f2402b1c45f265b252aab1955b42845ac1` | 112,767,624 |
+| `grafana/loki:3.3.2` | `sha256:8af2de1abbdd7aa92b27c9bcc96f0f4140c9096b507c77921ffddf1c6ad6c48f` | 33,249,739 |
+| `prom/prometheus:v3.17.0` | `sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c` | 119,032,617 |
+| `grafana/grafana:13.4.0` | `sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2` | 517,620,409 |
+| `graylog/graylog:7.2` | `sha256:6aa8a8f968b1599118c8d0a11cff39ed0863b93b228ff27811466a46d56ad77a` | 452,617,177 |
+
+**Decided by the owner, 2026-12-18: the Graylog pin is `7.2`**, not the `6.1` this ADR was
+drafted against and not the `6.2` that is merely the minimum. 7.2 is the current line
+(2026-12-02) and the only one of the three with `OTelHttpInput`, so a destination can be reached
+over OTLP/HTTP as well as gRPC, which matters because `otlp_http` needs no gRPC plumbing in the
+renderer. The consequence is stated plainly below: the memory figure in this section was
+measured on `6.1` and does not carry over.
 
 **Decided by the owner, 2026-12-18: Graylog stays OUT of the default stack, behind
 `--with graylog`.** It was decided with phase 1's figure in hand, not before it.
@@ -160,7 +203,7 @@ What phase 1 measured, on 2026-12-18, in a disposable VM the engine itself creat
 
 | component | cgroup leaf |
 |---|---|
-| `graylog/graylog:6.1` | **908 MiB** |
+| `graylog/graylog:6.1` (**not the pinned version**) | **908 MiB** |
 | `opensearchproject/opensearch:2.19.1` | **1,472 MiB** |
 | `mongo:7.0` | **101 MiB** |
 | **total** | **2,481 MiB (2.42 GiB)** |
@@ -177,9 +220,14 @@ what a naive `run` costs. So when `--with graylog` is implemented in phase 5, it
 explicitly; shipping it without that would make the opt-in cost far more than this table says.
 
 Measured proof: `.handoffs/delonix/adr-0124-phase1/graylog-memory-20261218.log`, with the
-script that produced it beside it. **Still unmeasured from phase 1:** the OTLP inputs of Loki
-and Graylog, the D5 canary read back from each destination, and the Prometheus and Grafana
-versions.
+script that produced it beside it.
+
+**This table measures `6.1`, and the pin is now `7.2`.** The figure is kept because it is the
+one the owner decided D7 with, and because it is the only settled Graylog measurement there is;
+it is not evidence about `7.2`. Phase 5 re-measures the pinned version before `--with graylog`
+ships, under the same conditions (cgroup leaf, five minutes at rest, OpenSearch heap fixed) so
+the two numbers can be compared. **Still unmeasured from phase 1:** only the D5 canary against
+Graylog — the Loki canary came back, and the five images are pinned.
 
 ## Consequences
 
@@ -211,7 +259,7 @@ versions.
 
 | phase | what | done when |
 |---|---|---|
-| 1 | Pin the collector, Loki, Prometheus, Grafana and Graylog versions; measure Loki's and Graylog's OTLP inputs and Graylog's memory | the canary of D5 read back from each, by hand, with the commands written down |
+| 1 | Pin the collector, Loki, Prometheus, Grafana and Graylog versions; measure Loki's and Graylog's OTLP inputs and Graylog's memory | the canary of D5 read back from each, by hand, with the commands written down — **done except the Graylog canary**: five images pinned by digest, both OTLP inputs read in the artefacts, Loki's canary back |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
 | 3 | `telemetry status` and `telemetry probe` | a stopped destination turns red, and a restarted one green, without reading a log |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment | a fresh `init` project arrives at the destinations with no edit |
