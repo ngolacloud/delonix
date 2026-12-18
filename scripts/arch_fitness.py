@@ -530,6 +530,11 @@ CLI_DESTINATION = {
     # ADR-0137 F2: the executor of a Pipeline — the run graph, the step cache and
     # the run history, the same context as the Kind it executes.
     "pipeline_run": "delonix-stack",
+    # ADR-0124 D1: the `kind: Telemetry` document — its spec, the destinations
+    # it may name and the signals each of those can receive. It renders nothing
+    # and runs nothing (the renderer and the `delonix-otel` supervisor are D2),
+    # so what it owns is manifest knowledge, like `pipeline`: the same context.
+    "telemetry": "delonix-stack",
     # ADR-0137 F7: the translator that reads a GitHub Actions workflow and
     # writes a `kind: Pipeline`, refusing by name what it cannot honour. It
     # reads one file and applies nothing, so it extracts with the Kind whose

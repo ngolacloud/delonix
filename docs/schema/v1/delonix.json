@@ -876,6 +876,36 @@
       ],
       "type": "object"
     },
+    "Destination": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "One entry of `spec.to`: `- <kind>: <endpoint>`, plus the optional overrides.\n\nThe endpoint is the KEY and not a `kind:`/`url:` pair, because that is the\nform the owner decided: `- loki: http://loki:3100` reads as one line about\none destination. The cost is that the kind arrives in a flattened map, so\n\"exactly one, and it is a destination this engine knows\" is checked here\nrather than by the deserializer.",
+      "properties": {
+        "secretRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The credential, when the destination needs one."
+        },
+        "signals": {
+          "description": "Overrides the destination kind's default signals.",
+          "items": {
+            "$ref": "#/$defs/Signal"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "DestinationsSpec": {
       "additionalProperties": false,
       "description": "`spec.destinations` — what the operator already authorized (D3).",
@@ -5246,6 +5276,27 @@
       ],
       "type": "object"
     },
+    "SecretRef": {
+      "description": "A credential by reference — the same shape as the rest of the catalog.",
+      "properties": {
+        "key": {
+          "default": null,
+          "description": "Key inside it. Default [`DEFAULT_SECRET_KEY`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Name of the `kind: Secret` (or `delonix secret set <name>`) record.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "SecretSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: Secret` — a bag of key/value pairs encrypted at-rest,\nconsumed by `Container.secret` (env/files) and `Storage.passwordSecret`\n(`password` key). Closes the \"no CLI\" gap: the secret is declared in YAML\ninstead of `delonix secret create`.",
@@ -5476,6 +5527,15 @@
       },
       "type": "object"
     },
+    "Signal": {
+      "description": "One of the three signals OpenTelemetry carries.",
+      "enum": [
+        "logs",
+        "metrics",
+        "traces"
+      ],
+      "type": "string"
+    },
     "SnapshotSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: Snapshot`.",
@@ -5504,6 +5564,55 @@
         "targetKind",
         "targetName"
       ],
+      "type": "object"
+    },
+    "Source": {
+      "description": "Where the telemetry comes from. At least one of these has to say something:\na document with an empty `from` would render a collector that scrapes\nnothing, start cleanly, and report nothing wrong.",
+      "properties": {
+        "cluster": {
+          "default": null,
+          "description": "A `kind: KubernetesCluster` this engine made.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine": {
+          "default": false,
+          "description": "The engine itself: a scrape of `serve api /metrics`.",
+          "type": "boolean"
+        },
+        "stack": {
+          "default": null,
+          "description": "Every workload of this `kind: Stack`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vms": {
+          "default": null,
+          "description": "VMs by name — the `node_exporter` the image already ships, plus OTLP\nfrom inside the guest (ADR-0124 D3).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "workloads": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null,
+          "description": "Workloads carrying these labels, whatever stack they belong to.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "SourceSpec": {
@@ -7273,6 +7382,24 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "TelemetrySpec": {
+      "additionalProperties": false,
+      "description": "`spec` of `kind: Telemetry`.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Source",
+          "description": "What is collected."
+        },
+        "to": {
+          "description": "Where it is sent.",
+          "items": {
+            "$ref": "#/$defs/Destination"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -9259,6 +9386,31 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "Telemetry"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "apiVersion": {
+            "enum": [
+              "core.delonix.io/v1beta1",
+              "delonix.io/v1"
+            ]
+          },
+          "spec": {
+            "$ref": "#/$defs/TelemetrySpec"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "Workload"
           }
         },
@@ -9409,6 +9561,7 @@
         "Stack",
         "StoragePool",
         "SystemContainer",
+        "Telemetry",
         "Tunnel",
         "VirtualMachine",
         "Vm",

@@ -551,6 +551,11 @@ kinds	environments diff	D	nao implementado por desenho (in_stack: false; no_verb
 kinds	environments plan	D	nao implementado por desenho (in_stack: false; no_verb_reason recusa com a razao)
 kinds	environments delete	D	nao implementado por desenho (in_stack: false; no_verb_reason recusa com a razao)
 kinds	environments drift	D	nao implementado por desenho (in_stack: false; no_verb_reason recusa com a razao)
+kinds	telemetries apply	D	nao implementado por desenho (in_stack: false, ADR-0124 D2: esta fatia e o DOCUMENTO; o renderer e o contentor de sistema delonix-otel sao as fatias seguintes). Medido no binario: `stack plan` responde «the manifest declares nothing» e `delete telemetry` recusa com a razao do no_verb_reason
+kinds	telemetries diff	D	nao implementado por desenho (in_stack: false, ADR-0124 D2: esta fatia e o DOCUMENTO; o renderer e o contentor de sistema delonix-otel sao as fatias seguintes). Medido no binario: `stack plan` responde «the manifest declares nothing» e `delete telemetry` recusa com a razao do no_verb_reason
+kinds	telemetries plan	D	nao implementado por desenho (in_stack: false, ADR-0124 D2: esta fatia e o DOCUMENTO; o renderer e o contentor de sistema delonix-otel sao as fatias seguintes). Medido no binario: `stack plan` responde «the manifest declares nothing» e `delete telemetry` recusa com a razao do no_verb_reason
+kinds	telemetries delete	D	nao implementado por desenho (in_stack: false, ADR-0124 D2: esta fatia e o DOCUMENTO; o renderer e o contentor de sistema delonix-otel sao as fatias seguintes). Medido no binario: `stack plan` responde «the manifest declares nothing» e `delete telemetry` recusa com a razao do no_verb_reason
+kinds	telemetries drift	D	nao implementado por desenho (in_stack: false, ADR-0124 D2: esta fatia e o DOCUMENTO; o renderer e o contentor de sistema delonix-otel sao as fatias seguintes). Medido no binario: `stack plan` responde «the manifest declares nothing» e `delete telemetry` recusa com a razao do no_verb_reason
 kinds	networkaccessrules apply	A	scripts/chaos.sh:2094 — so no caos
 kinds	networkaccessrules diff	B	nenhuma corrida real conduz este verbo neste kind
 kinds	networkaccessrules plan	B	nenhuma corrida real conduz este verbo neste kind

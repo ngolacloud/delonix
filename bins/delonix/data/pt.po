@@ -22568,3 +22568,33 @@ msgstr "FROM {name}: as suas {n} camadas"
 
 msgid "--layered builds on the layers of its base, and FROM {from} has none in this store: pull its layered tag (`vm image pull`), or build it with `--layered`"
 msgstr "--layered constrói sobre as camadas da sua base, e FROM {from} não tem nenhuma neste store: puxe a tag em camadas (`vm image pull`), ou construa-a com `--layered`"
+
+msgid "spec.from names no source (use stack, workloads, cluster, vms or engine: true) — a Telemetry that collects nothing would start cleanly and report nothing wrong"
+msgstr "spec.from não nomeia origem nenhuma (use stack, workloads, cluster, vms ou engine: true) — uma Telemetry que não recolhe nada arrancava limpa e não dava sinal de nada"
+
+msgid "spec.to is empty: there is nowhere to send to"
+msgstr "spec.to está vazio: não há para onde enviar"
+
+msgid "spec.to[{at}] names no destination — write one '<kind>: <endpoint>' ({kinds})"
+msgstr "spec.to[{at}] não nomeia destino — escreva um '<tipo>: <ponto final>' ({kinds})"
+
+msgid "spec.to[{at}] names {n} destinations at once ({names}) — one entry per destination"
+msgstr "spec.to[{at}] nomeia {n} destinos ao mesmo tempo ({names}) — uma entrada por destino"
+
+msgid "spec.to[{at}]: '{key}' is not a destination this engine reaches ({kinds})"
+msgstr "spec.to[{at}]: '{key}' não é um destino que este motor alcance ({kinds})"
+
+msgid "spec.to[{at}]: '{key}' has no endpoint"
+msgstr "spec.to[{at}]: '{key}' não tem ponto final"
+
+msgid "spec.to names '{key}' twice — one entry per destination, with its own signals"
+msgstr "spec.to nomeia '{key}' duas vezes — uma entrada por destino, com os seus próprios sinais"
+
+msgid "spec.to[{at}]: '{key}' has signals: [] — remove the key to get the default, or name the signals"
+msgstr "spec.to[{at}]: '{key}' tem signals: [] — tire a chave para ficar com o valor por omissão, ou nomeie os sinais"
+
+msgid "spec.to[{at}]: '{key}' cannot receive {signal} — {why}"
+msgstr "spec.to[{at}]: '{key}' não pode receber {signal} — {why}"
+
+msgid "a Telemetry is read from a manifest, never stored — `delonix manifest validate -f <file>` checks it"
+msgstr "uma Telemetry lê-se de um manifesto, nunca fica guardada — o `delonix manifest validate -f <ficheiro>` verifica-a"
