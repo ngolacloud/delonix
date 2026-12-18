@@ -2095,11 +2095,15 @@ pub(crate) fn image_of_disk(disk: &str) -> Option<VmImage> {
 /// the registry cannot be reached. The caller still has the distro's own cloud
 /// image, and turning an unreachable ghcr (private package, no token, a plane)
 /// into a failed build would take away the path that works today.
+/// `Ok(None)`: there is no official base to use (the registry cannot be
+/// reached, or has no such tag), and the build falls through to the distro's
+/// cloud image. A layered base that cannot be assembled here is an error, not
+/// a reason to build on something else.
 pub(crate) fn official_distro_base(
     store: &VmImageStore,
     distro: &str,
     release: &str,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>> {
     let tag = format!("{distro}-{release}");
     let local = format!("delonix-vm-base:{tag}");
     let path = store.qcow2_path(&local);
@@ -2111,16 +2115,46 @@ pub(crate) fn official_distro_base(
                 &[("d", distro), ("r", release), ("local", &local)],
             )
         );
-        return Some(path);
+        return Ok(Some(path));
     }
-    let source = format!("ghcr.io/ngolacloud/delonix-vm-base:{tag}");
+    official_base_from(
+        store,
+        &format!("ghcr.io/ngolacloud/delonix-vm-base:{tag}"),
+        &local,
+        distro,
+        release,
+    )
+}
+
+/// The official base pulled from `source` as `local`, by the format its
+/// manifest names (ADR-0126 D4): a layered base is assembled as `vm image
+/// pull` assembles it, and keeps its layers for a `--layered` build on it.
+fn official_base_from(
+    store: &VmImageStore,
+    source: &str,
+    local: &str,
+    distro: &str,
+    release: &str,
+) -> Result<Option<PathBuf>> {
+    let path = store.qcow2_path(local);
     eprintln!(
         "{}",
         super::po::tf(
             "FROM {d}:{r}: pulling the official delonix base {src}",
-            &[("d", distro), ("r", release), ("src", &source)],
+            &[("d", distro), ("r", release), ("src", source)],
         )
     );
+    let Ok(session) = delonix_oci::registry::open_artifact(&state_root(), source) else {
+        return Ok(None);
+    };
+    if session.config.media_type == VM_IMAGE_V2_CONFIG_MEDIA_TYPE {
+        super::vmimage_layered::pull(store, session, source, local, None)?;
+        return Ok(Some(path));
+    }
+    // The disk the manifest just read names, not whatever the tag names a
+    // moment later.
+    let pinned = session.pinned.clone();
+    drop(session);
     // The same per-layer block as `vm image pull` (see `cmd_pull`).
     let renderer = super::output::PullRenderer::new();
     let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
@@ -2128,7 +2162,7 @@ pub(crate) fn official_distro_base(
     // image in memory, and resumable if this process dies mid-download.
     let pulled = match delonix_oci::registry::pull_oci_artifact_to_file(
         &state_root(),
-        &source,
+        &pinned,
         &path,
         Some(&on_event),
     ) {
@@ -2138,13 +2172,13 @@ pub(crate) fn official_distro_base(
         }
         Err(_) => {
             renderer.abort();
-            return None;
+            return Ok(None);
         }
     };
     let annotations = pulled.annotations;
     let img = VmImage {
-        name: local.clone(),
-        tag: source.clone(),
+        name: local.to_string(),
+        tag: source.to_string(),
         digest: pulled.digest,
         size: pulled.size,
         ubuntu_release: None,
@@ -2168,8 +2202,10 @@ pub(crate) fn official_distro_base(
     // store indistinguishable from one pulled by hand — including showing up
     // in `vm image ls` with its distro and kernel.
     let img = apply_pulled_annotations(img, &annotations);
-    store.save(&img).ok()?;
-    Some(path)
+    if store.save(&img).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(path))
 }
 
 pub(crate) fn download_base(
@@ -2291,6 +2327,66 @@ fn read_layers(store: &VmImageStore, name: &str) -> Result<ExportedLayers> {
     Ok((files, area, config))
 }
 
+/// The repository on `target`'s registry that a layered push mounts the base's
+/// layers from (ADR-0126, the owner's decision of 2026-12-18: the appliances
+/// start from the published base and share its layers). The candidates are
+/// the store's other layered images that came from a registry, by the
+/// reference they were pulled from: the one on the same host, in another
+/// repository, that shares the most layers with this image. A registry keeps a
+/// blob once whatever repository names it, but a push to a new repository
+/// sends every byte again unless it asks to mount the blob from one that holds
+/// it; the GLPI on its base sent 290 MB of base layers this way.
+fn layered_mount_source(store: &VmImageStore, name: &str, target: &str) -> Option<String> {
+    let digests = |n: &str| -> Vec<String> {
+        std::fs::read(store.layers_dir(n).join(LAYERS_INDEX))
+            .ok()
+            .and_then(|b| {
+                serde_json::from_slice::<Vec<delonix_oci::upper_layer::PackedLayer>>(&b).ok()
+            })
+            .map(|l| l.into_iter().map(|p| p.digest).collect())
+            .unwrap_or_default()
+    };
+    let own = digests(name);
+    let candidates: Vec<(String, Vec<String>)> = store
+        .list()
+        .ok()?
+        .into_iter()
+        .filter(|i| i.name != name)
+        .map(|i| {
+            let d = digests(&i.name);
+            (i.tag, d)
+        })
+        .collect();
+    pick_mount_source(&own, target, &candidates)
+}
+
+/// [`layered_mount_source`]'s choice, apart from the store: the repository of
+/// the candidate reference on `target`'s host, not `target`'s own repository,
+/// whose layers share the most with `own`. `None` when none shares one.
+fn pick_mount_source(
+    own: &[String],
+    target: &str,
+    candidates: &[(String, Vec<String>)],
+) -> Option<String> {
+    let (host, repo, _) = delonix_oci::registry::parse_reference(target);
+    candidates
+        .iter()
+        // A local name carries no host of its own: `parse_reference` would
+        // put it on the default registry, and a push there could mount from
+        // a repository this image never came from.
+        .filter(|(tag, _)| {
+            tag.split_once('/')
+                .is_some_and(|(h, _)| h.contains(['.', ':']) || h == "localhost")
+        })
+        .filter_map(|(tag, layers)| {
+            let (h, r, _) = delonix_oci::registry::parse_reference(tag);
+            let shared = layers.iter().filter(|d| own.contains(d)).count();
+            (h == host && r != repo && shared > 0).then_some((shared, r))
+        })
+        .max_by_key(|(shared, _)| *shared)
+        .map(|(_, r)| r)
+}
+
 pub(crate) fn cmd_push(
     store: &VmImageStore,
     name: &str,
@@ -2387,6 +2483,7 @@ pub(crate) fn cmd_push(
                 &all,
                 &annotations_of(&img),
                 progress,
+                layered_mount_source(store, name, target).as_deref(),
             )
         }
         // One manifest: the qcow2 first (what a single-layer puller reads),
@@ -2792,7 +2889,18 @@ pub(crate) fn cmd_pull(
     // after this reads the manifest read now, pinned by its digest.
     let session = delonix_oci::registry::open_artifact(&state_root(), source)?;
     if session.config.media_type == VM_IMAGE_V2_CONFIG_MEDIA_TYPE {
-        return super::vmimage_layered::pull(store, session, source, &name, verify);
+        let digest = session.manifest_digest.clone();
+        match super::vmimage_layered::pull(store, session, source, &name, verify)? {
+            super::vmimage_layered::Pulled::Assembled => println!("{name}"),
+            super::vmimage_layered::Pulled::Already => println!(
+                "{}",
+                super::po::tf(
+                    "{name} is already {digest}: nothing to assemble",
+                    &[("name", &name), ("digest", &digest)],
+                )
+            ),
+        }
+        return Ok(());
     }
     let pinned = session.pinned.clone();
     drop(session);
@@ -8103,6 +8211,53 @@ mod tests {
 
     /// A layered pull refuses the same way, before anything is downloaded,
     /// and says it is the assembly that needs the tools (ADR-0126 D2).
+    /// The owner's decision of 2026-12-18 (ADR-0126): an appliance pushed to
+    /// its own repository mounts its base's layers from the repository the
+    /// base was pulled from, on the same registry, and from nowhere else.
+    #[test]
+    fn a_layered_push_mounts_the_base_from_the_repository_it_was_pulled_from() {
+        let d = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let own = d(&["b1", "b2", "a1"]);
+        let c = |tag: &str, l: &[&str]| (tag.to_string(), d(l));
+        let target = "ghcr.io/acme/glpi:11";
+        let pick = |cands: &[(String, Vec<String>)]| pick_mount_source(&own, target, cands);
+        assert_eq!(
+            pick(&[c(
+                "ghcr.io/acme/delonix-vm-base:ubuntu-24.04",
+                &["b1", "b2"]
+            )]),
+            Some("acme/delonix-vm-base".to_string())
+        );
+        // The most shared layers wins.
+        assert_eq!(
+            pick(&[
+                c("ghcr.io/o/one:1", &["b1"]),
+                c("ghcr.io/o/two:1", &["b1", "b2"]),
+                c("ghcr.io/o/three:1", &["b2"]),
+            ]),
+            Some("o/two".to_string())
+        );
+        // Another registry, the target's own repository, no shared layer, or a
+        // name built here (no registry of its own): no mount.
+        for none in [
+            c("quay.io/o/base:1", &["b1", "b2"]),
+            c("ghcr.io/acme/glpi:10", &["b1", "b2"]),
+            c("ghcr.io/o/other:1", &["x"]),
+            c("delonix-vm-base:ubuntu-24.04", &["b1", "b2"]),
+            c("library/base:1", &["b1", "b2"]),
+        ] {
+            assert_eq!(pick(std::slice::from_ref(&none)), None, "{}", none.0);
+        }
+        assert_eq!(
+            pick_mount_source(
+                &own,
+                "127.0.0.1:5099/glpi:share",
+                &[c("127.0.0.1:5099/delonix-vm-base:u", &["b1"])]
+            ),
+            Some("delonix-vm-base".to_string())
+        );
+    }
+
     #[test]
     fn a_layered_pull_without_libguestfs_is_refused_with_69() {
         let e = missing_tools_error_for(&["virt-customize"], Family::Debian, Needs::Pull);

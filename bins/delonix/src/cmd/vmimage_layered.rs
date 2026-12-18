@@ -84,6 +84,31 @@ struct Config {
     boot_area: Option<BootArea>,
 }
 
+/// What a `--layered` build on this image takes from its config (ADR-0126,
+/// the owner's decision of 2026-12-18: a derived image starts from the
+/// published base and shares its layers), held to the shape a pull holds it to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BaseFacts {
+    pub(crate) diff_ids: Vec<String>,
+    pub(crate) size: String,
+    pub(crate) fs_uuid: String,
+    pub(crate) firmware: bool,
+    pub(crate) direct: bool,
+    pub(crate) cmdline: Option<String>,
+}
+
+pub(crate) fn base_facts(config: &[u8]) -> Result<BaseFacts> {
+    let c = Config::parse(config)?;
+    Ok(BaseFacts {
+        diff_ids: c.diff_ids,
+        size: c.size,
+        fs_uuid: c.fs_uuid,
+        firmware: c.firmware,
+        direct: c.direct,
+        cmdline: c.cmdline,
+    })
+}
+
 fn bad(why: &str) -> Error {
     Error::Invalid(super::po::tf(
         "this layered VM image's config is not one this engine assembles: {why}",
@@ -284,13 +309,22 @@ fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What a layered pull did, for the caller to say: `vm image pull` prints it,
+/// a build pulling its base does not write the build's stdout.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Pulled {
+    Assembled,
+    /// The store already had this digest: nothing fetched, nothing made.
+    Already,
+}
+
 pub(crate) fn pull(
     store: &VmImageStore,
     mut s: ArtifactSession,
     source: &str,
     name: &str,
     verify: Option<&Path>,
-) -> Result<()> {
+) -> Result<Pulled> {
     // The digest this image already is: nothing to fetch, not even the
     // config.
     let disk = store.qcow2_path(name);
@@ -300,14 +334,7 @@ pub(crate) fn pull(
         && layers_dir.join(LAYERS_INDEX).exists()
     {
         verify_signature(&s, source, verify)?;
-        println!(
-            "{}",
-            super::po::tf(
-                "{name} is already {digest}: nothing to assemble",
-                &[("name", name), ("digest", &s.manifest_digest)],
-            )
-        );
-        return Ok(());
+        return Ok(Pulled::Already);
     }
     vmi::refuse_replacing_in_use(&state_root(), &disk, name)?;
     let config_blob = s.config.clone();
@@ -449,8 +476,7 @@ pub(crate) fn pull(
     let mut img = vmi::apply_pulled_annotations(img, &s.annotations);
     img.boot = boot;
     store.save(&img)?;
-    println!("{name}");
-    Ok(())
+    Ok(Pulled::Assembled)
 }
 
 /// The tree from the layers, then the disk from the tree, into `disk` through

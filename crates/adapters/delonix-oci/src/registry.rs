@@ -3140,6 +3140,12 @@ pub fn push_oci_artifact_files(
 /// as a disk. The digest returned is the index's, what the tag names, the pull
 /// records and a signature covers. A target pinned by digest gets the manifest
 /// alone, as before.
+///
+/// `mount_from` names a repository on the same registry that holds the base
+/// this image was built on: each layer the target lacks is first asked for as
+/// a cross-repository mount from it (`?mount=&from=`), so an appliance pushed
+/// to its own repository links the base's layers instead of sending them
+/// again. A layer the source does not hold is uploaded as without it.
 #[allow(clippy::too_many_arguments)]
 pub fn push_oci_artifact_files_with_config(
     root: &std::path::Path,
@@ -3150,6 +3156,7 @@ pub fn push_oci_artifact_files_with_config(
     files: &[(&str, &std::path::Path)],
     annotations: &BTreeMap<String, String>,
     events: Option<PushEventCb>,
+    mount_from: Option<&str>,
 ) -> Result<String> {
     let layers = files
         .iter()
@@ -3164,6 +3171,7 @@ pub fn push_oci_artifact_files_with_config(
         annotations,
         events,
         true,
+        mount_from,
     )
 }
 
@@ -3205,6 +3213,7 @@ fn push_artifact_layers(
         annotations,
         events,
         false,
+        None,
     )
 }
 
@@ -3218,6 +3227,7 @@ fn push_artifact_layers_with(
     annotations: &BTreeMap<String, String>,
     events: Option<PushEventCb>,
     under_index: bool,
+    mount_from: Option<&str>,
 ) -> Result<String> {
     if layers.is_empty() {
         return Err(Error::Registry(
@@ -3233,7 +3243,7 @@ fn push_artifact_layers_with(
         repo: repo.clone(),
         token: None,
         creds,
-        mount_from: None,
+        mount_from: mount_from.map(str::to_string),
         token_cache: None,
         token_from_cache: false,
         upload_chunk: UPLOAD_CHUNK,
@@ -5765,6 +5775,7 @@ mod tests {
                     .map(|i| (format!("io.delonix.test.k{i}"), format!("v{i}")))
                     .collect::<BTreeMap<_, _>>(),
                 Some(cb),
+                None,
             )
             .unwrap();
             let got = log.lock().unwrap().clone();
@@ -5881,6 +5892,7 @@ mod tests {
                 &[(L, base.as_path()), (L, own.as_path())],
                 &Default::default(),
                 None,
+                None,
             )
             .unwrap()
         };
@@ -5962,6 +5974,7 @@ mod tests {
             br#"{"v":1}"#,
             &[(L, layer.as_path())],
             &Default::default(),
+            None,
             None,
         )
         .unwrap();

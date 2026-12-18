@@ -18,8 +18,12 @@
   both ways, SELinux Enforcing with 0 AVC. **D4 decided (2026-12-18, by the owner):** a
   layered tag is published under an OCI index, which 0.2.1 is refused (measured against
   `registry:2`). `vm image pull` reads indexes and `vm image push --layered` publishes one
-  (both built). D-P3 (CI) is still to do. **Open, for the owner:**
-  how the appliances share the base's layers.
+  (both built). **Sharing decided (2026-12-18, by the owner):** the appliances start from the
+  published base and share its layers (D1). D-P3 (a) and (b) are built: a `--layered` build on a
+  layered base publishes the base's blobs under the base's digests, then its own, and a push
+  to another repository mounts them from the base's. Measured with the GLPI: 290 MB of its
+  662 MB are the base's, neither sent nor fetched again. D-P3 (c) and
+  (d), publishing the bases and the appliances layered, are still to do.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
   are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
   either» was true when written and is not true now.
@@ -97,6 +101,48 @@ are built with `--no-cache` (D5). A base re-bootstrapped in a separate job there
 new digests. Derived official images must start from the published base so that they share its
 layers. This covers the k8s golden image, the appliances and the recipes in `images/`.
 
+**Decided by the owner (2026-12-18): the appliances start from the published base and share its
+layers.** A `--layered` build whose last stage is `FROM <a layered image>` runs on that image's
+own layers, in the tree path, instead of on a copy of its disk:
+- The base's layers are applied once into the bottom cache entry, keyed by their `diff_id`s.
+  The recipe's lines are layers on top, as on a `FROM scratch` stage.
+- The image publishes the base's blobs as they are, under the base's digests, then its own. A
+  registry that holds the base answers them by `HEAD`, and a store that has the base links them.
+- What the disk needs comes from the base's config: boot mode, cmdline, the size when the
+  stage sets no `SIZE`, and the family (from the release its distro names). The files the base
+  wrote with its filesystem's UUID get the new disk's. grub is written again on the new disk and
+  exported with it.
+- It is refused when the base has no layers in the store (a single disk), boots directly, or
+  names a release this engine does not bootstrap.
+- `FROM <distro>:<release>` pulls the official base through the same dispatch as `vm image
+  pull`, so a base published under an index (D4) is assembled with its layers kept.
+- Pushed to a repository of its own on the registry its base came from, the image asks for each
+  of the base's blobs as a cross-repository mount (`?mount=<digest>&from=<base repository>`)
+  before sending it. A registry keeps a blob once whatever repository names it, but without the
+  mount a push to a new repository sends every byte again.
+
+**Measured 2026-12-18** (`registry:2`, the GLPI recipe of `images/glpi` built `--layered` on an
+Ubuntu 24.04 `BOOT firmware` base built `--layered`):
+
+| | Layers | Bytes |
+|---|---|---|
+| the base | 9 | 289,945,129 |
+| the GLPI | 29 | 662,218,348 |
+| of which its own | 20 | 372,273,219 |
+
+- The GLPI's first 9 digests are the base's. Its build applied them in 46 s and ran every recipe
+  step in the tree path, then 2 steps inside the guest.
+- Pushed without the mount, the registry's storage grew only by the GLPI's own bytes, but its
+  31 blobs all went over the network: the 9 of the base were sent again.
+- With the mount, the 9 base blobs were linked (`201`, no byte sent) and only the GLPI's 22 went
+  up: its 20 layers, its config and its boot area.
+- Pulled into a store that already held the base, the GLPI fetched those 22 and none of the
+  base's 9.
+- The first build did not boot: grub stopped, with the base's `grub.cfg`, which names the
+  base's filesystem UUID. The recipe says no `BOOT`, so grub was never written on the new
+  disk. It is now written whenever the base boots through firmware. The rebuilt GLPI, pulled
+  onto the base, passed `scripts/appliances/verify-glpi.sh` with 78 ok and 0 failed.
+
 ### D2 — Pull downloads the missing layers and assembles the disk locally
 
 1. **Download:** pull reads the manifest and downloads only the layers the local store does not
@@ -170,7 +216,7 @@ ADR-0113's P1–P3 come first. This ADR adds:
 |---|---|---|
 | D-P1 | The layered format: export a built tree's layers and the v2 config; push with per-layer skip | A Vmfile `FROM scratch` image pushed to a local registry has one layer per cached step, and a second push uploads nothing |
 | D-P2 | Pull: missing layers only, local assembly, `debugfs` fixes, rpm relabel, rc 69 without libguestfs, both formats | The same image pulled on a clean root boots with ADR-0110's checks (cloud-init done, 0 failed units, address, root grown, fresh machine-id, SELinux Enforcing with 0 AVC on rpm) on both backends; pulling a second image on the same base downloads only its own layers (measured in bytes) |
-| D-P3 | CI publishes the official images in the layered format, derived images built `FROM` the published base | `vm-image.yml` publishes layered tags; `delonix-vm-k8s` shares the `delonix-vm-base` layers in the registry (same digests) |
+| D-P3 | CI publishes the official images in the layered format, derived images built `FROM` the published base. In slices: (a) `FROM <distro>` pulls a layered official base; (b) `--layered` on `FROM <layered image>` (both built, 2026-12-18); (c) `vm-image.yml` publishes the bases layered; (d) the appliances are published layered on them | `vm-image.yml` publishes layered tags; `delonix-vm-k8s` and the appliances share the `delonix-vm-base` layers in the registry (same digests) |
 
 ## Alternatives considered
 
