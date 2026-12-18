@@ -703,6 +703,14 @@ pub(crate) fn initrd_op(modules: &[String]) -> CustomizeOp {
     // built into this kernel, which is exactly when the mount cannot work.
     // `fsck` «finishing OK» earlier in the boot proves nothing — `fsck.xfs` is
     // a script that exits 0 without reading anything.
+    //
+    // On the tree path of a `FROM scratch` stage (ADR-0113) the step runs in a
+    // chroot of the build's overlay, so `/` reads `overlay`, and the disk it
+    // becomes is ext4 (`mkfs.ext4 -d`, `vmfile_tree::DISK_SH`). No VM disk has
+    // an overlay root. Read literally, every recipe whose list names `ext4`
+    // and not `overlay` was refused (measured 2026-12-18 with
+    // `scripts/appliances/scratch-base.sh`'s own recipe: «the root filesystem
+    // is overlay … Add overlay to --modules=»).
     let lines = modules
         .iter()
         .map(|m| format!("'{m}'"))
@@ -712,6 +720,7 @@ pub(crate) fn initrd_op(modules: &[String]) -> CustomizeOp {
     CustomizeOp::RunCommand(format!(
         "{kver}; v=$(kver); if [ -z \"$v\" ]; then echo 'INITRD: the image has no kernel' >&2; exit 1; fi; \
          rootfs=$(findmnt -no FSTYPE / 2>/dev/null || true); \
+         if [ \"$rootfs\" = overlay ]; then rootfs=ext4; fi; \
          if [ -n \"$rootfs\" ] && ! printf '%s\\n' {lines} | grep -qx \"$rootfs\"; then \
            if ! grep -q \"/$rootfs[.]ko\" \"/lib/modules/$v/modules.builtin\" 2>/dev/null; then \
              echo \"INITRD: the root filesystem is $rootfs and --modules= does not name it, and this kernel carries it as a module rather than built in — the image would build and then boot into emergency mode with 'Failed to mount /sysroot'. Add $rootfs to --modules=.\" >&2; exit 1; \
@@ -1033,6 +1042,15 @@ mod tests {
             "{c}"
         );
         assert!(check < c.find("dracut").expect("dnf branch"), "{c}");
+        // The tree path's overlay is the ext4 the disk will be, read before
+        // the membership test.
+        let mapped = c
+            .find("if [ \"$rootfs\" = overlay ]; then rootfs=ext4; fi")
+            .expect("overlay reads as ext4");
+        assert!(
+            check < mapped && mapped < c.find("grep -qx").unwrap(),
+            "{c}"
+        );
         // The membership test is against the SAME quoted list the generators
         // get, so the two can never disagree about what was asked for.
         assert!(
