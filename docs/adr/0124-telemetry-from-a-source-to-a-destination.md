@@ -5,8 +5,11 @@
   Graylog behind `--with graylog` and out of the default stack, decided with phase 1's measured
   figure in hand (see D7). **Nothing is built yet.** Phase 1 is measured except for one thing:
   the five images are pinned by digest, both OTLP inputs were read in the artefacts, and Loki's
-  canary came back; what is left is the D5 canary against Graylog. Phases 2-5 are free to be
-  built, and phase 2 is under way.
+  canary came back. **Phase 1 has no measurement left:** on 2026-12-18 the D5 canary came back
+  from Graylog 7.2 (`OTelHttpInput`, HTTP 200, read back in 5 s with the OTLP semantics kept as
+  fields), from Prometheus and, after the owner pinned **Tempo** as the trace backend that same
+  day, from Tempo as well — so the canary is proven for all four destination kinds. Phases 2-5
+  are free to be built, and phase 2 is under way.
 - **Date:** 2026-12-10
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0040 P3 (the engine's own observability: `delonix-telemetry`, OTLP spans,
@@ -110,7 +113,7 @@ abstraction never hides what is running.
 | `prometheus` | metrics | `prometheus_remote_write` (the destination must have the remote-write receiver on), or a scrape endpoint the collector exposes |
 | `loki` | logs | OTLP/HTTP to Loki's native OTLP endpoint, `POST /otlp/v1/logs` — measured on Loki 3.3.2: HTTP 204, and the canary came back through `query_range` with `service.name` as an indexed label (there is no Loki exporter in contrib 0.161.0) |
 | `graylog` | **logs only** | OTLP/gRPC to Graylog's `OTelGrpcInput` on **4317** (`otlp_grpc`, logs *Stable*), or OTLP/HTTP to `OTelHttpInput` on **4318** `/v1/logs` from Graylog 7.x. **Needs Graylog >= 6.2**; there is no GELF exporter, and the `syslog` fallback is withdrawn — see below |
-| `otlp` | traces, metrics, logs | `otlp_grpc` / `otlp_http` |
+| `otlp` | traces, metrics, logs | `otlp_grpc` / `otlp_http`. **The pinned trace backend is Tempo 3.1.2** (owner's decision, 2026-12-18): measured — a span sent through `otlphttp` came back from `/api/traces/<id>` in 5 s, whole |
 | `elasticsearch`, `opensearch`, `kafka`, `splunk`, `syslog` | logs (metrics where the exporter has them) | the contrib exporter of the same name |
 
 **The two OTLP endpoints this table relies on were measured, not assumed** (2026-12-18; proof in
@@ -147,10 +150,20 @@ abstraction never hides what is running.
   error.
 - `delonix telemetry probe` sends a **canary** with a unique id — one log line, one metric sample,
   one span — and **reads it back** through each destination's own query API (Prometheus
-  `/api/v1/query`, Loki `/loki/api/v1/query`, Graylog's search API, the OTLP backend's when it has
-  one). A destination is green only when its canary came back. A send that succeeded and a
-  destination that never stored anything look the same from the sender; only the read-back tells
-  them apart.
+  `/api/v1/query`, Loki `/loki/api/v1/query`, Graylog's search API, Tempo's `/api/traces/<id>`).
+  A destination is green only when its canary came back. A send that succeeded and a destination
+  that never stored anything look the same from the sender; only the read-back tells them apart.
+- **The probe carries the canary id as an attribute, and looks for that.** Measured on
+  2026-12-18, across the four destinations: what the sender uses to name the canary comes back
+  transformed by three of them. Prometheus **renames the metric** (`unit: "1"` made `canario_d5`
+  into `canario_d5_ratio`; counters also gain `_total`), Tempo **re-encodes the trace id** into
+  base64 in its JSON while the URL path takes hex, and Graylog puts the **sender's IP** in
+  `source`, not the service name (that is in `otel_resource_attributes_service_name`). In every
+  one of the four, the attribute the canary carried arrived verbatim. So the probe must not
+  recognise its canary by the metric name, the trace id or `source`: only by its own attribute.
+  A probe that queries the name it sent reports a **red destination with the data sitting in
+  it** — this was measured, not reasoned: the first Prometheus read-back returned an empty vector
+  while the sample was already stored under the renamed series.
 
 ### D6. The app is born wired
 
@@ -186,6 +199,7 @@ pointing at them, so `telemetry probe` is green on a fresh machine.
 | `prom/prometheus:v3.17.0` | `sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c` | 119,032,617 |
 | `grafana/grafana:13.4.0` | `sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2` | 517,620,409 |
 | `graylog/graylog:7.2` | `sha256:6aa8a8f968b1599118c8d0a11cff39ed0863b93b228ff27811466a46d56ad77a` | 452,617,177 |
+| `grafana/tempo:3.1.2` | `sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731` | 40,961,532 |
 
 **Decided by the owner, 2026-12-18: the Graylog pin is `7.2`**, not the `6.1` this ADR was
 drafted against and not the `6.2` that is merely the minimum. 7.2 is the current line
@@ -193,6 +207,19 @@ drafted against and not the `6.2` that is merely the minimum. 7.2 is the current
 over OTLP/HTTP as well as gRPC, which matters because `otlp_http` needs no gRPC plumbing in the
 renderer. The consequence is stated plainly below: the memory figure in this section was
 measured on `6.1` and does not carry over.
+
+**Decided by the owner, 2026-12-18: the trace backend is Tempo**, pinned at `3.1.2`. It is the
+lightest image of the six (40.9 MB against Grafana's 518 MB), and the span canary of D5 came back
+from it. Two things measured while pinning it, both of which the phase 2 renderer needs:
+
+- **This repository's `:latest` must not be trusted.** `grafana/tempo:latest` is
+  `sha256:1ce31d6d…`, built **2026-06-02** — older than `3.1.1` (2026-10-21) and `3.1.2`
+  (2026-12-10). For Prometheus and Grafana `:latest` agreed with the highest stable tag and
+  confirmed it; for Tempo it is six months stale, so the tag was chosen as the highest stable
+  semver and validated by running it instead.
+- **Tempo 3.x dropped the top-level `ingester` block** (`field ingester not found in type
+  app.Config`); it uses a `livestore` instead (`ring=livestore-partitions` at start-up). A
+  configuration copied from Tempo 2.x will not parse. The minimal working one is in the proofs.
 
 **Decided by the owner, 2026-12-18: Graylog stays OUT of the default stack, behind
 `--with graylog`.** It was decided with phase 1's figure in hand, not before it.
