@@ -691,6 +691,13 @@ v2 config is a layered image, which is assembled on this host. Anything else is 
 pulled as before, pinned to the digest of the manifest just read. The layered pull lives in
 `vmimage_layered.rs`:
 
+- The tag may name an OCI index instead of the manifest (ADR-0126 D4): a layered tag is
+  published under one, which `delonix` 0.2.1 is refused. `delonix_oci::registry::open_artifact`
+  asks for either. Through an index it reads the `linux/<arch>` manifest entry, or the only
+  entry when that entry names no platform, by its digest, and checks the digest and the size
+  the index gives. An index with no entry for this host is refused. The session names the
+  index's digest, which is what the tag names and what a signature covers.
+
 - Before any layer moves, it reads the config and checks every value that reaches a command
   line or a script: size, UUID, root mode, boot, family, device nodes, cmdline and `diff_id`s.
   It then refuses a host without the tools the assembly runs, with rc 69: e2fsprogs, sfdisk and

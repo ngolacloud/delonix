@@ -1125,12 +1125,22 @@ v2 config is a layered image, which is assembled on this host. Anything else is 
 pulled as before, pinned to the digest of the manifest just read. The layered pull lives in
 <code>vmimage_layered.rs</code>:</p>
 <ul>
-<li>Before any layer moves, it reads the config and checks every value that reaches a command
+<li>
+<p>The tag may name an OCI index instead of the manifest (ADR-0126 D4): a layered tag is
+  published under one, which <code>delonix</code> 0.2.1 is refused. <code>delonix_oci::registry::open_artifact</code>
+  asks for either. Through an index it reads the <code>linux/&lt;arch&gt;</code> manifest entry, or the only
+  entry when that entry names no platform, by its digest, and checks the digest and the size
+  the index gives. An index with no entry for this host is refused. The session names the
+  index's digest, which is what the tag names and what a signature covers.</p>
+</li>
+<li>
+<p>Before any layer moves, it reads the config and checks every value that reaches a command
   line or a script: size, UUID, root mode, boot, family, device nodes, cmdline and <code>diff_id</code>s.
   It then refuses a host without the tools the assembly runs, with rc 69: e2fsprogs, sfdisk and
   qemu-img; <code>mkfs.vfat</code> for <code>BOOT firmware</code>; libguestfs for the rpm relabel, and for grub only
   when a firmware image carries no boot area. A rootless user with no subordinate id range is
-  refused too. The config's boot area and the manifest's are the same blob, or the pull stops.</li>
+  refused too. The config's boot area and the manifest's are the same blob, or the pull stops.</p>
+</li>
 <li>A layer another image of the store holds (<code>&lt;name&gt;.layers/&lt;hex&gt;.tar.gz</code>, by name and size) is
   linked from there and announced as already there. So is a kernel or initrd another image
   boots (<code>*.vmlinuz</code>, <code>*.initrd</code>, by size). The download checks every digest either way.
