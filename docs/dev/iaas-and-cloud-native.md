@@ -319,6 +319,33 @@ ports for this node. Under ADR-0008
 the `LAYERS` table and the directory of its layer in the same commit, and it may only depend in the
 allowed direction. See [Architecture](architecture.md#layers-and-the-allowed-direction).
 
+### Interoperable and portable
+
+**In general.** A workload described for one engine can be run by another, and a tool built for the
+ecosystem can drive this engine, because both sides speak a specification that neither of them
+owns. Portability is the same promise moved through time and hardware: an artefact built today
+still runs on a different host, a different kernel, a different hypervisor.
+
+**In Delonix.** The engine implements specifications it did not write, and measures its conformance
+with the **upstream** suite rather than one of its own: `critest` v1.36.0 from cri-tools produces
+the numbers in [CRI conformance](../cri-conformance.md), reproducible with `scripts/critest.sh`.
+Images are OCI (`crates/adapters/delonix-oci`); the node contract generates
+`docs/api/openapi.yaml` and never the reverse (`scripts/contract_gate.py`); `kind: Pod` and
+`kind: Volume` translate to Kubernetes objects (ADR-0123, **Accepted**). Portability of the
+substrate is what `crates/providers/` is for — eleven of them, from
+`delonix-provider-libvirt` and `delonix-provider-cloud-hypervisor` to `delonix-provider-vz` on
+macOS ([macos.md](../macos.md)) — reached through one set of ports. The claim is kept honest by a
+gate rather than by goodwill: [compatibility.md](../compatibility.md) is GENERATED from
+`tests/interop/results/*.jsonl` by `scripts/gen_compatibility.py --check`, which fails on a
+hand-edit, on a stale matrix, and on any cell that claims "compatible" without a tool version and a
+proof artefact that exists in the tree. See also
+[network-compatibility.md](../network-compatibility.md).
+
+**What it asks of you.** Never write a compatibility claim by hand — record the run and let the
+matrix be generated from it. When you touch a path that an outside specification defines, read the
+specification and not our implementation of it. And leave `not verified` alone where nothing was
+measured: it is a true sentence, and a claim in its place would not be.
+
 ### Disposable and idempotent
 
 **In general.** Any process can be stopped and started again quickly and safely, and repeating an
@@ -370,6 +397,28 @@ process.
 **What it asks of you.** Before adding a long-lived process, check whether a systemd unit, a timer,
 socket activation or a per-workload supervisor solves the problem. If none does, write the ADR
 first. See [Cloud native primer](cloud-native-primer.md#410-daemonless-in-one-paragraph).
+
+### Performance and operational efficiency
+
+**In general.** What the engine itself costs, as distinct from what the workload asked for: the
+time a command takes, what a node spends while nothing is happening, and how much of the host is
+left for the work the operator actually came for.
+
+**In Delonix.** Three things carry it. **Daemonless** (above) makes the idle cost zero processes
+and zero resident memory — between commands there is nothing to pay for. The numbers are
+**measured, not claimed**: [measured-comparison.md](../measured-comparison.md) runs every line on
+Docker, Podman and Delonix, on the same machine on the same day, and keeps the lines where Delonix
+comes out **worse**. And a regression cannot land quietly: `scripts/bench.sh --json --runs 10`
+feeds `scripts/bench_gate.py`, which compares the median against that machine's entry in
+`scripts/bench_baseline.json` and is built to tell a real regression from the bench's own noise —
+it reads the spread as well as the median, and **refuses to judge** rather than reporting a slow
+run as a regression when the host's load is above the threshold.
+
+**What it asks of you.** If you change something on a hot path, run the bench, and read the spread
+before you read the median. Do not move a threshold to turn a red gate green: a gate that fires on
+its own noise is muted within a week, which is worse than never having had one. And if you raise
+the engine's own cost to buy something else, say so in the ADR — that trade is a decision, not a
+detail.
 
 ## The twelve-factor lens, from the provider side
 

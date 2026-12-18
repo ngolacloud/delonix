@@ -296,6 +296,29 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（`
 要在同一个提交里同时进入 `LAYERS` 表和它所在那个层的目录，并且只能沿着允许的方向去依赖。
 见[架构](architecture.md#layers-and-the-allowed-direction)。
 
+### 可互操作与可移植
+
+**一般而言。** 为一个引擎描述的负载可以由另一个引擎运行，为这个生态构建的工具也能驱动
+本引擎，因为双方说的是一份谁都不拥有的规范。可移植性是同一个承诺在时间和硬件上的延伸：
+今天构建出来的制品，在另一台主机、另一个内核、另一个虚拟机监控程序上依然能跑。
+
+**在 Delonix 中。** 引擎实现的是它没有编写的规范，并且用**上游**的测试套件而不是自家的
+套件来衡量自己的符合性：cri-tools 的 `critest` v1.36.0 产出了
+[CRI 符合性](../../cri-conformance.md)里的那些数字，可用 `scripts/critest.sh` 复现。镜像是
+OCI（`crates/adapters/delonix-oci`）；节点契约生成 `docs/api/openapi.yaml`，而绝不是反过来
+（`scripts/contract_gate.py`）；`kind: Pod` 和 `kind: Volume` 会翻译成 Kubernetes 对象
+（ADR-0123，**已接受**）。底层基质的可移植性正是 `crates/providers/` 的用处 —— 共十一个，
+从 `delonix-provider-libvirt`、`delonix-provider-cloud-hypervisor` 到 macOS 上的
+`delonix-provider-vz`（[macos.md](../../macos.md)）—— 都通过同一组端口抵达。而这个说法靠的是
+一道门禁、不是靠善意：[compatibility.md](../../compatibility.md) 是由
+`scripts/gen_compatibility.py --check` 从 `tests/interop/results/*.jsonl` **生成**的，手工改动、
+过期的矩阵，以及任何在没有工具版本和树内存在的证据制品的情况下声称“兼容”的单元格，都会让它
+失败。另见 [network-compatibility.md](../../network-compatibility.md)。
+
+**它对你的要求。** 永远不要手写一条兼容性声明 —— 记录下那次运行，让矩阵由它生成。当你改动
+一条由外部规范定义的路径时，去读那份规范，而不是我们对它的实现。还有，凡是没有测量过的地方，
+就让 `not verified` 留在那里：那是一句真话，换成一句声称则不是。
+
 ### 可弃与幂等
 
 **一般而言。** 任何进程都能被快速、安全地停止再启动，重复一次操作不会让情况变得更糟。
@@ -346,6 +369,25 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（`
 **它对你的要求。** 在新增一个长生命周期的进程之前，先检查一个 systemd unit、一个
 定时器、socket 激活，或者一个按工作负载的 supervisor 能否解决问题。如果都不行，
 先写 ADR。见[云原生入门](cloud-native-primer.md#410-daemonless-in-one-paragraph)。
+
+### 性能与运维效率
+
+**一般而言。** 引擎自身的开销，与负载所要求的开销是两回事：一条命令要花多久、什么都没发生时
+一个节点在消耗什么、以及主机还剩下多少留给运维人员真正要跑的工作。
+
+**在 Delonix 中。** 有三件事在支撑它。**无守护进程**（见上）让空闲开销是零进程、零常驻内存 ——
+两条命令之间没有什么要付的。那些数字是**测量出来的，不是声称出来的**：
+[measured-comparison.md](../../measured-comparison.md) 在同一天、同一台机器上，把每一行都在
+Docker、Podman 和 Delonix 上跑过，并且保留了 Delonix 表现**更差**的那些行。而且回归不会悄悄
+混进来：`scripts/bench.sh --json --runs 10` 喂给 `scripts/bench_gate.py`，后者把中位数与
+`scripts/bench_baseline.json` 里那台机器的条目作比较，并且是为了把真正的回归与基准测试自身的
+噪声区分开而写的 —— 它既读中位数也读离散度，并且在主机负载高过阈值时**拒绝裁定**，而不是把一次
+慢的运行报成回归。
+
+**它对你的要求。** 如果你改动了热路径上的东西，就跑一次基准，并且先读离散度、再读中位数。
+不要为了把红色的门禁变绿而去挪阈值：一道会被自身噪声触发的门禁，一周之内就会被静音，那比
+从来没有过它更糟。还有，如果你是以抬高引擎自身的开销去换取别的东西，就在 ADR 里讲明 ——
+这笔交换是一个决定，不是一个细节。
 
 ## 十二要素这面透镜，从供应商的角度看
 

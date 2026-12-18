@@ -644,6 +644,28 @@ Proxmox remoto é mais um backend.</p>
 <p><strong>O que te pede.</strong> Um provider novo entra como implementação de uma porta. Um crate novo entra na
 tabela <code>LAYERS</code> e no directório da sua camada no mesmo commit, e só pode depender na direcção
 permitida. Ver <a href="architecture.html#layers-and-the-allowed-direction">Arquitectura</a>.</p>
+<h3 id="interoperable-and-portable">Interoperável e portável<a class="hanchor" href="#interoperable-and-portable" aria-label="#">#</a></h3>
+<p><strong>Em geral.</strong> Uma carga descrita para um motor pode correr noutro, e uma ferramenta feita para o
+ecossistema consegue conduzir este motor, porque os dois lados falam uma especificação que nenhum
+deles possui. A portabilidade é a mesma promessa movida no tempo e no equipamento: um artefacto
+construído hoje continua a correr noutro hospedeiro, noutro kernel, noutro hipervisor.</p>
+<p><strong>No Delonix.</strong> O motor implementa especificações que não escreveu, e mede a sua conformidade com a
+bateria <strong>a montante</strong> e não com uma sua: o <code>critest</code> v1.36.0 do cri-tools produz os números em
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md" target="_blank" rel="noopener">Conformidade CRI</a>, reproduzíveis com <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a>. As imagens são
+OCI (<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-oci" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci</code></a>); o contrato do nó gera o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a> e nunca o
+contrário (<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>); o <code>kind: Pod</code> e o <code>kind: Volume</code> traduzem-se para objectos
+Kubernetes (ADR-0123, <strong>Aceite</strong>). A portabilidade do substrato é para o que serve o
+<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a> — onze, do <code>delonix-provider-libvirt</code> e do
+<code>delonix-provider-cloud-hypervisor</code> ao <code>delonix-provider-vz</code> no macOS (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/macos.md" target="_blank" rel="noopener">macos.md</a>) —
+alcançados por um só conjunto de ports. E a afirmação mantém-se honesta por um portão, não por boa
+vontade: o <a href="https://github.com/ngolacloud/delonix/blob/main/docs/compatibility.md" target="_blank" rel="noopener">compatibility.md</a> é GERADO de <code>tests/interop/results/*.jsonl</code> pelo
+<code>scripts/gen_compatibility.py --check</code>, que falha numa edição à mão, numa matriz velha, e em
+qualquer célula que diga «compatível» sem versão da ferramenta e sem um artefacto de prova que
+exista na árvore. Ver também <a href="https://github.com/ngolacloud/delonix/blob/main/docs/network-compatibility.md" target="_blank" rel="noopener">network-compatibility.md</a>.</p>
+<p><strong>O que te pede.</strong> Nunca escrevas uma afirmação de compatibilidade à mão — regista a corrida e
+deixa a matriz ser gerada dela. Quando mexeres num caminho que uma especificação de fora define, lê
+a especificação e não a nossa implementação dela. E deixa o <code>not verified</code> onde nada foi medido: é
+uma frase verdadeira, e uma afirmação no lugar dela não seria.</p>
 <h3 id="disposable-and-idempotent">Descartável e idempotente<a class="hanchor" href="#disposable-and-idempotent" aria-label="#">#</a></h3>
 <p><strong>Em geral.</strong> Qualquer processo pode ser parado e arrancado de novo rapidamente e em segurança, e
 repetir uma operação não piora as coisas. É isso que permite a um escalonador mover, reiniciar ou
@@ -685,6 +707,24 @@ partir de um timer systemd em vez de um processo residente.</p>
 <p><strong>O que te pede.</strong> Antes de acrescentar um processo de vida longa, verifica se uma unit systemd, um
 timer, activação por socket ou um supervisor por workload resolve o problema. Se nenhum resolver,
 escreve o ADR primeiro. Ver <a href="cloud-native-primer.html#410-daemonless-in-one-paragraph">Introdução ao cloud native</a>.</p>
+<h3 id="performance-and-operational-efficiency">Desempenho e eficiência operacional<a class="hanchor" href="#performance-and-operational-efficiency" aria-label="#">#</a></h3>
+<p><strong>Em geral.</strong> O que o motor custa por si, por oposição ao que a carga pediu: o tempo que um comando
+leva, o que um nó gasta enquanto não se passa nada, e quanto do hospedeiro sobra para o trabalho
+que o operador veio mesmo fazer.</p>
+<p><strong>No Delonix.</strong> São três coisas a sustentá-lo. O <strong>daemonless</strong> (acima) põe o custo em repouso a
+zero processos e zero memória residente — entre comandos não há nada a pagar. Os números são
+<strong>medidos, não afirmados</strong>: o <a href="https://github.com/ngolacloud/delonix/blob/main/docs/measured-comparison.md" target="_blank" rel="noopener">measured-comparison.md</a> corre cada linha
+no Docker, no Podman e no Delonix, na mesma máquina e no mesmo dia, e guarda as linhas em que o
+Delonix sai <strong>pior</strong>. E uma regressão não entra em silêncio: o <code>scripts/bench.sh --json --runs 10</code>
+alimenta o <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/bench_gate.py" target="_blank" rel="noopener"><code>scripts/bench_gate.py</code></a>, que compara a mediana com a entrada daquela máquina no
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/bench_baseline.json" target="_blank" rel="noopener"><code>scripts/bench_baseline.json</code></a> e foi feito para distinguir uma regressão a sério do ruído do próprio
+banco — lê a dispersão além da mediana, e <strong>recusa julgar</strong> em vez de dar uma corrida lenta por
+regressão quando a carga do hospedeiro está acima do limiar.</p>
+<p><strong>O que te pede.</strong> Se mexeres em algo num caminho quente, corre o banco, e lê a dispersão antes de
+leres a mediana. Não mexas num limiar para pôr verde um portão vermelho: um portão que dispara com
+o seu próprio ruído é silenciado numa semana, o que é pior do que nunca o ter tido. E se subires o
+custo do próprio motor para comprar outra coisa, di-lo no ADR — essa troca é uma decisão, não um
+pormenor.</p>
 <h2 id="the-twelve-factor-lens-from-the-provider-side">A lente dos doze factores, do lado do fornecedor<a class="hanchor" href="#the-twelve-factor-lens-from-the-provider-side" aria-label="#">#</a></h2>
 <p>A Twelve-Factor App (<a href="https://12factor.net/">12factor.net</a>) é escrita para programadores de
 aplicações. Um motor está do outro lado: tem de <em>fornecer</em> os mecanismos que deixam um workload
@@ -797,9 +837,11 @@ seguir cada factor. Alguns factores simplesmente não são da conta do motor, e 
 <li><a href="#observable-through-open-standards">Observável através de padrões abertos</a></li>
 <li><a href="#immutable-artefacts">Artefactos imutáveis</a></li>
 <li><a href="#loosely-coupled-ports-and-adapters">Fracamente acoplado: ports e adapters</a></li>
+<li><a href="#interoperable-and-portable">Interoperável e portável</a></li>
 <li><a href="#disposable-and-idempotent">Descartável e idempotente</a></li>
 <li><a href="#secure-by-default-rootless-first-least-privilege">Seguro por omissão: rootless-first, menor privilégio</a></li>
 <li><a href="#daemonless">Daemonless</a></li>
+<li><a href="#performance-and-operational-efficiency">Desempenho e eficiência operacional</a></li>
 </ul>
 </li>
 <li><a href="#the-twelve-factor-lens-from-the-provider-side">A lente dos doze factores, do lado do fornecedor</a></li>
