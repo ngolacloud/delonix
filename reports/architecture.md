@@ -16,7 +16,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | interface | 4 | 43,500 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 238,600 |
-| **total** | **43** | **491,400** |
+| **total** | **43** | **491,500** |
 
 ## Lines per crate
 
