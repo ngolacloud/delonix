@@ -11,12 +11,12 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
 | context | 6 | 35,000 |
-| adapter | 11 | 108,200 |
+| adapter | 11 | 108,300 |
 | provider | 11 | 57,200 |
 | interface | 4 | 43,700 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 240,000 |
-| **total** | **43** | **494,400** |
+| **total** | **43** | **494,500** |
 
 ## Lines per crate
 
@@ -45,7 +45,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: |
 | delonix-sdn ⚠️ >20k | 34,400 |
 | delonix-linux ⚠️ >20k | 29,700 |
-| delonix-oci | 19,300 |
+| delonix-oci | 19,400 |
 | delonix-scanner | 6,900 |
 | delonix-vm | 5,700 |
 | delonix-state | 4,600 |
