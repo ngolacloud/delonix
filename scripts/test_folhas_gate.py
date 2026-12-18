@@ -27,7 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def load(root: Path):
+def load(root: Path, *, node: bool = False):
     """Load the gate with every path it reads pointed into a temp tree."""
     spec = importlib.util.spec_from_file_location("fg", HERE / "folhas_gate.py")
     mod = importlib.util.module_from_spec(spec)
@@ -46,6 +46,15 @@ def load(root: Path):
         "cli": mod.cli_leaves,
         "mcp": lambda: ["runtime.info", "logs.query"],
     }
+
+    # node-api is the third surface whose CLASS is derived from the code and
+    # not read off the table, so it needs its two sources in the fixture too.
+    # Off by default: the surfaces above prove every rule that does not read
+    # them, and adding node-api rows to each of those tables would say nothing.
+    if node:
+        mod.NODE_PROTO_DIR = root / "proto"
+        mod.NODE_SERVICE_RS = root / "service.rs"
+        mod.SURFACES["node-api"] = mod.node_rpcs
     return mod
 
 
@@ -63,8 +72,44 @@ INVENTORY_OK = """\
 """
 
 
+# Two RPCs in two services, both registered, one of them answering `unserved`.
+# Small on purpose: what the check reads is the registration line and the
+# handler body, so the fixture carries those two shapes and nothing else.
+NODE_PROTO = """\
+service ImageService {
+  rpc PullImage (PullImageRequest) returns (PullImageResponse);
+}
+
+service ConsoleService {
+  rpc Console (ConsoleRequest) returns (ConsoleResponse);
+}
+"""
+
+NODE_SERVICE_SRC = """\
+pub fn router_with(svc: Svc) -> Router {
+    Router::new()
+        .add_service(ImageServiceServer::<Svc>::NAME)
+        .add_service(ConsoleServiceServer::<Svc>::NAME)
+}
+
+impl ImageService for Svc {
+    async fn pull_image(&self, req: Request<()>) -> Result<Response<()>> {
+        self.images.pull(req).await
+    }
+
+    async fn console(&self, req: Request<()>) -> Result<Response<()>> {
+        Err(unserved("Console"))
+    }
+}
+"""
+
+
 def write(root: Path, *, table: str, trace: str = "container run\n", baseline=None,
-          inventory: str = INVENTORY_OK):
+          inventory: str = INVENTORY_OK, node: bool = False):
+    if node:
+        (root / "proto").mkdir(exist_ok=True)
+        (root / "proto" / "node.proto").write_text(NODE_PROTO, encoding="utf-8")
+        (root / "service.rs").write_text(NODE_SERVICE_SRC, encoding="utf-8")
     (root / "cli_baseline.tsv").write_text("=\tcontainer run\n~\tvm pause\n", encoding="utf-8")
     (root / "cli_exec_trace.tsv").write_text("# provenance\n" + trace, encoding="utf-8")
     (root / "folhas.tsv").write_text(table, encoding="utf-8")
@@ -82,14 +127,32 @@ GOOD = (
 )
 BASE_OK = {"surfaces": {"cli": {"proved": 1, "leaves": 2}, "mcp": {"proved": 0, "leaves": 2}}}
 
+# The same table with the node-api fixture's two rows: one served RPC that no
+# test touches (B), one that really answers `unserved` (the honest D).
+NODE_GOOD = GOOD + (
+    "node-api\tPullImage\tB\tno test of any kind\n"
+    "node-api\tConsole\tD\tthe handler answers unserved\n"
+)
+INVENTORY_NODE = """\
+<!-- folhas:counts:begin -->
+| superficie | folhas | A | B | C | D | E | fonte |
+|---|---|---|---|---|---|---|---|
+| cli | **2** | 1 | 0 | 0 | 0 | 1 | x |
+| mcp | **2** | 0 | 1 | 1 | 0 | 0 | x |
+| node-api | **2** | 0 | 1 | 0 | 1 | 0 | x |
+| **total** | **6** | **1** | **2** | **1** | **1** | **1** | — |
+<!-- folhas:counts:end -->
+"""
+
 
 class FolhasGate(unittest.TestCase):
     def check(self, *, table, trace="container run\n", baseline=BASE_OK,
-              inventory=INVENTORY_OK):
+              inventory=INVENTORY_OK, node=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            write(root, table=table, trace=trace, baseline=baseline, inventory=inventory)
-            mod = load(root)
+            write(root, table=table, trace=trace, baseline=baseline,
+                  inventory=inventory, node=node)
+            mod = load(root, node=node)
             per_surface, failures = mod.evaluate()
             return per_surface, failures
 
@@ -108,6 +171,69 @@ class FolhasGate(unittest.TestCase):
             any("inventario table says" in f and "class B" in f for f in failures),
             f"expected the drifted class count to be named, got {failures}",
         )
+
+    def test_a_row_claiming_the_service_is_not_registered_is_named(self):
+        """The defect this check exists for, reproduced.
+
+        Twenty-nine node-api rows carried «servico inteiro declarado e nao
+        registado em service.rs:router()» while the router registered all
+        eleven services, `ImageService` among them. The denominator was derived
+        from the protos and the class was hand-written, so the claim outlived
+        the code that refuted it (measured 2026-12-18).
+        """
+        lying = NODE_GOOD.replace(
+            "node-api\tPullImage\tB\tno test of any kind",
+            "node-api\tPullImage\tB\tservico inteiro declarado e nao registado"
+            " em service.rs:router()",
+        )
+        _, failures = self.check(table=lying, inventory=INVENTORY_NODE, node=True)
+        self.assertEqual(
+            [f for f in failures if "not registered" in f],
+            [
+                "node-api: 'PullImage' says ImageService is not registered, but "
+                "service.rs:3 registers it — re-measure the row"
+            ],
+            f"expected the registering line to be named, got {failures}",
+        )
+
+    def test_class_d_on_a_served_rpc_is_named(self):
+        """Class D is UNIMPLEMENTED or a named defect, not «nobody tested it».
+
+        The same twenty-nine rows were class D, and class D is what the
+        inventory calls its biggest open decision: a served RPC sitting there
+        inflates the one number the surface is read by.
+        """
+        downgraded = NODE_GOOD.replace(
+            "node-api\tPullImage\tB\t", "node-api\tPullImage\tD\t"
+        )
+        # The published counts follow the class: this test is about the class
+        # check, and a counts failure on top of it would prove nothing.
+        inventory = INVENTORY_NODE.replace(
+            "| node-api | **2** | 0 | 1 | 0 | 1 | 0 | x |",
+            "| node-api | **2** | 0 | 0 | 0 | 2 | 0 | x |",
+        ).replace(
+            "| **total** | **6** | **1** | **2** | **1** | **1** | **1** | — |",
+            "| **total** | **6** | **1** | **1** | **1** | **2** | **1** | — |",
+        )
+        _, failures = self.check(table=downgraded, inventory=inventory, node=True)
+        self.assertEqual(
+            [f for f in failures if "class D" in f],
+            [
+                "node-api: 'PullImage' is class D, yet ImageService is registered "
+                "(service.rs:3) and its handler does not answer `unserved` — "
+                "class D is for UNIMPLEMENTED or a named defect"
+            ],
+            f"expected the served RPC to be named, got {failures}",
+        )
+
+    def test_the_honest_class_d_passes(self):
+        """`Console` answers `unserved`, so its D is the real thing.
+
+        Asserted on the WHOLE list and not on the node-api lines: a check that
+        only ever fires is a check that cannot tell the two cases apart.
+        """
+        _, failures = self.check(table=NODE_GOOD, inventory=INVENTORY_NODE, node=True)
+        self.assertEqual(failures, [], f"the coherent node-api table failed: {failures}")
 
     def test_a_drifted_leaf_total_is_named(self):
         drifted = INVENTORY_OK.replace("| mcp | **2** |", "| mcp | **9** |")

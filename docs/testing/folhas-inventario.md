@@ -37,12 +37,12 @@
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
 | cli | **391** | 346 | 39 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
-| node-api | **72** | 18 | 7 | 18 | 29 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
+| node-api | **72** | 18 | 31 | 22 | 1 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **18** | 0 | 5 | 13 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
 | kinds | **180** | 40 | 100 | 8 | 28 | 4 | `kinds.rs` `FACTS` — 36 kinds × 5 verbs |
-| **total** | **727** | **429** | **160** | **63** | **65** | **10** | — |
+| **total** | **727** | **429** | **184** | **67** | **37** | **10** | — |
 
 <!-- folhas:counts:end -->
 
@@ -204,6 +204,29 @@ not even registered in `service.rs:router()` (:519-549) —, plus
 `ConnectContainer`, `DisconnectContainer` and `Console`, which are registered
 and return `service.rs:unserved`. **Class D, and it is the biggest open
 decision in this inventory** (see "Decisions I need from you").
+
+> **Superseded on 2026-12-18 — re-measured, and the paragraph above no longer
+> holds.** All **eleven** services the proto declares are registered in
+> `service.rs:router()`: `NodeService` (:1648), `NetworkService` (:1652),
+> `VolumeService` (:1656), `ContainerService` (:1660), `OperationService`
+> (:1664), `VirtualMachineService` (:1668), `StorageService` (:1672),
+> `ImageService` (:1676), `PodService` (:1680), `StackService` (:1684),
+> `AppService` (:1688). `ConnectContainer` and `DisconnectContainer` are
+> implemented too — they call `network_ops::connect_in`/`disconnect_in`
+> (`service.rs:653`, `:672`); only `Console` (`:1232`) still answers
+> `unserved`, so node-api's class D is **1**, not 29. The 28 rows moved to
+> **B** (24: implemented, and either no test calls them or only `#[ignore]`
+> ones do) and **C** (4: a call site in a suite that runs by default —
+> `grpc_list_providers.rs`, `common/mod.rs`), each row in
+> `docs/testing/folhas.tsv` carrying the line that proves it.
+>
+> The drift lasted because nothing derived this: `scripts/folhas_gate.py`
+> cross-checked class A for the CLI against the execution trace and nothing at
+> all for the other six surfaces, so a row could keep saying "not registered"
+> for years. It now derives registration for node-api and fails on that claim.
+> The counts above are the re-measured ones; the numbers in the per-service
+> table that follows are those of 2026-10-18 (59 RPCs across 9 services) and
+> are left as the record of that measurement.
 
 **Structural gap (class C, entire surface):** the battery exercises **only
 the REST encoding**. Every call is `curl --unix-socket`; there is no
@@ -567,6 +590,11 @@ by hand.
    services that are not served. Implementing is far beyond one TDD cycle
    per leaf; the briefing's alternative is "explicit decision to remove/defer
    with an ADR". Which?
+   **CLOSED (2026-12-18): there is nothing to decide — the premise is false.**
+   All four services are registered in `service.rs:router()` and implemented;
+   `Console` (`:1232`) is the one RPC left answering `unserved`. The question
+   stood for two months because no check derived registration; `folhas_gate.py`
+   now derives it and fails on a row that claims otherwise.
 2. **`delonix-mgmt` is marked for removal** by ADR-0042 D-E/F. Prove its 40
    operations or leave them as they are until the migration?
 3. **The CRI baseline contradicts itself** (79/24 published vs 82/21 with
