@@ -635,8 +635,12 @@ provenance aux fichiers publiés exacts.
   Vérifiez avec `gh attestation verify <file> --repo ngolacloud/delonix`.
 - **Signatures d'image, compatibles cosign** : `crates/adapters/delonix-oci/src/sign.rs`. `sign_image`
   (derrière `delonix image sign`) publie une charge utile de simple-signing ECDSA P-256 comme l'artefact
-  `.sig` ; `verify_signature` (derrière `image pull --verify <key>` et `image verify`) vérifie la
-  signature et que la charge utile nomme le digest de l'image. Les images de VM utilisent le même
+  `.sig` ; `verify_signature` (derrière `image verify`) vérifie la
+  signature et que la charge utile nomme le digest de l'image. Toute vérification qui s'exécute
+  APRÈS un pull — `image pull --verify <key>`, `vm pull --verify` et l'admission par `trust.json`
+  que tout pull traverse — utilise plutôt `verify_pulled_signature_at`, qui fixe la vérification
+  au manifeste que le pull a lu : résoudre le tag une seconde fois peut être servi avec un
+  manifeste jamais livré. Les images de VM utilisent le même
   mécanisme ([ADR-0017](../../adr/0017-signing-vm-images.md)).
 - **Scan d'image** : `crates/adapters/delonix-scanner/src/lib.rs`. `extract_sbom` lit les bases `apk`/`dpkg`
   (et les requirements Python) directement depuis les layers dans le CAS sans exécuter l'image ;

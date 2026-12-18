@@ -639,9 +639,13 @@ proveniência aos ficheiros exactos publicados.
   `delonix-mcp`. Verifica com `gh attestation verify <file> --repo ngolacloud/delonix`.
 - **Assinaturas de imagem, compatíveis com cosign**: `crates/adapters/delonix-oci/src/sign.rs`. O
   `sign_image` (por trás de `delonix image sign`) publica um payload simple-signing ECDSA P-256
-  como o artefacto `.sig`; o `verify_signature` (por trás de `image pull --verify <key>` e de
-  `image verify`) verifica a assinatura e que o payload nomeia o digest da imagem. As imagens VM
-  usam o mesmo mecanismo ([ADR-0017](../../adr/0017-signing-vm-images.md)).
+  como o artefacto `.sig`; o `verify_signature` (por trás do `image verify`) verifica a
+  assinatura e que o payload nomeia o digest da imagem. Toda a verificação que corre DEPOIS de um
+  pull — o `image pull --verify <key>`, o `vm pull --verify` e a admissão por `trust.json` que
+  todo o pull atravessa — usa antes o `verify_pulled_signature_at`, que prende a verificação ao
+  manifesto que o pull leu: resolver a tag uma segunda vez pode ser respondido com um manifesto
+  que nunca foi entregue. As imagens VM usam o mesmo mecanismo
+  ([ADR-0017](../../adr/0017-signing-vm-images.md)).
 - **Scan de imagens**: `crates/adapters/delonix-scanner/src/lib.rs`. O `extract_sbom` lê as bases de
   dados `apk`/`dpkg` (e os requirements de Python) directamente das layers no CAS sem correr a
   imagem; o `advisories_from_osv` ingere feeds OSV.

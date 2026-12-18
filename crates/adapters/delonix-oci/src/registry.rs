@@ -2301,21 +2301,15 @@ pub(crate) fn verify_manifest_digest(reference: &str, manifest_bytes: &[u8]) -> 
 /// docker-API streamer (`dockerapi.rs`), which wants one running figure; it
 /// is derived here from the per-layer [`PullEvent`]s the pull itself now
 /// emits, so there is a single pull code path.
-pub fn pull_from_registry_with_creds_full(
+pub fn pull_image_with_creds_full(
     store: &ImageStore,
     reference: &str,
     creds_override: Option<(String, String)>,
     requested_arch: Option<&str>,
     progress: Option<PullProgressCb>,
-) -> Result<Image> {
+) -> Result<PulledImage> {
     let Some(cb) = progress else {
-        return pull_from_registry_with_events(
-            store,
-            reference,
-            creds_override,
-            requested_arch,
-            None,
-        );
+        return pull_image_with_events(store, reference, creds_override, requested_arch, None);
     };
     // Rebuilds the old aggregate semantics from the events: `total` counts
     // every real layer (Queued + AlreadyExists are emitted for all of them,
@@ -2351,13 +2345,29 @@ pub fn pull_from_registry_with_creds_full(
         // A pull never uploads.
         PullEvent::Uploading { .. } => {}
     };
-    pull_from_registry_with_events(
+    pull_image_with_events(
         store,
         reference,
         creds_override,
         requested_arch,
         Some(&adapter),
     )
+}
+
+/// [`pull_image_with_creds_full`] for a caller that wants only the stored image.
+///
+/// A caller that ADMITS what it pulled wants the other half too: the digest of
+/// the manifest the pull read. Asking the tag again — which is what the check
+/// did without it — can be answered with a manifest the pull never delivered.
+pub fn pull_from_registry_with_creds_full(
+    store: &ImageStore,
+    reference: &str,
+    creds_override: Option<(String, String)>,
+    requested_arch: Option<&str>,
+    progress: Option<PullProgressCb>,
+) -> Result<Image> {
+    pull_image_with_creds_full(store, reference, creds_override, requested_arch, progress)
+        .map(|pulled| pulled.image)
 }
 
 /// The pull itself, reporting per-layer [`PullEvent`]s — what `delonix image

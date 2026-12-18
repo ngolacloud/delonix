@@ -53,7 +53,7 @@ use delonix_compute::Container;
 use delonix_host::peer_cred::peer_uid;
 use delonix_model::records::Status;
 use delonix_model::{Error, Result};
-use delonix_oci::registry::pull_from_registry_with_creds_full;
+use delonix_oci::registry::pull_image_with_creds_full;
 use delonix_oci::ImageStore;
 use delonix_state::Store;
 
@@ -1115,7 +1115,7 @@ async fn handle(
 }
 
 /// Decodes the `X-Registry-Auth` header (base64 JSON `AuthConfig`) into the
-/// `(username, password)` pair `pull_from_registry_with_creds_full` accepts.
+/// `(username, password)` pair `pull_image_with_creds_full` accepts.
 /// Docker also allows an `identitytoken`-only form (OAuth-style registries);
 /// unsupported here — this engine's own auth store only ever holds a
 /// username/password pair (`delonix login`), so there is nothing to fall
@@ -1141,7 +1141,7 @@ fn parse_registry_auth(header: &str) -> Option<(String, String)> {
 /// the client wait one HTTP round-trip for however long a multi-hundred-MB
 /// pull takes.
 ///
-/// Delegates to the SAME `pull_from_registry_with_creds_full` the CLI's
+/// Delegates to the SAME `pull_image_with_creds_full` the CLI's
 /// `image pull` uses — zero duplicated pull/verification logic (digest
 /// checks, credential lookup, multi-arch resolution all come for free). Only
 /// the PRESENTATION differs: this handler turns the engine's
@@ -1208,12 +1208,17 @@ async fn handle_images_create(
                 emit(json!({"status": "Downloading", "progressDetail": detail, "id": id}));
             };
 
-        let pulled =
-            pull_from_registry_with_creds_full(&images, &reference, creds, None, Some(&progress))
-                .map_err(delonix_model::Error::from)
-                .and_then(|img| {
-                    super::scan::admit_pulled_unattended(&images, &reference, &img).map(|()| img)
-                });
+        let pulled = pull_image_with_creds_full(&images, &reference, creds, None, Some(&progress))
+            .map_err(delonix_model::Error::from)
+            .and_then(|p| {
+                super::scan::admit_pulled_unattended(
+                    &images,
+                    &reference,
+                    &p.manifest_digest,
+                    &p.image,
+                )
+                .map(|()| p.image)
+            });
         match pulled {
             Ok(img) => {
                 emit(json!({"status": format!("Digest: {}", img.id)}));

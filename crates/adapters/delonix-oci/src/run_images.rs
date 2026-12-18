@@ -31,7 +31,12 @@ pub struct HostImages<'a> {
     /// `DELONIX_SCAN_ON_PULL` and `DELONIX_TRUST_POLICY` altogether, measured on
     /// 2026-12-10: `DELONIX_SCAN_ON_PULL=bogus delonix run alpine:3.24 true`
     /// pulled and ran, while `image pull` refused the same value.
-    pub admit: &'a dyn Fn(&str, &Image) -> Result<()>,
+    /// Takes the reference, the digest of the manifest the pull READ
+    /// (`PulledImage::manifest_digest`) and the stored image. The digest is a
+    /// parameter and not something the hook re-reads, because re-reading is the
+    /// defect: a signature check that resolves the tag a second time can be
+    /// answered with a manifest the pull never delivered.
+    pub admit: &'a dyn Fn(&str, &str, &Image) -> Result<()>,
     /// Wraps the unpacking of a new rootfs (e.g. in a progress line).
     pub unpacking: &'a UnpackFn<'a>,
     /// Words a `--user` the image cannot satisfy as an error.
@@ -48,15 +53,17 @@ impl delonix_compute::ports::WorkloadImages for HostImages<'_> {
             return Ok(img);
         }
         (self.announce_pull)(reference);
-        let img = crate::registry::pull_from_registry_with_events(
+        // `pull_image_with_events`, not `pull_from_registry_with_events`: the
+        // latter drops the manifest digest, and the admission below needs it.
+        let pulled = crate::registry::pull_image_with_events(
             self.store,
             reference,
             None,
             None,
             self.pull_events,
         )?;
-        (self.admit)(reference, &img)?;
-        Ok(img)
+        (self.admit)(reference, &pulled.manifest_digest, &pulled.image)?;
+        Ok(pulled.image)
     }
 
     fn config(&self, img: &Image) -> ImageConfig {
