@@ -1,9 +1,11 @@
 # ADR-0124: Telemetry from a source to a destination — one collector the engine runs, destinations named by kind, the app born wired
 
-- **Status:** Proposed (2026-12-10) — nothing built. **D1 is decided: the owner chose the new
-  Kind on 2026-12-18** (see D1 below). **D7 is still open, and deliberately so:** whether Graylog
-  sits in the default local stack depends on the memory figure phase 1 is there to measure, and
-  asking for it before that measurement would be asking for a guess.
+- **Status:** **Accepted** (2026-12-18, by the owner) — both of the owner's decisions were made
+  the same day, each with its evidence: **D1**, the new `kind: Telemetry` (see D1), and **D7**,
+  Graylog behind `--with graylog` and out of the default stack, decided with phase 1's measured
+  figure in hand (see D7). **Nothing is built yet.** Phase 1 is partly measured: the Graylog
+  memory cost and the three pinned digests are in; the OTLP inputs of Loki and Graylog, the D5
+  canary and the Prometheus/Grafana versions are not. Phases 2-5 are free to be built.
 - **Date:** 2026-12-10
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0040 P3 (the engine's own observability: `delonix-telemetry`, OTLP spans,
@@ -147,10 +149,37 @@ delonix telemetry stack up      # Prometheus, Loki and Grafana; the destinations
 ```
 
 Pinned images, Grafana with the Prometheus and Loki data sources provisioned, and a `Telemetry`
-document pointing at them, so `telemetry probe` is green on a fresh machine. **Graylog** needs
-OpenSearch and MongoDB next to it; its memory cost on this class of laptop is to be measured in
-phase 1, and the owner decides whether it is in the default stack or behind
-`--with graylog`.
+document pointing at them, so `telemetry probe` is green on a fresh machine.
+
+**Decided by the owner, 2026-12-18: Graylog stays OUT of the default stack, behind
+`--with graylog`.** It was decided with phase 1's figure in hand, not before it.
+
+What phase 1 measured, on 2026-12-18, in a disposable VM the engine itself created (4 vCPU /
+8 GiB, Docker 29.1.3, load **0.01** inside it against 17 on the host), reading
+`memory.current` on each container's own cgroup leaf after five minutes at rest:
+
+| component | cgroup leaf |
+|---|---|
+| `graylog/graylog:6.1` | **908 MiB** |
+| `opensearchproject/opensearch:2.19.1` | **1,472 MiB** |
+| `mongo:7.0` | **101 MiB** |
+| **total** | **2,481 MiB (2.42 GiB)** |
+
+Cross-checked against the system: 390 MiB in use before any container, 2,926 MiB after — a
+delta of 2,536 MiB, which the cgroup figures plus the runtime account for. Graylog answered
+`/api` after 90 s and grew only 41 MiB between answering and the five-minute reading, so this
+is a settled number and not one taken mid-startup. Images: 1.72 GB for the three.
+
+**And the figure carries a condition.** OpenSearch ran with a fixed 1 GiB heap
+(`-Xms1g -Xmx1g`). Left alone, its JVM sizes itself from the RAM it can see, so on a 16 GB
+laptop OpenSearch alone would reserve several GiB. 2.42 GiB is the best configured case, not
+what a naive `run` costs. So when `--with graylog` is implemented in phase 5, it pins the heap
+explicitly; shipping it without that would make the opt-in cost far more than this table says.
+
+Measured proof: `.handoffs/delonix/adr-0124-phase1/graylog-memory-20261218.log`, with the
+script that produced it beside it. **Still unmeasured from phase 1:** the OTLP inputs of Loki
+and Graylog, the D5 canary read back from each destination, and the Prometheus and Grafana
+versions.
 
 ## Consequences
 
