@@ -3806,6 +3806,134 @@ pub fn pull_oci_artifact_layers_to_files(
     ))
 }
 
+/// One blob a manifest names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteBlob {
+    pub media_type: String,
+    /// `sha256:<hex>`.
+    pub digest: String,
+    pub size: u64,
+}
+
+/// A manifest read once, kept with the connection that read it, so every blob
+/// fetched afterwards belongs to that manifest and not to whatever the tag
+/// names a moment later (ADR-0126 D2: a layered VM image is decided by its
+/// config before any layer moves).
+pub struct ArtifactSession {
+    c: Client,
+    /// `sha256:<hex>` of the manifest's bytes: what cosign signs.
+    pub manifest_digest: String,
+    /// The source, pinned to [`Self::manifest_digest`].
+    pub pinned: String,
+    pub artifact_type: Option<String>,
+    pub config: RemoteBlob,
+    pub layers: Vec<RemoteBlob>,
+    pub annotations: BTreeMap<String, String>,
+}
+
+/// Reads the manifest `source` names (one GET, no blob).
+pub fn open_artifact(root: &std::path::Path, source: &str) -> Result<ArtifactSession> {
+    let (host, repo, refr) = parse_reference(source);
+    let creds = crate::auth::lookup(root, &host);
+    let cache = anonymous_cache(root, &creds);
+    let mut c = Client {
+        http: transfer_client()?,
+        host,
+        repo,
+        token: None,
+        creds,
+        mount_from: None,
+        token_cache: cache,
+        token_from_cache: false,
+        upload_chunk: UPLOAD_CHUNK,
+        chunked: false,
+    };
+    let url = c.manifest_url(&refr);
+    let bytes = read_capped(
+        c.fetch(&url, "application/vnd.oci.image.manifest.v1+json")?,
+        MAX_MANIFEST_BYTES,
+        "manifest",
+    )?;
+    verify_manifest_digest(&refr, &bytes)?;
+    let manifest_digest = format!("sha256:{}", sha256_hex(&bytes));
+    let manifest: ImageManifest = serde_json::from_slice(&bytes)
+        .map_err(|e| Error::Registry(format!("invalid artifact manifest: {e}")))?;
+    let blob = |d: &Descriptor| RemoteBlob {
+        media_type: d.media_type().to_string(),
+        digest: d.digest().to_string(),
+        size: d.size(),
+    };
+    let pinned = format!("{}/{}@{manifest_digest}", c.host, c.repo);
+    Ok(ArtifactSession {
+        manifest_digest,
+        pinned,
+        artifact_type: manifest.artifact_type().as_ref().map(|t| t.to_string()),
+        config: blob(manifest.config()),
+        layers: manifest.layers().iter().map(blob).collect(),
+        annotations: manifest
+            .annotations()
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        c,
+    })
+}
+
+impl ArtifactSession {
+    /// A small blob (a config), held in memory and checked against its digest.
+    pub fn small_blob(&mut self, b: &RemoteBlob, max: u64) -> Result<Vec<u8>> {
+        if b.size > max {
+            return Err(Error::Registry(format!(
+                "{} is {} bytes, more than the {max} a {} may be",
+                b.digest, b.size, b.media_type
+            )));
+        }
+        let bytes = self.c.blob_with_progress_capped(&b.digest, None, max)?;
+        let got = format!("sha256:{}", sha256_hex(&bytes));
+        if got != b.digest {
+            return Err(Error::Registry(format!(
+                "the blob {} arrived as {got}",
+                b.digest
+            )));
+        }
+        Ok(bytes)
+    }
+
+    /// Each blob into its file, with the resume, check and rename of
+    /// [`pull_oci_artifact_to_file`]. A file that already holds its blob is
+    /// announced [`PullEvent::AlreadyExists`] and not downloaded; the others
+    /// are announced [`PullEvent::Queued`] first, all of them, so the renderer
+    /// lays the block out once. Returns, per blob, whether it was downloaded.
+    pub fn pull_to_files(
+        &mut self,
+        wanted: &[(&RemoteBlob, &std::path::Path)],
+        events: Option<PullEventCb>,
+    ) -> Result<Vec<bool>> {
+        let mut present = Vec::with_capacity(wanted.len());
+        for (b, path) in wanted {
+            let here = blob_already_at(path, &b.digest, b.size)?;
+            if let Some(cb) = events {
+                cb(if here {
+                    PullEvent::AlreadyExists { digest: &b.digest }
+                } else {
+                    PullEvent::Queued {
+                        digest: &b.digest,
+                        size: b.size,
+                    }
+                });
+            }
+            present.push(here);
+        }
+        let mut downloaded = Vec::with_capacity(wanted.len());
+        for ((b, path), here) in wanted.iter().zip(present) {
+            let (_, _, d) = pull_layer_to_file(&mut self.c, &b.digest, b.size, path, here, events)?;
+            downloaded.push(d);
+        }
+        Ok(downloaded)
+    }
+}
+
 /// The hex of an artifact layer's digest, refused unless it is a sha256 —
 /// the digest names the partial file, so it is checked before any path is
 /// built from it.
@@ -5545,6 +5673,94 @@ mod tests {
             layers,
             [(L.to_string(), digest(&base)), (L.to_string(), digest(&b))]
         );
+    }
+
+    /// The pull side of a layered VM image (ADR-0126 D2): the manifest is read
+    /// once, its config is fetched and checked, and the layers go into their
+    /// files, the one already on disk announced as there and not fetched.
+    /// Everything afterwards comes from the manifest read first, even when the
+    /// tag moves in between.
+    #[test]
+    fn a_layered_vm_image_is_read_by_its_manifest_and_pulls_only_what_is_missing() {
+        use super::PullEvent;
+        let (port, _gets, _h) = serve_anon_registry();
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (base, own) = (dir.join("base.tgz"), dir.join("own.tgz"));
+        std::fs::write(&base, vec![7u8; 90_000]).unwrap();
+        std::fs::write(&own, b"own-layer").unwrap();
+        let digest =
+            |p: &std::path::Path| format!("sha256:{}", sha256_hex(&std::fs::read(p).unwrap()));
+        const L: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
+        const C: &str = "application/vnd.delonix.vmimage.v2.config+json";
+        const T: &str = "application/vnd.delonix.vmimage.v2";
+        let source = format!("127.0.0.1:{port}/vm:x");
+        let push = |config: &[u8]| {
+            crate::registry::push_oci_artifact_files_with_config(
+                dir,
+                &source,
+                T,
+                C,
+                config,
+                &[(L, base.as_path()), (L, own.as_path())],
+                &Default::default(),
+                None,
+            )
+            .unwrap()
+        };
+        let first = push(br#"{"v":1}"#);
+        let mut s = super::open_artifact(dir, &source).unwrap();
+        assert_eq!(s.artifact_type.as_deref(), Some(T));
+        assert_eq!(s.config.media_type, C);
+        assert!(
+            s.pinned.ends_with(&format!("@{}", s.manifest_digest)),
+            "{}",
+            s.pinned
+        );
+        assert_eq!(
+            first, s.manifest_digest,
+            "the push names the manifest the pull reads"
+        );
+        // The tag moves to another config: the session still reads the first.
+        push(br#"{"v":2}"#);
+        let config = s.config.clone();
+        assert_eq!(s.small_blob(&config, 1024).unwrap(), br#"{"v":1}"#);
+        assert!(
+            s.small_blob(&config, 3).is_err(),
+            "a config past its ceiling"
+        );
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::copy(&base, out.join("base")).unwrap();
+        let log = std::sync::Mutex::new(Vec::new());
+        let cb = |ev: PullEvent<'_>| {
+            let e = match ev {
+                PullEvent::Queued { digest, .. } => format!("queued {digest}"),
+                PullEvent::AlreadyExists { digest } => format!("exists {digest}"),
+                _ => return,
+            };
+            log.lock().unwrap().push(e);
+        };
+        let layers = s.layers.clone();
+        let (pb, po) = (out.join("base"), out.join("own"));
+        let got = s
+            .pull_to_files(
+                &[(&layers[0], pb.as_path()), (&layers[1], po.as_path())],
+                Some(&cb),
+            )
+            .unwrap();
+        assert_eq!(got, [false, true]);
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                format!("exists {}", digest(&base)),
+                format!("queued {}", digest(&own))
+            ]
+        );
+        assert_eq!(std::fs::read(&po).unwrap(), b"own-layer");
+        // The pinned reference reads the same manifest.
+        let again = super::open_artifact(dir, &s.pinned).unwrap();
+        assert_eq!(again.manifest_digest, s.manifest_digest);
     }
 
     /// `vm image pull`/`push` draw one line per layer of the artifact, so the

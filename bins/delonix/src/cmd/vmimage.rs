@@ -26,8 +26,8 @@ use super::util::state_root;
 const VM_IMAGE_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.qcow2";
 /// The kernel and initrd of a direct-boot image (ADR-0103 P3): two more layers
 /// of the same artifact, after the qcow2.
-const VM_IMAGE_KERNEL_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.kernel";
-const VM_IMAGE_INITRD_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.initrd";
+pub(crate) const VM_IMAGE_KERNEL_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.kernel";
+pub(crate) const VM_IMAGE_INITRD_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.initrd";
 /// The layered format (ADR-0126 D1): the artifact type, and its config's media
 /// type. The layers themselves are ordinary OCI layers.
 pub(crate) const VM_IMAGE_V2_ARTIFACT_TYPE: &str = "application/vnd.delonix.vmimage.v2";
@@ -688,8 +688,10 @@ fn cmd_rm_at(
                 }
             }
         }
-        // The exported layers (`--layered`) go too: they describe this disk.
+        // The exported or pulled layers go too: they describe this disk. So
+        // does what an interrupted layered pull left to resume from.
         let layers = store.layers_dir(&img.name);
+        let _ = std::fs::remove_dir_all(format!("{}.pull", layers.display()));
         if let Err(e) = std::fs::remove_dir_all(&layers) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 super::output::warn(&super::po::tf(
@@ -2698,6 +2700,42 @@ pub(crate) fn cmd_convert(
     Ok(())
 }
 
+impl VmImage {
+    /// The record of an image `vm image pull` brought from `source`, before
+    /// its manifest's annotations are applied. `digest` is the single-disk
+    /// blob's, or a layered image's manifest's (ADR-0126 D2): what a pull of
+    /// the same digest compares against.
+    pub(crate) fn pulled(name: &str, source: &str, digest: &str, size: u64) -> Self {
+        VmImage {
+            name: name.to_string(),
+            tag: source.to_string(),
+            digest: digest.to_string(),
+            size,
+            ubuntu_release: None,
+            k8s_version: None,
+            created_unix: now_unix(),
+            kernel_version: None,
+            distro: None,
+            // The OCI artifact carries no build metadata: the annotations
+            // fill in what the publisher set.
+            default_vcpus: None,
+            default_memory: None,
+            default_backend: None,
+            // Filled in from the manifest annotations when the publisher set
+            // them. Left `None` (= assume cloud-init, the historical
+            // behaviour) for an artifact that carries no annotations.
+            cloud_init: None,
+            // The OCI artifact / imported disk carry no inventory and no
+            // provenance — the same known gap as `kernel_version`.
+            packages: None,
+            packages_sha256: None,
+            built_by: None,
+            base_sha256: None,
+            boot: None,
+        }
+    }
+}
+
 pub(crate) fn cmd_pull(
     store: &VmImageStore,
     source: &str,
@@ -2712,9 +2750,18 @@ pub(crate) fn cmd_pull(
     // line it replaces carried the whole source reference, wrapped on an
     // ordinary terminal, and stacked a new row on every repaint. Draws only
     // on a tty, throttled by the renderer (see `output::PullRenderer`).
+    let name = name.unwrap_or_else(|| source.rsplit('/').next().unwrap_or(source).to_string());
+    // The manifest decides the format (ADR-0126 D4): a v2 config is a layered
+    // image, assembled here; anything else is the single disk. Everything
+    // after this reads the manifest read now, pinned by its digest.
+    let session = delonix_oci::registry::open_artifact(&state_root(), source)?;
+    if session.config.media_type == VM_IMAGE_V2_CONFIG_MEDIA_TYPE {
+        return super::vmimage_layered::pull(store, session, source, &name, verify);
+    }
+    let pinned = session.pinned.clone();
+    drop(session);
     let renderer = super::output::PullRenderer::new();
     let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
-    let name = name.unwrap_or_else(|| source.rsplit('/').next().unwrap_or(source).to_string());
     // Straight to the image's final path through a verified, resumable
     // partial: the blob used to be held whole in memory, hashed twice, and
     // written in place — a crash mid-write left a truncated qcow2 behind.
@@ -2723,7 +2770,7 @@ pub(crate) fn cmd_pull(
     // The kernel and initrd come from the SAME manifest as the qcow2.
     let pulled = delonix_oci::registry::pull_oci_artifact_layers_to_files(
         &state_root(),
-        source,
+        &pinned,
         &store.qcow2_path(&name),
         &[
             (VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()),
@@ -2790,33 +2837,7 @@ pub(crate) fn cmd_pull(
         }
         Some(_) => {}
     }
-    let img = VmImage {
-        name: name.clone(),
-        tag: source.to_string(),
-        digest: pulled.digest,
-        size: pulled.size,
-        ubuntu_release: None,
-        k8s_version: None,
-        created_unix: now_unix(),
-        kernel_version: None,
-        distro: None,
-        // The OCI artifact only carries the qcow2 blob, not build metadata —
-        // same known gap as `ubuntu_release`/`k8s_version` above.
-        default_vcpus: None,
-        default_memory: None,
-        default_backend: None,
-        // Filled in below from the manifest annotations when the publisher
-        // set them. Left `None` (= assume cloud-init, the historical
-        // behaviour) for an artifact that carries no annotations.
-        cloud_init: None,
-        // The OCI artifact / imported disk carry no inventory and no
-        // provenance — the same known gap as `kernel_version`.
-        packages: None,
-        packages_sha256: None,
-        built_by: None,
-        base_sha256: None,
-        boot: None,
-    };
+    let img = VmImage::pulled(&name, source, &pulled.digest, pulled.size);
     let mut img = apply_pulled_annotations(img, &annotations);
     img.boot = boot;
     store.save(&img)?;
@@ -2832,7 +2853,7 @@ pub(crate) fn cmd_pull(
 /// the annotations name one — each with the sha256 the annotations name (the
 /// registry already verified each layer against the manifest; this ties the
 /// manifest's layers to the boot it declares).
-fn pulled_boot(
+pub(crate) fn pulled_boot(
     annotations: &std::collections::BTreeMap<String, String>,
     extras: &[Option<delonix_oci::registry::PulledLayer>],
 ) -> Result<Option<ImageBoot>> {
@@ -7181,16 +7202,31 @@ pub(crate) fn tool_on_path_in(search: &std::ffi::OsStr, bin: &str) -> bool {
 
 /// The refusal for a build whose host lacks tools it is going to run: every
 /// missing tool named at once, and each install command once.
-pub(crate) fn missing_tools_error(missing: &[&str], fam: Family) -> Error {
+/// Who needs the tools, for the sentence that names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Needs {
+    Build,
+    /// `vm image pull` of a layered image (ADR-0126 D2), which assembles the
+    /// disk on this host.
+    Pull,
+}
+
+pub(crate) fn missing_tools_error_for(missing: &[&str], fam: Family, who: Needs) -> Error {
     let names = missing
         .iter()
         .map(|b| format!("`{b}`"))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut msg = super::po::tf(
-        "this build needs {tools}, which this host does not have — nothing was downloaded.",
-        &[("tools", &names)],
-    );
+    let mut msg = match who {
+        Needs::Build => super::po::tf(
+            "this build needs {tools}, which this host does not have — nothing was downloaded.",
+            &[("tools", &names)],
+        ),
+        Needs::Pull => super::po::tf(
+            "this image is assembled on this host and needs {tools}, which this host does not have — nothing was downloaded.",
+            &[("tools", &names)],
+        ),
+    };
     let mut hints: Vec<String> = Vec::new();
     for b in missing {
         if let Some((deb, rpm, arch)) = tool_package(b) {
@@ -7214,6 +7250,10 @@ pub(crate) fn missing_tools_error(missing: &[&str], fam: Family) -> Error {
 /// all). The tools a build tolerates losing (`virt-sparsify`, the footprint's
 /// `virt-cat` without a `BUDGET`) are not asked for.
 pub(crate) fn refuse_missing_tools(tools: &[&str]) -> Result<()> {
+    refuse_missing_tools_for(tools, Needs::Build)
+}
+
+pub(crate) fn refuse_missing_tools_for(tools: &[&str], who: Needs) -> Result<()> {
     // The sbin directories too: a user's `PATH` on Debian has none, and
     // `sfdisk`, `mkfs.ext4` and `debugfs` live there. The scripts that run
     // them add the same directories.
@@ -7227,7 +7267,7 @@ pub(crate) fn refuse_missing_tools(tools: &[&str]) -> Result<()> {
     if missing.is_empty() {
         return Ok(());
     }
-    Err(missing_tools_error(&missing, host_family()))
+    Err(missing_tools_error_for(&missing, host_family(), who))
 }
 
 pub(crate) fn host_family() -> Family {
@@ -8025,13 +8065,26 @@ mod tests {
         assert!(!tool_on_path_in(search, "qemu-img"), "absent");
     }
 
+    /// A layered pull refuses the same way, before anything is downloaded,
+    /// and says it is the assembly that needs the tools (ADR-0126 D2).
+    #[test]
+    fn a_layered_pull_without_libguestfs_is_refused_with_69() {
+        let e = missing_tools_error_for(&["virt-customize"], Family::Debian, Needs::Pull);
+        assert_eq!(delonix_model::exitcode::for_error(&e), 69, "{e:?}");
+        let s = e.to_string();
+        assert!(s.contains("assembled on this host"), "{s}");
+        assert!(s.contains("nothing was downloaded"), "{s}");
+        assert!(s.contains("sudo apt install libguestfs-tools"), "{s}");
+    }
+
     /// The refusal names every missing tool and gives each install command
     /// once, and it is an `Unavailable` (rc 69), not an `Invalid`.
     #[test]
     fn the_missing_tools_refusal_names_them_all_and_each_package_once() {
-        let e = missing_tools_error(
+        let e = missing_tools_error_for(
             &["virt-filesystems", "virt-resize", "qemu-img"],
             Family::Debian,
+            Needs::Build,
         );
         assert_eq!(delonix_model::exitcode::for_error(&e), 69, "{e:?}");
         let s = e.to_string();

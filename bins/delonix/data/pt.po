@@ -22535,3 +22535,18 @@ msgstr "Escrever também as camadas do sistema de ficheiros raiz e um config v2 
 
 msgid "Send the layers `vm image build --layered` exported, and the v2 config, instead of the disk (ADR-0126): a layer the registry already holds is not sent. Needs a destination."
 msgstr "Enviar as camadas que o `vm image build --layered` exportou, e o config v2, em vez do disco (ADR-0126): uma camada que o registo já tem não é enviada. Precisa de um destino."
+
+msgid "this image is assembled on this host and needs {tools}, which this host does not have — nothing was downloaded."
+msgstr "esta imagem é montada neste hospedeiro e precisa de {tools}, que este hospedeiro não tem — nada foi descarregado."
+
+msgid "this layered VM image's config is not one this engine assembles: {why}"
+msgstr "o config desta imagem de VM em camadas não é um que este motor saiba montar: {why}"
+
+msgid "a layered VM image is assembled in a user namespace, and this user has no subordinate id range: add one to /etc/subuid and /etc/subgid (`usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`)"
+msgstr "uma imagem de VM em camadas é montada num user namespace, e este utilizador não tem um intervalo de ids subordinados: acrescente um a /etc/subuid e /etc/subgid (`usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`)"
+
+msgid "{name} is already {digest}: nothing to assemble"
+msgstr "{name} já é {digest}: nada a montar"
+
+msgid "applying {n} layers"
+msgstr "a aplicar {n} camadas"
