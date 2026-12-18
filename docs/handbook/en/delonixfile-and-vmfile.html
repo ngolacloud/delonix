@@ -1280,9 +1280,11 @@ BOOT direct
    <code>VmImage</code> metadata record is saved next to it.</li>
 </ol>
 <p>Recorded metadata: <code>digest</code> and <code>size</code>; <code>default_vcpus</code>/<code>default_memory</code>/<code>default_backend</code> from the
-file; <code>cloud_init: true</code>; <code>built_by: "delonix &lt;version&gt;"</code>; <code>distro</code> and <code>kernel_version</code>
-<strong>inherited</strong> only when the final <code>FROM</code> is a local image (a URL gives nothing to inherit, and the
-code refuses to guess).</p>
+file; <code>cloud_init: true</code>; <code>built_by: "delonix &lt;version&gt;"</code>; <code>distro</code>, the release and <code>kernel_version</code>
+<strong>inherited</strong> only when the final <code>FROM</code> is a local image, or a <code>&lt;distro&gt;:&lt;release&gt;</code> built on the
+official base <code>delonix-vm-base:&lt;distro&gt;-&lt;release&gt;</code> (<code>official_base_meta</code>: an appliance <code>FROM
+ubuntu:24.04</code> records <code>ubuntu</code> and <code>24.04</code>, and its push annotates them). A URL, or a build that fell
+back to the distro's cloud image, gives nothing to inherit, and the code refuses to guess.</p>
 <p><code>vm create</code> applies the recorded defaults only where the caller did not decide: <code>--vcpus</code>/<code>--memory</code>
 flags win over <code>VCPUS</code>/<code>MEMORY</code>; for the backend, <code>--backend</code> &gt; the image's <code>HYPERVISOR</code> &gt;
 <code>DELONIX_VM_BACKEND</code> &gt; the node's <code>defaultProvider</code> (providers file, which <code>vm default-backend --set</code>
