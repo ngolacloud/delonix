@@ -1137,10 +1137,10 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <tbody>
 <tr>
 <td><code>DELONIX_BIN</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a>（被 <code>delonix-cri</code>、<code>delonix-mgmt</code>、<code>delonix-mcp</code> 使用）</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a>（被 <code>delonix-cri</code>、<code>delonix-mgmt</code>、<code>delonix-mcp</code> 使用，以及 <code>delonix-sdn</code> 启动网络 holder 时使用）</td>
 <td>某个服务端为了生命周期操作而回调的那个 <code>delonix</code> 可执行文件。</td>
 <td>一个路径。未设置：服务端可执行文件旁边的那个 <code>delonix</code>，然后是 <code>PATH</code> 上的 <code>delonix</code>。</td>
-<td>由 <code>delonix serve …</code> / <code>delonix mcp</code>（<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>）设置为正在运行的 CLI。只有当你直接启动一个服务端二进制文件、并且想让它调用某个特定的 CLI 时，手动设置它才是合理的。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> 和 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> 也会读一个同名的变量，来选择它们要检查的二进制文件（见<a href="build-and-test.html">克隆、构建与测试</a>）。</td>
+<td>由 <code>delonix serve …</code> / <code>delonix mcp</code>（<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>）设置为正在运行的 CLI。只有当你直接启动一个服务端二进制文件、并且想让它调用某个特定的 CLI 时，手动设置它才是合理的；<strong>或者当你要测试的引擎构建不叫 <code>delonix</code> 时</strong>：这种情况下 holder 来自 <code>cli_bin</code>，所以没有这个变量就会用已安装的 <code>delonix</code>，那是另一个构建。<code>delonix-sdn</code> 在替换时会同时给出两个路径的警告（<code>infra.<wbr>rs:engine_exe_from</code>）。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> 和 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> 也会读一个同名的变量，来选择它们要检查的二进制文件（见<a href="build-and-test.html">克隆、构建与测试</a>）。</td>
 </tr>
 <tr>
 <td><code>DELONIX_DISPATCH_VERSION</code></td>
