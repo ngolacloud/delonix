@@ -353,63 +353,63 @@ cli	container create	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-
 node-api	DeleteApp	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
 node-api	GetApp	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
 node-api	ListApps	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
-node-api	ApplyStack	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	BuildImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	ApplyStack	B	registada no router em service.rs:1684 (StackService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	BuildImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	CancelOperation	C	implementada mas por desenho nunca cancela (DX-5002); so componente
-node-api	ConnectContainer	D	registada no router e devolve service.rs:unserved (UNIMPLEMENTED)
+node-api	ConnectContainer	C	registada no router em service.rs:1652 (NetworkService) e implementada; exercitada pela suite por omissao em grpc_list_providers.rs:208, grpc_list_providers.rs:214, nunca contra um no real
 node-api	Console	D	registada no router e devolve service.rs:unserved (UNIMPLEMENTED)
-node-api	CreateContainer	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	CreateContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs, live_container_update.rs, live_watch_generation.rs)
 node-api	CreateNetwork	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	CreatePod	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	CreatePod	C	registada no router em service.rs:1680 (PodService) e implementada; exercitada pela suite por omissao em grpc_list_providers.rs:229, nunca contra um no real
 node-api	CreateSnapshot	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	CreateVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	CreateVolume	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	DeleteContainer	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	DeleteImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	DeleteContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs, live_container_update.rs, live_watch_generation.rs)
+node-api	DeleteImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	DeleteNetwork	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	DeletePod	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	DeletePod	C	registada no router em service.rs:1680 (PodService) e implementada; exercitada pela suite por omissao em grpc_list_providers.rs:234, nunca contra um no real
 node-api	DeleteSnapshot	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	DeleteVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	DeleteVolume	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	DestroyStack	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	DisconnectContainer	D	registada no router e devolve service.rs:unserved (UNIMPLEMENTED)
-node-api	Exec	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	DestroyStack	B	registada no router em service.rs:1684 (StackService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	DisconnectContainer	B	registada no router em service.rs:1652 (NetworkService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	Exec	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs, live_pod_mounts.rs)
 node-api	GetApiRoot	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	GetCapacity	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	GetContainer	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	GetContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs, live_container_update.rs)
 node-api	GetHealth	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	GetImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	GetImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	GetNetwork	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	GetNodeInfo	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	GetOperation	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	GetPod	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	GetPod	B	registada no router em service.rs:1680 (PodService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	GetVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	GetVolume	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	KillContainer	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	ListContainers	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	ListImages	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	KillContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_watch_generation.rs)
+node-api	ListContainers	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	ListImages	C	registada no router em service.rs:1676 (ImageService) e implementada; exercitada pela suite por omissao em mod.rs:426, nunca contra um no real
 node-api	ListNetworks	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	ListOperations	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	ListPods	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	ListPods	B	registada no router em service.rs:1680 (PodService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	ListProviders	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	ListSnapshots	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	ListVirtualMachines	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	ListVolumes	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	Logs	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	Logs	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	PauseVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
-node-api	PlanStack	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	PullImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	PushImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	PlanStack	B	registada no router em service.rs:1684 (StackService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	PullImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	PushImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	RestoreSnapshot	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	ResumeVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
-node-api	ScanImage	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	StartContainer	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	ScanImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	StartContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	StartVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
-node-api	Stats	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	StopContainer	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	Stats	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
+node-api	StopContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	StopVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
-node-api	UpdateContainer	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
-node-api	WaitContainer	D	servico inteiro declarado e nao registado em service.rs:router() — decisao do dono 2026-10-18: implementar
+node-api	UpdateContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_update.rs, live_watch_generation.rs)
+node-api	WaitContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	WatchEvents	C	stream gRPC em componente; REST responde 501; recusa de namespace nao implementada
 node-api	WatchOperation	C	componente so no caminho negativo; REST 501 streams_over_grpc_only
 mgmt-api	/_ping	C	so componente via Router::oneshot com bin=/bin/false — nenhum caminho de sucesso de shell-out testado

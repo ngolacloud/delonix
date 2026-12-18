@@ -91,6 +91,7 @@ BASELINE = REPO / "scripts" / "folhas_baseline.json"
 CLI_BASELINE = REPO / "scripts" / "cli_baseline.tsv"
 CLI_TRACE = REPO / "scripts" / "cli_exec_trace.tsv"
 NODE_PROTO_DIR = REPO / "proto" / "delonix" / "node" / "v1"
+NODE_SERVICE_RS = REPO / "crates" / "interfaces" / "delonix-node-api" / "src" / "service.rs"
 MGMT_SRC = REPO / "crates" / "interfaces" / "delonix-mgmt" / "src" / "lib.rs"
 MCP_SRC = REPO / "crates" / "interfaces" / "delonix-mcp" / "src" / "lib.rs"
 CRI_PROTO = REPO / "crates" / "interfaces" / "delonix-cri" / "proto" / "api.proto"
@@ -154,6 +155,54 @@ def node_rpcs() -> list[str]:
     for p in protos:
         names.update(proto_rpcs(p))
     return sorted(names)
+
+
+def node_rpc_service() -> dict[str, str]:
+    """`rpc <Name>` -> the `service <Name>` that declares it, from the protos."""
+    out: dict[str, str] = {}
+    for proto in sorted(NODE_PROTO_DIR.glob("*.proto")):
+        current = ""
+        for line in _read(proto).splitlines():
+            svc = re.match(r"\s*service\s+(\w+)", line)
+            if svc:
+                current = svc.group(1)
+                continue
+            rpc = re.match(r"\s*rpc\s+(\w+)", line)
+            if rpc and current:
+                out[rpc.group(1)] = current
+    return out
+
+
+def node_registered_services() -> dict[str, int]:
+    """The services `service.rs:router_with()` registers -> the line that does it.
+
+    Derived, like `cli_executed()`, and for the same reason: for YEARS 29
+    node-api rows said "serviço inteiro declarado e nao registado em
+    service.rs:router()" while the router registered every one of them. The
+    denominator was derived and the CLASS was not, so the drift was invisible
+    (measured 2026-12-18; the rows were class D, and class D is what the
+    inventory calls "the biggest open decision").
+    """
+    out: dict[str, int] = {}
+    for n, line in enumerate(_read(NODE_SERVICE_RS).splitlines(), 1):
+        m = re.search(r"(\w+)ServiceServer::<\w+>::NAME", line)
+        if m:
+            out[f"{m.group(1)}Service"] = n
+    return out
+
+
+def node_unserved_rpcs() -> set[str]:
+    """The RPCs whose handler answers `unserved(...)`: the honest class D.
+
+    Matched on the handler body, not on a list: a method that stops returning
+    `unserved` must stop being D, and one that starts must become D.
+    """
+    src = _read(NODE_SERVICE_RS)
+    out: set[str] = set()
+    for m in re.finditer(r"async fn (\w+)\((?:.|\n)*?\n    \}", src):
+        if "unserved(" in m.group(0):
+            out.add(m.group(1))
+    return out
 
 
 def mgmt_routes() -> list[str]:
@@ -288,6 +337,9 @@ def evaluate() -> tuple[dict[str, dict], list[str]]:
     rows, failures = read_table()
     derived = {name: fn() for name, fn in SURFACES.items()}
     executed = cli_executed()
+    node_service = node_rpc_service()
+    node_registered = node_registered_services()
+    node_unserved = node_unserved_rpcs()
     per_surface: dict[str, dict] = {}
 
     for surface, leaves in derived.items():
@@ -327,6 +379,27 @@ def evaluate() -> tuple[dict[str, dict], list[str]]:
                     failures.append(
                         f"cli: {leaf!r} IS recorded executed in the trace but the "
                         f"table calls it class {cls} — promote it to A"
+                    )
+
+            # The node-api's class is cross-checked against the SOURCE, the
+            # way the CLI's class A is cross-checked against the trace.
+            if surface == "node-api":
+                service = node_service.get(leaf, "")
+                at = node_registered.get(service)
+                claims_absent = re.search(
+                    r"nao registad|não registad|not registered", evidence
+                )
+                if at and claims_absent:
+                    failures.append(
+                        f"node-api: {leaf!r} says {service} is not registered, but "
+                        f"service.rs:{at} registers it — re-measure the row"
+                    )
+                snake = re.sub(r"(?<!^)(?=[A-Z])", "_", leaf).lower()
+                if cls == "D" and at and snake not in node_unserved:
+                    failures.append(
+                        f"node-api: {leaf!r} is class D, yet {service} is registered "
+                        f"(service.rs:{at}) and its handler does not answer "
+                        f"`unserved` — class D is for UNIMPLEMENTED or a named defect"
                     )
 
             if not evidence or evidence == "-":
