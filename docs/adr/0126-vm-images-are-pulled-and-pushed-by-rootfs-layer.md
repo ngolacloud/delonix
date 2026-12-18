@@ -1,6 +1,10 @@
 # ADR-0126: A VM image is pulled and pushed by root-filesystem layer, and the disk is assembled where it lands
 
-- **Status:** Accepted (2026-12-11, by the owner) — design only, nothing built of THIS ADR.
+- **Status:** Accepted (2026-12-11, by the owner). **D-P1 built (2026-12-18):** `vm image build
+  --layered` exports a `FROM scratch` last stage's layers and the v2 config, and
+  `vm image push --layered` sends only what the registry lacks. Measured against a local
+  registry, a second push of one image sent no blob, and a second image on the same base sent its
+  own 4 layers (7.6 MiB of 333.6 MiB). D-P2 (pull) and D-P3 (CI) are still to do.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
   are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
   either» was true when written and is not true now.

@@ -944,6 +944,9 @@ pub(crate) struct BuildOpts {
     /// Stack a `FROM scratch` stage's cached layers (ADR-0113); `--no-cache`
     /// runs every line again.
     pub(crate) use_cache: bool,
+    /// Export the last stage's layers and v2 config beside the disk
+    /// (`--layered`, ADR-0126 D1). Only a `FROM scratch` last stage has layers.
+    pub(crate) layered: bool,
 }
 
 impl BuildOpts {
@@ -954,8 +957,20 @@ impl BuildOpts {
             network,
             verbose: false,
             use_cache: true,
+            layered: false,
         }
     }
+}
+
+/// Copies the files of `from` (no subdirectories: the exported layers are
+/// flat) into a new `to`, when a rename cannot cross filesystems.
+fn copy_dir_flat(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        std::fs::copy(e.path(), to.join(e.file_name()))?;
+    }
+    Ok(())
 }
 
 /// The build itself, from a recipe that is already parsed — what a `vm.yaml`
@@ -991,7 +1006,18 @@ pub(crate) fn build_parsed_with(
         network,
         verbose,
         use_cache,
+        layered,
     } = opts;
+    // Refused before any disk work, like the other recipe errors: a disk built
+    // through virt-customize is one blob, with no layers to export.
+    if layered && vf.stages.last().is_none_or(|s| s.bootstrap.is_none()) {
+        return Err(Error::Invalid(
+            super::po::t(
+                "--layered exports the layers of a FROM scratch last stage, and this recipe's last stage starts from a disk",
+            )
+            .to_string(),
+        ));
+    }
     // Refused before any disk work: finding out after a multi-GiB flatten
     // that the recipe could never run as asked is a slow way to read an error.
     if !extra.is_empty() && vf.stages.last().is_none_or(|s| s.bootstrap.is_none()) {
@@ -1033,6 +1059,8 @@ pub(crate) fn build_parsed_with(
     // rule, and avoiding a directory that grows with every anonymous stage.
     let mut built = Built::default();
     let total = vf.stages.len();
+    // `--layered`: the last stage's layers, moved into the store with the disk.
+    let layers_out = work_dir.join("layers");
     let mut last: Option<PathBuf> = None;
     // What the final stage measured inside the image — the source of
     // `kernel_version` when the build could read it.
@@ -1131,6 +1159,7 @@ pub(crate) fn build_parsed_with(
                 disk: &disk,
                 use_cache,
                 file_kernel: file_kernel.as_ref().map(|k| k.version.as_str()),
+                layered: (layered && i + 1 == total).then_some(layers_out.as_path()),
             };
             if let Some(f) = super::vmfile_tree::build_stage(&tree, &mut prog)? {
                 measured = Some(f);
@@ -1261,6 +1290,14 @@ pub(crate) fn build_parsed_with(
     // kernel) or no direct boot at all would otherwise carry a stale one.
     for side in [store.kernel_path(tag), store.initrd_path(tag)] {
         let _ = std::fs::remove_file(side);
+    }
+    // Nor the previous build's layers: they describe another disk.
+    let _ = std::fs::remove_dir_all(store.layers_dir(tag));
+    if layered {
+        let to = store.layers_dir(tag);
+        if std::fs::rename(&layers_out, &to).is_err() {
+            copy_dir_flat(&layers_out, &to)?;
+        }
     }
     if let Some(d) = &direct {
         let mut sides = vec![(&d.kernel, store.kernel_path(tag))];

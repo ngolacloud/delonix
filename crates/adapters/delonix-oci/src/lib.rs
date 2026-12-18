@@ -23,6 +23,7 @@ pub mod run_images;
 pub mod save;
 pub mod sign;
 mod token_cache;
+pub mod upper_layer;
 pub mod uring;
 
 pub use buildpack::CnbPlan;

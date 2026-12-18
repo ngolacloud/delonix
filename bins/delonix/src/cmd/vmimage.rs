@@ -28,6 +28,15 @@ const VM_IMAGE_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.qcow2";
 /// of the same artifact, after the qcow2.
 const VM_IMAGE_KERNEL_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.kernel";
 const VM_IMAGE_INITRD_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.initrd";
+/// The layered format (ADR-0126 D1): the artifact type, and its config's media
+/// type. The layers themselves are ordinary OCI layers.
+pub(crate) const VM_IMAGE_V2_ARTIFACT_TYPE: &str = "application/vnd.delonix.vmimage.v2";
+pub(crate) const VM_IMAGE_V2_CONFIG_MEDIA_TYPE: &str =
+    "application/vnd.delonix.vmimage.v2.config+json";
+/// In [`VmImageStore::layers_dir`]: the layers, bottom first.
+pub(crate) const LAYERS_INDEX: &str = "layers.json";
+/// In [`VmImageStore::layers_dir`]: the v2 config, as it is sent.
+pub(crate) const LAYERS_CONFIG: &str = "config.json";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VmImage {
@@ -370,6 +379,14 @@ impl VmImageStore {
         self.root.join(format!("{}.initrd", Self::sanitize(name)))
     }
 
+    /// What a `vm image build --layered` exported beside the disk (ADR-0126
+    /// D1): one gzip'd OCI layer per layer of the root filesystem,
+    /// [`LAYERS_INDEX`] listing them bottom first, and [`LAYERS_CONFIG`], the v2
+    /// config a `vm image push --layered` sends.
+    pub fn layers_dir(&self, name: &str) -> PathBuf {
+        self.root.join(format!("{}.layers", Self::sanitize(name)))
+    }
+
     pub fn base_cache_path(&self, distro: Distro, release: &str) -> PathBuf {
         // `sanitize` (not applied here before — security-audit finding, see
         // AGENTS.md) strips `/` from `release`, preventing
@@ -671,6 +688,20 @@ fn cmd_rm_at(
                 }
             }
         }
+        // The exported layers (`--layered`) go too: they describe this disk.
+        let layers = store.layers_dir(&img.name);
+        if let Err(e) = std::fs::remove_dir_all(&layers) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                super::output::warn(&super::po::tf(
+                    "VM image '{name}': could not remove {path} ({err})",
+                    &[
+                        ("name", name),
+                        ("path", &layers.display().to_string()),
+                        ("err", &e.to_string()),
+                    ],
+                ));
+            }
+        }
         // Bookkeeping last: until this line the image is still listed, which is
         // what makes a failure above recoverable.
         store.remove_meta(&img.name)?;
@@ -741,6 +772,11 @@ pub enum VmImageCmd {
         /// the appliances repo, a Kubernetes golden to the k8s one). Give it
         /// to publish anywhere else.
         target: Option<String>,
+        /// Send the layers `vm image build --layered` exported, and the v2
+        /// config, instead of the disk (ADR-0126): a layer the registry
+        /// already holds is not sent. Needs a destination.
+        #[arg(long)]
+        layered: bool,
     },
     /// Convert a VM disk between `qcow2` and `raw`.
     ///
@@ -899,6 +935,11 @@ pub struct BuildArgs {
     /// vm.yaml builds.
     #[arg(long)]
     pub no_cache: bool,
+    /// Also write the root filesystem's layers and a v2 config beside the
+    /// disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last
+    /// stage is `FROM scratch`.
+    #[arg(long)]
+    pub layered: bool,
     /// Give the guest network access during `RUN` — VMfile builds only.
     /// The golden recipe already decides this with `--offline`.
     #[arg(long)]
@@ -945,7 +986,11 @@ pub fn run(action: VmImageCmd) -> Result<()> {
         VmImageCmd::Rm { names, force } => cmd_rm(&store, &names, force),
         VmImageCmd::Ls { output } => cmd_ls(&store, output),
         VmImageCmd::Describe { names } => cmd_describe(&store, &names),
-        VmImageCmd::Push { name, target } => cmd_push(&store, &name, target.as_deref()),
+        VmImageCmd::Push {
+            name,
+            target,
+            layered,
+        } => cmd_push(&store, &name, target.as_deref(), layered),
         VmImageCmd::Convert {
             source,
             to,
@@ -1013,6 +1058,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 cri_bin,
                 no_compress,
                 no_cache,
+                layered,
                 network,
                 offline,
                 no_k8s,
@@ -1072,6 +1118,11 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     super::output::info(&chosen_build_file_note(chosen, &context));
                 }
             }
+            if layered && vmfile.is_none() {
+                return Err(Error::Invalid(
+                    super::po::t("`--layered` is for VMfile builds").to_string(),
+                ));
+            }
             if let Some(path) = spec_path {
                 return build_spec(
                     &store,
@@ -1099,6 +1150,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     &tag,
                     super::vmfile::BuildOpts {
                         use_cache: !no_cache,
+                        layered,
                         ..super::vmfile::BuildOpts::new(!no_compress, network)
                     },
                 );
@@ -2169,8 +2221,61 @@ pub(crate) fn official_tag_for(img: &VmImage, local_name: &str) -> String {
     }
 }
 
-pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -> Result<()> {
+/// What `vm image build --layered` exported for `name`: the layer files,
+/// bottom first, and the v2 config's bytes. Each file is checked against the
+/// size its index records, so a layer cut short is refused here and not
+/// published under a manifest that names it.
+fn read_layers(store: &VmImageStore, name: &str) -> Result<(Vec<PathBuf>, Vec<u8>)> {
+    let dir = store.layers_dir(name);
+    let missing = || {
+        Error::Invalid(super::po::tf(
+            "{name} has no exported layers: build it with `vm image build --layered`",
+            &[("name", name)],
+        ))
+    };
+    let index = std::fs::read(dir.join(LAYERS_INDEX)).map_err(|_| missing())?;
+    let config = std::fs::read(dir.join(LAYERS_CONFIG)).map_err(|_| missing())?;
+    let packed: Vec<delonix_oci::upper_layer::PackedLayer> =
+        serde_json::from_slice(&index).map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut files = Vec::with_capacity(packed.len());
+    for p in &packed {
+        let f = dir.join(format!("{}.tar.gz", p.digest.trim_start_matches("sha256:")));
+        let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+        if len != p.size {
+            return Err(Error::Invalid(super::po::tf(
+                "{name}: the layer {digest} is not whole ({len} of {size} bytes) — build it again with `--layered`",
+                &[
+                    ("name", name),
+                    ("digest", &p.digest),
+                    ("len", &len.to_string()),
+                    ("size", &p.size.to_string()),
+                ],
+            )));
+        }
+        files.push(f);
+    }
+    Ok((files, config))
+}
+
+pub(crate) fn cmd_push(
+    store: &VmImageStore,
+    name: &str,
+    target: Option<&str>,
+    layered: bool,
+) -> Result<()> {
     let img = store.get(name)?;
+    // The official repositories keep the single-disk format until a pull reads
+    // both (ADR-0126 D4): a layered tag there would be one no `vm image pull`
+    // of today can read.
+    if layered && target.is_none() {
+        return Err(Error::Invalid(
+            super::po::t(
+                "`--layered` needs a destination: the official repositories publish the single-disk format until `vm image pull` reads layers (ADR-0126 D4)",
+            )
+            .to_string(),
+        ));
+    }
+    let layers = layered.then(|| read_layers(store, name)).transpose()?;
     // A direct-boot image's kernel and initrd travel with it — checked first
     // against what the build recorded, so a swapped file is never published.
     let boot_files = direct_boot_files(store, &img)?;
@@ -2221,10 +2326,34 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
         let r = std::sync::Arc::clone(&renderer);
         Some(std::sync::Arc::new(move |ev| r.handle(ev)))
     };
-    let pushed = match &boot_files {
+    let pushed = match (&layers, &boot_files) {
+        // The layered format: the root filesystem's layers, bottom first, then
+        // the kernel and initrd of a direct-boot image, under the v2 config.
+        (Some((files, config)), boot) => {
+            let mut all: Vec<(&str, &Path)> = files
+                .iter()
+                .map(|f| (delonix_oci::upper_layer::LAYER_MEDIA_TYPE, f.as_path()))
+                .collect();
+            if let Some((kernel, initrd)) = boot {
+                all.push((VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()));
+                if let Some(i) = initrd {
+                    all.push((VM_IMAGE_INITRD_MEDIA_TYPE, i.as_path()));
+                }
+            }
+            delonix_oci::registry::push_oci_artifact_files_with_config(
+                &state_root(),
+                target,
+                VM_IMAGE_V2_ARTIFACT_TYPE,
+                VM_IMAGE_V2_CONFIG_MEDIA_TYPE,
+                config,
+                &all,
+                &annotations_of(&img),
+                progress,
+            )
+        }
         // One manifest: the qcow2 first (what a single-layer puller reads),
         // then the kernel and, when the image has one, the initrd.
-        Some((kernel, initrd)) => {
+        (None, Some((kernel, initrd))) => {
             let mut layers = vec![
                 (VM_IMAGE_MEDIA_TYPE, qcow2.as_path()),
                 (VM_IMAGE_KERNEL_MEDIA_TYPE, kernel.as_path()),
@@ -2241,7 +2370,7 @@ pub(crate) fn cmd_push(store: &VmImageStore, name: &str, target: Option<&str>) -
                 progress,
             )
         }
-        None => delonix_oci::registry::push_oci_artifact_file(
+        (None, None) => delonix_oci::registry::push_oci_artifact_file(
             &state_root(),
             target,
             VM_IMAGE_MEDIA_TYPE,

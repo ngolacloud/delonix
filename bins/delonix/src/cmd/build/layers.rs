@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use delonix_linux as runtime;
 use delonix_model::{Error, Result};
 use delonix_node::generate_id;
+use delonix_oci::upper_layer::PackedLayer;
 use delonix_oci::{Image, ImageStore};
 
 /// The cache's on-disk format, linked into every stage's hash chain.
@@ -294,6 +295,91 @@ pub(crate) fn add_owners(
     }
 }
 
+/// The file a cache entry's OCI layer is kept in, beside its `diff/`.
+const OCI_LAYER: &str = "layer.tar.gz";
+/// What that layer is ([`PackedLayer`]); written last, so it is the mark that
+/// the layer beside it is whole.
+const OCI_LAYER_JSON: &str = "layer.json";
+
+/// The OCI layer of a cache entry (ADR-0126 D1): `diff` is the directory
+/// [`cached`] returned. Packed the first time it is asked for and kept in the
+/// entry, which is never written again once committed, so the layer cannot go
+/// stale; `system prune` removes it with the entry.
+pub(crate) fn entry_layer(diff: &Path) -> Result<(PathBuf, PackedLayer)> {
+    entry_layer_with(diff, pack_upper)
+}
+
+/// Whether `dir` is a committed cache entry's `diff/`, the only kind of layer
+/// [`entry_layer`] keeps a packed copy beside.
+pub(crate) fn is_entry_diff(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n == DIFF)
+        && dir.parent().is_some_and(|e| e.join(COMMITTED).exists())
+}
+
+/// Packs `upper` as an OCI layer at `out`, where its owners read right: from
+/// inside the build's user namespace when the build is rootless
+/// ([`pack_upper_mapped`]), and directly as root.
+pub(crate) fn pack_upper(upper: &Path, out: &Path) -> Result<PackedLayer> {
+    if runtime::is_rootless() {
+        pack_upper_mapped(upper, out)
+    } else {
+        delonix_oci::upper_layer::pack_upper(upper, out).map_err(Into::into)
+    }
+}
+
+fn entry_layer_with(
+    diff: &Path,
+    pack: impl FnOnce(&Path, &Path) -> Result<PackedLayer>,
+) -> Result<(PathBuf, PackedLayer)> {
+    let entry = diff
+        .parent()
+        .ok_or_else(|| Error::Invalid(format!("{} is not a cache entry's diff", diff.display())))?;
+    let blob = entry.join(OCI_LAYER);
+    let json = entry.join(OCI_LAYER_JSON);
+    let known = std::fs::read(&json)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<PackedLayer>(&b).ok());
+    if let Some(p) = known {
+        // The size is the cheap check that the blob is the one the json names;
+        // the digest is checked again by whoever sends it.
+        if std::fs::metadata(&blob).is_ok_and(|m| m.len() == p.size) {
+            return Ok((blob, p));
+        }
+    }
+    let _ = std::fs::remove_file(&json);
+    let packed = pack(diff, &blob)?;
+    let tmp = entry.join(format!(".{OCI_LAYER_JSON}.{}", std::process::id()));
+    std::fs::write(
+        &tmp,
+        serde_json::to_vec(&packed).map_err(|e| Error::Invalid(e.to_string()))?,
+    )?;
+    std::fs::rename(&tmp, &json)?;
+    Ok((blob, packed))
+}
+
+/// Packs `upper` as an OCI layer at `out`, from inside the build's user
+/// namespace (`__ovlrun layer`): there the files a `RUN` gave to a subordinate
+/// id read as the ids the image means, and the ones a package left `0600`
+/// can be read at all.
+fn pack_upper_mapped(upper: &Path, out: &Path) -> Result<PackedLayer> {
+    let json = std::env::temp_dir().join(format!("delonix-layer-{}.json", generate_id()));
+    let ran = run_in(
+        &[],
+        &[
+            "layer",
+            &upper.to_string_lossy(),
+            &out.to_string_lossy(),
+            &json.to_string_lossy(),
+        ],
+    );
+    let packed = ran.and_then(|()| {
+        let b = std::fs::read(&json)?;
+        serde_json::from_slice(&b).map_err(|e| Error::Invalid(e.to_string()))
+    });
+    let _ = std::fs::remove_file(&json);
+    packed
+}
+
 /// The content key of `rel` in another stage's layers, seen through `view`:
 /// the hash runs where the overlay is mounted (`__ovlrun hash`).
 pub(crate) fn hash_in(view: &StepDir, rel: &str) -> Result<String> {
@@ -392,6 +478,44 @@ fn touch(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cache entry's layer is packed once: the second ask reads what the
+    /// first left, and a blob that does not match its json is packed again.
+    #[test]
+    fn an_entrys_layer_is_packed_once_and_repacked_when_it_does_not_match() {
+        let tmp = tempfile::tempdir().unwrap();
+        let diff = tmp.path().join("entry").join(DIFF);
+        std::fs::create_dir_all(&diff).unwrap();
+        std::fs::write(diff.join("f"), b"x").unwrap();
+        let real =
+            |u: &Path, o: &Path| delonix_oci::upper_layer::pack_upper(u, o).map_err(Into::into);
+        let (blob, first) = entry_layer_with(&diff, real).unwrap();
+        assert_eq!(blob, tmp.path().join("entry").join(OCI_LAYER));
+        let (_, again) = entry_layer_with(&diff, |_: &Path, _: &Path| -> Result<PackedLayer> {
+            panic!("packed a second time")
+        })
+        .unwrap();
+        assert_eq!(first, again);
+        // A blob cut short no longer matches its json: packed again.
+        std::fs::write(&blob, b"short").unwrap();
+        let (_, healed) = entry_layer_with(&diff, real).unwrap();
+        assert_eq!(healed, first);
+        assert_eq!(std::fs::metadata(&blob).unwrap().len(), first.size);
+    }
+
+    /// A failed pack leaves no json, so nothing claims a layer that is not there.
+    #[test]
+    fn a_failed_pack_leaves_no_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let diff = tmp.path().join("entry").join(DIFF);
+        std::fs::create_dir_all(&diff).unwrap();
+        let e = entry_layer_with(&diff, |_: &Path, _: &Path| -> Result<PackedLayer> {
+            Err(Error::Invalid("boom".into()))
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains("boom"));
+        assert!(!tmp.path().join("entry").join(OCI_LAYER_JSON).exists());
+    }
 
     /// A stage of `FROM scratch` still mounts: an overlay needs a lower, and the
     /// stack of an empty stage is one empty directory.
