@@ -24,10 +24,13 @@
   (2.03 GiB). The rebuilds found that a Vmfile `COPY` kept the builder's uid 1000, so sudo
   ignored the copied sudoers file; the engine now copies as `0:0` (#1557) and glpi was rebuilt
   and republished with it (#1560, 78/0).
-  **OpenStack waits for the owner:** kolla's `bootstrap-servers` and its ~20 GiB `pull` need
-  systemd and dockerd running, which a Vmfile step (virt-customize) does not have. It can keep a
-  builder VM started from the published base, or move the pull to first boot, which changes
-  what the image is (it would no longer boot without the internet).
+  **OpenStack done (2026-12-18), the owner's option (a):** kolla's `bootstrap-servers` and its
+  ~20 GiB `pull` need systemd and dockerd running, which a Vmfile step (virt-customize) does not
+  have, so the builder still boots a VM, now from the published `delonix-vm-base:ubuntu-24.04`
+  (pulled on every build and recorded by digest in the image) instead of `scratch-base.sh`. The
+  new `verify-openstack.sh` passed 27/0, after it found that the image shipped the build VM's
+  name in `/etc/hostname` and its slirp address in `/etc/hosts` (fixed in the build). Published as
+  `openstack-2026.1` (4.04 GiB, 38 container images), old digest deleted.
   T5 is still to do.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)

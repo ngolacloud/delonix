@@ -861,8 +861,12 @@ provenance aux fichiers publiés exacts.</p>
   Vérifiez avec <code>gh attestation verify &lt;file&gt; --repo ngolacloud/delonix</code>.</li>
 <li><strong>Signatures d'image, compatibles cosign</strong> : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/sign.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/sign.rs</code></a>. <code>sign_image</code>
   (derrière <code>delonix image sign</code>) publie une charge utile de simple-signing ECDSA P-256 comme l'artefact
-  <code>.sig</code> ; <code>verify_signature</code> (derrière <code>image pull --verify &lt;key&gt;</code> et <code>image verify</code>) vérifie la
-  signature et que la charge utile nomme le digest de l'image. Les images de VM utilisent le même
+  <code>.sig</code> ; <code>verify_signature</code> (derrière <code>image verify</code>) vérifie la
+  signature et que la charge utile nomme le digest de l'image. Toute vérification qui s'exécute
+  APRÈS un pull — <code>image pull --verify &lt;key&gt;</code>, <code>vm pull --verify</code> et l'admission par <code>trust.json</code>
+  que tout pull traverse — utilise plutôt <code>verify_pulled_signature_at</code>, qui fixe la vérification
+  au manifeste que le pull a lu : résoudre le tag une seconde fois peut être servi avec un
+  manifeste jamais livré. Les images de VM utilisent le même
   mécanisme (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a>).</li>
 <li><strong>Scan d'image</strong> : <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-scanner/src/lib.rs</code></a>. <code>extract_sbom</code> lit les bases <code>apk</code>/<code>dpkg</code>
   (et les requirements Python) directement depuis les layers dans le CAS sans exécuter l'image ;

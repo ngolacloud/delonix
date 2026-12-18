@@ -14,7 +14,8 @@ delonix vm image build -f images/<folder>/vm.yaml -t <version>
 | [`ubuntu`](ubuntu/README.md) · [`debian`](debian/README.md) · [`rocky`](rocky/README.md) · [`fedora`](fedora/README.md) | built from an empty disk (floor, kernel, grub for BIOS and UEFI) with a user, a file, an env var, removals and cleanup | custom recipe, **from scratch**, needs network |
 | [`opnsense`](opnsense/README.md) · [`proxmox`](proxmox/README.md) · [`truenas`](truenas/README.md) | vendor appliances (no cloud-init) | runs a builder from `scripts/appliances/` |
 | [`samba`](samba/README.md) | a minimal Samba file server: `SLIM`, `INSTALL`, `REMOVE`, `AUTOSTART --only` and a `BUDGET` | `Vmfile`, needs `--network` |
-| [`openstack`](openstack/README.md) · [`freepbx`](freepbx/README.md) | software installed on a base built from scratch (`scratch-base.sh`), cloud-init kept | runs a builder from `scripts/appliances/` |
+| [`freepbx`](freepbx/README.md) | software installed on a base built from scratch (`scratch-base.sh`), cloud-init kept | runs a builder from `scripts/appliances/` |
+| [`openstack`](openstack/README.md) | kolla-ansible and the ~20 GiB of container images of one release, on the published `delonix-vm-base:ubuntu-24.04`, cloud-init kept | runs a builder from `scripts/appliances/`: kolla needs systemd and dockerd running, which a `Vmfile` step does not have (ADR-0147 T4) |
 | [`glpi`](glpi/README.md) · [`carbonio`](carbonio/README.md) · [`monitoring`](monitoring/README.md) · [`wazuh`](wazuh/README.md) | software on the published `delonix-vm-base:ubuntu-24.04`, cloud-init kept; secrets made on each VM (GLPI, monitoring and Wazuh on their first boot, Carbonio by `carbonio-finish-install`) | `Vmfile` `FROM ubuntu:24.04` (ADR-0147 D3), needs network |
 | [`ceph`](ceph/README.md) | a one-host Ceph cluster with RGW, the S3 service `backend: cephRgw` drives; the cluster is made on each VM's first boot | `Vmfile` `FROM ubuntu:24.04` (ADR-0147 D3), needs network |
 

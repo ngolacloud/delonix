@@ -45,8 +45,8 @@ impl delonix_cri::ImageOps for EnginePorts {
         reference: &str,
         creds: Option<(String, String)>,
     ) -> Result<String, EngineError> {
-        let id = self.0.images().pull(reference, creds)?;
-        admit_pulled(self.0.root(), reference, &id)?;
+        let (id, manifest_digest) = self.0.images().pull(reference, creds)?;
+        admit_pulled(self.0.root(), reference, &manifest_digest, &id)?;
         Ok(id)
     }
     fn remove_image(&self, reference: &str) -> Result<(), EngineError> {
@@ -63,10 +63,21 @@ impl delonix_cri::ImageOps for EnginePorts {
 /// reports `ErrImagePull` with the reason, and takes the image back out of the
 /// store: left there, the kubelet's next start would find it local and never
 /// pull again.
-fn admit_pulled(root: &std::path::Path, reference: &str, id: &str) -> Result<(), EngineError> {
+fn admit_pulled(
+    root: &std::path::Path,
+    reference: &str,
+    manifest_digest: &str,
+    id: &str,
+) -> Result<(), EngineError> {
     let images = delonix_oci::ImageStore::open(root)?;
     let img = images.resolve(id)?;
-    match delonix_scanner::admission::admit_unattended(&images, reference, &img, root) {
+    match delonix_scanner::admission::admit_unattended(
+        &images,
+        reference,
+        manifest_digest,
+        &img,
+        root,
+    ) {
         Ok(notes) => {
             for note in notes {
                 tracing::warn!(%reference, "{note}");

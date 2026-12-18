@@ -641,8 +641,11 @@ trace（追踪）、metrics（指标）和 log（日志）的项目，用 OTLP �
 - **与 cosign 兼容的镜像签名**：`crates/adapters/delonix-oci/src/sign.rs`。
   `sign_image`（在 `delonix image sign` 背后）发布一份 ECDSA P-256 的
   simple-signing 载荷作为 `.sig` artifact；`verify_signature`（在
-  `image pull --verify <key>` 和 `image verify` 背后）会检查签名，并检查载荷里
-  点名的是不是那个镜像的摘要。虚拟机镜像用的是同一套机制
+  `image verify` 背后）会检查签名，并检查载荷里
+  点名的是不是那个镜像的摘要。凡是在 pull 之后才跑的检查——`image pull --verify <key>`、
+  `vm pull --verify`，以及每一次 pull 都要经过的 `trust.json` 准入——改用
+  `verify_pulled_signature_at`：它把检查钉在 pull 实际读到的那份 manifest 上，
+  因为再去解析一次 tag，拿回来的可能是从未交付过的 manifest。虚拟机镜像用的是同一套机制
   （[ADR-0017](../../adr/0017-signing-vm-images.md)）。
 - **镜像扫描**：`crates/adapters/delonix-scanner/src/lib.rs`。`extract_sbom` 直接从
   CAS 里的层读取 `apk`/`dpkg` 的数据库（以及 Python 的依赖清单），不需要运行这个

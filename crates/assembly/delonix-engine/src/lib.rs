@@ -1027,15 +1027,23 @@ impl ImageService<'_> {
 
     /// Pull an image from its registry, optionally with `(username, password)`
     /// the caller resolved (a Pod's `imagePullSecrets`); returns the stored id
-    /// (R3h). The CRI `PullImage` path, composed away from `delonix-oci`.
+    /// and the digest of the manifest the pull READ (R3h). The CRI `PullImage`
+    /// path, composed away from `delonix-oci`.
+    ///
+    /// The digest is returned because the caller's admission needs it and
+    /// cannot recover it: an `Image`'s id is the digest of its CONFIG blob, and
+    /// its `name@sha256:` tags accumulate across pulls. Dropping it here is what
+    /// made the trust policy verify the signature by asking the TAG a second
+    /// time, so a registry (or a tag pushed in between) could answer the pull
+    /// with an unsigned manifest and the check with a signed one.
     pub fn pull(
         &self,
         reference: &str,
         creds: Option<(String, String)>,
-    ) -> delonix_model::Result<String> {
+    ) -> delonix_model::Result<(String, String)> {
         let store = self.store()?;
-        delonix_oci::pull_from_registry_with_creds(&store, reference, creds)
-            .map(|img| img.id)
+        delonix_oci::pull_image_with_creds_full(&store, reference, creds, None, None)
+            .map(|pulled| (pulled.image.id, pulled.manifest_digest))
             .map_err(delonix_model::Error::from)
     }
 

@@ -171,7 +171,7 @@ fn pull_once(
     match pulled {
         Ok(pulled) => {
             renderer.finish();
-            super::scan::admit_pulled(images, reference, &pulled.image)?;
+            super::scan::admit_pulled(images, reference, &pulled.manifest_digest, &pulled.image)?;
             Ok(Pulled {
                 image: pulled.image,
                 reference: reference.to_string(),

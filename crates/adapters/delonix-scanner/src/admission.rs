@@ -547,13 +547,25 @@ pub enum TrustPolicyError {
     KeyUnreadable { key: String, err: String },
 }
 
-/// Checks `reference` against the trust policy at `path`.
+/// Checks `reference` against the trust policy at `path`, verifying the
+/// signature over `manifest_digest` — the manifest the pull actually read.
 ///
 /// Shape: `{ "mode": "enforce", "rules": [ { "repo": "ghcr.io/ngolacloud/*",
 /// "key": "/path/to/key.pub" } ] }`. `mode` defaults to `enforce`.
+///
+/// `manifest_digest` is a parameter rather than something this function looks
+/// up, because looking it up again is the defect. Until 2026-12-18 the check
+/// called `verify_signature(images, reference, ..)`, which resolves the TAG a
+/// second time against the registry, AFTER the pull had already stored a
+/// manifest. A registry answering the two fetches differently — or a tag pushed
+/// in between — satisfied a `mode: "enforce"` policy with a manifest that is
+/// not the one on disk. `delonix vm pull` and `delonix image pull` were fixed
+/// the same way; this is the check every pull goes through, the CRI's
+/// `PullImage` and the node API's container run included.
 pub fn check_trust(
     images: &ImageStore,
     reference: &str,
+    manifest_digest: &str,
     path: &Path,
 ) -> std::result::Result<Trust, TrustPolicyError> {
     let Ok(text) = std::fs::read_to_string(path) else {
@@ -585,7 +597,12 @@ pub fn check_trust(
         err: e.to_string(),
     })?;
     Ok(
-        match delonix_oci::verify_signature(images, reference, &pem) {
+        match delonix_oci::verify_pulled_signature_at(
+            images.root(),
+            reference,
+            manifest_digest,
+            &pem,
+        ) {
             Ok(digest) => Trust::Trusted(digest),
             Err(e) => Trust::Untrusted {
                 enforce,
@@ -630,6 +647,7 @@ fn removed_note(removed: bool) -> &'static str {
 pub fn admit_unattended(
     images: &ImageStore,
     reference: &str,
+    manifest_digest: &str,
     img: &Image,
     root: &Path,
 ) -> std::result::Result<Vec<String>, Refused> {
@@ -639,7 +657,7 @@ pub fn admit_unattended(
         let removed = remove_rejected(images, reference);
         Refused(format!("{why}.{}", removed_note(removed)))
     };
-    match check_trust(images, reference, &path) {
+    match check_trust(images, reference, manifest_digest, &path) {
         Ok(Trust::NotRequired | Trust::Trusted(_)) => {}
         Ok(Trust::Untrusted {
             enforce: false,
@@ -994,6 +1012,11 @@ mod tests {
         assert!(!remove_rejected(&images, "redis:7"));
     }
 
+    /// A digest standing in for what a pull read. These cases never reach the
+    /// registry — the key is unreadable, the policy is broken, or no rule
+    /// matches — so the value only has to be a well-formed digest.
+    const PULLED: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
     #[test]
     fn an_untrusted_image_is_reported_with_the_mode_and_a_broken_policy_is_an_error() {
         let (dir, images, _id) = store_with(&["registry.invalid/app:1"]);
@@ -1003,29 +1026,29 @@ mod tests {
         let write = |doc: serde_json::Value| std::fs::write(&policy, doc.to_string()).unwrap();
         write(serde_json::json!({"rules": [{"repo": "registry.invalid/*", "key": key}]}));
         assert!(matches!(
-            check_trust(&images, "registry.invalid/app:1", &policy),
+            check_trust(&images, "registry.invalid/app:1", PULLED, &policy),
             Ok(Trust::Untrusted { enforce: true, .. })
         ));
         write(
             serde_json::json!({"mode": "warn", "rules": [{"repo": "registry.invalid/*", "key": key}]}),
         );
         assert!(matches!(
-            check_trust(&images, "registry.invalid/app:1", &policy),
+            check_trust(&images, "registry.invalid/app:1", PULLED, &policy),
             Ok(Trust::Untrusted { enforce: false, .. })
         ));
         // Another repo is not under the policy.
         assert_eq!(
-            check_trust(&images, "docker.io/library/alpine:3", &policy),
+            check_trust(&images, "docker.io/library/alpine:3", PULLED, &policy),
             Ok(Trust::NotRequired)
         );
         write(serde_json::json!({"rules": [{"repo": "registry.invalid/*"}]}));
         assert_eq!(
-            check_trust(&images, "registry.invalid/app:1", &policy),
+            check_trust(&images, "registry.invalid/app:1", PULLED, &policy),
             Err(TrustPolicyError::NoKey)
         );
         std::fs::write(&policy, "{").unwrap();
         assert!(matches!(
-            check_trust(&images, "registry.invalid/app:1", &policy),
+            check_trust(&images, "registry.invalid/app:1", PULLED, &policy),
             Err(TrustPolicyError::NotJson(_))
         ));
         // No file: no requirement.
@@ -1033,9 +1056,56 @@ mod tests {
             check_trust(
                 &images,
                 "registry.invalid/app:1",
+                PULLED,
                 &dir.path().join("none.json")
             ),
             Ok(Trust::NotRequired)
+        );
+    }
+
+    /// A real P-256 public key, so the check gets PAST `p256_point_from_pem`
+    /// and reaches the registry — which is the step under test.
+    const PUBKEY: &str = "-----BEGIN PUBLIC KEY-----\n\
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEs5AIbtuBI7wAMnCHN6UfPGGi8Dkv\n\
+ZwHZHOMpGnrrxWEHZF+LnxSt/WSCgG7WlWNd/noOrkE73G5/+v+CCKIKQA==\n\
+-----END PUBLIC KEY-----\n";
+
+    /// The trust policy — the check EVERY pull goes through, the CRI's
+    /// `PullImage` and the node API's container run included — resolved the TAG
+    /// a second time, AFTER the pull had already stored a manifest. A registry
+    /// answering the two fetches differently, or a tag pushed in between,
+    /// satisfied a `mode: "enforce"` policy with a manifest that is not the one
+    /// on disk. `delonix vm pull` and `delonix image pull` were fixed the same
+    /// way (and `registry.rs` replays that race against the fake registry).
+    ///
+    /// This is proved here by WHAT THE CHECK ASKS FOR, not by a second copy of
+    /// the eighty-line registry mock: the registry is unreachable, so the error
+    /// names the reference it tried to fetch. Before the fix that reference was
+    /// the tag; now it is the pulled manifest, pinned by digest. The two cannot
+    /// both be true of one request, which is the whole of the defect.
+    #[test]
+    fn the_trust_check_asks_about_the_pulled_manifest_and_not_the_tag() {
+        let (dir, images, _id) = store_with(&["registry.invalid/app:1"]);
+        let key = dir.path().join("key.pub");
+        std::fs::write(&key, PUBKEY).unwrap();
+        let policy = dir.path().join("trust.json");
+        std::fs::write(
+            &policy,
+            serde_json::json!({"rules": [{"repo": "registry.invalid/*", "key": key}]}).to_string(),
+        )
+        .unwrap();
+        let pulled = format!("sha256:{}", "7c".repeat(32));
+        let got = check_trust(&images, "registry.invalid/app:1", &pulled, &policy);
+        let Ok(Trust::Untrusted { enforce: true, err }) = got else {
+            panic!("an unreachable registry under `enforce` is Untrusted, got {got:?}");
+        };
+        assert!(
+            err.contains(&pulled),
+            "the check must ask about the PULLED manifest: {err}"
+        );
+        assert!(
+            !err.contains("app:1"),
+            "asking by the tag is the defect — it fetches it a second time: {err}"
         );
     }
 
@@ -1053,7 +1123,8 @@ mod tests {
         let img = images.resolve("registry.invalid/app:1").unwrap();
         // `DELONIX_TRUST_POLICY` unset in the test process: the policy is
         // `<root>/trust.json`.
-        let e = admit_unattended(&images, "registry.invalid/app:1", &img, dir.path()).unwrap_err();
+        let e = admit_unattended(&images, "registry.invalid/app:1", PULLED, &img, dir.path())
+            .unwrap_err();
         assert!(e.0.contains("not signed by a key trusted"), "{e}");
         assert!(e.0.contains("Image removed"), "{e}");
         assert!(images.resolve("registry.invalid/app:1").is_err());
