@@ -1085,13 +1085,35 @@ the Rocky 9 cloud image's 937.7 MiB and 436 packages. Debian bookworm: 422.2 MiB
 193.0 MiB, against the Rocky 10.3 cloud image's 803.2 MiB and 443 packages.</p>
 <p><code>VmImage.distro</code> records the bootstrapped release (<code>debian/trixie</code>).</p>
 <p><strong>The layers, exported</strong> (ADR-0126 D-P1, <code>vm image build --layered</code>): a <code>FROM scratch</code> last
-stage also writes its tree's layers beside the disk, in <code>&lt;store&gt;/&lt;name&gt;.layers/</code>, for
-<code>vm image push --layered &lt;name&gt; &lt;destination&gt;</code>:</p>
+stage, or a last stage <code>FROM</code> a layered image, also writes its tree's layers beside the disk, in
+<code>&lt;store&gt;/&lt;name&gt;.layers/</code>, for <code>vm image push --layered &lt;name&gt; &lt;destination&gt;</code>:</p>
 <ul>
-<li>One gzip'd OCI layer per layer of the tree, bottom first, named by digest, with <code>layers.json</code>
+<li><strong>On a layered base</strong> (<code>FROM &lt;image&gt;</code> whose layers are in the store, ADR-0126 D1, the owner's
+  decision of 2026-12-18), the stage runs in the tree path on the base's own layers, not on a
+  copy of its disk (<code>TreeStart::Base</code> in <code>vmfile_tree.rs</code>).</li>
+<li>The base's layers are applied once into the bottom cache entry, keyed by their <code>diff_id</code>s.</li>
+<li>At export that entry is not packed again: the base's blobs are linked from its <code>.layers</code>
+    directory under the digests it was published with, and the recipe's layers follow.</li>
+<li>From the base's config come the boot mode, the cmdline, the size when the stage sets no
+    <code>SIZE</code>, and the release (by the distro it records). The finish replaces the base's
+    filesystem UUID with the new disk's. grub's packages are not installed again, but grub is
+    written on the new disk although the recipe says no <code>BOOT</code> (<code>final_stage_tail_with</code>): the
+    base's <code>grub.cfg</code> names the base's UUID, and a disk that kept it never found its root.</li>
+<li>It is refused when the base is a single disk, boots directly, or has a release this engine
+    does not bootstrap. <code>FROM ubuntu:24.04</code> pulls the official base through <code>vm image pull</code>'s
+    dispatch, so a layered base keeps its layers.</li>
+<li>
+<p><code>vm image push --layered</code> to another repository on the registry the base was pulled from
+    mounts the base's blobs from it (<code>layered_mount_source</code> in <code>vmimage.rs</code>: the store's
+    image, pulled from the same host, that shares the most layers). Without it the base's
+    bytes went over the network again on every appliance's first push.</p>
+</li>
+<li>
+<p>One gzip'd OCI layer per layer of the tree, bottom first, named by digest, with <code>layers.json</code>
   (digest, <code>diff_id</code>, size) and <code>config.json</code>, the v2 config: boot mode, filesystem, size, UUID,
   root mode, the device nodes <code>DISK_SH</code> writes, the package family and whether the pull must
-  relabel.</li>
+  relabel.</p>
+</li>
 <li>An upper is packed by <code>delonix_oci::upper_layer</code>. overlayfs's whiteout (a <code>0:0</code> character
   device) becomes <code>.wh.&lt;name&gt;</code>, an opaque directory gets <code>.wh..wh..opq</code>, and other attributes
   (<code>security.capability</code>) travel as PAX records. An upper with <code>*.overlay.redirect</code> or

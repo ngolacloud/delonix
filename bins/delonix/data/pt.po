@@ -22559,3 +22559,12 @@ msgstr "a área de arranque está disposta como {got}, e este motor dispõe um d
 
 msgid "the boot area is {got} bytes, and the layout it names is {want}"
 msgstr "a área de arranque tem {got} bytes, e a disposição que indica tem {want}"
+
+msgid "--layered cannot build on {name}: {why}"
+msgstr "--layered não consegue construir sobre {name}: {why}"
+
+msgid "FROM {name}: its {n} layers"
+msgstr "FROM {name}: as suas {n} camadas"
+
+msgid "--layered builds on the layers of its base, and FROM {from} has none in this store: pull its layered tag (`vm image pull`), or build it with `--layered`"
+msgstr "--layered constrói sobre as camadas da sua base, e FROM {from} não tem nenhuma neste store: puxe a tag em camadas (`vm image pull`), ou construa-a com `--layered`"

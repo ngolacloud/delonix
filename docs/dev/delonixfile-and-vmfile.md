@@ -650,8 +650,27 @@ the Rocky 9 cloud image's 937.7 MiB and 436 packages. Debian bookworm: 422.2 MiB
 `VmImage.distro` records the bootstrapped release (`debian/trixie`).
 
 **The layers, exported** (ADR-0126 D-P1, `vm image build --layered`): a `FROM scratch` last
-stage also writes its tree's layers beside the disk, in `<store>/<name>.layers/`, for
-`vm image push --layered <name> <destination>`:
+stage, or a last stage `FROM` a layered image, also writes its tree's layers beside the disk, in
+`<store>/<name>.layers/`, for `vm image push --layered <name> <destination>`:
+
+- **On a layered base** (`FROM <image>` whose layers are in the store, ADR-0126 D1, the owner's
+  decision of 2026-12-18), the stage runs in the tree path on the base's own layers, not on a
+  copy of its disk (`TreeStart::Base` in `vmfile_tree.rs`).
+  - The base's layers are applied once into the bottom cache entry, keyed by their `diff_id`s.
+  - At export that entry is not packed again: the base's blobs are linked from its `.layers`
+    directory under the digests it was published with, and the recipe's layers follow.
+  - From the base's config come the boot mode, the cmdline, the size when the stage sets no
+    `SIZE`, and the release (by the distro it records). The finish replaces the base's
+    filesystem UUID with the new disk's. grub's packages are not installed again, but grub is
+    written on the new disk although the recipe says no `BOOT` (`final_stage_tail_with`): the
+    base's `grub.cfg` names the base's UUID, and a disk that kept it never found its root.
+  - It is refused when the base is a single disk, boots directly, or has a release this engine
+    does not bootstrap. `FROM ubuntu:24.04` pulls the official base through `vm image pull`'s
+    dispatch, so a layered base keeps its layers.
+  - `vm image push --layered` to another repository on the registry the base was pulled from
+    mounts the base's blobs from it (`layered_mount_source` in `vmimage.rs`: the store's
+    image, pulled from the same host, that shares the most layers). Without it the base's
+    bytes went over the network again on every appliance's first push.
 
 - One gzip'd OCI layer per layer of the tree, bottom first, named by digest, with `layers.json`
   (digest, `diff_id`, size) and `config.json`, the v2 config: boot mode, filesystem, size, UUID,

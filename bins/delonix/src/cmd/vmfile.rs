@@ -1008,9 +1008,10 @@ pub(crate) fn build_parsed_with(
         use_cache,
         layered,
     } = opts;
-    // Refused before any disk work, like the other recipe errors: a disk built
-    // through virt-customize is one blob, with no layers to export.
-    if layered && vf.stages.last().is_none_or(|s| s.bootstrap.is_none()) {
+    // Refused before any disk work, like the other recipe errors: a container
+    // stage is no disk. A last stage `FROM <image>` builds on that image's
+    // layers, and is refused when the image has none (see below).
+    if layered && vf.stages.last().is_none_or(|s| s.container) {
         return Err(Error::Invalid(
             super::po::t(
                 "--layered exports the layers of a FROM scratch last stage, and this recipe's last stage starts from a disk",
@@ -1142,13 +1143,34 @@ pub(crate) fn build_parsed_with(
         // and a spinner rewriting its line underneath another writer produces
         // neither of the two.
         let disk = work_dir.join(format!("{label}.qcow2"));
-        if let Some(b) = &stage.bootstrap {
+        // `--layered` on a last stage `FROM <image>` (ADR-0126, the owner's
+        // decision of 2026-12-18): the stage runs on the base's own layers, so
+        // the image it makes publishes them under the base's digests.
+        let on_base = if stage.bootstrap.is_none() && layered && i + 1 == total {
+            let base_disk = resolve_base(store, &stage.from, &built)?;
+            Some(
+                super::vmfile_tree::layered_base(&base_disk)?.ok_or_else(|| {
+                    Error::Invalid(super::po::tf(
+                        "--layered builds on the layers of its base, and FROM {from} has none in this store: pull its layered tag (`vm image pull`), or build it with `--layered`",
+                        &[("from", &stage.from)],
+                    ))
+                })?,
+            )
+        } else {
+            None
+        };
+        let start = match (&stage.bootstrap, &on_base) {
+            (Some(b), _) => Some(super::vmfile_tree::TreeStart::Bootstrap(b)),
+            (None, Some(base)) => Some(super::vmfile_tree::TreeStart::Base(base)),
+            (None, None) => None,
+        };
+        if let Some(start) = start {
             // `FROM scratch` (ADR-0113): the tree path builds, measures and
             // finishes the whole stage, the last stage's tail included.
             let tree = super::vmfile_tree::TreeStage {
                 vf,
                 stage,
-                bootstrap: b,
+                start,
                 last: i + 1 == total,
                 extra: if i + 1 == total { extra } else { &[] },
                 extra_offline,
@@ -1422,6 +1444,21 @@ pub(super) fn new_fs_uuid() -> Result<String> {
 ///   when there is a BUDGET to hold it to. A recipe that touches nothing is
 ///   not made to pay for a run it did not need.
 pub(super) fn final_stage_tail(vf: &VmFile, ops: &mut Vec<CustomizeOp>) -> bool {
+    let grub = scratch_firmware(vf).then(|| vf.boot.as_ref().and_then(|b| b.cmdline.as_deref()));
+    final_stage_tail_with(vf, grub, ops)
+}
+
+/// [`final_stage_tail`], told whether the disk needs grub written (`Some`,
+/// with the cmdline it boots with) by the caller. A `--layered` build on a
+/// `BOOT firmware` base (ADR-0126 D1) needs it although its recipe says no
+/// `BOOT`: the base's `grub.cfg` names the base's filesystem UUID, and the new
+/// disk has its own. Without it the GLPI on its base came up to grub and
+/// never found its root (measured 2026-12-18).
+pub(super) fn final_stage_tail_with(
+    vf: &VmFile,
+    grub: Option<Option<&str>>,
+    ops: &mut Vec<CustomizeOp>,
+) -> bool {
     // Before the identity reset: a held kernel is part of what the image is.
     if vf.boot.as_ref().is_some_and(|b| b.direct) {
         ops.push(kernel::hold_op());
@@ -1433,10 +1470,8 @@ pub(super) fn final_stage_tail(vf: &VmFile, ops: &mut Vec<CustomizeOp>) -> bool 
     }
     // FROM scratch + BOOT firmware: grub, after every step (the kernel and the
     // initrd are in /boot by then), and before the footprint, which counts it.
-    if scratch_firmware(vf) {
-        ops.push(kernel::bootloader_op(
-            vf.boot.as_ref().and_then(|b| b.cmdline.as_deref()),
-        ));
+    if let Some(cmdline) = grub {
+        ops.push(kernel::bootloader_op(cmdline));
     }
     let customized = !ops.is_empty();
     if customized && vf.reset_identity {
@@ -1796,7 +1831,7 @@ fn resolve_base(store: &VmImageStore, from: &str, built: &Built) -> Result<PathB
             // at all. Falls through to the publisher when there is no official
             // base or the registry cannot be reached — see
             // `vmimage::official_distro_base`.
-            if let Some(p) = super::vmimage::official_distro_base(store, &distro, &release) {
+            if let Some(p) = super::vmimage::official_distro_base(store, &distro, &release)? {
                 return Ok(p);
             }
             let d = match distro.as_str() {
@@ -3212,6 +3247,29 @@ mod tests {
         let mut ops = vec![CustomizeOp::RunCommand("true".into())];
         final_stage_tail(&fw, &mut ops);
         assert!(!run_cmds(&ops).iter().any(|x| x.contains("apt-mark hold")));
+    }
+
+    /// ADR-0126 D1: a recipe on a `BOOT firmware` base says no `BOOT`, and its
+    /// disk still gets grub, with the base's cmdline, before the measurement.
+    #[test]
+    fn a_recipe_on_a_firmware_base_writes_grub_on_its_own_disk() {
+        let vf = parse("FROM delonix-vm-base:ubuntu-24.04\nRUN true\nBUDGET 4G\n").unwrap();
+        let mut ops = Vec::new();
+        final_stage_tail(&vf, &mut ops);
+        assert!(
+            !run_cmds(&ops).iter().any(|x| x.contains("grub-mkconfig")),
+            "the recipe alone says nothing of grub"
+        );
+        let mut ops = Vec::new();
+        assert!(final_stage_tail_with(&vf, Some(Some("quiet")), &mut ops));
+        let c = run_cmds(&ops);
+        let at = |n: &str| {
+            c.iter()
+                .position(|x| x.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {c:#?}"))
+        };
+        assert!(c[at("grub-mkconfig")].contains("console=ttyS0,115200n8 quiet"));
+        assert!(at("grub-mkconfig") < at("du "), "{c:#?}");
     }
 
     #[test]
