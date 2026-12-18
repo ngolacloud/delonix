@@ -545,10 +545,12 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let up = t.path().join("upper");
         std::fs::create_dir_all(up.join("etc/apache2")).unwrap();
-        if !whiteout(&up.join("etc/apache2/mpm_event.load")) {
-            eprintln!("skipped: this host refuses an unprivileged whiteout");
-            return;
-        }
+        // Required, not skipped: a test that skips itself on a host that
+        // refuses passes without having run.
+        assert!(
+            whiteout(&up.join("etc/apache2/mpm_event.load")),
+            "this host refuses an unprivileged whiteout (a 0:0 character device)"
+        );
         let out = t.path().join("l.tgz");
         pack_upper(&up, &out).unwrap();
         let e = entries(&out);
@@ -569,10 +571,10 @@ mod tests {
         let up = t.path().join("upper");
         std::fs::create_dir_all(up.join("var/cache")).unwrap();
         std::fs::write(up.join("var/cache/new"), b"n").unwrap();
-        if !set_xattr(&up.join("var/cache"), "user.overlay.opaque", b"y") {
-            eprintln!("skipped: this filesystem takes no user attributes");
-            return;
-        }
+        assert!(
+            set_xattr(&up.join("var/cache"), "user.overlay.opaque", b"y"),
+            "this filesystem takes no user attributes"
+        );
         let out = t.path().join("l.tgz");
         pack_upper(&up, &out).unwrap();
         let n = names(&out);
@@ -593,10 +595,10 @@ mod tests {
             let t = tempfile::tempdir().unwrap();
             let up = t.path().join("upper");
             std::fs::create_dir_all(up.join("moved")).unwrap();
-            if !set_xattr(&up.join("moved"), mark, b"/old") {
-                eprintln!("skipped: this filesystem takes no user attributes");
-                return;
-            }
+            assert!(
+                set_xattr(&up.join("moved"), mark, b"/old"),
+                "this filesystem takes no user attributes"
+            );
             let out = t.path().join("l.tgz");
             let e = pack_upper(&up, &out).unwrap_err().to_string();
             assert!(e.contains(mark) && e.contains("lower layer"), "{e}");
@@ -610,10 +612,10 @@ mod tests {
         let up = t.path().join("upper");
         std::fs::create_dir_all(&up).unwrap();
         std::fs::write(up.join("ping"), b"elf").unwrap();
-        if !set_xattr(&up.join("ping"), "user.delonix.probe", b"v1") {
-            eprintln!("skipped: this filesystem takes no user attributes");
-            return;
-        }
+        assert!(
+            set_xattr(&up.join("ping"), "user.delonix.probe", b"v1"),
+            "this filesystem takes no user attributes"
+        );
         let out = t.path().join("l.tgz");
         pack_upper(&up, &out).unwrap();
         let e = entries(&out);
