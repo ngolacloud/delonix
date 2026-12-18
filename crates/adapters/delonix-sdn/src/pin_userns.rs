@@ -136,6 +136,17 @@ fn parse_sync(value: &str) -> Option<(RawFd, RawFd)> {
 /// namespaces, wait for the maps, make `/` private. `Err` carries the reason for
 /// the status file; the caller of the pin reads it from there.
 ///
+/// The propagation [`enter_namespaces`] applies to `/` in the holder's new mount
+/// namespace. Pure, so the choice is pinned by a test and not by reading a
+/// `mount(2)` call.
+///
+/// `MS_SLAVE` and never `MS_PRIVATE`: see [`enter_namespaces`] for the
+/// measurement. `MS_REC` is as load-bearing as the type — the propagation has to
+/// be set on every mount the namespace inherited, not only on `/`.
+pub(crate) fn root_propagation_flags() -> libc::c_ulong {
+    (libc::MS_REC | libc::MS_SLAVE) as libc::c_ulong
+}
+
 /// Must run while the process is still single-threaded — `unshare(CLONE_NEWUSER)`
 /// refuses a multithreaded caller with `EINVAL`.
 pub(crate) fn enter_namespaces(sync: &str) -> std::result::Result<(), String> {
@@ -160,20 +171,49 @@ pub(crate) fn enter_namespaces(sync: &str) -> std::result::Result<(), String> {
     drop(r);
 
     let root = c"/";
-    // SAFETY: `root` is a NUL-terminated literal; the other pointers are null, which
-    // `mount(2)` accepts for a propagation change.
+    // SLAVE, not private. This is THE call that decides the holder's propagation
+    // (`setup_infra_netns` repeats it with `mount(8)`, which cannot restore a
+    // link this one severed), and `MS_PRIVATE` here severed it: a mount made on
+    // the host AFTER the holder exists never reached the holder, measured on
+    // 2026-12-18 with `findmnt -no PROPAGATION /` reading `private` inside it.
+    //
+    // What that cost: a network `kind: Volume` (`nfs`/`cifs`/`webdav`) is
+    // mounted on the HOST by `VolumeStore::ensure_mounted`, because those
+    // filesystems have no `FS_USERNS_MOUNT` and the kernel refuses them in a
+    // user namespace outright — EPERM in 0 s even against an address that does
+    // not exist, while the same mount in the initial userns waits for the
+    // network. Every workload that runs INSIDE this holder (a Pod member, a
+    // container on a custom network, a `--net container:` peer) saw an empty
+    // directory at the volume's mountpoint and then died trying to mount it
+    // again. `MS_SLAVE` makes the host's mount appear here, after which
+    // `ensure_mounted` sees `is_mounted` and returns early.
+    //
+    // Slave keeps the isolation this line was written for: propagation runs one
+    // way, inwards. Measured both ways — a mount the host makes lands here as
+    // `private,slave`, and an umount done HERE does not reach the host.
+    //
+    // `MS_REC` matters as much as the type: the mounts a new mount namespace
+    // inherits when it is created together with a user namespace are already
+    // slaves of the host's peer groups, so this call keeps that link instead of
+    // destroying it.
+    //
+    // SAFETY: `root` is a NUL-terminated literal; the other pointers are null,
+    // which `mount(2)` accepts for a propagation change.
     let rc = unsafe {
         libc::mount(
             std::ptr::null(),
             root.as_ptr(),
             std::ptr::null(),
-            libc::MS_REC | libc::MS_PRIVATE,
+            root_propagation_flags(),
             std::ptr::null(),
         )
     };
     if rc != 0 {
         let e = std::io::Error::last_os_error();
-        return Err(refusal("making / private in the new mount namespace", &e));
+        return Err(refusal(
+            "making / a slave mount in the new mount namespace",
+            &e,
+        ));
     }
     Ok(())
 }
@@ -351,6 +391,31 @@ pub(crate) fn handshake(pipes: SyncPipes, pid: i32, wait_ms: i32) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The holder's root is made a SLAVE mount, recursively, and never private.
+    ///
+    /// This is the line that decides whether a network `kind: Volume`
+    /// (`nfs`/`cifs`/`webdav`) can be consumed by a Pod member, a container on a
+    /// custom network or a VM: those filesystems cannot be mounted inside a user
+    /// namespace at all, so the engine mounts them on the HOST, and only
+    /// propagation carries that mount into the holder they all run in. With
+    /// `MS_PRIVATE` the holder saw an empty directory and every such workload
+    /// failed to start. `MS_SHARED` would be wrong the other way: the holder's
+    /// own `/run` tmpfs and its `/run/netns` binds would leak onto the host.
+    #[test]
+    fn the_holders_root_is_a_recursive_slave_mount() {
+        let flags = root_propagation_flags();
+        assert_eq!(
+            flags & libc::MS_SLAVE as libc::c_ulong,
+            libc::MS_SLAVE as libc::c_ulong
+        );
+        assert_eq!(
+            flags & libc::MS_REC as libc::c_ulong,
+            libc::MS_REC as libc::c_ulong
+        );
+        assert_eq!(flags & libc::MS_PRIVATE as libc::c_ulong, 0);
+        assert_eq!(flags & libc::MS_SHARED as libc::c_ulong, 0);
+    }
 
     const SUBUID: &str = "\
 # comment
