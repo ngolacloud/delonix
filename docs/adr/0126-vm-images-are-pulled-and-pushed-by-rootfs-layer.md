@@ -15,9 +15,11 @@
   libguestfs. A Debian trixie firmware image was pulled with a `virt-customize` that fails if
   called, and it was never called. Its disk booted through EFI on cloud-hypervisor and through
   BIOS on libvirt. A Rocky 9 firmware image ran the appliance for the relabel only, and booted
-  both ways, SELinux Enforcing with 0 AVC. D-P3 (CI) is still to do. **Open, for the owner:**
-  - Measured for D4: `delonix` 0.2.1 does not refuse a layered tag. It stores the first layer as
-    the qcow2 and returns rc 0.
+  both ways, SELinux Enforcing with 0 AVC. **D4 decided (2026-12-18, by the owner):** a
+  layered tag is published under an OCI index, which 0.2.1 is refused (measured against
+  `registry:2`), and `vm image pull` reads indexes (built). `vm image push --layered`
+  publishing the index is still to build, and D-P3 (CI) is still to do. **Open, for the owner:**
+  how the appliances share the base's layers.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
   are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
   either» was true when written and is not true now.
@@ -133,6 +135,19 @@ per-layer renderer.
 - **Binaries older than this change** cannot pull the new tags. What they do when they meet a
   v2 manifest must be measured before the first layered publish. If it is not a clear refusal,
   the minimum version that can pull goes in the CHANGELOG and in the error the new format gives.
+  - **Measured 2026-12-18 against a local `registry:2`:** `delonix` 0.2.1 does not refuse a
+    layered manifest. It stores the first layer as the qcow2 and returns rc 0. The same manifest
+    published under an OCI index is refused: rc 4, and nothing is stored. The registry does the
+    refusing (404, «accept header does not support OCI indexes»), because 0.2.1 asks only for a
+    manifest. Its message, «no such image», misleads, since the image exists. ghcr's
+    negotiation is not measured.
+  - **Decided by the owner (2026-12-18): a layered tag is published under an OCI index, and the
+    pull reads indexes.** The pull asks for a manifest or an index. Through an index it takes
+    the `linux/<arch>` manifest entry, or the only entry when that entry names no platform, and
+    checks it against the digest and size the index gives. It refuses an index with no entry for
+    this host instead of picking another. The digest the pull records and verifies is the
+    index's: that is what the tag names, and what cosign signs, as for a container image pulled
+    through an index.
 
 ### D5 — The build rules from ADR-0113's open questions, decided
 
