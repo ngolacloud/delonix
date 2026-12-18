@@ -1,8 +1,9 @@
 # ADR-0124: Telemetry from a source to a destination — one collector the engine runs, destinations named by kind, the app born wired
 
-- **Status:** Proposed (2026-12-10) — nothing built. Two decisions are the owner's: **D1** (a
-  new Kind, or a block on the Kinds that already exist) and **D7** (whether Graylog is in the
-  default local stack, given its weight).
+- **Status:** Proposed (2026-12-10) — nothing built. **D1 is decided: the owner chose the new
+  Kind on 2026-12-18** (see D1 below). **D7 is still open, and deliberately so:** whether Graylog
+  sits in the default local stack depends on the memory figure phase 1 is there to measure, and
+  asking for it before that measurement would be asking for a guess.
 - **Date:** 2026-12-10
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0040 P3 (the engine's own observability: `delonix-telemetry`, OTLP spans,
@@ -66,11 +67,16 @@ The CLI writes the same document, for the one-line case:
 delonix telemetry send --from gdg-arvore --to loki=http://loki:3100 --to prometheus=http://prometheus:9090
 ```
 
-**Open for the owner:** a new Kind in `core` (as above), or a `telemetry:` block on the Kinds that
-already carry workloads (`Pod`, `Application`, `VirtualMachine`, `KubernetesCluster`). The Kind is
-proposed because one pipeline usually spans several workloads and an engine-wide source
-(`engine: true`), and because the catalog review asks every Kind to earn its place, which a block
-repeated on four Kinds would not make easier.
+**Decided by the owner, 2026-12-18: the new Kind in `core`, as written above.** The alternative
+on the table was a `telemetry:` block on the Kinds that already carry workloads (`Pod`,
+`Application`, `VirtualMachine`, `KubernetesCluster`), and it was not chosen.
+
+The reason that settled it: one pipeline usually spans several workloads **and** an engine-wide
+source (`engine: true`), which a block bound to a single workload has no way to express — it would
+have to move somewhere else, most likely the `RuntimePolicy`. The cost is accepted with the
+decision: the catalog goes from 34 Kinds to 35, and `Telemetry` has to earn that place against
+ADR-0086, which asks exactly that of every Kind; a block repeated on four Kinds would not have
+made the question easier, only quieter.
 
 ### D2. The engine runs one OpenTelemetry Collector; it does not reimplement one
 
