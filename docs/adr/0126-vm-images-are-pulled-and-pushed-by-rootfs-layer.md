@@ -17,8 +17,8 @@
   BIOS on libvirt. A Rocky 9 firmware image ran the appliance for the relabel only, and booted
   both ways, SELinux Enforcing with 0 AVC. **D4 decided (2026-12-18, by the owner):** a
   layered tag is published under an OCI index, which 0.2.1 is refused (measured against
-  `registry:2`), and `vm image pull` reads indexes (built). `vm image push --layered`
-  publishing the index is still to build, and D-P3 (CI) is still to do. **Open, for the owner:**
+  `registry:2`). `vm image pull` reads indexes and `vm image push --layered` publishes one
+  (both built). D-P3 (CI) is still to do. **Open, for the owner:**
   how the appliances share the base's layers.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
   are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
@@ -148,6 +148,9 @@ per-layer renderer.
     this host instead of picking another. The digest the pull records and verifies is the
     index's: that is what the tag names, and what cosign signs, as for a container image pulled
     through an index.
+  - **The push:** `vm image push --layered` sends the manifest by its digest, then puts an index
+    with that one entry under the tag. The entry's platform is the one the config names. The
+    digest it prints is the index's. A destination pinned by digest gets the manifest alone.
 
 ### D5 — The build rules from ADR-0113's open questions, decided
 

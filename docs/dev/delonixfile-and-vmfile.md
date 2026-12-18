@@ -677,7 +677,10 @@ stage also writes its tree's layers beside the disk, in `<store>/<name>.layers/`
   config names the area (`delonix.boot_area`: digest, size and the layout), and the same disk
   gives the same blob, since its gzip header carries no time.
 - `push --layered` sends the layers and the config. A layer the registry already holds is
-  answered by `HEAD` and not sent. It needs a destination: the official repositories keep the
+  answered by `HEAD` and not sent. The manifest goes up by its digest, and the tag names an OCI
+  index whose one entry is that manifest, for the platform the config names (ADR-0126 D4). A
+  binary that asks only for a manifest, such as 0.2.1, is refused the tag. Without the index
+  it would store a layer as a disk. The digest printed is the index's. It needs a destination: the official repositories keep the
   single-disk format until `vm image pull` reads layers (D4, D-P2).
 - Measured on 2026-12-18 against a local `registry:2` with an Ubuntu 24.04 recipe (`BOOT
   firmware`, one `RUN`): 8 layers, 7 of them cache entries. The first push uploaded the config and
@@ -691,8 +694,8 @@ v2 config is a layered image, which is assembled on this host. Anything else is 
 pulled as before, pinned to the digest of the manifest just read. The layered pull lives in
 `vmimage_layered.rs`:
 
-- The tag may name an OCI index instead of the manifest (ADR-0126 D4): a layered tag is
-  published under one, which `delonix` 0.2.1 is refused. `delonix_oci::registry::open_artifact`
+- The tag names an OCI index over the manifest (ADR-0126 D4), which `delonix` 0.2.1 is
+  refused. A tag that names the manifest directly is read too. `delonix_oci::registry::open_artifact`
   asks for either. Through an index it reads the `linux/<arch>` manifest entry, or the only
   entry when that entry names no platform, by its digest, and checks the digest and the size
   the index gives. An index with no entry for this host is refused. The session names the

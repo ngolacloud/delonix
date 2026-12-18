@@ -3133,6 +3133,13 @@ pub fn push_oci_artifact_files(
 /// root-filesystem layers become a bootable disk. A layer the registry already
 /// holds is not sent (D3), which is the whole point of the format: an image on
 /// a published base sends only its own layers.
+///
+/// The manifest goes up by its digest and the tag names an OCI index over it
+/// (ADR-0126 D4, the owner's decision of 2026-12-18): a binary that asks only
+/// for a manifest, as 0.2.1 does, is refused the tag instead of storing a layer
+/// as a disk. The digest returned is the index's, what the tag names, the pull
+/// records and a signature covers. A target pinned by digest gets the manifest
+/// alone, as before.
 #[allow(clippy::too_many_arguments)]
 pub fn push_oci_artifact_files_with_config(
     root: &std::path::Path,
@@ -3156,6 +3163,7 @@ pub fn push_oci_artifact_files_with_config(
         layers,
         annotations,
         events,
+        true,
     )
 }
 
@@ -3196,9 +3204,11 @@ fn push_artifact_layers(
         layers,
         annotations,
         events,
+        false,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_artifact_layers_with(
     root: &std::path::Path,
     target: &str,
@@ -3207,6 +3217,7 @@ fn push_artifact_layers_with(
     layers: Vec<(&str, ArtifactLayer<'_>)>,
     annotations: &BTreeMap<String, String>,
     events: Option<PushEventCb>,
+    under_index: bool,
 ) -> Result<String> {
     if layers.is_empty() {
         return Err(Error::Registry(
@@ -3343,9 +3354,25 @@ fn push_artifact_layers_with(
     // run, so the same image pushed twice got two manifest digests (measured
     // 2026-12-18: `e9361d9e…` then `945f97bb…` for one layered image).
     let manifest_bytes = serde_json::to_vec(&serde_json::to_value(&manifest)?)?;
-    c.push_manifest(&refr, &manifest_bytes, MediaType::ImageManifest.as_ref())?;
-
-    let digest = format!("sha256:{}", sha256_hex(&manifest_bytes));
+    let manifest_digest = format!("sha256:{}", sha256_hex(&manifest_bytes));
+    let digest = if under_index && !refr.starts_with("sha256:") {
+        c.push_manifest(
+            &manifest_digest,
+            &manifest_bytes,
+            MediaType::ImageManifest.as_ref(),
+        )?;
+        let index = artifact_index(
+            &manifest_digest,
+            manifest_bytes.len(),
+            artifact_type,
+            config_bytes,
+        )?;
+        c.push_manifest(&refr, &index, ARTIFACT_INDEX)?;
+        format!("sha256:{}", sha256_hex(&index))
+    } else {
+        c.push_manifest(&refr, &manifest_bytes, MediaType::ImageManifest.as_ref())?;
+        manifest_digest
+    };
     tracing::info!(host = %host, repo = %repo, reference = %refr, digest = %digest, "pushed: {host}/{repo}:{refr}");
     Ok(digest)
 }
@@ -3842,6 +3869,40 @@ const ARTIFACT_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 /// instead of storing a layer as a disk.
 const ACCEPT_ARTIFACT: &str =
     "application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json";
+
+/// The OCI index a layered VM image's tag names (ADR-0126 D4): one entry,
+/// the manifest, for the platform its config names (`linux/<host arch>` when
+/// it names none). Through a `Value`, so the same image gives the same bytes.
+fn artifact_index(
+    manifest_digest: &str,
+    manifest_size: usize,
+    artifact_type: &str,
+    config: &[u8],
+) -> Result<Vec<u8>> {
+    let c: serde_json::Value = serde_json::from_slice(config).unwrap_or_default();
+    let field = |k: &str, default: &str| {
+        c.get(k)
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or(default)
+            .to_string()
+    };
+    let index = serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": ARTIFACT_INDEX,
+        "manifests": [{
+            "mediaType": ARTIFACT_MANIFEST,
+            "digest": manifest_digest,
+            "size": manifest_size,
+            "artifactType": artifact_type,
+            "platform": {
+                "architecture": field("architecture", target_arch()),
+                "os": field("os", "linux"),
+            },
+        }],
+    });
+    Ok(serde_json::to_vec(&index)?)
+}
 
 /// The served bytes are an index: by the content type, or by the `mediaType`
 /// they carry when a registry serves a generic one.
@@ -5734,13 +5795,38 @@ mod tests {
             "the base layer the registry holds is not sent again"
         );
 
-        let body = reqwest::blocking::Client::new()
-            .get(format!("http://127.0.0.1:{port}/v2/vm/manifests/b"))
-            .header("Accept", "application/vnd.oci.image.manifest.v1+json")
-            .send()
-            .unwrap()
-            .bytes()
-            .unwrap();
+        // The tag names an index (ADR-0126 D4), whose one entry is the
+        // manifest, for this host's platform.
+        let get = |refr: &str| -> Vec<u8> {
+            reqwest::blocking::Client::new()
+                .get(format!("http://127.0.0.1:{port}/v2/vm/manifests/{refr}"))
+                .header(
+                    "Accept",
+                    "application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json",
+                )
+                .send()
+                .unwrap()
+                .bytes()
+                .unwrap()
+                .to_vec()
+        };
+        let tag = get("b");
+        let index: serde_json::Value = serde_json::from_slice(&tag).unwrap();
+        assert_eq!(
+            index["mediaType"],
+            "application/vnd.oci.image.index.v1+json"
+        );
+        let entries = index["manifests"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["artifactType"], T);
+        assert_eq!(entries[0]["platform"]["os"], "linux");
+        assert_eq!(entries[0]["platform"]["architecture"], target_arch());
+        let body = get(entries[0]["digest"].as_str().unwrap());
+        assert_eq!(entries[0]["size"], body.len());
+        assert_eq!(
+            entries[0]["digest"],
+            format!("sha256:{}", sha256_hex(&body))
+        );
         let m: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(m["artifactType"], T);
         assert_eq!(m["config"]["mediaType"], C);
@@ -5868,7 +5954,7 @@ mod tests {
         const L: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
         const C: &str = "application/vnd.delonix.vmimage.v2.config+json";
         const T: &str = "application/vnd.delonix.vmimage.v2";
-        let entry = crate::registry::push_oci_artifact_files_with_config(
+        let pushed = crate::registry::push_oci_artifact_files_with_config(
             dir,
             &format!("127.0.0.1:{port}/vm:entry"),
             T,
@@ -5879,7 +5965,16 @@ mod tests {
             None,
         )
         .unwrap();
+        // What the push publishes is read through: the session names the
+        // index the push returned.
+        let published = super::open_artifact(dir, &format!("127.0.0.1:{port}/vm:entry")).unwrap();
+        assert_eq!(published.manifest_digest, pushed);
+        assert_eq!(published.config.media_type, C);
         let mut c = test_client(&format!("127.0.0.1:{port}"), "vm");
+        let url = c.manifest_url(&pushed);
+        let top = read_capped(c.fetch(&url, ARTIFACT_INDEX).unwrap(), 1 << 20, "i").unwrap();
+        let top: serde_json::Value = serde_json::from_slice(&top).unwrap();
+        let entry = top["manifests"][0]["digest"].as_str().unwrap().to_string();
         let url = c.manifest_url(&entry);
         let bytes = read_capped(c.fetch(&url, ARTIFACT_MANIFEST).unwrap(), 1 << 20, "m").unwrap();
         let mut push_index = |tag: &str, manifests: serde_json::Value| -> String {
