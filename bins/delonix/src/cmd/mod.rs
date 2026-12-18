@@ -135,6 +135,7 @@ pub mod vmfile_kernel;
 pub mod vmfile_slim;
 pub mod vmfile_tree;
 pub mod vmimage;
+pub mod vmimage_layered;
 pub mod vmspec;
 pub mod vmspec_small;
 pub mod volume;

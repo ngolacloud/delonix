@@ -4,7 +4,18 @@
   --layered` exports a `FROM scratch` last stage's layers and the v2 config, and
   `vm image push --layered` sends only what the registry lacks. Measured against a local
   registry, a second push of one image sent no blob, and a second image on the same base sent its
-  own 4 layers (7.6 MiB of 333.6 MiB). D-P2 (pull) and D-P3 (CI) are still to do.
+  own 4 layers (7.6 MiB of 333.6 MiB). **D-P2 built (2026-12-18):** `vm image pull` reads both
+  formats, fetches only the layers the store lacks, and assembles the disk with the build's own
+  script. Measured against a local registry: a second image on the same base fetched its own
+  3 layers (36.7 MB of 339.3 MB), and pulling the digest an image already has fetches nothing.
+  Debian `BOOT direct`, Debian `BOOT firmware` and Rocky 9 pulled disks booted on cloud-hypervisor
+  and libvirt with ADR-0110's checks; Rocky came up SELinux Enforcing with 0 AVC. D-P3 (CI) is
+  still to do. **Open, for the owner:**
+  - `BOOT firmware` needs libguestfs to pull: grub is written into the disk by the appliance, as
+    in the build. D2 says Debian and Ubuntu images need none, and the official bases are
+    `BOOT firmware`.
+  - Measured for D4: `delonix` 0.2.1 does not refuse a layered tag. It stores the first layer as
+    the qcow2 and returns rc 0.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
   are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
   either» was true when written and is not true now.

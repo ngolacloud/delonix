@@ -11,6 +11,7 @@ pub mod cas;
 pub mod detect;
 pub mod dockerignore;
 mod error;
+pub mod flat_layer;
 pub mod image;
 pub mod internal_registry;
 pub mod load;
