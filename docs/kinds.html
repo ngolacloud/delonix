@@ -470,7 +470,8 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="commands/stack.html">delonix stack</a>
 <a href="commands/compose.html">delonix compose</a>
 <a href="commands/gitops.html">delonix gitops</a>
-<a href="commands/pipeline.html">delonix pipeline</a></details>
+<a href="commands/pipeline.html">delonix pipeline</a>
+<a href="commands/telemetry.html">delonix telemetry</a></details>
 <details><summary><span class='lang-pt'>Recursos</span><span class='lang-en'>Resources</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/get.html">delonix get</a>
 <a href="commands/describe.html">delonix describe</a>
 <a href="commands/delete.html">delonix delete</a></details>
@@ -5160,7 +5161,7 @@ spec:
         name: graylog-otlp
         key: bearerToken
     # Anything that speaks OTLP — Tempo, Jaeger, a vendor — takes all three.
-    - otlp: https://otlp.example.com
+    - otlp: https://otlp.example.com:4317
       signals: [logs, metrics, traces]</code></pre>
 <details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 2</span><span class='lang-en'><code>spec</code> fields — 2</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>from</code></td><td>Source</td><td><span class="req-no">—</span></td><td>—</td><td>What is collected.</td></tr>

@@ -1255,6 +1255,27 @@ are test settings — see <a href="#test-only">Test-only</a>.</p>
 <td>A positive integer; read by glibc, not by the engine.</td>
 <td>Set it and the engine leaves it alone: the operator's value wins.</td>
 </tr>
+<tr>
+<td><code>DELONIX_TELEMETRY_GRAYLOG_TOKEN</code></td>
+<td>written, not read: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/telemetry.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>telemetry.<wbr>rs:credential_env</code></a> names it and the rendered collector configuration references it</td>
+<td>The credential of a <code>graylog</code> destination of a <code>kind: Telemetry</code> document (ADR-0124 D4).</td>
+<td>A bearer token. No default.</td>
+<td><strong>The engine never reads it and never writes it into the file</strong>: the renderer emits <code>${env:...}</code> and the supervisor fills it from the <code>secretRef</code> the document names (ADR-0124 D6). An unset variable expands to the empty string, so the collector starts with an empty credential — measured: <code>splunk_hec</code> refuses, the header exporters start unauthenticated. One variable per destination kind, so two destinations never share a token by accident.</td>
+</tr>
+<tr>
+<td><code>DELONIX_TELEMETRY_OPENSEARCH_TOKEN</code></td>
+<td>written, not read: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/telemetry.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>telemetry.<wbr>rs:credential_env</code></a> names it and the rendered collector configuration references it</td>
+<td>The credential of a <code>opensearch</code> destination of a <code>kind: Telemetry</code> document (ADR-0124 D4).</td>
+<td>A bearer token. No default.</td>
+<td><strong>The engine never reads it and never writes it into the file</strong>: the renderer emits <code>${env:...}</code> and the supervisor fills it from the <code>secretRef</code> the document names (ADR-0124 D6). An unset variable expands to the empty string, so the collector starts with an empty credential — measured: <code>splunk_hec</code> refuses, the header exporters start unauthenticated. One variable per destination kind, so two destinations never share a token by accident.</td>
+</tr>
+<tr>
+<td><code>DELONIX_TELEMETRY_SPLUNK_TOKEN</code></td>
+<td>written, not read: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/telemetry.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>telemetry.<wbr>rs:credential_env</code></a> names it and the rendered collector configuration references it</td>
+<td>The credential of a <code>splunk</code> destination of a <code>kind: Telemetry</code> document (ADR-0124 D4).</td>
+<td>A bearer token, carried in <code>token:</code> rather than a header. No default.</td>
+<td><strong>The engine never reads it and never writes it into the file</strong>: the renderer emits <code>${env:...}</code> and the supervisor fills it from the <code>secretRef</code> the document names (ADR-0124 D6). An unset variable expands to the empty string, so the collector starts with an empty credential — measured: <code>splunk_hec</code> refuses, the header exporters start unauthenticated. One variable per destination kind, so two destinations never share a token by accident.</td>
+</tr>
 </tbody>
 </table></div>
 <h2 id="set-by-the-engine-itself-internal">Set by the engine itself / internal<a class="hanchor" href="#set-by-the-engine-itself-internal" aria-label="#">#</a></h2>

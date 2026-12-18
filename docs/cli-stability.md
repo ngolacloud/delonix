@@ -566,6 +566,12 @@ networkDefaults:
   them and the step cache entries in `build-cache/` are internal state (read
   with `pipeline status -o json`, never from disk) — their shape may change
   while F4 (the release record) is built.
+* **`telemetry`** (`config`, ADR-0124 D2) — new group, NOT stable. Read-only:
+  it renders a `kind: Telemetry` document into the configuration of one
+  OpenTelemetry Collector and prints it. Nothing here starts a collector — the
+  `delonix-otel` system container that runs the rendered file is the next
+  slice, and `telemetry send`, `status` and `probe` come with it, so both the
+  verb set and the rendered file's shape may still change.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
   `runc`-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of `runc`/`crun`. New and EXPERIMENTAL surface — the

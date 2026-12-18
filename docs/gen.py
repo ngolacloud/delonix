@@ -1432,6 +1432,25 @@ segredos e workspace de entrada não mudaram vem da cache. Uma pipeline nunca ap
             ('Deixar o próximo disparo obter o ref outra vez', 'delonix pipeline resume web -n production'),
         ],
     },
+    "telemetry": {
+        "title": "delonix telemetry",
+        "tagline": "Telemetria (ADR-0124): ver a configuração que um documento rende.",
+        "intro": """Um <code>kind: Telemetry</code> diz DE ONDE e PARA ONDE num documento só, e o motor
+rende-o na configuração de um OpenTelemetry Collector por nó — o motor configura uma pilha de
+telemetria, nunca a reimplementa. <code>telemetry config</code> imprime essa configuração, byte a byte
+como o collector a vai receber: a abstracção não esconde nada. Cada destino traz a sua capacidade
+medida — o <code>prometheus_remote_write</code> só leva métricas, o Loki e o Graylog só registos — e
+o endereço é escrito na forma que o exportador aceita (o <code>kafka</code> quer
+<code>brokers</code>, o <code>opensearch</code> aninha o cliente HTTP). O que a fatia ainda não
+recolhe é recusado pelo nome, em vez de sair uma configuração silenciosamente incompleta. Nenhum
+colector arranca por aqui: isso é a fatia do container de sistema <code>delonix-otel</code>.""",
+        "subs": {},
+        "examples": [
+            ('Ver a configuração do collector que o documento rende', 'delonix telemetry config -f telemetry.yaml'),
+            ('Escolher um documento quando o ficheiro tem mais do que um', 'delonix telemetry config -f telemetry.yaml --name observabilidade'),
+            ('Validar a configuração rendida com o próprio collector', 'delonix telemetry config -f telemetry.yaml > otel.yaml'),
+        ],
+    },
     "system": {
         "title": "delonix system",
         "tagline": "O motor em si: events, info, df, prune, monitor, thermal.",

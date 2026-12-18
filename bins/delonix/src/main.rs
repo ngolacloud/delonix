@@ -721,6 +721,16 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::pipeline::PipelineCmd,
     },
+    /// Telemetry: what a `kind: Telemetry` document renders to (ADR-0124).
+    ///
+    /// The document says what is collected and where it goes; the engine
+    /// renders it into the configuration of one OpenTelemetry Collector per
+    /// node and never reimplements a telemetry stack. `telemetry config`
+    /// prints that configuration, so the abstraction hides nothing.
+    Telemetry {
+        #[command(subcommand)]
+        action: cmd::telemetry::TelemetryCmd,
+    },
     /// Applications: generated from a template, registered on this node, deployed.
     ///
     /// `app new` writes a project and records it under its name; `app ls`,
@@ -2283,6 +2293,7 @@ fn run() -> Result<()> {
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
         Cmd::Pipeline { action } => cmd::pipeline::run(action),
+        Cmd::Telemetry { action } => cmd::telemetry::run(action),
         Cmd::App { action } => cmd::appdeploy::run(action),
         Cmd::Cluster {
             name,
@@ -3070,6 +3081,7 @@ mod cli_stability_classification_tests {
         "stack",
         "system",
         "systemcontainer",
+        "telemetry",
         "version",
         "vm",
         "volume",

@@ -39,6 +39,7 @@
 //! destination that stores nothing is exactly the failure D5 exists to catch,
 //! so it is refused here at the document instead.
 
+use super::kinds as k;
 use std::collections::BTreeMap;
 
 use delonix_model::{Error, Result};
@@ -63,6 +64,53 @@ impl Signal {
     }
 }
 
+/// How a destination's exporter is told its address.
+///
+/// Measured on 2026-12-18 by handing each exporter an `endpoint:` and running
+/// `validate` on the pinned collector (`otel/opentelemetry-collector-contrib`
+/// `0.161.0`). Seven took it; two did not, and said so by name:
+///
+/// - `'kafkaexporter.Config' has invalid keys: endpoint` — it wants
+///   `brokers: [host:port]`.
+/// - `'opensearchexporter.Config' has invalid keys: endpoint` — it nests the
+///   HTTP client, so the address goes under `http:`.
+///
+/// Rendering `endpoint:` for those two would produce a file the collector
+/// refuses to start with, which is the one failure this document exists to
+/// prevent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EndpointShape {
+    /// `endpoint: <address>`.
+    Endpoint,
+    /// `brokers: [<address>]`.
+    Brokers,
+    /// `http: {endpoint: <address>}`.
+    HttpBlock,
+}
+
+/// Where a destination's exporter carries its credential.
+///
+/// Measured the same way, on the same image:
+///
+/// - `headers: {Authorization: "Bearer x"}` validated for
+///   `prometheus_remote_write`, `otlp_grpc`, `otlp_http` and `elasticsearch`,
+///   and for `opensearch` nested under `http:`.
+/// - `splunk_hec` refuses to start without one: `requires a non-empty "token"`.
+/// - `kafka` and `syslog` both answered `has invalid keys: headers`. They
+///   authenticate through blocks of their own, which this slice does not
+///   render, so a `secretRef` on either is refused rather than dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CredentialShape {
+    /// `headers: {Authorization: "Bearer ${env:...}"}`.
+    BearerHeader,
+    /// The same header, nested under `http:` with the address.
+    HttpBearerHeader,
+    /// `token: ${env:...}` — and `splunk_hec` will not start without it.
+    SplunkToken,
+    /// The exporter takes no credential in a form this slice renders.
+    Unsupported,
+}
+
 /// A destination kind: what the engine knows how to reach, with the signals it
 /// sends there by default and the ones it accepts at all.
 pub(crate) struct DestinationKind {
@@ -78,6 +126,39 @@ pub(crate) struct DestinationKind {
     /// Why `accepts` is narrower than all three, for the refusal to quote.
     /// Empty when it is not narrower.
     pub narrower_because: &'static str,
+    /// Appended to the endpoint the document writes, so the person types the
+    /// address of the SERVICE and the renderer writes the address the exporter
+    /// needs. Measured on 2026-12-18 against the pinned collector, by pointing
+    /// each exporter at a listener that logged the request line:
+    ///
+    /// - `otlp_http` with `endpoint: http://host/base` posted to
+    ///   **`/base/v1/logs`** (`application/x-protobuf`): it appends the signal
+    ///   path. Loki serves `POST /otlp/v1/logs`, so its endpoint is the
+    ///   service address plus `/otlp` and the exporter completes it.
+    /// - `prometheus_remote_write` with `endpoint: http://host/promw` posted to
+    ///   **`/promw`**, six times, appending nothing. So Prometheus needs the
+    ///   whole write path written out.
+    ///
+    /// A guess either way is a pipeline that reports success and stores
+    /// nothing, which is what D5 exists to catch.
+    pub endpoint_suffix: &'static str,
+    /// How the renderer writes the address (measured; see [`EndpointShape`]).
+    pub endpoint_shape: EndpointShape,
+    /// How the renderer writes the credential (measured; see
+    /// [`CredentialShape`]).
+    pub credential: CredentialShape,
+    /// Whether the exporter refuses an address without an explicit port.
+    ///
+    /// `otlp_grpc` does, whatever the scheme: with
+    /// `endpoint: https://otlp.example.com` the pinned collector answered
+    /// `exporters::otlp_grpc::clientconfig: address otlp.example.com: missing
+    /// port in address`, and it accepted both `https://otlp.example.com:4317`
+    /// and the bare `otlp.example.com:4317`. `otlp_http` has no such rule —
+    /// `https://otlp.example.com` validated — because a URL without a port
+    /// still has one by its scheme.
+    pub requires_port: bool,
+    /// Whether the exporter will not start without a credential.
+    pub requires_credential: bool,
 }
 
 const LOGS: &[Signal] = &[Signal::Logs];
@@ -95,6 +176,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
         narrower_because:
             "the `prometheus_remote_write` exporter carries metrics only — its logs and \
              traces stability are both `Undefined` in contrib 0.161.0",
+        endpoint_suffix: "/api/v1/write",
+        endpoint_shape: EndpointShape::Endpoint,
+        credential: CredentialShape::BearerHeader,
+        requires_port: false,
+        requires_credential: false,
     },
     DestinationKind {
         kind: "loki",
@@ -105,6 +191,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
             "Loki's native OTLP endpoint is `POST /otlp/v1/logs`: logs and nothing else \
              (measured on Loki 3.3.2 — HTTP 204, and the canary came back through \
              `query_range`)",
+        endpoint_suffix: "/otlp",
+        endpoint_shape: EndpointShape::Endpoint,
+        credential: CredentialShape::BearerHeader,
+        requires_port: false,
+        requires_credential: false,
     },
     DestinationKind {
         kind: "graylog",
@@ -116,6 +207,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
              `OTelLogsCodec`/`OTelLogsService` and the handler knows only \
              `ExportLogsServiceRequest` (read in the jar of `graylog/graylog:7.2`). It also \
              needs Graylog >= 6.2 — the input arrived in 6.2.0",
+        endpoint_suffix: "",
+        endpoint_shape: EndpointShape::Endpoint,
+        credential: CredentialShape::BearerHeader,
+        requires_port: true,
+        requires_credential: false,
     },
     DestinationKind {
         kind: "otlp",
@@ -123,6 +219,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
         default_signals: ALL,
         accepts: ALL,
         narrower_because: "",
+        endpoint_suffix: "",
+        endpoint_shape: EndpointShape::Endpoint,
+        credential: CredentialShape::BearerHeader,
+        requires_port: true,
+        requires_credential: false,
     },
     DestinationKind {
         kind: "elasticsearch",
@@ -131,6 +232,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
         accepts: LOGS_TRACES,
         narrower_because: "the `elasticsearch` exporter is `Beta` for logs and traces but only \
              `Development` for metrics in contrib 0.161.0",
+        endpoint_suffix: "",
+        endpoint_shape: EndpointShape::Endpoint,
+        credential: CredentialShape::BearerHeader,
+        requires_port: false,
+        requires_credential: false,
     },
     DestinationKind {
         kind: "opensearch",
@@ -139,6 +245,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
         accepts: LOGS_TRACES,
         narrower_because: "the `opensearch` exporter is `Alpha` for logs and traces but only \
              `Development` for metrics in contrib 0.161.0",
+        endpoint_suffix: "",
+        endpoint_shape: EndpointShape::HttpBlock,
+        credential: CredentialShape::HttpBearerHeader,
+        requires_port: false,
+        requires_credential: false,
     },
     DestinationKind {
         kind: "kafka",
@@ -146,6 +257,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
         default_signals: LOGS,
         accepts: ALL,
         narrower_because: "",
+        endpoint_suffix: "",
+        endpoint_shape: EndpointShape::Brokers,
+        credential: CredentialShape::Unsupported,
+        requires_port: false,
+        requires_credential: false,
     },
     DestinationKind {
         kind: "splunk",
@@ -153,6 +269,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
         default_signals: LOGS,
         accepts: ALL,
         narrower_because: "",
+        endpoint_suffix: "",
+        endpoint_shape: EndpointShape::Endpoint,
+        credential: CredentialShape::SplunkToken,
+        requires_port: false,
+        requires_credential: true,
     },
     DestinationKind {
         kind: "syslog",
@@ -162,6 +283,11 @@ pub(crate) const DESTINATIONS: &[DestinationKind] = &[
         narrower_because:
             "the `syslog` exporter is `Alpha` for logs and `Undefined` for metrics and \
              traces in contrib 0.161.0",
+        endpoint_suffix: "",
+        endpoint_shape: EndpointShape::Endpoint,
+        credential: CredentialShape::Unsupported,
+        requires_port: false,
+        requires_credential: false,
     },
 ];
 
@@ -278,9 +404,37 @@ pub(crate) const TELEMETRY_SPEC_FIELDS: &[&str] = &["from", "to"];
 pub(crate) struct ResolvedDestination {
     pub kind: &'static str,
     pub exporter: &'static str,
+    /// What the document wrote: the address of the SERVICE.
     pub endpoint: String,
+    /// What the exporter is configured with: the service address plus the
+    /// kind's measured suffix. Both are kept, because a refusal and a
+    /// `telemetry config` want different ones — the person recognizes what
+    /// they typed, the collector needs what it needs.
+    pub exporter_endpoint: String,
     pub signals: Vec<Signal>,
     pub secret: Option<ResolvedSecret>,
+}
+
+/// Whether an address carries an explicit port.
+///
+/// The rule is Go's `net.SplitHostPort`, because that is what refuses the
+/// address inside the collector: the port is what follows the last `:` of the
+/// authority, and an IPv6 host brings its own colons inside brackets.
+fn authority(endpoint: &str) -> &str {
+    let rest = endpoint.split_once("://").map_or(endpoint, |(_, r)| r);
+    rest.split(['/', '?']).next().unwrap_or(rest)
+}
+
+fn has_explicit_port(endpoint: &str) -> bool {
+    let authority = authority(endpoint);
+    let tail = match authority.rsplit_once(']') {
+        Some((_, after)) => after,
+        None => authority,
+    };
+    match tail.rsplit_once(':') {
+        Some((_, port)) => !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()),
+        None => false,
+    }
 }
 
 /// Check a `Telemetry` document and resolve its destinations.
@@ -347,6 +501,33 @@ pub(crate) fn validate_spec(name: &str, spec: &TelemetrySpec) -> Result<Vec<Reso
         }
         seen.push(known.kind);
 
+        if known.requires_port && !has_explicit_port(endpoint) {
+            return Err(err(super::po::tf(
+                "spec.to[{at}]: '{key}' needs a port — the '{exporter}' exporter answers `address {host}: missing port in address` and refuses to start, whatever the scheme (measured on contrib 0.161.0)",
+                &[
+                    ("at", &at),
+                    ("key", key),
+                    ("exporter", known.exporter),
+                    ("host", authority(endpoint)),
+                ],
+            )));
+        }
+        match (known.credential, dest.secret_ref.is_some()) {
+            (CredentialShape::Unsupported, true) => {
+                return Err(err(super::po::tf(
+                    "spec.to[{at}]: '{key}' takes no secretRef — the '{exporter}' exporter answers `has invalid keys: headers` and authenticates through a block of its own, which this slice does not render",
+                    &[("at", &at), ("key", key), ("exporter", known.exporter)],
+                )))
+            }
+            _ if known.requires_credential && dest.secret_ref.is_none() => {
+                return Err(err(super::po::tf(
+                    "spec.to[{at}]: '{key}' needs a secretRef — the '{exporter}' exporter answers `requires a non-empty \"token\"` and refuses to start without one",
+                    &[("at", &at), ("key", key), ("exporter", known.exporter)],
+                )))
+            }
+            _ => {}
+        }
+
         let signals: Vec<Signal> = match &dest.signals {
             None => known.default_signals.to_vec(),
             Some(asked) if asked.is_empty() => {
@@ -380,6 +561,11 @@ pub(crate) fn validate_spec(name: &str, spec: &TelemetrySpec) -> Result<Vec<Reso
             kind: known.kind,
             exporter: known.exporter,
             endpoint: endpoint.to_string(),
+            exporter_endpoint: format!(
+                "{}{}",
+                endpoint.trim_end_matches('/'),
+                known.endpoint_suffix
+            ),
             signals,
             secret: dest.secret_ref.as_ref().map(|s| ResolvedSecret {
                 name: s.name.clone(),
@@ -391,6 +577,353 @@ pub(crate) fn validate_spec(name: &str, spec: &TelemetrySpec) -> Result<Vec<Reso
         });
     }
     Ok(out)
+}
+
+/// The gRPC port the engine's collector listens on (ADR-0124 D2).
+pub(crate) const OTLP_GRPC_PORT: u16 = 4317;
+/// The HTTP port, the same two numbers every OTLP SDK defaults to.
+pub(crate) const OTLP_HTTP_PORT: u16 = 4318;
+
+/// Where a destination's credential arrives, for the renderer to reference and
+/// the supervisor to fill. One variable per destination kind, so two
+/// destinations never share a token by accident.
+pub(crate) fn credential_env(kind: &str) -> String {
+    format!("DELONIX_TELEMETRY_{}_TOKEN", kind.to_uppercase())
+}
+
+fn map(pairs: Vec<(&str, serde_yaml::Value)>) -> serde_yaml::Value {
+    let mut m = serde_yaml::Mapping::new();
+    for (k, v) in pairs {
+        m.insert(serde_yaml::Value::from(k), v);
+    }
+    serde_yaml::Value::Mapping(m)
+}
+
+fn seq<I: IntoIterator<Item = String>>(items: I) -> serde_yaml::Value {
+    serde_yaml::Value::Sequence(items.into_iter().map(serde_yaml::Value::from).collect())
+}
+
+/// The engine's own `/metrics`, as a Prometheus scrape target.
+///
+/// `serve api` listens on `$DELONIX_API_ADDR`, which defaults to
+/// `unix:///run/delonix-mgmt.sock` (`bins/delonix-mgmt-bin/src/main.rs`), and
+/// Prometheus cannot scrape a unix socket. So `engine: true` renders a scrape
+/// only when the API is on TCP, and otherwise says exactly that instead of
+/// writing a target that would never answer.
+fn engine_scrape_target(addr: &str) -> std::result::Result<String, String> {
+    let addr = addr.to_string();
+    let rest = addr
+        .split_once("://")
+        .map(|(_, r)| r.to_string())
+        .unwrap_or_else(|| addr.clone());
+    if addr.starts_with("unix:") || rest.starts_with('/') {
+        return Err(addr);
+    }
+    Ok(rest)
+}
+
+/// Where `serve api` is listening, as the renderer sees it.
+///
+/// The default is the one `bins/delonix-mgmt-bin/src/main.rs` applies, so the
+/// two never disagree. Read in one place and passed down, because a renderer
+/// that reads the environment cannot be tested without writing to it.
+pub(crate) fn api_addr() -> String {
+    std::env::var("DELONIX_API_ADDR")
+        .unwrap_or_else(|_| "unix:///run/delonix-mgmt.sock".to_string())
+}
+
+/// Render a `Telemetry` document into the configuration of one collector.
+///
+/// The engine owns a renderer and a supervisor, never a telemetry stack
+/// (ADR-0124 D2): every exporter, retry, batch and queue below is the
+/// collector's own. The output is deliberately a file a person can read, so
+/// that the abstraction never hides what is running.
+pub(crate) fn render(name: &str, spec: &TelemetrySpec) -> Result<String> {
+    render_with(name, spec, &api_addr())
+}
+
+/// [`render`], with the API address given rather than read.
+pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> Result<String> {
+    let dests = validate_spec(name, spec)?;
+    let err = |m: String| Error::Invalid(format!("Telemetry '{name}': {m}"));
+
+    // Sources this slice does not reach. Refused by name rather than dropped:
+    // a document that names a source and renders a configuration without it
+    // would collect nothing from it and say nothing about it.
+    if let Some(cluster) = &spec.from.cluster {
+        return Err(err(super::po::tf(
+            "spec.from.cluster '{cluster}' is not collected yet — a cluster's own metrics need a scrape inside it, which this slice does not render (ADR-0124 D3)",
+            &[("cluster", cluster)],
+        )));
+    }
+    if spec.from.vms.as_ref().is_some_and(|v| !v.is_empty()) {
+        return Err(err(super::po::t(
+            "spec.from.vms is not collected yet — a VM is reached through the node_exporter its image ships and OTLP from inside the guest, which this slice does not render (ADR-0124 D3)",
+        )
+        .into()));
+    }
+
+    let mut receivers = vec![(
+        "otlp",
+        map(vec![(
+            "protocols",
+            map(vec![
+                (
+                    "grpc",
+                    map(vec![(
+                        "endpoint",
+                        serde_yaml::Value::from(format!("0.0.0.0:{OTLP_GRPC_PORT}")),
+                    )]),
+                ),
+                (
+                    "http",
+                    map(vec![(
+                        "endpoint",
+                        serde_yaml::Value::from(format!("0.0.0.0:{OTLP_HTTP_PORT}")),
+                    )]),
+                ),
+            ]),
+        )]),
+    )];
+    let mut metric_receivers = vec!["otlp".to_string()];
+    if spec.from.engine {
+        let target = engine_scrape_target(api_addr).map_err(|addr| {
+            err(super::po::tf(
+                "spec.from.engine needs the engine's /metrics over TCP, and the API is on '{addr}' — serve it with `delonix serve api --addr <host:port>` (or $DELONIX_API_ADDR), because Prometheus cannot scrape a unix socket",
+                &[("addr", &addr)],
+            ))
+        })?;
+        receivers.push((
+            "prometheus",
+            map(vec![(
+                "config",
+                map(vec![(
+                    "scrape_configs",
+                    serde_yaml::Value::Sequence(vec![map(vec![
+                        ("job_name", serde_yaml::Value::from("delonix-engine")),
+                        ("metrics_path", serde_yaml::Value::from("/metrics")),
+                        (
+                            "static_configs",
+                            serde_yaml::Value::Sequence(vec![map(vec![(
+                                "targets",
+                                seq([target]),
+                            )])]),
+                        ),
+                    ])]),
+                )]),
+            )]),
+        ));
+        metric_receivers.push("prometheus".to_string());
+    }
+
+    // One exporter per destination, named `<type>/<kind>`: two destinations can
+    // share an exporter type (`graylog` and `otlp` are both `otlp_grpc`), and
+    // an unnamed second instance would overwrite the first in silence.
+    let mut exporters: Vec<(String, serde_yaml::Value)> = Vec::new();
+    for d in &dests {
+        let known = destination(d.kind).expect("resolved from the table");
+        let address = serde_yaml::Value::from(d.exporter_endpoint.clone());
+        let bearer = d.secret.as_ref().map(|_| {
+            let var = credential_env(d.kind);
+            map(vec![(
+                "Authorization",
+                serde_yaml::Value::from(format!("Bearer ${{env:{var}}}")),
+            )])
+        });
+        // A bare `host:port` or an `http://` endpoint is not TLS. Saying so
+        // explicitly beats letting the exporter attempt TLS against a plaintext
+        // port, which fails at the first export and not at startup.
+        let plaintext = !d.exporter_endpoint.starts_with("https://");
+
+        let mut fields: Vec<(&str, serde_yaml::Value)> = Vec::new();
+        match known.endpoint_shape {
+            EndpointShape::Endpoint => fields.push(("endpoint", address)),
+            EndpointShape::Brokers => fields.push(("brokers", seq([d.exporter_endpoint.clone()]))),
+            EndpointShape::HttpBlock => {
+                let mut http = vec![("endpoint", address)];
+                if plaintext {
+                    http.push((
+                        "tls",
+                        map(vec![("insecure", serde_yaml::Value::from(true))]),
+                    ));
+                }
+                if known.credential == CredentialShape::HttpBearerHeader {
+                    if let Some(h) = bearer.clone() {
+                        http.push(("headers", h));
+                    }
+                }
+                fields.push(("http", map(http)));
+            }
+        }
+        if plaintext && known.endpoint_shape != EndpointShape::HttpBlock {
+            fields.push((
+                "tls",
+                map(vec![("insecure", serde_yaml::Value::from(true))]),
+            ));
+        }
+        match known.credential {
+            CredentialShape::BearerHeader => {
+                if let Some(h) = bearer {
+                    fields.push(("headers", h));
+                }
+            }
+            CredentialShape::SplunkToken => {
+                let var = credential_env(d.kind);
+                fields.push(("token", serde_yaml::Value::from(format!("${{env:{var}}}"))));
+            }
+            // Already written beside the address, or refused by validate_spec.
+            CredentialShape::HttpBearerHeader | CredentialShape::Unsupported => {}
+        }
+        exporters.push((format!("{}/{}", d.exporter, d.kind), map(fields)));
+    }
+
+    let mut pipelines: Vec<(&str, serde_yaml::Value)> = Vec::new();
+    for (signal, signal_receivers) in [
+        (Signal::Logs, vec!["otlp".to_string()]),
+        (Signal::Metrics, metric_receivers.clone()),
+        (Signal::Traces, vec!["otlp".to_string()]),
+    ] {
+        let takers: Vec<String> = dests
+            .iter()
+            .filter(|d| d.signals.contains(&signal))
+            .map(|d| format!("{}/{}", d.exporter, d.kind))
+            .collect();
+        if takers.is_empty() {
+            continue;
+        }
+        pipelines.push((
+            signal.as_str(),
+            map(vec![
+                ("receivers", seq(signal_receivers)),
+                ("processors", seq(["batch".to_string()])),
+                ("exporters", seq(takers)),
+            ]),
+        ));
+    }
+
+    let config = map(vec![
+        ("receivers", map(receivers)),
+        (
+            "processors",
+            map(vec![(
+                "batch",
+                serde_yaml::Value::Mapping(Default::default()),
+            )]),
+        ),
+        (
+            "exporters",
+            serde_yaml::Value::Mapping({
+                let mut m = serde_yaml::Mapping::new();
+                for (k, v) in exporters {
+                    m.insert(serde_yaml::Value::from(k), v);
+                }
+                m
+            }),
+        ),
+        ("service", map(vec![("pipelines", map(pipelines))])),
+    ]);
+
+    let body = serde_yaml::to_string(&config)
+        .map_err(|e| Error::Invalid(format!("Telemetry '{name}': rendering failed: {e}")))?;
+
+    // The header says where this came from and what is NOT in it, because a
+    // rendered file with a silent gap reads as a complete one.
+    let mut head = format!(
+        "# Rendered by `delonix telemetry config` from kind: Telemetry '{name}' (ADR-0124 D2).\n\
+         # Do not edit: the document is the source, this file is derived.\n"
+    );
+    if let Some(stack) = &spec.from.stack {
+        head.push_str(&format!(
+            "# spec.from.stack: {stack} — its workloads reach this collector by pushing OTLP to\n\
+             #   otel.delonix.internal:{OTLP_GRPC_PORT}. Their container stdout/stderr is NOT collected here:\n\
+             #   that needs a file receiver over the log shim's files, the next slice (ADR-0124 D3).\n"
+        ));
+    }
+    if spec.from.workloads.as_ref().is_some_and(|w| !w.is_empty()) {
+        head.push_str(
+            "# spec.from.workloads — same as above: what they push over OTLP arrives; their\n\
+             #   container stdout/stderr needs the file receiver of the next slice.\n",
+        );
+    }
+    let vars: Vec<String> = dests
+        .iter()
+        .filter(|d| d.secret.is_some())
+        .map(|d| credential_env(d.kind))
+        .collect();
+    if !vars.is_empty() {
+        // An unset `${env:VAR}` expands to the empty string, and the collector
+        // then starts with an empty credential — measured: `splunk_hec` said
+        // `requires a non-empty "token"` and refused, while the exporters that
+        // carry a header started and would have exported unauthenticated.
+        head.push_str(&format!(
+            "# This file references {n} credential(s) and contains none: {vars}.\n\
+             #   An unset variable expands to the empty string, so the collector would start\n\
+             #   with an empty credential — the supervisor fills them from the secrets named\n\
+             #   in the document (ADR-0124 D6).\n",
+            n = vars.len(),
+            vars = vars.join(", "),
+        ));
+    }
+    Ok(head + &body)
+}
+
+/// `delonix telemetry …` — read the document, show what it renders.
+///
+/// Only read-only verbs in this slice. Nothing here starts a collector: the
+/// `delonix-otel` system container that runs the rendered configuration is the
+/// slice after this one (ADR-0124 D2).
+#[derive(Debug, clap::Subcommand)]
+pub enum TelemetryCmd {
+    /// Print the collector configuration a `kind: Telemetry` document renders to.
+    ///
+    /// The point of the command is that the abstraction hides nothing: what it
+    /// prints is byte for byte what the collector will be given. Every refusal
+    /// the document earns is reported here, before anything runs.
+    Config {
+        /// The manifest to read.
+        #[arg(short = 'f', long = "file")]
+        file: std::path::PathBuf,
+        /// Which document, when the file holds more than one Telemetry.
+        #[arg(long)]
+        name: Option<String>,
+    },
+}
+
+pub fn run(cmd: TelemetryCmd) -> Result<()> {
+    match cmd {
+        TelemetryCmd::Config { file, name } => cmd_config(&file, name.as_deref()),
+    }
+}
+
+fn cmd_config(file: &std::path::Path, want: Option<&str>) -> Result<()> {
+    let docs = super::manifest::load(file)?;
+    let mine: Vec<&super::manifest::ManifestDoc> = super::manifest::of_kind(&docs, k::TELEMETRY)
+        .into_iter()
+        .filter(|d| want.is_none_or(|w| d.metadata.name == w))
+        .collect();
+    if mine.is_empty() {
+        // Naming the file and the Kind, because the likeliest cause is a
+        // manifest that holds other Kinds and the next likeliest is a typo in
+        // `--name`; «nothing to do» would not separate them.
+        return Err(Error::Invalid(super::po::tf(
+            "{file}: no kind: Telemetry document{named}",
+            &[
+                ("file", &file.display().to_string()),
+                (
+                    "named",
+                    &want.map(|w| format!(" named '{w}'")).unwrap_or_default(),
+                ),
+            ],
+        )));
+    }
+    for (i, doc) in mine.iter().enumerate() {
+        if i > 0 {
+            println!("---");
+        }
+        let spec = super::manifest::spec_of::<TelemetrySpec>(doc)?;
+        print!("{}", render(&doc.metadata.name, &spec)?);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -412,7 +945,7 @@ mod tests {
         let got = validate_spec(
             "obs",
             &spec(
-                "from:\n  stack: gdg-arvore\nto:\n  - prometheus: http://prometheus:9090\n  - loki: http://loki:3100\n  - graylog: graylog:4317\n  - otlp: https://otlp.example.com\n",
+                "from:\n  stack: gdg-arvore\nto:\n  - prometheus: http://prometheus:9090\n  - loki: http://loki:3100\n  - graylog: graylog:4317\n  - otlp: https://otlp.example.com:4317\n",
             ),
         )
         .expect("the ADR's own example is valid");
@@ -470,7 +1003,7 @@ mod tests {
     fn otlp_accepts_all_three() {
         let got = validate_spec(
             "obs",
-            &spec("from:\n  engine: true\nto:\n  - otlp: https://o.example.com\n    signals: [traces, logs, metrics]\n"),
+            &spec("from:\n  engine: true\nto:\n  - otlp: https://o.example.com:4317\n    signals: [traces, logs, metrics]\n"),
         )
         .expect("an OTLP backend receives every signal");
         assert_eq!(
@@ -609,6 +1142,256 @@ mod tests {
         )
         .expect("a destination needs no credential");
         assert_eq!(got[0].secret, None);
+    }
+
+    /// The renderer under test is given a TCP API, so `engine: true` renders
+    /// the engine's scrape instead of refusing it.
+    const API_TCP: &str = "tcp://127.0.0.1:9797";
+
+    fn rendered(yaml: &str) -> serde_yaml::Value {
+        let out = render_with("obs", &spec(yaml), API_TCP).expect("the fixture renders");
+        serde_yaml::from_str(&out).expect("the output is YAML")
+    }
+
+    fn render_refusal(yaml: &str) -> String {
+        render_with("obs", &spec(yaml), API_TCP)
+            .expect_err("expected a refusal")
+            .to_string()
+    }
+
+    const ADR_DOC: &str = "from:\n  stack: gdg-arvore\n  engine: true\nto:\n  - prometheus: http://prometheus:9090\n  - loki: http://loki:3100\n  - graylog: graylog:4317\n    secretRef:\n      name: graylog-otlp\n      key: bearerToken\n  - otlp: https://otlp.example.com:4317\n    signals: [logs, metrics, traces]\n";
+
+    #[test]
+    fn the_endpoint_carries_each_measured_suffix() {
+        let got = rendered(ADR_DOC);
+        let ex = &got["exporters"];
+        assert_eq!(
+            ex["prometheus_remote_write/prometheus"]["endpoint"]
+                .as_str()
+                .expect("an endpoint"),
+            "http://prometheus:9090/api/v1/write",
+            "`prometheus_remote_write` appends nothing: measured, it posted to the path it was given",
+        );
+        assert_eq!(
+            ex["otlp_http/loki"]["endpoint"]
+                .as_str()
+                .expect("an endpoint"),
+            "http://loki:3100/otlp",
+            "`otlp_http` appends `/v1/logs` itself, so Loki's endpoint stops at `/otlp`",
+        );
+        assert_eq!(
+            ex["otlp_grpc/graylog"]["endpoint"]
+                .as_str()
+                .expect("an endpoint"),
+            "graylog:4317",
+            "gRPC has no path at all",
+        );
+    }
+
+    #[test]
+    fn two_destinations_of_one_exporter_type_do_not_collide() {
+        let got = rendered(ADR_DOC);
+        let names: Vec<&str> = got["exporters"]
+            .as_mapping()
+            .expect("a mapping")
+            .keys()
+            .map(|k| k.as_str().expect("a name"))
+            .collect();
+        assert!(
+            names.contains(&"otlp_grpc/graylog") && names.contains(&"otlp_grpc/otlp"),
+            "graylog and otlp are both `otlp_grpc`: an unnamed second instance would overwrite the first in silence, got {names:?}",
+        );
+    }
+
+    #[test]
+    fn only_a_plaintext_endpoint_is_marked_insecure() {
+        let got = rendered(ADR_DOC);
+        let ex = &got["exporters"];
+        assert_eq!(
+            ex["otlp_grpc/graylog"]["tls"]["insecure"].as_bool(),
+            Some(true),
+            "a bare `host:port` is not TLS, and the exporter would otherwise try TLS at the first export, not at startup",
+        );
+        assert!(
+            ex["otlp_grpc/otlp"]["tls"].is_null(),
+            "an `https://` endpoint keeps the collector's own default: {:?}",
+            ex["otlp_grpc/otlp"],
+        );
+    }
+
+    #[test]
+    fn the_credential_is_referenced_by_a_variable_of_its_own() {
+        let got = rendered(ADR_DOC);
+        let ex = &got["exporters"];
+        assert_eq!(
+            ex["otlp_grpc/graylog"]["headers"]["Authorization"]
+                .as_str()
+                .expect("a header"),
+            "Bearer ${env:DELONIX_TELEMETRY_GRAYLOG_TOKEN}",
+            "the token is never written into the file: the variable is per destination so two never share one by accident",
+        );
+        assert!(
+            ex["otlp_grpc/otlp"]["headers"].is_null(),
+            "a destination without a secretRef gets no header",
+        );
+    }
+
+    #[test]
+    fn each_signal_gets_the_destinations_that_take_it() {
+        let got = rendered(ADR_DOC);
+        let takers = |signal: &str| -> Vec<String> {
+            got["service"]["pipelines"][signal]["exporters"]
+                .as_sequence()
+                .expect("a list")
+                .iter()
+                .map(|v| v.as_str().expect("a name").to_string())
+                .collect()
+        };
+        assert_eq!(
+            takers("metrics"),
+            vec!["prometheus_remote_write/prometheus", "otlp_grpc/otlp"],
+            "Loki and Graylog are logs-only, so they are absent from metrics",
+        );
+        assert_eq!(
+            takers("logs"),
+            vec!["otlp_http/loki", "otlp_grpc/graylog", "otlp_grpc/otlp"],
+            "and Prometheus is absent from logs",
+        );
+        assert_eq!(takers("traces"), vec!["otlp_grpc/otlp"]);
+        assert_eq!(
+            got["service"]["pipelines"]["metrics"]["receivers"]
+                .as_sequence()
+                .expect("a list")
+                .len(),
+            2,
+            "`engine: true` adds the engine's own scrape, and only to metrics",
+        );
+    }
+
+    #[test]
+    fn a_signal_nobody_takes_gets_no_pipeline() {
+        let got = rendered("from:\n  stack: s\nto:\n  - loki: http://loki:3100\n");
+        let pipelines = got["service"]["pipelines"].as_mapping().expect("a mapping");
+        assert_eq!(
+            pipelines
+                .keys()
+                .map(|k| k.as_str().expect("a name"))
+                .collect::<Vec<_>>(),
+            vec!["logs"],
+            "an empty pipeline is a collector that refuses to start",
+        );
+    }
+
+    #[test]
+    fn the_engine_scrape_is_refused_when_the_api_is_on_a_unix_socket() {
+        let msg = render_with(
+            "obs",
+            &spec("from:\n  engine: true\nto:\n  - prometheus: http://p:9090\n"),
+            "unix:///run/delonix-mgmt.sock",
+        )
+        .expect_err("a unix socket cannot be scraped")
+        .to_string();
+        assert!(
+            msg.contains("unix:///run/delonix-mgmt.sock") && msg.contains("--addr"),
+            "the refusal names the address it read and the flag that changes it: {msg}",
+        );
+    }
+
+    #[test]
+    fn the_default_api_address_is_the_one_the_server_applies() {
+        assert_eq!(
+            api_addr(),
+            std::env::var("DELONIX_API_ADDR")
+                .unwrap_or_else(|_| "unix:///run/delonix-mgmt.sock".to_string()),
+            "read in one place: a second default would disagree with `serve api` in silence",
+        );
+    }
+
+    #[test]
+    fn a_source_this_slice_does_not_reach_is_refused_by_name() {
+        let msg = render_refusal("from:\n  cluster: k1\nto:\n  - loki: http://loki:3100\n");
+        assert!(msg.contains("'k1'") && msg.contains("D3"), "{msg}");
+        let msg = render_refusal("from:\n  vms: [vm1]\nto:\n  - loki: http://loki:3100\n");
+        assert!(msg.contains("node_exporter"), "{msg}");
+    }
+
+    #[test]
+    fn each_destination_gets_the_address_shape_its_exporter_accepts() {
+        let got = rendered(
+            "from:\n  stack: s\nto:\n  - kafka: kafka:9092\n  - opensearch: http://os:9200\n    secretRef:\n      name: os\n  - splunk: https://splunk:8088\n    secretRef:\n      name: hec\n",
+        );
+        let ex = &got["exporters"];
+        assert_eq!(
+            ex["kafka/kafka"]["brokers"]
+                .as_sequence()
+                .expect("a list of brokers")
+                .len(),
+            1,
+            "`kafka` answered `has invalid keys: endpoint`: it takes `brokers`",
+        );
+        assert_eq!(
+            ex["opensearch/opensearch"]["http"]["endpoint"]
+                .as_str()
+                .expect("a nested endpoint"),
+            "http://os:9200",
+            "`opensearch` answered `has invalid keys: endpoint`: it nests the HTTP client",
+        );
+        assert_eq!(
+            ex["opensearch/opensearch"]["http"]["headers"]["Authorization"]
+                .as_str()
+                .expect("a nested header"),
+            "Bearer ${env:DELONIX_TELEMETRY_OPENSEARCH_TOKEN}",
+            "and its credential goes in the same block as its address",
+        );
+        assert_eq!(
+            ex["splunk_hec/splunk"]["token"].as_str().expect("a token"),
+            "${env:DELONIX_TELEMETRY_SPLUNK_TOKEN}",
+            "`splunk_hec` carries no Authorization header: it refuses to start without `token`",
+        );
+    }
+
+    #[test]
+    fn a_grpc_destination_without_a_port_is_refused() {
+        for endpoint in ["https://otlp.example.com", "otlp.example.com"] {
+            let msg = refusal(&format!("from:\n  stack: s\nto:\n  - otlp: {endpoint}\n"));
+            assert!(
+                msg.contains("missing port in address"),
+                "the collector refuses this address at startup, so the engine refuses it first: {msg}",
+            );
+        }
+        validate_spec(
+            "obs",
+            &spec("from:\n  stack: s\nto:\n  - loki: https://loki.example.com\n"),
+        )
+        .expect("`otlp_http` has no such rule: a URL without a port still has one by its scheme");
+    }
+
+    #[test]
+    fn a_credential_is_refused_where_it_would_be_dropped_and_required_where_it_is_needed() {
+        for kind in ["kafka: kafka:9092", "syslog: s.example.com"] {
+            let msg = refusal(&format!(
+                "from:\n  stack: s\nto:\n  - {kind}\n    secretRef:\n      name: t\n"
+            ));
+            assert!(
+                msg.contains("has invalid keys: headers"),
+                "both answered that, so a secretRef there would be silently dropped: {msg}",
+            );
+        }
+        let msg = refusal("from:\n  stack: s\nto:\n  - splunk: https://splunk:8088\n");
+        assert!(
+            msg.contains("requires a non-empty"),
+            "`splunk_hec` will not start without one: {msg}",
+        );
+    }
+
+    #[test]
+    fn a_port_is_read_the_way_go_reads_it() {
+        for yes in ["h:1", "http://h:80/p", "https://[::1]:4317", "[::1]:4317"] {
+            assert!(has_explicit_port(yes), "{yes} carries a port");
+        }
+        for no in ["h", "http://h/p", "https://[::1]", "h:", "h:port"] {
+            assert!(!has_explicit_port(no), "{no} carries no port");
+        }
     }
 
     #[test]
