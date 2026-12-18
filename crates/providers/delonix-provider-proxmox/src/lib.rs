@@ -30,6 +30,17 @@
 //! See `tests/live.rs`, which is skipped with an audible line when no node is
 //! configured.
 //!
+//! **A redirect is an error, never a detour.** The client is built with
+//! `redirect::Policy::none()`, so a `3xx` reaches [`redirect_refused`] with
+//! the destination named instead of being followed. Following it would let the
+//! node's answer choose where the NEXT request goes, and that request is built
+//! by `Client::authed` — it is made as this session. Measured with the policy
+//! deleted (`tests/failure_injection.rs`): the request does go to the
+//! destination, and arrives carrying `CSRFPreventionToken`; `reqwest` strips
+//! `Authorization` and `Cookie` on the way, so the API token and the ticket
+//! cookie do not travel. The API does not redirect its own routes, so a `3xx`
+//! means the url in the target is not the node's API.
+//!
 //! # Two things this backend deliberately does NOT do
 //!
 //! * **It never touches a local disk.** `manages_own_storage()` is `true`, so
@@ -1245,6 +1256,25 @@ impl Client {
             // all it ever uses, and a bound on it is a bound on sockets held
             // open against the node by a long-running process.
             .pool_max_idle_per_host(4)
+            // The Proxmox API answers its routes; it does not redirect them.
+            // `reqwest`'s default is `Policy::limited(10)`, which lets the
+            // NODE'S ANSWER choose where the next request goes — and that
+            // request is built by `authed`, so it is made as this session.
+            // Measured against the mock node (`tests/failure_injection.rs`,
+            // `a_redirect_is_refused_and_the_destination_is_never_asked`)
+            // with this line deleted: the follow happens, and it arrives at
+            // the destination carrying `CSRFPreventionToken`. `reqwest`
+            // strips `Authorization` and `Cookie` across that redirect, so
+            // the token and the ticket cookie do not travel — but the CSRF
+            // header is Proxmox's own and is on no sensitive list. One header
+            // is not a usable credential by itself; a request sent wherever
+            // an answer points is a defect on its own terms. With no policy a
+            // 3xx also arrives as a login page that fails to parse, hiding
+            // the misconfiguration behind a decode error. The other HTTP
+            // clients here already refuse to follow
+            // (`delonix-provider-opnsense`, `delonix-provider-powerdns`,
+            // `compute_placement_offers`); this one was the last that did.
+            .redirect(reqwest::redirect::Policy::none())
             .danger_accept_invalid_certs(target.insecure_tls);
         if let Some(pem) = &target.ca_cert_pem {
             let cert = reqwest::Certificate::from_pem(pem).map_err(|e| {
@@ -1348,10 +1378,31 @@ impl Client {
             .send()
             .map_err(|e| Error::Request(format!("proxmox: request failed: {e}")))?;
         let status = resp.status();
+        // Read where a 3xx points BEFORE the body, which consumes the answer.
+        // The client does not follow it (see `connect_with`), so this is the
+        // one place that can say where the node tried to send the request.
+        let location = status.is_redirection().then(|| {
+            resp.headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("nowhere — the answer carried no Location header")
+                .to_string()
+        });
         // Read errors used to be swallowed into an empty body, which then
         // failed to parse as "could not read the answer" — a truncated
         // connection reported as a malformed node. They are transport now.
         let body = self.redact(&read_bounded(resp, path)?);
+        if let Some(location) = location {
+            // Through `redact` like every other answer: a Location is the
+            // node's text too, and a redirect built from the request can
+            // echo what the request carried (ADR-0059 D5).
+            return Err(redirect_refused(
+                &self.base,
+                status,
+                path,
+                &self.redact(&location),
+            ));
+        }
         if !status.is_success() {
             return Err(classify_status(status, &self.base, path, &body));
         }
@@ -4673,6 +4724,27 @@ fn read_bounded(resp: reqwest::blocking::Response, path: &str) -> Result<String>
 /// ("Configuration file … does not exist") and a taken id ("already exists")
 /// included. Those two are read from the body, the way `is_lock_timeout`
 /// already reads the lock verdict; everything else under 500 stays generic.
+/// A 3xx from the node, refused instead of followed.
+///
+/// Separate from [`classify_status`], which classifies what the node SAID
+/// about the request; this one is about the request that was never sent. The
+/// message has to carry the destination, because that is the whole content of
+/// a redirect and the body of one is usually empty — "HTTP 302: " with nothing
+/// after it is what this used to print.
+///
+/// The query is dropped: it can carry the SDN lock token, and the route is
+/// what identifies the call.
+fn redirect_refused(base: &str, status: reqwest::StatusCode, path: &str, location: &str) -> Error {
+    let path_only = path.split('?').next().unwrap_or(path);
+    Error::HttpStatus(format!(
+        "proxmox: {base} answered HTTP {status} for {path_only} and pointed the request at \
+         {location} — this client does not follow redirects, because the request it would send \
+         next is built with this node's credential and would carry it there. The Proxmox API \
+         does not redirect its own routes: check that the target's url is the node's API \
+         (`https://<node>:8006`) and not a proxy or a portal standing in front of it"
+    ))
+}
+
 fn classify_status(status: reqwest::StatusCode, base: &str, path: &str, body: &str) -> Error {
     let text = format!(
         "proxmox: {base} returned HTTP {status}: {}",
@@ -10297,6 +10369,45 @@ mod tests {
             })),
             1534
         );
+    }
+    /// A refused redirect has to SAY where the node pointed: the body of a
+    /// 3xx is usually empty, so without the `Location` the message is "HTTP
+    /// 302: " and nothing else.
+    #[test]
+    fn a_refused_redirect_names_the_destination_and_drops_the_query() {
+        let e = redirect_refused(
+            "https://pve:8006",
+            reqwest::StatusCode::FOUND,
+            "/cluster/sdn?lock-token=abcd-secret-token",
+            "https://somewhere.else.invalid/login",
+        );
+        let shown = e.to_string();
+        assert!(
+            shown.contains("https://somewhere.else.invalid/login"),
+            "the destination is the whole content of a redirect: {shown}"
+        );
+        assert!(shown.contains("302"), "{shown}");
+        assert!(
+            shown.contains("does not follow redirects"),
+            "the message has to say that nothing was sent on: {shown}"
+        );
+        assert!(
+            !shown.contains("lock-token"),
+            "the query can carry the SDN lock token: {shown}"
+        );
+        // Every 3xx, not just the one everybody tests. `is_redirection` is
+        // what `send` branches on, and a 307/308 REPLAYS the method and the
+        // body, which is the worse one to follow.
+        for code in [301u16, 302, 303, 307, 308] {
+            let st = reqwest::StatusCode::from_u16(code).unwrap();
+            assert!(st.is_redirection(), "{code}");
+            assert!(
+                redirect_refused("https://pve:8006", st, "/nodes/pve", "https://x.invalid/")
+                    .to_string()
+                    .contains("https://x.invalid/"),
+                "{code}"
+            );
+        }
     }
 }
 

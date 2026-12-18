@@ -43,6 +43,9 @@ enum Reply {
     Stall(Duration),
     /// A 200 with a body of exactly this many bytes of JSON.
     Huge(usize),
+    /// A `3xx` pointing somewhere else — what a proxy or a portal in front of
+    /// the node answers, and what the client must refuse to follow.
+    Redirect { status: u16, location: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +57,11 @@ struct Seen {
     body: String,
     /// The decoded query string — where a DELETE carries its parameters.
     query: String,
+    /// The credential-bearing headers this request arrived with, verbatim:
+    /// `Authorization`, `Cookie` and Proxmox's own `CSRFPreventionToken`.
+    /// Kept so a scenario can assert WHERE a credential went, not only that
+    /// some request was made.
+    credentials: String,
 }
 
 struct MockNode {
@@ -186,9 +194,20 @@ fn serve_one(
             .next()
             .unwrap_or_default(),
     );
+    let credentials = head
+        .lines()
+        .filter(|l| {
+            let k = l.split(':').next().unwrap_or("");
+            k.eq_ignore_ascii_case("authorization")
+                || k.eq_ignore_ascii_case("cookie")
+                || k.eq_ignore_ascii_case("csrfpreventiontoken")
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
     log.lock().unwrap().push(Seen {
         method: method.clone(),
         path: path.clone(),
+        credentials,
         body: percent_decode(&String::from_utf8_lossy(&body)),
         query: percent_decode(target.split_once('?').map(|(_, q)| q).unwrap_or_default()),
     });
@@ -235,6 +254,21 @@ fn serve_one(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {claimed}\r\nConnection: close\r\n\r\n"
             );
             let _ = tls.write_all(body.as_bytes());
+            let _ = tls.flush();
+        }
+        Reply::Redirect { status, location } => {
+            let reason = match status {
+                301 => "Moved Permanently",
+                302 => "Found",
+                303 => "See Other",
+                307 => "Temporary Redirect",
+                308 => "Permanent Redirect",
+                _ => "Status",
+            };
+            let _ = write!(
+                tls,
+                "HTTP/1.1 {status} {reason}\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
             let _ = tls.flush();
         }
         Reply::Drop => {}
@@ -362,6 +396,84 @@ fn a_certificate_the_client_cannot_verify_is_refused_and_the_same_one_as_ca_is_a
     };
     Client::connect_with(&with_ca, fast()).expect("verified against the CA given");
     assert_eq!(node.count("GET", "/nodes"), 1);
+}
+
+// ===========================================================================
+// Redirects (refused, never followed)
+// ===========================================================================
+
+/// **A `3xx` is refused, and the destination is never asked anything.**
+///
+/// The proof is the SECOND node's log, not the first one's error. Measured
+/// here by deleting `redirect::Policy::none()` and reading what arrived:
+///
+/// * the request IS followed — the other listener logs
+///   `GET /nodes/pve/qemu/100/status/current`, a destination the NODE'S
+///   ANSWER chose;
+/// * it arrives carrying `csrfpreventiontoken: CSRF-1` (lowercased on the
+///   wire, as `hyper` writes header names). `reqwest` strips
+///   `Authorization` and `Cookie` across this redirect (same host, different
+///   port), so the API token and the ticket cookie do not travel — but the
+///   CSRF token is a header of Proxmox's own and is on no sensitive list.
+///
+/// That one header is not by itself a usable credential, and this test does
+/// not claim it is: what it pins is that a header of the live session, and
+/// the request itself, go wherever the answer points. `insecure_tls` is on,
+/// so the second node's certificate stops nothing either — the redirect
+/// policy is the only thing in the way.
+///
+/// The password path is the one used here because it is the one that carries
+/// something across; the token path was measured too, and arrives with an
+/// empty credential header. Only `302` is served. That `send` branches on
+/// `is_redirection` and not on one code is pinned by the unit test over
+/// 301/302/303/307/308.
+#[test]
+fn a_redirect_is_refused_and_the_destination_is_never_asked() {
+    let elsewhere = MockNode::start(script(&[]));
+    let away = format!("{}/api2/json{PVE_STATUS}", elsewhere.base_url);
+    let node = MockNode::start(script(&[(
+        "GET",
+        PVE_STATUS,
+        Reply::Redirect {
+            status: 302,
+            location: away.clone(),
+        },
+    )]));
+    let client = Client::connect_with(&password_target(&node), fast()).unwrap();
+    let err = client.current(100).expect_err("a 302 is not an answer");
+    // The leak first: it is the finding. Asserting the wording first would
+    // report a followed redirect as a badly phrased message.
+    assert!(
+        elsewhere.log().is_empty(),
+        "the request was FOLLOWED to the other listener, credential included: {:?}",
+        elsewhere.log()
+    );
+    assert_eq!(
+        node.count("GET", PVE_STATUS),
+        1,
+        "a redirect is refused once, not retried"
+    );
+    // And the node that DID answer was asked with the session's credential,
+    // so a client that quietly stopped authenticating could not make this
+    // test pass for the wrong reason.
+    assert!(
+        // Lowercased on the wire: `hyper` writes header names that way.
+        node.log().iter().any(|s| s
+            .credentials
+            .to_lowercase()
+            .contains("csrfpreventiontoken: csrf-1")),
+        "the request under test carried the session's headers: {:?}",
+        node.log()
+    );
+    let shown = err.to_string();
+    assert!(
+        shown.contains(&away),
+        "the error has to name where the node pointed: {shown}"
+    );
+    assert!(
+        shown.contains("does not follow redirects"),
+        "the error has to say that nothing was sent on: {shown}"
+    );
 }
 
 // ===========================================================================
