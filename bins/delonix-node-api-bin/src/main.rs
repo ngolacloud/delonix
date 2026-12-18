@@ -221,14 +221,20 @@ impl RunResolver for HostResolver {
         // scan), as the CLI applies it, without asking: nobody is at this
         // server's terminal. A refusal fails the create and takes the image
         // back out of the store.
-        let admit = |reference: &str, img: &delonix_oci::Image| {
-            delonix_scanner::admission::admit_unattended(&images, reference, img, &self.0)
-                .map(|notes| {
-                    for note in notes {
-                        eprintln!("delonix-node-api: warning: {note}");
-                    }
-                })
-                .map_err(|refused| Error::Invalid(refused.to_string()))
+        let admit = |reference: &str, manifest_digest: &str, img: &delonix_oci::Image| {
+            delonix_scanner::admission::admit_unattended(
+                &images,
+                reference,
+                manifest_digest,
+                img,
+                &self.0,
+            )
+            .map(|notes| {
+                for note in notes {
+                    eprintln!("delonix-node-api: warning: {note}");
+                }
+            })
+            .map_err(|refused| Error::Invalid(refused.to_string()))
         };
         // No progress line: run the unpacking straight through.
         let unpacking =

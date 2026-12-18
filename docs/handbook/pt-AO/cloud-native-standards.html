@@ -865,9 +865,13 @@ proveniência aos ficheiros exactos publicados.</p>
   <code>delonix-mcp</code>. Verifica com <code>gh attestation verify &lt;file&gt; --repo ngolacloud/delonix</code>.</li>
 <li><strong>Assinaturas de imagem, compatíveis com cosign</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-oci/src/sign.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci/src/sign.rs</code></a>. O
   <code>sign_image</code> (por trás de <code>delonix image sign</code>) publica um payload simple-signing ECDSA P-256
-  como o artefacto <code>.sig</code>; o <code>verify_signature</code> (por trás de <code>image pull --verify &lt;key&gt;</code> e de
-  <code>image verify</code>) verifica a assinatura e que o payload nomeia o digest da imagem. As imagens VM
-  usam o mesmo mecanismo (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a>).</li>
+  como o artefacto <code>.sig</code>; o <code>verify_signature</code> (por trás do <code>image verify</code>) verifica a
+  assinatura e que o payload nomeia o digest da imagem. Toda a verificação que corre DEPOIS de um
+  pull — o <code>image pull --verify &lt;key&gt;</code>, o <code>vm pull --verify</code> e a admissão por <code>trust.json</code> que
+  todo o pull atravessa — usa antes o <code>verify_pulled_signature_at</code>, que prende a verificação ao
+  manifesto que o pull leu: resolver a tag uma segunda vez pode ser respondido com um manifesto
+  que nunca foi entregue. As imagens VM usam o mesmo mecanismo
+  (<a href="https://github.com/ngolacloud/delonix/blob/main/docs/adr/0017-signing-vm-images.md" target="_blank" rel="noopener">ADR-0017</a>).</li>
 <li><strong>Scan de imagens</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-scanner/src/lib.rs" target="_blank" rel="noopener"><code>crates/adapters/delonix-scanner/src/lib.rs</code></a>. O <code>extract_sbom</code> lê as bases de
   dados <code>apk</code>/<code>dpkg</code> (e os requirements de Python) directamente das layers no CAS sem correr a
   imagem; o <code>advisories_from_osv</code> ingere feeds OSV.</li>

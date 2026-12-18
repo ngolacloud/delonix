@@ -2358,19 +2358,30 @@ fn apply_pull_policy(
             });
         }
         super::util::announce_pull(reference);
-        let img = delonix_oci::registry::pull_from_registry_with_creds_platform(
+        // The digest-keeping pull: the admission below verifies the signature
+        // over the manifest THIS pull read, never over whatever the tag names
+        // by the time the check asks.
+        let pulled = delonix_oci::registry::pull_image_with_creds_full(
             images,
             reference,
             None,
             Some(arch),
+            None,
         )?;
-        return super::scan::admit_pulled(images, reference, &img);
+        return super::scan::admit_pulled(
+            images,
+            reference,
+            &pulled.manifest_digest,
+            &pulled.image,
+        );
     }
     match policy {
         "always" => {
             super::util::announce_pull(reference);
-            let img = delonix_oci::registry::pull_from_registry(images, reference)?;
-            super::scan::admit_pulled(images, reference, &img)
+            let pulled = delonix_oci::registry::pull_image_with_creds_full(
+                images, reference, None, None, None,
+            )?;
+            super::scan::admit_pulled(images, reference, &pulled.manifest_digest, &pulled.image)
         }
         "never" => images.resolve(reference).map(|_| ()).map_err(|_| {
             Error::Invalid(format!(
@@ -4814,7 +4825,9 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
             store: images,
             announce_pull: &super::util::announce_pull,
             pull_events: Some(&on_pull_event),
-            admit: &|reference, img| super::scan::admit_pulled(images, reference, img),
+            admit: &|reference, digest, img| {
+                super::scan::admit_pulled(images, reference, digest, img)
+            },
             unpacking: &unpacking,
             user_error: &user_lookup_error,
         },
