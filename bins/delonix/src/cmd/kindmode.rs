@@ -916,14 +916,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
          networking:\n  podSubnet: {pods}\n  serviceSubnet: {svcs}\n\
          apiServer:\n  certSANs:\n  - \"127.0.0.1\"\n  - \"localhost\"\n  - \"{lb_ip}\"\n\
          ---\n\
-         apiVersion: kubelet.config.k8s.io/v1beta1\n\
-         kind: KubeletConfiguration\n\
-         # `systemd` because a kind node's runtime is containerd, which reports it.\n\
-         # The vm/ssh path's runtime is `delonix-cri`, which answers `cgroupfs` — the\n\
-         # two paths say opposite things here, each true for its own runtime (ADR 0038).\n\
-         cgroupDriver: systemd\n\
-         failSwapOn: false\n\
-         featureGates:\n  KubeletInUserNamespace: true\n\
+         {kubelet}\
          ---\n\
          apiVersion: kubeproxy.config.k8s.io/v1alpha1\n\
          kind: KubeProxyConfiguration\n\
@@ -931,6 +924,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
         ip = cp_ips[0],
         pods = cfg.pod_subnet,
         svcs = cfg.service_subnet,
+        kubelet = kubelet_config_yaml(),
     );
     std::fs::write(cluster_dir(&cfg.name).join("kubeadm.conf"), &kubeadm_conf)?;
     p.ok();
@@ -1490,15 +1484,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
          \x20 # `x509: certificate is valid for 10.0.2.100, not 127.0.0.1`.\n\
          \x20 - \"127.0.0.1\"\n  - \"localhost\"\n\
          ---\n\
-         apiVersion: kubelet.config.k8s.io/v1beta1\n\
-         kind: KubeletConfiguration\n\
-         # `systemd` because a kind node's runtime is containerd, which reports it.\n\
-         # The vm/ssh path's runtime is `delonix-cri`, which answers `cgroupfs` — the\n\
-         # two paths say opposite things here, each true for its own runtime (ADR 0038).\n\
-         cgroupDriver: systemd\n\
-         # A container inherits the HOST's /proc/swaps — without this the kubelet refuses to start.\n\
-         failSwapOn: false\n\
-         featureGates:\n  # The decisive step in rootless: without it the kubelet dies on `open /dev/kmsg`.\n  KubeletInUserNamespace: true\n\
+         {kubelet}\
          ---\n\
          apiVersion: kubeproxy.config.k8s.io/v1alpha1\n\
          kind: KubeProxyConfiguration\n\
@@ -1506,6 +1492,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
         ip = cp_ip,
         pods = cfg.pod_subnet,
         svcs = cfg.service_subnet,
+        kubelet = kubelet_config_yaml(),
     );
     std::fs::write(cluster_dir(&cfg.name).join("kubeadm.conf"), &kubeadm_conf)?;
     p.ok();
@@ -3253,6 +3240,82 @@ fn k8s_version_from_image(image: &str) -> Option<String> {
     version.starts_with('v').then(|| version.to_string())
 }
 
+/// The `KubeletConfiguration` document both kind-mode paths write, in one place.
+///
+/// It used to be typed out twice — once in the HA `create` and once in the
+/// single-node one — with the SAME fields and DIFFERENT comments. Two copies of
+/// a generator is the shape this repository keeps paying for: they drift on
+/// whatever detail the day one of them is fixed, and the eviction settings
+/// below were added to neither.
+///
+/// # Why the disk thresholds are zero
+///
+/// A kind node is a CONTAINER, and its kubelet sees the HOST's filesystem
+/// through the inner runtime. Left to its defaults the kubelet reads the host
+/// disk, concludes the node is under disk pressure, and starts evicting pods
+/// and garbage-collecting images that the host's own free space has nothing to
+/// do with. Upstream kind disables disk resource management for exactly that
+/// reason, and these are its values verbatim
+/// (`pkg/cluster/internal/kubeadm/config.go`, identical in its beta v2, v3 and
+/// v4 templates):
+///
+/// ```yaml
+/// imageGCHighThresholdPercent: 100
+/// evictionHard:
+///   nodefs.available: "0%"
+///   nodefs.inodesFree: "0%"
+///   imagefs.available: "0%"
+/// ```
+///
+/// # What setting them costs, stated rather than discovered
+///
+/// Setting ONE `evictionHard` threshold zeroes the others — «the values of
+/// other parameters will not be inherited as the default values and will be set
+/// to zero». These three are disk signals, so `memory.available` and
+/// `pid.available` go to zero with them: a kind-mode node does not evict under
+/// memory pressure either, it lets the OOM killer act. That is upstream kind's
+/// accepted trade for a development cluster and this follows it, rather than
+/// inventing a fourth and fifth number nobody measured.
+///
+/// `MergeDefaultEvictionSettings: true` would override only the disk signals
+/// and keep the rest — and is deliberately NOT used: it does not exist before
+/// Kubernetes 1.32, kind mode takes whatever version the node image names (the
+/// tests here cover `v1.31`), and a kubelet that does not know a field refuses
+/// the config outright. Parity with kind is worth more here than a nicety that
+/// breaks an older node image.
+///
+/// This does NOT claim the kubelet's image GC and eviction then WORK: with the
+/// `fuse-overlayfs` snapshotter the `imageFs` stats have been measured absent,
+/// so those loops have nothing to read. That is a separate finding needing a
+/// live cluster to re-measure; what this closes is the half where the
+/// thresholds, once they do read, would measure the wrong disk.
+///
+/// `vm/ssh` is NOT this path, and its `KubeletConfiguration`
+/// ([`super::kubeadm_config`]) omits `evictionHard` on purpose, with a test
+/// pinning the absence: there the kubelet sees a real node's own filesystem, so
+/// the kubelet's own defaults are the right answer and writing numbers would be
+/// a guess. The two paths differ because the disk underneath them differs.
+fn kubelet_config_yaml() -> &'static str {
+    "apiVersion: kubelet.config.k8s.io/v1beta1\n\
+     kind: KubeletConfiguration\n\
+     # `systemd` because a kind node's runtime is containerd, which reports it.\n\
+     # The vm/ssh path's runtime is `delonix-cri`, which answers `cgroupfs` — the\n\
+     # two paths say opposite things here, each true for its own runtime (ADR 0038).\n\
+     cgroupDriver: systemd\n\
+     # A container inherits the HOST's /proc/swaps — without this the kubelet refuses to start.\n\
+     failSwapOn: false\n\
+     # Disk resource management OFF, upstream kind's values: the kubelet would\n\
+     # otherwise see the host disk the inner runtime is backed by and try to\n\
+     # reclaim space. Three disk signals zero the memory and pid ones too — see\n\
+     # this function's doc-comment, which states that cost.\n\
+     imageGCHighThresholdPercent: 100\n\
+     evictionHard:\n\
+     \x20 nodefs.available: \"0%\"\n\
+     \x20 nodefs.inodesFree: \"0%\"\n\
+     \x20 imagefs.available: \"0%\"\n\
+     featureGates:\n  # The decisive step in rootless: without it the kubelet dies on `open /dev/kmsg`.\n  KubeletInUserNamespace: true\n"
+}
+
 /// The `kubernetesVersion:` line of the kubeadm config, or nothing.
 ///
 /// Without that line `kubeadm init` does not use the binaries the node image
@@ -4522,7 +4585,24 @@ mod tests {
             .filter(|(_, l)| l.trim_start().starts_with("cgroupDriver:"))
             .map(|(i, _)| i)
             .collect();
-        assert_eq!(sites.len(), 2, "the kind configs that set a cgroup driver");
+        // ONE site since 2026-12-18: the `KubeletConfiguration` document was
+        // typed out twice, in the HA `create` and the single-node one, and both
+        // copies now come from `kubelet_config_yaml`. The guarantee this test
+        // exists to give — every place that sets a cgroup driver says why it
+        // differs from the CRI's — is unchanged; what dropped is the number of
+        // places. A second inline copy would push this back to 2 and be caught.
+        assert_eq!(sites.len(), 1, "the kind configs that set a cgroup driver");
+        // And both kubeadm documents must reach it through that one function,
+        // so re-inlining a copy (with or without the comment) fails here first.
+        let through_the_function = "{kubelet}";
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.trim_start().starts_with(through_the_function))
+                .count(),
+            2,
+            "both kind-mode kubeadm configs interpolate the shared kubelet document"
+        );
         for at in sites {
             let above = lines[at.saturating_sub(4)..at].join(" ");
             assert!(
@@ -4553,6 +4633,58 @@ mod tests {
             !y.contains("KubeletConfiguration"),
             "the join must not carry KubeletConfiguration"
         );
+    }
+
+    /// A kind node is a container, so its kubelet reads the HOST's disk and,
+    /// left to its defaults, evicts pods and garbage-collects images over free
+    /// space that has nothing to do with the node. Measured 2026-12-18: neither
+    /// kind-mode `KubeletConfiguration` set a single eviction or image-GC
+    /// field.
+    ///
+    /// Pinned by VALUE, not by presence: `imageGCHighThresholdPercent` at 99
+    /// instead of 100 still GCs, and a threshold written `0` instead of `"0%"`
+    /// is a different signal (absolute bytes, not a percentage) that the
+    /// kubelet reads as "evict when free space drops below zero bytes" —
+    /// accidentally the same intent, and not what upstream kind writes. Both
+    /// mistakes keep the field present, so a presence check would pass over
+    /// either one.
+    #[test]
+    fn the_kind_node_kubelet_does_not_manage_the_host_disk() {
+        let y = kubelet_config_yaml();
+        assert!(
+            y.starts_with("apiVersion: kubelet.config.k8s.io/v1beta1\n"),
+            "{y}"
+        );
+        assert!(y.contains("kind: KubeletConfiguration\n"), "{y}");
+        // Upstream kind's values, verbatim (`pkg/cluster/internal/kubeadm/config.go`).
+        assert!(
+            y.contains("\nimageGCHighThresholdPercent: 100\n"),
+            "image GC must be off, not merely configured: {y}"
+        );
+        assert!(y.contains("evictionHard:\n"), "{y}");
+        for signal in [
+            "  nodefs.available: \"0%\"\n",
+            "  nodefs.inodesFree: \"0%\"\n",
+            "  imagefs.available: \"0%\"\n",
+        ] {
+            assert!(
+                y.contains(signal),
+                "missing {signal:?} under evictionHard: {y}"
+            );
+        }
+        // The three disk signals and NOT a fourth: adding `memory.available`
+        // here would be inventing a number, and the doc-comment says why the
+        // zeroing that follows from these three is accepted instead.
+        assert!(!y.contains("memory.available"), "{y}");
+        assert!(!y.contains("pid.available"), "{y}");
+        // `MergeDefaultEvictionSettings` does not exist before Kubernetes 1.32
+        // and a kubelet refuses a field it does not know; kind mode takes the
+        // node image's version, `v1.31` included.
+        assert!(!y.contains("MergeDefaultEvictionSettings"), "{y}");
+        // What was already there and must stay.
+        assert!(y.contains("cgroupDriver: systemd\n"), "{y}");
+        assert!(y.contains("failSwapOn: false\n"), "{y}");
+        assert!(y.contains("KubeletInUserNamespace: true\n"), "{y}");
     }
 
     #[test]
