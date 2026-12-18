@@ -1332,6 +1332,11 @@ pub(crate) fn build_parsed_with(
     }
     drop(scratch);
 
+    // `FROM ubuntu:24.04` named no local image, but it was built on one: the
+    // official base `resolve_base` took. That base knows its distro and
+    // release, and an appliance published without them was annotated with the
+    // `FROM` ref as its release and no distro (ADR-0126 D-P3 d).
+    let base_meta = base_meta.or_else(|| official_base_meta(store, &vf.final_stage().from));
     let img = VmImage {
         name: tag.to_string(),
         tag: tag.to_string(),
@@ -1814,6 +1819,19 @@ pub(super) fn measure_and_check(
         slim::check_budget(&f, b)?;
     }
     Ok(f)
+}
+
+/// The record of the official base a `FROM <distro>:<release>` was built on,
+/// when there is one in the store: [`resolve_base`] takes it before the
+/// distro's cloud image, and only when it is there (or was just pulled). A
+/// build that fell back to the cloud image finds none, and inherits nothing.
+fn official_base_meta(store: &VmImageStore, from: &str) -> Option<super::vmimage::VmImage> {
+    match classify_base(from) {
+        Base::Distro { distro, release } => store
+            .get(&format!("delonix-vm-base:{distro}-{release}"))
+            .ok(),
+        _ => None,
+    }
 }
 
 /// Gets the qcow2 for a `FROM`, downloading it when needed.
@@ -3096,6 +3114,43 @@ mod tests {
 
     /// Operations after the recipe ride the tree path, so a recipe whose last
     /// stage is not `FROM scratch` cannot take them: refused before any work.
+    /// ADR-0126 D-P3 d: an image `FROM ubuntu:24.04` inherits the distro and
+    /// release of the official base it was built on, and only that one.
+    #[test]
+    fn a_distro_from_inherits_the_official_base_it_was_built_on() {
+        let root = tempfile::tempdir().unwrap();
+        let store = VmImageStore::open(root.path()).unwrap();
+        assert!(
+            official_base_meta(&store, "ubuntu:24.04").is_none(),
+            "no base in the store: a cloud-image build inherits nothing"
+        );
+        store
+            .save(&super::super::vmimage::VmImage {
+                name: "delonix-vm-base:ubuntu-24.04".into(),
+                tag: "ghcr.io/ngolacloud/delonix-vm-base:ubuntu-24.04".into(),
+                distro: Some("ubuntu".into()),
+                ubuntu_release: Some("24.04".into()),
+                kernel_version: Some("6.8.0-155-generic".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let m = official_base_meta(&store, "ubuntu:24.04").unwrap();
+        assert_eq!(m.distro.as_deref(), Some("ubuntu"));
+        assert_eq!(m.ubuntu_release.as_deref(), Some("24.04"));
+        assert!(
+            official_base_meta(&store, "ubuntu:26.04").is_none(),
+            "another release"
+        );
+        assert!(
+            official_base_meta(&store, "debian:trixie").is_none(),
+            "another distro"
+        );
+        assert!(
+            official_base_meta(&store, "https://example.invalid/x.img").is_none(),
+            "a URL names no official base"
+        );
+    }
+
     #[test]
     fn operations_after_the_recipe_need_a_scratch_last_stage() {
         let vf = parse("FROM debian:trixie\nRUN true\n").unwrap();

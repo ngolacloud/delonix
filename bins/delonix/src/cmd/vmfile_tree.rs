@@ -387,7 +387,15 @@ pub(super) fn layered_base(qcow2: &Path) -> Result<Option<LayeredBase>> {
                 .into(),
         ));
     }
-    let distro = meta.distro.clone().unwrap_or_default();
+    // Two records name the same release: a `FROM scratch` Vmfile writes the
+    // table's own `ubuntu/24.04` in `distro`, and the golden recipe, which
+    // `vm-image.yml` publishes, writes `ubuntu` there and `24.04` beside it.
+    // Read only the first, the published bases were refused (measured
+    // 2026-12-19, the GLPI on `delonix-vm-base:ubuntu-24.04`).
+    let distro = match (meta.distro.as_deref(), meta.ubuntu_release.as_deref()) {
+        (Some(d), Some(r)) if !d.contains('/') => format!("{d}/{r}"),
+        (d, _) => d.unwrap_or_default().to_string(),
+    };
     let release = bootstrap::RELEASES
         .iter()
         .find(|r| r.distro == distro)
@@ -1688,6 +1696,20 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(e.contains("arch/rolling"), "{e}");
+
+        // The golden recipe's record: `ubuntu`, and the release beside it.
+        // Without the release it names none, and is refused.
+        let golden = tempfile::tempdir().unwrap();
+        let q = base_in_store(golden.path(), "firmware", Some("ubuntu"));
+        let meta = q.with_extension("json");
+        let mut m: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+        let e = layered_base(&q).unwrap_err().to_string();
+        assert!(e.contains("(ubuntu)"), "{e}");
+        m["ubuntu_release"] = serde_json::json!("24.04");
+        std::fs::write(&meta, serde_json::to_vec(&m).unwrap()).unwrap();
+        let b = layered_base(&q).unwrap().unwrap();
+        assert_eq!(b.release.reference, "ubuntu:24.04");
 
         let cut = tempfile::tempdir().unwrap();
         let q = base_in_store(cut.path(), "firmware", Some("ubuntu/24.04"));
