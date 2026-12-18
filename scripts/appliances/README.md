@@ -101,8 +101,8 @@ assumed:
 | Proxmox Datacenter Manager | <https://proxmox.com/en/downloads/proxmox-datacenter-manager> |
 | OPNsense | the `MIRROR` in `build-opnsense.sh` (dotsrc by default) |
 | TrueNAS SCALE | `download.sys.truenas.net/TrueNAS-SCALE-<train>/<version>/` |
-| OpenStack | `cloud-images.ubuntu.com` for the host OS; `opendev.org` for kolla-ansible; quay.io for the service images |
-| Monitoring | `cloud-images.ubuntu.com` for the host OS; `repo.zabbix.com` for Zabbix; `apt.grafana.com` for Grafana; `grafana.com/api/plugins` for the Zabbix app |
+| OpenStack | `ghcr.io/ngolacloud/delonix-vm-base` for the host OS; PyPI for kolla-ansible; quay.io for the service images |
+| Monitoring | `ghcr.io/ngolacloud/delonix-vm-base` for the host OS; `repo.zabbix.com` for Zabbix; `apt.grafana.com` for Grafana; `grafana.com/api/plugins` for the Zabbix app |
 
 `download.proxmox.com` is **not** where these ISOs live — it serves the apt
 repositories, and none of the four pages links to it. An earlier note in the CI
@@ -260,8 +260,8 @@ So the image is split at the seam where machine-independence actually ends:
 
 | Inside the image (this script) | Outside it (`delonix-deploy`) |
 |---|---|
-| Ubuntu 24.04, built from an empty disk (`scratch-base.sh`) | the VM, its two NICs, its LVM volume group |
-| kolla-ansible pinned to one release's stable branch | `kolla_internal_vip_address` |
+| Ubuntu 24.04: the published `delonix-vm-base:ubuntu-24.04`, pulled on every build | the VM, its two NICs, its LVM volume group |
+| kolla-ansible pinned to one published release (PyPI) | `kolla_internal_vip_address` |
 | `bootstrap-servers` already run (docker, host prep) | `network_interface` / `neutron_external_interface` |
 | ~20 GiB of service container images, pre-pulled | `kolla-genpwd`, on the target |
 | `/etc/delonix/openstack-image.json` | `deploy`, `prechecks`, `post-deploy` |
@@ -279,6 +279,11 @@ Three consequences worth knowing before reading the script:
   second is worse. Keystone on `:5000` is proved by the deploy role, on a host
   that has a VIP. What this script proves instead, and does prove, is read back
   out of the finished disk with `virt-cat` before it will publish.
+  **`verify-openstack.sh`** proves the rest on a booted clone: the disk carries
+  none of the build VM's identity (hostname, `/etc/hosts` line, machine-id,
+  host keys, `globals.yml`, generated passwords); the clone makes its own; and
+  kolla-ansible, the venv's dbus and docker-py, and every pulled image are there
+  and tagged for the release, with nothing deployed.
 - **kolla-ansible comes from PyPI, not from `stable/<release>`.** Upstream's
   quickstart installs `git+https://opendev.org/openstack/kolla-ansible@stable/…`,
   and two measured things argue against it here. A `git clone` that STALLS never
