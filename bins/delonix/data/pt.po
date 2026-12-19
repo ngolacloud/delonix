@@ -1313,9 +1313,6 @@ msgstr "conflist hex inválida"
 msgid "invalid vni: {vni}"
 msgstr "vni inválido: {vni}"
 
-msgid "the default ingress bridge cannot be removed"
-msgstr "a bridge default do ingress não se remove"
-
 msgid "empty allowlist or no valid CIDRs"
 msgstr "allowlist vazia ou sem CIDRs válidos"
 
@@ -2106,9 +2103,6 @@ msgstr "Aplica os documentos kind: Secret de um manifesto (declarativo — cria 
 
 msgid "Initialize a project with the cluster manifests (kind/vm/ssh) — files ALREADY FILLED IN (images included), ready to use without editing anything."
 msgstr "Inicializa um projecto com os manifestos de cluster (kind/vm/ssh) — ficheiros JÁ PREENCHIDOS (imagens incluídas), prontos a usar sem editar nada."
-
-msgid "Project directory (default: the current one)."
-msgstr "Directório do projecto (default: o actual)."
 
 msgid "Project name (default: the directory name)."
 msgstr "Nome do projecto (default: o nome do directório)."
@@ -3109,9 +3103,6 @@ msgstr "httproute: AVISO — mudança de listeners ({prev} → {now}) NÃO tem e
 msgid "httproute: proxy #{pid} reloaded (SIGHUP)"
 msgstr "httproute: proxy #{pid} recarregado (SIGHUP)"
 
-msgid "ingress holder is down"
-msgstr "ingress holder em baixo"
-
 msgid "the proxy crashed right at startup (port taken?) — see {log}"
 msgstr "o proxy caiu logo ao arrancar (porta ocupada?) — ver {log}"
 
@@ -3183,9 +3174,6 @@ msgstr "kubeconfig sem users"
 
 msgid "export the kubeconfig"
 msgstr "exportar o kubeconfig"
-
-msgid "unknown"
-msgstr "desconhecida"
 
 msgid "synced from {src}"
 msgstr "sincronizada de {src}"
@@ -4594,9 +4582,6 @@ msgstr "não há VMfile em {path} — corre `delonix vm init` para criar um"
 msgid "FROM {name}: no such local VM image, and it is not a URL nor a known cloud image (ubuntu:/debian:/rocky:) — see `delonix vm image ls`"
 msgstr "FROM {name}: não há imagem VM local com esse nome, e não é um URL nem uma cloud image conhecida (ubuntu:/debian:/rocky:) — ver `delonix vm image ls`"
 
-msgid "downloading {url}..."
-msgstr "a descarregar {url}..."
-
 msgid "checksum verified against <url>.sha256"
 msgstr "checksum verificado contra o <url>.sha256"
 
@@ -4960,9 +4945,6 @@ msgstr "a imagem VM '{tag}' já existe — passa --force para a substituir"
 msgid "`import` is only for VM images — use `delonix image --vm import` (for a container image tarball, use `delonix image load`)"
 msgstr "`import` é só para imagens VM — usa `delonix image --vm import` (para um tarball de imagem de container, usa `delonix image load`)"
 
-msgid "yes"
-msgstr "sim"
-
 msgid "no (appliance — configure it on first boot)"
 msgstr "não (appliance — configura-o no primeiro arranque)"
 
@@ -5140,9 +5122,6 @@ msgstr ""
 
 # help do grupo `container` — 27 subcomandos que ficavam em EN sob `--l18n=pt`
 # (o grupo do dia a dia, e o maior bloco dos 97 medidos)
-
-msgid "Containers: run/ps/stop/rm/exec/logs/update/describe."
-msgstr "Containers: run/ps/stop/rm/exec/logs/update/describe."
 
 msgid "Initialize a project with a Delonixfile + manifest — files ALREADY FILLED IN (images included), ready to use without editing anything."
 msgstr "Inicia um projecto com um Delonixfile + manifesto — ficheiros JÁ PREENCHIDOS (imagens incluídas), prontos a usar sem editar nada."
@@ -5893,9 +5872,6 @@ msgstr "as portas publicadas de um container"
 msgid "freeze a container's processes (cgroup v2 freezer)"
 msgstr "congela os processos de um container (freezer do cgroup v2)"
 
-msgid "resume a frozen container"
-msgstr "retoma um container congelado"
-
 msgid "snapshot a container's rootfs into a new image"
 msgstr "fotografa o rootfs de um container numa nova imagem"
 
@@ -6558,30 +6534,6 @@ msgstr ""
 msgid "provisioned"
 msgstr "provisionado"
 
-msgid "SSH into a VM by NAME (its IP comes from the record) or straight to an address. With a trailing command, runs it and returns instead of opening a shell."
-msgstr "Entra por SSH numa VM pelo NOME (o IP vem do registo) ou directamente num endereço. Com um comando no fim, corre-o e volta em vez de abrir uma shell."
-
-msgid "VM name (`vm ls`) or an IP/hostname to go to directly."
-msgstr "Nome da VM (`vm ls`) ou um IP/hostname para onde ir directamente."
-
-msgid "Login user. Default: `delonix` on cloud-init images, `root` on appliances (which have no `delonix` account)."
-msgstr "Utilizador de login. Por omissão: `delonix` nas imagens cloud-init, `root` nas appliances (que não têm conta `delonix`)."
-
-msgid "Private key to authenticate with (`ssh -i`)."
-msgstr "Chave privada com que autenticar (`ssh -i`)."
-
-msgid "Command to run instead of an interactive shell."
-msgstr "Comando a correr em vez de uma shell interactiva."
-
-msgid ""
-"SSH into a VM by NAME (its IP comes from the record) or straight to an address. With a trailing command, runs it and returns instead of opening a shell.\n"
-"\n"
-"`delonix vm ssh dev` · `delonix vm ssh dev -- systemctl status` · `delonix vm ssh 192.168.122.50 -l root`"
-msgstr ""
-"Entra por SSH numa VM pelo NOME (o IP vem do registo) ou directamente num endereço. Com um comando no fim, corre-o e volta em vez de abrir uma shell.\n"
-"\n"
-"`delonix vm ssh dev` · `delonix vm ssh dev -- systemctl status` · `delonix vm ssh 192.168.122.50 -l root`"
-
 # --- `delonix man` / o --help como manual (v0.48.0) ---
 
 msgid "Manual pages in roff, generated from this binary — one per command."
@@ -6663,9 +6615,6 @@ msgid "ALSO destroy the storage this volume was provisioned with on a remote NAS
 msgstr "Destrói TAMBÉM o armazenamento com que este volume foi provisionado numa NAS remota (`spec.provision`). Irreversível, e noutra máquina. Recusado para um volume que só monta uma partilha feita por outrem."
 
 # --- Provisionamento na NAS (kind: Volume, spec.provision — ADR-0009) ---
-msgid "provisioned"
-msgstr "provisionado"
-
 msgid "quota {size}"
 msgstr "quota {size}"
 
@@ -7391,9 +7340,6 @@ msgstr "uma snapshot em JSON, para um script ou um datasource JSON do Grafana"
 
 msgid "bash, into the user's own completion directory"
 msgstr "bash, para o directório de completions do próprio utilizador"
-
-msgid "zsh, into a directory already on your fpath"
-msgstr "zsh, para um directório que já esteja no teu fpath"
 
 msgid "fish"
 msgstr "fish"
@@ -8900,11 +8846,6 @@ msgid "From the SAME generated schema, so it cannot drift from the code."
 msgstr "A partir do MESMO schema gerado, por isso não pode divergir do código."
 
 msgid ""
-"`delonix explain Container` · `delonix explain Container.ports` · `delonix explain Pod.containers.image`"
-msgstr ""
-"`delonix explain Container` · `delonix explain Container.ports` · `delonix explain Pod.containers.image`"
-
-msgid ""
 "Field reference for a Kind, `kubectl explain` style."
 "\n"
 "\n"
@@ -9875,9 +9816,6 @@ msgstr "  nota: este temporizador pára quando saíres da sessão — `sudo logi
 
 msgid "would write {path}\n  {what}\n  volumes: {vols}\n  keeping the newest {keep}"
 msgstr "escreveria {path}\n  {what}\n  volumes: {vols}\n  guardando os {keep} mais recentes"
-
-msgid "(none)"
-msgstr "(nenhum)"
 
 msgid "{path}\n  {kind} {name}, taken {when} on {host}"
 msgstr "{path}\n  {kind} {name}, tirado a {when} em {host}"
@@ -11225,9 +11163,6 @@ msgstr "converge um manifesto — cria, actualiza a quente, e recusa uma recria�
 msgid "see it first, change nothing"
 msgstr "vê primeiro, não muda nada"
 
-msgid "also remove what this stack owns and the file no longer declares"
-msgstr "remove também o que esta stack possui e o ficheiro já não declara"
-
 msgid "what an apply would change"
 msgstr "o que um apply mudaria"
 
@@ -11412,9 +11347,6 @@ msgstr "o que uma shell precisa para completar esta CLI"
 
 msgid "what an editor needs to colour a VMfile"
 msgstr "o que um editor precisa para colorir um VMfile"
-
-msgid "bash, into the user's own completion directory"
-msgstr "bash, para o directório de completions do próprio utilizador"
 
 msgid "zsh, into a directory already on your fpath"
 msgstr "zsh, para um directório já no teu fpath"
@@ -12750,9 +12682,6 @@ msgstr "Confirma que o caminho na mensagem é legível por este utilizador."
 
 
 # dicionário: entradas do volume (ADR-0043)
-msgid "invalid volume name"
-msgstr "nome de volume inválido"
-
 msgid "A volume name may only use letters, digits, dot, dash and underscore, and cannot start with a dot."
 msgstr "O nome de um volume só pode ter letras, dígitos, ponto, hífen e sublinhado, e não pode começar por ponto."
 
@@ -14059,9 +13988,6 @@ msgstr "O nome pedido é `bridge` (a rede default implícita) ou um nome de driv
 msgid "Pick a different name."
 msgstr "Escolhe um nome diferente."
 
-msgid "invalid network name"
-msgstr "nome de rede inválido"
-
 msgid "A network name may only use letters, digits, dash and underscore."
 msgstr "Um nome de rede só pode usar letras, dígitos, traço e underscore."
 
@@ -14229,9 +14155,6 @@ msgstr "Uma lista de backends de `lbset` tem um peso inválido, um backend sem p
 
 msgid "Write backends as ip:port[#weight], comma-separated, with at least one entry."
 msgstr "Escreve os backends como ip:port[#weight], separados por vírgula, com pelo menos uma entrada."
-
-msgid "invalid port"
-msgstr "porta inválida"
 
 msgid "A port string given to the ingress dataplane (publish/unpublish) is not 1..65535."
 msgstr "Uma string de porta dada ao dataplane de ingress (publish/unpublish) não está entre 1..65535."
@@ -14760,12 +14683,6 @@ msgstr "Versão major do Rocky Linux (`8`, `9`, `10`) — só usada com `--distr
 
 msgid "Fedora release AND build, as shown on Fedora's download page (e.g. `42-1.1`) — only used with `--distro fedora`. The build number is not derivable from the release, and Fedora's redirector offers no listing to look it up, so it is asked for rather than guessed"
 msgstr "Release E build do Fedora, como aparece na página de downloads do Fedora (ex.: `42-1.1`) — só usado com `--distro fedora`. O número de build não se deduz da release e o redirector do Fedora não dá listagem para o consultar, por isso pede-se em vez de se adivinhar"
-
-msgid "Kubernetes version (e.g. `1.31`) — omit for `DEFAULT_K8S_VERSION` (1.37, the latest stable on pkgs.k8s.io). 1.34/1.35/1.36 remain available by passing them here"
-msgstr "Versão do Kubernetes (ex.: `1.31`) — omita para usar `DEFAULT_K8S_VERSION` (1.37, o estável mais recente do pkgs.k8s.io). 1.34/1.35/1.36 continuam disponíveis passando-as aqui"
-
-msgid "Join an existing pod's shared netns (Podman `run --pod`): the container gets the pod's IP and ports and reaches its peers on `127.0.0.1`. The pod (declared with `kind: Pod`) defines the network, so do NOT combine with `--net <network>`"
-msgstr "Junta-se ao netns partilhado de um pod existente (`run --pod` do Podman): o container recebe o IP e as portas do pod e alcança os seus pares em `127.0.0.1`. O pod (declarado com `kind: Pod`) define a rede, por isso NÃO combinar com `--net <network>`"
 
 msgid "How to render: `markdown` (the canonical, published form) or `pretty` (a compact terminal grid with glyphs)"
 msgstr "Como apresentar: `markdown` (a forma canónica, publicada) ou `pretty` (uma grelha compacta de terminal com glifos)"
@@ -16894,17 +16811,6 @@ msgstr ""
 msgid "List the tags available in a remote OCI repository"
 msgstr "Lista as tags disponíveis num repositório OCI remoto"
 
-msgid ""
-"List the tags available in a remote OCI repository."
-"\n"
-"\n"
-"With no argument, the OFFICIAL Delonix golden image repo (discover which k8s versions are published before `pull`/`--k8s-version`)."
-msgstr ""
-"Lista as tags disponíveis num repositório OCI remoto."
-"\n"
-"\n"
-"Sem argumento, o repositório OFICIAL da imagem dourada Delonix (descobre que versões de k8s estão publicadas antes do `pull`/`--k8s-version`)."
-
 msgid "Build a VM image"
 msgstr "Constrói uma imagem VM"
 
@@ -18525,7 +18431,7 @@ msgstr "segue a consola série ao vivo"
 # Dívida de tradução pré-existente em develop (ARG_HELP_PENDING=0 mas estes arg
 # help nunca foram traduzidos) — resolvida aqui para manter o gate verde.
 msgid "Join an existing pod's shared netns (Podman `run --pod`): the container gets the pod's IP and ports and reaches its peers on `127.0.0.1`. The pod (declared with `kind: Pod`) defines the network, so do NOT combine with `--net <network>`"
-msgstr "Junta-se à netns partilhada de um pod existente (Podman `run --pod`): o container recebe o IP e as portas do pod e alcança os seus pares em `127.0.0.1`. O pod (declarado com `kind: Pod`) define a rede, por isso NÃO combinar com `--net <rede>`"
+msgstr "Junta-se à netns partilhada de um pod existente (Podman `run --pod`): o container recebe o IP e as portas do pod e alcança os seus pares em `127.0.0.1`. O pod (declarado com `kind: Pod`) define a rede, por isso NÃO combinar com `--net <network>`"
 
 msgid "Kubernetes version (e.g. `1.31`) — omit for `DEFAULT_K8S_VERSION` (1.37, the latest stable on pkgs.k8s.io). 1.34/1.35/1.36 remain available by passing them here"
 msgstr "Versão do Kubernetes (ex. `1.31`) — omite para `DEFAULT_K8S_VERSION` (1.37, a última estável em pkgs.k8s.io). 1.34/1.35/1.36 continuam disponíveis passando-as aqui"
@@ -21659,9 +21565,6 @@ msgstr "o {name} chegou a {max} da {declared} que lhe foi dada, em {window}: a p
 
 msgid "{name} runs with no memory ceiling and its peak over {window} is {max}: the evidence supports one"
 msgstr "o {name} corre sem tecto de memória e o seu pico em {window} é {max}: a prova sustenta um"
-
-msgid "not running"
-msgstr "não está a correr"
 
 msgid "Start it and wait until it serves, idempotently"
 msgstr "Arranca-o e espera até servir, de forma idempotente"

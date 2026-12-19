@@ -293,6 +293,40 @@ pub fn peek_lang() -> Option<String> {
     std::env::var("DELONIX_L18N").ok()
 }
 
+/// `(line of the `msgid` keyword, the msgid itself)` for EVERY entry in a
+/// catalog, continuation lines joined — the reading `parse_po` does just before
+/// its `HashMap` swallows whatever repeats.
+#[cfg(test)]
+fn msgid_entries(src: &str) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut cur: Option<(usize, String)> = None;
+    let mut in_id = false;
+    for (n, line) in src.lines().enumerate() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("msgid ") {
+            if let Some(e) = cur.take() {
+                out.push(e);
+            }
+            cur = Some((n + 1, unquote(rest)));
+            in_id = true;
+        } else if line.starts_with('"') {
+            if in_id {
+                if let Some((_, id)) = cur.as_mut() {
+                    id.push_str(&unquote(line));
+                }
+            }
+        } else {
+            // `msgstr`, a comment or a blank line: the msgid is complete.
+            in_id = false;
+        }
+    }
+    if let Some(e) = cur.take() {
+        out.push(e);
+    }
+    out.retain(|(_, id)| !id.is_empty());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,5 +502,70 @@ mod tests {
         );
         // No known wrapper at all — falls through untouched.
         assert_eq!(split_error_wrapper("some unrelated text"), None);
+    }
+
+    /// A `msgid` written TWICE is not an error at runtime — and that is the
+    /// defect. `catalog()` is a `HashMap`, so the later entry silently wins and
+    /// the earlier translation becomes dead text: nobody can read it, and
+    /// whoever edits that copy sees the UI not change.
+    ///
+    /// Measured on 2026-12-19 against `origin/develop` 4c3c212b9: 7 094 entries
+    /// for 7 067 keys — 27 msgids written twice, and in 8 of them the two
+    /// translations DIVERGED, so eight sentences a translator had already
+    /// written could never reach a user.
+    ///
+    /// The count is taken FROM THE FILE, never from the map: `catalog().len()`
+    /// cannot see a duplicate, which is exactly why this lived so long.
+    #[test]
+    fn no_msgid_is_written_twice() {
+        let mut first: HashMap<&str, usize> = HashMap::new();
+        let mut repeats: Vec<String> = Vec::new();
+        let entries = msgid_entries(PT_PO);
+        for (line, id) in &entries {
+            match first.get(id.as_str()) {
+                None => {
+                    first.insert(id.as_str(), *line);
+                }
+                Some(seen) => repeats.push(format!(
+                    "  line {line} repeats the msgid first defined on line {seen}: {:?}",
+                    id.chars().take(60).collect::<String>()
+                )),
+            }
+        }
+        assert!(
+            repeats.is_empty(),
+            "{} msgid(s) are defined more than once in data/pt.po, so the catalog keeps \
+             only the LAST translation of each and the others are dead text. Delete the \
+             repeat and point both call sites at the surviving entry:\n{}",
+            repeats.len(),
+            repeats.join("\n")
+        );
+        // The file and the map must now agree on how many messages there are:
+        // if they ever disagree again, a translation went missing in silence.
+        assert_eq!(
+            entries.len(),
+            catalog().len(),
+            "the file holds {} entries but the catalog only {} — a msgid is written \
+             twice somewhere the loop above failed to name",
+            entries.len(),
+            catalog().len()
+        );
+    }
+
+    /// The reader itself: a msgid continuation JOINS, a msgstr continuation does
+    /// not leak into the next key, and a repeat is still reported with its own
+    /// line — without these three the gate above could pass while blind.
+    #[test]
+    fn msgid_entries_joins_continuations_and_still_sees_a_repeat() {
+        let src = "msgid \"a\"\nmsgstr \"x\"\n\nmsgid \"b\"\n\" tail\"\nmsgstr \"y\"\n\"more\"\n\nmsgid \"a\"\nmsgstr \"z\"\n";
+        let got = msgid_entries(src);
+        assert_eq!(
+            got,
+            vec![
+                (1, "a".to_string()),
+                (4, "b tail".to_string()),
+                (9, "a".to_string())
+            ]
+        );
     }
 }
