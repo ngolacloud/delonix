@@ -1479,8 +1479,11 @@ pub fn libvirt_cleanup(name: &str) -> Result<()> {
 }
 
 /// The domain XML without the settings a session (unprivileged) libvirt cannot apply:
-/// the `<memtune>` hard limit and the `<cputune>` period/quota. CPU pinning stays — it
-/// is an affinity, not a cgroup limit. Pure.
+/// the `<memtune>` hard limit and the `<cputune>` global period/quota. CPU pinning
+/// stays — it is an affinity, not a cgroup limit, and libvirt applies it through
+/// `sched_setaffinity` when there is no `cpuset` controller
+/// (`qemu_process.c:2480`, the `virProcessSetAffinity` fallback outside the cgroup
+/// block). Pure.
 fn strip_cgroup_tuning(xml: &str) -> String {
     let mut out = String::with_capacity(xml.len());
     let mut in_memtune = false;
@@ -1496,7 +1499,17 @@ fn strip_cgroup_tuning(xml: &str) -> String {
             }
             continue;
         }
-        if t.starts_with("<period>") || t.starts_with("<quota>") {
+        // Both spellings on purpose. We emit `<global_period>/<global_quota>` (the
+        // domain-wide ceiling); `<period>/<quota>` is what we emitted before the
+        // per-vCPU-thread bug was fixed, and a domain defined by an older delonix
+        // still carries it. Matching only the current pair would leave a ceiling
+        // the session daemon cannot apply, and the domain would not define at all
+        // — the exact failure this function exists to avoid.
+        if t.starts_with("<period>")
+            || t.starts_with("<quota>")
+            || t.starts_with("<global_period>")
+            || t.starts_with("<global_quota>")
+        {
             continue;
         }
         out.push_str(line);
@@ -1582,8 +1595,11 @@ fn mem_hard_limit_kib(guest_kib: u64) -> Option<u64> {
     Some(guest_kib.saturating_add(overhead))
 }
 
-/// The `<cputune><quota>` in microseconds per 100 ms period, or `None` to omit
-/// the ceiling (`DELONIX_VM_CPU_QUOTA_CORES=off`).
+/// The `<cputune><global_quota>` in microseconds per 100 ms period, or `None` to
+/// omit the ceiling (`DELONIX_VM_CPU_QUOTA_CORES=off`).
+///
+/// `global_quota`, not `quota`: the latter is applied per vCPU THREAD and cannot
+/// bind — see the call site for the measurement.
 ///
 /// Defaults to `vcpus + 1` cores — see the call site for why the extra core is
 /// not slack but a correctness requirement for QEMU's emulator/IO threads.
@@ -1905,8 +1921,25 @@ pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
     //
     // `<vcpu>N` bounds the vCPU THREADS to N cores, but a domain is more than
     // its vCPUs: the emulator thread and QEMU's I/O threads run outside that
-    // count and are, without a quota, unbounded. `<cputune><period>/<quota>`
-    // is the domain-wide CPU ceiling.
+    // count and are, without a quota, unbounded. The domain-wide CPU ceiling is
+    // `<cputune><global_period>/<global_quota>`.
+    //
+    // BUG FIXED HERE: this used to emit `<cputune><period>/<quota>`, which is a
+    // DIFFERENT ceiling. Measured in libvirt's own source at v10.0.0:
+    // `cputune.period`/`quota` are consumed in exactly two places —
+    // `qemu_process.c:5845`, where `qemuProcessSetupVcpu()` passes them into
+    // `qemuProcessSetupPid(..., VIR_CGROUP_THREAD_VCPU, vcpuid, ...)`, i.e. into
+    // EACH vCPU THREAD'S OWN cgroup, and the refusal check at `:5946`. Nothing
+    // applies them to the domain. A cgroup holding one thread cannot spend more
+    // than one core, and the value here is never below `2 × period`, so the old
+    // ceiling could not bind at any vCPU count: it was a no-op that still made
+    // libvirt refuse the domain on a host with no usable `cpu` controller.
+    // Worse, the emulator and I/O threads this comment sets out to bound take
+    // theirs from `emulator_period`/`emulator_quota` (`qemu_process.c:2636`) and
+    // `iothread_period`/`iothread_quota` (`:6000`), which we do not emit, so they
+    // were precisely the threads left unbounded. `<global_quota>` covers the whole
+    // domain — every vCPU thread, the emulator and the I/O threads together —
+    // which is what the formula below always meant.
     //
     // `(vcpus + 1) × period` on purpose: exactly `vcpus × period` would make the
     // vCPUs and the emulator compete for the same budget, so a VM with every
@@ -1920,8 +1953,8 @@ pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
     if cfg.cpu_affinity.is_some() || cputune_quota.is_some() {
         s.push_str("  <cputune>\n");
         if let Some(q) = cputune_quota {
-            s.push_str("    <period>100000</period>\n");
-            s.push_str(&format!("    <quota>{q}</quota>\n"));
+            s.push_str("    <global_period>100000</global_period>\n");
+            s.push_str(&format!("    <global_quota>{q}</global_quota>\n"));
         }
         if let Some(list) = &cfg.cpu_affinity {
             let list = xml_escape(list);
@@ -5530,6 +5563,36 @@ mod tests {
             "the empty one is gone: {out}"
         );
     }
+    /// The same strip, but over the XML this crate ACTUALLY generates rather than a
+    /// fixture written by hand. The fixture above still carries the pre-fix
+    /// `<period>/<quota>`, which is right — a domain defined by an older delonix
+    /// has them — but a fixture that only holds the old spelling would have passed
+    /// happily while the session path stopped stripping the new one.
+    #[test]
+    fn the_session_strip_covers_the_domain_wide_ceiling_we_now_emit() {
+        let cfg = VmConfig {
+            name: "v".into(),
+            vcpus: 2,
+            memory: "1G".into(),
+            cpu_affinity: Some("0-3".into()),
+            ..Default::default()
+        };
+        let xml = super::libvirt_domain_xml(&cfg, "/x.qcow2", "52:54:00:aa:bb:cc");
+        assert!(
+            xml.contains("<global_quota>300000</global_quota>"),
+            "precondition — the generator must emit the ceiling:\n{xml}"
+        );
+        let out = strip_cgroup_tuning(&xml);
+        assert!(
+            !out.contains("global_quota") && !out.contains("global_period"),
+            "a session daemon cannot apply this, and keeping it fails the define:\n{out}"
+        );
+        assert!(
+            out.contains("<vcpupin vcpu='0' cpuset='0-3'/>"),
+            "pinning is affinity, not a cgroup limit — it must survive:\n{out}"
+        );
+        assert!(!out.contains("hard_limit"), "{out}");
+    }
     #[test]
     fn the_snapshot_uuid_is_rewritten_in_every_occurrence() {
         // `snapshot-create --redefine` REFUSES an XML whose domain uuid is not
@@ -5625,10 +5688,19 @@ mod tests {
             xml.contains("<memory unit='KiB'>2097152</memory>"),
             "the guest allocation must not have changed"
         );
-        // 4 vCPUs + 1 spare core for emulator/IO = 5 × 100000.
+        // 4 vCPUs + 1 spare core for emulator/IO = 5 × 100000, as the DOMAIN-wide
+        // ceiling. `<global_quota>`, not `<quota>`: libvirt applies the latter to
+        // each vCPU thread's own cgroup, where a ceiling above one core cannot bind.
         assert!(
-            xml.contains("<period>100000</period>") && xml.contains("<quota>500000</quota>"),
+            xml.contains("<global_period>100000</global_period>")
+                && xml.contains("<global_quota>500000</global_quota>"),
             "the whole-domain CPU ceiling is missing:\n{xml}"
+        );
+        // REGRESSION: the per-vCPU-thread pair must NOT come back. Asserted on the
+        // element, not a substring — `<global_quota>` contains neither of these.
+        assert!(
+            !xml.contains("<period>") && !xml.contains("<quota>"),
+            "the per-vCPU-thread ceiling is back, and it cannot bind:\n{xml}"
         );
     }
     /// The CPU ceiling has to coexist with vCPU pinning — the two live in the
@@ -5649,7 +5721,7 @@ mod tests {
             1,
             "there can only be ONE <cputune>:\n{xml}"
         );
-        assert!(xml.contains("<quota>300000</quota>"), "{xml}");
+        assert!(xml.contains("<global_quota>300000</global_quota>"), "{xml}");
         assert!(xml.contains("<vcpupin vcpu='0' cpuset='8-15'/>"), "{xml}");
         assert!(xml.contains("<vcpupin vcpu='1' cpuset='8-15'/>"), "{xml}");
     }
@@ -6587,7 +6659,10 @@ mod hotplug_tests {
             assert!(with.contains(&format!("<hard_limit unit='KiB'>{limit}</hard_limit>")));
         }
         if let Some(q) = cpu_quota_micros(8) {
-            assert!(with.contains(&format!("<quota>{q}</quota>")), "{with}");
+            assert!(
+                with.contains(&format!("<global_quota>{q}</global_quota>")),
+                "{with}"
+            );
         }
         assert!(without.contains("<vcpu placement='static'>2</vcpu>"));
         assert!(!without.contains("maxMemory") && !without.contains("<numa>"));

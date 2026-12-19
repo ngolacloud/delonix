@@ -809,7 +809,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <tr>
 <td><code>DELONIX_VM_CPU_QUOTA_CORES</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:cpu_quota_micros</code></a></td>
-<td>一个 libvirt domain 的 CPU 上限（<code>&lt;cputune&gt;&lt;quota&gt;</code>），以核心数为单位。</td>
+<td>一个 libvirt domain 的 CPU 上限（<code>&lt;cputune&gt;&lt;global_quota&gt;</code>），以核心数为单位。</td>
 <td>未设置 → vCPU 数 + 1（多出来那一核给 QEMU 的 emulator 和 IO 线程用）。一个正数 → 那么多核心。<code>off</code> → 没有上限。</td>
 <td></td>
 </tr>
