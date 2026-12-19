@@ -496,6 +496,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="commands/man.html">delonix man</a></details>
 <details><summary><span class='lang-pt'>System</span><span class='lang-en'>System</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/info.html">delonix info</a>
 <a href="commands/events.html">delonix events</a></details>
+<details><summary><span class='lang-pt'>Lifecycle</span><span class='lang-en'>Lifecycle</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/appliance.html">delonix appliance</a></details>
 <details><summary><span class='lang-pt'>Advanced</span><span class='lang-en'>Advanced</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/node-ca.html">delonix node-ca</a>
 <a href="commands/node-enroll.html">delonix node-enroll</a>
 <a href="commands/node-api-client.html">delonix node-api</a></details></details>
@@ -1099,6 +1100,20 @@ in <code>delonix volume</code>.</p>
   them and the step cache entries in <code>build-cache/</code> are internal state (read
   with <code>pipeline status -o json</code>, never from disk) — their shape may change
   while F4 (the release record) is built.
+* <strong><code>appliance</code></strong> (<code>ls</code>, and the verb itself, ADR-0144 D1–D4) — new group, NOT
+  stable until P4 has been measured on both backends. It resolves a product to
+  the one tag its repository publishes (ADR-0147 D1), preflights the host,
+  pulls BY DIGEST and boots it through <code>vm create</code>. What IS a contract: the
+  grammar (<code>--image &lt;product&gt;[:&lt;version&gt;|@sha256:…]</code>), that an explicit flag
+  always beats the image's own default, that only the first declared port is
+  published and only on <code>127.0.0.1</code> (A3), that the VM it creates is a plain VM
+  managed by <code>vm ls</code>/<code>vm stop</code>/<code>vm rm</code>, and the <code>delonix.io/appliance</code>
+  annotation (<code>&lt;product&gt;@&lt;digest&gt;</code>) a re-run is judged by. What is NOT: the
+  summary's wording and layout, the name the pulled image is registered under
+  in the store, and the host port a privileged guest port lands on when the
+  first candidate is taken. The <code>ready</code> check itself is NOT yet waited for —
+  <code>--wait</code> is <code>vm create</code>'s, the GUEST answering, and the summary says so in
+  words until P4 lands.
 * <strong><code>telemetry</code></strong> (<code>config</code>, <code>send</code>, <code>up</code>, <code>status</code>, <code>probe</code>, <code>down</code>, <code>stack</code>, ADR-0124 D2) — new group,
   NOT stable. It renders a <code>kind: Telemetry</code> document into the configuration of
   one OpenTelemetry Collector (<code>config</code>), writes it under
@@ -1142,8 +1157,10 @@ in <code>delonix volume</code>.</p>
   dashboard refers to a data source by uid, so generated ones would make every
   dashboard unportable between two <code>stack up</code>s. Those uids and the data source
   names are therefore part of this contract; the provisioning file's path under
-  <code>$DELONIX_ROOT</code> is not. <code>--with graylog</code> is NOT built: until it is, <code>stack up</code>
-  starts exactly the three services named here.
+  <code>$DELONIX_ROOT</code> is not. <code>--with graylog</code> (D7) adds three more — graylog,
+  opensearch and mongo — and is an OPT-IN for the reason the decision gives: it
+  reserves about 2.5 GiB that the default stack does not. Without the flag,
+  <code>stack up</code> starts exactly the three services named here.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the
   <code>runc</code>-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of <code>runc</code>/<code>crun</code>. New and EXPERIMENTAL surface — the
