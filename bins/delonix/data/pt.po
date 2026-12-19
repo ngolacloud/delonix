@@ -22661,3 +22661,42 @@ msgstr "imprimi-la: o que se lê é, byte a byte, o que o collector recebe"
 
 msgid "keep it, and let the collector itself check it"
 msgstr "guardá-la, e deixar o próprio collector verificá-la"
+
+msgid "{file} holds {n} Telemetry documents ({names}) and one collector runs per node — choose with --name"
+msgstr "o {file} tem {n} documentos Telemetry ({names}) e corre um colector por nó — escolha com --name"
+
+msgid "Render the document and put the collector to work on it"
+msgstr "Render o documento e põe o colector a trabalhar nele"
+
+msgid ""
+"Render the document and put the collector to work on it.\n"
+"\n"
+"Idempotent: run it again after changing the document and the collector picks up the new configuration; run it again unchanged and nothing restarts."
+msgstr ""
+"Render o documento e põe o colector a trabalhar nele.\n"
+"\n"
+"Idempotente: corra outra vez depois de mudar o documento e o colector passa a servir a configuração nova; corra outra vez sem mudar nada e não reinicia nada."
+
+msgid "Whether the collector is serving, from which document, and whether the configuration on disk still matches it"
+msgstr "Se o colector está a servir, de que documento, e se a configuração no disco ainda é a dele"
+
+msgid "Stop the collector. The rendered configuration stays on disk"
+msgstr "Parar o colector. A configuração rendida fica no disco"
+
+msgid "Machine-readable output"
+msgstr "Saída legível por máquina"
+
+msgid "render the document and put the collector to work on it"
+msgstr "render o documento e pôr o colector a trabalhar nele"
+
+msgid "change the document and run it again: the collector picks up the new configuration"
+msgstr "mudar o documento e correr outra vez: o colector passa a servir a configuração nova"
+
+msgid "serving? and is the file on disk still what the document renders?"
+msgstr "está a servir? e o ficheiro no disco ainda é o que o documento rende?"
+
+msgid "the same for a script"
+msgstr "o mesmo para um script"
+
+msgid "stop the collector; the rendered configuration stays on disk"
+msgstr "parar o colector; a configuração rendida fica no disco"
