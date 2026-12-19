@@ -5776,6 +5776,37 @@ otelcol_process_uptime_seconds 95.5\n";
     }
 
     #[test]
+    fn the_canary_metric_declares_no_unit_and_is_no_counter() {
+        // Both, measured on 2026-12-19 against the pinned `prom/prometheus:v3.17.0`
+        // by sending the shapes by hand through the pinned collector:
+        //
+        // | sent                                  | stored as                     |
+        // |---------------------------------------|-------------------------------|
+        // | gauge, no unit                        | the name, unchanged           |
+        // | gauge, `unit: "1"`                    | `…_ratio`                     |
+        // | gauge, `unit: "s"`                    | `…_seconds`                   |
+        // | monotonic sum, no unit                | `…_total`                     |
+        // | monotonic sum, `unit: "1"`            | `…_total` — the counter wins  |
+        //
+        // So a `unit` or an `isMonotonic` added here renames the series, and the
+        // read-back's immunity to that rests on ONE thing: the selector being the
+        // canary's own attribute. It holds today — there is a test for it — but
+        // anything that queries `delonix_canary` by name, a dashboard panel most
+        // of all, would go quietly empty. The reason is pinned here, where the
+        // change would be made, and not only where it would break.
+        let m = canary_payload(Signal::Metrics, "m1", 7);
+        let metric = &m["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0];
+        assert!(
+            metric["unit"].is_null(),
+            "a unit renames the series in Prometheus: {metric}"
+        );
+        assert!(
+            metric["sum"].is_null() && metric["gauge"].is_object(),
+            "a monotonic sum gains `_total`, whatever the unit says: {metric}"
+        );
+    }
+
+    #[test]
     fn each_signal_has_its_own_payload_and_its_own_path() {
         let m = canary_payload(Signal::Metrics, "m1", 7);
         assert_eq!(
