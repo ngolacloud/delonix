@@ -36,6 +36,8 @@
 //!    left pointing at a path that no longer exists is a working export serving
 //!    whatever gets created there next.
 
+#![forbid(unsafe_code)]
+
 mod error;
 
 pub use error::{Error, Result};

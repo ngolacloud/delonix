@@ -4,6 +4,8 @@
 //! `--addr` beats `DELONIX_API_ADDR`, which beats `unix:///run/delonix-mgmt.sock`.
 //! The state root is `DELONIX_ROOT` (set by `delonix`), else `/var/lib/delonix`.
 
+#![forbid(unsafe_code)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;

@@ -3,6 +3,8 @@
 //! (ADR-0040, contexts layer). Planning is pure; nothing here opens a store of a
 //! concrete resource or runs a command.
 
+#![forbid(unsafe_code)]
+
 pub mod app;
 pub mod domain;
 

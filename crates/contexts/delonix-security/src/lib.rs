@@ -53,6 +53,8 @@
 //! - [`redact`] — the one module whose input is genuinely hostile.
 //! - [`severity`] — the three axes that must not collapse into one.
 
+#![forbid(unsafe_code)]
+
 pub mod app;
 pub mod domain;
 

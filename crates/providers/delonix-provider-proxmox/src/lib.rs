@@ -52,6 +52,8 @@
 //!   that may not be configured at all, and auto-detection is not a place to
 //!   make HTTP requests.
 
+#![forbid(unsafe_code)]
+
 pub mod cluster;
 mod dns;
 mod error;

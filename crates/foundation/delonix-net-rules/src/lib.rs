@@ -36,6 +36,8 @@
 //! in the API. `parse_net_rate` is pure, and only waits for an error type this
 //! crate can return without depending on delonix-model.
 
+#![forbid(unsafe_code)]
+
 pub mod policy;
 
 /// Parses an overlay peer entry: `<node_ip>` (flat VXLAN) OR

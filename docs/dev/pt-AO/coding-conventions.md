@@ -39,7 +39,7 @@ o que cada crate contém em [Crates](crates.md), os idiomas de Rust em
 | **`[workspace.lints]`** | O `Cargo.toml` raiz declara exactamente um lint de workspace: `[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`. Todo o manifesto de membro tem `[lints] workspace = true`. | **Imposto (gate)**: clippy. Vem do ADR-0040 («`[workspace.lints]` (`undocumented_unsafe_blocks = deny`)»). |
 | **cargo-deny** | Avisos RUSTSEC e crates retirados (yanked), só licenças permissivas (sem GPL/AGPL), crates.io como único registo, sem fontes git. A secção `[bans]` do `deny.toml` (versões duplicadas e wildcards, em modo aviso) **não** é avaliada na CI. | **Imposto (gate)**: o job de CI `deny` corre `check advisories licenses sources` com o `deny.toml`. **Convenção (observada)**: todo o aviso ignorado no `deny.toml` leva um comentário com a sua razão — nenhum gate verifica que o comentário existe. |
 | **`scripts/lang_ratchet.py`** | Português em identificadores, comentários e strings visíveis ao utilizador (LANG-01, vê [§2](#2-language-of-the-code)). | **Imposto (gate)**: job de CI `lang`, linha de base em `scripts/lang_baseline.json`. |
-| **`scripts/arch_fitness.py`** | Direcção das camadas, directório do crate = camada, versões só na raiz, nomes de consumidores, e os ratchets de dívida listados em [Arquitectura](architecture.md#layers-and-the-allowed-direction) (vê [§4](#4-structure-where-code-goes) e [§5](#5-internal-api-and-boundaries)). | **Imposto (gate)**: job de CI `arch`, linha de base em `scripts/arch_baseline.json`. |
+| **`scripts/arch_fitness.py`** | Direcção das camadas, directório do crate = camada, versões só na raiz, nomes de consumidores, `#![forbid(unsafe_code)]` em todo o crate sem `unsafe` ([§7](#7-unsafe-syscalls-and-processes)), e os ratchets de dívida listados em [Arquitectura](architecture.md#layers-and-the-allowed-direction) (vê [§4](#4-structure-where-code-goes) e [§5](#5-internal-api-and-boundaries)). | **Imposto (gate)**: job de CI `arch`, linha de base em `scripts/arch_baseline.json`. |
 | **`scripts/contract_gate.py`** | O contrato de nó em `proto/delonix/node/v1` (vê [§5.4](#54-the-node-contract)). | **Imposto (gate)**: job de CI `contract`. |
 
 Tem presente uma mecânica dos **ratchets** (`lang_ratchet.py` e os números do
@@ -587,6 +587,13 @@ recusar o que ele próprio não suporta.
   O comentário tem de enunciar o invariante que torna a chamada correcta. «same» só é aceitável
   imediatamente a seguir a uma chamada idêntica e justificada (como em `delonix-linux/src/lib.rs`
   logo a seguir ao primeiro `_exit(126)`).
+- **Um crate sem `unsafe` proíbe-o na raiz:** `#![forbid(unsafe_code)]` no seu `lib.rs` /
+  `main.rs`. O `forbid` é o único nível que um módulo não consegue baixar com um `allow`, por isso
+  o primeiro bloco `unsafe` só entra por uma edição revista da raiz. Um crate que precisa de
+  `unsafe` não o declara; um crate que perde o último bloco `unsafe` tem de o acrescentar.
+  **Imposto (gate)**: `scripts/arch_fitness.py` `missing_unsafe_forbid()` (job de CI `arch`); lê o
+  código em `src/`, por isso «unsafe» num comentário ou numa string não isenta o crate, e um bloco
+  `unsafe` em `tests/` também não.
 - **Nenhum `clone()`/`fork()` cru num processo multi-thread** (os servidores tokio, o shim da API
   Docker). O `clone` não corre os handlers `pthread_atfork`, por isso o filho pode ficar em deadlock
   no lock do malloc. Re-executa antes um spec tipado, entregue por um ficheiro `0600`/`O_EXCL` em

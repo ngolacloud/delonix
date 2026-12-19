@@ -34,6 +34,8 @@
 //! let _client = client_config(&svid, &bundle, PeerPolicy::Id(id)).unwrap();
 //! ```
 
+#![forbid(unsafe_code)]
+
 mod config;
 mod id;
 mod material;

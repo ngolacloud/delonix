@@ -13,6 +13,8 @@
 //! - **RGW** is object storage. [`Rgw`] administers tenant S3 identities and
 //!   their buckets; it is not a pool driver — a bucket has no volume shape.
 
+#![forbid(unsafe_code)]
+
 pub mod ceph;
 pub mod cephfs;
 pub mod rbd;

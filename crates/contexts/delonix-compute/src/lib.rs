@@ -3,6 +3,8 @@
 //! entry points translate into; the use cases that execute it follow in later P2
 //! slices.
 
+#![forbid(unsafe_code)]
+
 pub mod app;
 pub mod domain;
 
