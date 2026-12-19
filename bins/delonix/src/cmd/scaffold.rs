@@ -3644,8 +3644,8 @@ mod tests {
             }
         }
         assert!(
-            wired >= 9,
-            "9 app services across 7 templates were wired when this was written; {wired} now — if \
+            wired >= 10,
+            "10 app services across 8 templates were wired when this was written; {wired} now — if \
              a template left, lower it in the same commit with the reason"
         );
     }
@@ -3725,8 +3725,8 @@ mod tests {
             charts += 1;
         }
         assert_eq!(
-            charts, 7,
-            "the 7 charts of the 7 wired templates; if one left, say so in the same commit"
+            charts, 8,
+            "the 8 charts of the 8 wired templates; if one left, say so in the same commit"
         );
     }
 

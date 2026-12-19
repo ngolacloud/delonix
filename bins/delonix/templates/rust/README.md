@@ -3,9 +3,9 @@
 A JSON-API reference service in Rust (axum + tokio). It comes complete: a small
 example capability (notes), inbound and outbound webhooks, health probes,
 request-id / access-log / JSON-error middleware, structured JSON logging with a
-per-request trace id, a Redis read-through cache, a RabbitMQ messaging module, a
-single-file container stack, and a test suite that runs with no external
-service.
+per-request trace id, OpenTelemetry span export over OTLP, a Redis read-through
+cache, a RabbitMQ messaging module, a single-file container stack, and a test
+suite that runs with no external service.
 
 ## Run it
 
@@ -71,6 +71,43 @@ services; it is git-ignored. `.env.example` documents every variable.
 `api/openapi.yaml` is the contract; `tests/openapi.rs` fails the build on any
 drift between it and the routes.
 
+## Telemetry
+
+Spans are recorded in-process always, and exported over OTLP/HTTP as soon as an
+endpoint is configured — the standard variables, no project-specific switch:
+
+| variable | what it does | default |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector, e.g. `http://otel-collector:4318`. Set = export on | — (no export) |
+| `OTEL_SERVICE_NAME` | `service.name` on every span; overrides `SERVICE_NAME` | `SERVICE_NAME` |
+| `OTEL_RESOURCE_ATTRIBUTES` | extra resource attributes, `key=value,key=value` | — |
+| `OTEL_SDK_DISABLED` | `true` switches export off with the endpoint still set | — |
+| `OTEL_TRACES_SAMPLER`, `_ARG` | sampling, read by the SDK | parent-based, always on |
+| `OTEL_BSP_*` | batch size and schedule, read by the SDK | 5 s, 2048, 512 |
+
+`compose.yaml` and `deploy/helm/__NAME__/values.yaml` already set the first
+three, so a container started from either exports with no edit (the endpoint
+differs: `otel.delonix.internal:4318` on the engine's own network,
+`otel-collector:4318` in a cluster). Nothing listening there costs nothing: the
+exporter connects lazily, a request is never blocked by it, and dropped batches
+are reported as warnings on this process's own log.
+
+Two things the deployment decides and the process does not overwrite:
+`OTEL_SERVICE_NAME` and `deployment.environment.name`. `APP_ENV` is the
+framework's MODE and stays `production` everywhere; which environment is
+reporting is a different axis, and `artifacts/values-staging.yaml` is what sets
+it to `staging` (`src/telemetry.rs`, `fallback_attributes`).
+
+With export on, the id in `x-trace-id`, the id on every log line of the request
+and the trace id of the exported span are the same id — `tests/export.rs` is
+that sentence as a test. With export off the service makes its own W3C id, so
+the logs still correlate; there is simply no trace to join them to.
+
+The OTLP exporter brings a second `reqwest` major into the dependency tree
+(`cargo tree -d`). That is deliberate: the SDK's batch processor owns an OS
+thread with no tokio reactor on it, so the export call has to use a *blocking*
+client and cannot share this project's async one.
+
 ## Layout
 
 ```
@@ -83,10 +120,10 @@ src/
   webhook.rs      Standard Webhooks sign/verify, dedup, outbound dispatcher
   cache.rs        Cache port, in-memory + Redis adapters, cache-aside decorator
   messaging.rs    note.created events, publisher, consumer (RabbitMQ)
-  telemetry.rs    W3C trace context + tracing spans
+  telemetry.rs    W3C trace context, tracing spans, OTLP span export
   logging.rs      JSON logging + secret redaction
 tests/            api, notes, webhook, cache, messaging, config, logging,
-                  trace, openapi, architecture
+                  trace, export, openapi, architecture
 ```
 
 The dependency direction is enforced by `tests/architecture.rs`; see
@@ -103,8 +140,15 @@ not rewrites:
 - **Durable webhooks/events** — add an outbox table written in the same
   transaction as the note, and have a relay publish it, for delivery that
   survives a restart (today the queue is in memory).
-- **OpenTelemetry export** — point `OTEL_EXPORTER_OTLP_ENDPOINT` at a collector
-  and add the OTLP exporter in `telemetry`; the trace context is already W3C.
+- **Metrics** — the service exports traces, not metrics: it registers no metric
+  instruments, and `tracing-opentelemetry`'s metrics layer turns every other
+  field of the event into an attribute, so turning the access log into a counter
+  would publish `duration_ms` as a label — unbounded cardinality. Add explicit
+  instruments (`opentelemetry::global::meter`) with the labels you chose, and a
+  `MeterProvider` beside the tracer provider in `telemetry::start_export`.
+- **Inbound trace context** — a request that arrives with a `traceparent` header
+  starts a new trace here instead of joining the caller's. Extract it in
+  `httpapi::request_context` and attach it as the span's parent.
 - **The broker for real** — build with `--features amqp` and run the consumer.
 
 ### What not to do yet

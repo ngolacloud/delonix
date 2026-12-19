@@ -1,7 +1,22 @@
 # A local OpenTelemetry Collector for development: receives OTLP over HTTP
 # and prints what it gets. Run it next to the service (see
-# docs/runbooks/operations.md) and point the service at it with
-#   OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector-host>:4318
+# docs/runbooks/operations.md).
+#
+# You do NOT have to point the service at it by hand any more: this project is
+# born with `OTEL_EXPORTER_OTLP_ENDPOINT` already set (ADR-0124 D6) — to
+# `otel.delonix.internal:4318` in compose.yaml, to `otel-collector:4318` in the
+# Helm values. Override it to `http://<collector-host>:4318` to send to THIS
+# file's collector instead.
+#
+# The service exports TRACES. The metrics and logs pipelines below are here for
+# what else runs beside it: this service emits its logs as JSON on stdout, and
+# it registers no metric instruments, so neither signal is sent over OTLP.
+#
+# This file exports to `debug`: it prints, it stores nothing, and nothing reads
+# it back. To send somewhere real, write a `kind: Telemetry` document and run
+# `delonix telemetry up` — the engine renders a collector configuration from it
+# and runs the collector, and `delonix telemetry probe` says whether the data
+# is leaving.
 receivers:
   otlp:
     protocols:

@@ -11,7 +11,7 @@ use __MODULE__::health::Readiness;
 use __MODULE__::httpapi::{self, AppState};
 use __MODULE__::memstore::InMemoryStore;
 use __MODULE__::notes::{NoteService, NotesApi, Publisher};
-use __MODULE__::telemetry::TracedNotes;
+use __MODULE__::telemetry::{self, TracedNotes};
 use __MODULE__::webhook::{self, Dedup, Dispatcher, DispatcherConfig};
 use __MODULE__::{logging, messaging};
 
@@ -85,12 +85,33 @@ async fn run() -> Result<(), i32> {
             return Err(1);
         }
     };
+    // The span exporter, before the subscriber: its layer is what makes the
+    // process's spans leave the box. `Ok(None)` is the ordinary case of no
+    // collector configured, and a failure to build the exporter is a warning,
+    // never a refusal to start — a service does not stop serving because its
+    // telemetry cannot.
+    let export = match telemetry::start_export(
+        |k| std::env::var(k).ok(),
+        &cfg.service_name,
+        &cfg.version,
+        cfg.env.as_str(),
+    ) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("OTEL_EXPORTER_OTLP_ENDPOINT: {e} — starting without span export");
+            None
+        }
+    };
     logging::init(
         &cfg.log_level,
         &cfg.service_name,
         &cfg.version,
         cfg.env.as_str(),
+        export.as_ref().map(|e| e.layer()),
     );
+    if export.is_some() {
+        tracing::info!("exporting spans over OTLP/HTTP");
+    }
 
     // Inbound webhook key (optional): enables POST /api/v1/webhooks/inbound.
     let webhook_key = match &cfg.inbound_webhook_secret {
@@ -211,6 +232,10 @@ async fn run() -> Result<(), i32> {
     #[cfg(feature = "amqp")]
     if let Some(p) = rabbit {
         p.close(cfg.shutdown_timeout).await;
+    }
+    // Last of all, so the spans of the shutdown itself still leave the box.
+    if let Some(e) = export {
+        e.shutdown();
     }
     tracing::info!("stopped");
     Ok(())

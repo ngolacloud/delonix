@@ -29,7 +29,7 @@ Measured on `develop` and on the installed `delonix 4790c38b9`, 2026-12-10:
 |---|---|---|
 | The engine's own Prometheus metrics: 175 series, CPU and memory per container | `delonix serve api` → `/metrics` (unix socket or TCP) | nothing scrapes it unless someone writes a Prometheus config by hand |
 | OTLP spans of the engine itself | `crates/adapters/delonix-telemetry` | an endpoint; nothing receives them by default |
-| Apps that export OTLP/HTTP traces and metrics when `OTEL_EXPORTER_OTLP_ENDPOINT` is set | the `init` templates (ADR-0061 D6); `fastapi` measured: the same `trace_id` in the app log and in a collector, `http.server.*` metrics every 5 s | the variable is empty by default, and the `rust` template exports nothing (only W3C ids) |
+| Apps that export OTLP/HTTP traces and metrics when `OTEL_EXPORTER_OTLP_ENDPOINT` is set | the `init` templates (ADR-0061 D6); `fastapi` measured: the same `trace_id` in the app log and in a collector, `http.server.*` metrics every 5 s | **closed** (2026-12-19): the variable is set by every generated `compose.yaml` and chart, and `rust` now exports its spans |
 | A collector config in every template | `deploy/otel-collector.yaml` | its only exporter is `debug`: it prints to its own log |
 | Container stdout/stderr | the log shim: a file per container (`json`, `cri`), or `journald`/`syslog` via `--log-driver` | no way to ship it to Loki, Graylog or Elasticsearch |
 | A VM's host metrics | `vm image build --node-exporter` / `node_exporter:` in `vm.yaml` | nothing scrapes it |
@@ -388,26 +388,27 @@ D6 already requires that a collector being down never fails a request). With one
 starts arriving at the destinations without a rebuild. The `rust` template gains the OTLP exporter
 the others have. This is an amendment to ADR-0061 D6.
 
-**Which templates can export at all, measured** (2026-12-19). Seven of the thirteen declare an
+**Which templates can export at all, measured** (2026-12-19). Eight of the thirteen declare an
 OpenTelemetry SDK in their dependency manifest — `django`, `fastapi`, `go`, `laravel`, `nestjs`,
-`nextjs` and `node` — carrying **nine** app services between them, the Django consumer and the
-Laravel worker included. That declared dependency is the right test of "can export", and it had to
-be measured to find out: looking for the variable's NAME in a template's source instead catches
-`rust`, whose `src/telemetry.rs` names `OTEL_EXPORTER_OTLP_ENDPOINT` in a comment while the crate
-has no exporter at all. Reading a name in a comment is not being able to export, so `rust` is out
-until it gains the exporter this decision asks for — and whatever gate wires the templates should
-fail the moment `rust` gains the dependency without the wiring. The five server templates
+`nextjs`, `node` and, since this decision was built, `rust` — carrying **ten** app services between
+them, the Django consumer and the Laravel worker included. That declared dependency is the right
+test of "can export", and it had to be measured to find out: looking for the variable's NAME in a
+template's source instead caught `rust` while its crate still had no exporter at all, only a comment
+naming `OTEL_EXPORTER_OTLP_ENDPOINT`. Reading a name in a comment is not being able to export, so
+`rust` was out of the first two slices and the gate was written to fail the moment it gained the
+dependency without the wiring — which is exactly how the third slice went. The five server
+templates
 (`nginx`, `httpd`, `haproxy`, `wordpress`, `odoo`) are out for good: they are third-party programs
 that never read an `OTEL_*` variable, and wiring one would be a comment pretending to be a feature.
 Each wired service must name **itself** in `OTEL_SERVICE_NAME`, not the project, or a destination
 cannot tell the web process from the worker.
 
-**The Compose wiring is done** (2026-12-19). Those nine services are born with the three variables
+**The Compose wiring is done** (2026-12-19). Those ten services are born with the three variables
 in `compose.yaml`, each naming itself, and a gate in `scaffold.rs` derives the scope from the
-dependency manifests rather than from a list, so the day `rust` gains the SDK the gate fails until
-its `compose.yaml` is wired too.
+dependency manifests rather than from a list — which is what made the `rust` slice fail loudly until
+its `compose.yaml` was wired too.
 
-**The Helm half is done too, with the one difference the cluster forces** (2026-12-19). The seven
+**The Helm half is done too, with the one difference the cluster forces** (2026-12-19). The eight
 charts carry the same three variables, and the endpoint is **not** the Compose one:
 `otel.delonix.internal` is served by this engine's own resolver and does not reach a pod — measured,
 there is not one reference to `delonix.internal` in the cluster, CNI or CRI paths, because a pod's
@@ -433,7 +434,55 @@ Kubernetes-shaped file, `deploy/otel-collector.yaml`, is a collector *configurat
 exporter — the very thing the rejected alternative above describes — and its header no longer tells
 the reader to point the app at it by hand, because the app is already pointed somewhere.
 
-Still to come for D6: the `rust` exporter.
+**The `rust` exporter is done** (2026-12-19), and with it D6 is complete: the eight templates that
+can export are all born wired. `opentelemetry` + `opentelemetry_sdk` + `opentelemetry-otlp`
+(0.33) + `tracing-opentelemetry` (0.34) in `Cargo.toml`, a `start_export` in `src/telemetry.rs` that
+builds the OTLP/HTTP span exporter when — and only when — the standard variables ask for it, and a
+`tracing-opentelemetry` layer that `logging::init` now takes as an argument, so `logging` still
+imports nothing from OpenTelemetry. Measured against a receiver on `127.0.0.1:4318`, from a project
+generated by the built binary: `http.request` and `notes.create` spans arrive, with the resource the
+deployment asked for. `make check` (fmt, clippy `-D warnings`, 13 test binaries) and `helm lint` on
+the generated project: rc=0.
+
+Four things the exporter had to get right, each measured:
+
+- **One id, not two.** A span exporter installed next to a service that already invents its own
+  trace id gives every request *two* ids: the one in the logs and the one in the exported span.
+  Searching a destination by the id a client was given would then return nothing. So the middleware
+  now asks OpenTelemetry for the id of the span it just created (`telemetry::span_trace_id`) and
+  only invents one when there is no exporter. `tests/export.rs` reads the spans back out of an
+  in-memory exporter and asserts the three — `x-trace-id`, the access log line, the exported span —
+  are the same id; both mutants (the id always invented, the access line emitted outside the span)
+  fail it.
+- **The access log had no trace id at all.** The one line an operator greps was emitted after the
+  handler returned, outside the span's scope, so it carried `status` and `duration_ms` and nothing
+  to join them to. Pre-existing, and invisible until export made the id worth something.
+- **`APP_ENV` must not overwrite the environment the deployment named.** `values-staging.yaml`
+  exists to say `deployment.environment.name=staging`; a process that sets that attribute from
+  `APP_ENV` (which stays `production` everywhere, being the framework's mode) silently puts
+  staging's spans in production's bucket. The Rust side adds the attribute only when
+  `OTEL_RESOURCE_ATTRIBUTES` does not already carry it, same for `OTEL_SERVICE_NAME`, with four unit
+  tests. **The `go` template has exactly this defect** (measured on the Go SDK, 2026-12-19:
+  `resource.New(WithFromEnv(), WithAttributes(...))` lets the explicit attribute win, so with
+  `OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=staging` in the environment the resource
+  still reads `production`, and `OTEL_SERVICE_NAME` loses to the code's own name too). Its
+  `values-staging.yaml` is therefore inert today, and the other five wired templates have to be
+  measured one by one, each SDK having its own precedence. That is a slice of its own, not a
+  footnote.
+- **A second `reqwest` major, on purpose.** The SDK's batch processor owns an OS thread with no
+  tokio reactor on it, so the export call has to use a *blocking* HTTP client and cannot share the
+  project's async one; `opentelemetry-otlp`'s own default client is `reqwest-blocking-client`, and
+  it pins `reqwest` 0.13 while the template pins 0.12. The alternative — moving the whole template
+  to `reqwest` 0.13 — renames the `rustls-tls` feature and touches every outbound call, which is a
+  decision about the template's HTTP client and not about telemetry. Documented in the generated
+  `README.md` so nobody has to rediscover it from `cargo tree -d`.
+
+What the Rust service exports is **traces**, not metrics: it registers no metric instruments, and
+`tracing-opentelemetry`'s metrics layer turns every other field of the event into an attribute — so
+making a counter out of the access log would publish `duration_ms` as a label, which is unbounded
+cardinality. The generated `README.md` says so, and says where to add real instruments. A request
+that arrives carrying a `traceparent` still starts a new trace instead of joining the caller's;
+that was true before the exporter and is now worth fixing, which the README also records.
 
 ### D7. A local telemetry environment in one command (owner's decision: Graylog's place)
 
@@ -602,5 +651,5 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 | 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
 | 3 | `telemetry status` and `telemetry probe` — **`status` is done**, and `probe` sends the canary and accounts for it per destination; what is left is the **read-back**, which needs the vantage-point decision above | a stopped destination turns red, and a restarted one green, without reading a log |
-| 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **Compose and Helm are done**: the nine app services of the seven templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the seven charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived. There were no plain Kubernetes manifests to wire. Only the `rust` exporter is left | a fresh `init` project arrives at the destinations with no edit |
+| 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. One defect found by doing it and left for a slice of its own: in `go` (measured) and possibly in the other five, `APP_ENV` overwrites the `deployment.environment.name` the overlay sets | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |
