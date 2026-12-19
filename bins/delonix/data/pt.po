@@ -22767,6 +22767,71 @@ msgstr "O nome do documento. Omissão: o stack que recolhe"
 msgid "Print the document and change nothing"
 msgstr "Imprime o documento e não muda nada"
 
+msgid "The local telemetry environment: the destinations themselves (ADR-0124 D7)"
+msgstr "O ambiente de telemetria local: os próprios destinos (ADR-0124 D7)"
+
+msgid ""
+"The local telemetry environment: the destinations themselves (ADR-0124 D7).\n"
+"\n"
+"`up` puts Loki and Prometheus on a node that had nothing, waits until each one "
+"answers, and hands the collector a document naming them — so a `telemetry probe` "
+"that follows is asking a destination that exists."
+msgstr ""
+"O ambiente de telemetria local: os próprios destinos (ADR-0124 D7).\n"
+"\n"
+"O `up` põe de pé o Loki e o Prometheus num nó que não tinha nada, espera que cada "
+"um responda, e dá ao colector um documento que os nomeia — por isso um `telemetry "
+"probe` a seguir pergunta a um destino que existe."
+
+msgid "Start the destinations and point the collector at them"
+msgstr "Põe de pé os destinos e aponta-lhes o colector"
+
+msgid "Stop the destinations. What they stored stays on disk"
+msgstr "Pára os destinos. O que guardaram fica no disco"
+
+msgid "Whether each destination is running and answering"
+msgstr "Se cada destino está de pé e a responder"
+
+msgid ""
+"The `kind: Stack` whose workloads are collected. Default: the telemetry stack "
+"itself, so the environment watches itself"
+msgstr ""
+"O `kind: Stack` cujas cargas são recolhidas. Omissão: o próprio stack da "
+"telemetria, para o ambiente se vigiar a si mesmo"
+
+msgid "The document's name"
+msgstr "O nome do documento"
+
+msgid "Stop the collector too"
+msgstr "Parar também o colector"
+
+msgid "the whole local environment, on a node that had nothing"
+msgstr "o ambiente local inteiro, num nó que não tinha nada"
+
+msgid "is each destination running and answering?"
+msgstr "cada destino está de pé e a responder?"
+
+msgid "Loki and Prometheus, waited for, with the collector pointed at them"
+msgstr "Loki e Prometheus, esperados, com o colector apontado a eles"
+
+msgid "collect your own stack as well as the environment itself"
+msgstr "recolher o seu próprio stack além do próprio ambiente"
+
+msgid "prove the canary reaches a destination that now exists"
+msgstr "provar que o canário chega a um destino que agora existe"
+
+msgid "stop the destinations; what they stored stays on disk"
+msgstr "parar os destinos; o que guardaram fica no disco"
+
+msgid "stop the collector with them"
+msgstr "parar o colector com eles"
+
+msgid "running, and answering, per destination"
+msgstr "de pé, e a responder, por destino"
+
+msgid "the same answer for a script"
+msgstr "a mesma resposta para um guião"
+
 msgid "telemetry send: --from or --engine, and at least one --to"
 msgstr "telemetry send: --from ou --engine, e pelo menos um --to"
 

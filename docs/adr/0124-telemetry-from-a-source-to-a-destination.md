@@ -808,6 +808,62 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 - **Only documenting a collector config:** the templates already ship one, with a `debug`
   exporter, and nobody connects it to anything. Documentation does not answer D5.
 
+### The local stack, measured before it was written (F5a, 2026-12-19)
+
+Both destinations of the minimum stack were run from their pinned digests, on a
+quiet host, before a line of `telemetry stack up` existed.
+
+| | `memory.current` | anonymous | cache | ready in |
+| --- | --- | --- | --- | --- |
+| `grafana/loki:3.3.2` | 122 MiB | **46 MiB** | 73 MiB | ~15–18 s |
+| `prom/prometheus:v3.17.0` | 35 MiB | **34 MiB** | 0 | **on the first probe** |
+
+Prometheus confirms to the MiB the 34 recorded above. **Loki's number is new** —
+this ADR had Prometheus, Grafana and Graylog and never Loki. The minimum stack
+therefore costs **80 MiB that cannot be reclaimed**, against the Graylog trio's
+2,114: D7 is reinforced a third time, now with the opt-out side measured too.
+
+**A caveat that narrows what this ADR says about `docker stats`.** The formula
+`memory.current − inactive_file` closes to the MiB on Grafana and understates
+Graylog by ~20 %, but on Loki it subtracts almost nothing, because Loki's cache
+sits in `active_file`: it reports 121 MiB for 46 MiB of real cost, an
+overstatement of 2.6×. For Loki the split has to be read from `anon` in
+`memory.stat`. The formula is an approximation whose error depends on where the
+process leaves its cache, not a law.
+
+**Readiness has two shapes, not one.** Loki answers `503` while its ingester
+joins the ring — but **before the process opens the socket there is no status at
+all**, only a refused connection. A wait that knew only about 503 would not
+cover start-up, and one that knew only about connection errors would call a
+starting Loki broken. `telemetry stack up` tolerates both, and reports whichever
+it saw last when the budget runs out.
+
+**The receiver each destination needs, measured in both directions.** Without
+`--web.enable-remote-write-receiver` the pinned Prometheus answers
+`POST /api/v1/write` with **404** and the text «remote write receiver needs to be
+enabled with --web.enable-remote-write-receiver»; with the flag, **400** on an
+empty body, because the route now exists and is trying to decompress. The
+control that makes this evidence is a 404 on a route that does not exist, which
+separates «route absent» from «route refusing the body». Loki's own OTLP door
+answered **204** and returned the canary through `query_range`, with the id in
+structured metadata (`delonix_canary`) and NOT as an indexed label — the
+read-back therefore filters and cannot select on it.
+
+**`stack up` is idempotent, and that was a defect first.** The first version
+removed and recreated both destinations on every run: 27.6 s, and — far worse
+than the seconds — it restarted a Loki that was serving and took the collector's
+in-flight queue with it. With the check, a second run costs 0.103 s and touches
+nothing. Three things have to hold to leave a service alone: the configuration
+on disk is the one this binary would write (these read their file once, at
+start-up, exactly like the collector), the image is the pinned one, and the
+container is actually running.
+
+**A name this command needs is refused, never taken.** The engine's internal DNS
+derives `loki.delonix.internal` from the container name, so the stack needs
+exactly `loki` and `prometheus`. A container of that name that does not carry the
+stack's label stops `up` at `rc=1` **before the network exists** — measured, with
+nothing created.
+
 ## Phases
 
 | phase | what | done when |
@@ -816,4 +872,4 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0), its `file_log` receivers deliver a live container's lines, and `telemetry send` writes the one-liner's document and serves it | **met** — a live busybox's lines arrived in the pinned Loki and came back from `query_range`; on 2026-12-19 `telemetry send --from f2e --to loki=…` went from one command line to a canary read back out of that same Loki |
 | 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in the five that had it**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. All eight now honour it, each proved in a freshly generated project | a fresh `init` project arrives at the destinations with no edit |
-| 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |
+| 5 | `telemetry stack up` (D7) | **met for Loki and Prometheus** — on 2026-12-19, on a node with neither container nor network, one `telemetry stack up` created the network, started both pinned destinations, waited until each answered, wrote the document and put the collector on it in 22 s; `telemetry probe` then read canary `c5b5c9fd7e58adc4` back out of the pinned Loki. Grafana (F5b) and `--with graylog` (F5c) are still to come |

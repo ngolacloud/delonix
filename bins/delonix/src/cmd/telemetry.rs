@@ -1234,6 +1234,43 @@ pub enum TelemetryCmd {
     },
     /// Stop the collector. The rendered configuration stays on disk.
     Down,
+    /// The local telemetry environment: the destinations themselves (ADR-0124 D7).
+    ///
+    /// `up` puts Loki and Prometheus on a node that had nothing, waits until
+    /// each one answers, and hands the collector a document naming them — so a
+    /// `telemetry probe` that follows is asking a destination that exists.
+    #[command(subcommand)]
+    Stack(StackCmd),
+}
+
+/// Subcommands of `telemetry stack` — the destinations of the local environment.
+#[derive(Debug, clap::Subcommand)]
+pub enum StackCmd {
+    /// Start the destinations and point the collector at them.
+    Up {
+        /// The `kind: Stack` whose workloads are collected. Default: the
+        /// telemetry stack itself, so the environment watches itself.
+        #[arg(long)]
+        from: Option<String>,
+        /// Collect the engine itself as well.
+        #[arg(long)]
+        engine: bool,
+        /// The document's name.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Stop the destinations. What they stored stays on disk.
+    Down {
+        /// Stop the collector too.
+        #[arg(long)]
+        collector: bool,
+    },
+    /// Whether each destination is running and answering.
+    Status {
+        /// Machine-readable output.
+        #[arg(short = 'o', long = "output")]
+        output: Option<String>,
+    },
 }
 
 pub fn run(cmd: TelemetryCmd) -> Result<()> {
@@ -1250,6 +1287,13 @@ pub fn run(cmd: TelemetryCmd) -> Result<()> {
             dry_run,
         } => cmd_send(from.as_deref(), engine, &to, name.as_deref(), dry_run),
         TelemetryCmd::Down => cmd_down(),
+        TelemetryCmd::Stack(action) => match action {
+            StackCmd::Up { from, engine, name } => {
+                cmd_stack_up(from.as_deref(), engine, name.as_deref())
+            }
+            StackCmd::Down { collector } => cmd_stack_down(collector),
+            StackCmd::Status { output } => cmd_stack_status(output.as_deref()),
+        },
     }
 }
 
@@ -2820,6 +2864,583 @@ fn cmd_down() -> Result<()> {
             Ok(())
         }
     }
+}
+
+// ===================== The local telemetry stack (ADR-0124 D7) =====================
+//
+// Phase 5 of the ADR: `telemetry stack up` puts the destinations on a node that
+// had nothing, and hands the collector a `kind: Telemetry` document naming them.
+// What makes it one command and not a README is that every destination here was
+// measured end to end first — the canary of D5 came back out of each one — so
+// what `up` starts is a configuration somebody has watched work, not a sketch.
+
+/// Pinned by digest for the same reason `COLLECTOR_IMAGE` is: a tag lets a node
+/// change version in silence between two `stack up`s, and every number in this
+/// ADR — memory at rest, time to ready, which receivers answer — was measured
+/// against exactly these bytes.
+const LOKI_IMAGE: &str =
+    "grafana/loki:3.3.2@sha256:8af2de1abbdd7aa92b27c9bcc96f0f4140c9096b507c77921ffddf1c6ad6c48f";
+const PROMETHEUS_IMAGE: &str =
+    "prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c";
+
+/// The network the stack lives on, and the label that says a container is ours.
+const STACK_NETWORK: &str = "delonix-telemetry";
+const STACK_OWNER_LABEL: &str = "delonix.io/telemetry-stack";
+
+/// The document `stack up` writes when nothing else is named.
+const STACK_DOCUMENT: &str = "local";
+
+/// One service of the stack: its container, its configuration, and how to tell
+/// it is ready.
+///
+/// The destination `kind` and the endpoint are the SAME pair a person would
+/// type after `--to`, because that is what this command passes on. The stack
+/// does not get a private path into the renderer: it earns every refusal a
+/// hand-written document earns, from the same `send_spec`.
+struct StackService {
+    /// Also the DNS name: the engine's internal DNS derives the name from the
+    /// container's, measured in F2d, which is why the endpoint below can name
+    /// it plainly.
+    container: &'static str,
+    image: &'static str,
+    /// The file, and the bytes that go in it.
+    config_file: &'static str,
+    config_body: &'static str,
+    /// Where that file is mounted, and the arguments that point at it.
+    config_mount: &'static str,
+    command: &'static [&'static str],
+    /// The writable directory the service needs, inside the container.
+    data_mount: &'static str,
+    /// Published on the LOOPBACK, and the port the readiness probe asks.
+    port: u16,
+    /// The path that answers while the service is still starting.
+    ready_path: &'static str,
+    /// `<kind>=<endpoint>`, for `--to`. The renderer appends each kind's own
+    /// suffix (`/otlp`, `/api/v1/write`) from the D4 table, so it is NOT
+    /// written here — two copies of a suffix is one copy too many.
+    destination_kind: &'static str,
+}
+
+/// Loki's configuration, measured on the pinned image on 2026-12-19.
+///
+/// Four things in it are load-bearing and were each watched to matter:
+///
+/// * `schema_config` with `tsdb`/`v13` — the only schema 3.3.2 will index into;
+/// * `allow_structured_metadata: true` — without it the OTLP attributes (the
+///   canary's own `delonix.canary` among them) are refused at ingestion;
+/// * the ring `inmemory` with `replication_factor: 1` — one node, no consul;
+/// * `reject_old_samples: false` — a canary is stamped by the sender, and a
+///   node whose clock drifted behind Loki's would otherwise have its record
+///   dropped while every hop reported success, which is exactly the silence D5
+///   exists to break.
+const LOKI_CONFIG: &str = r#"auth_enabled: false
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: warn
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+limits_config:
+  allow_structured_metadata: true
+  reject_old_samples: false
+"#;
+
+/// Prometheus scrapes nothing: the collector WRITES to it, through
+/// `prometheus_remote_write`. An empty `scrape_configs` is the honest shape of
+/// that — anything else would imply this instance goes looking for targets.
+const PROMETHEUS_CONFIG: &str = r#"global:
+  scrape_interval: 30s
+scrape_configs: []
+"#;
+
+/// The services, in the order `up` starts them.
+const STACK_SERVICES: &[StackService] = &[
+    StackService {
+        container: "loki",
+        image: LOKI_IMAGE,
+        config_file: "config.yaml",
+        config_body: LOKI_CONFIG,
+        config_mount: "/etc/loki",
+        command: &["-config.file=/etc/loki/config.yaml"],
+        data_mount: "/loki",
+        port: 3100,
+        // Measured: `/ready` answers 503 with a body while the ingester is
+        // still joining the ring, and `ready` once it has.
+        ready_path: "/ready",
+        destination_kind: "loki",
+    },
+    StackService {
+        container: "prometheus",
+        image: PROMETHEUS_IMAGE,
+        config_file: "prometheus.yml",
+        config_body: PROMETHEUS_CONFIG,
+        config_mount: "/etc/prometheus",
+        // `--web.enable-remote-write-receiver` is not optional, and this is not
+        // read out of documentation: without it the pinned image answers
+        // `POST /api/v1/write` with 404 and the text «remote write receiver
+        // needs to be enabled with --web.enable-remote-write-receiver»; with
+        // it, 400 on an empty body, because the route now exists and is trying
+        // to decompress. Measured on 2026-12-19 in both directions, with a 404
+        // on a route that does not exist as the control.
+        command: &[
+            "--config.file=/etc/prometheus/prometheus.yml",
+            "--storage.tsdb.path=/prometheus",
+            "--web.enable-remote-write-receiver",
+        ],
+        data_mount: "/prometheus",
+        port: 9090,
+        ready_path: "/-/ready",
+        destination_kind: "prometheus",
+    },
+];
+
+fn stack_dir() -> std::path::PathBuf {
+    telemetry_dir().join("stack")
+}
+
+/// `--to` for the whole stack: each service named by its container, which is
+/// its DNS name on this network.
+fn stack_destinations() -> Vec<String> {
+    STACK_SERVICES
+        .iter()
+        .map(|s| format!("{}=http://{}:{}", s.destination_kind, s.container, s.port))
+        .collect()
+}
+
+/// Whether a container of this name is one of OURS.
+///
+/// PURE, with the lookup injected, for the reason #1637 taught: a function that
+/// reads the store itself is a function no unit test measures, and the mutant
+/// that deletes the label check then kills nothing.
+fn stack_name_is_free(
+    container: &str,
+    labelled_owner: &dyn Fn(&str) -> Option<Option<String>>,
+) -> std::result::Result<(), String> {
+    match labelled_owner(container) {
+        // Nothing of that name: free.
+        None => Ok(()),
+        // Ours: `up` may replace it.
+        Some(Some(owner)) if owner == STACK_NETWORK => Ok(()),
+        // Somebody else's. REFUSE BY NAME rather than take it over: the engine's
+        // internal DNS derives `loki.delonix.internal` from the container name,
+        // so this command needs that exact name — and a `stack up` that removed
+        // a container somebody else is running, in order to claim a name as
+        // generic as `loki`, would be the loudest possible version of the quiet
+        // failures this ADR is about.
+        Some(_) => Err(format!(
+            "container '{container}' already exists and is not part of the telemetry stack — \
+             `telemetry stack up` needs that exact name, because the destination is reached by \
+             its DNS name. Rename or remove it, or run the destinations yourself and point a \
+             `kind: Telemetry` document at them with `telemetry up`"
+        )),
+    }
+}
+
+/// What the store says about a name: `None` for absent, `Some(owner)` for
+/// present, where `owner` is this stack's label if it carries one.
+fn container_stack_owner(name: &str) -> Option<Option<String>> {
+    let (_images, store) = super::util::open_stores_read().ok()?;
+    let c = store
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|c| c.name == name)?;
+    Some(c.labels.get(STACK_OWNER_LABEL).cloned())
+}
+
+/// Whether a service that is already there can be LEFT ALONE.
+///
+/// PURE, and separated because the first version had no such question: `up`
+/// removed and recreated both destinations every time, measured at 27 s and —
+/// far worse than the seconds — it restarted a Loki that was serving, losing
+/// the collector's in-flight queue with it. `telemetry up` promises idempotence
+/// one layer down («run it again unchanged and nothing restarts»); a `stack up`
+/// that did not would make the pair unusable together.
+///
+/// Three things have to hold. The configuration on disk has to be the one this
+/// binary would write, or the service is running yesterday's file — these read
+/// their configuration once, at start-up, exactly like the collector. The image
+/// has to be the pinned one, or the node is on a version none of this ADR's
+/// numbers describe. And it has to be running: a container that exited is not
+/// serving, whatever its configuration says.
+fn can_keep_service(
+    service: &StackService,
+    on_disk: Option<&str>,
+    present: Option<(&str, &str)>,
+) -> bool {
+    let Some((image, status)) = present else {
+        return false;
+    };
+    on_disk == Some(service.config_body) && image == service.image && status == "Running"
+}
+
+/// What a readiness probe found.
+#[derive(Debug, PartialEq, Eq)]
+enum Ready {
+    /// It answered 2xx.
+    Yes,
+    /// It answered, and said it is not ready yet (Loki's 503 while the ingester
+    /// joins the ring).
+    NotYet(u16),
+    /// Nothing answered: the process has not opened the socket. Measured — and
+    /// this is why a probe that only knows about 503 does not cover start-up:
+    /// before the listener exists, `curl` reports no status at all.
+    NoAnswer(String),
+}
+
+/// One readiness question, with the verdict separated from the waiting so the
+/// wait loop can be tested without a server.
+fn ready_of(status: std::result::Result<u16, String>) -> Ready {
+    match status {
+        Ok(code) if (200..300).contains(&code) => Ready::Yes,
+        Ok(code) => Ready::NotYet(code),
+        Err(e) => Ready::NoAnswer(e),
+    }
+}
+
+fn probe_ready(url: &str, timeout: std::time::Duration) -> std::result::Result<u16, String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(|e| e.to_string())?;
+    client
+        .get(url)
+        .send()
+        .map(|r| r.status().as_u16())
+        .map_err(|e| e.to_string())
+}
+
+/// How long to keep asking.
+///
+/// NOT a short fixed timeout, and the ADR names the reason twice: the Graylog of
+/// phase 1 answered in 80 s on one run and 215 s on another, on the same machine
+/// on the same night, purely from host load; the Grafana of F5b takes ~11 min on
+/// a 2-vCPU node. Loki answered in ~15–18 s and Prometheus on the first probe
+/// here, with the machine quiet — which is exactly the number that must not
+/// become the budget.
+const READY_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
+const READY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Ask until it is ready or the budget runs out, reporting the LAST thing it
+/// said. A timeout that reports only «not ready» tells the operator nothing it
+/// did not already know; the last status, or the last connection error, is what
+/// separates «still starting» from «started and broken».
+///
+/// The ASK IS INJECTED, and that is not ceremony. The first version called
+/// `probe_ready` itself, and its test then measured THE MACHINE: it ran right
+/// after the live proof, found the real Loki still listening on 3100, and
+/// reported ready where nothing should have answered — green here, green in CI
+/// for the opposite reason, and measuring neither. Same shape, and the same
+/// lesson, as `destination_networks` in #1637.
+fn wait_until_ready_with(
+    service: &StackService,
+    budget: std::time::Duration,
+    ask: &dyn Fn(&str) -> std::result::Result<u16, String>,
+    rest: &dyn Fn(),
+) -> Result<()> {
+    let url = ready_url(service);
+    let deadline = std::time::Instant::now() + budget;
+    // It ASKS before it rests, so a service that is ready at once costs nothing:
+    // Prometheus answered on the very first probe, measured.
+    let last = loop {
+        let now = ready_of(ask(&url));
+        if now == Ready::Yes {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            break now;
+        }
+        rest();
+    };
+    Err(Error::Invalid(format!(
+        "'{}' did not become ready within {}s — last answer from {url}: {}",
+        service.container,
+        budget.as_secs(),
+        match &last {
+            Ready::Yes => "ready".to_string(),
+            Ready::NotYet(code) => format!("HTTP {code}, still starting"),
+            Ready::NoAnswer(e) => format!("nothing answered ({e})"),
+        },
+    )))
+}
+
+/// Where the readiness question goes: the LOOPBACK port the service publishes,
+/// which is the only address the CLI can reach in rootless — the bridge lives
+/// in a user namespace the host cannot route into.
+fn ready_url(service: &StackService) -> String {
+    format!("http://127.0.0.1:{}{}", service.port, service.ready_path)
+}
+
+fn wait_until_ready(service: &StackService, budget: std::time::Duration) -> Result<()> {
+    wait_until_ready_with(
+        service,
+        budget,
+        &|url| probe_ready(url, std::time::Duration::from_secs(3)),
+        &|| std::thread::sleep(READY_INTERVAL),
+    )
+}
+
+/// `telemetry stack up` — the destinations, then the collector on them.
+///
+/// The order is the point, again. The destinations come up and are WATCHED
+/// until they answer before the document is written, so a `probe` that follows
+/// is asking a destination that exists. The reverse order would hand the
+/// collector a document whose endpoints resolve to nothing and report `ok`,
+/// which is the defect #1637 corrected one layer down.
+fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<()> {
+    // EVERYTHING THAT CAN REFUSE COMES FIRST — the rule #1623 wrote into `up`.
+    // A name this command cannot have is a refusal, and it is worth more before
+    // a network exists than after two containers are running.
+    for s in STACK_SERVICES {
+        stack_name_is_free(s.container, &container_stack_owner).map_err(Error::Invalid)?;
+    }
+    // The document the collector will be given, VALIDATED against the same
+    // `send_spec` a hand-typed `telemetry send` goes through. If the stack's own
+    // destinations would earn a refusal, it is earned here, before anything runs.
+    //
+    // The default source is the stack ITSELF: on a node that had nothing there
+    // is no other workload to collect, and a telemetry environment that does not
+    // watch itself is a strange thing to ship. Loki's own lines go to Loki.
+    let source = from.unwrap_or(STACK_NETWORK);
+    let document = name.unwrap_or(STACK_DOCUMENT);
+    let to = stack_destinations();
+    let (document, spec) = send_spec(Some(source), engine, &to, Some(document))?;
+
+    let (images, store) = super::util::open_stores()?;
+    let net_store = delonix_sdn::NetworkStore::open(super::util::state_root())?;
+    if net_store.get(STACK_NETWORK).is_err() {
+        super::network::create_network(
+            &net_store,
+            STACK_NETWORK,
+            "bridge",
+            None,
+            None,
+            "",
+            None,
+            Vec::new(),
+            None,
+            None,
+        )?;
+        println!("created network '{STACK_NETWORK}'");
+    }
+
+    for s in STACK_SERVICES {
+        let dir = stack_dir().join(s.container);
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).map_err(|e| Error::Runtime {
+            context: "telemetry stack dir",
+            message: e.to_string(),
+        })?;
+        let config = dir.join(s.config_file);
+
+        // Read BEFORE writing: the comparison is what makes `up` idempotent, and
+        // writing first would erase the very difference it has to see.
+        let on_disk = std::fs::read_to_string(&config).ok();
+        let existing = super::util::find(&store, s.container).ok();
+        let present = existing
+            .as_ref()
+            .map(|c| (c.image.clone(), format!("{:?}", c.status)));
+        if can_keep_service(
+            s,
+            on_disk.as_deref(),
+            present.as_ref().map(|(i, st)| (i.as_str(), st.as_str())),
+        ) {
+            println!(
+                "'{}' is already serving this configuration on 127.0.0.1:{}",
+                s.container, s.port
+            );
+            continue;
+        }
+        delonix_state::write_atomic(&config, s.config_body.as_bytes())
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+
+        if let Some(existing) = &existing {
+            super::container::cmd_rm(&images, &store, &existing.id, true)?;
+        }
+        super::container::cmd_run(
+            &images,
+            &store,
+            super::container::RunOpts {
+                detach: true,
+                name: Some(s.container.to_string()),
+                net: STACK_NETWORK.to_string(),
+                // The same measured reason the collector runs as uid 0 inside
+                // the rootless user namespace: the data directory below belongs
+                // to the user who owns the engine's root, and these images run
+                // as a non-root uid that cannot write into it.
+                user: Some("0:0".to_string()),
+                volumes: vec![
+                    format!(
+                        "{}:{}",
+                        config.display(),
+                        format!("{}/{}", s.config_mount, s.config_file)
+                    ),
+                    format!("{}:{}", data.display(), s.data_mount),
+                ],
+                // On the LOOPBACK, like the collector's own two ports: rootless,
+                // the bridge lives in a user namespace the host cannot route
+                // into, so this is the only way the operator — or a Grafana on
+                // the host — reaches these at all. The readiness probe below
+                // asks through this very port, which means a stack that comes
+                // up `ok` is a stack the host can actually see.
+                ports: vec![format!("127.0.0.1:{}:{}", s.port, s.port)],
+                image: s.image.to_string(),
+                command: s.command.iter().map(|a| a.to_string()).collect(),
+                restart: "always".to_string(),
+                labels: vec![
+                    format!("{STACK_OWNER_LABEL}={STACK_NETWORK}"),
+                    // So the stack is collectable as a stack: this is the label
+                    // `from.stack` matches on, and it is what makes the default
+                    // source above resolve to these containers.
+                    format!("{}={STACK_NETWORK}", super::reconcile::STACK_LABEL),
+                ],
+                quiet: true,
+                ..Default::default()
+            },
+        )?;
+        print!("starting '{}' … ", s.container);
+        use std::io::Write as _;
+        let _ = std::io::stdout().flush();
+        wait_until_ready(s, READY_BUDGET)?;
+        println!("ready on 127.0.0.1:{}", s.port);
+    }
+
+    let doc = send_document(&document, spec)?;
+    let yaml = send_yaml(&doc)?;
+    let dir = documents_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Runtime {
+        context: "telemetry documents dir",
+        message: e.to_string(),
+    })?;
+    let path = dir.join(format!("{document}.yaml"));
+    std::fs::write(&path, &yaml).map_err(|e| Error::Runtime {
+        context: "telemetry document",
+        message: e.to_string(),
+    })?;
+    println!(
+        "{}",
+        super::po::tf("wrote {path}", &[("path", &path.display().to_string())])
+    );
+    cmd_up(&path, Some(&document))
+}
+
+/// `telemetry stack down` — stop the destinations. The data stays.
+///
+/// Symmetrical with `telemetry down`, which leaves the rendered configuration on
+/// disk: what was collected is the reason the stack existed, and a `down` that
+/// threw it away would make the command unusable for the thing it is for.
+fn cmd_stack_down(collector: bool) -> Result<()> {
+    let (images, store) = super::util::open_stores()?;
+    let mut removed = 0usize;
+    if collector {
+        cmd_down()?;
+    }
+    for s in STACK_SERVICES {
+        if let Ok(existing) = super::util::find(&store, s.container) {
+            let ours =
+                existing.labels.get(STACK_OWNER_LABEL).map(String::as_str) == Some(STACK_NETWORK);
+            if !ours {
+                println!(
+                    "skipped '{}' — it exists but is not part of the telemetry stack",
+                    s.container
+                );
+                continue;
+            }
+            super::container::cmd_rm(&images, &store, &existing.id, true)?;
+            removed += 1;
+            println!("removed '{}'", s.container);
+        }
+    }
+    let net_store = delonix_sdn::NetworkStore::open(super::util::state_root())?;
+    if net_store.get(STACK_NETWORK).is_ok() {
+        // Best effort, and deliberately not forced: the network refuses to go
+        // while anything is still attached, and that refusal is information —
+        // something the operator started is on it.
+        match super::network::cmd_rm(&net_store, STACK_NETWORK) {
+            Ok(()) => println!("removed network '{STACK_NETWORK}'"),
+            Err(e) => println!("network '{STACK_NETWORK}' kept: {e}"),
+        }
+    }
+    println!(
+        "ok — {removed} destination(s) stopped; what they stored stays in {}",
+        stack_dir().display()
+    );
+    Ok(())
+}
+
+/// One line of `telemetry stack status`.
+#[derive(Debug, serde::Serialize)]
+struct StackState {
+    service: String,
+    image: String,
+    state: String,
+    ready: String,
+}
+
+/// The verdict for one service, separated from the asking so both halves are
+/// measurable: what the store says, and what the service itself says.
+fn stack_state_of(service: &StackService, present: Option<&str>, ready: &Ready) -> StackState {
+    StackState {
+        service: service.container.to_string(),
+        image: service.image.to_string(),
+        state: present.unwrap_or("absent").to_string(),
+        ready: match (present, ready) {
+            (None, _) => "—".to_string(),
+            (Some(_), Ready::Yes) => "ready".to_string(),
+            (Some(_), Ready::NotYet(code)) => format!("starting (HTTP {code})"),
+            (Some(_), Ready::NoAnswer(_)) => "not answering".to_string(),
+        },
+    }
+}
+
+fn cmd_stack_status(output: Option<&str>) -> Result<()> {
+    let (_images, store) = super::util::open_stores_read()?;
+    let listed = store.list().unwrap_or_default();
+    let mut rows = Vec::new();
+    for s in STACK_SERVICES {
+        let present = listed
+            .iter()
+            .find(|c| c.name == s.container)
+            .map(|c| format!("{:?}", c.status));
+        let ready = if present.is_some() {
+            ready_of(probe_ready(
+                &format!("http://127.0.0.1:{}{}", s.port, s.ready_path),
+                std::time::Duration::from_secs(3),
+            ))
+        } else {
+            Ready::NoAnswer("absent".to_string())
+        };
+        rows.push(stack_state_of(s, present.as_deref(), &ready));
+    }
+    if matches!(output, Some("json")) {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).map_err(|e| Error::Invalid(e.to_string()))?
+        );
+        return Ok(());
+    }
+    for r in &rows {
+        println!("{:<12} {:<10} {}", r.service, r.state, r.ready);
+    }
+    Ok(())
 }
 
 fn cmd_config(file: &std::path::Path, want: Option<&str>) -> Result<()> {
@@ -4543,5 +5164,357 @@ otelcol_process_uptime_seconds 95.5\n";
         assert_eq!(encode_query("{a=\"b\"}"), "%7Ba%3D%22b%22%7D");
         assert_eq!(encode_query("abc-_.~09"), "abc-_.~09");
         assert_eq!(encode_query(" "), "%20");
+    }
+    // ---------- The local telemetry stack (ADR-0124 D7, phase 5) ----------
+
+    #[test]
+    fn every_stack_image_is_pinned_by_digest() {
+        for s in STACK_SERVICES {
+            assert!(
+                s.image.contains("@sha256:"),
+                "'{}' is pinned by tag alone: a node would change version in silence between two \
+                 `telemetry stack up`s, and every number this ADR records — memory at rest, time \
+                 to ready, which receivers answer — was measured against one set of bytes: {}",
+                s.container,
+                s.image,
+            );
+        }
+    }
+
+    #[test]
+    fn the_destinations_are_named_the_way_a_person_would_type_them() {
+        // `<kind>=<endpoint>`, byte for byte the `--to` form, because that is
+        // what this command passes to `send_spec`. If it diverged, the stack
+        // would have a private path into the renderer and would stop earning
+        // the refusals a hand-written document earns.
+        assert_eq!(
+            stack_destinations(),
+            vec![
+                "loki=http://loki:3100".to_string(),
+                "prometheus=http://prometheus:9090".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_stack_endpoints_carry_no_suffix_of_their_own() {
+        // The renderer appends each kind's suffix from the D4 table (`/otlp`,
+        // `/api/v1/write`). A second copy here would go stale the day the table
+        // changes, and the collector would be handed `/otlp/otlp`.
+        for d in stack_destinations() {
+            let (kind, endpoint) = d.split_once('=').expect("the `--to` form");
+            let suffix = DESTINATIONS
+                .iter()
+                .find(|k| k.kind == kind)
+                .expect("a kind the D4 table knows")
+                .endpoint_suffix;
+            assert!(
+                suffix.is_empty() || !endpoint.ends_with(suffix),
+                "{kind}: the endpoint already carries '{suffix}', which the renderer appends",
+            );
+        }
+    }
+
+    #[test]
+    fn the_stack_document_validates_against_the_same_path_a_typed_one_does() {
+        // The whole point of building `--to` instead of a private document: the
+        // refusals are the same ones. If a destination of the stack ever earned
+        // one, `stack up` would refuse before a network exists.
+        let (document, spec) = send_spec(
+            Some(STACK_NETWORK),
+            false,
+            &stack_destinations(),
+            Some(STACK_DOCUMENT),
+        )
+        .expect("the stack's own destinations are a valid document");
+        assert_eq!(document, "local");
+        assert_eq!(spec.from.stack.as_deref(), Some(STACK_NETWORK));
+        assert_eq!(spec.to.len(), STACK_SERVICES.len());
+    }
+
+    #[test]
+    fn a_name_nobody_holds_is_free_and_ours_can_be_replaced() {
+        assert!(stack_name_is_free("loki", &|_| None).is_ok(), "absent");
+        assert!(
+            stack_name_is_free("loki", &|_| Some(Some(STACK_NETWORK.to_string()))).is_ok(),
+            "ours, by the label"
+        );
+    }
+
+    #[test]
+    fn a_name_somebody_else_holds_is_refused_by_name() {
+        // Not taken over. The engine's DNS derives `loki.delonix.internal` from
+        // the container name, so this command needs that exact name — and
+        // removing somebody's container to claim a name as generic as `loki`
+        // would be the loudest version of the quiet failures this ADR is about.
+        let unlabelled = stack_name_is_free("loki", &|_| Some(None));
+        let err = unlabelled.expect_err("a container that is not ours");
+        assert!(
+            err.contains("is not part of the telemetry stack"),
+            "the refusal has to say WHY the name cannot be taken: {err}"
+        );
+        let other = stack_name_is_free("loki", &|_| Some(Some("someone-else".to_string())));
+        assert!(other.is_err(), "another stack's label is not ours either");
+    }
+
+    #[test]
+    fn a_service_is_only_left_alone_when_all_three_things_hold() {
+        // Measured on 2026-12-19: before this question existed, a second
+        // `stack up` took 27.6 s and restarted a Loki that was serving; with it,
+        // 0.103 s and nothing touched. Each of the three conditions is here
+        // because leaving it out leaves a different lie standing.
+        let s = &STACK_SERVICES[0];
+        let cfg = s.config_body;
+
+        assert!(
+            can_keep_service(s, Some(cfg), Some((s.image, "Running"))),
+            "same configuration, pinned image, running: there is nothing to do"
+        );
+        assert!(
+            !can_keep_service(s, Some(cfg), None),
+            "a container that does not exist cannot be kept"
+        );
+        assert!(
+            !can_keep_service(s, Some(cfg), Some((s.image, "Exited"))),
+            "a container that EXITED is not serving, whatever its configuration says — keeping it \
+             would report a stack that is up and answer nothing"
+        );
+        assert!(
+            !can_keep_service(s, Some(cfg), Some(("grafana/loki:3.3.1", "Running"))),
+            "another image is another version, and none of this ADR's numbers describe it"
+        );
+        assert!(
+            !can_keep_service(s, Some("auth_enabled: false\n"), Some((s.image, "Running"))),
+            "a changed configuration is a restart: these read their file once, at start-up, \
+             exactly like the collector"
+        );
+        assert!(
+            !can_keep_service(s, None, Some((s.image, "Running"))),
+            "no file on disk at all is not «unchanged»"
+        );
+    }
+
+    #[test]
+    fn nothing_answering_is_not_the_same_as_answering_not_ready() {
+        // Measured on 2026-12-19: before the process opens the socket the probe
+        // gets no status at all, and Loki answers 503 while the ingester joins
+        // the ring. A wait that knew only about 503 would not cover start-up,
+        // and one that knew only about connection errors would call a starting
+        // Loki broken.
+        assert_eq!(ready_of(Ok(200)), Ready::Yes);
+        assert_eq!(ready_of(Ok(204)), Ready::Yes);
+        assert_eq!(ready_of(Ok(503)), Ready::NotYet(503));
+        assert_eq!(
+            ready_of(Err("connection refused".to_string())),
+            Ready::NoAnswer("connection refused".to_string())
+        );
+    }
+
+    #[test]
+    fn the_readiness_budget_is_not_the_measured_time() {
+        // The ADR names the reason twice: the same Graylog answered in 80 s on
+        // one run and 215 s on another, on the same machine on the same night,
+        // purely from host load. Loki's measured ~18 s and Prometheus's first
+        // probe must not become the budget.
+        assert!(
+            READY_BUDGET >= std::time::Duration::from_secs(120),
+            "a budget near the measured time turns host load into a failure: {READY_BUDGET:?}",
+        );
+    }
+
+    #[test]
+    fn a_wait_that_runs_out_reports_the_last_thing_the_service_said() {
+        // A timeout that says only "not ready" tells the operator what they
+        // already knew. The last status, or the last connection error, is what
+        // separates "still starting" from "started and broken".
+        let service = &STACK_SERVICES[0];
+        let err = wait_until_ready_with(
+            service,
+            std::time::Duration::from_millis(0),
+            &|_| Err("connection refused".to_string()),
+            &|| {},
+        )
+        .expect_err("nothing answers");
+        let text = err.to_string();
+        assert!(text.contains("did not become ready"), "{text}");
+        assert!(
+            text.contains(&ready_url(service)),
+            "the operator has to be told WHICH url went unanswered: {text}"
+        );
+        assert!(
+            text.contains("nothing answered (connection refused)"),
+            "and what the last answer WAS, verbatim: {text}"
+        );
+
+        // And the other kind of last word: answering, and saying not yet.
+        let starting = wait_until_ready_with(
+            service,
+            std::time::Duration::from_millis(0),
+            &|_| Ok(503),
+            &|| {},
+        )
+        .expect_err("503 is not ready");
+        assert!(
+            starting.to_string().contains("HTTP 503, still starting"),
+            "a service that ANSWERS 503 is starting, not unreachable: {starting}"
+        );
+    }
+
+    #[test]
+    fn the_wait_survives_a_refused_connection_and_then_a_503() {
+        // The measured start-up of the pinned Loki, in order: nothing listening
+        // at all, then 503 while the ingester joins the ring, then `ready`. A
+        // wait that gave up at either of the first two would never see the
+        // third — and this is the ONLY test that measures the loop rather than
+        // one verdict of it.
+        let asked = std::cell::Cell::new(0u32);
+        let slept = std::cell::Cell::new(0u32);
+        let out = wait_until_ready_with(
+            &STACK_SERVICES[0],
+            std::time::Duration::from_secs(60),
+            &|_| {
+                asked.set(asked.get() + 1);
+                match asked.get() {
+                    1 => Err("connection refused".to_string()),
+                    2 => Ok(503),
+                    _ => Ok(200),
+                }
+            },
+            &|| slept.set(slept.get() + 1),
+        );
+        assert!(out.is_ok(), "the third answer is ready: {out:?}");
+        assert_eq!(asked.get(), 3, "it asked until it got a 2xx");
+        assert_eq!(
+            slept.get(),
+            2,
+            "and it waited between asks, instead of spinning the CPU on a service that takes \
+             minutes"
+        );
+    }
+
+    #[test]
+    fn a_service_that_is_ready_at_once_is_not_slept_on() {
+        // Prometheus answered on the FIRST probe, measured. A loop that slept
+        // before asking would have added three seconds to every `stack up` for
+        // nothing.
+        let slept = std::cell::Cell::new(0u32);
+        let out = wait_until_ready_with(
+            &STACK_SERVICES[1],
+            std::time::Duration::from_secs(60),
+            &|_| Ok(200),
+            &|| slept.set(slept.get() + 1),
+        );
+        assert!(out.is_ok());
+        assert_eq!(slept.get(), 0, "asked first, waited only if it had to");
+    }
+
+    #[test]
+    fn status_tells_absent_apart_from_present_and_not_answering() {
+        let s = &STACK_SERVICES[0];
+        let absent = stack_state_of(s, None, &Ready::NoAnswer("absent".to_string()));
+        assert_eq!(absent.state, "absent");
+        assert_eq!(
+            absent.ready, "—",
+            "an absent service is not 'not answering'"
+        );
+
+        let up = stack_state_of(s, Some("Running"), &Ready::Yes);
+        assert_eq!((up.state.as_str(), up.ready.as_str()), ("Running", "ready"));
+
+        let starting = stack_state_of(s, Some("Running"), &Ready::NotYet(503));
+        assert_eq!(starting.ready, "starting (HTTP 503)");
+
+        let dead = stack_state_of(
+            s,
+            Some("Running"),
+            &Ready::NoAnswer("timed out".to_string()),
+        );
+        assert_eq!(
+            dead.ready, "not answering",
+            "running and not answering is the state worth having a word for"
+        );
+    }
+
+    #[test]
+    fn the_loki_configuration_carries_the_four_things_that_were_measured_to_matter() {
+        let cfg = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "loki")
+            .expect("loki is in the stack")
+            .config_body;
+        for (needle, why) in [
+            ("schema: v13", "the only schema 3.3.2 indexes into"),
+            ("store: tsdb", "the index this schema needs"),
+            (
+                "allow_structured_metadata: true",
+                "without it the OTLP attributes — the canary's own among them — are refused at \
+                 ingestion",
+            ),
+            (
+                "reject_old_samples: false",
+                "a canary is stamped by the sender, and a node behind Loki's clock would have its \
+                 record dropped while every hop reported success",
+            ),
+        ] {
+            assert!(
+                cfg.contains(needle),
+                "loki's configuration lost '{needle}' — {why}",
+            );
+        }
+    }
+
+    #[test]
+    fn prometheus_is_started_with_the_receiver_the_renderer_writes_to() {
+        // Measured in BOTH directions on 2026-12-19 against the pinned image:
+        // without the flag `POST /api/v1/write` answers 404 and says
+        // «remote write receiver needs to be enabled with
+        // --web.enable-remote-write-receiver»; with it, 400 on an empty body,
+        // because the route exists and is trying to decompress. The control is
+        // a 404 on a route that does not exist.
+        let p = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "prometheus")
+            .expect("prometheus is in the stack");
+        assert!(
+            p.command.contains(&"--web.enable-remote-write-receiver"),
+            "the exporter of the D4 table is `prometheus_remote_write`: without this flag the \
+             collector's every write is a 404 and `status` still counts them as sent",
+        );
+    }
+
+    #[test]
+    fn every_service_publishes_the_port_its_readiness_probe_asks() {
+        // The probe goes through the published loopback port, which means a
+        // stack that reports `ready` is a stack the HOST can see. Rootless, the
+        // bridge lives in a user namespace the CLI cannot route into — a probe
+        // aimed inside the network would have reported nothing, exactly as the
+        // collector's own `/metrics` did before #1620 published it.
+        for s in STACK_SERVICES {
+            assert!(
+                s.ready_path.starts_with('/'),
+                "'{}': the readiness path is a URL path: {}",
+                s.container,
+                s.ready_path
+            );
+            assert!(s.port > 0, "'{}' has no port to publish", s.container);
+        }
+    }
+
+    #[test]
+    fn the_stack_collects_itself_by_the_label_it_puts_on_its_own_containers() {
+        // The default source is the stack itself, and that only resolves if the
+        // containers carry the stack label `from.stack` matches on. Two
+        // constants have to agree for `stack up` to collect anything at all,
+        // and nothing else in the code says so.
+        assert_eq!(
+            STACK_NETWORK, "delonix-telemetry",
+            "the network name is also the stack name the document names"
+        );
+        assert_ne!(
+            super::super::reconcile::STACK_LABEL,
+            STACK_OWNER_LABEL,
+            "the ownership label and the stack label are different questions: one says «this is \
+             mine to replace», the other says «collect me»",
+        );
     }
 }
