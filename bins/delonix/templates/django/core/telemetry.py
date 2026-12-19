@@ -39,6 +39,38 @@ _tracer_provider: TracerProvider | None = None
 _meter_provider: MeterProvider | None = None
 
 
+def _named_in_env(key: str) -> bool:
+    """Whether OTEL_RESOURCE_ATTRIBUTES already carries `key`."""
+    for pair in (os.environ.get("OTEL_RESOURCE_ATTRIBUTES") or "").split(","):
+        name, sep, _ = pair.partition("=")
+        if sep and name.strip() == key:
+            return True
+    return False
+
+
+def _resource(service: str, version: str, environment: str) -> Resource:
+    """The resource every span and metric carries: what the environment says
+    (`Resource.create` runs the SDK's own OTEL_SERVICE_NAME /
+    OTEL_RESOURCE_ATTRIBUTES detector) plus this process's fallbacks for what it
+    does not say.
+
+    `service.name` and `deployment.environment.name` are the DEPLOYMENT's answer,
+    not the build's. Passing them unconditionally made the code's values win —
+    measured, on this SDK — which turned `artifacts/values-staging.yaml`, whose
+    whole job is to say `deployment.environment.name=staging`, into a file with no
+    effect and filed staging's telemetry under production. APP_ENV is the
+    framework's MODE (debug off, real settings) and stays `production` in every
+    environment; which environment is REPORTING is a different axis, and only the
+    deployment knows it.
+    """
+    attributes: dict[str, str] = {"service.version": version}
+    if not _named_in_env("deployment.environment.name"):
+        attributes["deployment.environment.name"] = environment
+    if not os.environ.get("OTEL_SERVICE_NAME") and not _named_in_env("service.name"):
+        attributes["service.name"] = service
+    return Resource.create(attributes)
+
+
 def configure(
     app: Config,
     span_processor: SpanProcessor | None = None,
@@ -50,13 +82,7 @@ def configure(
     global _tracer_provider, _meter_provider
     if _tracer_provider is not None or app.otel_disabled:
         return
-    resource = Resource.create(
-        {
-            "service.name": app.service_name,
-            "service.version": app.service_version,
-            "deployment.environment.name": app.app_env,
-        }
-    )
+    resource = _resource(app.service_name, app.service_version, app.app_env)
     tracer_provider = TracerProvider(resource=resource)  # sampler from OTEL_TRACES_SAMPLER
     readers: list[MetricReader] = []
     if span_processor is not None:

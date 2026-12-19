@@ -10,7 +10,12 @@ import "server-only";
 import { metrics, type Attributes, type Context, type Link, type SpanKind } from "@opentelemetry/api";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
-import { resourceFromAttributes } from "@opentelemetry/resources";
+import {
+  detectResources,
+  envDetector,
+  resourceFromAttributes,
+  type Resource,
+} from "@opentelemetry/resources";
 import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
 import {
   BatchSpanProcessor,
@@ -67,6 +72,35 @@ export class DropHealthProbes implements Sampler {
   }
 }
 
+/**
+ * The resource every span and metric carries.
+ *
+ * The environment has the last word. `resourceFromAttributes` reads nothing from
+ * it, so on its own this process would overwrite the two attributes the
+ * DEPLOYMENT names — measured: `artifacts/values-staging.yaml` exists to say
+ * `deployment.environment.name=staging`, and without the merge below it had no
+ * effect at all, so staging's telemetry was filed under production while every
+ * hop answered 200. `APP_ENV` is the framework's MODE (debug off, real settings)
+ * and stays `production` everywhere; which environment is REPORTING is a
+ * different axis, and only the deployment knows it.
+ *
+ * Merging the SDK's own env detector OVER the code's attributes also brings
+ * every other `OTEL_RESOURCE_ATTRIBUTES` key and `OTEL_SERVICE_NAME`, and
+ * changes nothing when none of them is set — which is exactly what
+ * `new NodeSDK({resource})` does for the `node` and `nestjs` templates.
+ */
+export function telemetryResource(options: {
+  serviceName: string;
+  version: string;
+  environment: string;
+}): Resource {
+  return resourceFromAttributes({
+    "service.name": options.serviceName,
+    "service.version": options.version,
+    "deployment.environment.name": options.environment,
+  }).merge(detectResources({ detectors: [envDetector] }));
+}
+
 export function startTelemetry(options: TelemetryOptions): Telemetry {
   const env = options.env ?? process.env;
   const { log } = options;
@@ -77,11 +111,7 @@ export function startTelemetry(options: TelemetryOptions): Telemetry {
   const exporting = Boolean(env.OTEL_EXPORTER_OTLP_ENDPOINT || env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT);
   const ratioRaw = Number(env.OTEL_TRACES_SAMPLER_ARG ?? "1");
   const ratio = Number.isFinite(ratioRaw) && ratioRaw >= 0 && ratioRaw <= 1 ? ratioRaw : 1;
-  const resource = resourceFromAttributes({
-    "service.name": options.serviceName,
-    "service.version": options.version,
-    "deployment.environment.name": options.environment,
-  });
+  const resource = telemetryResource(options);
 
   // Without an endpoint spans are still recorded (so log lines carry a
   // trace_id) but handed to a processor that drops them. The exporters read
