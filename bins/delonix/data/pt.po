@@ -2317,6 +2317,15 @@ msgstr "Portas a tentar, separadas por vírgulas."
 msgid "Per-port connect timeout."
 msgstr "Tempo-limite de ligação, por porta."
 
+msgid "(internal) HTTP GET a URL and print the status line and the body. NOT for manual use — `telemetry probe` launches it inside the collector's netns, the only place the destination's own name resolves."
+msgstr "(interno) Faz um GET HTTP a um URL e imprime a linha de estado e o corpo. NÃO é para uso manual — o `telemetry probe` lança-o dentro do netns do colector, o único lugar onde o nome do próprio destino é resolvido."
+
+msgid "The URL to GET."
+msgstr "O URL a que fazer GET."
+
+msgid "Request timeout."
+msgstr "Tempo-limite do pedido."
+
 msgid "(internal) The embedded L7 reverse-proxy that serves the `kind: HTTPRoute`. NOT for manual use — `stack apply` launches it inside the holder's netns (see `cmd::httproute`/`cmd::ingress_proxy`)."
 msgstr "(interno) O reverse-proxy L7 embutido que serve os `kind: HTTPRoute`. NÃO é para uso manual — o `stack apply` lança-o dentro do netns do holder (ver `cmd::httproute`/`cmd::ingress_proxy`)."
 

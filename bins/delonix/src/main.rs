@@ -887,6 +887,25 @@ enum Cmd {
         #[arg(long = "timeout-ms", default_value = "300")]
         timeout_ms: u64,
     },
+    // Why the netns and not the host: a destination named by the engine's own
+    // DNS (`http://loki:3100`) resolves ONLY on the network it serves. The CLI
+    // on the host is not on that network — the same reason the canary needed a
+    // published port. Measured on 2026-12-19: by IP the host reached Loki, by
+    // name it answered `error sending request`, because `join_argv` enters with
+    // `-m` and the child reads the holder's `resolv.conf`. Same shape as
+    // `probe-ports`, one layer up — see `cmd::telemetry::read_back_in_netns`.
+    /// (internal) HTTP GET a URL and print the status line and the body.
+    /// NOT for manual use — `telemetry probe` launches it inside the collector's
+    /// netns, the only place the destination's own name resolves.
+    #[command(hide = true)]
+    ProbeGet {
+        /// The URL to GET.
+        #[arg(long)]
+        url: String,
+        /// Request timeout.
+        #[arg(long = "timeout-ms", default_value = "5000")]
+        timeout_ms: u64,
+    },
     /// (internal) The relay that forwards a libvirt nat VM's published ports
     /// (ADR-0130 D2). NOT for manual use — the libvirt backend's `boot` starts it
     /// on the host and its `stop` ends it (see `port_forward` in that provider).
@@ -2318,6 +2337,7 @@ fn run() -> Result<()> {
             ports,
             timeout_ms,
         } => cmd::vm::run_probe_ports(&ip, &ports, timeout_ms),
+        Cmd::ProbeGet { url, timeout_ms } => cmd::telemetry::run_probe_get(&url, timeout_ms),
         Cmd::IngressProxy { config } => cmd::ingress_proxy::run(&config),
         Cmd::VmPortForward { config } => cmd::vm_publish::run_port_forward(&config),
         Cmd::Swarm { .. } => docker_api_shim("swarm"),
@@ -3090,11 +3110,11 @@ mod cli_stability_classification_tests {
     ];
 
     /// `help` is `clap`-synthesized; no version has ever promised anything
-    /// about it. `ingress-proxy` and `probe-ports` are `#[command(hide = true)]`
-    /// — real in the tree (so `get_subcommands()` sees it) but not a public
-    /// surface a user ever types; `stack apply` and `vm ls --ports` launch them
-    /// by argv, inside the holder's netns. None belongs in either stability
-    /// list.
+    /// about it. `ingress-proxy`, `probe-ports` and `probe-get` are
+    /// `#[command(hide = true)]` — real in the tree (so `get_subcommands()` sees
+    /// it) but not a public surface a user ever types; `stack apply`, `vm ls
+    /// --ports` and `telemetry probe` launch them by argv, inside a netns. None
+    /// belongs in either stability list.
     // The hidden Docker/Podman compatibility shims are neither stable nor
     // unstable PUBLIC surface — they exist only to turn a ported `docker
     // swarm`/`podman machine` into an actionable error. Excluded like the other
@@ -3103,6 +3123,7 @@ mod cli_stability_classification_tests {
         "help",
         "ingress-proxy",
         "probe-ports",
+        "probe-get",
         "vm-port-forward",
         "swarm",
         "node",

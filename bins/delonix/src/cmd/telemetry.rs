@@ -1909,6 +1909,331 @@ pub(crate) fn canary_verdicts(
 }
 
 /// `telemetry probe` — put a canary in and watch the counters move.
+/// What a read-back established. FOUR outcomes and not two, on purpose.
+///
+/// `CouldNotAsk` is the lesson `vm ls --ports` paid for in #1133: collapsing «the
+/// question could not be put» into «the answer was no» made a VM that was serving
+/// read as closed. Here it would be worse than cosmetic — a red destination is the
+/// line a person acts on, and «I could not reach it to ask» is not evidence that
+/// the destination dropped anything.
+///
+/// `Unsupported` is separate from `Absent` for the same reason: this engine only
+/// claims what it measured, and a destination whose read-back query has never been
+/// measured must not be reported as empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReadBack {
+    /// The canary came back OUT of the destination.
+    Found,
+    /// The destination answered, and the canary is not in what it returned.
+    Absent,
+    /// The question could not be put, with the reason.
+    CouldNotAsk(String),
+    /// No read-back query has been measured for this destination kind yet.
+    Unsupported,
+}
+
+/// `probe-get` — the CHILD half of the read-back, run inside the collector's netns.
+///
+/// Deliberately dumb: one GET, print the status and the body, exit. All the
+/// judgement lives in the parent, which is the half that has the canary id and the
+/// destination's shape. Prints the status on the FIRST line so the parent can tell
+/// «the destination answered 404» from «the body happens to be empty».
+pub(crate) fn run_probe_get(url: &str, timeout_ms: u64) -> Result<()> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_millis(timeout_ms))
+        .build()
+        .map_err(|e| Error::Invalid(format!("probe-get: HTTP client: {e}")))?;
+    let r = client
+        .get(url)
+        .send()
+        .map_err(|e| Error::Invalid(format!("probe-get: {url}: {e}")))?;
+    let status = r.status().as_u16();
+    let body = r.text().unwrap_or_default();
+    println!("{status}");
+    print!("{body}");
+    Ok(())
+}
+
+/// Runs a GET from INSIDE the netns of `network`: `nsenter … -- <delonix>
+/// probe-get --url …`.
+///
+/// The same shape `vm ls --ports` uses for `probe-ports` and `capture` uses for
+/// `tcpdump`, and for the same reason: a destination written as
+/// `http://loki:3100` is a name the engine serves to the containers ON that
+/// network, and the CLI is not on it. Measured on 2026-12-19 while building the
+/// canary: a POST from the host to the collector's own address answered `000`
+/// while the published loopback port answered 200.
+///
+/// Runs OUR OWN binary rather than the host's `curl`, so unlike `capture` this
+/// adds no host dependency to check for: the executable is the one already
+/// running.
+///
+/// `collector_id` is the COLLECTOR's container id, and that is not a detail.
+/// MEASURED on 2026-12-19: passing the NETWORK's name fails with `Cannot open
+/// network namespace "f3-net": No such file or directory`, because a netns is named
+/// after the CONTAINER that owns it (`infra::netns_name`), one per container on a
+/// custom network — the same class of mistake `capture` documents for a pod
+/// member. The collector's own netns is also the RIGHT vantage point, not merely a
+/// working one: it is the process whose reachability the read-back is asserting.
+///
+/// `Err` is always «could not ask», never «not there».
+fn read_back_in_netns(
+    collector_id: &str,
+    url: &str,
+    timeout: std::time::Duration,
+) -> std::result::Result<(u16, String), String> {
+    let netns = delonix_sdn::infra::sanitize(collector_id);
+    let join = delonix_sdn::infra::join_argv(&netns)
+        .ok_or_else(|| "the ingress infra is down — there is no holder to enter".to_string())?;
+    let exe = delonix_node::own_exe().map_err(|e| format!("own executable: {e}"))?;
+    let mut argv: Vec<String> = join;
+    argv.push(exe.to_string_lossy().into_owned());
+    argv.push("probe-get".into());
+    argv.push("--url".into());
+    argv.push(url.to_string());
+    argv.push("--timeout-ms".into());
+    argv.push(timeout.as_millis().to_string());
+    let out = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run the probe inside the collector's netns: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let why = why.trim();
+        return Err(if why.is_empty() {
+            "the probe inside the collector's netns failed with no message".to_string()
+        } else {
+            why.to_string()
+        });
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let (head, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+    let status: u16 = head
+        .trim()
+        .parse()
+        .map_err(|_| format!("the probe printed no status line, only: {}", head.trim()))?;
+    Ok((status, body.to_string()))
+}
+
+/// Swaps a destination's HOST for the address the engine already knows, when that
+/// host is one of its own containers.
+///
+/// MEASURED on 2026-12-19, and the reason this exists: from inside the collector's
+/// netns the read-back reached `http://10.219.43.29:3100` and failed on
+/// `http://loki:3100` with `error sending request`. Connectivity was never the
+/// problem — NAME RESOLUTION was. `join_argv` enters with `-m`, so the child reads
+/// the HOLDER's `/etc/resolv.conf`, not the container's, and the engine's internal
+/// DNS is what serves `loki` to containers on that network.
+///
+/// Resolving through the engine's own records instead of fixing DNS is the smaller
+/// and truer move: the name in the document IS a container on that network, and the
+/// engine is the thing that assigned its address. A host it does not know is left
+/// exactly as written, so an external `https://…` destination still goes through
+/// real DNS, which works from here.
+fn endpoint_for_read_back(endpoint: &str, ip_of: &dyn Fn(&str) -> Option<String>) -> String {
+    let Some((scheme, rest)) = endpoint.split_once("://") else {
+        return endpoint.to_string();
+    };
+    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    // An IPv6 literal brings its own colons inside brackets: not a name, nothing
+    // to resolve, and splitting it on `:` would corrupt it.
+    if authority.starts_with('[') {
+        return endpoint.to_string();
+    }
+    let (host, port) = authority
+        .rsplit_once(':')
+        .map_or((authority, None), |(h, p)| (h, Some(p)));
+    let Some(ip) = ip_of(host) else {
+        return endpoint.to_string();
+    };
+    let mut out = format!("{scheme}://{ip}");
+    if let Some(p) = port {
+        out.push(':');
+        out.push_str(p);
+    }
+    if !path.is_empty() {
+        out.push('/');
+        out.push_str(path);
+    }
+    out
+}
+
+/// Percent-encodes the characters a LogQL selector carries into a query string.
+///
+/// Not a general encoder, and says so: the selector is ours, built right here from
+/// a fixed label and a hex id, so the alphabet is known. A general one would be
+/// more code to get wrong for no reader's benefit.
+fn encode_query(q: &str) -> String {
+    let mut out = String::with_capacity(q.len() * 3);
+    for b in q.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// The URL that asks Loki for the canary, over the window `[sent, until]`.
+///
+/// Two corrections live in this one function, both measured on 2026-12-19 against
+/// the pinned `grafana/loki:3.3.2`.
+///
+/// **It selects on `{service_name="delonix"}` and NOT on the canary.** In Loki
+/// 3.3.2 only `service_name` is an indexed label — `GET /loki/api/v1/labels`
+/// returns exactly `["service_name"]` here — and the canary rides as structured
+/// metadata inside the stream. `{delonix_canary="<id>"}` therefore returns the SAME
+/// empty answer as an id that was never sent, so a read-back written the obvious
+/// way reports a RED destination with the canary sitting inside it.
+///
+/// **`until` is the instant of the READ, not of the send.** The first version
+/// passed `end = now` with `now` captured BEFORE the canary was posted, so the
+/// record landed a few hundred milliseconds after the end of the window asking
+/// about it: Loki answered 200, with streams, and without the one record being
+/// looked for. The canary was in the destination the whole time — the query had
+/// excluded it. A window that ends before the event it is looking for is the
+/// read-back equivalent of the «200 and stored nothing» this ADR exists to catch.
+fn loki_read_back_url(endpoint: &str, sent_nanos: u128, until_nanos: u128) -> String {
+    // A second of slack behind the send: the clock that stamps the record is the
+    // collector's, not ours, and the two need not agree to the nanosecond.
+    let start = sent_nanos.saturating_sub(1_000_000_000);
+    let end = until_nanos.max(sent_nanos);
+    let q = encode_query("{service_name=\"delonix\"}");
+    format!(
+        "{}/loki/api/v1/query_range?query={q}&start={start}&end={end}&limit=1000",
+        endpoint.trim_end_matches('/')
+    )
+}
+
+/// The wall clock in nanoseconds, or 0 if the clock is before the epoch.
+fn now_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+/// Whether Loki's answer carries this canary.
+///
+/// A plain substring search over the body, and that is enough BECAUSE the id is a
+/// 16-hex-digit value generated for this one probe: it cannot collide with Loki's
+/// own JSON. The alternative — walking `data.result[].values[][]` — would be more
+/// code and would still end in the same comparison.
+fn body_has_canary(body: &str, id: &str) -> bool {
+    !id.is_empty() && body.contains(id)
+}
+
+/// What one destination gave back, before any judgement about the canary.
+///
+/// `Ok(None)` is «this kind has no measured query», `Err` is «the question could
+/// not be put», `Ok(Some(body))` is «it answered, here is what it said». Kept
+/// apart from the judgement so the canary and the CONTROL are decided from the
+/// same single answer — asking twice would let a destination change between the
+/// two reads and turn the control into noise.
+fn read_back_fetch(
+    dest: &ResolvedDestination,
+    endpoint: &str,
+    collector_id: &str,
+    sent_nanos: u128,
+    timeout: std::time::Duration,
+) -> std::result::Result<Option<String>, String> {
+    let url = match dest.kind {
+        // `now_nanos()` and not the send instant: the window has to reach up to
+        // THIS attempt, or a retry asks the same too-early question again.
+        "loki" => loki_read_back_url(endpoint, sent_nanos, now_nanos()),
+        // Every other kind by name, rather than a guessed URL. This ADR's own
+        // standard — the nine destination rows were each measured — and a
+        // read-back nobody has watched work is exactly the «answers 200 and
+        // stores nothing» that D5 exists to catch.
+        _ => return Ok(None),
+    };
+    let (status, body) = read_back_in_netns(collector_id, &url, timeout)?;
+    if !(200..300).contains(&status) {
+        return Err(format!("the destination answered {status}"));
+    }
+    Ok(Some(body))
+}
+
+/// Where and how to put the read-back question.
+///
+/// Grouped because the five travel together and mean one thing — «ask this
+/// address, from this netns, about the window that opened when the canary was
+/// sent, and keep trying until here». Clippy counted eight parameters and was
+/// right to: a reader cannot hold eight positional arguments, and `sent_nanos`
+/// next to `deadline` next to `timeout` is three different clocks in a row.
+struct ReadBackAsk<'a> {
+    /// The address to ask, already resolved through the engine's records.
+    endpoint: &'a str,
+    /// The collector's container, whose netns is the vantage point.
+    collector_id: &'a str,
+    /// When the canary was sent: the start of the window to ask about.
+    sent_nanos: u128,
+    /// Per-request timeout.
+    timeout: std::time::Duration,
+    /// When to stop retrying an `absent` reading.
+    deadline: std::time::Instant,
+}
+
+/// Reads the canary back out of one destination, and checks the control.
+///
+/// The control is an id that was NEVER sent, looked for in the SAME answer. Without
+/// it `Found` is worth very little: a read-back that matched on something which is
+/// in every response would report every destination green forever. The control
+/// turning up `true` is a defect in the read-back itself, not in the destination,
+/// and is reported as such.
+fn read_back_of(
+    dest: &ResolvedDestination,
+    ask: &ReadBackAsk<'_>,
+    id: &str,
+    control: &str,
+) -> (ReadBack, bool) {
+    loop {
+        match read_back_fetch(
+            dest,
+            ask.endpoint,
+            ask.collector_id,
+            ask.sent_nanos,
+            ask.timeout,
+        ) {
+            // A destination that cannot be asked will not start answering because
+            // we asked again: DNS does not heal, and a holder that is down stays
+            // down for this probe. Returned at once, with the reason.
+            Err(why) => return (ReadBack::CouldNotAsk(why), false),
+            Ok(None) => return (ReadBack::Unsupported, false),
+            Ok(Some(body)) => {
+                let control_leaked = body_has_canary(&body, control);
+                if body_has_canary(&body, id) {
+                    return (ReadBack::Found, control_leaked);
+                }
+                // ABSENT is the one outcome worth asking again for, and the live
+                // run on 2026-12-19 is why: the counters say the record LEFT, and
+                // a destination still has its own ingestion to do before the same
+                // record is queryable. Reading once, immediately, reported `NOT
+                // read back` over a destination that had it moments later.
+                if std::time::Instant::now() >= ask.deadline {
+                    return (ReadBack::Absent, control_leaked);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
+    }
+}
+
+/// The one line a read-back prints.
+pub(crate) fn read_back_line(r: &ReadBack) -> String {
+    match r {
+        ReadBack::Found => "read back — the destination kept it".to_string(),
+        ReadBack::Absent => {
+            "NOT read back — the destination answered and the canary is not in it".to_string()
+        }
+        ReadBack::CouldNotAsk(why) => format!("could not ask — {why}"),
+        ReadBack::Unsupported => "no read-back measured for this destination kind yet".to_string(),
+    }
+}
+
 fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
     let (_images, store) = super::util::open_stores_read()?;
     let found = super::util::find(&store, COLLECTOR_CONTAINER).ok();
@@ -1948,10 +2273,15 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
                 source.document, source.manifest
             ))
         })?;
-    let dests = validate_spec(
-        &source.document,
-        &super::manifest::spec_of::<TelemetrySpec>(doc)?,
-    )?;
+    let spec = super::manifest::spec_of::<TelemetrySpec>(doc)?;
+    let dests = validate_spec(&source.document, &spec)?;
+    // The read-back asks from the COLLECTOR's own netns, so what it needs is that
+    // container's id — not the network's name, which names no netns at all (see
+    // `read_back_in_netns`). `found` is Some and Running by the check above.
+    let collector_id = found
+        .as_ref()
+        .map(|c| c.id.clone())
+        .unwrap_or_else(|| COLLECTOR_CONTAINER.to_string());
     let mut signals: Vec<Signal> = Vec::new();
     for d in &dests {
         for s in &d.signals {
@@ -2008,6 +2338,44 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
     }
     let verdicts = canary_verdicts(&before, &after);
 
+    // The read-back, which is D5's actual criterion. `control` is an id that is
+    // never sent anywhere: it is generated here and only ever searched for.
+    let control = canary_id();
+    let timeout = std::time::Duration::from_secs(5);
+    // The name a document writes is resolved through the engine's own records,
+    // because the child cannot resolve it with DNS from where it runs (see
+    // `endpoint_for_read_back`). Built once, from the store already open.
+    let known: Vec<(String, String)> = store
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| c.ip.clone().map(|ip| (c.name.clone(), ip)))
+        .collect();
+    let ip_of = |host: &str| -> Option<String> {
+        known
+            .iter()
+            .find(|(n, _)| n == host)
+            .map(|(_, ip)| ip.clone())
+    };
+    // The read-back gets the same budget the counters got: a destination has its
+    // own ingestion to do after the record leaves.
+    let read_deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait.max(5));
+    let reads: Vec<(String, ReadBack, bool)> = dests
+        .iter()
+        .map(|d| {
+            let endpoint = endpoint_for_read_back(&d.endpoint, &ip_of);
+            let ask = ReadBackAsk {
+                endpoint: &endpoint,
+                collector_id: &collector_id,
+                sent_nanos: now,
+                timeout,
+                deadline: read_deadline,
+            };
+            let (verdict, leaked) = read_back_of(d, &ask, &id, &control);
+            (format!("{} {}", d.kind, d.endpoint), verdict, leaked)
+        })
+        .collect();
+
     if output == Some("json") {
         let v = serde_json::json!({
             "canary": id,
@@ -2020,7 +2388,18 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
                 "send_failed": v.failed_after - v.failed_before,
                 "queue_size": v.queued_after,
             })).collect::<Vec<_>>(),
-            "read_back": false,
+            "read_back": reads.iter().map(|(what, r, leaked)| serde_json::json!({
+                "destination": what,
+                "verdict": match r {
+                    ReadBack::Found => "found",
+                    ReadBack::Absent => "absent",
+                    ReadBack::CouldNotAsk(_) => "could-not-ask",
+                    ReadBack::Unsupported => "unsupported",
+                },
+                "detail": read_back_line(r),
+                "control_leaked": leaked,
+            })).collect::<Vec<_>>(),
+            "control": control,
         });
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         return Ok(());
@@ -2036,12 +2415,48 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
             d.field(&v.exporter, canary_line(v));
         }
     }
+    if !reads.is_empty() {
+        d.section("Read-back");
+        for (what, r, _) in &reads {
+            d.field(what, read_back_line(r));
+        }
+    }
     d.print();
-    println!(
-        "\nThis says the canary LEFT the engine, not that the destination kept it. A destination \
-         can answer 200 and store nothing; only reading `{CANARY_ATTR}={id}` back out of it \
-         settles that, and `telemetry probe` does not do the read-back yet."
-    );
+    let leaked: Vec<&str> = reads
+        .iter()
+        .filter(|(_, _, l)| *l)
+        .map(|(w, _, _)| w.as_str())
+        .collect();
+    // The control is only EVIDENCE where a read-back actually happened. Claiming
+    // «no destination returned it» after four «could not ask» would be the same
+    // empty reassurance this command exists to remove — measured on 2026-12-19,
+    // when the first live run printed exactly that over a failed read-back.
+    let asked = reads
+        .iter()
+        .filter(|(_, r, _)| matches!(r, ReadBack::Found | ReadBack::Absent))
+        .count();
+    if leaked.is_empty() {
+        let control_note = if asked == 0 {
+            "No destination could be read back, so the control proves nothing here.".to_string()
+        } else {
+            format!(
+                "Control: the id {control} was never sent, and none of the {asked} destination(s) \
+                 that answered returned it."
+            )
+        };
+        println!(
+            "\nThe counters above say the canary LEFT the engine; the read-back says whether the \
+             destination KEPT it, which is what D5 asks. A destination can answer 200 and store \
+             nothing, and only `{CANARY_ATTR}={id}` coming back out settles it. {control_note}"
+        );
+    } else {
+        println!(
+            "\nWARNING: the control id {control} was NEVER SENT and yet came back from: {}. That \
+             is a defect in this read-back, not in the destination — whatever it matched on is in \
+             every answer, so a green reading here means nothing until it is fixed.",
+            leaked.join(", ")
+        );
+    }
     Ok(())
 }
 
@@ -3263,5 +3678,207 @@ otelcol_process_uptime_seconds 95.5\n";
             canary_line(&n[0]),
             "nothing left and nothing queued — the pipeline did not carry it"
         );
+    }
+
+    /// The correction the F3 measurement forced, pinned where it cannot drift
+    /// back: the Loki read-back must NOT select on the canary.
+    ///
+    /// In Loki 3.3.2 only `service_name` and its few siblings are indexed labels;
+    /// the canary rides as structured metadata. A selector written the obvious way
+    /// — `{delonix_canary="<id>"}` — returns the SAME empty answer as an id that
+    /// was never sent, so a read-back built on it reports a RED destination with
+    /// the canary sitting inside it. Measured on 2026-12-19.
+    #[test]
+    fn the_loki_read_back_selects_on_the_service_and_never_on_the_canary() {
+        let id = "8fcc07af3193d099";
+        let url = loki_read_back_url(
+            "http://loki:3100",
+            1_000_000_000_000_000_000,
+            1_000_000_000_000_000_000,
+        );
+        assert!(
+            url.contains(&encode_query("{service_name=\"delonix\"}")),
+            "the selector is the indexed label: {url}"
+        );
+        assert!(
+            !url.contains(id),
+            "the canary must not be in the selector, or the answer is always empty: {url}"
+        );
+        assert!(url.starts_with("http://loki:3100/loki/api/v1/query_range?"));
+    }
+
+    /// A trailing slash on the endpoint must not produce `//loki/api/...`.
+    #[test]
+    fn the_read_back_url_survives_a_trailing_slash_on_the_endpoint() {
+        let a = loki_read_back_url("http://loki:3100", 42, 99);
+        let b = loki_read_back_url("http://loki:3100/", 42, 99);
+        assert_eq!(a, b, "the slash is the person's, not the path's");
+    }
+
+    /// The window must not END before the record it is looking for.
+    ///
+    /// This is the defect the first live run produced, pinned so it cannot come
+    /// back: with `end` set to the instant BEFORE the canary was posted, Loki
+    /// answered 200, with streams, and without the canary — which read as `NOT
+    /// read back` over a destination that had kept it. Measured 2026-12-19.
+    #[test]
+    fn the_read_back_window_reaches_past_the_send_and_never_underflows() {
+        let sent: u128 = 10_000_000_000_000_000_000;
+        let later: u128 = sent + 3_000_000_000;
+        let url = loki_read_back_url("http://loki:3100", sent, later);
+        assert!(
+            url.contains(&format!("end={later}")),
+            "the window ends at the READ, not at the send: {url}"
+        );
+        assert!(
+            url.contains(&format!("start={}", sent - 1_000_000_000)),
+            "a second of slack behind the send, for the collector's clock: {url}"
+        );
+
+        // An `until` that is somehow BEHIND the send (clocks that disagree, a
+        // retry computed from a stale instant) must not produce a window that
+        // ends before it begins — that asks Loki a question with no answer.
+        let backwards = loki_read_back_url("http://loki:3100", sent, sent - 5_000_000_000);
+        assert!(
+            backwards.contains(&format!("end={sent}")),
+            "end is clamped to the send at the earliest: {backwards}"
+        );
+
+        let tiny = loki_read_back_url("http://loki:3100", 5, 9);
+        assert!(tiny.contains("start=0"), "saturating, not wrapping: {tiny}");
+    }
+
+    /// The name in the document is resolved through the engine's own records,
+    /// because the child cannot resolve it with DNS from where it runs.
+    ///
+    /// Measured 2026-12-19: from inside the collector's netns the read-back
+    /// reached `http://10.219.43.29:3100` and failed on `http://loki:3100` with
+    /// `error sending request`. `join_argv` enters with `-m`, so the child reads
+    /// the HOLDER's `/etc/resolv.conf` and not the container's.
+    #[test]
+    fn a_destination_named_after_a_container_is_asked_at_the_address_the_engine_gave_it() {
+        let ip_of = |h: &str| (h == "loki").then(|| "10.219.43.29".to_string());
+
+        assert_eq!(
+            endpoint_for_read_back("http://loki:3100", &ip_of),
+            "http://10.219.43.29:3100",
+            "the port the person wrote is kept"
+        );
+        assert_eq!(
+            endpoint_for_read_back("http://loki:3100/otlp", &ip_of),
+            "http://10.219.43.29:3100/otlp",
+            "and so is the path"
+        );
+        assert_eq!(
+            endpoint_for_read_back("http://loki", &ip_of),
+            "http://10.219.43.29",
+            "a destination with no port stays with no port"
+        );
+        // A host the engine does not know is LEFT ALONE, so an external
+        // destination still goes through real DNS — which works from here.
+        assert_eq!(
+            endpoint_for_read_back("https://logs.example.com:443/api", &ip_of),
+            "https://logs.example.com:443/api"
+        );
+        // An IPv6 literal is not a name: splitting it on `:` would corrupt it.
+        assert_eq!(
+            endpoint_for_read_back("http://[2001:db8::1]:3100", &ip_of),
+            "http://[2001:db8::1]:3100"
+        );
+        // Something with no scheme is not ours to rewrite.
+        assert_eq!(endpoint_for_read_back("loki:3100", &ip_of), "loki:3100");
+    }
+
+    /// An EMPTY canary id must never match, or the read-back reads green against
+    /// any answer at all — the failure mode the control exists to catch, caught
+    /// here instead.
+    #[test]
+    fn an_empty_canary_id_matches_nothing() {
+        assert!(!body_has_canary("whatever the destination said", ""));
+        assert!(!body_has_canary("", ""));
+        assert!(body_has_canary("…\"delonix.canary\":\"abc123\"…", "abc123"));
+        assert!(!body_has_canary(
+            "…\"delonix.canary\":\"abc123\"…",
+            "def456"
+        ));
+    }
+
+    /// The four outcomes have to READ differently, because each asks a different
+    /// thing of the person: fix the destination, fix the network, wait, or
+    /// nothing at all. Two of them saying the same words is how «could not ask»
+    /// gets acted on as «the destination dropped it».
+    #[test]
+    fn the_four_read_back_outcomes_each_say_a_different_thing() {
+        let lines = [
+            read_back_line(&ReadBack::Found),
+            read_back_line(&ReadBack::Absent),
+            read_back_line(&ReadBack::CouldNotAsk("the holder is down".into())),
+            read_back_line(&ReadBack::Unsupported),
+        ];
+        let mut seen: Vec<&str> = lines.iter().map(String::as_str).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), 4, "four outcomes, four sentences: {lines:?}");
+        assert!(
+            lines[2].contains("the holder is down"),
+            "«could not ask» carries its reason, or it is not actionable: {}",
+            lines[2]
+        );
+        assert!(
+            !lines[2].to_lowercase().contains("not read back"),
+            "«could not ask» must not read as a verdict about the destination: {}",
+            lines[2]
+        );
+    }
+
+    /// Only `loki` has a measured query; the other eight answer by NAME.
+    ///
+    /// Pinned as a list and not as «everything else», so that adding a tenth
+    /// destination kind without a read-back is a visible decision here rather
+    /// than a silent `Unsupported`.
+    #[test]
+    fn every_destination_kind_without_a_measured_query_says_so_by_name() {
+        let measured = ["loki"];
+        for k in DESTINATIONS {
+            let dest = ResolvedDestination {
+                kind: k.kind,
+                exporter: k.exporter,
+                endpoint: "http://somewhere:9999".into(),
+                exporter_endpoint: "http://somewhere:9999".into(),
+                signals: k.default_signals.to_vec(),
+                secret: None,
+            };
+            // No network is entered for an unsupported kind: the fetch returns
+            // before any `nsenter`, which is what makes this test runnable at all.
+            let got = read_back_fetch(
+                &dest,
+                "http://somewhere:9999",
+                "no-such-collector",
+                42,
+                std::time::Duration::ZERO,
+            );
+            if measured.contains(&k.kind) {
+                assert!(
+                    !matches!(got, Ok(None)),
+                    "{} has a measured query and must try it",
+                    k.kind
+                );
+            } else {
+                assert!(
+                    matches!(got, Ok(None)),
+                    "{} has no measured read-back and must say so, not guess a URL",
+                    k.kind
+                );
+            }
+        }
+    }
+
+    /// The encoder covers the selector's alphabet. Not a general encoder, and the
+    /// test says which characters it is responsible for.
+    #[test]
+    fn the_query_encoder_escapes_what_a_selector_carries() {
+        assert_eq!(encode_query("{a=\"b\"}"), "%7Ba%3D%22b%22%7D");
+        assert_eq!(encode_query("abc-_.~09"), "abc-_.~09");
+        assert_eq!(encode_query(" "), "%20");
     }
 }

@@ -363,15 +363,63 @@ reading mean something. So the F2d note holds for resource attributes too: in Lo
 read-back selects on `{service_name="delonix"}` and filters on the attribute; a read-back written
 against the selector reports a **red destination with the canary sitting in it**.
 
-**What `probe` does not prove, and says so.** Its counters are the collector's, so a green reading
-means the record *left*, not that the destination kept it — and D5's own criterion is the read-back.
-The command prints that distinction in its own output rather than letting a green line imply the
-stronger claim. The read-back is the remaining half, and it has a vantage-point problem of its own
-that is not yet decided: a destination named by DNS inside the network (`http://loki:3100`) is
-reachable by the collector and **not** by the CLI, for the same reason the canary needed a published
-port, while an external destination (`https://…`) is reachable by both. Either the read-back runs
-from inside the network, or it is limited to destinations the host can reach and refuses the rest by
-name.
+**What the counters prove, and what the read-back adds.** The counters are the collector's, so a
+green reading there means the record *left*, not that the destination kept it — and D5's own
+criterion is the read-back. `probe` prints both, and says which is which.
+
+**The vantage point, decided 2026-12-19: the read-back runs from inside the collector's netns, with
+no ephemeral container and no new image.** A destination named inside the network
+(`http://loki:3100`) is reachable by the collector and not by the CLI, for the same reason the canary
+needed a published port. The engine already solves this exact problem one layer down: `probe-ports`
+is a hidden internal subcommand that `vm ls --ports` launches with `nsenter` inside the holder's
+netns, because that is the only place a cloud-hypervisor VM's address is routable, and `capture` runs
+the host's `tcpdump` in a container's netns the same way. The read-back is `probe-get`, the same shape
+one layer up. It runs **our own binary** rather than the host's `curl`, so unlike `capture` it adds no
+optional host dependency. The two alternatives were costlier for no gain: an ephemeral container would
+have forced a new pinned image (this repo pins only `kindest/node` and the collector itself), and
+limiting the read-back to what the host can reach would have excluded the local stack, which is what
+D5 uses to prove itself.
+
+**Four outcomes, not two.** `found`, `absent`, `could-not-ask` and `unsupported`. Collapsing
+«the question could not be put» into «the answer was no» is the defect `vm ls --ports` paid for in
+#1133, where a VM that was serving read as closed; here it is worse, because a red destination is the
+line a person acts on. Measured: a **stopped** destination reads `could not ask`, not `absent` — a
+container that is down answered nothing, and saying it dropped the record would be inventing. And
+`unsupported` is separate because only `loki` has a **measured** read-back query today; the other
+eight kinds say so by name rather than guess a URL, which is this ADR's own standard.
+
+**The control is an id that was never sent, looked for in the SAME answer.** Without it `found` is
+worth little: a read-back that matched on something present in every response would report every
+destination green forever. One request serves both, because asking twice would let the destination
+change between the two reads. Where no destination could be read back, `probe` says the control
+proves nothing rather than printing reassurance over a failed reading.
+
+**Three things the live run corrected, each now pinned by a test and killed as a mutant:**
+
+1. **A netns is named after a CONTAINER, not after a network.** Passing the network's name fails with
+   `Cannot open network namespace "f3-net": No such file or directory`. The collector's own netns is
+   also the right vantage point, not merely a working one: it is the process whose reachability is
+   being asserted.
+2. **Name resolution, not connectivity, was the obstacle.** From inside that netns the read-back
+   reached `http://10.219.43.29:3100` and failed on `http://loki:3100` with `error sending request`.
+   `join_argv` enters with `-m`, so the child reads the **holder's** `/etc/resolv.conf`, and the
+   engine's internal DNS is what serves `loki` to containers on that network. The fix resolves the
+   host through the engine's own records — the name in the document *is* a container whose address the
+   engine assigned. A host it does not know is left as written, so an external `https://…` still goes
+   through real DNS, which works from here.
+3. **A window that ends before the event it looks for.** The first version passed `end = now` with
+   `now` captured *before* the canary was posted; Loki answered 200, with streams, and without the one
+   record being looked for. The canary was in the destination the whole time — the query had excluded
+   it. `end` is now the instant of the read, recomputed on every retry, and `absent` is the only
+   outcome worth retrying: DNS does not heal and a downed holder stays down, but a destination still
+   has its own ingestion to do after the record leaves.
+
+**Proof of class A, 2026-12-19, against the pinned `grafana/loki:3.3.2`:** canary `f1fb3d7d16b28508`
+sent, `1 record(s) left for the destination`, and `read back — the destination kept it`, with control
+`d70a66c3882c70c8` not coming back. With Loki **stopped**, the same probe reads `could not ask`; with
+Loki restarted, `read back` again — which is phase 3's acceptance criterion, met without reading a
+log. Measured alongside it: `GET /loki/api/v1/labels` returns exactly `["service_name"]` on this pin,
+which is why the selector cannot be the canary.
 
 ### D6. The app is born wired
 
@@ -684,6 +732,6 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 |---|---|---|
 | 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
-| 3 | `telemetry status` and `telemetry probe` — **`status` is done**, and `probe` sends the canary and accounts for it per destination; what is left is the **read-back**, which needs the vantage-point decision above | a stopped destination turns red, and a restarted one green, without reading a log |
+| 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in `go`**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. The remaining four are a slice of their own | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |
