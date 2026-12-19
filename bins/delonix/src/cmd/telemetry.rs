@@ -2905,12 +2905,20 @@ struct StackService {
     /// it plainly.
     container: &'static str,
     image: &'static str,
-    /// The file, and the bytes that go in it.
-    config_file: &'static str,
-    config_body: &'static str,
-    /// Where that file is mounted, and the arguments that point at it.
+    /// The configuration files: `(path under the mount, the bytes)`.
+    ///
+    /// A LIST, because Grafana needs three — the data sources, the dashboard
+    /// provider, and the dashboard itself. Measured on 2026-12-19: mounting the
+    /// whole `provisioning` directory instead COVERS the empty `plugins/` and
+    /// `alerting/` subdirectories the image ships, and Grafana logs two errors
+    /// about them on every start. File by file leaves the image's own
+    /// directories in place and the start-up log clean.
+    config: &'static [(&'static str, &'static str)],
+    /// Where those files are mounted, and the arguments that point at them.
     config_mount: &'static str,
     command: &'static [&'static str],
+    /// Environment the service needs, as `KEY=VALUE`.
+    env: &'static [&'static str],
     /// The writable directory the service needs, inside the container.
     data_mount: &'static str,
     /// Published on the LOOPBACK, and the port the readiness probe asks.
@@ -2930,11 +2938,13 @@ struct StackService {
     ///
     /// Per service, because the measured times are orders of magnitude apart and
     /// one number cannot serve both ends: Prometheus answered on the first probe
-    /// and Grafana took 75 s here but ~11 minutes on the 2-vCPU node this ADR
-    /// measured — nine times over, same pinned image, host load alone. A single
-    /// budget wide enough for Grafana would leave `up` stuck for eleven minutes
-    /// on a Loki that is never coming back; one narrow enough for Loki would
-    /// fail a Grafana that was working.
+    /// and Grafana took between 26 s and 339 s across seven starts of the same
+    /// pinned image on the SAME machine — a thirteen-fold spread, from the page
+    /// cache and the disk and not from the core count, since the starts capped
+    /// at 2 and 1 vCPU came in at 83 s and 43 s. A single budget wide enough for
+    /// Grafana would leave `up` stuck for twelve minutes on a Loki that is never
+    /// coming back; one narrow enough for Loki would fail a Grafana that was
+    /// working.
     ready_budget_s: u64,
 }
 
@@ -2980,12 +2990,29 @@ limits_config:
   reject_old_samples: false
 "#;
 
-/// Prometheus scrapes nothing: the collector WRITES to it, through
-/// `prometheus_remote_write`. An empty `scrape_configs` is the honest shape of
-/// that — anything else would imply this instance goes looking for targets.
+/// Prometheus does not go looking for workloads: the collector WRITES their
+/// metrics to it, through `prometheus_remote_write`.
+///
+/// It scrapes exactly ONE target, the collector's own `:8888`, and that is not
+/// decoration. Measured on 2026-12-19 with `scrape_configs: []`: the collector
+/// served `otelcol_receiver_accepted_log_records` on that port the whole time
+/// and NOTHING read it, so a query for it through Grafana answered
+/// `status: success` with zero series — a dashboard panel that is empty for ever
+/// while every component reports healthy. That is the exact shape of quiet
+/// failure this ADR exists to remove, so the panel that answers «did anything
+/// arrive?» gets the one scrape that makes it answerable.
+///
+/// The target is the collector's CONTAINER NAME, which the engine's internal DNS
+/// resolves on this network — and it is scraped before the collector exists,
+/// because `stack up` starts the collector last. Prometheus resolves at each
+/// scrape, so the target goes from down to up on its own; `up{job="otel"}`
+/// is itself the honest record of that.
 const PROMETHEUS_CONFIG: &str = r#"global:
   scrape_interval: 30s
-scrape_configs: []
+scrape_configs:
+  - job_name: otel
+    static_configs:
+      - targets: ['otel:8888']
 "#;
 
 /// Grafana's data sources, provisioned from a file so that nothing has to be
@@ -3017,15 +3044,165 @@ datasources:
     uid: delonix-loki
 "#;
 
+/// The dashboard provider: it tells Grafana to read `*.json` out of the
+/// provisioning directory it is itself declared in.
+///
+/// `path` points INSIDE the configuration mount and not into the data volume:
+/// the dashboard is part of what this engine ships, so it is replaced whenever
+/// the engine is, and `can_keep_service` compares it like any other
+/// configuration file. Writing it into `/var/lib/grafana` instead would leave
+/// yesterday's dashboard in a volume that `down` deliberately keeps.
+///
+/// `allowUiUpdates: false` so a panel edited in the browser is not silently the
+/// new truth: the file is.
+const GRAFANA_DASHBOARD_PROVIDER: &str = r#"apiVersion: 1
+providers:
+  - name: delonix
+    orgId: 1
+    folder: Delonix
+    type: file
+    disableDeletion: false
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards
+"#;
+
+/// The dashboard's uid: the stable half of the URL `up` prints, and the reason
+/// the data source uids above are fixed too.
+const GRAFANA_DASHBOARD_UID: &str = "delonix-telemetry";
+
+/// The counters the pinned collector was MEASURED to serve on `:8888`, on
+/// 2026-12-19, with a document carrying Logs and Metrics.
+///
+/// This list exists because the first dashboard written for this stack asked for
+/// `otelcol_receiver_accepted_spans`, and the panel was empty for ever: a
+/// collector only creates a signal's counters once it has accepted that signal,
+/// and no document of this stack collects traces. Measured in three steps — 20
+/// metric names before anything was sent, none of them a receiver counter; then
+/// `otelcol_receiver_accepted_log_records{receiver="otlp"} = 1` within one
+/// scrape of the canary; then 35 names, these among them. A panel naming
+/// anything outside this list is a panel nobody can distinguish from a broken
+/// one.
+/// `#[cfg(test)]`: this is the measurement the dashboard is checked against, not
+/// something the engine reads at run time — the dashboard is a constant, so the
+/// check belongs where constants are checked.
+#[cfg(test)]
+const COLLECTOR_COUNTERS: &[&str] = &[
+    "otelcol_receiver_accepted_log_records",
+    "otelcol_receiver_accepted_metric_points",
+    "otelcol_receiver_refused_log_records",
+    "otelcol_receiver_refused_metric_points",
+    "otelcol_receiver_failed_log_records",
+    "otelcol_receiver_failed_metric_points",
+    "otelcol_exporter_sent_log_records",
+    "otelcol_exporter_sent_metric_points",
+];
+
+/// The dashboard the stack ships: what arrived, what left, and what was lost —
+/// each panel naming its data source by the uid fixed above.
+///
+/// These are the collector's OWN counters, which is what makes the dashboard
+/// answer the question this ADR opens with — «did anything arrive?» — rather
+/// than requiring a workload to be instrumented first. In and out are on the
+/// same panel on purpose: accepted without sent is the collector holding a
+/// queue, and that difference is the whole diagnosis.
+///
+/// The third panel is the one worth having. `refused` and `failed` are how a
+/// record disappears while every container reports healthy, which is exactly the
+/// failure D5's canary exists to catch — and a canary is a single moment, while
+/// this panel is the standing version of the same question.
+const GRAFANA_DASHBOARD: &str = r#"{
+  "uid": "delonix-telemetry",
+  "title": "Telemetry",
+  "tags": ["delonix"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Logs: accepted by the collector, sent to the destination",
+      "datasource": { "type": "prometheus", "uid": "delonix-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "otelcol_receiver_accepted_log_records",
+          "legendFormat": "accepted",
+          "refId": "A"
+        },
+        {
+          "expr": "otelcol_exporter_sent_log_records",
+          "legendFormat": "sent",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Metric points: accepted by the collector, sent to the destination",
+      "datasource": { "type": "prometheus", "uid": "delonix-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "otelcol_receiver_accepted_metric_points",
+          "legendFormat": "accepted",
+          "refId": "A"
+        },
+        {
+          "expr": "otelcol_exporter_sent_metric_points",
+          "legendFormat": "sent",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Refused and failed — a record lost while everything reports healthy",
+      "datasource": { "type": "prometheus", "uid": "delonix-prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "otelcol_receiver_refused_log_records",
+          "legendFormat": "logs refused",
+          "refId": "A"
+        },
+        {
+          "expr": "otelcol_receiver_failed_log_records",
+          "legendFormat": "logs failed",
+          "refId": "B"
+        },
+        {
+          "expr": "otelcol_receiver_refused_metric_points",
+          "legendFormat": "metric points refused",
+          "refId": "C"
+        },
+        {
+          "expr": "otelcol_receiver_failed_metric_points",
+          "legendFormat": "metric points failed",
+          "refId": "D"
+        }
+      ]
+    },
+    {
+      "type": "logs",
+      "title": "Logs",
+      "datasource": { "type": "loki", "uid": "delonix-loki" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 16 },
+      "targets": [{ "expr": "{service_name=~\".+\"}", "refId": "A" }]
+    }
+  ]
+}
+"#;
+
 /// The services, in the order `up` starts them.
 const STACK_SERVICES: &[StackService] = &[
     StackService {
         container: "loki",
         image: LOKI_IMAGE,
-        config_file: "config.yaml",
-        config_body: LOKI_CONFIG,
+        config: &[("config.yaml", LOKI_CONFIG)],
         config_mount: "/etc/loki",
         command: &["-config.file=/etc/loki/config.yaml"],
+        env: &[],
         data_mount: "/loki",
         port: 3100,
         // Measured: `/ready` answers 503 with a body while the ingester is
@@ -3040,8 +3217,7 @@ const STACK_SERVICES: &[StackService] = &[
     StackService {
         container: "prometheus",
         image: PROMETHEUS_IMAGE,
-        config_file: "prometheus.yml",
-        config_body: PROMETHEUS_CONFIG,
+        config: &[("prometheus.yml", PROMETHEUS_CONFIG)],
         config_mount: "/etc/prometheus",
         // `--web.enable-remote-write-receiver` is not optional, and this is not
         // read out of documentation: without it the pinned image answers
@@ -3055,6 +3231,7 @@ const STACK_SERVICES: &[StackService] = &[
             "--storage.tsdb.path=/prometheus",
             "--web.enable-remote-write-receiver",
         ],
+        env: &[],
         data_mount: "/prometheus",
         port: 9090,
         ready_path: "/-/ready",
@@ -3072,15 +3249,30 @@ const STACK_SERVICES: &[StackService] = &[
     StackService {
         container: "grafana",
         image: GRAFANA_IMAGE,
-        // A PATH under the mount, not a bare file: Grafana reads provisioning
-        // from `<dir>/datasources/*.yaml`, and a file in the wrong place is read
-        // by nobody and reported by nothing.
-        config_file: "datasources/delonix.yaml",
-        config_body: GRAFANA_DATASOURCES,
+        // PATHS under the mount, not bare names: Grafana reads provisioning from
+        // `<dir>/datasources/*.yaml` and `<dir>/dashboards/*.yaml`, and a file
+        // in the wrong place is read by nobody and reported by nothing.
+        config: &[
+            ("datasources/delonix.yaml", GRAFANA_DATASOURCES),
+            ("dashboards/delonix.yaml", GRAFANA_DASHBOARD_PROVIDER),
+            ("dashboards/telemetry.json", GRAFANA_DASHBOARD),
+        ],
         config_mount: "/etc/grafana/provisioning",
         // No arguments: everything it needs is the provisioning directory and
         // its own data directory.
         command: &[],
+        // Read-only anonymous access, which is the owner's decision of
+        // 2026-12-19: a local stack that the engine starts prints an address and
+        // NO credential, so there is nothing to type and nothing to leak into a
+        // handoff. Measured without it: `/api/search` and
+        // `/api/dashboards/uid/delonix-telemetry` answer 401, so the dashboard
+        // this stack provisions could not be opened by the person the stack was
+        // started for. `Viewer` and not `Editor`: a panel changed in the browser
+        // must not become the truth, the provisioned file is.
+        env: &[
+            "GF_AUTH_ANONYMOUS_ENABLED=true",
+            "GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer",
+        ],
         data_mount: "/var/lib/grafana",
         port: 3000,
         // `/api/health` answers WITHOUT credentials and carries the database's
@@ -3089,14 +3281,39 @@ const STACK_SERVICES: &[StackService] = &[
         ready_path: "/api/health",
         // Not a destination: it reads what the other two store.
         destination_kind: None,
-        // Twelve minutes, and the number is not padding. Measured here at 75 s
-        // with 22 cores; this ADR measured ~11 MINUTES on a 2-vCPU node running
-        // the same pinned image, with `curl` getting no answer at all until the
-        // very end. A budget set to what a fast machine does would turn a slow
-        // node into a failure, and the ADR names that trap twice.
+        // Twelve minutes, and the number is not padding. Measured on THE SAME
+        // machine on 2026-12-19, same pinned image, across seven starts: 26 s,
+        // 43 s, 83 s, 88 s, 176 s and 339 s — a thirteen-fold spread with the
+        // code unchanged. The spread does not come from the core count: the
+        // starts capped at 2 and 1 vCPU took 83 s and 43 s, FASTER than two of
+        // the 22-core ones. What it tracks is the page cache and the disk, over
+        // a 518 MB image and 832 database migrations. A budget set to what a
+        // warm run does would turn a cold one into a failure, so this is set
+        // over twice the slowest start measured.
         ready_budget_s: 720,
     },
 ];
+
+/// The line `up` ends with: where to look, for the service that is there to be
+/// LOOKED AT.
+///
+/// PURE, and it returns nothing for a destination: Loki and Prometheus have
+/// addresses too, but printing three URLs leaves the operator choosing between
+/// them, and two of the three answer with JSON.
+///
+/// No credential in the line, and none anywhere else either — that is the
+/// owner's decision of 2026-12-19, and the `env` of the Grafana row is what
+/// makes the line true. A line that named an address behind a login would be
+/// worse than no line: the person follows it and meets a form.
+fn stack_open_line(service: &StackService) -> Option<String> {
+    if service.destination_kind.is_some() {
+        return None;
+    }
+    Some(format!(
+        "open http://127.0.0.1:{}/d/{GRAFANA_DASHBOARD_UID} — read-only, no sign-in",
+        service.port
+    ))
+}
 
 fn stack_dir() -> std::path::PathBuf {
     telemetry_dir().join("stack")
@@ -3164,21 +3381,31 @@ fn container_stack_owner(name: &str) -> Option<Option<String>> {
 /// one layer down («run it again unchanged and nothing restarts»); a `stack up`
 /// that did not would make the pair unusable together.
 ///
-/// Three things have to hold. The configuration on disk has to be the one this
-/// binary would write, or the service is running yesterday's file — these read
-/// their configuration once, at start-up, exactly like the collector. The image
-/// has to be the pinned one, or the node is on a version none of this ADR's
-/// numbers describe. And it has to be running: a container that exited is not
-/// serving, whatever its configuration says.
+/// Three things have to hold. EVERY configuration file on disk has to be the one
+/// this binary would write, or the service is running yesterday's file — these
+/// read their configuration once, at start-up, exactly like the collector, and
+/// Grafana has three of them, so comparing only the first would leave a stale
+/// dashboard in place for ever. The image has to be the pinned one, or the node
+/// is on a version none of this ADR's numbers describe. And it has to be
+/// running: a container that exited is not serving, whatever its configuration
+/// says.
 fn can_keep_service(
     service: &StackService,
-    on_disk: Option<&str>,
+    on_disk: &[Option<&str>],
     present: Option<(&str, &str)>,
 ) -> bool {
     let Some((image, status)) = present else {
         return false;
     };
-    on_disk == Some(service.config_body) && image == service.image && status == "Running"
+    if on_disk.len() != service.config.len() {
+        return false;
+    }
+    let same = service
+        .config
+        .iter()
+        .zip(on_disk)
+        .all(|((_, body), found)| *found == Some(*body));
+    same && image == service.image && status == "Running"
 }
 
 /// What a readiness probe found.
@@ -3222,9 +3449,9 @@ fn probe_ready(url: &str, timeout: std::time::Duration) -> std::result::Result<u
 ///
 /// NOT a short fixed timeout, and the ADR names the reason twice: the Graylog of
 /// phase 1 answered in 80 s on one run and 215 s on another, on the same machine
-/// on the same night, purely from host load; Grafana took 75 s here and ~11 min
-/// on a 2-vCPU node, the same pinned image either way. The fast measurement is
-/// exactly the number that must not become the budget.
+/// on the same night, purely from host load; Grafana ranged from 26 s to 339 s
+/// over seven starts of the same pinned image on this one machine. The fast
+/// measurement is exactly the number that must not become the budget.
 const READY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Ask until it is ready or the budget runs out, reporting the LAST thing it
@@ -3286,6 +3513,59 @@ fn wait_until_ready(service: &StackService, budget: std::time::Duration) -> Resu
     )
 }
 
+/// Everything `run` is told about one service of the stack.
+///
+/// PURE, and separated for one measured reason: with the `RunOpts` built inline,
+/// DELETING the line that passes the service's environment left every test
+/// green. The anonymous access the owner asked for was then a table entry that
+/// reached nothing, and the only way to notice was to start Grafana and meet a
+/// login form. A field nobody can assert on is a field that silently stops being
+/// passed.
+fn service_run_opts(
+    s: &StackService,
+    configs: &[(&str, std::path::PathBuf, &str)],
+    data: &std::path::Path,
+) -> super::container::RunOpts {
+    super::container::RunOpts {
+        detach: true,
+        name: Some(s.container.to_string()),
+        net: STACK_NETWORK.to_string(),
+        // The same measured reason the collector runs as uid 0 inside the
+        // rootless user namespace: the data directory belongs to the user who
+        // owns the engine's root, and these images run as a non-root uid that
+        // cannot write into it.
+        user: Some("0:0".to_string()),
+        volumes: configs
+            .iter()
+            .map(|(rel, path, _)| format!("{}:{}/{rel}", path.display(), s.config_mount))
+            .chain(std::iter::once(format!(
+                "{}:{}",
+                data.display(),
+                s.data_mount
+            )))
+            .collect(),
+        // On the LOOPBACK, like the collector's own two ports: rootless, the
+        // bridge lives in a user namespace the host cannot route into, so this is
+        // the only way the operator — or a Grafana on the host — reaches these at
+        // all. The readiness probe asks through this very port, which means a
+        // stack that comes up `ok` is a stack the host can actually see.
+        ports: vec![format!("127.0.0.1:{}:{}", s.port, s.port)],
+        image: s.image.to_string(),
+        command: s.command.iter().map(|a| a.to_string()).collect(),
+        env: s.env.iter().map(|e| e.to_string()).collect(),
+        restart: "always".to_string(),
+        labels: vec![
+            format!("{STACK_OWNER_LABEL}={STACK_NETWORK}"),
+            // So the stack is collectable as a stack: this is the label
+            // `from.stack` matches on, and it is what makes the default source
+            // resolve to these containers.
+            format!("{}={STACK_NETWORK}", super::reconcile::STACK_LABEL),
+        ],
+        quiet: true,
+        ..Default::default()
+    }
+}
+
 /// `telemetry stack up` — the destinations, then the collector on them.
 ///
 /// The order is the point, again. The destinations come up and are WATCHED
@@ -3337,27 +3617,38 @@ fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<
             context: "telemetry stack dir",
             message: e.to_string(),
         })?;
-        let config = dir.join(s.config_file);
-        // `config_file` may be a PATH (Grafana reads provisioning from
-        // `<dir>/datasources/*.yaml`), so the parent has to exist too. Measured:
-        // without this the atomic write fails on a directory nobody created.
-        if let Some(parent) = config.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error::Runtime {
-                context: "telemetry stack config dir",
-                message: e.to_string(),
-            })?;
+        // A path per configuration file. These may be PATHS (Grafana reads
+        // provisioning from `<dir>/datasources/*.yaml`), so each parent has to
+        // exist too. Measured: without this the atomic write fails on a
+        // directory nobody created.
+        let configs: Vec<(&str, std::path::PathBuf, &str)> = s
+            .config
+            .iter()
+            .map(|(rel, body)| (*rel, dir.join(rel), *body))
+            .collect();
+        for (_, path, _) in &configs {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| Error::Runtime {
+                    context: "telemetry stack config dir",
+                    message: e.to_string(),
+                })?;
+            }
         }
 
         // Read BEFORE writing: the comparison is what makes `up` idempotent, and
         // writing first would erase the very difference it has to see.
-        let on_disk = std::fs::read_to_string(&config).ok();
+        let on_disk: Vec<Option<String>> = configs
+            .iter()
+            .map(|(_, path, _)| std::fs::read_to_string(path).ok())
+            .collect();
+        let on_disk: Vec<Option<&str>> = on_disk.iter().map(|c| c.as_deref()).collect();
         let existing = super::util::find(&store, s.container).ok();
         let present = existing
             .as_ref()
             .map(|c| (c.image.clone(), format!("{:?}", c.status)));
         if can_keep_service(
             s,
-            on_disk.as_deref(),
+            &on_disk,
             present.as_ref().map(|(i, st)| (i.as_str(), st.as_str())),
         ) {
             println!(
@@ -3372,63 +3663,29 @@ fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<
         // the file nor the service, after two destinations were already running.
         // An error that leaves the operator guessing which of three services it
         // came from is barely better than no error.
-        delonix_state::write_atomic(&config, s.config_body.as_bytes()).map_err(|e| {
-            Error::Invalid(format!(
-                "'{}': could not write its configuration to {}: {e}",
-                s.container,
-                config.display()
-            ))
-        })?;
+        for (_, path, body) in &configs {
+            delonix_state::write_atomic(path, body.as_bytes()).map_err(|e| {
+                Error::Invalid(format!(
+                    "'{}': could not write its configuration to {}: {e}",
+                    s.container,
+                    path.display()
+                ))
+            })?;
+        }
 
         if let Some(existing) = &existing {
             super::container::cmd_rm(&images, &store, &existing.id, true)?;
         }
-        super::container::cmd_run(
-            &images,
-            &store,
-            super::container::RunOpts {
-                detach: true,
-                name: Some(s.container.to_string()),
-                net: STACK_NETWORK.to_string(),
-                // The same measured reason the collector runs as uid 0 inside
-                // the rootless user namespace: the data directory below belongs
-                // to the user who owns the engine's root, and these images run
-                // as a non-root uid that cannot write into it.
-                user: Some("0:0".to_string()),
-                volumes: vec![
-                    format!(
-                        "{}:{}",
-                        config.display(),
-                        format!("{}/{}", s.config_mount, s.config_file)
-                    ),
-                    format!("{}:{}", data.display(), s.data_mount),
-                ],
-                // On the LOOPBACK, like the collector's own two ports: rootless,
-                // the bridge lives in a user namespace the host cannot route
-                // into, so this is the only way the operator — or a Grafana on
-                // the host — reaches these at all. The readiness probe below
-                // asks through this very port, which means a stack that comes
-                // up `ok` is a stack the host can actually see.
-                ports: vec![format!("127.0.0.1:{}:{}", s.port, s.port)],
-                image: s.image.to_string(),
-                command: s.command.iter().map(|a| a.to_string()).collect(),
-                restart: "always".to_string(),
-                labels: vec![
-                    format!("{STACK_OWNER_LABEL}={STACK_NETWORK}"),
-                    // So the stack is collectable as a stack: this is the label
-                    // `from.stack` matches on, and it is what makes the default
-                    // source above resolve to these containers.
-                    format!("{}={STACK_NETWORK}", super::reconcile::STACK_LABEL),
-                ],
-                quiet: true,
-                ..Default::default()
-            },
-        )?;
+        super::container::cmd_run(&images, &store, service_run_opts(s, &configs, &data))?;
         print!("starting '{}' … ", s.container);
         use std::io::Write as _;
         let _ = std::io::stdout().flush();
         wait_until_ready(s, std::time::Duration::from_secs(s.ready_budget_s))?;
         println!("ready on 127.0.0.1:{}", s.port);
+    }
+
+    for line in STACK_SERVICES.iter().filter_map(stack_open_line) {
+        println!("{line}");
     }
 
     let doc = send_document(&document, spec)?;
@@ -5381,6 +5638,19 @@ otelcol_process_uptime_seconds 95.5\n";
         assert!(other.is_err(), "another stack's label is not ours either");
     }
 
+    /// The bytes of one named configuration file of one named service.
+    fn config_of(container: &str, rel: &str) -> &'static str {
+        STACK_SERVICES
+            .iter()
+            .find(|s| s.container == container)
+            .unwrap_or_else(|| panic!("{container} is in the stack"))
+            .config
+            .iter()
+            .find(|(name, _)| *name == rel)
+            .unwrap_or_else(|| panic!("{container} ships {rel}"))
+            .1
+    }
+
     #[test]
     fn a_service_is_only_left_alone_when_all_three_things_hold() {
         // Measured on 2026-12-19: before this question existed, a second
@@ -5388,33 +5658,65 @@ otelcol_process_uptime_seconds 95.5\n";
         // 0.103 s and nothing touched. Each of the three conditions is here
         // because leaving it out leaves a different lie standing.
         let s = &STACK_SERVICES[0];
-        let cfg = s.config_body;
+        let cfg: Vec<Option<&str>> = s.config.iter().map(|(_, body)| Some(*body)).collect();
 
         assert!(
-            can_keep_service(s, Some(cfg), Some((s.image, "Running"))),
+            can_keep_service(s, &cfg, Some((s.image, "Running"))),
             "same configuration, pinned image, running: there is nothing to do"
         );
         assert!(
-            !can_keep_service(s, Some(cfg), None),
+            !can_keep_service(s, &cfg, None),
             "a container that does not exist cannot be kept"
         );
         assert!(
-            !can_keep_service(s, Some(cfg), Some((s.image, "Exited"))),
+            !can_keep_service(s, &cfg, Some((s.image, "Exited"))),
             "a container that EXITED is not serving, whatever its configuration says — keeping it \
              would report a stack that is up and answer nothing"
         );
         assert!(
-            !can_keep_service(s, Some(cfg), Some(("grafana/loki:3.3.1", "Running"))),
+            !can_keep_service(s, &cfg, Some(("grafana/loki:3.3.1", "Running"))),
             "another image is another version, and none of this ADR's numbers describe it"
         );
         assert!(
-            !can_keep_service(s, Some("auth_enabled: false\n"), Some((s.image, "Running"))),
+            !can_keep_service(
+                s,
+                &[Some("auth_enabled: false\n")],
+                Some((s.image, "Running"))
+            ),
             "a changed configuration is a restart: these read their file once, at start-up, \
              exactly like the collector"
         );
         assert!(
-            !can_keep_service(s, None, Some((s.image, "Running"))),
+            !can_keep_service(s, &[None], Some((s.image, "Running"))),
             "no file on disk at all is not «unchanged»"
+        );
+
+        // The service with THREE files, where comparing only the first would
+        // leave a stale dashboard provisioned for ever: the engine would print
+        // «already serving this configuration» over yesterday's panels.
+        let g = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "grafana")
+            .expect("grafana is in the stack");
+        assert!(g.config.len() > 1, "grafana is the many-file case");
+        let all: Vec<Option<&str>> = g.config.iter().map(|(_, body)| Some(*body)).collect();
+        assert!(
+            can_keep_service(g, &all, Some((g.image, "Running"))),
+            "all three files unchanged: there is nothing to do"
+        );
+        for i in 0..g.config.len() {
+            let mut one_stale = all.clone();
+            one_stale[i] = Some("{}\n");
+            assert!(
+                !can_keep_service(g, &one_stale, Some((g.image, "Running"))),
+                "'{}' is stale on disk and the service was kept anyway",
+                g.config[i].0,
+            );
+        }
+        assert!(
+            !can_keep_service(g, &all[..1], Some((g.image, "Running"))),
+            "fewer files read than the service ships is not «unchanged»: it is a file nobody looked \
+             at"
         );
     }
 
@@ -5438,10 +5740,9 @@ otelcol_process_uptime_seconds 95.5\n";
     fn no_readiness_budget_is_the_measured_time() {
         // The ADR names the reason three times now: the same Graylog answered in
         // 80 s on one run and 215 s on another, on the same machine on the same
-        // night, purely from host load; and Grafana took 75 s on this 22-core
-        // host against ~11 MINUTES on the 2-vCPU node the ADR measured, running
-        // the identical pinned image. A budget set near what a fast machine does
-        // turns a slow node into a failure.
+        // night, purely from host load; and Grafana ranged from 26 s to 339 s
+        // over seven starts of the identical pinned image on this one machine. A
+        // budget set near what a fast run does turns a slow one into a failure.
         for s in STACK_SERVICES {
             assert!(
                 s.ready_budget_s >= 120,
@@ -5456,7 +5757,7 @@ otelcol_process_uptime_seconds 95.5\n";
     #[test]
     fn grafana_gets_a_budget_of_its_own_and_a_wider_one() {
         // A single global budget cannot serve both ends. Wide enough for
-        // Grafana's measured worst case, it would leave `up` stuck for eleven
+        // Grafana's measured worst case, it would leave `up` stuck for twelve
         // minutes on a Loki that is never coming back; narrow enough for Loki,
         // it would fail a Grafana that was working perfectly.
         let grafana = STACK_SERVICES
@@ -5469,11 +5770,13 @@ otelcol_process_uptime_seconds 95.5\n";
             .expect("loki is in the stack");
         assert!(
             grafana.ready_budget_s > loki.ready_budget_s,
-            "the service measured at ~11 min cannot share a budget with the one measured at 18 s",
+            "the service measured between 26 s and 339 s cannot share a budget with the one \
+             measured at 18 s",
         );
         assert!(
-            grafana.ready_budget_s >= 660,
-            "the ADR measured ~11 minutes on a 2-vCPU node: {}s would fail that node",
+            grafana.ready_budget_s >= 678,
+            "339 s was measured, on this machine, with a cold page cache: {}s leaves no margin \
+             over the slowest start there is evidence for",
             grafana.ready_budget_s,
         );
     }
@@ -5625,11 +5928,7 @@ otelcol_process_uptime_seconds 95.5\n";
         // document relies on. A `localhost` here would point Grafana at ITSELF,
         // and an IP would break on the next `stack up`, since the subnet is
         // assigned per network.
-        let cfg = STACK_SERVICES
-            .iter()
-            .find(|s| s.container == "grafana")
-            .expect("grafana is in the stack")
-            .config_body;
+        let cfg = config_of("grafana", "datasources/delonix.yaml");
         let mut named = 0;
         for s in STACK_SERVICES
             .iter()
@@ -5656,11 +5955,7 @@ otelcol_process_uptime_seconds 95.5\n";
 
     #[test]
     fn the_data_sources_are_proxied_and_their_uids_are_fixed() {
-        let cfg = STACK_SERVICES
-            .iter()
-            .find(|s| s.container == "grafana")
-            .expect("grafana is in the stack")
-            .config_body;
+        let cfg = config_of("grafana", "datasources/delonix.yaml");
         // `access: direct` makes the BROWSER resolve the URL, and a browser on
         // the host cannot reach a rootless bridge: every panel would fail while
         // Grafana reported itself healthy.
@@ -5680,38 +5975,309 @@ otelcol_process_uptime_seconds 95.5\n";
     }
 
     #[test]
-    fn a_configuration_path_with_a_directory_is_mounted_where_the_service_reads_it() {
-        // Grafana reads provisioning from `<dir>/datasources/*.yaml`, so its
-        // `config_file` is a PATH and not a bare name. Measured on 2026-12-19:
-        // with a binary that lacked the `create_dir_all` for the parent, `up`
-        // died on the atomic write AFTER two destinations were already running.
+    fn what_run_is_told_carries_the_environment_and_a_mount_per_file() {
+        // The test this one exists for: with the `RunOpts` built inline, deleting
+        // the line that passes `env` left all 105 tests green, so the owner's
+        // read-only access was a table entry that reached nothing. Asserting on
+        // the table is not asserting on what the engine does with it.
+        let g = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "grafana")
+            .expect("grafana is in the stack");
+        let configs: Vec<(&str, std::path::PathBuf, &str)> = g
+            .config
+            .iter()
+            .map(|(rel, body)| {
+                (
+                    *rel,
+                    std::path::PathBuf::from("/state/grafana").join(rel),
+                    *body,
+                )
+            })
+            .collect();
+        let opts = service_run_opts(g, &configs, std::path::Path::new("/state/grafana/data"));
+
+        assert_eq!(
+            opts.env,
+            g.env.iter().map(|e| e.to_string()).collect::<Vec<_>>(),
+            "the service's environment has to reach `run`, or anonymous access is a comment",
+        );
+        // One mount per configuration file, each landing where the service reads
+        // it, plus the data directory. A file left out is a file nobody reads,
+        // and nothing in the start-up log says so.
+        assert_eq!(
+            opts.volumes.len(),
+            g.config.len() + 1,
+            "a mount per configuration file and one for the data: {:?}",
+            opts.volumes,
+        );
+        for (rel, path, _) in &configs {
+            let want = format!("{}:{}/{rel}", path.display(), g.config_mount);
+            assert!(
+                opts.volumes.contains(&want),
+                "'{rel}' is not mounted where Grafana scans for it: {:?}",
+                opts.volumes,
+            );
+        }
+        assert!(
+            opts.volumes
+                .iter()
+                .any(|v| v.ends_with(&format!(":{}", g.data_mount))),
+            "the data directory has to be mounted, or `down` keeps an empty one: {:?}",
+            opts.volumes,
+        );
+        // The loopback, not every interface: rootless, the bridge lives in a user
+        // namespace the host cannot route into, and the readiness probe asks
+        // through this very port.
+        assert_eq!(opts.ports, vec![format!("127.0.0.1:{}:{}", g.port, g.port)]);
+        assert_eq!(opts.net, STACK_NETWORK);
+        assert!(
+            opts.labels
+                .contains(&format!("{STACK_OWNER_LABEL}={STACK_NETWORK}")),
+            "without the owner label a second `up` refuses its own container: {:?}",
+            opts.labels,
+        );
+    }
+
+    #[test]
+    fn the_stack_is_opened_without_a_credential() {
+        // The owner's decision of 2026-12-19: a local stack prints an address and
+        // nothing to type. Measured without the anonymous role: `/api/search`
+        // and `/api/dashboards/uid/delonix-telemetry` answer 401, so the
+        // dashboard this stack provisions could not be opened by the person it
+        // was started for.
         let grafana = STACK_SERVICES
             .iter()
             .find(|s| s.container == "grafana")
             .expect("grafana is in the stack");
         assert!(
-            grafana.config_file.contains('/'),
-            "grafana's provisioning lives under a directory Grafana scans: {}",
-            grafana.config_file,
+            grafana.env.contains(&"GF_AUTH_ANONYMOUS_ENABLED=true"),
+            "without anonymous access the address printed by `up` leads to a login form: {:?}",
+            grafana.env,
         );
-        for s in STACK_SERVICES {
+        // Viewer and NOT Editor or Admin: a panel changed in the browser must
+        // not become the truth, the provisioned file is — the same reason the
+        // dashboard provider sets `allowUiUpdates: false`.
+        assert!(
+            grafana.env.contains(&"GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer"),
+            "anonymous access is READ access: {:?}",
+            grafana.env,
+        );
+        for role in ["Editor", "Admin"] {
             assert!(
-                !s.config_file.starts_with('/') && !s.config_file.contains(".."),
-                "'{}': the configuration path is relative to the service's own directory and must \
-                 not climb out of it: {}",
-                s.container,
-                s.config_file,
+                !grafana
+                    .env
+                    .iter()
+                    .any(|e| e == &format!("GF_AUTH_ANONYMOUS_ORG_ROLE={role}")),
+                "{role} would let anyone who can reach the port rewrite the stack's dashboards",
             );
         }
     }
 
     #[test]
-    fn the_loki_configuration_carries_the_four_things_that_were_measured_to_matter() {
-        let cfg = STACK_SERVICES
+    fn up_ends_by_saying_where_to_look_and_nothing_to_type() {
+        // The line exists because an engine that starts three containers and
+        // says nothing leaves the operator to guess the port. It names the
+        // dashboard this stack provisions, by its fixed uid, so the URL lands on
+        // panels and not on an empty home page.
+        let lines: Vec<String> = STACK_SERVICES.iter().filter_map(stack_open_line).collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "exactly one place to look: the two destinations answer with JSON — {lines:?}",
+        );
+        let line = &lines[0];
+        assert!(
+            line.contains(&format!("/d/{GRAFANA_DASHBOARD_UID}")),
+            "the address has to land on the provisioned dashboard: {line}",
+        );
+        assert!(
+            GRAFANA_DASHBOARD.contains(&format!("\"uid\": \"{GRAFANA_DASHBOARD_UID}\"")),
+            "the uid in the URL is the uid in the dashboard, or the link 404s",
+        );
+        // No credential in the line, and none in the whole of `up`'s output:
+        // there is none to print.
+        for leak in ["admin", "password", "GF_SECURITY"] {
+            assert!(
+                !line.contains(leak),
+                "a credential in the line is a credential in every handoff that pastes it: {line}",
+            );
+        }
+    }
+
+    #[test]
+    fn every_panel_names_a_data_source_this_stack_provisions() {
+        // A dashboard refers to a data source BY UID. A uid that no data source
+        // declares gives a panel reading «Datasource not found», with Grafana
+        // healthy and the dashboard present — exactly the quiet failure this ADR
+        // exists to remove.
+        let sources = config_of("grafana", "datasources/delonix.yaml");
+        let mut panels = 0;
+        for (_, rest) in GRAFANA_DASHBOARD.split_once("\"panels\"").into_iter() {
+            for frag in rest.split("\"uid\": \"").skip(1) {
+                let uid = frag.split('"').next().expect("a quoted uid");
+                panels += 1;
+                assert!(
+                    sources.contains(&format!("uid: {uid}")),
+                    "the dashboard names data source '{uid}', which no provisioned source \
+                     declares: {sources}",
+                );
+            }
+        }
+        assert!(
+            panels >= 2,
+            "both destinations are looked at: {panels} panel(s)"
+        );
+    }
+
+    #[test]
+    fn the_only_scraped_target_is_the_collector_itself() {
+        // Measured on 2026-12-19 with `scrape_configs: []`: the collector served
+        // `otelcol_receiver_accepted_log_records` on :8888 the whole time and
+        // nothing read it, so the dashboard panel that asks «did anything
+        // arrive?» answered `success` with ZERO series — empty for ever, with
+        // every component healthy. The target has to be the collector's own
+        // container name and metrics port, which the renderer takes from these
+        // same two constants: a literal that drifted from them would scrape
+        // nothing and say nothing.
+        let cfg = config_of("prometheus", "prometheus.yml");
+        assert!(
+            cfg.contains(&format!("'{COLLECTOR_CONTAINER}:{COLLECTOR_METRICS_PORT}'")),
+            "the scrape target has to be the collector this engine actually starts \
+             ({COLLECTOR_CONTAINER}:{COLLECTOR_METRICS_PORT}): {cfg}",
+        );
+        // Exactly one: this instance is a remote-write destination, not a
+        // discovery engine. A second target would be a workload Prometheus went
+        // looking for behind the document's back.
+        assert_eq!(
+            cfg.matches("targets:").count(),
+            1,
+            "the collector writes workload metrics; Prometheus goes looking for nothing else: \
+             {cfg}",
+        );
+    }
+
+    #[test]
+    fn every_metric_panel_asks_for_a_counter_that_was_measured_to_exist() {
+        // The defect this test was written for: the first dashboard asked for
+        // `otelcol_receiver_accepted_spans`, which the pinned collector never
+        // serves for a document carrying Logs and Metrics — the panel read «No
+        // data» for ever, indistinguishable from a broken one. Measured on
+        // 2026-12-19: 20 metric names before anything was sent (no receiver
+        // counter among them), 35 after the canary, and `*_spans` in neither.
+        let scrape = config_of("prometheus", "prometheus.yml");
+        assert!(
+            scrape.contains("job_name"),
+            "the collector's counters reach Prometheus by being scraped, not by remote write: \
+             {scrape}",
+        );
+        let mut asked = 0;
+        for frag in GRAFANA_DASHBOARD.split("\"expr\": \"").skip(1) {
+            let expr = frag.split('"').next().expect("a quoted expression");
+            if !expr.starts_with("otelcol_") {
+                continue; // a Loki selector, checked by its own test
+            }
+            asked += 1;
+            assert!(
+                COLLECTOR_COUNTERS.contains(&expr),
+                "the dashboard asks for '{expr}', which this collector was not measured to serve: \
+                 a panel nobody can tell apart from a broken one",
+            );
+        }
+        assert!(asked >= 4, "the panels ask for counters at all: {asked}");
+        // What arrived AND what was lost. A dashboard that only shows arrivals
+        // cannot answer the question D5's canary exists for, and `refused` is
+        // how a record disappears with every container reporting healthy.
+        for needed in [
+            "otelcol_receiver_accepted_log_records",
+            "otelcol_exporter_sent_log_records",
+            "otelcol_receiver_refused_log_records",
+        ] {
+            assert!(
+                GRAFANA_DASHBOARD.contains(needed),
+                "the dashboard stopped asking for '{needed}'",
+            );
+        }
+    }
+
+    #[test]
+    fn the_dashboard_provider_reads_where_the_dashboard_is_written() {
+        // The provider's `path` is read INSIDE the container, so it has to be
+        // the mount point plus the directory the JSON is written into. Measured
+        // on 2026-12-19: a provider pointing at a directory with no `*.json` in
+        // it leaves Grafana healthy, the folder created and empty, and nothing
+        // in the log loud enough to notice.
+        let grafana = STACK_SERVICES
             .iter()
-            .find(|s| s.container == "loki")
-            .expect("loki is in the stack")
-            .config_body;
+            .find(|s| s.container == "grafana")
+            .expect("grafana is in the stack");
+        let provider = config_of("grafana", "dashboards/delonix.yaml");
+        let dir = grafana
+            .config
+            .iter()
+            .find(|(rel, _)| rel.ends_with(".json"))
+            .map(|(rel, _)| {
+                let (dir, _) = rel
+                    .rsplit_once('/')
+                    .expect("the dashboard lives in a directory");
+                format!("{}/{dir}", grafana.config_mount)
+            })
+            .expect("the stack ships a dashboard");
+        assert!(
+            provider.contains(&format!("path: {dir}")),
+            "the provider has to read the directory the dashboard is mounted into ({dir}): \
+             {provider}",
+        );
+        // Not the data volume: `down` deliberately keeps that, so a dashboard
+        // written there would outlive the engine version that shipped it, and
+        // `can_keep_service` would never see it change.
+        assert!(
+            !provider.contains(&format!("path: {}", grafana.data_mount)),
+            "the dashboard is part of what this engine ships, not of what the stack collected: \
+             {provider}",
+        );
+        assert!(
+            provider.contains("allowUiUpdates: false"),
+            "a panel edited in the browser must not become the truth: {provider}",
+        );
+    }
+
+    #[test]
+    fn a_configuration_path_with_a_directory_is_mounted_where_the_service_reads_it() {
+        // Grafana reads provisioning from `<dir>/datasources/*.yaml`, so its
+        // configuration paths are PATHS and not bare names. Measured on
+        // 2026-12-19: with a binary that lacked the `create_dir_all` for the
+        // parent, `up` died on the atomic write AFTER two destinations were
+        // already running.
+        let grafana = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "grafana")
+            .expect("grafana is in the stack");
+        assert!(
+            grafana.config.iter().all(|(rel, _)| rel.contains('/')),
+            "grafana's provisioning lives under directories Grafana scans: {:?}",
+            grafana.config,
+        );
+        for s in STACK_SERVICES {
+            assert!(
+                !s.config.is_empty(),
+                "'{}' has no configuration",
+                s.container
+            );
+            for (rel, _) in s.config {
+                assert!(
+                    !rel.starts_with('/') && !rel.contains(".."),
+                    "'{}': the configuration path is relative to the service's own directory and \
+                     must not climb out of it: {rel}",
+                    s.container,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_loki_configuration_carries_the_four_things_that_were_measured_to_matter() {
+        let cfg = config_of("loki", "config.yaml");
         for (needle, why) in [
             ("schema: v13", "the only schema 3.3.2 indexes into"),
             ("store: tsdb", "the index this schema needs"),
