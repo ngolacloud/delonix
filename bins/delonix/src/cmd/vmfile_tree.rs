@@ -56,7 +56,11 @@ const PLACEHOLDER_UUID: &str = "00000000-0000-4000-8000-0000000d1e00";
 ///   the layer;
 /// - `/proc` of that pid namespace, the host's `/sys` (a sysfs of its own needs
 ///   a network namespace, and the build keeps the host's for its downloads),
-///   and a tmpfs on `/run`, which is one at boot too;
+///   and a tmpfs on `/run`, which is one at boot too, with the `/run/lock`
+///   (mode 1777) a booted system has: `/var/lock` is a link to it, and a
+///   package that ships a directory under `/var/lock` cannot be unpacked
+///   through a dangling link (carbonio-message-dispatcher-ce, measured
+///   2026-12-19);
 /// - the host's `resolv.conf` swapped in and the image's put back after, as
 ///   libguestfs does.
 /// - with a 4th argument `off`, a network namespace of its own with nothing
@@ -89,6 +93,7 @@ in_chroot() {
     mount -t proc proc "$T/proc" || exit 90
     mount --rbind /sys "$T/sys" || exit 90
     mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$T/run" || exit 90
+    mkdir -m 1777 "$T/run/lock" || exit 90
     saved=
     if [ -e "$T/etc/resolv.conf" ] || [ -L "$T/etc/resolv.conf" ]; then
       mv -f "$T/etc/resolv.conf" "$T/etc/.delonix-resolv.conf" || exit 90; saved=1
@@ -440,7 +445,7 @@ pub(super) fn build_stage(
         images: &images,
         use_cache: t.use_cache && runtime::is_rootless(),
         ids: Vec::new(),
-        logs: t.work_dir.join(format!("{}-tree-logs", t.label)),
+        logs: logs_dir(t.work_dir, t.label),
     };
     std::fs::create_dir_all(&run.logs)?;
     let result = run.stage(t, prog);
@@ -453,8 +458,25 @@ pub(super) fn build_stage(
     // The logs stay when a step failed: the error names the one to read.
     if result.is_ok() {
         let _ = std::fs::remove_dir_all(&run.logs);
+        if let Some(parent) = run.logs.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
     result
+}
+
+/// Where a stage's step logs go: beside the build's work directory, not in
+/// it. That directory is removed on every exit, a failed one included, so a
+/// log kept inside it was gone by the time the error naming it was read (a
+/// carbonio build, 2026-12-19).
+fn logs_dir(work_dir: &Path, label: &str) -> PathBuf {
+    let name = work_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "delonix-vmfile".to_string());
+    work_dir
+        .with_file_name(format!("{name}-logs"))
+        .join(format!("{label}-tree-logs"))
 }
 
 /// One stage's build: the directories it made, for the cleanup, and whether
@@ -1468,6 +1490,60 @@ fn dracut_devnodes_cpio() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The build's `/run` has the `/run/lock` a booted system has, made right
+    /// after the tmpfs that would hide it and before the command runs: the
+    /// image's `/var/lock` points at it, and carbonio-message-dispatcher-ce,
+    /// which ships `/var/lock/carbonio/…`, failed to unpack through the
+    /// dangling link (2026-12-19).
+    #[test]
+    fn the_build_chroot_has_a_run_lock_like_a_booted_system() {
+        let lines: Vec<&str> = CHROOT_SH.lines().map(str::trim).collect();
+        let at = |needle: &str| {
+            lines
+                .iter()
+                .position(|l| l.starts_with(needle))
+                .unwrap_or_else(|| panic!("CHROOT_SH has no line starting {needle:?}"))
+        };
+        let run = at("mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs \"$T/run\"");
+        let lock = at("mkdir -m 1777 \"$T/run/lock\" || exit 90");
+        let cmd = at("env -i PATH=\"$P\"");
+        assert_eq!(
+            lock,
+            run + 1,
+            "/run/lock is made right after /run is mounted"
+        );
+        assert!(lock < cmd, "/run/lock exists before the command runs");
+    }
+
+    /// A failed step's log outlives the build's work directory, which goes
+    /// on every exit; on success the stage's logs and their empty parent go.
+    #[test]
+    fn a_failed_steps_log_outlives_the_work_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("delonix-vmfile-42");
+        let logs = logs_dir(&work, "stage-1");
+        assert_eq!(
+            logs,
+            tmp.path()
+                .join("delonix-vmfile-42-logs")
+                .join("stage-1-tree-logs")
+        );
+        assert!(
+            !logs.starts_with(&work),
+            "{} is inside {}",
+            logs.display(),
+            work.display()
+        );
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("step-6.log"), "dpkg: error").unwrap();
+        std::fs::remove_dir_all(&work).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(logs.join("step-6.log")).unwrap(),
+            "dpkg: error"
+        );
+    }
 
     /// The config names the same device nodes the disk gets: a pull that
     /// wrote others would make a different disk from the same layers.
