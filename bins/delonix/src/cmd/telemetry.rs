@@ -592,6 +592,11 @@ pub(crate) fn credential_env(kind: &str) -> String {
 }
 
 fn map(pairs: Vec<(&str, serde_yaml::Value)>) -> serde_yaml::Value {
+    map_owned(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+/// [`map`] for keys built at run time, such as `file_log/<container>`.
+fn map_owned(pairs: Vec<(String, serde_yaml::Value)>) -> serde_yaml::Value {
     let mut m = serde_yaml::Mapping::new();
     for (k, v) in pairs {
         m.insert(serde_yaml::Value::from(k), v);
@@ -622,6 +627,30 @@ fn engine_scrape_target(addr: &str) -> std::result::Result<String, String> {
     Ok(rest)
 }
 
+/// One container whose log the renderer will collect, as the registry knows it.
+///
+/// Resolved by `cmd_config` from the container store and passed in, for the
+/// same reason the API address is: a renderer that reads the registry cannot
+/// be tested without a registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CollectedContainer {
+    /// `metadata.name` of the workload, as `delonix ps` shows it.
+    pub name: String,
+    /// The image reference, for the `container.image.name` attribute.
+    pub image: String,
+    /// The live log file the shim writes (`<root>/containers/<id>/log`).
+    pub log_path: String,
+    /// Whether the shim writes the CRI format in it (`--log-cri`), which is
+    /// what decides the operators below.
+    pub cri: bool,
+}
+
+/// The file the log shim rotates the live log into, once, at 1 MiB
+/// (`crates/contexts/delonix-node/src/app/container_log.rs`).
+fn rotated_log(live: &str) -> String {
+    format!("{live}.1")
+}
+
 /// Where `serve api` is listening, as the renderer sees it.
 ///
 /// The default is the one `bins/delonix-mgmt-bin/src/main.rs` applies, so the
@@ -638,12 +667,21 @@ pub(crate) fn api_addr() -> String {
 /// (ADR-0124 D2): every exporter, retry, batch and queue below is the
 /// collector's own. The output is deliberately a file a person can read, so
 /// that the abstraction never hides what is running.
-pub(crate) fn render(name: &str, spec: &TelemetrySpec) -> Result<String> {
-    render_with(name, spec, &api_addr())
+pub(crate) fn render(
+    name: &str,
+    spec: &TelemetrySpec,
+    containers: &[CollectedContainer],
+) -> Result<String> {
+    render_with(name, spec, &api_addr(), containers)
 }
 
 /// [`render`], with the API address given rather than read.
-pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> Result<String> {
+pub(crate) fn render_with(
+    name: &str,
+    spec: &TelemetrySpec,
+    api_addr: &str,
+    containers: &[CollectedContainer],
+) -> Result<String> {
     let dests = validate_spec(name, spec)?;
     let err = |m: String| Error::Invalid(format!("Telemetry '{name}': {m}"));
 
@@ -663,8 +701,8 @@ pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> R
         .into()));
     }
 
-    let mut receivers = vec![(
-        "otlp",
+    let mut receivers: Vec<(String, serde_yaml::Value)> = vec![(
+        "otlp".to_string(),
         map(vec![(
             "protocols",
             map(vec![
@@ -694,7 +732,7 @@ pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> R
             ))
         })?;
         receivers.push((
-            "prometheus",
+            "prometheus".to_string(),
             map(vec![(
                 "config",
                 map(vec![(
@@ -714,6 +752,68 @@ pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> R
             )]),
         ));
         metric_receivers.push("prometheus".to_string());
+    }
+
+    // One `file_log` receiver per container whose stdout/stderr is collected.
+    //
+    // Measured on 2026-12-18 against the pinned collector, with the real files
+    // the shim writes; every line below is one of its answers:
+    //
+    // - the receiver is **`file_log`**: `filelog` still works and warns
+    //   «"filelog" alias is deprecated; use "file_log" instead».
+    // - the ROTATED generation is included. The shim rotates at 1 MiB and keeps
+    //   one generation. With `include: [log]` alone the collector delivered
+    //   **7 331** of the **18 606** lines on disk; with `[log, log.1]` it
+    //   delivered all 18 606, **no duplicates** — the fingerprint is what stops
+    //   a file being read twice, so including the rotated name costs nothing
+    //   and not including it loses 60 % of the log in silence.
+    // - a CRI log gets the `container` operator with `format: containerd`
+    //   (`cri` is not a value it takes; the formats are `docker`,
+    //   `containerd`, `crio`), `add_metadata_from_filepath: false` (that
+    //   metadata is for the kubelet's `/var/log/pods/...` layout, not this
+    //   one) and `include_file_path: true` — two separate requirements, each
+    //   refused on its own: without the path the operator says it «has
+    //   'add_metadata_from_filepath' enabled, but ... 'log.file.path' is
+    //   missing», and with it disabled its internal `recombine` still warns
+    //   «entry does not contain the source_identifier».
+    // - a container WITHOUT `--log-cri` gets no operators, and its records
+    //   arrive with no `Timestamp` at all (only `ObservedTimestamp`, the time
+    //   the collector read the line): the shim writes bare lines there. The
+    //   CRI format is the one that carries the write time and the stream.
+    let mut log_receivers: Vec<String> = Vec::new();
+    for c in containers {
+        let id = format!("file_log/{}", c.name);
+        let mut fields = vec![
+            (
+                "include",
+                seq([c.log_path.clone(), rotated_log(&c.log_path)]),
+            ),
+            ("start_at", serde_yaml::Value::from("end")),
+            ("include_file_path", serde_yaml::Value::from(true)),
+        ];
+        if c.cri {
+            fields.push((
+                "operators",
+                serde_yaml::Value::Sequence(vec![map(vec![
+                    ("type", serde_yaml::Value::from("container")),
+                    ("format", serde_yaml::Value::from("containerd")),
+                    ("add_metadata_from_filepath", serde_yaml::Value::from(false)),
+                ])]),
+            ));
+        }
+        let mut attrs = vec![("delonix.container", serde_yaml::Value::from(c.name.clone()))];
+        if !c.image.is_empty() {
+            attrs.push((
+                "container.image.name",
+                serde_yaml::Value::from(c.image.clone()),
+            ));
+        }
+        if let Some(stack) = &spec.from.stack {
+            attrs.push(("delonix.stack", serde_yaml::Value::from(stack.clone())));
+        }
+        fields.push(("attributes", map(attrs)));
+        receivers.push((id.clone(), map(fields)));
+        log_receivers.push(id);
     }
 
     // One exporter per destination, named `<type>/<kind>`: two destinations can
@@ -778,8 +878,10 @@ pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> R
     }
 
     let mut pipelines: Vec<(&str, serde_yaml::Value)> = Vec::new();
+    let mut logs_receivers = vec!["otlp".to_string()];
+    logs_receivers.extend(log_receivers);
     for (signal, signal_receivers) in [
-        (Signal::Logs, vec!["otlp".to_string()]),
+        (Signal::Logs, logs_receivers),
         (Signal::Metrics, metric_receivers.clone()),
         (Signal::Traces, vec!["otlp".to_string()]),
     ] {
@@ -802,7 +904,7 @@ pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> R
     }
 
     let config = map(vec![
-        ("receivers", map(receivers)),
+        ("receivers", map_owned(receivers)),
         (
             "processors",
             map(vec![(
@@ -810,16 +912,7 @@ pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> R
                 serde_yaml::Value::Mapping(Default::default()),
             )]),
         ),
-        (
-            "exporters",
-            serde_yaml::Value::Mapping({
-                let mut m = serde_yaml::Mapping::new();
-                for (k, v) in exporters {
-                    m.insert(serde_yaml::Value::from(k), v);
-                }
-                m
-            }),
-        ),
+        ("exporters", map_owned(exporters)),
         ("service", map(vec![("pipelines", map(pipelines))])),
     ]);
 
@@ -835,14 +928,39 @@ pub(crate) fn render_with(name: &str, spec: &TelemetrySpec, api_addr: &str) -> R
     if let Some(stack) = &spec.from.stack {
         head.push_str(&format!(
             "# spec.from.stack: {stack} — its workloads reach this collector by pushing OTLP to\n\
-             #   otel.delonix.internal:{OTLP_GRPC_PORT}. Their container stdout/stderr is NOT collected here:\n\
-             #   that needs a file receiver over the log shim's files, the next slice (ADR-0124 D3).\n"
+             #   otel.delonix.internal:{OTLP_GRPC_PORT}.\n"
         ));
     }
     if spec.from.workloads.as_ref().is_some_and(|w| !w.is_empty()) {
         head.push_str(
-            "# spec.from.workloads — same as above: what they push over OTLP arrives; their\n\
-             #   container stdout/stderr needs the file receiver of the next slice.\n",
+            "# spec.from.workloads — the same, for every workload the selector matches.\n",
+        );
+    }
+    if !containers.is_empty() {
+        let names: Vec<&str> = containers.iter().map(|c| c.name.as_str()).collect();
+        let bare = containers.iter().filter(|c| !c.cri).count();
+        head.push_str(&format!(
+            "# Container stdout/stderr collected from {n} container(s): {names}.\n\
+             #   Read from the log shim's files, with the rotated generation included — the shim\n\
+             #   rotates at 1 MiB and keeps ONE, so a line older than that is already gone from\n\
+             #   disk and no collector can recover it.\n",
+            n = containers.len(),
+            names = names.join(", "),
+        ));
+        if bare > 0 {
+            head.push_str(&format!(
+                "#   {bare} of them write bare lines (no `--log-cri`): those records arrive with the\n\
+                 #   time the collector READ them, not the time the container wrote them, and with no\n\
+                 #   stdout/stderr marking. `--log-cri` is what carries both.\n"
+            ));
+        }
+    } else if spec.from.stack.is_some()
+        || spec.from.workloads.as_ref().is_some_and(|w| !w.is_empty())
+    {
+        head.push_str(
+            "# No container matched this document's sources on this node, so NOTHING of their\n\
+             #   stdout/stderr is collected. What they push over OTLP still arrives. Check with\n\
+             #   `delonix ps -a` and the `delonix.io/stack` label that `stack apply` writes.\n",
         );
     }
     let vars: Vec<String> = dests
@@ -921,9 +1039,62 @@ fn cmd_config(file: &std::path::Path, want: Option<&str>) -> Result<()> {
             println!("---");
         }
         let spec = super::manifest::spec_of::<TelemetrySpec>(doc)?;
-        print!("{}", render(&doc.metadata.name, &spec)?);
+        let containers = collected_containers(&spec)?;
+        print!("{}", render(&doc.metadata.name, &spec, &containers)?);
     }
     Ok(())
+}
+
+/// The containers whose stdout/stderr this document collects, read from the
+/// container store.
+///
+/// `from.stack` resolves through the `delonix.io/stack` label the reconciler
+/// writes, so what is collected is what `stack apply` actually created and not
+/// what the manifest hoped for. `from.workloads` is a label selector: a
+/// container matches when it carries EVERY pair of it, the same rule the rest
+/// of the engine applies to a selector.
+fn collected_containers(spec: &TelemetrySpec) -> Result<Vec<CollectedContainer>> {
+    let wanted_stack = spec.from.stack.as_deref();
+    let selector = spec.from.workloads.clone().unwrap_or_default();
+    if wanted_stack.is_none() && selector.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (_images, store) = super::util::open_stores_read()?;
+    let root = super::util::state_root();
+    let mut out = Vec::new();
+    for c in store.list().unwrap_or_default() {
+        let by_stack = wanted_stack.is_some_and(|s| {
+            c.labels
+                .get(super::reconcile::STACK_LABEL)
+                .map(String::as_str)
+                == Some(s)
+        });
+        let by_labels = !selector.is_empty()
+            && selector
+                .iter()
+                .all(|(k, v)| c.labels.get(k).map(String::as_str) == Some(v.as_str()));
+        if !by_stack && !by_labels {
+            continue;
+        }
+        // The record carries the path when the log was placed by hand
+        // (`--log-file`); otherwise it is the shim's default, the same file
+        // `container logs` reads.
+        let log_path = c.log_path.clone().unwrap_or_else(|| {
+            root.join("containers")
+                .join(&c.id)
+                .join("log")
+                .display()
+                .to_string()
+        });
+        out.push(CollectedContainer {
+            name: c.name.clone(),
+            image: c.image.clone(),
+            log_path,
+            cri: c.log_cri,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1149,12 +1320,33 @@ mod tests {
     const API_TCP: &str = "tcp://127.0.0.1:9797";
 
     fn rendered(yaml: &str) -> serde_yaml::Value {
-        let out = render_with("obs", &spec(yaml), API_TCP).expect("the fixture renders");
+        rendered_with_containers(yaml, &[])
+    }
+
+    fn rendered_with_containers(
+        yaml: &str,
+        containers: &[CollectedContainer],
+    ) -> serde_yaml::Value {
+        let out =
+            render_with("obs", &spec(yaml), API_TCP, containers).expect("the fixture renders");
         serde_yaml::from_str(&out).expect("the output is YAML")
     }
 
+    fn rendered_text(yaml: &str, containers: &[CollectedContainer]) -> String {
+        render_with("obs", &spec(yaml), API_TCP, containers).expect("the fixture renders")
+    }
+
+    fn container(name: &str, cri: bool) -> CollectedContainer {
+        CollectedContainer {
+            name: name.to_string(),
+            image: "docker.io/library/busybox:latest".to_string(),
+            log_path: format!("/root/containers/{name}-id/log"),
+            cri,
+        }
+    }
+
     fn render_refusal(yaml: &str) -> String {
-        render_with("obs", &spec(yaml), API_TCP)
+        render_with("obs", &spec(yaml), API_TCP, &[])
             .expect_err("expected a refusal")
             .to_string()
     }
@@ -1288,6 +1480,7 @@ mod tests {
             "obs",
             &spec("from:\n  engine: true\nto:\n  - prometheus: http://p:9090\n"),
             "unix:///run/delonix-mgmt.sock",
+            &[],
         )
         .expect_err("a unix socket cannot be scraped")
         .to_string();
@@ -1392,6 +1585,131 @@ mod tests {
         for no in ["h", "http://h/p", "https://[::1]", "h:", "h:port"] {
             assert!(!has_explicit_port(no), "{no} carries no port");
         }
+    }
+
+    const LOG_DOC: &str = "from:\n  stack: probe\nto:\n  - loki: http://loki:3100\n";
+
+    #[test]
+    fn every_collected_container_gets_its_own_receiver_with_the_rotated_generation() {
+        let got =
+            rendered_with_containers(LOG_DOC, &[container("web", false), container("api", true)]);
+        let r = &got["receivers"];
+        for name in ["web", "api"] {
+            let include = r[format!("file_log/{name}")]["include"]
+                .as_sequence()
+                .unwrap_or_else(|| panic!("file_log/{name} has no include"));
+            let paths: Vec<&str> = include
+                .iter()
+                .map(|v| v.as_str().expect("a path"))
+                .collect();
+            assert_eq!(
+                paths,
+                vec![
+                    format!("/root/containers/{name}-id/log").as_str(),
+                    format!("/root/containers/{name}-id/log.1").as_str()
+                ],
+                "the shim rotates at 1 MiB and keeps one generation: measured, `include: [log]` alone delivered 7331 of the 18606 lines on disk",
+            );
+            assert_eq!(
+                r[format!("file_log/{name}")]["start_at"].as_str(),
+                Some("end"),
+                "a restart must not re-ship the whole backlog",
+            );
+            assert_eq!(
+                r[format!("file_log/{name}")]["include_file_path"].as_bool(),
+                Some(true),
+                "the container operator's internal recombine needs the source identifier, and said so",
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_cri_log_gets_the_container_operator() {
+        let got =
+            rendered_with_containers(LOG_DOC, &[container("web", false), container("api", true)]);
+        let r = &got["receivers"];
+        assert!(
+            r["file_log/web"]["operators"].is_null(),
+            "a bare log has nothing to parse: {:?}",
+            r["file_log/web"],
+        );
+        let op = &r["file_log/api"]["operators"][0];
+        assert_eq!(op["type"].as_str(), Some("container"));
+        assert_eq!(
+            op["format"].as_str(),
+            Some("containerd"),
+            "`cri` is not a value the operator takes — its formats are docker, containerd and crio",
+        );
+        assert_eq!(
+            op["add_metadata_from_filepath"].as_bool(),
+            Some(false),
+            "that metadata is read from the kubelet's /var/log/pods path, which this is not",
+        );
+    }
+
+    #[test]
+    fn each_receiver_carries_the_container_the_image_and_the_stack() {
+        let got = rendered_with_containers(LOG_DOC, &[container("web", false)]);
+        let attrs = &got["receivers"]["file_log/web"]["attributes"];
+        assert_eq!(attrs["delonix.container"].as_str(), Some("web"));
+        assert_eq!(
+            attrs["container.image.name"].as_str(),
+            Some("docker.io/library/busybox:latest"),
+        );
+        assert_eq!(
+            attrs["delonix.stack"].as_str(),
+            Some("probe"),
+            "the stack is what the person asked for by name, so it travels with the record",
+        );
+    }
+
+    #[test]
+    fn the_logs_pipeline_takes_the_file_receivers_and_the_others_do_not() {
+        let got = rendered_with_containers(
+            "from:\n  stack: probe\n  engine: true\nto:\n  - loki: http://loki:3100\n  - otlp: https://o.example.com:4317\n",
+            &[container("web", false)],
+        );
+        let of = |signal: &str| -> Vec<String> {
+            got["service"]["pipelines"][signal]["receivers"]
+                .as_sequence()
+                .expect("a list")
+                .iter()
+                .map(|v| v.as_str().expect("a name").to_string())
+                .collect()
+        };
+        assert_eq!(of("logs"), vec!["otlp", "file_log/web"]);
+        assert_eq!(
+            of("metrics"),
+            vec!["otlp", "prometheus"],
+            "a log file carries no metrics",
+        );
+        assert_eq!(of("traces"), vec!["otlp"]);
+    }
+
+    #[test]
+    fn the_header_says_what_is_collected_and_what_a_bare_log_costs() {
+        let text = rendered_text(LOG_DOC, &[container("web", false), container("api", true)]);
+        assert!(
+            text.contains("collected from 2 container(s): web, api"),
+            "the header names them, so nobody has to read the receivers to know: {text}",
+        );
+        assert!(
+            text.contains("1 of them write bare lines"),
+            "a bare log arrives with the time it was READ: that has to be said, not discovered: {text}",
+        );
+        let none = rendered_text(LOG_DOC, &[]);
+        assert!(
+            none.contains("No container matched") && none.contains("delonix.io/stack"),
+            "a source that matches nothing is the silent failure this file exists to prevent: {none}",
+        );
+        assert!(
+            !rendered_text(
+                "from:\n  engine: true\nto:\n  - prometheus: http://p:9090\n",
+                &[]
+            )
+            .contains("No container matched"),
+            "a document that asks for no container is not missing one",
+        );
     }
 
     #[test]

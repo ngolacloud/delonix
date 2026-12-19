@@ -107,6 +107,30 @@ abstraction never hides what is running.
 | container stdout/stderr | a file receiver on the log shim's files, with the container name, stack and image as attributes: **no** app change, **no** log driver change |
 | VMs | the `node_exporter` the image already ships (`--node-exporter`), plus OTLP from inside the guest |
 
+**Container stdout/stderr was measured on 2026-12-18**, against the real files the log shim writes
+and the pinned collector, because every line of that receiver is a place a log can disappear
+silently:
+
+| what the renderer writes | the answer that forced it |
+| --- | --- |
+| the receiver is `file_log`, not `filelog` | `"filelog" alias is deprecated; use "file_log" instead` |
+| `include: [<log>, <log>.1]` | with `include: [<log>]` alone the collector delivered **7,331** of the **18,606** lines on disk; with both, all 18,606 and **no duplicates** — the fingerprint is what stops a file being read twice, so naming the rotated generation costs nothing and omitting it loses 60 % of the log |
+| `include_file_path: true` | without it the `container` operator's internal `recombine` warns `entry does not contain the source_identifier`, and the operator itself refuses: `'add_metadata_from_filepath' enabled, but ... 'log.file.path' is missing` |
+| `format: containerd` | `cri` is not a value: `operator config has an invalid 'format' field`. The operator takes `docker`, `containerd` and `crio`, and the shim's CRI line (`<RFC3339Nano> stdout F <line>`) is the `containerd` one |
+| `add_metadata_from_filepath: false` | that metadata is read out of the kubelet's `/var/log/pods/<ns>_<pod>_<uid>/<container>/0.log` path, which this engine's layout is not |
+| no operators for a container without `--log-cri` | the shim writes bare lines there. Measured: those records arrive with **no `Timestamp`**, only the `ObservedTimestamp` of the read, and with no stdout/stderr marking. `--log-cri` is what carries both |
+
+The whole thing was then proved end to end with the engine's own bytes: `telemetry config` over a live
+container, its output handed to the pinned collector unchanged but for the exporter, **28 records in
+30 s**, each with the real write time, `log.iostream` and the engine's `delonix.container` /
+`delonix.stack` attributes, and zero errors.
+
+One operational constraint came out of that run, and the `delonix-otel` container of the next slice
+has to respect it: **the collector image runs as a non-root uid**. With the engine's default root
+under `/home/<user>` (mode `0750`) it read nothing at all — zero records and *zero errors*, the
+quietest failure of the lot. It needs to run as uid 0 inside the rootless user namespace, or with a
+root it can traverse.
+
 ### D4. Each destination gets the exporter it actually speaks
 
 | `to:` kind | signals by default | how the collector reaches it |
@@ -345,7 +369,7 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 | phase | what | done when |
 |---|---|---|
 | 1 | Pin the collector, Loki, Prometheus, Grafana and Graylog versions; measure Loki's and Graylog's OTLP inputs and Graylog's memory | the canary of D5 read back from each, by hand, with the commands written down — **done except the Graylog canary**: five images pinned by digest, both OTLP inputs read in the artefacts, Loki's canary back |
-| 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document and the renderer are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
+| 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
 | 3 | `telemetry status` and `telemetry probe` | a stopped destination turns red, and a restarted one green, without reading a log |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it |
