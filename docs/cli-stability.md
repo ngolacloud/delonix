@@ -583,9 +583,9 @@ networkDefaults:
   from inside the collector's netns, reporting one of four outcomes per
   destination: read back, not read back, could not ask, or no read-back measured
   for that destination kind yet. A control id that was never sent is looked for
-  in the same answer. Only `loki` has a measured read-back query; the other eight
-  destination kinds say so by name rather than guess a URL, so expect that list
-  to grow. `send` writes the `kind: Telemetry` document a one-liner means
+  in the same answer. Only `loki` and `prometheus` have a measured read-back
+  query; the other seven destination kinds say so by name rather than guess a
+  URL, so expect that list to grow. `send` writes the `kind: Telemetry` document a one-liner means
   (`--from <stack>`, `--engine`, `--to <kind>=<endpoint>`) under
   `$DELONIX_ROOT/telemetry/documents/<name>.yaml` and then does what `up` does;
   `--dry-run` prints the document and changes nothing. The document it writes is

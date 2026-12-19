@@ -1116,9 +1116,9 @@ in <code>delonix volume</code>.</p>
   from inside the collector's netns, reporting one of four outcomes per
   destination: read back, not read back, could not ask, or no read-back measured
   for that destination kind yet. A control id that was never sent is looked for
-  in the same answer. Only <code>loki</code> has a measured read-back query; the other eight
-  destination kinds say so by name rather than guess a URL, so expect that list
-  to grow. <code>send</code> writes the <code>kind: Telemetry</code> document a one-liner means
+  in the same answer. Only <code>loki</code> and <code>prometheus</code> have a measured read-back
+  query; the other seven destination kinds say so by name rather than guess a
+  URL, so expect that list to grow. <code>send</code> writes the <code>kind: Telemetry</code> document a one-liner means
   (<code>--from &lt;stack&gt;</code>, <code>--engine</code>, <code>--to &lt;kind&gt;=&lt;endpoint&gt;</code>) under
   <code>$DELONIX_ROOT/telemetry/documents/&lt;name&gt;.yaml</code> and then does what <code>up</code> does;
   <code>--dry-run</code> prints the document and changes nothing. The document it writes is
