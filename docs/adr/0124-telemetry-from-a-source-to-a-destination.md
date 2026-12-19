@@ -137,7 +137,7 @@ root it can traverse.
 |---|---|---|
 | `prometheus` | metrics | `prometheus_remote_write` (the destination must have the remote-write receiver on), or a scrape endpoint the collector exposes |
 | `loki` | logs | OTLP/HTTP to Loki's native OTLP endpoint, `POST /otlp/v1/logs` — measured on Loki 3.3.2: HTTP 204, and the canary came back through `query_range` with `service.name` as an indexed label (there is no Loki exporter in contrib 0.161.0) |
-| `graylog` | **logs only** | OTLP/gRPC to Graylog's `OTelGrpcInput` on **4317** (`otlp_grpc`, logs *Stable*), or OTLP/HTTP to `OTelHttpInput` on **4318** `/v1/logs` from Graylog 7.x. **Needs Graylog >= 6.2**; there is no GELF exporter, and the `syslog` fallback is withdrawn — see below |
+| `graylog` | **logs only** | OTLP/gRPC to Graylog's `OTelGrpcInput` on **4317** (`otlp_grpc`, logs *Stable*) — **measured end to end on 2026-12-19**, not only read out of the jar — or OTLP/HTTP to `OTelHttpInput` on **4318** `/v1/logs` from Graylog 7.x. **Needs Graylog >= 6.2**; there is no GELF exporter, and the `syslog` fallback is withdrawn — see below |
 | `otlp` | traces, metrics, logs | `otlp_grpc` / `otlp_http`. **The pinned trace backend is Tempo 3.1.2** (owner's decision, 2026-12-18): measured — a span sent through `otlphttp` came back from `/api/traces/<id>` in 5 s, whole |
 | `elasticsearch`, `opensearch`, `kafka`, `splunk`, `syslog` | logs (metrics where the exporter has them) | the contrib exporter of the same name. `syslog` needs a transform in front of it, or it delivers an empty record — see the third rule below |
 
@@ -167,6 +167,40 @@ root it can traverse.
   *input diagnosis page* showed UDP because it infers the protocol from the `tcp_keepalive`
   attribute, which the OTLP input does not have. Fixed in the 7.1.0 changelog (#24646); no
   backport to 6.x is noted. The transport was TCP throughout.
+- **The gRPC path delivers, and that is now measured and not inferred** (2026-12-19; proof in
+  `.handoffs/delonix/adr-0124-phase1/d5-canary-graylog72-grpc-20261219.log`). Until this run the
+  renderer's default for `to: graylog` — `otlp_grpc` on 4317 — rested on reading the jar, while the
+  only canary that had ever come back had come back over `otlp_http`. The default was the one path
+  of the two that had never carried anything end to end. It does: the collector's own counters read
+  `receiver_accepted_log_records 1`, `exporter_sent_log_records{exporter="otlp_grpc/graylog"} 1`,
+  and the failed series was absent entirely; the record came back from Graylog's search with
+  `otel_attributes_canary_id` **verbatim** and `otel_resource_attributes_service_name`,
+  `otel_severity_text` and `otel_time_unix_nano` preserved — the same semantics the HTTP path
+  gives. Queried by the exact field, not by text: Graylog's search tokenizes, and `query=<id>`
+  also returned a *different* canary of the same run, so a text query is not proof of which record
+  came back. A nonexistent id returns `total_results: 0`, which is what makes the `1` mean
+  something.
+- **The input's required configuration is three fields, one of which this ADR did not name.**
+  `GET /api/system/inputs/types/org.graylog.inputs.otel.OTelGrpcInput` answers with ten fields, of
+  which **`bind_address`, `port` and `max_inbound_msg_size` (4194304) are required** and the other
+  seven — `throttling_allowed`, `bearer_token`, `insecure`, `tls_cert`, `tls_key`, `tls_client_ca`,
+  `override_source` — are optional. A create call without `max_inbound_msg_size` is refused with
+  `Missing or invalid input configuration`, which is not the same answer as an unknown type: the
+  type was accepted. Whatever creates this input must read the contract from the instance rather
+  than from this table.
+- **A destination that cannot index stops indexing in silence, and only a read-back catches it.**
+  The first canary of the run reported `total_results: 0`, `_count: 0` on the index and
+  `throughput: 0` — and had in fact arrived. Graylog's journal said
+  `uncommitted_journal_entries: 1`: the message was held, not lost. The cause was in Graylog's log,
+  `PUT /gl-system-events_0 → 403 index_create_block_exception: blocked by [FORBIDDEN/10/cluster
+  create-index blocked (api)]` — OpenSearch had seen `disk.percent 95` against its default
+  `flood_stage` of 95% and had set `cluster.blocks.create_index` itself. With the watermark lowered
+  on that throwaway container, the missing index was created and **both** held messages appeared.
+  Two things follow. Graylog **does not drop in silence** when the store refuses it — the opposite
+  of the `syslog` exporter, which answers 200 and stores `- -`. And a telemetry stack on a node
+  past 95% disk **stops indexing while every hop reports success**: the collector counts the record
+  as sent and the emitter sees 200. D5's probe has to tell that apart from delivery, and reading
+  the record back from the destination is the only check that does.
 
 **What each exporter accepts was measured too** (2026-12-18, `validate` on the pinned
 `otel/opentelemetry-collector-contrib:0.161.0`), because a rendered file that the collector refuses
