@@ -22700,3 +22700,32 @@ msgstr "o mesmo para um script"
 
 msgid "stop the collector; the rendered configuration stays on disk"
 msgstr "parar o colector; a configuração rendida fica no disco"
+
+msgid "Send a canary through the running collector and say what became of it"
+msgstr "Manda um canário pelo colector a correr e diz o que foi feito dele"
+
+msgid ""
+"Send a canary through the running collector and say what became of it.\n"
+"\n"
+"One record per signal the document carries, each marked with a unique "
+"`delonix.canary` attribute, posted to the collector's own OTLP/HTTP endpoint; "
+"then the collector's counters are read until they move. It answers \"does "
+"anything leave this engine?\" — it does NOT yet read the canary back out of "
+"the destination, which is the other half of D5."
+msgstr ""
+"Manda um canário pelo colector a correr e diz o que foi feito dele.\n"
+"\n"
+"Um registo por cada sinal que o documento leva, cada um marcado com um "
+"atributo `delonix.canary` único, posto na porta OTLP/HTTP do próprio "
+"colector; depois lêem-se os contadores do colector até mexerem. Responde a "
+"«sai alguma coisa deste motor?» — ainda NÃO vai buscar o canário de volta ao "
+"destino, que é a outra metade do D5."
+
+msgid "How long to wait for the counters to move, in seconds"
+msgstr "Quanto tempo esperar que os contadores mexam, em segundos"
+
+msgid "send a canary and say what each destination did with it"
+msgstr "mandar um canário e dizer o que cada destino lhe fez"
+
+msgid "wait longer, for an exporter that batches slowly"
+msgstr "esperar mais, para um exportador que agrupa devagar"

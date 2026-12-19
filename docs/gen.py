@@ -1454,13 +1454,20 @@ foram dados por perdidos. Medido a 2026-12-19: com o destino em baixo <strong>n�
 falhas nenhum</strong> — o colector volta a tentar a partir da fila e só publica falhas quando desiste de
 um lote, por isso o <code>status</code> mostra os dois números lado a lado e diz «a tentar outra vez» em
 vez de «nada falhou». Esses contadores são servidos em <code>127.0.0.1:8888/metrics</code>, só no
-loopback, onde um Prometheus do hospedeiro também os lê.""",
+loopback, onde um Prometheus do hospedeiro também os lê. O <code>telemetry probe</code> vai um passo
+mais longe: manda um <strong>canário</strong> com um id único — um registo por cada sinal que o
+documento leva, marcado com o atributo <code>delonix.canary</code> — e espera que os contadores
+mexam, para dizer, por destino, se o registo saiu, se ficou na fila ou se foi dado por perdido. O id
+viaja como <strong>atributo</strong> e nunca como nome da métrica, trace id ou <code>source</code>,
+porque três dos quatro destinos medidos transformam esses. E diz o que ainda NÃO prova: que saiu não
+é que o destino guardou — só ir buscar o canário de volta ao destino fecha essa pergunta.""",
         "subs": {},
         "examples": [
             ('Ver a configuração do collector que o documento rende', 'delonix telemetry config -f telemetry.yaml'),
             ('Pôr o collector a trabalhar nela, no nó', 'delonix telemetry up -f telemetry.yaml'),
             ('Está a servir? está a chegar ao destino? e o ficheiro ainda é o do documento?', 'delonix telemetry status'),
             ('Os mesmos contadores em JSON, para um alerta', 'delonix telemetry status -o json'),
+            ('Mandar um canário e ver o que cada destino lhe fez', 'delonix telemetry probe'),
             ('Parar o collector, ficando com o ficheiro', 'delonix telemetry down'),
         ],
     },

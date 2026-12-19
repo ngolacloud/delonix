@@ -3134,6 +3134,16 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["telemetry up", "telemetry config", "container logs"],
     },
     Entry {
+        path: "telemetry probe",
+        group: "Declarative",
+        examples: &[
+            ("send a canary and say what each destination did with it", "delonix telemetry probe"),
+            ("wait longer, for an exporter that batches slowly", "delonix telemetry probe --wait 60"),
+            ("the same for a script", "delonix telemetry probe -o json"),
+        ],
+        see_also: &["telemetry status", "telemetry up", "telemetry config"],
+    },
+    Entry {
         path: "telemetry down",
         group: "Declarative",
         examples: &[("stop the collector; the rendered configuration stays on disk", "delonix telemetry down")],

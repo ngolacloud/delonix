@@ -326,6 +326,7 @@
 ~	tag
 ~	telemetry config
 ~	telemetry down
+~	telemetry probe
 ~	telemetry status
 ~	telemetry up
 ~	top

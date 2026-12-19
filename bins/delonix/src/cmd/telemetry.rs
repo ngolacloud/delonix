@@ -1193,6 +1193,21 @@ pub enum TelemetryCmd {
         #[arg(short = 'o', long = "output")]
         output: Option<String>,
     },
+    /// Send a canary through the running collector and say what became of it.
+    ///
+    /// One record per signal the document carries, each marked with a unique
+    /// `delonix.canary` attribute, posted to the collector's own OTLP/HTTP
+    /// endpoint; then the collector's counters are read until they move. It
+    /// answers "does anything leave this engine?" — it does NOT yet read the
+    /// canary back out of the destination, which is the other half of D5.
+    Probe {
+        /// How long to wait for the counters to move, in seconds.
+        #[arg(long, default_value = "20")]
+        wait: u64,
+        /// Machine-readable output.
+        #[arg(short = 'o', long = "output")]
+        output: Option<String>,
+    },
     /// Stop the collector. The rendered configuration stays on disk.
     Down,
 }
@@ -1202,6 +1217,7 @@ pub fn run(cmd: TelemetryCmd) -> Result<()> {
         TelemetryCmd::Config { file, name } => cmd_config(&file, name.as_deref()),
         TelemetryCmd::Up { file, name } => cmd_up(&file, name.as_deref()),
         TelemetryCmd::Status { output } => cmd_status(output.as_deref()),
+        TelemetryCmd::Probe { wait, output } => cmd_probe(wait, output.as_deref()),
         TelemetryCmd::Down => cmd_down(),
     }
 }
@@ -1421,9 +1437,17 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
             // nothing and said only "did not answer". Published here, the same
             // page also answers a Prometheus running on the host, which is the
             // operator's own way to watch the watcher.
-            ports: vec![format!(
-                "127.0.0.1:{COLLECTOR_METRICS_PORT}:{COLLECTOR_METRICS_PORT}"
-            )],
+            ports: vec![
+                format!("127.0.0.1:{COLLECTOR_METRICS_PORT}:{COLLECTOR_METRICS_PORT}"),
+                // And the OTLP/HTTP door, for the same measured reason: the CLI
+                // cannot route into the rootless bridge, so `telemetry probe`
+                // has nowhere to put its canary unless this port is on the
+                // loopback. It is also the door a program running on the HOST
+                // (not in a container) uses to reach the collector at all.
+                // Only HTTP: the gRPC port stays inside the network, where the
+                // containers are, because nothing here needs it from outside.
+                format!("127.0.0.1:{OTLP_HTTP_PORT}:{OTLP_HTTP_PORT}"),
+            ],
             image: COLLECTOR_IMAGE.to_string(),
             command: vec![format!("--config={CONFIG_MOUNT}/otel.yaml")],
             restart: "always".to_string(),
@@ -1491,7 +1515,7 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
 ///   `send_failed_*` once it gives a batch up. So `failed: None` does not mean
 ///   "nothing failed": with `queue` above zero it means "still retrying", which
 ///   is why the two are reported side by side and never summed.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct ExporterHealth {
     pub exporter: String,
     pub sent: Option<f64>,
@@ -1713,6 +1737,311 @@ fn cmd_status(output: Option<&str>) -> Result<()> {
         d.field("Destinations", e);
     }
     d.print();
+    Ok(())
+}
+
+/// The attribute the canary travels in.
+///
+/// D5 names this the hard way round: the canary is recognised by its own
+/// attribute and never by the metric name, the trace id or `source`, because
+/// three of the four measured destinations transform those. Prometheus renames
+/// the metric, Tempo re-encodes the trace id, Graylog puts the sender's IP in
+/// `source` — the attribute was the only thing that arrived verbatim in all
+/// four.
+const CANARY_ATTR: &str = "delonix.canary";
+
+/// A canary id with enough entropy that two probes never collide, and short
+/// enough to read out loud.
+///
+/// `/dev/urandom` rather than a dependency: this is 8 bytes, once per command.
+fn canary_id() -> String {
+    let mut b = [0u8; 8];
+    if std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
+        .is_err()
+    {
+        // Fallback, never silent about being one: time and pid still separate
+        // two probes on the same machine.
+        let ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        b = (ns ^ ((std::process::id() as u64) << 32)).to_be_bytes();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Hex of `n` bytes, for the trace and span ids OTLP wants (16 and 8 bytes).
+fn hex_bytes(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    if std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
+        .is_err()
+    {
+        for (i, x) in b.iter_mut().enumerate() {
+            *x = (std::process::id() as u8).wrapping_add(i as u8).max(1);
+        }
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// One OTLP attribute, in the JSON encoding the collector's HTTP receiver takes.
+fn otlp_attr(key: &str, value: &str) -> serde_json::Value {
+    serde_json::json!({"key": key, "value": {"stringValue": value}})
+}
+
+/// The canary payload for one signal, as OTLP/HTTP JSON.
+///
+/// Written by hand rather than through an SDK on purpose: the engine configures
+/// a telemetry stack, it does not become one, and one record per signal is not
+/// worth a dependency. The shapes are the proto's JSON mapping, each measured
+/// against the pinned collector, which answers `{"partialSuccess":{}}` when it
+/// accepts a payload and names the offending field when it does not.
+pub(crate) fn canary_payload(signal: Signal, id: &str, now_nanos: u128) -> serde_json::Value {
+    let attrs = vec![otlp_attr(CANARY_ATTR, id)];
+    let resource = serde_json::json!({
+        "attributes": [otlp_attr("service.name", "delonix"), otlp_attr(CANARY_ATTR, id)]
+    });
+    let ns = now_nanos.to_string();
+    match signal {
+        Signal::Logs => serde_json::json!({"resourceLogs": [{
+            "resource": resource,
+            "scopeLogs": [{"logRecords": [{
+                "timeUnixNano": ns,
+                "observedTimeUnixNano": ns,
+                "severityNumber": 9,
+                "severityText": "INFO",
+                "body": {"stringValue": format!("canary {id} from delonix telemetry probe")},
+                "attributes": attrs,
+            }]}],
+        }]}),
+        Signal::Metrics => serde_json::json!({"resourceMetrics": [{
+            "resource": resource,
+            "scopeMetrics": [{"metrics": [{
+                "name": "delonix_canary",
+                "description": "one sample sent by `delonix telemetry probe`",
+                "gauge": {"dataPoints": [{
+                    "timeUnixNano": ns,
+                    "asDouble": 1.0,
+                    "attributes": attrs,
+                }]},
+            }]}],
+        }]}),
+        Signal::Traces => {
+            let (trace, span) = (hex_bytes(16), hex_bytes(8));
+            serde_json::json!({"resourceSpans": [{
+                "resource": resource,
+                "scopeSpans": [{"spans": [{
+                    "traceId": trace,
+                    "spanId": span,
+                    "name": "delonix.canary",
+                    "kind": 1,
+                    "startTimeUnixNano": ns,
+                    "endTimeUnixNano": (now_nanos + 1_000_000).to_string(),
+                    "attributes": attrs,
+                }]}],
+            }]})
+        }
+    }
+}
+
+/// Which OTLP/HTTP path takes which signal.
+pub(crate) fn canary_path(signal: Signal) -> &'static str {
+    match signal {
+        Signal::Logs => "/v1/logs",
+        Signal::Metrics => "/v1/metrics",
+        Signal::Traces => "/v1/traces",
+    }
+}
+
+/// What one destination did with the canary: the counters before, and after.
+#[derive(Debug, PartialEq)]
+pub(crate) struct CanaryVerdict {
+    pub exporter: String,
+    pub sent_before: f64,
+    pub sent_after: f64,
+    pub failed_before: f64,
+    pub failed_after: f64,
+    pub queued_after: f64,
+}
+
+/// The reading in words. The counters are the collector's, so this is honest
+/// about what it proves: the record LEFT, not that the destination kept it.
+pub(crate) fn canary_line(v: &CanaryVerdict) -> String {
+    let sent = v.sent_after - v.sent_before;
+    let failed = v.failed_after - v.failed_before;
+    if failed > 0.0 {
+        format!(
+            "{} record(s) given up on — the destination refused or timed out",
+            failed as i64
+        )
+    } else if sent > 0.0 {
+        format!("{} record(s) left for the destination", sent as i64)
+    } else if v.queued_after > 0.0 {
+        format!(
+            "nothing left yet, {} still queued — the destination is not answering",
+            v.queued_after as i64
+        )
+    } else {
+        "nothing left and nothing queued — the pipeline did not carry it".to_string()
+    }
+}
+
+/// Pair up the counters read before and after the canary.
+pub(crate) fn canary_verdicts(
+    before: &[ExporterHealth],
+    after: &[ExporterHealth],
+) -> Vec<CanaryVerdict> {
+    after
+        .iter()
+        .map(|a| {
+            let b = before.iter().find(|b| b.exporter == a.exporter);
+            CanaryVerdict {
+                exporter: a.exporter.clone(),
+                sent_before: b.and_then(|b| b.sent).unwrap_or(0.0),
+                sent_after: a.sent.unwrap_or(0.0),
+                failed_before: b.and_then(|b| b.failed).unwrap_or(0.0),
+                failed_after: a.failed.unwrap_or(0.0),
+                queued_after: a.queue.unwrap_or(0.0),
+            }
+        })
+        .collect()
+}
+
+/// `telemetry probe` — put a canary in and watch the counters move.
+fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
+    let (_images, store) = super::util::open_stores_read()?;
+    let found = super::util::find(&store, COLLECTOR_CONTAINER).ok();
+    if !found
+        .as_ref()
+        .is_some_and(|c| matches!(c.status, delonix_model::records::Status::Running))
+    {
+        return Err(Error::Invalid(
+            "telemetry probe: no collector is running — there is nothing for a canary to travel \
+             through. Run `telemetry up -f <file>` first, and `telemetry status` to see what it \
+             is serving."
+                .to_string(),
+        ));
+    }
+    let source: CollectorSource = std::fs::read(source_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "telemetry probe: the collector is running but {} does not say which document it \
+                 serves, so the probe cannot know which signals to send. Run `telemetry up` \
+                 again.",
+                source_path().display()
+            ))
+        })?;
+
+    // The signals to send are the document's own: a metric sent to a document
+    // with no metrics pipeline is dropped by the collector with nothing to
+    // show for it, which would read as a red destination that is in fact fine.
+    let docs = super::manifest::load(std::path::Path::new(&source.manifest))?;
+    let doc = super::manifest::of_kind(&docs, k::TELEMETRY)
+        .into_iter()
+        .find(|d| d.metadata.name == source.document)
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "telemetry probe: document '{}' is no longer in {}",
+                source.document, source.manifest
+            ))
+        })?;
+    let dests = validate_spec(
+        &source.document,
+        &super::manifest::spec_of::<TelemetrySpec>(doc)?,
+    )?;
+    let mut signals: Vec<Signal> = Vec::new();
+    for d in &dests {
+        for s in &d.signals {
+            if !signals.contains(s) {
+                signals.push(*s);
+            }
+        }
+    }
+
+    let id = canary_id();
+    let before = scrape_exporter_health()?;
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|e| Error::Invalid(format!("telemetry probe: HTTP client: {e}")))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut accepted: Vec<String> = Vec::new();
+    for s in &signals {
+        let url = format!("http://127.0.0.1:{OTLP_HTTP_PORT}{}", canary_path(*s));
+        let body = canary_payload(*s, &id, now);
+        let r = client
+            .post(&url)
+            .header("content-type", "application/json")
+            .body(serde_json::to_vec(&body).unwrap_or_default())
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| {
+                Error::Invalid(format!(
+                    "telemetry probe: the collector did not take the {s:?} canary at {url}: {e}. \
+                     That port is published on the loopback by `telemetry up`; a collector \
+                     started by an older one does not have it, and has to be run again."
+                ))
+            })?;
+        let _ = r.text();
+        accepted.push(format!("{s:?}"));
+    }
+
+    // Wait for the counters to move. The exporters batch, so the record does
+    // not leave on the same millisecond it arrives.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+    let mut after;
+    loop {
+        after = scrape_exporter_health()?;
+        let moved = canary_verdicts(&before, &after)
+            .iter()
+            .all(|v| v.sent_after > v.sent_before || v.failed_after > v.failed_before);
+        if (moved && !after.is_empty()) || std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let verdicts = canary_verdicts(&before, &after);
+
+    if output == Some("json") {
+        let v = serde_json::json!({
+            "canary": id,
+            "attribute": CANARY_ATTR,
+            "document": source.document,
+            "signals": accepted,
+            "destinations": verdicts.iter().map(|v| serde_json::json!({
+                "exporter": v.exporter,
+                "sent": v.sent_after - v.sent_before,
+                "send_failed": v.failed_after - v.failed_before,
+                "queue_size": v.queued_after,
+            })).collect::<Vec<_>>(),
+            "read_back": false,
+        });
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return Ok(());
+    }
+    let mut d = super::output::Describe::new();
+    d.field("Canary", &id);
+    d.field("Attribute", CANARY_ATTR);
+    d.field("Document", &source.document);
+    d.field("Signals", accepted.join(", "));
+    if !verdicts.is_empty() {
+        d.section("Destinations");
+        for v in &verdicts {
+            d.field(&v.exporter, canary_line(v));
+        }
+    }
+    d.print();
+    println!(
+        "\nThis says the canary LEFT the engine, not that the destination kept it. A destination \
+         can answer 200 and store nothing; only reading `{CANARY_ATTR}={id}` back out of it \
+         settles that, and `telemetry probe` does not do the read-back yet."
+    );
     Ok(())
 }
 
@@ -2795,6 +3124,144 @@ otelcol_process_uptime_seconds 95.5\n";
             rest,
             vec!["net-2".to_string()],
             "the rest are connected afterwards, once"
+        );
+    }
+
+    #[test]
+    fn the_canary_id_is_random_and_readable() {
+        let a = canary_id();
+        assert_eq!(a.len(), 16, "8 bytes of hex: {a}");
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()), "{a}");
+        assert_ne!(a, canary_id(), "two probes must not collide");
+    }
+
+    #[test]
+    fn the_canary_carries_its_id_on_the_resource_and_on_the_record() {
+        // BOTH, measured on 2026-12-19 against `grafana/loki:3.3.2`: a resource
+        // attribute and a record attribute both come back inside the response's
+        // `stream` object, so either one is enough to recognise the canary when
+        // reading it back — and neither is an indexed label, so the read-back
+        // selects on `service_name` and filters. The record attribute is what
+        // D5 requires; the resource attribute is what makes the canary visible
+        // in a destination that groups by resource.
+        let v = canary_payload(Signal::Logs, "abc123", 1_700_000_000_000_000_000);
+        let rl = &v["resourceLogs"][0];
+        let res: Vec<String> = rl["resource"]["attributes"]
+            .as_array()
+            .expect("resource attributes")
+            .iter()
+            .map(|a| a["key"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert!(
+            res.contains(&CANARY_ATTR.to_string()),
+            "on the resource: {res:?}"
+        );
+        let rec = &rl["scopeLogs"][0]["logRecords"][0];
+        assert_eq!(rec["attributes"][0]["key"].as_str(), Some(CANARY_ATTR));
+        assert_eq!(
+            rec["attributes"][0]["value"]["stringValue"].as_str(),
+            Some("abc123")
+        );
+        assert_eq!(
+            rec["body"]["stringValue"].as_str(),
+            Some("canary abc123 from delonix telemetry probe"),
+            "a person reading the destination's UI should see what this is"
+        );
+        assert_eq!(
+            rec["timeUnixNano"].as_str(),
+            Some("1700000000000000000"),
+            "OTLP/JSON carries 64-bit nanoseconds as a STRING, never as a number"
+        );
+    }
+
+    #[test]
+    fn each_signal_has_its_own_payload_and_its_own_path() {
+        let m = canary_payload(Signal::Metrics, "m1", 7);
+        assert_eq!(
+            m["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]["name"].as_str(),
+            Some("delonix_canary")
+        );
+        assert!(m["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]["gauge"].is_object());
+        let t = canary_payload(Signal::Traces, "t1", 7);
+        let span = &t["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(
+            span["traceId"].as_str().map(str::len),
+            Some(32),
+            "16 bytes of hex, as OTLP/JSON wants it"
+        );
+        assert_eq!(span["spanId"].as_str().map(str::len), Some(16));
+        assert_eq!(
+            span["endTimeUnixNano"].as_str(),
+            Some("1000007"),
+            "a span with no duration is dropped by some backends"
+        );
+        assert_eq!(canary_path(Signal::Logs), "/v1/logs");
+        assert_eq!(canary_path(Signal::Metrics), "/v1/metrics");
+        assert_eq!(canary_path(Signal::Traces), "/v1/traces");
+    }
+
+    fn health(
+        exporter: &str,
+        sent: Option<f64>,
+        failed: Option<f64>,
+        queue: Option<f64>,
+    ) -> ExporterHealth {
+        ExporterHealth {
+            exporter: exporter.to_string(),
+            sent,
+            failed,
+            queue,
+            in_flight: None,
+        }
+    }
+
+    #[test]
+    fn the_verdict_is_the_difference_the_canary_made() {
+        // The counters are cumulative, and the collector has been running: the
+        // reading has to be the DELTA, or every destination that ever sent
+        // anything reads green forever.
+        let before = vec![health("otlp_http/loki", Some(41.0), None, Some(0.0))];
+        let after = vec![health("otlp_http/loki", Some(42.0), None, Some(0.0))];
+        let v = canary_verdicts(&before, &after);
+        assert_eq!(canary_line(&v[0]), "1 record(s) left for the destination");
+    }
+
+    #[test]
+    fn a_destination_that_never_sent_anything_counts_from_zero() {
+        // Before the first record there is no `sent` series at all, so the
+        // "before" side is absent, not zero — and a missing series must not
+        // read as a destination that went backwards.
+        let v = canary_verdicts(
+            &[],
+            &[health("otlp_grpc/graylog", Some(1.0), None, Some(0.0))],
+        );
+        assert_eq!(v[0].sent_before, 0.0);
+        assert_eq!(canary_line(&v[0]), "1 record(s) left for the destination");
+    }
+
+    #[test]
+    fn a_queue_that_grew_is_not_a_failure_and_says_so() {
+        // The same measured fact as `status`: an unreachable destination has no
+        // `send_failed` series, only a queue. The probe must not call that a
+        // success, and must not call it a failure either.
+        let v = canary_verdicts(&[], &[health("otlp_http/loki", None, None, Some(3.0))]);
+        assert_eq!(
+            canary_line(&v[0]),
+            "nothing left yet, 3 still queued — the destination is not answering"
+        );
+        let f = canary_verdicts(
+            &[health("x", Some(1.0), Some(0.0), Some(0.0))],
+            &[health("x", Some(1.0), Some(2.0), Some(0.0))],
+        );
+        assert_eq!(
+            canary_line(&f[0]),
+            "2 record(s) given up on — the destination refused or timed out",
+            "a failure wins over everything else, as it does in `status`"
+        );
+        let n = canary_verdicts(&[], &[health("x", None, None, None)]);
+        assert_eq!(
+            canary_line(&n[0]),
+            "nothing left and nothing queued — the pipeline did not carry it"
         );
     }
 }

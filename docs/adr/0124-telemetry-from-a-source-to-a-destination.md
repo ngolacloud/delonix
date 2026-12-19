@@ -345,6 +345,34 @@ Three more rules came out of the same run:
   it** — this was measured, not reasoned: the first Prometheus read-back returned an empty vector
   while the sample was already stored under the renamed series.
 
+**The canary leaves from the host, through a published port** (2026-12-19). `telemetry probe` posts
+one OTLP/HTTP record per signal the document carries, so `up` publishes `4318` on `127.0.0.1` as
+well. Measured, and it is the same wall as the metrics page: a `POST` to the collector's own leased
+IP on `4318` answered **000, no connection**, while the published `8888` answered **200** — rootless,
+the CLI cannot route into the bridge's user namespace. Only HTTP is published; `4317` stays inside
+the network, where the containers are. Proved end to end: canary `8fcc07af3193d099`, the counters
+moved to `1 record(s) left for the destination`, and the same id came back out of the pinned
+`grafana/loki:3.3.2`, in the record body and as `delonix_canary` in the response's `stream` object.
+
+**The canary id is not an indexed label, even on the resource** (2026-12-19). The payload carries
+`delonix.canary` on the **record** and on the **resource**, and in Loki both come back inside
+`stream`. But `{delonix_canary="8fcc07af3193d099"}` as a selector returned an **empty** result — the
+same empty result a canary id that was never sent returns, which is the control that makes the
+reading mean something. So the F2d note holds for resource attributes too: in Loki 3.3.2 only
+`service_name` and its few siblings are indexed, everything else is structured metadata. The
+read-back selects on `{service_name="delonix"}` and filters on the attribute; a read-back written
+against the selector reports a **red destination with the canary sitting in it**.
+
+**What `probe` does not prove, and says so.** Its counters are the collector's, so a green reading
+means the record *left*, not that the destination kept it — and D5's own criterion is the read-back.
+The command prints that distinction in its own output rather than letting a green line imply the
+stronger claim. The read-back is the remaining half, and it has a vantage-point problem of its own
+that is not yet decided: a destination named by DNS inside the network (`http://loki:3100`) is
+reachable by the collector and **not** by the CLI, for the same reason the canary needed a published
+port, while an external destination (`https://…`) is reachable by both. Either the read-back runs
+from inside the network, or it is limited to destinations the host can reach and refuses the rest by
+name.
+
 ### D6. The app is born wired
 
 `delonix init` writes, in the generated `compose.yaml`, manifests and Helm values:
@@ -526,6 +554,6 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 |---|---|---|
 | 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
-| 3 | `telemetry status` and `telemetry probe` — **`status` is done**: it reads the collector's own counters and reports, per destination, sent / failed / queued / in flight, measured live against a destination that was stopped underneath it | a stopped destination turns red, and a restarted one green, without reading a log |
+| 3 | `telemetry status` and `telemetry probe` — **`status` is done**, and `probe` sends the canary and accounts for it per destination; what is left is the **read-back**, which needs the vantage-point decision above | a stopped destination turns red, and a restarted one green, without reading a log |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |
