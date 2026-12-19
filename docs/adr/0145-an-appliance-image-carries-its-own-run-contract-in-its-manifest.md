@@ -1,7 +1,8 @@
 # ADR-0145: An appliance image carries its own run contract in its manifest
 
 - **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation; B1 as amended
-  by ADR-0147). C0 is measured (2026-12-19, below). Nothing is built.
+  by ADR-0147). C0 is measured (2026-12-19, below). C1 is built (2026-12-19): the `firmware`
+  key, and the refusal by name. C2–C4 are not built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0145, measured 2026-12-16 against every local and remote ref, every worktree, the
@@ -152,7 +153,7 @@ OPNsense ships its LAN at `192.168.1.1/24`, and no network the engine creates ro
 | Phase | What | Done when |
 |---|---|---|
 | C0 | measure, per published appliance: the firmware it boots, the backends it boots on, the guest ports that answer, the time from `running` to `ready`, and where the management address comes from | a table in this ADR, one row per product, each cell measured or marked *not measured* — **done 2026-12-19**, see "Measured 2026-12-19 (C0)" |
-| C1 | D1: `firmware` in `annotations_of` / `apply_pulled_annotations`, the backend choice, and the refusal by name | `vm create` of a pulled `opnsense-26.1.2` re-annotated `firmware: bios` lands on libvirt, and `--backend cloud-hypervisor` is refused before a disk is created |
+| C1 | D1: `firmware` in `annotations_of` / `apply_pulled_annotations`, the backend choice, and the refusal by name | `vm create` of a pulled `opnsense-26.1.2` re-annotated `firmware: bios` lands on libvirt, and `--backend cloud-hypervisor` is refused before a disk is created — **done 2026-12-19**: `backend_for_image_firmware` in `cmd/vm.rs`; the run is in the PR |
 | C2 | D2: the keys in `vm.yaml`, push, pull, `vm image describe` | a round trip through a local registry keeps every key; an image with no `appliance.*` key reads as not an appliance |
 | C3 | B1: a new revision tag for each appliance measured in C0 | `vm image ls-remote` of the official repository shows each product's newest tag with its contract, and the old tags have their old digests |
 | C4 | D3: `verify-<name>.sh` reads the contract | a deliberately wrong `ports` makes the verify fail |
@@ -201,6 +202,11 @@ OPNsense ships its LAN at `192.168.1.1/24`, and no network the engine creates ro
    ADR-0147 T2 re-annotation, so a plain `vm create` lands on libvirt. With an explicit
    `--backend cloud-hypervisor`, the engine still creates a VM that loops in its firmware, and
    exits 0. C1 still has its refusal to build. No other published tag carries `firmware`.
+   *Built 2026-12-19 (C1):* `vm create` and `stack apply` now refuse `cloud-hypervisor` for a
+   `bios` image by name, whether named by flag, manifest, `DELONIX_VM_BACKEND` or the standing
+   default, and an image with `bios` and no backend named lands on libvirt. `uefi` changes
+   nothing: libvirt boots SeaBIOS unless given `--firmware`, so a UEFI-only disk would need that
+   flag there, and no published image is UEFI-only, so that case is not measured.
 2. On Cloud Hypervisor, the IP that `vm ls` shows is computed from the MAC, not observed. It is
    there whether or not the guest booted, as it was for the OPNsense that never booted.
 3. **A TCP connect through `--publish` proves nothing on Cloud Hypervisor.** The forwarder

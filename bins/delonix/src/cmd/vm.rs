@@ -2106,6 +2106,13 @@ fn desired_vm_fields(
         spec.backend.clone(),
         meta.as_ref(),
     );
+    // The same firmware rule apply follows. A refusal is apply's to report;
+    // the plan keeps the backend it was given.
+    let standing = delonix_vm::standing_backend_choice(&super::util::state_root())
+        .ok()
+        .flatten();
+    let backend = backend_for_image_firmware(backend.clone(), standing.as_deref(), meta.as_ref())
+        .unwrap_or(backend);
     let mut f = std::collections::BTreeMap::new();
     f.insert("disk".into(), disk);
     f.insert("vcpus".into(), vcpus.to_string());
@@ -3661,6 +3668,11 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             spec.backend.clone(),
             image_meta.as_ref(),
         );
+        let backend = backend_for_image_firmware(
+            backend,
+            delonix_vm::standing_backend_choice(&base)?.as_deref(),
+            image_meta.as_ref(),
+        )?;
         // The image's own kernel (BOOT direct), through the same function as
         // the CLI `vm create`.
         let (boot_kernel, boot_initrd, boot_cmdline) = image_boot_defaults(
@@ -3904,6 +3916,43 @@ fn resolve_vm_defaults(
         .unwrap_or_else(default_memory);
     let backend = backend.or_else(|| image_meta.and_then(|m| m.default_backend.clone()));
     (vcpus, memory, backend)
+}
+
+/// The backend an image's firmware allows (ADR-0145 D1), applied after
+/// [`resolve_vm_defaults`]: `backend` is what the caller or the image's
+/// `default-backend` already chose, `standing` the operator's
+/// `DELONIX_VM_BACKEND` / node default / `vm default-backend`.
+///
+/// A `bios` disk cannot boot on Cloud Hypervisor, which boots only through
+/// UEFI. Measured 2026-12-19 on the published OPNsense: `vm create --backend
+/// cloud-hypervisor` exited 0 with a VM in `Running` whose firmware looped on
+/// `BdsDxe: No bootable option or device was found`. So a named
+/// `cloud-hypervisor`, by the caller or standing, is refused by name before
+/// anything is created; with no name at all the image lands on libvirt, whose
+/// SeaBIOS booted the same disk the first time. Any other name is left alone.
+///
+/// `uefi`, and an image without the key, change nothing: either backend boots
+/// a disk that carries both, and no published image is UEFI-only (the case
+/// libvirt would need `--firmware` for is not measured).
+fn backend_for_image_firmware(
+    backend: Option<String>,
+    standing: Option<&str>,
+    image: Option<&super::vmimage::VmImage>,
+) -> Result<Option<String>> {
+    let Some(img) = image.filter(|i| i.firmware == Some(super::vmimage::ImageFirmware::Bios))
+    else {
+        return Ok(backend);
+    };
+    let named = backend.as_deref().or(standing);
+    let canonical = named.map(|b| delonix_vm::valid_backend_name(b).unwrap_or(b));
+    match canonical {
+        Some("cloud-hypervisor") => Err(Error::Invalid(super::po::tf(
+            "image '{name}' boots only through BIOS (io.delonix.vmimage.firmware: bios) and Cloud Hypervisor boots only through UEFI, so it would never boot there — choose libvirt (--backend libvirt, or `provider: { type: libvirt }` in a manifest), or name no backend and it lands on libvirt",
+            &[("name", &img.name)],
+        ))),
+        Some(_) => Ok(backend),
+        None => Ok(Some("libvirt".to_string())),
+    }
 }
 
 /// The boot a VM gets from its image (ADR-0103, `BOOT direct`): when the
@@ -4164,6 +4213,11 @@ pub fn run(action: VmCmd) -> Result<()> {
             };
             let (vcpus, memory, backend) =
                 resolve_vm_defaults(vcpus, memory, backend, image_meta.as_ref());
+            let backend = backend_for_image_firmware(
+                backend,
+                delonix_vm::standing_backend_choice(&super::util::state_root())?.as_deref(),
+                image_meta.as_ref(),
+            )?;
             let (kernel, initrd, cmdline) = image_boot_defaults(
                 (kernel, initrd, cmdline),
                 firmware.as_deref(),
@@ -7938,12 +7992,12 @@ mod tests {
     }
 
     use super::{
-        allowed_sources_describe, antispoof_describe, created_spec_of, fmt_vm_gpu, fmt_vm_status,
-        fmt_vm_uptime, looks_like_address, manifest, manifest_passthrough, normalize_vm_spec,
-        parse_disk_add, parse_ip_gateways, parse_proc_net_binds, ports_delta, ports_field,
-        resolve_vm_defaults, unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of,
-        ManifestDoc, VmSpec, EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, RECONCILED_VM_FIELDS,
-        VM_SPEC_FIELDS, VM_VIDEO_MODELS,
+        allowed_sources_describe, antispoof_describe, backend_for_image_firmware, created_spec_of,
+        fmt_vm_gpu, fmt_vm_status, fmt_vm_uptime, looks_like_address, manifest,
+        manifest_passthrough, normalize_vm_spec, parse_disk_add, parse_ip_gateways,
+        parse_proc_net_binds, ports_delta, ports_field, resolve_vm_defaults,
+        unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of, ManifestDoc, VmSpec,
+        EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, RECONCILED_VM_FIELDS, VM_SPEC_FIELDS, VM_VIDEO_MODELS,
     };
     use delonix_model::records::Status;
 
@@ -8112,6 +8166,73 @@ mod tests {
             super::image_boot_defaults(none, Some("/fw"), Some(&kept), &store).unwrap(),
             (None, None, None)
         );
+    }
+
+    fn bios_image() -> super::super::vmimage::VmImage {
+        let mut img = image_with_defaults(None, None, None);
+        img.name = "opnsense-26.1.2".into();
+        img.firmware = Some(super::super::vmimage::ImageFirmware::Bios);
+        img
+    }
+
+    #[test]
+    fn a_bios_image_with_no_backend_named_lands_on_libvirt() {
+        // ADR-0145 D1. Auto-detection picks Cloud Hypervisor on this host, and
+        // a BIOS disk loops in its UEFI firmware there (measured 2026-12-19).
+        let img = bios_image();
+        assert_eq!(
+            backend_for_image_firmware(None, None, Some(&img)).unwrap(),
+            Some("libvirt".to_string())
+        );
+    }
+
+    #[test]
+    fn a_bios_image_on_a_named_cloud_hypervisor_is_refused_by_name() {
+        let img = bios_image();
+        // By the caller (`--backend`, `backend:` in a manifest), under any of
+        // its spellings, and by the operator's standing choice.
+        for (backend, standing) in [
+            (Some("cloud-hypervisor"), None),
+            (Some("ch"), None),
+            (None, Some("cloud-hypervisor")),
+        ] {
+            let e = backend_for_image_firmware(backend.map(str::to_string), standing, Some(&img))
+                .expect_err("must refuse")
+                .to_string();
+            assert!(e.contains("'opnsense-26.1.2'"), "{e}");
+            assert!(e.contains("firmware: bios"), "{e}");
+            assert!(e.contains("--backend libvirt"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_bios_image_leaves_any_other_named_backend_alone() {
+        let img = bios_image();
+        assert_eq!(
+            backend_for_image_firmware(Some("libvirt".into()), None, Some(&img)).unwrap(),
+            Some("libvirt".to_string())
+        );
+        // A standing choice that is not Cloud Hypervisor still decides later,
+        // in the engine: nothing is forced over it.
+        assert_eq!(
+            backend_for_image_firmware(None, Some("proxmox"), Some(&img)).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn uefi_and_unknown_firmware_change_nothing() {
+        let mut img = image_with_defaults(None, None, None);
+        for fw in [None, Some(super::super::vmimage::ImageFirmware::Uefi)] {
+            img.firmware = fw;
+            for backend in [None, Some("cloud-hypervisor".to_string())] {
+                assert_eq!(
+                    backend_for_image_firmware(backend.clone(), None, Some(&img)).unwrap(),
+                    backend
+                );
+            }
+        }
+        assert_eq!(backend_for_image_firmware(None, None, None).unwrap(), None);
     }
 
     #[test]

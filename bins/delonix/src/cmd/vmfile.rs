@@ -1415,6 +1415,7 @@ pub(crate) fn build_parsed_with(
         built_by: Some(format!("delonix {}", env!("CARGO_PKG_VERSION"))),
         base_sha256: None,
         boot: direct.map(|d| d.boot),
+        firmware: None,
     };
     store.save(&img)?;
     println!("{tag}");
