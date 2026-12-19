@@ -76,6 +76,7 @@ can only shrink as the prose is fixed.
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 import subprocess
 import sys
@@ -166,6 +167,19 @@ DIRC = re.compile(
 MDLINK = re.compile(r"\[(?!\s*!)[^\]\n]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 
 
+# The symbol a citation names after the path: `.../lib.rs:cpu_quota_micros`.
+# `CITE` stops at the extension, so the path check alone cannot see a function
+# that MOVED to another crate while its old file stayed — the file still exists
+# and the stale citation passes. Measured 2026-12-18 on `b0b179033`: of the 905
+# citations carrying a symbol, 46 named something that is NOT in the file cited —
+# five VM knobs that moved from `delonix-vm` to the two VMM providers,
+# `socket_path` that moved to `delonix-pool-helper`, `dashstats.rs:collect` whose
+# file is gone, and two symbols (`NetworkProvider`, `ipv6_sdn_enabled`) that are
+# no longer anywhere in the tree. The same rot `DIRC` catches for directories,
+# one level deeper.
+SYMBOL = re.compile(r":([A-Za-z_][A-Za-z0-9_]*)")
+
+
 def collect() -> list[Path]:
     """The files whose citations this gate owns, in a stable order."""
     seen: list[Path] = []
@@ -193,6 +207,96 @@ def citations(files: list[Path]):
                     if m.group(1) not in seen_here:
                         seen_here.add(m.group(1))
                         yield rel, i, m.group(1)
+
+
+def symbol_citations(files: list[Path]):
+    """(file, line, cited path, symbol) for every `<path>:<symbol>` citation.
+
+    Separate from `citations()` on purpose, not folded into it: that generator
+    de-duplicates by PATH per line, which is what keeps the count in the ok line
+    honest, and one line citing the same file twice with two different symbols is
+    a real thing in the environment-variable tables. Only `CITE` is read here —
+    `GITHUB` is a URL and `DIRC` is a directory, neither of which carries a symbol.
+    """
+    for p in files:
+        rel = p.relative_to(ROOT).as_posix()
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for i, line in enumerate(text.splitlines(), 1):
+            for m in CITE.finditer(line):
+                # `.match(pos)` anchors at pos; `^` would not, outside MULTILINE.
+                sm = SYMBOL.match(line, m.end())
+                if sm:
+                    yield rel, i, m.group(1), sm.group(1)
+
+
+@functools.lru_cache(maxsize=None)
+def _text_of(path: str) -> str:
+    """The text of a cited file, read once.
+
+    The 905 symbol citations in today's documentation point at 114 distinct
+    files — `delonix-vm/src/lib.rs` alone, 158 KiB, is cited dozens of times —
+    so reading per citation re-read the same megabytes eight times over.
+    """
+    return Path(path).read_text(encoding="utf-8", errors="replace")
+
+
+def symbol_in_file(path: Path, symbol: str) -> bool:
+    """Whether `symbol` appears in `path` at all, as a whole word.
+
+    A word match, NOT a definition match. Demanding `fn <symbol>` would mean
+    teaching this gate Rust, Python, shell and YAML, and would then reject a
+    legitimate citation of a macro-generated or re-exported name. This is the
+    weakest check that still catches the one thing it is for: a symbol that is
+    not in the file the documentation sends the reader to.
+    """
+    if not path.is_file():
+        return True
+    body = _text_of(str(path))
+    return re.search(r"\b" + re.escape(symbol) + r"\b", body) is not None
+
+
+def where_the_symbols_live(symbols: set[str]) -> dict[str, str]:
+    """For each symbol, where it is under `crates/` or `bins/`, phrased as a hint.
+
+    ONE walk of the tree for all of them, not one per citation: asking the
+    question per citation took 47 s on the 46 this check first caught, which is
+    a gate nobody runs twice. A green run never calls this at all.
+
+    It counts before it names, because a bare name is not always a locator: of
+    those 46, one named `collect`, which is in 340 files. Pointing at the first
+    of them as though it were the answer is worse than saying nothing, so past a
+    handful the hint reports the breadth and leaves the reader to it.
+    """
+    pats = {s: re.compile(r"\b" + re.escape(s) + r"\b") for s in symbols}
+    hits: dict[str, list[str]] = {s: [] for s in symbols}
+    live = set(symbols)
+    for top in ("crates", "bins"):
+        for f in sorted((ROOT / top).rglob("*.rs")):
+            if not live:
+                break
+            body = f.read_text(encoding="utf-8", errors="replace")
+            rel = f.relative_to(ROOT).as_posix()
+            for s in tuple(live):
+                if pats[s].search(body):
+                    hits[s].append(rel)
+                    if len(hits[s]) > 5:
+                        live.discard(s)
+        if not live:
+            break
+
+    out: dict[str, str] = {}
+    for s in symbols:
+        h = hits[s]
+        if len(h) > 5:
+            out[s] = ("it is a common word — in more than 5 files under crates/ "
+                      "and bins/, so this cannot say which")
+        elif not h:
+            out[s] = "it is nowhere under crates/ or bins/"
+        elif len(h) == 1:
+            out[s] = f"it is in {h[0]}"
+        else:
+            out[s] = f"it is in {h[0]} and {len(h) - 1} other file(s)"
+    return out
 
 
 def links(files: list[Path]):
@@ -391,6 +495,20 @@ def main() -> int:
             continue
         orphans.append((rel, line, cited))
 
+    ghosts: list[tuple[str, int, str, str]] = []
+    nsym = 0
+    for rel, line, cited, sym in symbol_citations(files):
+        nsym += 1
+        if not (ROOT / cited).exists():
+            continue  # already an orphan; its PATH is the finding, not its symbol
+        if symbol_in_file(ROOT / cited, sym):
+            continue
+        key = (rel, f"{cited}:{sym}")
+        if key in allow:
+            used.add(key)
+            continue
+        ghosts.append((rel, line, cited, sym))
+
     dead: list[tuple[str, int, str]] = []
     nlinks = 0
     for rel, line, target in links(files):
@@ -407,6 +525,8 @@ def main() -> int:
     if args.suggest:
         for rel, _line, cited in orphans + dead:
             print(f"{rel}\t{cited}\t")
+        for rel, _line, cited, sym in ghosts:
+            print(f"{rel}\t{cited}:{sym}\t")
         return 0
 
     rc = 0
@@ -438,6 +558,27 @@ def main() -> int:
                 "where each file went.)",
                 file=sys.stderr,
             )
+        rc = 1
+
+    if ghosts:
+        print(
+            f"FAILURE: {len(ghosts)} citation(s) naming a symbol that is not in "
+            "the file cited:",
+            file=sys.stderr,
+        )
+        where = where_the_symbols_live({s for _r, _l, _c, s in ghosts})
+        for rel, line, cited, sym in ghosts:
+            print(f"  {rel}:{line}\t{cited}:{sym}  ({where[sym]})",
+                  file=sys.stderr)
+        print(
+            "  (the path check cannot see this one: a function that moves to "
+            "another crate leaves its\n   old file in place, so the citation "
+            "still resolves. Fix the path, or — if the symbol is\n   "
+            "deliberately named for something outside the tree — add "
+            "«<file>\\t<path>:<symbol>\\t<reason>»\n   to "
+            "scripts/docs_path_allow.tsv)",
+            file=sys.stderr,
+        )
         rc = 1
 
     if dead:
@@ -475,8 +616,9 @@ def main() -> int:
         paths = len({c for _r, _l, c in citations(files)})
         print(
             f"ok: the {total} source paths cited in the current documentation "
-            f"({paths} distinct) exist in the tree, and its {nlinks} relative "
-            f"links resolve ({len(allow)} declared exceptions)"
+            f"({paths} distinct) exist in the tree, the {nsym} of them that name "
+            f"a symbol name one the file holds, and its {nlinks} relative links "
+            f"resolve ({len(allow)} declared exceptions)"
         )
     return rc
 

@@ -58,6 +58,121 @@ def run(docs: dict[str, str], tree: tuple[str, ...] = (),
         )
 
 
+class ASymbolAfterThePath(unittest.TestCase):
+    """`<path>:<symbol>` — the path check alone cannot see a symbol that moved.
+
+    Measured 2026-12-18 on `b0b179033`: of the 905 citations carrying a symbol,
+    46 named something that is not in the file cited. Five of them were VM knobs
+    that moved from `delonix-vm` to the two VMM providers while
+    `delonix-vm/src/lib.rs` stayed behind, 3900 lines of it, so every stale row
+    in `environment-variables.md` resolved and passed.
+    """
+
+    VM = "crates/adapters/delonix-vm/src/lib.rs"
+    LIBVIRT = "crates/providers/delonix-provider-libvirt/src/lib.rs"
+
+    def test_a_symbol_that_moved_to_another_crate_fails(self):
+        r = run({
+            "docs/dev/environment-variables.md":
+                f"| `DELONIX_VM_CPU_QUOTA_CORES` | `{self.VM}:cpu_quota_micros` |\n",
+            self.VM: "fn something_else() {}\n",
+            self.LIBVIRT: "fn cpu_quota_micros(vcpus: u32) -> Option<u64> {}\n",
+        })
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"{self.VM}:cpu_quota_micros", r.stderr)
+        self.assertIn("docs/dev/environment-variables.md:1", r.stderr)
+
+    def test_it_says_which_crate_the_symbol_moved_to(self):
+        """A citation to fix is worth nothing without the address to fix it to."""
+        r = run({
+            "docs/dev/environment-variables.md": f"`{self.VM}:cpu_quota_micros`\n",
+            self.VM: "fn something_else() {}\n",
+            self.LIBVIRT: "fn cpu_quota_micros() {}\n",
+        })
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"it is in {self.LIBVIRT}", r.stderr)
+
+    def test_a_symbol_the_cited_file_holds_passes(self):
+        """The fixture that distinguishes: same file, same shape, right symbol.
+
+        Without this one, a check that failed every symbol citation would look
+        exactly as green as a check that works.
+        """
+        r = run({
+            "docs/dev/environment-variables.md":
+                f"`{self.LIBVIRT}:cpu_quota_micros`\n",
+            self.LIBVIRT: "fn cpu_quota_micros(vcpus: u32) -> Option<u64> {}\n",
+        })
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("name a symbol name one the file holds", r.stdout)
+
+    def test_a_symbol_nowhere_in_the_tree_says_so(self):
+        """`NetworkProvider` and `ipv6_sdn_enabled` were both of these."""
+        r = run({
+            "docs/dev/crates.md": f"`{self.VM}:NetworkProvider`\n",
+            self.VM: "fn something_else() {}\n",
+        })
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("nowhere under crates/ or bins/", r.stderr)
+
+    def test_a_common_word_does_not_pretend_to_be_located(self):
+        """One of the 46 named `collect`, which is in 340 files.
+
+        Naming the first of those as though it were the answer sends the reader
+        somewhere arbitrary, which is worse than admitting the name is too
+        common to locate.
+        """
+        holders = {f"crates/c{i}/src/lib.rs": "fn collect() {}\n" for i in range(7)}
+        r = run({
+            "docs/dev/crates.md":
+                "`crates/interfaces/delonix-mgmt/src/dashstats.rs:collect`\n",
+            "crates/interfaces/delonix-mgmt/src/dashstats.rs": "fn stats() {}\n",
+            **holders,
+        })
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("common word", r.stderr)
+
+    def test_an_exception_silences_one_symbol_and_not_the_file(self):
+        """The allow key carries the symbol, so the exception is that narrow."""
+        docs = {
+            "docs/dev/crates.md":
+                f"`{self.VM}:gone_on_purpose` and `{self.VM}:also_gone`\n",
+            self.VM: "fn something_else() {}\n",
+        }
+        allow = (f"docs/dev/crates.md\t{self.VM}:gone_on_purpose\t"
+                 "named for a thing outside the tree\n")
+        r = run(docs, allow=allow)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("gone_on_purpose", r.stderr)
+        self.assertIn("also_gone", r.stderr)
+
+    def test_both_symbols_on_one_line_are_checked(self):
+        """Why this does not ride on `citations()`.
+
+        That generator de-duplicates by PATH per line — deliberately, so the
+        count in the ok line stays honest — and the environment-variable tables
+        really do cite one file twice on one line with two different symbols.
+        """
+        r = run({
+            "docs/dev/environment-variables.md":
+                f"`{self.VM}:first_one` then `{self.VM}:second_one`\n",
+            self.VM: "fn first_one() {}\n",
+        })
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("first_one", r.stderr)
+        self.assertIn("second_one", r.stderr)
+
+    def test_suggest_emits_the_symbol_in_the_key(self):
+        """`--suggest` has to paste into the allow file as-is, symbol included."""
+        r = run(
+            {"docs/dev/crates.md": f"`{self.VM}:gone_on_purpose`\n",
+             self.VM: "fn something_else() {}\n"},
+            args=("--suggest",),
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"docs/dev/crates.md\t{self.VM}:gone_on_purpose\t", r.stdout)
+
+
 class TheBugsItWasWrittenFor(unittest.TestCase):
     def test_a_path_left_behind_by_a_git_mv_fails(self):
         """1325 citations survived the 2026-11-04 moves with every gate green."""
