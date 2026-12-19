@@ -388,6 +388,23 @@ D6 already requires that a collector being down never fails a request). With one
 starts arriving at the destinations without a rebuild. The `rust` template gains the OTLP exporter
 the others have. This is an amendment to ADR-0061 D6.
 
+**Which templates can export at all, measured** (2026-12-19). Seven of the thirteen declare an
+OpenTelemetry SDK in their dependency manifest — `django`, `fastapi`, `go`, `laravel`, `nestjs`,
+`nextjs` and `node` — carrying **nine** app services between them, the Django consumer and the
+Laravel worker included. That declared dependency is the right test of "can export", and it had to
+be measured to find out: looking for the variable's NAME in a template's source instead catches
+`rust`, whose `src/telemetry.rs` names `OTEL_EXPORTER_OTLP_ENDPOINT` in a comment while the crate
+has no exporter at all. Reading a name in a comment is not being able to export, so `rust` is out
+until it gains the exporter this decision asks for — and whatever gate wires the templates should
+fail the moment `rust` gains the dependency without the wiring. The five server templates
+(`nginx`, `httpd`, `haproxy`, `wordpress`, `odoo`) are out for good: they are third-party programs
+that never read an `OTEL_*` variable, and wiring one would be a comment pretending to be a feature.
+Each wired service must name **itself** in `OTEL_SERVICE_NAME`, not the project, or a destination
+cannot tell the web process from the worker.
+
+Still to come for D6: the `compose.yaml` wiring itself, the Kubernetes manifests, the Helm values,
+and the `rust` exporter.
+
 ### D7. A local telemetry environment in one command (owner's decision: Graylog's place)
 
 ```sh
@@ -555,5 +572,5 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 | 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
 | 3 | `telemetry status` and `telemetry probe` — **`status` is done**, and `probe` sends the canary and accounts for it per destination; what is left is the **read-back**, which needs the vantage-point decision above | a stopped destination turns red, and a restarted one green, without reading a log |
-| 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment | a fresh `init` project arrives at the destinations with no edit |
+| 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **scoped, not built**: the seven templates that declare an OpenTelemetry SDK and the nine app services in them are measured above, and so is why `rust` and the five server templates are out | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |
