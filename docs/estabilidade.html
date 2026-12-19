@@ -1099,7 +1099,7 @@ in <code>delonix volume</code>.</p>
   them and the step cache entries in <code>build-cache/</code> are internal state (read
   with <code>pipeline status -o json</code>, never from disk) — their shape may change
   while F4 (the release record) is built.
-* <strong><code>telemetry</code></strong> (<code>config</code>, <code>up</code>, <code>status</code>, <code>down</code>, ADR-0124 D2) — new group,
+* <strong><code>telemetry</code></strong> (<code>config</code>, <code>up</code>, <code>status</code>, <code>probe</code>, <code>down</code>, ADR-0124 D2) — new group,
   NOT stable. It renders a <code>kind: Telemetry</code> document into the configuration of
   one OpenTelemetry Collector (<code>config</code>), writes it under
   <code>$DELONIX_ROOT/telemetry/</code> and runs the collector on it as the container
@@ -1109,7 +1109,14 @@ in <code>delonix volume</code>.</p>
   in flight, read from the collector's own metrics page, which <code>up</code> publishes on
   <code>127.0.0.1:8888</code> — that port, the file, the <code>source.json</code> beside it and the
   container's name are internal state, read with <code>telemetry status -o json</code> and
-  never from disk or from the port directly. <code>telemetry send</code> and
+  never from disk or from the port directly. <code>probe</code> sends a canary with a
+  unique <code>delonix.canary</code> attribute through the running collector — one record
+  per signal the document carries, posted to the OTLP/HTTP port <code>up</code> publishes
+  on <code>127.0.0.1:4318</code> — and reports, per destination, whether the record left,
+  queued or was given up on. It does NOT read the canary back out of the
+  destination yet, and says so in its own output: that half of D5 is still to
+  come, so expect <code>probe</code> to grow a read-back and a destination that is green
+  only once its canary came back. <code>telemetry send</code> and
   <code>telemetry probe</code> are still to come, and the rendered file's shape may still
   change with them.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the

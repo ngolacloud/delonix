@@ -566,7 +566,7 @@ networkDefaults:
   them and the step cache entries in `build-cache/` are internal state (read
   with `pipeline status -o json`, never from disk) — their shape may change
   while F4 (the release record) is built.
-* **`telemetry`** (`config`, `up`, `status`, `down`, ADR-0124 D2) — new group,
+* **`telemetry`** (`config`, `up`, `status`, `probe`, `down`, ADR-0124 D2) — new group,
   NOT stable. It renders a `kind: Telemetry` document into the configuration of
   one OpenTelemetry Collector (`config`), writes it under
   `$DELONIX_ROOT/telemetry/` and runs the collector on it as the container
@@ -576,7 +576,14 @@ networkDefaults:
   in flight, read from the collector's own metrics page, which `up` publishes on
   `127.0.0.1:8888` — that port, the file, the `source.json` beside it and the
   container's name are internal state, read with `telemetry status -o json` and
-  never from disk or from the port directly. `telemetry send` and
+  never from disk or from the port directly. `probe` sends a canary with a
+  unique `delonix.canary` attribute through the running collector — one record
+  per signal the document carries, posted to the OTLP/HTTP port `up` publishes
+  on `127.0.0.1:4318` — and reports, per destination, whether the record left,
+  queued or was given up on. It does NOT read the canary back out of the
+  destination yet, and says so in its own output: that half of D5 is still to
+  come, so expect `probe` to grow a read-back and a destination that is green
+  only once its canary came back. `telemetry send` and
   `telemetry probe` are still to come, and the rendered file's shape may still
   change with them.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
