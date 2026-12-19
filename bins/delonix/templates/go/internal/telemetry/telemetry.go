@@ -8,6 +8,11 @@
 // connect lazily, and a collector that is down costs dropped batches, not
 // requests. OTEL_SDK_DISABLED=true turns everything off. Sampling and
 // batching follow OTEL_TRACES_SAMPLER / OTEL_BSP_* as the SDK reads them.
+//
+// Two attributes are the DEPLOYMENT's answer and not the build's: when
+// OTEL_SERVICE_NAME or OTEL_RESOURCE_ATTRIBUTES names service.name or
+// deployment.environment.name, that name wins and this package adds nothing for
+// it (newResource). SERVICE_NAME and APP_ENV are only the fallback.
 package telemetry
 
 import (
@@ -43,14 +48,7 @@ func Setup(ctx context.Context, getenv func(string) string, log *slog.Logger, se
 	if strings.EqualFold(getenv("OTEL_SDK_DISABLED"), "true") {
 		return func(context.Context) error { return nil }, nil
 	}
-	res, err := resource.New(ctx,
-		resource.WithFromEnv(),
-		resource.WithAttributes(
-			attribute.String("service.name", service),
-			attribute.String("service.version", version),
-			attribute.String("deployment.environment.name", env),
-		),
-	)
+	res, err := newResource(ctx, getenv, service, version, env)
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +86,43 @@ func Setup(ctx context.Context, getenv func(string) string, log *slog.Logger, se
 		}
 		return errors.Join(errs...)
 	}, nil
+}
+
+// newResource is the resource every exported span and metric carries: what the
+// environment says (WithFromEnv runs the SDK's own OTEL_RESOURCE_ATTRIBUTES /
+// OTEL_SERVICE_NAME reader) plus this process's fallbacks for what it does not
+// say.
+//
+// The order matters and was measured: in resource.New the LATER option wins, so
+// passing service.name and deployment.environment.name unconditionally made the
+// code's values override the deployment's. That turned values-staging.yaml —
+// whose whole job is to say deployment.environment.name=staging — into a file
+// with no effect, and put staging's spans in production's bucket. APP_ENV is the
+// framework's MODE (debug off, real settings) and stays production in every
+// environment; which environment is REPORTING is a different axis, and only the
+// deployment knows it.
+func newResource(ctx context.Context, getenv func(string) string, service, version, env string) (*resource.Resource, error) {
+	attrs := []attribute.KeyValue{attribute.String("service.version", version)}
+	if !attributeFromEnv(getenv, "deployment.environment.name") {
+		attrs = append(attrs, attribute.String("deployment.environment.name", env))
+	}
+	if getenv("OTEL_SERVICE_NAME") == "" && !attributeFromEnv(getenv, "service.name") {
+		attrs = append(attrs, attribute.String("service.name", service))
+	}
+	return resource.New(ctx,
+		resource.WithFromEnv(),
+		resource.WithAttributes(attrs...),
+	)
+}
+
+// attributeFromEnv: does OTEL_RESOURCE_ATTRIBUTES already carry key?
+func attributeFromEnv(getenv func(string) string, key string) bool {
+	for _, pair := range strings.Split(getenv("OTEL_RESOURCE_ATTRIBUTES"), ",") {
+		if k, _, ok := strings.Cut(pair, "="); ok && strings.TrimSpace(k) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // exporting: is an OTLP endpoint configured for this signal?
