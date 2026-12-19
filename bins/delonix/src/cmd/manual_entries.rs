@@ -3107,6 +3107,27 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["pipeline import", "pipeline run", "pipeline status", "pipeline suspend"],
     },
     Entry {
+        path: "appliance",
+        group: "Lifecycle",
+        examples: &[
+            ("a product, up and ready to use, in one word", "delonix appliance --image glpi"),
+            ("under a name of your own", "delonix appliance --image glpi --name itsm"),
+            ("one version, or one build", "delonix appliance --image glpi:11.0.9"),
+            ("what it would do, without pulling or creating anything", "delonix appliance --image wazuh --dry-run"),
+            ("reach it from another machine instead of this one's loopback", "delonix appliance --image glpi --publish 0.0.0.0:8080:80"),
+        ],
+        see_also: &["appliance ls", "vm create", "vm image pull", "vm ls"],
+    },
+    Entry {
+        path: "appliance ls",
+        group: "Inspect",
+        examples: &[
+            ("what is published: product, version, size, and whether it is already here", "delonix appliance ls"),
+            ("a repository of your own", "delonix appliance ls --source ghcr.io/acme/appliances"),
+        ],
+        see_also: &["appliance", "vm image ls-remote", "vm image ls"],
+    },
+    Entry {
         path: "telemetry",
         group: "Declarative",
         examples: &[

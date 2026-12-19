@@ -265,7 +265,7 @@ help for every command, the Kinds and their fields, and a cheatsheet.
 
    * - Commands
      - Area
-   * - ``container`` · ``run`` · ``create`` · ``ps`` · ``start`` · ``stop`` · ``restart`` · ``rm`` · ``exec`` · ``logs`` · ``kill`` · ``attach`` · ``stats`` · ``cp`` · ``port`` · ``pause`` · ``unpause`` · ``top`` · ``rename`` · ``pod`` · ``oci-runtime`` · ``vm`` · ``systemcontainer`` · ``workload``
+   * - ``container`` · ``run`` · ``create`` · ``ps`` · ``start`` · ``stop`` · ``restart`` · ``rm`` · ``exec`` · ``logs`` · ``kill`` · ``attach`` · ``stats`` · ``cp`` · ``port`` · ``pause`` · ``unpause`` · ``top`` · ``rename`` · ``pod`` · ``oci-runtime`` · ``vm`` · ``appliance`` · ``systemcontainer`` · ``workload``
      - Workloads
    * - ``pull`` · ``images`` · ``rmi`` · ``tag`` · ``save`` · ``load`` · ``push`` · ``commit`` · ``history`` · ``untag`` · ``export`` · ``import`` · ``search`` · ``login`` · ``logout`` · ``image`` · ``build`` · ``secret`` · ``builder``
      - Artifacts

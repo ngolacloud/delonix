@@ -7208,6 +7208,16 @@ fn describe_one(
     d.sub("Overlay", &vm.overlay);
     // REAL on-disk size of the overlay (what the VM wrote on top of the base).
     d.sub_opt("Overlay size", file_size(&vm.overlay).map(output::fmt_size));
+    // WHERE the base came from, for a VM `delonix appliance` booted: the
+    // product and the exact build, as the record kept it (ADR-0144 D1). The
+    // base path above names the store entry, which a re-pull can rewrite; the
+    // digest is the immutable name of the build this VM actually booted.
+    d.sub_opt(
+        "Appliance",
+        vm.annotations
+            .get(super::appliance::ANNOTATION)
+            .map(String::as_str),
+    );
 
     d.section(k::NETWORK);
     d.sub(k::NETWORK, describe_network(vm));

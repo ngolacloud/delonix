@@ -1,0 +1,1702 @@
+//! `delonix appliance` — a thin verb over `vm create` (ADR-0144 D1–D4).
+//!
+//! It resolves a product by its short name, preflights, pulls by digest,
+//! creates through `vm create`'s own handler and prints what the run measured.
+//! **It holds no table of products.** Everything it knows about one is read
+//! from that image's manifest: the run contract of ADR-0145 D2
+//! ([`super::appliance_contract`]) and the firmware key of ADR-0145 D1. A new
+//! appliance, or a new revision of one, reaches every installed `delonix`
+//! through a registry push and no release of this binary.
+//!
+//! # What this slice does NOT do
+//!
+//! The wait for the product's own `ready` is phase P4. Here a `--wait` is
+//! `vm create`'s: it returns when the GUEST answers, and the summary says in
+//! so many words that the product itself was not checked. Saying "ready"
+//! about a first boot still making certificates is the exact failure ADR-0144
+//! was written against, so this slice does not say it.
+//!
+//! The login is printed as the contract states it, and nothing is filled in or
+//! read out of the guest — that is ADR-0146 (P5).
+
+use delonix_model::{Error, Result};
+
+use super::appliance_contract::{parse_ports, Contract};
+use super::output::fmt_size;
+use super::util::state_root;
+use super::vmimage::{ImageFirmware, VmImage, VmImageStore};
+
+/// The repository the products live in. Not a table OF products: the key of
+/// the one repository whose tag list IS the catalogue (ADR-0147 D1 — ghcr does
+/// not list repositories anonymously, so one repository per family is what
+/// makes `appliance ls` possible without a login).
+const APPLIANCES: &str = "appliances";
+
+#[derive(Debug, clap::Subcommand)]
+pub enum ApplianceCmd {
+    /// One row per product of the official repository, read from the manifests.
+    Ls {
+        /// Read a repository of your own instead of the official one.
+        #[arg(long, value_name = "REPOSITORY")]
+        source: Option<String>,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// The reference a person writes, and the tag it names
+// ---------------------------------------------------------------------------
+
+/// What `--image` was asked for, taken apart without asking the registry
+/// anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// A full reference (`ghcr.io/…:tag`, or `…@sha256:…`), taken as is (D1).
+    Reference(String),
+    /// A product of the official repository, with the version the caller
+    /// pinned, if any.
+    Product {
+        product: String,
+        version: Option<String>,
+    },
+    /// `glpi@sha256:…`: one build of a product, pinned (ADR-0147 D1).
+    Digest { product: String, digest: String },
+}
+
+/// Takes `--image` apart. A `/` means the caller named a repository, and then
+/// nothing here applies to it: that is the rule `vm image pull` already
+/// follows ([`super::vmimage::resolve_official_ref_local`]), and the gain of
+/// repeating it is that `--image ghcr.io/me/mine:v1` keeps working.
+pub(crate) fn asked_for(image: &str) -> std::result::Result<Asked, String> {
+    if image.contains('/') {
+        return Ok(Asked::Reference(image.to_string()));
+    }
+    if let Some((product, digest)) = image.split_once('@') {
+        if product.is_empty() || !digest.starts_with("sha256:") || digest.len() != 71 {
+            return Err(format!(
+                "'{image}': a pinned build is <product>@sha256:<64 hex digits>"
+            ));
+        }
+        if !digest["sha256:".len()..]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit())
+        {
+            return Err(format!("'{image}': the digest is not hexadecimal"));
+        }
+        return Ok(Asked::Digest {
+            product: product.to_string(),
+            digest: digest.to_string(),
+        });
+    }
+    let (product, version) = match image.split_once(':') {
+        Some((p, v)) => (p, Some(v.to_string())),
+        None => (image, None),
+    };
+    if product.is_empty() {
+        return Err(format!("'{image}': no product name before the ':'"));
+    }
+    Ok(Asked::Product {
+        product: product.to_string(),
+        version,
+    })
+}
+
+/// The version part of `<product>-<version>`, or `None` when the rest of the
+/// tag is not a version at all.
+///
+/// This is what keeps `proxmox` from resolving to `proxmox-ve-9.2`: the
+/// remainder `ve-9.2` does not begin with a digit, so that tag is not a build
+/// of a product called `proxmox`. Four of the eleven published products share
+/// the `proxmox-` prefix (ADR-0147 D4), so a prefix match alone would pick one
+/// of them for a name no product has.
+fn version_of<'a>(tag: &'a str, product: &str) -> Option<&'a str> {
+    let rest = tag.strip_prefix(product)?.strip_prefix('-')?;
+    let mut chars = rest.chars();
+    // A version starts with a digit. Everything after it is what the contract
+    // itself allows in a `version` (letters, digits and `. _ + -`), which is
+    // what lets a legacy `-rN` build tag still resolve.
+    chars.next().filter(char::is_ascii_digit)?;
+    rest.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+        .then_some(rest)
+}
+
+/// Which tag of the repository a product (and maybe a version) names.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Pick {
+    One(String),
+    /// No tag is a build of that product. The products the repository does
+    /// hold are named, so the message can list them.
+    NoSuchProduct(Vec<String>),
+    /// The product exists, but not at that version. The tag it does have is
+    /// named: with one tag per product (ADR-0147 D2) there is exactly one.
+    NoSuchVersion {
+        have: Vec<String>,
+    },
+    /// More than one tag is a build of this product. One tag per product is
+    /// ADR-0147 D2's rule for the official repository, and a repository that
+    /// breaks it is reported rather than guessed at.
+    Several(Vec<String>),
+}
+
+/// Resolves a product, and a version if one was pinned, against a tag list.
+///
+/// **Pure**, and the one place the spelling of ADR-0147 D1 is applied: what a
+/// person writes is `glpi:11.0.9`, what the registry stores is `glpi-11.0.9`.
+pub(crate) fn pick_tag(tags: &[String], product: &str, version: Option<&str>) -> Pick {
+    let mine: Vec<&String> = tags
+        .iter()
+        .filter(|t| version_of(t, product).is_some())
+        .collect();
+    if mine.is_empty() {
+        return Pick::NoSuchProduct(products_in(tags));
+    }
+    match version {
+        None => match mine.as_slice() {
+            [one] => Pick::One((*one).clone()),
+            several => Pick::Several(several.iter().map(|t| (*t).to_string()).collect()),
+        },
+        Some(want) => match mine.iter().find(|t| version_of(t, product) == Some(want)) {
+            Some(t) => Pick::One((*t).clone()),
+            None => Pick::NoSuchVersion {
+                have: mine.iter().map(|t| (*t).to_string()).collect(),
+            },
+        },
+    }
+}
+
+/// The product names a tag list holds, each once, in order.
+///
+/// A tag is `<product>-<version>`, and the split is at the LAST `-` that a
+/// version follows — `proxmox-backup-server-4.2` is the product
+/// `proxmox-backup-server` at `4.2`, not `proxmox` at `backup-server-4.2`.
+pub(crate) fn products_in(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        let Some((product, _)) = tag.rsplit_once('-') else {
+            continue;
+        };
+        if version_of(tag, product).is_none() {
+            continue;
+        }
+        if !out.iter().any(|p| p == product) {
+            out.push(product.to_string());
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Preflight: every refusal that can be made BEFORE a byte is downloaded (D2.2)
+// ---------------------------------------------------------------------------
+
+/// What the preflight found. A refusal stops the run before the pull; a
+/// warning is printed and the run goes on.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Finding {
+    Refuse(String),
+    Warn(String),
+}
+
+/// What the host and the manifest say, as numbers. Taken as an argument so the
+/// decision is a pure function of them: a 10 GiB download is never the way a
+/// person learns that it does not fit, and the test for that must not need a
+/// full disk.
+#[derive(Debug, Clone)]
+pub(crate) struct Host {
+    /// Free bytes on the filesystem holding the image store.
+    pub(crate) store_free: Option<u64>,
+    /// `MemAvailable`, in bytes.
+    pub(crate) mem_available: Option<u64>,
+}
+
+/// Everything the preflight judges, decided from the manifest and the host
+/// alone. **Pure.**
+///
+/// `download` is what the pull will fetch, and is `None` when the image is
+/// already in the store — there is then no download to refuse.
+pub(crate) fn preflight(
+    host: &Host,
+    download: Option<u64>,
+    memory_bytes: Option<u64>,
+    firmware: Option<ImageFirmware>,
+    backend: Option<&str>,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    // The disk, first and as a REFUSAL: it is the only one of these that is
+    // certain to make the run fail, and the whole point of judging it here is
+    // that the failure would otherwise arrive at the end of a long download.
+    if let (Some(free), Some(want)) = (host.store_free, download) {
+        if free < want {
+            out.push(Finding::Refuse(format!(
+                "the image store has {} free and the download is {}",
+                fmt_size(free),
+                fmt_size(want)
+            )));
+        }
+    }
+    // Memory is a WARNING, not a refusal: `MemAvailable` moves between this
+    // check and the boot, the guest may be fine with less than its default,
+    // and refusing on it would make an appliance unstartable on a busy host
+    // that would in fact have run it.
+    if let (Some(avail), Some(want)) = (host.mem_available, memory_bytes) {
+        if avail < want {
+            out.push(Finding::Warn(format!(
+                "the image asks for {} and the host has {} available",
+                fmt_size(want),
+                fmt_size(avail)
+            )));
+        }
+    }
+    if let Some(why) = firmware_refusal(firmware, backend) {
+        out.push(Finding::Refuse(why));
+    }
+    out
+}
+
+/// A backend that cannot boot the image's firmware, refused by name.
+///
+/// The same decision `vm create` makes in `backend_for_image_firmware`
+/// (ADR-0145 D1) — made HERE as well, and deliberately: `vm create` sees the
+/// firmware key only once the image is in the store, so on its own it refuses
+/// a 2 GiB download's worth of minutes too late. Only `bios` decides anything:
+/// a `uefi` image and an image with no key change nothing, because either
+/// backend boots a disk that carries both.
+pub(crate) fn firmware_refusal(
+    firmware: Option<ImageFirmware>,
+    backend: Option<&str>,
+) -> Option<String> {
+    if firmware != Some(ImageFirmware::Bios) {
+        return None;
+    }
+    let named = backend?;
+    let canonical = delonix_vm::valid_backend_name(named).unwrap_or(named);
+    (canonical == "cloud-hypervisor").then(|| {
+        "this image boots only through BIOS (io.delonix.vmimage.firmware: bios) and \
+         Cloud Hypervisor boots only through UEFI, so it would never boot there — \
+         name no backend and it lands on libvirt, or write --backend libvirt"
+            .to_string()
+    })
+}
+
+/// The backend the run will use when the caller named none: libvirt for a BIOS
+/// image, and otherwise whatever `vm create` would have picked (`None`).
+pub(crate) fn backend_for(firmware: Option<ImageFirmware>, asked: Option<&str>) -> Option<String> {
+    match asked {
+        Some(b) => Some(b.to_string()),
+        None if firmware == Some(ImageFirmware::Bios) => Some("libvirt".to_string()),
+        None => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// How the host reaches the product (A3)
+// ---------------------------------------------------------------------------
+
+/// The host port a guest port is published on, or `None` when a hundred
+/// candidates in a row are all held.
+///
+/// The first candidate is the guest's own number when it is unprivileged, and
+/// otherwise that number plus 8000 — which is not invented here: it is what
+/// `vm_publish`'s own refusal already tells a person to type when they ask for
+/// a privileged port (`asked.retry(port + 8000, …)`), so a glpi on 443 is
+/// reached at 8443, the number the ADR's own example prints.
+pub(crate) fn host_port_for(guest: u16, free: &dyn Fn(u16) -> bool) -> Option<u16> {
+    let first = if guest >= 1024 { guest } else { guest + 8000 };
+    (0..100u16)
+        .filter_map(|n| first.checked_add(n))
+        .find(|p| free(*p))
+}
+
+/// What one run publishes, and what it leaves for the person to publish
+/// themselves.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Publish {
+    /// `127.0.0.1:8443:443/tcp` specs for `vm create --publish`.
+    pub(crate) specs: Vec<String>,
+    /// `(name, guest port)` of every port NOT published, so the summary can
+    /// print the `vm update --publish-add` line for them.
+    pub(crate) left: Vec<(String, u16)>,
+    /// The host port the URL is built on.
+    pub(crate) url_port: Option<u16>,
+}
+
+/// Only the UI port, on loopback (A3). The other declared ports are listed,
+/// not published: for wazuh they are agent and API ports on a loopback the
+/// agents that need them cannot reach anyway.
+///
+/// **Pure** in everything but `free`, which is the one question only the host
+/// can answer.
+pub(crate) fn publish_plan(ports: &str, free: &dyn Fn(u16) -> bool) -> Publish {
+    let declared = parse_ports(ports).unwrap_or_default();
+    let mut out = Publish {
+        specs: Vec::new(),
+        left: Vec::new(),
+        url_port: None,
+    };
+    for (i, (name, port, proto)) in declared.iter().enumerate() {
+        match (i, host_port_for(*port, free)) {
+            (0, Some(host)) => {
+                out.specs.push(format!("127.0.0.1:{host}:{port}/{proto}"));
+                out.url_port = Some(host);
+            }
+            _ => out.left.push((name.clone(), *port)),
+        }
+    }
+    out
+}
+
+/// The URL the summary prints: the scheme comes from the contract's own
+/// `ready` check, which is the only place the image says whether its UI speaks
+/// http or https. Without a `ready` key there is nothing to go on, and the
+/// summary prints the address without inventing a scheme.
+pub(crate) fn url_for(ready: Option<&str>, host_port: u16) -> Option<String> {
+    let scheme = match ready?.split(':').next()? {
+        "https" => "https",
+        "http" => "http",
+        _ => return None,
+    };
+    let path = ready?.splitn(3, ':').nth(2).unwrap_or("/");
+    Some(format!("{scheme}://127.0.0.1:{host_port}{path}"))
+}
+
+// ---------------------------------------------------------------------------
+// What the VM remembers, and what a re-run does with it (D1, D3)
+// ---------------------------------------------------------------------------
+
+/// `delonix.io/appliance` on the VM record: `<product>@<digest>` (D1). It is
+/// what makes a re-run decidable — the same name with a DIFFERENT image has to
+/// be refused, and the only honest way to know is to have written down what
+/// the VM was booted from.
+pub(crate) const ANNOTATION: &str = "delonix.io/appliance";
+
+/// What a re-run of the same `--name` may do.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Rerun {
+    /// No VM of that name: create it.
+    Create,
+    /// The same product, the same digest: `vm create`'s own auto-recover
+    /// starts it if it is stopped, and the summary is printed again (D3).
+    Same,
+    /// The same product at another build. Allowed, and SAID: a person who
+    /// re-runs after a rebuild gets the VM they have, not a surprise upgrade,
+    /// because `vm create` auto-recovers the existing disk.
+    OtherDigest { was: String },
+    /// Another product entirely. Refused, naming both (D3).
+    OtherProduct { was: String },
+}
+
+/// What the annotation of an existing VM allows. **Pure.**
+///
+/// `recorded` is the annotation as the record holds it, `None` for a VM that
+/// is not an appliance at all — which is still a refusal, because the name is
+/// taken by something this verb did not create and must not adopt.
+pub(crate) fn rerun(recorded: Option<&str>, product: &str, digest: &str) -> Rerun {
+    let Some(was) = recorded else {
+        return Rerun::Create;
+    };
+    let (was_product, was_digest) = match was.split_once('@') {
+        Some(pair) => pair,
+        None => (was, ""),
+    };
+    if was_product != product {
+        Rerun::OtherProduct {
+            was: was_product.to_string(),
+        }
+    } else if was_digest != digest {
+        Rerun::OtherDigest {
+            was: was_digest.to_string(),
+        }
+    } else {
+        Rerun::Same
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The summary (D2.6)
+// ---------------------------------------------------------------------------
+
+/// Everything one run measured, so the summary is a function of it.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Measured {
+    pub(crate) url: Option<String>,
+    pub(crate) guest_ip: Option<String>,
+    pub(crate) login: Option<String>,
+    pub(crate) vm: String,
+    /// `(name, guest port)` of each declared port left unpublished.
+    pub(crate) left: Vec<(String, u16)>,
+    /// Whether the image declares a `ready` check at all. The note the
+    /// summary prints is NOT the same sentence in the two cases, and saying
+    /// "declares no ready check" about an image that declares one is exactly
+    /// the claim this verb exists to stop making: measured on 2026-12-19,
+    /// glpi declares `http:web:/`, and the first draft of this summary told
+    /// the reader it declared none.
+    pub(crate) declares_ready: bool,
+    /// `true` while the product's own check is not waited for. Phase P4 is
+    /// what makes this `false`.
+    pub(crate) product_unchecked: bool,
+}
+
+/// The summary's lines. **Pure**, and it leaves a field with nothing to say
+/// OUT rather than printing it as `-` (D2.6): a `-` in a login column is read
+/// as "there is no login", and on these images there always is one.
+pub(crate) fn summary_lines(m: &Measured) -> Vec<String> {
+    // One row builder, so the columns line up by FORMATTING and not by runs of
+    // spaces inside the literals (`architecture.rs`'s
+    // `no_message_carries_the_indentation_of_its_source_line`, which this
+    // summary tripped on its first run).
+    let row = |label: &str, value: &str| format!("  {label:<8} {value}");
+    let mut out = Vec::new();
+    match (&m.url, &m.guest_ip) {
+        (Some(url), _) => out.push(row("url", url)),
+        (None, Some(ip)) => out.push(row("address", ip)),
+        (None, None) => {}
+    }
+    if let Some(login) = &m.login {
+        out.push(row("login", login));
+    }
+    out.push(row("console", &format!("delonix vm console {}", m.vm)));
+    for (name, port) in &m.left {
+        out.push(row(
+            name,
+            &format!("delonix vm update {} --publish-add {port}:{port}", m.vm),
+        ));
+    }
+    if m.product_unchecked {
+        out.push(String::new());
+        out.push(
+            match m.declares_ready {
+                // The image HAS a check and this slice does not run it yet.
+                // Phase P4 is the one that deletes this line.
+                true => super::po::t(
+                    "note: the guest answered, but the product itself was not checked — waiting for the image's own ready check is not built yet",
+                ),
+                false => super::po::t(
+                    "note: the guest answered, but the product itself was not checked — this image declares no ready check",
+                ),
+            }
+            .to_string(),
+        );
+    }
+    out
+}
+
+/// How the contract's `login` reads in the summary. The password is NEVER
+/// printed, only where it is: `file:/…` and `generated:/…` name a path inside
+/// the guest, and a `build-default` is the one case where the value IS the
+/// secret, so it is named as a default rather than shown (ADR-0146).
+pub(crate) fn login_line(login: &str) -> Option<String> {
+    let (user, password) = login.split_once(';')?;
+    let user = user.strip_prefix("user=")?;
+    let (kind, value) = password.strip_prefix("password=")?.split_once(':')?;
+    // Through the catalogue, one key per sentence: these are sentences, not
+    // labels, and a sentence assembled in Rust can never be translated.
+    Some(match kind {
+        "file" => super::po::tf(
+            "{user}  (password in {path} on the guest)",
+            &[("user", user), ("path", value)],
+        ),
+        "generated" => super::po::tf(
+            "{user}  (made on first boot, in {path} on the guest)",
+            &[("user", user), ("path", value)],
+        ),
+        "build-default" => super::po::tf(
+            "{user}  (a build default, the same on every VM of this image)",
+            &[("user", user)],
+        ),
+        _ => return None,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The flags, and the run
+// ---------------------------------------------------------------------------
+
+/// The appliance's own flags. Everything else a person writes is `vm create`'s
+/// and is passed through unchanged (D1) — this struct does not restate them,
+/// so a flag added to `vm create` needs no change here.
+#[derive(Debug, clap::Args)]
+pub struct ApplianceArgs {
+    /// The product: `glpi`, `glpi:11.0.9`, `glpi@sha256:…`, or a full
+    /// reference of your own. `delonix appliance ls` lists them.
+    #[arg(long, value_name = "PRODUCT")]
+    pub image: Option<String>,
+    /// Name of the VM (default: the product's own name).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Print the digest, the preflight's numbers and the `vm create` this
+    /// amounts to. Pulls nothing and creates nothing.
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
+    /// Publish nothing: the summary then gives the guest's own address.
+    #[arg(long = "no-publish", conflicts_with = "publish")]
+    pub no_publish: bool,
+    /// Publish exactly these instead of the UI port, `vm create --publish`'s
+    /// own spelling (repeatable).
+    #[arg(long = "publish", short = 'p', value_name = "SPEC")]
+    pub publish: Vec<String>,
+    /// Refuse an image not signed by this key, as `vm image pull --verify`
+    /// does (A5).
+    #[arg(long, value_name = "KEY")]
+    pub verify: Option<std::path::PathBuf>,
+    /// vCPUs (default: the image's own).
+    #[arg(long)]
+    pub vcpus: Option<u32>,
+    /// Memory (default: the image's own).
+    #[arg(long)]
+    pub memory: Option<String>,
+    /// Disk size, whole GiB (default: the image's own).
+    #[arg(long = "disk-size")]
+    pub disk_size_gib: Option<u32>,
+    /// `cloud-hypervisor`|`libvirt` (default: what the image's firmware can
+    /// boot on).
+    #[arg(long)]
+    pub backend: Option<String>,
+    /// Ingress network for the tap.
+    #[arg(long, default_value = "ingress")]
+    pub network: String,
+    /// Isolation namespace.
+    #[arg(long)]
+    pub namespace: Option<String>,
+    /// libvirt only: `user`|`nat`|`bridge`.
+    #[arg(long = "net-mode")]
+    pub net_mode: Option<String>,
+    /// Bridge name (net-mode=bridge) or libvirt network (nat).
+    #[arg(long)]
+    pub bridge: Option<String>,
+    /// Static IP (libvirt nat mode).
+    #[arg(long)]
+    pub ip: Option<String>,
+    /// Authorized public SSH key, repeatable.
+    #[arg(long = "ssh-key")]
+    pub ssh_keys: Vec<String>,
+    /// Seconds to wait for the guest to answer (default 120).
+    #[arg(long = "boot-timeout", default_value_t = 120)]
+    pub boot_timeout: u64,
+    /// Throwaway VM: destroy it as soon as it is stopped.
+    #[arg(long = "rm")]
+    pub rm: bool,
+}
+
+pub fn run(args: ApplianceArgs, action: Option<ApplianceCmd>) -> Result<()> {
+    match action {
+        Some(ApplianceCmd::Ls { source }) => cmd_ls(source.as_deref()),
+        None => cmd_up(args),
+    }
+}
+
+/// The repository the official appliances live in.
+fn official_source(source: Option<&str>) -> Result<String> {
+    match source {
+        Some(s) => Ok(s.to_string()),
+        None => super::vmimage::resolve_official_ref_local(APPLIANCES).ok_or_else(|| {
+            Error::Invalid(super::po::t("no official appliance repository is configured").into())
+        }),
+    }
+}
+
+/// What a REMOTE manifest says about its image, read through the pull's own
+/// reader ([`super::vmimage::apply_pulled_annotations`]) rather than by
+/// picking annotations apart here. One reader means `appliance` cannot drift
+/// from what `vm image pull` would have recorded — including the rule that a
+/// malformed key is dropped and the rest kept.
+fn remote_image(a: &std::collections::BTreeMap<String, String>) -> VmImage {
+    super::vmimage::apply_pulled_annotations(VmImage::default(), a)
+}
+
+/// `appliance ls` (D4): one row per product, read from the manifests. **No
+/// product is named in this code** — the rows are whatever the repository
+/// holds.
+fn cmd_ls(source: Option<&str>) -> Result<()> {
+    let source = official_source(source)?;
+    let root = state_root();
+    let mut tags = delonix_oci::registry::list_remote_tags(&root, &source)?;
+    tags.sort();
+    let store = VmImageStore::open(&root)?;
+    let local = store.list().unwrap_or_default();
+    let mut t = super::output::Table::new(&[
+        "PRODUCT",
+        "VERSION",
+        "TITLE",
+        "CLOUD-INIT",
+        "VCPU",
+        "MEMORY",
+        "FIRMWARE",
+        "READY",
+        "SIZE",
+        "IN STORE",
+    ]);
+    let dash = || "-".to_string();
+    for tag in &tags {
+        let Ok(a) = delonix_oci::registry::describe_remote_artifact(&root, &source, tag) else {
+            // A tag whose manifest cannot be read still gets its row: a
+            // listing that hides a product because one HTTP call failed would
+            // be worse than one that admits it does not know. The same rule
+            // `vm image ls-remote` follows.
+            let mut row = vec![tag.clone()];
+            row.extend(std::iter::repeat_with(dash).take(9));
+            t.row(row);
+            continue;
+        };
+        let img = remote_image(&a.annotations);
+        let c = img.appliance.as_ref();
+        t.row(vec![
+            c.map(|c| c.product.clone()).unwrap_or_else(|| tag.clone()),
+            c.and_then(|c| c.version.clone()).unwrap_or_else(dash),
+            c.and_then(|c| c.title.clone()).unwrap_or_else(dash),
+            match img.cloud_init {
+                Some(true) => "yes".into(),
+                Some(false) => "no".into(),
+                None => dash(),
+            },
+            img.default_vcpus
+                .map(|v| v.to_string())
+                .unwrap_or_else(dash),
+            img.default_memory.clone().unwrap_or_else(dash),
+            img.firmware
+                .map(|f| f.as_str().to_string())
+                .unwrap_or_else(dash),
+            match c.and_then(|c| c.ready.as_deref()) {
+                Some(_) => "yes".into(),
+                None => "no".into(),
+            },
+            fmt_size(a.size),
+            match local.iter().any(|i| i.digest == a.digest) {
+                true => "yes".into(),
+                false => "no".into(),
+            },
+        ]);
+    }
+    t.print();
+    Ok(())
+}
+
+/// One manifest, read once.
+///
+/// `vm image ls-remote`'s own reader asks for the manifest and then asks again
+/// for the blobs; here the question is asked once, because a resolve that
+/// takes two round trips can see a tag move between them — which is the exact
+/// thing pinning by digest exists to prevent.
+///
+/// The TWO digests are kept apart on purpose, because they answer different
+/// questions. `pinned` names the manifest, and is what the pull is made from
+/// and what the VM records (ADR-0147 D1: "the digest is the immutable name of
+/// a build"). `disk` is the first layer's, which is the sha256 of the qcow2
+/// itself and so is what a local [`VmImage::digest`] can be compared against.
+struct Look {
+    /// The reference pinned to the manifest's digest: `<repo>@sha256:…`.
+    pinned: String,
+    manifest_digest: String,
+    disk_digest: String,
+    /// Bytes a pull fetches: every layer of a layered image, the disk alone
+    /// for a single-layer one — the same sum `describe_remote_artifact` makes.
+    size: u64,
+    image: VmImage,
+}
+
+fn look(root: &std::path::Path, reference: &str) -> Result<Look> {
+    let s = delonix_oci::registry::open_artifact(root, reference)?;
+    let first = s.layers.first().ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "'{reference}' has no layers: it is not a VM image",
+            &[("reference", reference)],
+        ))
+    })?;
+    let layered = s
+        .artifact_type
+        .as_deref()
+        .is_some_and(|t| t == super::vmimage::VM_IMAGE_V2_ARTIFACT_TYPE);
+    Ok(Look {
+        pinned: s.pinned.clone(),
+        manifest_digest: s.manifest_digest.clone(),
+        disk_digest: first.digest.clone(),
+        size: match layered {
+            true => s.layers.iter().map(|l| l.size).sum(),
+            false => first.size,
+        },
+        image: remote_image(&s.annotations),
+    })
+}
+
+/// The local image this manifest was already pulled into, if any.
+///
+/// **Both digests are compared, and that is not belt and braces.** A record
+/// written by a LAYERED pull (ADR-0126 D4) keeps the manifest's digest, and
+/// one written by a single-layer pull keeps the sha256 of the qcow2, which is
+/// the first layer's. Comparing only the layer's was measured wrong on
+/// 2026-12-19: the glpi already in the store was reported as a 755.7 MiB
+/// download on every re-run, and the real path would have fetched it again.
+/// No test caught that — only running the verb twice did.
+fn in_store<'a>(local: &'a [VmImage], l: &Look) -> Option<&'a VmImage> {
+    local
+        .iter()
+        .find(|i| i.digest == l.manifest_digest || i.digest == l.disk_digest)
+}
+
+/// What the resolve settled, before anything is downloaded.
+struct Resolved {
+    /// The reference the pull is made from: pinned to a digest.
+    pinned: String,
+    /// The product's short name: the VM's default name, and its annotation.
+    product: String,
+    /// What goes on the record — the manifest's digest, the immutable name of
+    /// a build.
+    digest: String,
+    /// Bytes a pull would fetch. `None`: the image is already in the store.
+    download: Option<u64>,
+    /// The local image's name, when it is already in the store.
+    local: Option<String>,
+    image: VmImage,
+    /// Said out loud by the summary: the registry could not be reached and
+    /// this came from the store (D2.1).
+    offline: bool,
+}
+
+/// Step 1 of D2: resolve, reading the manifest and only the manifest.
+fn resolve(asked: &Asked) -> Result<Resolved> {
+    let root = state_root();
+    let local = VmImageStore::open(&root)?.list().unwrap_or_default();
+    let source = official_source(None)?;
+    let repo = match source.rfind('/') {
+        Some(slash) => match source[slash..].find(':') {
+            Some(colon) => source[..slash + colon].to_string(),
+            None => source.clone(),
+        },
+        None => source.clone(),
+    };
+
+    // A reference of the caller's own is taken as is (D1): nothing here knows
+    // better than a person who typed a registry.
+    let (reference, product) = match asked {
+        Asked::Reference(r) => (r.clone(), None),
+        Asked::Digest { product, digest } => (format!("{repo}@{digest}"), Some(product.clone())),
+        Asked::Product { product, version } => {
+            let tags = match delonix_oci::registry::list_remote_tags(&root, &repo) {
+                Ok(t) => t,
+                // D2.1: an image already in the store whose `product` matches
+                // is used, and the summary says so. Somebody with the image
+                // already pulled is not helped by a DNS error.
+                Err(e) => return from_store(&local, product, version.as_deref(), e.into()),
+            };
+            let tag = tag_or_refuse(&tags, product, version.as_deref())?;
+            (format!("{repo}:{tag}"), Some(product.clone()))
+        }
+    };
+
+    let l = look(&root, &reference)?;
+    let product = product
+        .or_else(|| l.image.appliance.as_ref().map(|c| c.product.clone()))
+        .ok_or_else(|| {
+            Error::Invalid(super::po::tf(
+                "'{reference}' carries no io.delonix.appliance.product, so it is not an \
+                 appliance — `delonix vm create` boots any other image",
+                &[("reference", &reference)],
+            ))
+        })?;
+    let already = in_store(&local, &l);
+    Ok(Resolved {
+        pinned: l.pinned,
+        product,
+        digest: l.manifest_digest,
+        download: already.is_none().then_some(l.size),
+        local: already.map(|i| i.name.clone()),
+        image: l.image,
+        offline: false,
+    })
+}
+
+/// [`pick_tag`], with each of its answers turned into the refusal a person
+/// reads. Separated from the picking itself so the picking stays pure and the
+/// wording stays testable.
+fn tag_or_refuse(tags: &[String], product: &str, version: Option<&str>) -> Result<String> {
+    match pick_tag(tags, product, version) {
+        Pick::One(tag) => Ok(tag),
+        Pick::NoSuchProduct(have) => Err(Error::Invalid(super::po::tf(
+            "no appliance called '{product}' — this repository publishes: {have}\n\
+             \n\
+             see them with:\n\
+             \x20 delonix appliance ls",
+            &[("product", product), ("have", &have.join(", "))],
+        ))),
+        Pick::NoSuchVersion { have } => Err(Error::Invalid(super::po::tf(
+            "'{product}' is not published at that version — the published tag is {have}",
+            &[("product", product), ("have", &have.join(", "))],
+        ))),
+        Pick::Several(tags) => Err(Error::Invalid(super::po::tf(
+            "'{product}' has more than one tag ({tags}), and this verb resolves by the one tag \
+             a product has — name the version you want",
+            &[("product", product), ("tags", &tags.join(", "))],
+        ))),
+    }
+}
+
+/// D2.1's fallback: the registry could not be reached, so an image already in
+/// the store whose `product` matches is used.
+fn from_store(
+    local: &[VmImage],
+    product: &str,
+    version: Option<&str>,
+    why: Error,
+) -> Result<Resolved> {
+    let mut mine: Vec<&VmImage> = local
+        .iter()
+        .filter(|i| {
+            i.appliance.as_ref().is_some_and(|c| {
+                c.product == product && version.is_none_or(|v| c.version.as_deref() == Some(v))
+            })
+        })
+        .collect();
+    // The newest, when a store holds two builds of the same product.
+    mine.sort_by_key(|i| i.created_unix);
+    let Some(img) = mine.pop() else {
+        return Err(why);
+    };
+    Ok(Resolved {
+        pinned: img.name.clone(),
+        product: product.to_string(),
+        digest: img.digest.clone(),
+        download: None,
+        local: Some(img.name.clone()),
+        image: img.clone(),
+        offline: true,
+    })
+}
+
+/// Free bytes on the filesystem holding `path`, via `statvfs(3)`.
+///
+/// `None` when the call fails, and the caller must not read that as "full" OR
+/// as "room enough": [`preflight`] judges nothing it cannot measure, which is
+/// the same rule `prune::filesystem_used_pct` follows for the same reason.
+fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    // SAFETY: `statvfs` fills a plain C struct of integers; all-zero is valid.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c_path` is a valid NUL-terminated string that outlives the
+    // call, and `st` is a fully-owned, correctly-sized destination.
+    if unsafe { libc::statvfs(c_path.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    // `f_bavail`, not `f_bfree`: the blocks THIS user may write, which is what
+    // a rootless pull actually gets.
+    (st.f_bavail as u64).checked_mul(st.f_frsize as u64)
+}
+
+/// The host as the preflight sees it.
+fn host_now(store_dir: &std::path::Path) -> Host {
+    Host {
+        store_free: free_bytes(store_dir),
+        mem_available: delonix_node::mem_available_mib().map(|m| m * 1024 * 1024),
+    }
+}
+
+/// `delonix appliance --image <product>` (D2): resolve, preflight, pull,
+/// create, summary.
+fn cmd_up(args: ApplianceArgs) -> Result<()> {
+    let Some(image) = args.image.as_deref() else {
+        return Err(Error::Invalid(
+            super::po::t("name a product with --image, or list them with `delonix appliance ls`")
+                .into(),
+        ));
+    };
+    let asked = asked_for(image).map_err(|why| Error::Invalid(super::po::t_dyn(&why)))?;
+    let r = resolve(&asked)?;
+    let name = args.name.clone().unwrap_or_else(|| r.product.clone());
+    let contract = r.image.appliance.clone().unwrap_or_default();
+
+    // What the VM already is, BEFORE anything is pulled: a name held by
+    // another product is a refusal, and refusing it after a 2 GiB download
+    // would be the same insult the preflight exists to avoid (D3).
+    let existing = recorded_appliance(&name)?;
+    match rerun(existing.as_deref(), &r.product, &r.digest) {
+        Rerun::OtherProduct { was } => {
+            return Err(Error::Invalid(super::po::tf(
+                "VM '{name}' is a {was}, not a {product} — give this one another --name, or \
+                 remove it with `delonix vm rm {name}`",
+                &[("name", &name), ("was", &was), ("product", &r.product)],
+            )))
+        }
+        Rerun::OtherDigest { was } => eprintln!(
+            "{}",
+            super::po::tf(
+                "VM '{name}' was created from another build of {product} ({was}) and keeps its \
+                 own disk: this run does not upgrade it",
+                &[("name", &name), ("product", &r.product), ("was", &was)],
+            )
+        ),
+        Rerun::Same | Rerun::Create => {}
+    }
+
+    let memory = args
+        .memory
+        .clone()
+        .or_else(|| r.image.default_memory.clone());
+    let backend = backend_for(r.image.firmware, args.backend.as_deref());
+    let findings = preflight(
+        &host_now(&state_root()),
+        r.download,
+        memory.as_deref().and_then(delonix_volume::parse_size_bytes),
+        r.image.firmware,
+        backend.as_deref(),
+    );
+    let refused: Vec<&String> = findings
+        .iter()
+        .filter_map(|f| match f {
+            Finding::Refuse(why) => Some(why),
+            Finding::Warn(_) => None,
+        })
+        .collect();
+    if let Some(first) = refused.first() {
+        return Err(Error::Invalid(super::po::t_dyn(first)));
+    }
+    for f in &findings {
+        if let Finding::Warn(why) = f {
+            eprintln!("{} {}", super::po::t("warning:"), super::po::t_dyn(why));
+        }
+    }
+
+    // What the host publishes, decided before the pull so `--dry-run` can
+    // print it and so a held port is refused with nothing downloaded (D2.2).
+    let plan = publish_for(&args, contract.ports.as_deref(), &name)?;
+
+    if args.dry_run {
+        print_dry_run(&r, &args, &name, &memory, &backend, &plan, &findings);
+        return Ok(());
+    }
+
+    // Step 3: pull, if the digest is not in the store. By digest, so a tag
+    // that moves during the run cannot change what is booted.
+    let local = match &r.local {
+        Some(name) => name.clone(),
+        None => {
+            let store = VmImageStore::open(state_root())?;
+            let local = format!("{}-{}", r.product, &r.digest[7..19]);
+            super::vmimage::cmd_pull(
+                &store,
+                &r.pinned,
+                Some(local.clone()),
+                args.verify.as_deref(),
+            )?;
+            local
+        }
+    };
+
+    // Step 4: create, through `vm create`'s own handler. Everything the
+    // contract decided is passed as the flags a person would have written, so
+    // there is one creation path and not two.
+    super::vm::run(create_for(&args, &name, &local, &memory, &backend, &plan))?;
+    remember(&name, &r.product, &r.digest)?;
+
+    print_summary(&r, &contract, &name, &plan, &memory, &backend);
+    Ok(())
+}
+
+/// The `appliance` annotation an existing VM carries, `None` when there is no
+/// VM of that name.
+fn recorded_appliance(name: &str) -> Result<Option<String>> {
+    let st: delonix_state::JsonStore<delonix_compute::Vm> =
+        delonix_state::JsonStore::open(state_root().join("vms"))?;
+    Ok(match st.load(name) {
+        // A VM of this name that is NOT an appliance still owns the name. An
+        // empty product matches none, so the re-run rules refuse it as
+        // another product, which is what it is.
+        Ok(vm) => Some(vm.annotations.get(ANNOTATION).cloned().unwrap_or_default()),
+        Err(_) => None,
+    })
+}
+
+/// Writes `<product>@<digest>` on the record (D1), so `vm describe` shows what
+/// the VM was booted from and a re-run can be judged.
+fn remember(name: &str, product: &str, digest: &str) -> Result<()> {
+    let st: delonix_state::JsonStore<delonix_compute::Vm> =
+        delonix_state::JsonStore::open(state_root().join("vms"))?;
+    st.update(name, |vm| {
+        vm.annotations
+            .insert(ANNOTATION.to_string(), format!("{product}@{digest}"));
+        true
+    })?;
+    Ok(())
+}
+
+/// What this run publishes (A3), and the host port the URL is built on.
+///
+/// `--publish` given: exactly those, and the URL is left to the guest's own
+/// address — a person who chose the mapping knows it better than this does.
+/// `--no-publish`: nothing. Otherwise the UI port, on loopback.
+fn publish_for(args: &ApplianceArgs, ports: Option<&str>, vm: &str) -> Result<Publish> {
+    if args.no_publish {
+        return Ok(Publish {
+            specs: Vec::new(),
+            left: ports
+                .map(|p| parse_ports(p).unwrap_or_default())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(n, p, _)| (n, p))
+                .collect(),
+            url_port: None,
+        });
+    }
+    if !args.publish.is_empty() {
+        return Ok(Publish {
+            specs: args.publish.clone(),
+            left: Vec::new(),
+            url_port: None,
+        });
+    }
+    let Some(ports) = ports else {
+        return Ok(Publish {
+            specs: Vec::new(),
+            left: Vec::new(),
+            url_port: None,
+        });
+    };
+    let base = state_root();
+    // "Free" is every holder `vm create` itself would refuse for: another VM,
+    // a container, or a host process. Asked HERE so a held port costs no
+    // download, and asked through the same code that will enforce it, so the
+    // answer cannot differ between the preflight and the create.
+    let free = |p: u16| -> bool {
+        super::vm_publish::resolve(
+            &base,
+            super::vm_publish::Asked::Flag(vm),
+            &[format!("127.0.0.1:{p}:{p}")],
+            &[],
+        )
+        .is_ok()
+    };
+    Ok(publish_plan(ports, &free))
+}
+
+/// The `vm create` this run amounts to. One place builds it, so `--dry-run`
+/// cannot print a line that differs from the one that runs.
+fn create_for(
+    args: &ApplianceArgs,
+    name: &str,
+    disk: &str,
+    memory: &Option<String>,
+    backend: &Option<String>,
+    plan: &Publish,
+) -> super::vm::VmCmd {
+    super::vm::VmCmd::Create {
+        name: name.to_string(),
+        url_img: None,
+        disk: Some(disk.to_string()),
+        distro: None,
+        vcpus: args.vcpus,
+        memory: memory.clone(),
+        network: args.network.clone(),
+        namespace: args.namespace.clone(),
+        kernel: None,
+        initrd: None,
+        firmware: None,
+        cmdline: None,
+        seed: None,
+        hostname: None,
+        ssh_keys: args.ssh_keys.clone(),
+        user_data: None,
+        restart_policy: None,
+        hugepages: false,
+        cpu_affinity: None,
+        devices: Vec::new(),
+        backend: backend.clone(),
+        require: Vec::new(),
+        net_mode: args.net_mode.clone(),
+        bridge: args.bridge.clone(),
+        ip: args.ip.clone(),
+        allow_mac_spoofing: false,
+        allow_source: Vec::new(),
+        publish: plan.specs.clone(),
+        vnc: false,
+        console: false,
+        disk_size_gib: args.disk_size_gib,
+        vcpus_max: None,
+        memory_max: None,
+        // The GUEST is waited for, and the summary says that is all that was
+        // waited for. Waiting for the PRODUCT is phase P4.
+        wait: true,
+        boot_timeout: args.boot_timeout,
+        rm: args.rm,
+        rm_after: None,
+        capture_serial: false,
+    }
+}
+
+/// The `vm create` line, as a person would type it — built from the same
+/// struct the run uses, by listing the flags that are actually set.
+fn create_line(c: &super::vm::VmCmd) -> String {
+    let super::vm::VmCmd::Create {
+        name,
+        disk,
+        vcpus,
+        memory,
+        backend,
+        publish,
+        boot_timeout,
+        ..
+    } = c
+    else {
+        return String::new();
+    };
+    let mut out = format!("delonix vm create {name}");
+    if let Some(d) = disk {
+        out.push_str(&format!(" --disk {d}"));
+    }
+    if let Some(v) = vcpus {
+        out.push_str(&format!(" --vcpus {v}"));
+    }
+    if let Some(m) = memory {
+        out.push_str(&format!(" --memory {m}"));
+    }
+    if let Some(b) = backend {
+        out.push_str(&format!(" --backend {b}"));
+    }
+    for p in publish {
+        out.push_str(&format!(" --publish {p}"));
+    }
+    out.push_str(&format!(" --wait --boot-timeout {boot_timeout}"));
+    out
+}
+
+/// `--dry-run` (D3): the resolved digest, the preflight's numbers, and the
+/// `vm create` the run would amount to. Pulls nothing, creates nothing.
+fn print_dry_run(
+    r: &Resolved,
+    args: &ApplianceArgs,
+    name: &str,
+    memory: &Option<String>,
+    backend: &Option<String>,
+    plan: &Publish,
+    findings: &[Finding],
+) {
+    println!("{}", r.pinned);
+    match r.download {
+        Some(bytes) => println!(
+            "{}",
+            super::po::tf("download  {size}", &[("size", &fmt_size(bytes))])
+        ),
+        None => println!(
+            "{}",
+            super::po::t("download  nothing: this digest is already in the store")
+        ),
+    }
+    let host = host_now(&state_root());
+    if let Some(free) = host.store_free {
+        println!(
+            "{}",
+            super::po::tf("store     {free} free", &[("free", &fmt_size(free))])
+        );
+    }
+    if let Some(avail) = host.mem_available {
+        println!(
+            "{}",
+            super::po::tf(
+                "memory    {avail} available",
+                &[("avail", &fmt_size(avail))]
+            )
+        );
+    }
+    for f in findings {
+        match f {
+            Finding::Refuse(why) => {
+                println!("{} {}", super::po::t("refused:"), super::po::t_dyn(why))
+            }
+            Finding::Warn(why) => {
+                println!("{} {}", super::po::t("warning:"), super::po::t_dyn(why))
+            }
+        }
+    }
+    println!();
+    println!(
+        "{}",
+        create_line(&create_for(
+            args,
+            name,
+            r.local.as_deref().unwrap_or("<the pulled image>"),
+            memory,
+            backend,
+            plan
+        ))
+    );
+}
+
+/// The summary (D2.6). Every line is a fact this run measured.
+fn print_summary(
+    r: &Resolved,
+    contract: &Contract,
+    name: &str,
+    plan: &Publish,
+    memory: &Option<String>,
+    backend: &Option<String>,
+) {
+    let version = contract.version.clone().unwrap_or_default();
+    println!(
+        "{} {} {}",
+        r.product,
+        version,
+        match r.download {
+            Some(bytes) => super::po::tf("{size} pulled", &[("size", &fmt_size(bytes))]),
+            None => super::po::t("already in the store").to_string(),
+        }
+    );
+    if r.offline {
+        println!(
+            "{}",
+            super::po::t(
+                "the registry could not be reached: this is the build the store already held"
+            )
+        );
+    }
+    let shape = [
+        backend.clone(),
+        Some(format!("{} vCPU", r.image.default_vcpus.unwrap_or(1))),
+        memory.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    println!("{name}   {shape}");
+    println!();
+    for line in summary_lines(&Measured {
+        url: plan
+            .url_port
+            .and_then(|p| url_for(contract.ready.as_deref(), p)),
+        guest_ip: guest_address(name),
+        login: contract.login.as_deref().and_then(login_line),
+        vm: name.to_string(),
+        left: plan.left.clone(),
+        declares_ready: contract.ready.is_some(),
+        product_unchecked: true,
+    }) {
+        println!("{line}");
+    }
+}
+
+/// The guest's own address, read from the record this run just wrote.
+fn guest_address(name: &str) -> Option<String> {
+    let st: delonix_state::JsonStore<delonix_compute::Vm> =
+        delonix_state::JsonStore::open(state_root().join("vms")).ok()?;
+    st.load(name).ok()?.ip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The eleven tags ADR-0147 D4 left in the appliance repository, measured
+    /// on 2026-12-16 and listed in that ADR's own table. The four `proxmox-`
+    /// products are what makes this list the right fixture: a resolver that
+    /// matches on a prefix picks one of them for a name no product has.
+    fn published() -> Vec<String> {
+        [
+            "carbonio-26.9.0",
+            "glpi-11.0.9",
+            "monitoring-7.0",
+            "openstack-2026.1",
+            "opnsense-26.1.2",
+            "proxmox-backup-server-4.2",
+            "proxmox-datacenter-manager-1.1",
+            "proxmox-mail-gateway-9.1",
+            "proxmox-ve-9.2",
+            "truenas-scale-25.10.5",
+            "wazuh-4.14.11",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    #[test]
+    fn one_word_names_the_product_s_only_tag() {
+        assert_eq!(
+            pick_tag(&published(), "glpi", None),
+            Pick::One("glpi-11.0.9".into())
+        );
+        assert_eq!(
+            pick_tag(&published(), "truenas-scale", None),
+            Pick::One("truenas-scale-25.10.5".into())
+        );
+    }
+
+    /// The four products sharing the `proxmox-` prefix are the reason
+    /// `version_of` exists: `proxmox` is not a product, and a prefix match
+    /// would have answered with one of its four neighbours.
+    #[test]
+    fn a_prefix_that_names_no_product_resolves_to_nothing() {
+        let Pick::NoSuchProduct(have) = pick_tag(&published(), "proxmox", None) else {
+            panic!("a shared prefix must not resolve to one of the products that share it");
+        };
+        assert!(have.contains(&"proxmox-ve".to_string()));
+        assert!(have.contains(&"proxmox-backup-server".to_string()));
+        // And the longer name still resolves, which is what makes the refusal
+        // above a distinction and not a blanket failure.
+        assert_eq!(
+            pick_tag(&published(), "proxmox-ve", None),
+            Pick::One("proxmox-ve-9.2".into())
+        );
+    }
+
+    #[test]
+    fn a_version_that_is_not_published_names_the_one_that_is() {
+        assert_eq!(
+            pick_tag(&published(), "glpi", Some("11.0.9")),
+            Pick::One("glpi-11.0.9".into())
+        );
+        assert_eq!(
+            pick_tag(&published(), "glpi", Some("10.0.0")),
+            Pick::NoSuchVersion {
+                have: vec!["glpi-11.0.9".into()]
+            }
+        );
+    }
+
+    /// ADR-0147 D2 is one tag per product. A repository that broke it is
+    /// REPORTED, not guessed at: picking the "newest" of two would boot a
+    /// build nobody named.
+    #[test]
+    fn two_tags_for_one_product_are_reported_not_guessed() {
+        let tags = vec!["glpi-11.0.9".to_string(), "glpi-11.0.10".to_string()];
+        let Pick::Several(found) = pick_tag(&tags, "glpi", None) else {
+            panic!("two builds of one product must not resolve to one of them");
+        };
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn the_products_listed_are_the_eleven_that_are_published() {
+        let products = products_in(&published());
+        assert_eq!(products.len(), 11, "got {products:?}");
+        assert!(products.contains(&"proxmox-datacenter-manager".to_string()));
+        assert!(!products.contains(&"proxmox".to_string()));
+    }
+
+    #[test]
+    fn what_image_is_taken_apart_into() {
+        assert_eq!(
+            asked_for("glpi").unwrap(),
+            Asked::Product {
+                product: "glpi".into(),
+                version: None
+            }
+        );
+        assert_eq!(
+            asked_for("glpi:11.0.9").unwrap(),
+            Asked::Product {
+                product: "glpi".into(),
+                version: Some("11.0.9".into())
+            }
+        );
+        let full = "ghcr.io/me/mine:v1";
+        assert_eq!(asked_for(full).unwrap(), Asked::Reference(full.into()));
+        let d = format!("glpi@sha256:{}", "a".repeat(64));
+        assert_eq!(
+            asked_for(&d).unwrap(),
+            Asked::Digest {
+                product: "glpi".into(),
+                digest: format!("sha256:{}", "a".repeat(64))
+            }
+        );
+        // A digest that is not one is refused rather than sent to a registry.
+        assert!(asked_for("glpi@sha256:short").is_err());
+        assert!(asked_for(&format!("glpi@sha256:{}", "z".repeat(64))).is_err());
+    }
+
+    /// The refusal this phase exists for: a 10 GiB download is never the way a
+    /// person learns that it does not fit (D2.2).
+    #[test]
+    fn a_store_without_room_is_refused_and_both_numbers_are_named() {
+        let host = Host {
+            store_free: Some(500 * 1024 * 1024),
+            mem_available: Some(16 * 1024 * 1024 * 1024),
+        };
+        let found = preflight(&host, Some(2 * 1024 * 1024 * 1024), None, None, None);
+        let [Finding::Refuse(why)] = found.as_slice() else {
+            panic!("a store with 500 MiB free must refuse a 2 GiB download, got {found:?}");
+        };
+        assert!(why.contains("500.0 MiB"), "{why}");
+        assert!(why.contains("2.00 GiB"), "{why}");
+    }
+
+    /// The same store, the same numbers, and the image already pulled: there
+    /// is no download to refuse, so there is no refusal.
+    #[test]
+    fn nothing_is_refused_for_a_download_that_will_not_happen() {
+        let host = Host {
+            store_free: Some(500 * 1024 * 1024),
+            mem_available: Some(16 * 1024 * 1024 * 1024),
+        };
+        assert_eq!(preflight(&host, None, None, None, None), Vec::new());
+    }
+
+    /// A host that cannot be measured is not a host that is full. Judging it
+    /// would make a pull fail on a filesystem `statvfs` happens not to answer
+    /// for.
+    #[test]
+    fn a_number_the_host_does_not_give_decides_nothing() {
+        let blind = Host {
+            store_free: None,
+            mem_available: None,
+        };
+        assert_eq!(
+            preflight(&blind, Some(u64::MAX), Some(u64::MAX), None, None),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn too_little_memory_warns_and_does_not_refuse() {
+        let host = Host {
+            store_free: Some(100 * 1024 * 1024 * 1024),
+            mem_available: Some(1024 * 1024 * 1024),
+        };
+        let found = preflight(&host, Some(1024), Some(4 * 1024 * 1024 * 1024), None, None);
+        let [Finding::Warn(why)] = found.as_slice() else {
+            panic!("memory is a warning, not a refusal, got {found:?}");
+        };
+        assert!(
+            why.contains("4.00 GiB") && why.contains("1.00 GiB"),
+            "{why}"
+        );
+    }
+
+    /// ADR-0145 D1, judged BEFORE the download: `vm create` makes the same
+    /// decision, but only once the image is in the store.
+    #[test]
+    fn a_bios_image_refuses_cloud_hypervisor_before_anything_is_pulled() {
+        let host = Host {
+            store_free: Some(u64::MAX),
+            mem_available: Some(u64::MAX),
+        };
+        let found = preflight(
+            &host,
+            Some(1024),
+            None,
+            Some(ImageFirmware::Bios),
+            Some("cloud-hypervisor"),
+        );
+        let [Finding::Refuse(why)] = found.as_slice() else {
+            panic!("a BIOS image on cloud-hypervisor must be refused, got {found:?}");
+        };
+        assert!(why.contains("BIOS") && why.contains("libvirt"), "{why}");
+        // The same image, with no backend named, lands on libvirt by itself.
+        assert_eq!(
+            preflight(&host, Some(1024), None, Some(ImageFirmware::Bios), None),
+            Vec::new()
+        );
+        assert_eq!(
+            backend_for(Some(ImageFirmware::Bios), None),
+            Some("libvirt".into())
+        );
+        // And a UEFI image changes nothing at all.
+        assert_eq!(
+            firmware_refusal(Some(ImageFirmware::Uefi), Some("cloud-hypervisor")),
+            None
+        );
+        assert_eq!(firmware_refusal(None, Some("cloud-hypervisor")), None);
+    }
+
+    /// A3: only the UI port, on loopback. The ADR's own example prints
+    /// `https://127.0.0.1:8443/` for a product that serves 443.
+    #[test]
+    fn only_the_ui_port_is_published_and_the_rest_are_named() {
+        let free = |_: u16| true;
+        let p = publish_plan("web=443/tcp,api=55000/tcp,agent=1514/tcp", &free);
+        assert_eq!(p.specs, vec!["127.0.0.1:8443:443/tcp".to_string()]);
+        assert_eq!(p.url_port, Some(8443));
+        assert_eq!(
+            p.left,
+            vec![("api".to_string(), 55000), ("agent".to_string(), 1514)]
+        );
+    }
+
+    #[test]
+    fn a_held_host_port_moves_to_a_free_one() {
+        // 8443 held, 8444 free.
+        let free = |p: u16| p != 8443;
+        assert_eq!(host_port_for(443, &free), Some(8444));
+        // An unprivileged port keeps its own number when it is free.
+        assert_eq!(host_port_for(8080, &|_: u16| true), Some(8080));
+        // A hundred held in a row gives up rather than looping.
+        assert_eq!(host_port_for(443, &|_: u16| false), None);
+    }
+
+    /// The scheme is the contract's, never a guess: an http UI printed as
+    /// https is a URL that does not open.
+    #[test]
+    fn the_url_s_scheme_and_path_come_from_the_ready_check() {
+        assert_eq!(
+            url_for(Some("https:web:/"), 8443).as_deref(),
+            Some("https://127.0.0.1:8443/")
+        );
+        assert_eq!(
+            url_for(Some("http:web:/login"), 8080).as_deref(),
+            Some("http://127.0.0.1:8080/login")
+        );
+        // `tcp:` says nothing about a browser, and neither does no key at all.
+        assert_eq!(url_for(Some("tcp:api"), 55000), None);
+        assert_eq!(url_for(None, 8443), None);
+    }
+
+    #[test]
+    fn a_rerun_of_the_same_name_with_another_product_is_refused() {
+        let d = "sha256:aaaa";
+        assert_eq!(rerun(None, "glpi", d), Rerun::Create);
+        assert_eq!(rerun(Some("glpi@sha256:aaaa"), "glpi", d), Rerun::Same);
+        assert_eq!(
+            rerun(Some("wazuh@sha256:aaaa"), "glpi", d),
+            Rerun::OtherProduct {
+                was: "wazuh".into()
+            }
+        );
+        assert_eq!(
+            rerun(Some("glpi@sha256:bbbb"), "glpi", d),
+            Rerun::OtherDigest {
+                was: "sha256:bbbb".into()
+            }
+        );
+        // A VM of that name that is not an appliance at all owns the name too.
+        assert!(matches!(
+            rerun(Some(""), "glpi", d),
+            Rerun::OtherProduct { .. }
+        ));
+    }
+
+    /// D2.6: a field with nothing to say is left OUT, not printed as `-`. A
+    /// `-` in a login column reads as "there is no login", and on these images
+    /// there always is one.
+    #[test]
+    fn a_field_with_nothing_to_say_is_left_out() {
+        let bare = Measured {
+            vm: "itsm".into(),
+            ..Default::default()
+        };
+        let lines = summary_lines(&bare);
+        assert!(
+            !lines.iter().any(|l| l.contains(" - ")),
+            "no column is filled with a dash: {lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("url")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("login")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("delonix vm console itsm")));
+    }
+
+    /// The columns line up, and they line up by WIDTH — the summary's shape in
+    /// the ADR, kept by formatting rather than by runs of spaces inside the
+    /// literals, which `architecture.rs` refuses (and refused this summary on
+    /// its first run).
+    #[test]
+    fn every_summary_row_starts_its_value_in_the_same_column() {
+        let m = Measured {
+            vm: "itsm".into(),
+            url: Some("http://127.0.0.1:8080/".into()),
+            login: Some("glpi".into()),
+            left: vec![("ssh".into(), 22)],
+            guest_ip: None,
+            declares_ready: true,
+            product_unchecked: true,
+        };
+        let value_at: Vec<usize> = summary_lines(&m)
+            .iter()
+            // The rows, not the blank line or the note.
+            .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
+            .map(|l| {
+                let label_end = l.trim_start().find(' ').expect("a row has a label");
+                2 + l.trim_start()[label_end..]
+                    .find(|c: char| c != ' ')
+                    .expect("a row has a value")
+                    + label_end
+            })
+            .collect();
+        assert_eq!(value_at.len(), 4, "url, login, console and the left port");
+        assert!(
+            value_at.iter().all(|c| *c == value_at[0]),
+            "values start in different columns: {value_at:?}"
+        );
+    }
+
+    /// The honesty this slice owes P4: `--wait` returns when the GUEST
+    /// answers, and a first boot still making certificates is not ready.
+    #[test]
+    fn the_summary_says_the_product_was_not_checked_and_which_case_it_is() {
+        let declared = Measured {
+            vm: "glpi".into(),
+            url: Some("http://127.0.0.1:8080/".into()),
+            declares_ready: true,
+            product_unchecked: true,
+            ..Default::default()
+        };
+        let lines = summary_lines(&declared);
+        assert!(lines.iter().any(|l| l.contains("not checked")), "{lines:?}");
+        assert!(
+            !lines.iter().any(|l| l.contains("declares no ready check")),
+            "an image that DOES declare one must not be told it declares none: {lines:?}"
+        );
+
+        let silent = Measured {
+            vm: "opnsense".into(),
+            declares_ready: false,
+            product_unchecked: true,
+            ..Default::default()
+        };
+        assert!(
+            summary_lines(&silent)
+                .iter()
+                .any(|l| l.contains("declares no ready check")),
+            "and an image that declares none is told exactly that"
+        );
+    }
+
+    /// A digest already in the store is not a download — whichever of the two
+    /// digests that store's record happens to carry.
+    ///
+    /// Measured on 2026-12-19, and it is why this test exists: the layered
+    /// glpi records the MANIFEST's digest, so matching only the first layer's
+    /// reported a 755.7 MiB download for an image that was already there, on
+    /// every single re-run.
+    #[test]
+    fn an_image_already_in_the_store_is_found_by_either_digest() {
+        let l = Look {
+            pinned: "repo@sha256:manifest".into(),
+            manifest_digest: "sha256:manifest".into(),
+            disk_digest: "sha256:disk".into(),
+            size: 755,
+            image: VmImage::default(),
+        };
+        let by_manifest = VmImage {
+            name: "layered".into(),
+            digest: "sha256:manifest".into(),
+            ..Default::default()
+        };
+        let by_disk = VmImage {
+            name: "single-layer".into(),
+            digest: "sha256:disk".into(),
+            ..Default::default()
+        };
+        let other = VmImage {
+            name: "someone-else".into(),
+            digest: "sha256:unrelated".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            in_store(std::slice::from_ref(&by_manifest), &l).map(|i| i.name.as_str()),
+            Some("layered")
+        );
+        assert_eq!(
+            in_store(std::slice::from_ref(&by_disk), &l).map(|i| i.name.as_str()),
+            Some("single-layer")
+        );
+        assert!(in_store(&[other], &l).is_none());
+    }
+
+    /// The password is never printed, only where it is (ADR-0146).
+    #[test]
+    fn the_login_line_says_where_the_password_is_and_never_what_it_is() {
+        let line = login_line("user=admin;password=file:/etc/delonix/admin-password").unwrap();
+        assert!(line.contains("admin") && line.contains("/etc/delonix/admin-password"));
+        let made = login_line("user=wazuh;password=generated:/root/wazuh-passwords.txt").unwrap();
+        assert!(made.contains("first boot"), "{made}");
+        let built = login_line("user=root;password=build-default:opnsense").unwrap();
+        assert!(
+            !built.contains("opnsense"),
+            "a build default is named as one, never shown: {built}"
+        );
+    }
+}

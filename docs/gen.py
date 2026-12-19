@@ -250,6 +250,25 @@ def source_link_html(name):
 # ---------------------------------------------------------------- conteúdo
 
 GROUPS = {
+    "appliance": {
+        "title": "delonix appliance",
+        "tagline": "Uma appliance do catálogo, de pé e pronta a usar, num só comando: resolve, sonda, puxa, arranca.",
+        "intro": """Um verbo fino sobre o <code>vm create</code> (ADR-0144). Resolve o produto pela
+etiqueta única que o seu repositório publica (ADR-0147), sonda o hospedeiro <strong>antes</strong> de
+descarregar — recusa uma store sem espaço nomeando os dois números, e recusa um backend que não
+arranca o firmware da imagem —, puxa pelo digest e arranca-o pelo mesmo caminho que o
+<code>vm create</code>. <strong>Não guarda nenhuma tabela de produtos</strong>: tudo o que sabe de
+um deles lê-o do manifesto dessa imagem, por isso uma appliance nova chega por um push ao registo
+e sem lançamento novo deste binário. A VM que cria é uma VM normal: o <code>vm ls</code>,
+<code>vm stop</code> e <code>vm rm</code> tratam dela.""",
+        "subs": {
+            "ls": {"examples": [
+                ("O que está publicado: produto, versão, tamanho, e se já cá está",
+                 "delonix appliance ls"),
+            ]},
+        },
+    },
+
     "bucket": {
         "title": "delonix bucket",
         "tagline": "Armazenamento de objectos S3 (buckets): ls, inspect, rm.",
