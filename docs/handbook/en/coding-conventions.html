@@ -310,7 +310,7 @@ what each crate holds in <a href="crates.html">Crates</a>, the Rust idioms in
 </tr>
 <tr>
 <td><strong><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a></strong></td>
-<td>Layer direction, crate directory = layer, versions only in the root, consumer names, and the debt ratchets listed in <a href="architecture.html#layers-and-the-allowed-direction">Architecture</a> (see <a href="#4-structure-where-code-goes">§4</a> and <a href="#5-internal-api-and-boundaries">§5</a>).</td>
+<td>Layer direction, crate directory = layer, versions only in the root, consumer names, <code>#![forbid(unsafe_code)]</code> in every crate with no <code>unsafe</code> (<a href="#7-unsafe-syscalls-and-processes">§7</a>), and the debt ratchets listed in <a href="architecture.html#layers-and-the-allowed-direction">Architecture</a> (see <a href="#4-structure-where-code-goes">§4</a> and <a href="#5-internal-api-and-boundaries">§5</a>).</td>
 <td><strong>Enforced (gate)</strong>: CI job <code>arch</code>, baseline in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>arch_baseline.<wbr>json</code></a>.</td>
 </tr>
 <tr>
@@ -978,6 +978,13 @@ let rc = unsafe {
 <p>The comment has to state the invariant that makes the call sound. "same" is acceptable only
   directly after an identical, justified call (as in <code>delonix-linux/src/lib.rs</code> right after the
   first <code>_exit(126)</code>).
+- <strong>A crate with no <code>unsafe</code> forbids it at its root:</strong> <code>#![forbid(unsafe_code)]</code> in its <code>lib.rs</code> /
+  <code>main.rs</code>. <code>forbid</code> is the one level a module cannot lower with an <code>allow</code>, so the first
+  <code>unsafe</code> block can only enter through a reviewed edit of the root. A crate that needs <code>unsafe</code>
+  does not declare it; a crate that loses its last <code>unsafe</code> block must add it. <strong>Enforced
+  (gate)</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> <code>missing_unsafe_forbid()</code> (CI job <code>arch</code>); it reads the
+  code under <code>src/</code>, so "unsafe" in a comment or a string does not exempt a crate, and an
+  <code>unsafe</code> block under <code>tests/</code> does not either.
 - <strong>No raw <code>clone()</code>/<code>fork()</code> in a multi-threaded process</strong> (the tokio servers, the Docker API
   shim). <code>clone</code> doesn't run <code>pthread_atfork</code> handlers, so the child can deadlock on the malloc lock.
   Re-execute a typed spec instead, handed over through a <code>0600</code>/<code>O_EXCL</code> file rather than argv.

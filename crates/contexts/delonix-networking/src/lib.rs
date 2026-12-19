@@ -9,6 +9,8 @@
 //! native dataplane, and `delonix-sdn` re-exports the three modules under
 //! their old paths.
 
+#![forbid(unsafe_code)]
+
 pub mod app;
 pub mod domain;
 
