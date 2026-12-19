@@ -44,12 +44,27 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 async-trait = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+# OpenTelemetry. Spans are always recorded in-process; EXPORT to a collector is
+# opt-in and switched on by the standard OTEL_EXPORTER_OTLP_ENDPOINT alone
+# (src/telemetry.rs). `reqwest-blocking-client` and not this project's own async
+# reqwest: the SDK's batch processor owns an OS thread with no tokio reactor on
+# it, so the export call has to block. That is the crate's own default client;
+# the cost is a second reqwest major in the tree, measured and documented in
+# README.md.
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client", "internal-logs"] }
+tracing-opentelemetry = "0.34"
 # Real RabbitMQ transport, only with `--features amqp`.
 lapin = { version = "2", optional = true }
 futures-util = { version = "0.3", optional = true }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+# `testing` brings the in-memory span exporter, which is how `tests/export.rs`
+# reads the spans this process would have sent without needing a collector.
+opentelemetry_sdk = { version = "0.33", features = ["testing"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 
 [profile.release]
