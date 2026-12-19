@@ -31,5 +31,10 @@ return [
         'timeout_ms' => (string) env('OTEL_EXPORTER_OTLP_TIMEOUT', '2000'),
         'sampler' => (string) env('OTEL_TRACES_SAMPLER', 'parentbased_always_on'),
         'sampler_arg' => (string) env('OTEL_TRACES_SAMPLER_ARG', '1.0'),
+        // What the DEPLOYMENT says about itself. Read here, like every other
+        // OTEL_* variable, so `.env` and `config:cache` both work; the values
+        // reach the spans through the SDK's own resource detector.
+        'service_name' => (string) env('OTEL_SERVICE_NAME', ''),
+        'resource_attributes' => (string) env('OTEL_RESOURCE_ATTRIBUTES', ''),
     ],
 ];

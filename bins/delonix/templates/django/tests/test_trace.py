@@ -85,3 +85,52 @@ def test_one_trace_across_request_use_case_outbound_call_and_logs(client, spans,
     assert hex_id in Receiver.got[0]["traceparent"], "traceparent does not carry the request's trace"
     messages = {line["msg"] for line in capture.lines if line.get("trace_id") == hex_id}
     assert {"request", "webhook delivered"} <= messages, f"log lines in the trace: {messages}"
+
+
+# --- the resource: who names the deployment ---------------------------------
+# `values-staging.yaml` exists to say which environment is reporting. A process
+# that derives that attribute from APP_ENV — which stays "production"
+# everywhere, being the framework's mode — files staging's telemetry under
+# production, with every hop answering 200. Measured on this SDK: the
+# attributes passed to `Resource.create` beat the ones its own detector reads
+# from the environment, so the ones the deployment owns are passed only as a
+# FALLBACK. monkeypatch.setenv and not a fake: `Resource.create` reads the real
+# process environment, and a fake would let the two halves of the decision
+# disagree.
+
+
+def test_the_deployment_names_its_own_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.telemetry import _resource
+
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment.name=staging")
+    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    resource = _resource("svc", "1.2.3", "production")
+    assert resource.attributes["deployment.environment.name"] == "staging"
+    assert resource.attributes["service.name"] == "svc"
+
+
+def test_otel_service_name_wins_over_the_configured_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.telemetry import _resource
+
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "named-by-the-deployment")
+    monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
+    assert _resource("svc", "1.2.3", "production").attributes["service.name"] == "named-by-the-deployment"
+
+
+def test_a_service_name_inside_the_resource_attributes_wins_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.telemetry import _resource
+
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "service.name=named-there")
+    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    assert _resource("svc", "1.2.3", "production").attributes["service.name"] == "named-there"
+
+
+def test_with_nothing_in_the_environment_the_process_names_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.telemetry import _resource
+
+    monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
+    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    resource = _resource("svc", "1.2.3", "production")
+    assert resource.attributes["service.name"] == "svc"
+    assert resource.attributes["deployment.environment.name"] == "production"
+    assert resource.attributes["service.version"] == "1.2.3"
