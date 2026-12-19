@@ -389,6 +389,34 @@ inside `scripts/appliances/`, a `vm.yaml` cannot make the host run a file of its
 and `env` are validated too (no leading `-`, no `PATH`/`LD_*`/`BASH_ENV`…). The fields a builder
 decides itself (`packages`, `users`, `hostname`, `network`, `profile`…) are refused by name.
 
+**Run contract** (`contract:`, ADR-0145 D2). Any route may declare what the image is and how it is
+run: `product` (required, `[a-z0-9-]`), `version`, `title`, `ports` (`web=443/tcp,api=55000/tcp`,
+the first one is the URL), `ready` (`https:web:/`, `http:web:/login` or `tcp:api`, naming a
+declared tcp port), `ready_timeout` (`900s`), `login` (ADR-0146's
+`user=<name>;password=file:|generated:|build-default:…`), `management` (`dhcp` or
+`static:<address>/<prefix>`) and `min_disk` (`40G`). Each key is checked when the recipe is read,
+and a bad one is refused with its name and value. The build records the contract on the image.
+`vm image push` writes it as `io.delonix.appliance.<key>` annotations (`ready-timeout`,
+`min-disk`), `vm image pull` reads them back, and `vm image describe` shows them under
+`Appliance:`. On a pull, a key that does not parse is dropped and the rest is kept. Without a valid
+`product`, nothing is kept: an image with no `io.delonix.appliance.*` key is not an appliance. The
+key is `contract:` and not `appliance.run:`, because `appliance:` already names the builder and
+`run:` holds the build's commands. A key is written to a recipe only together with the run that
+measured it (ADR-0145 D3).
+
+  ```yaml
+  images:
+    glpi:
+      tag: "glpi-11.0.9"
+      build: {file: Vmfile}
+      contract:
+        product: glpi
+        version: "11.0.9"
+        ports: web=80/tcp
+        ready: "http:web:/"
+        management: dhcp
+  ```
+
 The per-distro folders under `images/` (`images/ubuntu/` first) each carry a `vm.yaml`, the
 cloud-init file, the artefacts and a README.
 
@@ -856,6 +884,16 @@ flags win over `VCPUS`/`MEMORY`; for the backend, `--backend` > the image's `HYP
 `DELONIX_VM_BACKEND` > the node's `defaultProvider` (providers file, which `vm default-backend --set`
 writes) > the legacy per-root default > auto-detection (`resolve_vm_defaults` in `cmd/vm.rs`, and
 `delonix_vm::standing_backend_choice`).
+
+The image's firmware comes after that order (ADR-0145 D1, `backend_for_image_firmware` in
+`cmd/vm.rs`). A pulled image whose manifest says `io.delonix.vmimage.firmware: bios` has a disk that
+boots only through BIOS, and Cloud Hypervisor boots only through UEFI. When no backend is named, it
+goes to libvirt, whose SeaBIOS boots it. When `cloud-hypervisor` is named, by `--backend`, a
+manifest's `provider`, `DELONIX_VM_BACKEND` or the standing default, `vm create` and `stack apply`
+refuse it by name before anything is created. Before this, the result was a VM in `Running` whose
+firmware looped on `BdsDxe: No bootable option or device was found` (OPNsense, measured
+2026-12-19). `uefi`, and an image without the key, change nothing. `vm image describe` shows the
+value as `Firmware`, and `vm push` writes it back as the same annotation.
 
 **Offline by default, and why.** A `RUN` that reaches the internet produces a different image
 depending on when it ran. `--network` is opt-in because the most common thing a VMfile wants is to

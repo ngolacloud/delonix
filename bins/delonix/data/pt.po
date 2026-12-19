@@ -20757,6 +20757,12 @@ msgstr "a imagem '{name}' arranca directamente, mas o seu {what} {path} não pod
 msgid "--firmware: image '{name}' was built with `BOOT direct --purge-bootloader`, so it carries no bootloader for a firmware to hand control to — drop --firmware to boot its own kernel {kver}, or rebuild the image without --purge-bootloader"
 msgstr "--firmware: a imagem '{name}' foi construída com `BOOT direct --purge-bootloader`, por isso não leva bootloader nenhum a quem um firmware passe o controlo — tira o --firmware para arrancar o kernel dela, o {kver}, ou reconstrói a imagem sem --purge-bootloader"
 
+msgid "`contract:` {why}"
+msgstr "`contract:` {why}"
+
+msgid "image '{name}' boots only through BIOS (io.delonix.vmimage.firmware: bios) and Cloud Hypervisor boots only through UEFI, so it would never boot there — choose libvirt (--backend libvirt, or `provider: { type: libvirt }` in a manifest), or name no backend and it lands on libvirt"
+msgstr "a imagem '{name}' só arranca por BIOS (io.delonix.vmimage.firmware: bios) e o Cloud Hypervisor só arranca por UEFI, por isso nunca arrancaria lá — escolhe o libvirt (--backend libvirt, ou `provider: { type: libvirt }` num manifesto), ou não nomeies backend nenhum e ela vai para o libvirt"
+
 msgid "image '{name}': its {what} {path} is not the one the build recorded (sha256 {got}, expected {want}) — refusing to boot it"
 msgstr "imagem '{name}': o seu {what} {path} não é o que a build registou (sha256 {got}, esperado {want}) — recuso arrancá-lo"
 
@@ -22818,8 +22824,8 @@ msgstr "o ambiente local inteiro, num nó que não tinha nada"
 msgid "is each destination running and answering?"
 msgstr "cada destino está de pé e a responder?"
 
-msgid "Loki and Prometheus, waited for, with the collector pointed at them"
-msgstr "Loki e Prometheus, esperados, com o colector apontado a eles"
+msgid "Loki, Prometheus and Grafana, each waited for, with the collector pointed at them"
+msgstr "Loki, Prometheus e Grafana, cada um esperado, com o colector apontado a eles"
 
 msgid "collect your own stack as well as the environment itself"
 msgstr "recolher o seu próprio stack além do próprio ambiente"

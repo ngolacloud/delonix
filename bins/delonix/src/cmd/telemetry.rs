@@ -2889,6 +2889,8 @@ const LOKI_IMAGE: &str =
     "grafana/loki:3.3.2@sha256:8af2de1abbdd7aa92b27c9bcc96f0f4140c9096b507c77921ffddf1c6ad6c48f";
 const PROMETHEUS_IMAGE: &str =
     "prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c";
+const GRAFANA_IMAGE: &str =
+    "grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2";
 
 /// The network the stack lives on, and the label that says a container is ours.
 const STACK_NETWORK: &str = "delonix-telemetry";
@@ -2944,14 +2946,27 @@ struct StackService {
     /// is already covered by the service that depends on it.
     ready_path: Option<&'static str>,
     /// `<kind>=<endpoint>`, for `--to`. `None` for a service that is not a
-    /// destination: OpenSearch and Mongo are Graylog's storage, not somewhere
-    /// the collector sends anything.
+    /// destination: Grafana READS what the others store, and OpenSearch and
+    /// Mongo are Graylog's storage — putting any of them in the document would
+    /// hand the collector an endpoint that accepts nothing.
     destination: Option<StackDestination>,
+    /// How long to keep asking THIS service, in seconds.
+    ///
+    /// Per service, because the measured times are orders of magnitude apart and
+    /// one number cannot serve both ends: Prometheus answered on the first probe
+    /// and Grafana has been seen at 26 s and at 339 s on the SAME machine with
+    /// the same pinned image, cache state alone. A single budget wide enough for
+    /// Grafana would leave `up` stuck for minutes on a Loki that is never coming
+    /// back; one narrow enough for Loki would fail a Grafana that was working.
+    ready_budget_s: u64,
 }
 
 /// A configuration file the service reads once, at start-up.
 #[derive(Clone, Copy)]
 struct StackConfig {
+    /// May be a PATH under the mount: Grafana reads provisioning from
+    /// `<dir>/datasources/*.yaml`, and a file in the wrong place is read by
+    /// nobody and reported by nothing.
     file: &'static str,
     body: &'static str,
     /// The directory it is mounted into. The FILE is mounted, not the directory:
@@ -3023,6 +3038,35 @@ const PROMETHEUS_CONFIG: &str = r#"global:
 scrape_configs: []
 "#;
 
+/// Grafana's data sources, provisioned from a file so that nothing has to be
+/// clicked. D7 asks for exactly this: «Grafana with the Prometheus and Loki data
+/// sources provisioned».
+///
+/// The URLs are the CONTAINER NAMES, which the engine's internal DNS resolves on
+/// this network — the same property that lets the collector's document name the
+/// destinations. `access: proxy` and not `direct` is what makes that work at
+/// all: with `direct` the browser resolves the URL, and a browser on the host
+/// cannot reach a rootless bridge, so every panel would fail while Grafana
+/// itself was healthy.
+///
+/// The `uid`s are fixed rather than generated, because a dashboard refers to a
+/// data source by uid: a generated one would make every dashboard this stack
+/// ever ships unportable between two `stack up`s.
+const GRAFANA_DATASOURCES: &str = r#"apiVersion: 1
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    uid: delonix-prometheus
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    uid: delonix-loki
+"#;
+
 /// The services, in the order `up` starts them.
 const STACK_SERVICES: &[StackService] = &[
     StackService {
@@ -3047,6 +3091,10 @@ const STACK_SERVICES: &[StackService] = &[
             port: 3100,
             scheme: Some("http"),
         }),
+        // Measured at ~15–18 s with the machine quiet; a generous multiple of
+        // that, because the ring join is disk work and this host has been at
+        // 97 % disk with load 58 inside the same week.
+        ready_budget_s: 300,
     },
     StackService {
         container: "prometheus",
@@ -3079,6 +3127,45 @@ const STACK_SERVICES: &[StackService] = &[
             port: 9090,
             scheme: Some("http"),
         }),
+        // Answered on the FIRST probe, twice measured. Still 300: the budget is
+        // what the engine will tolerate, not what it expects.
+        ready_budget_s: 300,
+    },
+    // Grafana comes LAST, and that is the whole reason it can be here at all.
+    // Its data sources name `prometheus` and `loki`, so it is only useful once
+    // those two answer; and because `up` waits for each service before starting
+    // the next, by the time Grafana boots its two back ends are already up. A
+    // Grafana started first would come up healthy with two data sources that
+    // fail, which is the shape of quiet failure this ADR exists to remove.
+    StackService {
+        container: "grafana",
+        image: GRAFANA_IMAGE,
+        config: Some(StackConfig {
+            file: "datasources/delonix.yaml",
+            body: GRAFANA_DATASOURCES,
+            mount: "/etc/grafana/provisioning",
+        }),
+        // No arguments: everything it needs is the provisioning directory and
+        // its own data directory.
+        command: &[],
+        env: &[],
+        data_mount: Some("/var/lib/grafana"),
+        user: Some("0:0"),
+        port: 3000,
+        extra_ports: &[],
+        // `/api/health` answers WITHOUT credentials and carries the database's
+        // own verdict, which is the part that takes the time: the unified
+        // storage migrations.
+        ready_path: Some("/api/health"),
+        // Not a destination: it reads what the other two store.
+        destination: None,
+        // Twelve minutes, and the number is not padding. Measured on the same
+        // machine with the same pinned image: 26 s, 43 s, 83 s, 88 s, 176 s and
+        // 339 s across six runs — and the slowest was the FIRST one after the
+        // pull, with a cold page cache over a 518 MB image, not the one with the
+        // fewest cores. A budget set to what a fast run does would turn an
+        // ordinary cold start into a failure.
+        ready_budget_s: 720,
     },
 ];
 
@@ -3129,6 +3216,11 @@ const GRAYLOG_SERVICES: &[StackService] = &[
         extra_ports: &[],
         ready_path: None,
         destination: None,
+        // Asked nothing, so the budget buys nothing; it is still a real number
+        // and not zero, because the field is what `wait_until_ready` is given
+        // and a zero here would mean «give up before the first question» the
+        // day somebody gives Mongo a probe.
+        ready_budget_s: 300,
     },
     StackService {
         container: "opensearch",
@@ -3158,6 +3250,9 @@ const GRAYLOG_SERVICES: &[StackService] = &[
         // answers 200 once the node is up, 37 s on a warm image.
         ready_path: Some("/"),
         destination: None,
+        // 37 s measured on a warm image; 300 to survive the cold pull of a
+        // 1.1 GB image on this disk.
+        ready_budget_s: 300,
     },
     StackService {
         container: "graylog",
@@ -3199,6 +3294,11 @@ const GRAYLOG_SERVICES: &[StackService] = &[
             // `host:port`, and the renderer refuses one with a scheme.
             scheme: None,
         }),
+        // 23 s after OpenSearch answered, measured by hand on 2026-12-19, and
+        // 215 s in the phase-1 artefact on a colder machine. Six hundred, for
+        // the same reason Grafana gets 720: the slow case here is a cold pull
+        // plus the journal and index-set bootstrap, not the fast one.
+        ready_budget_s: 600,
     },
 ];
 
@@ -3420,15 +3520,14 @@ fn probe_ready(url: &str, timeout: std::time::Duration) -> std::result::Result<u
         .map_err(|e| e.to_string())
 }
 
-/// How long to keep asking.
+/// How often to ask. HOW LONG is per service (`ready_budget_s`), because the
+/// measured times are orders of magnitude apart.
 ///
 /// NOT a short fixed timeout, and the ADR names the reason twice: the Graylog of
 /// phase 1 answered in 80 s on one run and 215 s on another, on the same machine
-/// on the same night, purely from host load; the Grafana of F5b takes ~11 min on
-/// a 2-vCPU node. Loki answered in ~15–18 s and Prometheus on the first probe
-/// here, with the machine quiet — which is exactly the number that must not
-/// become the budget.
-const READY_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
+/// on the same night, purely from host load; Grafana took 75 s here and ~11 min
+/// on a 2-vCPU node, the same pinned image either way. The fast measurement is
+/// exactly the number that must not become the budget.
 const READY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Ask until it is ready or the budget runs out, reporting the LAST thing it
@@ -3572,7 +3671,15 @@ fn cmd_stack_up(
             )?;
         }
         let config = s.config.map(|c| dir.join(c.file));
-
+        // `config.file` may be a PATH (Grafana reads provisioning from
+        // `<dir>/datasources/*.yaml`), so the parent has to exist too. Measured:
+        // without this the atomic write fails on a directory nobody created.
+        if let Some(parent) = config.as_ref().and_then(|c| c.parent()) {
+            std::fs::create_dir_all(parent).map_err(|e| Error::Runtime {
+                context: "telemetry stack config dir",
+                message: e.to_string(),
+            })?;
+        }
         // Read BEFORE writing: the comparison is what makes `up` idempotent, and
         // writing first would erase the very difference it has to see.
         let on_disk = config
@@ -3594,10 +3701,20 @@ fn cmd_stack_up(
             continue;
         }
         if let (Some(path), Some(c)) = (config.as_ref(), s.config) {
-            delonix_state::write_atomic(path, c.body.as_bytes())
-                .map_err(|e| Error::Invalid(e.to_string()))?;
+            // The PATH is in the message. Measured on 2026-12-19, with a stale
+            // binary that lacked the `create_dir_all` above: `stack up` died
+            // with «I/O error: No such file or directory (os error 2)» and named
+            // neither the file nor the service, after two destinations were
+            // already running. An error that leaves the operator guessing which
+            // of five services it came from is barely better than no error.
+            delonix_state::write_atomic(path, c.body.as_bytes()).map_err(|e| {
+                Error::Invalid(format!(
+                    "'{}': could not write its configuration to {}: {e}",
+                    s.container,
+                    path.display()
+                ))
+            })?;
         }
-
         if let Some(existing) = &existing {
             super::container::cmd_rm(&images, &store, &existing.id, true)?;
         }
@@ -3652,7 +3769,7 @@ fn cmd_stack_up(
         print!("starting '{}' … ", s.container);
         use std::io::Write as _;
         let _ = std::io::stdout().flush();
-        wait_until_ready(s, READY_BUDGET)?;
+        wait_until_ready(s, std::time::Duration::from_secs(s.ready_budget_s))?;
         match s.ready_path {
             Some(_) => println!("ready on 127.0.0.1:{}", s.port),
             // Said plainly rather than claiming a readiness nobody asked for.
@@ -3824,7 +3941,10 @@ fn cmd_stack_down(collector: bool) -> Result<()> {
         }
     }
     println!(
-        "ok — {removed} destination(s) stopped; what they stored stays in {}",
+        // SERVICES, not destinations: Grafana is one of them and stores nothing
+        // of its own. The word was right while the stack was only Loki and
+        // Prometheus, and became a small lie the moment a reader joined them.
+        "ok — {removed} service(s) stopped; what they stored stays in {}",
         stack_dir().display()
     );
     Ok(())
@@ -5704,7 +5824,20 @@ otelcol_process_uptime_seconds 95.5\n";
         .expect("the stack's own destinations are a valid document");
         assert_eq!(document, "local");
         assert_eq!(spec.from.stack.as_deref(), Some(STACK_NETWORK));
-        assert_eq!(spec.to.len(), STACK_SERVICES.len());
+        assert_eq!(
+            spec.to.len(),
+            STACK_SERVICES
+                .iter()
+                .filter(|s| s.destination.is_some())
+                .count(),
+            "every service that IS a destination is in the document, and no service that is not: \
+             Grafana reads what the other two store, and a `--to` pointing at it would hand the \
+             collector an endpoint that accepts nothing",
+        );
+        assert!(
+            STACK_SERVICES.iter().any(|s| s.destination.is_none()),
+            "if this ever became vacuous the assertion above would stop meaning anything",
+        );
     }
 
     #[test]
@@ -5786,14 +5919,49 @@ otelcol_process_uptime_seconds 95.5\n";
     }
 
     #[test]
-    fn the_readiness_budget_is_not_the_measured_time() {
-        // The ADR names the reason twice: the same Graylog answered in 80 s on
-        // one run and 215 s on another, on the same machine on the same night,
-        // purely from host load. Loki's measured ~18 s and Prometheus's first
-        // probe must not become the budget.
+    fn no_readiness_budget_is_the_measured_time() {
+        // The ADR names the reason three times now: the same Graylog answered in
+        // 80 s on one run and 215 s on another, on the same machine on the same
+        // night, purely from host load; and Grafana took 75 s on this 22-core
+        // host against ~11 MINUTES on the 2-vCPU node the ADR measured, running
+        // the identical pinned image. A budget set near what a fast machine does
+        // turns a slow node into a failure.
+        // Over `all_stack_services`, not just the base table: the opt-in's three
+        // are the slowest things this command starts, so leaving them out would
+        // check the rule exactly where it is least at risk.
+        for s in all_stack_services() {
+            assert!(
+                s.ready_budget_s >= 120,
+                "'{}' has a budget of {}s — near the measured time, which makes host load a \
+                 failure rather than a delay",
+                s.container,
+                s.ready_budget_s,
+            );
+        }
+    }
+
+    #[test]
+    fn grafana_gets_a_budget_of_its_own_and_a_wider_one() {
+        // A single global budget cannot serve both ends. Wide enough for
+        // Grafana's measured worst case, it would leave `up` stuck for eleven
+        // minutes on a Loki that is never coming back; narrow enough for Loki,
+        // it would fail a Grafana that was working perfectly.
+        let grafana = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "grafana")
+            .expect("grafana is in the stack");
+        let loki = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "loki")
+            .expect("loki is in the stack");
         assert!(
-            READY_BUDGET >= std::time::Duration::from_secs(120),
-            "a budget near the measured time turns host load into a failure: {READY_BUDGET:?}",
+            grafana.ready_budget_s > loki.ready_budget_s,
+            "the service measured at ~11 min cannot share a budget with the one measured at 18 s",
+        );
+        assert!(
+            grafana.ready_budget_s >= 660,
+            "the ADR measured ~11 minutes on a 2-vCPU node: {}s would fail that node",
+            grafana.ready_budget_s,
         );
     }
 
@@ -5911,6 +6079,126 @@ otelcol_process_uptime_seconds 95.5\n";
     }
 
     #[test]
+    fn grafana_comes_after_the_two_it_reads() {
+        // Its data sources name `prometheus` and `loki`, and `up` waits for each
+        // service before starting the next, so by the time Grafana boots both
+        // back ends answer. Started first it would come up HEALTHY with two data
+        // sources that fail — the shape of quiet failure this ADR exists to
+        // remove. Order is behaviour here, not presentation.
+        let pos = |name: &str| {
+            STACK_SERVICES
+                .iter()
+                .position(|s| s.container == name)
+                .unwrap_or_else(|| panic!("{name} is in the stack"))
+        };
+        let grafana = pos("grafana");
+        for back_end in STACK_SERVICES
+            .iter()
+            .filter(|s| s.destination.is_some())
+            .map(|s| s.container)
+        {
+            assert!(
+                pos(back_end) < grafana,
+                "grafana starts before '{back_end}', which it reads: it would be healthy with a \
+                 data source that fails",
+            );
+        }
+    }
+
+    #[test]
+    fn every_data_source_names_a_container_of_this_stack() {
+        // The URLs are container names because the engine's internal DNS
+        // resolves them on this network — the same property the collector's
+        // document relies on. A `localhost` here would point Grafana at ITSELF,
+        // and an IP would break on the next `stack up`, since the subnet is
+        // assigned per network.
+        let cfg = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "grafana")
+            .expect("grafana is in the stack")
+            .config
+            .expect("grafana provisions its data sources")
+            .body;
+        let mut named = 0;
+        for s in STACK_SERVICES.iter().filter(|s| s.destination.is_some()) {
+            if cfg.contains(&format!("http://{}:{}", s.container, s.port)) {
+                named += 1;
+            }
+        }
+        assert_eq!(
+            named,
+            STACK_SERVICES
+                .iter()
+                .filter(|s| s.destination.is_some())
+                .count(),
+            "a destination this stack runs and Grafana cannot read is a destination nobody looks \
+             at: {cfg}",
+        );
+        assert!(
+            !cfg.contains("localhost") && !cfg.contains("127.0.0.1"),
+            "a loopback URL inside Grafana points at Grafana: {cfg}",
+        );
+    }
+
+    #[test]
+    fn the_data_sources_are_proxied_and_their_uids_are_fixed() {
+        let cfg = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "grafana")
+            .expect("grafana is in the stack")
+            .config
+            .expect("grafana provisions its data sources")
+            .body;
+        // `access: direct` makes the BROWSER resolve the URL, and a browser on
+        // the host cannot reach a rootless bridge: every panel would fail while
+        // Grafana reported itself healthy.
+        assert_eq!(
+            cfg.matches("access: proxy").count(),
+            cfg.matches("type:").count(),
+            "every data source has to be proxied through Grafana, or the panels resolve names \
+             only the container network knows: {cfg}",
+        );
+        // A dashboard refers to a data source BY UID. Letting Grafana generate
+        // them would make every dashboard this stack ships unportable between
+        // two `stack up`s.
+        assert!(
+            cfg.contains("uid: delonix-prometheus") && cfg.contains("uid: delonix-loki"),
+            "the uids are part of the contract, not generated: {cfg}",
+        );
+    }
+
+    #[test]
+    fn a_configuration_path_with_a_directory_is_mounted_where_the_service_reads_it() {
+        // Grafana reads provisioning from `<dir>/datasources/*.yaml`, so its
+        // `config_file` is a PATH and not a bare name. Measured on 2026-12-19:
+        // with a binary that lacked the `create_dir_all` for the parent, `up`
+        // died on the atomic write AFTER two destinations were already running.
+        let grafana = STACK_SERVICES
+            .iter()
+            .find(|s| s.container == "grafana")
+            .expect("grafana is in the stack");
+        let file = grafana
+            .config
+            .expect("grafana provisions its data sources")
+            .file;
+        assert!(
+            file.contains('/'),
+            "grafana's provisioning lives under a directory Grafana scans: {file}",
+        );
+        // Over every service that HAS a configuration, the opt-in's included:
+        // an absolute path or one that climbs out would be written outside the
+        // per-service directory `up` creates for it.
+        for s in all_stack_services().iter().filter_map(|s| s.config) {
+            assert!(
+                !s.file.starts_with('/') && !s.file.contains(".."),
+                "the configuration path is relative to the service's own directory and must not \
+                 climb out of it: {}",
+                s.file,
+            );
+        }
+    }
+
+    #[test]
     fn the_loki_configuration_carries_the_four_things_that_were_measured_to_matter() {
         let cfg = STACK_SERVICES
             .iter()
@@ -5986,7 +6274,14 @@ otelcol_process_uptime_seconds 95.5\n";
         let order: Vec<&str> = with.iter().map(|s| s.container).collect();
         assert_eq!(
             order,
-            vec!["mongo", "opensearch", "graylog", "loki", "prometheus"],
+            vec![
+                "mongo",
+                "opensearch",
+                "graylog",
+                "loki",
+                "prometheus",
+                "grafana"
+            ],
             "`up` starts them in this order, and Graylog cannot answer `ALIVE` before Mongo and \
              OpenSearch answer IT — measured: OpenSearch 200 in 37 s, Graylog 23 s after that",
         );
@@ -5996,7 +6291,7 @@ otelcol_process_uptime_seconds 95.5\n";
                 .iter()
                 .map(|s| s.container)
                 .collect::<Vec<_>>(),
-            vec!["loki", "prometheus"],
+            vec!["loki", "prometheus", "grafana"],
             "and without the flag the ~2.5 GiB stays off: the owner's decision of 2026-12-18",
         );
     }
@@ -6092,7 +6387,14 @@ otelcol_process_uptime_seconds 95.5\n";
         // which is the exact shape of silent success this ADR exists to remove.
         // Ownership is decided by the label, not by a flag.
         let all: Vec<&str> = all_stack_services().iter().map(|s| s.container).collect();
-        for name in ["mongo", "opensearch", "graylog", "loki", "prometheus"] {
+        for name in [
+            "mongo",
+            "opensearch",
+            "graylog",
+            "loki",
+            "prometheus",
+            "grafana",
+        ] {
             assert!(
                 all.contains(&name),
                 "`down` would leave '{name}' running: {all:?}"
@@ -6209,7 +6511,7 @@ otelcol_process_uptime_seconds 95.5\n";
             .collect();
         assert_eq!(
             asked,
-            vec!["opensearch", "graylog", "loki", "prometheus"],
+            vec!["opensearch", "graylog", "loki", "prometheus", "grafana"],
             "every service that HAS an endpoint is asked, and in start order",
         );
     }

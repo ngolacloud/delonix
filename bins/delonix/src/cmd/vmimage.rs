@@ -125,6 +125,52 @@ pub struct VmImage {
     /// boots through firmware and the bootloader inside the disk, as always.
     #[serde(default)]
     pub boot: Option<ImageBoot>,
+    /// The firmware the disk boots through (ADR-0145 D1,
+    /// `io.delonix.vmimage.firmware`). `None` means *unknown*, as with
+    /// `cloud_init`, and keeps the behaviour every image had before the key:
+    /// it is also what a disk that boots through both is left as, since
+    /// either backend can then boot it. `Some(Bios)` is a disk with no EFI
+    /// partition (OPNsense, measured 2026-12-08 and 2026-12-19): Cloud
+    /// Hypervisor boots only through UEFI, so `vm create` puts it on libvirt
+    /// and refuses `cloud-hypervisor` by name ([`super::vm`]'s
+    /// `backend_for_image_firmware`), instead of a VM that shows `Running`
+    /// while its firmware loops on `No bootable option`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware: Option<ImageFirmware>,
+    /// The run contract of an appliance (ADR-0145 D2): from the recipe's
+    /// `contract:` on a build, from the `io.delonix.appliance.*` annotations
+    /// on a pull. `None` is an image that is not an appliance, which is every
+    /// image built or pulled before the contract existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) appliance: Option<super::appliance_contract::Contract>,
+}
+
+/// What an image's disk boots through (ADR-0145 D1). The manifest value is
+/// the lower-case name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFirmware {
+    Bios,
+    Uefi,
+}
+
+impl ImageFirmware {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImageFirmware::Bios => "bios",
+            ImageFirmware::Uefi => "uefi",
+        }
+    }
+
+    /// Only the two exact strings: a wrong reading here decides which
+    /// hypervisor boots the disk.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "bios" => Some(ImageFirmware::Bios),
+            "uefi" => Some(ImageFirmware::Uefi),
+            _ => None,
+        }
+    }
 }
 
 /// What a direct-boot image records about the kernel it carries.
@@ -1305,6 +1351,7 @@ fn build_spec(
             .expect("checked above");
         let compress = p.compress && !no_compress;
         let net = p.network || network;
+        let contract = p.contract;
         eprintln!(
             "{}",
             super::po::tf(
@@ -1363,6 +1410,13 @@ fn build_spec(
                     g.node_exporter,
                 )?
             }
+        }
+        // ADR-0145 D2: the recipe's contract goes on the record, so `vm image
+        // push` writes it and `vm image describe` shows it.
+        if let Some(c) = contract {
+            let mut img = store.get(&tag)?;
+            img.appliance = Some(c);
+            store.save(&img)?;
         }
     }
     Ok(())
@@ -1667,6 +1721,15 @@ fn describe_one(store: &VmImageStore, img: &VmImage) {
     d.field_opt("Default vCPUs", img.default_vcpus.map(|v| v.to_string()));
     d.field_opt("Default memory", img.default_memory.clone());
     d.field_opt("Default backend", img.default_backend.clone());
+    d.field_opt("Firmware", img.firmware.map(|f| f.as_str().to_string()));
+    // The run contract, key by key, in the manifest's own spelling (ADR-0145
+    // D2): what `vm image push` writes and `delonix appliance` reads.
+    if let Some(c) = &img.appliance {
+        d.section("Appliance");
+        for (k, v) in c.entries() {
+            d.item(format!("{k}: {v}"));
+        }
+    }
     let qcow2 = store.qcow2_path(&img.name);
     d.field("Path", qcow2.to_string_lossy());
     // The `size` above is the build/pull one; this is what IS on disk now. If
@@ -2203,6 +2266,8 @@ fn official_base_from(
         built_by: None,
         base_sha256: None,
         boot: None,
+        firmware: None,
+        appliance: None,
     };
     // Same metadata path a plain `vm pull` takes, so the base lands in the
     // store indistinguishable from one pulled by hand — including showing up
@@ -2665,6 +2730,8 @@ pub(crate) fn cmd_import(store: &VmImageStore, args: ImportArgs) -> Result<()> {
         built_by: None,
         base_sha256: None,
         boot: None,
+        firmware: None,
+        appliance: None,
     };
     store.save(&img)?;
     println!("{tag}");
@@ -2709,6 +2776,9 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
     if let Some(v) = img.cloud_init {
         put("cloud-init", v.to_string());
     }
+    if let Some(f) = img.firmware {
+        put("firmware", f.as_str().into());
+    }
     if let Some(b) = &img.boot {
         put("boot.kernel-version", b.kernel_version.clone());
         put("boot.kernel-sha256", b.kernel_sha256.clone());
@@ -2719,6 +2789,9 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
         if b.bootloader_purged {
             put("boot.bootloader-purged", "true".into());
         }
+    }
+    if let Some(c) = &img.appliance {
+        c.to_annotations(&mut a);
     }
     a
 }
@@ -2758,6 +2831,10 @@ pub(crate) fn apply_pulled_annotations(
         Some("false") => Some(false),
         _ => img.cloud_init,
     };
+    img.firmware = get("firmware")
+        .and_then(ImageFirmware::parse)
+        .or(img.firmware);
+    img.appliance = super::appliance_contract::Contract::from_annotations(a).or(img.appliance);
     img
 }
 
@@ -2871,6 +2948,8 @@ impl VmImage {
             built_by: None,
             base_sha256: None,
             boot: None,
+            firmware: None,
+            appliance: None,
         }
     }
 }
@@ -4047,6 +4126,8 @@ platform cannot learn a VM's address and a backup is not quiesced",
         built_by: Some(format!("delonix {}", env!("CARGO_PKG_VERSION"))),
         base_sha256,
         boot: None,
+        firmware: None,
+        appliance: None,
     };
     store.save(&img)?;
     println!("{tag}");
@@ -11745,6 +11826,78 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert_eq!(img.default_vcpus, None);
         assert_eq!(img.cloud_init, None);
         assert!(img.uses_cloud_init());
+    }
+
+    #[test]
+    fn the_firmware_key_round_trips_and_only_its_two_exact_values_count() {
+        // ADR-0145 D1: the published OPNsense manifest says
+        // `io.delonix.vmimage.firmware: bios`, and `vm create` decides the
+        // hypervisor from it, so a pull must land it and a wrong spelling
+        // must not.
+        let mut orig = bare_img();
+        orig.firmware = Some(ImageFirmware::Bios);
+        let a = annotations_of(&orig);
+        assert_eq!(
+            a.get("io.delonix.vmimage.firmware").map(String::as_str),
+            Some("bios")
+        );
+        let back = apply_pulled_annotations(bare_img(), &a);
+        assert_eq!(back.firmware, Some(ImageFirmware::Bios));
+
+        let mut uefi = bare_img();
+        uefi.firmware = Some(ImageFirmware::Uefi);
+        let back = apply_pulled_annotations(bare_img(), &annotations_of(&uefi));
+        assert_eq!(back.firmware, Some(ImageFirmware::Uefi));
+
+        for bad in ["BIOS", "legacy", "efi", ""] {
+            let mut a = std::collections::BTreeMap::new();
+            a.insert("io.delonix.vmimage.firmware".to_string(), bad.to_string());
+            assert_eq!(
+                apply_pulled_annotations(bare_img(), &a).firmware,
+                None,
+                "{bad:?} is not a firmware this engine knows"
+            );
+        }
+    }
+
+    #[test]
+    fn metadata_written_before_the_firmware_key_still_loads_as_unknown() {
+        // Every `.json` in a store today has no `firmware`, and writing one
+        // back must not invent the key either.
+        let img = bare_img();
+        let json = serde_json::to_string(&img).unwrap();
+        assert!(!json.contains("firmware"), "{json}");
+        let loaded: VmImage = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.firmware, None);
+    }
+
+    #[test]
+    fn the_appliance_contract_travels_with_the_image_record() {
+        // ADR-0145 D2: what the record holds is what push writes, and what a
+        // pull reads back is what describe shows.
+        let mut orig = bare_img();
+        orig.appliance = Some(super::super::appliance_contract::Contract {
+            product: "glpi".into(),
+            version: Some("11.0.9".into()),
+            ports: Some("web=80/tcp".into()),
+            ready: Some("http:web:/".into()),
+            ..Default::default()
+        });
+        let a = annotations_of(&orig);
+        assert_eq!(a["io.delonix.appliance.product"], "glpi");
+        assert_eq!(a["io.delonix.appliance.ready"], "http:web:/");
+        let back = apply_pulled_annotations(bare_img(), &a);
+        assert_eq!(back.appliance, orig.appliance);
+
+        // Absent stays absent, on the manifest and in the record, and a
+        // record written before the field still loads.
+        assert!(!annotations_of(&bare_img())
+            .keys()
+            .any(|k| k.starts_with("io.delonix.appliance.")));
+        let json = serde_json::to_string(&bare_img()).unwrap();
+        assert!(!json.contains("appliance\""), "{json}");
+        let loaded: VmImage = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.appliance, None);
     }
 
     #[test]

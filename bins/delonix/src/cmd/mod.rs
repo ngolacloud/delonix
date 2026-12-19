@@ -101,6 +101,7 @@ pub use delonix_stack::reconcile;
 pub mod remote;
 pub(crate) mod resource;
 pub use delonix_stack::revision;
+pub mod appliance_contract;
 pub mod codes;
 #[cfg(test)]
 mod fuzz_smoke;
