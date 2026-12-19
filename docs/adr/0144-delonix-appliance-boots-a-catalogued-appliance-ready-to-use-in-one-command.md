@@ -2,7 +2,9 @@
 
 - **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation; A2 as amended by
   ADR-0147). Asked by the owner: "`delonix appliance` with `--image`/`--name` already brings up a
-  VM appliance ready to use, an alias to bring up appliances". Nothing is built.
+  VM appliance ready to use, an alias to bring up appliances". The verb is not built yet; P0–P2
+  (ADR-0145 C0–C3: the measurement, the firmware key, the run contract on the 11 published tags)
+  are done (2026-12-19).
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0144, measured with 0145 and 0146 (see ADR-0145).
@@ -180,7 +182,7 @@ baseline, because the docs gates check commands, not paths.
 |---|---|---|---|
 | P0 | 0145 C0 | measure every published appliance: firmware, the backends it boots on, ports, time to ready, management address, signature | the table is in ADR-0145, each cell measured or marked *not measured* — **done 2026-12-19** (ADR-0145, "Measured 2026-12-19 (C0)") |
 | P1 | 0145 C1 | `firmware` in the image keys, and `vm create` obeys it | the pulled OPNsense lands on libvirt by itself, and `--backend cloud-hypervisor` is refused by name — **done 2026-12-19** (ADR-0145 C1) |
-| P2 | 0145 C2–C3 | the `appliance.*` keys, and new revision tags with the measured contract | `vm image describe` of each new tag shows its contract, and the old digests are unchanged — C2 **done 2026-12-19**; C3 tooling done 2026-12-19, republication to do |
+| P2 | 0145 C2–C3 | the `appliance.*` keys, and new revision tags with the measured contract | `vm image describe` of each new tag shows its contract, and the old digests are unchanged — C2 and C3 **done 2026-12-19** (the 11 tags republished with their contract, the old digests deleted, by the owner's choice of ADR-0147) |
 | P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts |
 | P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running |
 | P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases |
