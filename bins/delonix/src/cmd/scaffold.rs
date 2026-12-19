@@ -3632,8 +3632,11 @@ mod tests {
                 assert_eq!(
                     env["OTEL_SERVICE_NAME"].as_str(),
                     Some(name),
-                    "{tpl}/{name}: the service names ITSELF, so a destination can tell the web \
-                     process from the worker"
+                    "{tpl}/{name}: the service names ITSELF — and the cost of forgetting was \
+                     measured on 2026-12-19 against the pinned Prometheus: a resource with no \
+                     `service.name` is stored with NO `job` label at all, not with a placeholder, \
+                     so the samples are there and nothing keyed on `job` finds them. With it, \
+                     `job` is the name; with a `service.namespace` too, `<namespace>/<name>`"
                 );
                 assert_eq!(
                     env["OTEL_RESOURCE_ATTRIBUTES"].as_str(),
