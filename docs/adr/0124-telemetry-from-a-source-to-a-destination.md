@@ -97,6 +97,31 @@ the engine owns a renderer and a supervisor, not a telemetry stack.
 The rendered configuration is a file a person can read (`delonix telemetry config`), so the
 abstraction never hides what is running.
 
+**The container is named `otel`, not `delonix-otel`** (decided while building it, 2026-12-19). This
+decision names a contradiction in the paragraph above: the name D2 promises, `otel.delonix.internal`,
+is derived by this engine's internal DNS *from the container's own name*. Measured — a container
+`dns-a` answered to `dns-a`, `dns-a.default.delonix.internal` **and** `dns-a.delonix.internal`, all
+three on one address. Named `delonix-otel`, the collector would answer at
+`delonix-otel.delonix.internal` and the promised name would be a lie, in this document and in the
+header of every file the renderer writes. The promise is the contract, so the container took the
+name that keeps it, and a test ties the two together.
+
+**The collector is given the log directories, not just its configuration.** Measured on 2026-12-19,
+and it is the quietest failure of the whole ADR: with only the configuration mounted, the collector
+started, announced «Everything is ready. Begin running and processing data.», logged **not one line**
+about the files it had been told to watch, and collected nothing — no error, no warning, nothing to
+find. A `file_log` receiver whose path does not exist inside the container is simply silent. So each
+collected container's own log directory is mounted read-only at the same absolute path the rendered
+configuration names.
+
+**Phase 2's acceptance criterion is met for logs** (2026-12-19). From one document, through
+`delonix telemetry up`: a busybox container's lines arrived in the pinned `grafana/loki:3.3.2` and
+came back out of `query_range` carrying the engine's own attributes —
+`delonix_container=f2d-app`, `delonix_stack=f2d-stack`,
+`container_image_name=docker.io/library/busybox:latest` — plus `log_iostream=stdout` and the real
+file path. One nuance for the probe of D5: those arrive as **structured metadata**, not as indexed
+stream labels, so a Loki query selects on `service_name` and filters on them.
+
 ### D3. Sources the engine already knows, with no change to the app
 
 | source | how it is collected |

@@ -1442,13 +1442,19 @@ como o collector a vai receber: a abstracção não esconde nada. Cada destino t
 medida — o <code>prometheus_remote_write</code> só leva métricas, o Loki e o Graylog só registos — e
 o endereço é escrito na forma que o exportador aceita (o <code>kafka</code> quer
 <code>brokers</code>, o <code>opensearch</code> aninha o cliente HTTP). O que a fatia ainda não
-recolhe é recusado pelo nome, em vez de sair uma configuração silenciosamente incompleta. Nenhum
-colector arranca por aqui: isso é a fatia do container de sistema <code>delonix-otel</code>.""",
+recolhe é recusado pelo nome, em vez de sair uma configuração silenciosamente incompleta. O
+<code>telemetry up</code> escreve essa configuração em <code>&lt;raiz&gt;/telemetry/otel.yaml</code> e põe
+um colector a servi-la — o contentor <code>otel</code>, da imagem fixada por digest, nas redes onde as
+cargas estão, alcançável em <code>otel.delonix.internal:4317</code>. É idempotente: documento igual não
+reinicia nada. O <code>status</code> diz se está a servir e se o ficheiro no disco ainda é o que o
+documento rende agora — um colector a servir o ficheiro de ontem é a falha que isto responde, porque ele
+lê a configuração uma vez, ao arrancar.""",
         "subs": {},
         "examples": [
             ('Ver a configuração do collector que o documento rende', 'delonix telemetry config -f telemetry.yaml'),
-            ('Escolher um documento quando o ficheiro tem mais do que um', 'delonix telemetry config -f telemetry.yaml --name observabilidade'),
-            ('Validar a configuração rendida com o próprio collector', 'delonix telemetry config -f telemetry.yaml > otel.yaml'),
+            ('Pôr o collector a trabalhar nela, no nó', 'delonix telemetry up -f telemetry.yaml'),
+            ('Está a servir? e a configuração no disco ainda é a do documento?', 'delonix telemetry status'),
+            ('Parar o collector, ficando com o ficheiro', 'delonix telemetry down'),
         ],
     },
     "system": {

@@ -325,6 +325,9 @@
 ~	system virt
 ~	tag
 ~	telemetry config
+~	telemetry down
+~	telemetry status
+~	telemetry up
 ~	top
 ~	unpause
 ~	untag

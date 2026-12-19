@@ -3116,6 +3116,30 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["telemetry config", "manifest validate", "stack apply"],
     },
     Entry {
+        path: "telemetry up",
+        group: "Declarative",
+        examples: &[
+            ("render the document and put the collector to work on it", "delonix telemetry up -f telemetry.yaml"),
+            ("change the document and run it again: the collector picks up the new configuration", "delonix telemetry up -f telemetry.yaml"),
+        ],
+        see_also: &["telemetry config", "telemetry status", "telemetry down"],
+    },
+    Entry {
+        path: "telemetry status",
+        group: "Declarative",
+        examples: &[
+            ("serving? and is the file on disk still what the document renders?", "delonix telemetry status"),
+            ("the same for a script", "delonix telemetry status -o json"),
+        ],
+        see_also: &["telemetry up", "telemetry config", "container logs"],
+    },
+    Entry {
+        path: "telemetry down",
+        group: "Declarative",
+        examples: &[("stop the collector; the rendered configuration stays on disk", "delonix telemetry down")],
+        see_also: &["telemetry up", "telemetry status"],
+    },
+    Entry {
         path: "telemetry config",
         group: "Declarative",
         examples: &[

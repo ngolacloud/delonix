@@ -674,6 +674,9 @@ pub(crate) struct CollectedContainer {
     /// Whether the shim writes the CRI format in it (`--log-cri`), which is
     /// what decides the operators below.
     pub cri: bool,
+    /// Every network this container is on, so the collector can be put where
+    /// the workloads actually are instead of on a network guessed from a name.
+    pub networks: Vec<String>,
 }
 
 /// The file the log shim rotates the live log into, once, at 1 MiB
@@ -1005,7 +1008,8 @@ pub(crate) fn render_with(
     if let Some(stack) = &spec.from.stack {
         head.push_str(&format!(
             "# spec.from.stack: {stack} — its workloads reach this collector by pushing OTLP to\n\
-             #   otel.delonix.internal:{OTLP_GRPC_PORT}.\n"
+             #   {COLLECTOR_DNS}:{OTLP_GRPC_PORT}.\n",
+            COLLECTOR_DNS = collector_dns(),
         ));
     }
     if spec.from.workloads.as_ref().is_some_and(|w| !w.is_empty()) {
@@ -1062,6 +1066,58 @@ pub(crate) fn render_with(
     Ok(head + &body)
 }
 
+/// The collector image this engine runs, pinned by digest (ADR-0124 D2/D7).
+///
+/// A tag alone would let a node silently change collector between two
+/// `telemetry up`s, and every measurement this ADR rests on was made against
+/// THIS image.
+pub(crate) const COLLECTOR_IMAGE: &str = "otel/opentelemetry-collector-contrib:0.161.0@sha256:fd328de2552466ad78385e1b1289c3f2402b1c45f265b252aab1955b42845ac1";
+
+/// The container the engine runs the rendered configuration in.
+///
+/// It is `otel` and not `delonix-otel` because **D2 promises the name
+/// `otel.delonix.internal`**, and this engine's internal DNS derives that name
+/// from the container's: measured on 2026-12-19, a container `dns-a` answered
+/// to `dns-a`, `dns-a.default.delonix.internal` AND `dns-a.delonix.internal`,
+/// all three on the same address. Named `delonix-otel`, the collector would
+/// answer at `delonix-otel.delonix.internal` and the name in the ADR — and in
+/// the header of every file this command renders — would be a lie.
+pub(crate) const COLLECTOR_CONTAINER: &str = "otel";
+
+/// The name workloads reach the collector by, derived from the container's own
+/// name the way this engine's internal DNS derives it. Tied together on
+/// purpose: renaming the container renames the promise, instead of leaving the
+/// rendered file claiming a name nothing answers to.
+pub(crate) fn collector_dns() -> String {
+    format!("{COLLECTOR_CONTAINER}.delonix.internal")
+}
+
+/// Where the rendered configuration lives, one per node (D2).
+fn telemetry_dir() -> std::path::PathBuf {
+    super::util::state_root().join("telemetry")
+}
+
+/// What `up` recorded: which manifest it rendered, so `status` can render it
+/// again and say whether the file still matches the document.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct CollectorSource {
+    /// The manifest `up` was given, as an absolute path.
+    manifest: String,
+    /// The document inside it.
+    document: String,
+}
+
+fn source_path() -> std::path::PathBuf {
+    telemetry_dir().join("source.json")
+}
+
+fn config_path() -> std::path::PathBuf {
+    telemetry_dir().join("otel.yaml")
+}
+
+/// The configuration directory as the collector sees it.
+const CONFIG_MOUNT: &str = "/etc/delonix/telemetry";
+
 /// `delonix telemetry …` — read the document, show what it renders.
 ///
 /// Only read-only verbs in this slice. Nothing here starts a collector: the
@@ -1082,11 +1138,312 @@ pub enum TelemetryCmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Render the document and put the collector to work on it.
+    ///
+    /// Idempotent: run it again after changing the document and the collector
+    /// picks up the new configuration; run it again unchanged and nothing
+    /// restarts.
+    Up {
+        /// The manifest to read.
+        #[arg(short = 'f', long = "file")]
+        file: std::path::PathBuf,
+        /// Which document, when the file holds more than one Telemetry.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Whether the collector is serving, from which document, and whether the
+    /// configuration on disk still matches it.
+    Status {
+        /// Machine-readable output.
+        #[arg(short = 'o', long = "output")]
+        output: Option<String>,
+    },
+    /// Stop the collector. The rendered configuration stays on disk.
+    Down,
 }
 
 pub fn run(cmd: TelemetryCmd) -> Result<()> {
     match cmd {
         TelemetryCmd::Config { file, name } => cmd_config(&file, name.as_deref()),
+        TelemetryCmd::Up { file, name } => cmd_up(&file, name.as_deref()),
+        TelemetryCmd::Status { output } => cmd_status(output.as_deref()),
+        TelemetryCmd::Down => cmd_down(),
+    }
+}
+
+/// The one `kind: Telemetry` document of a manifest, rendered.
+///
+/// Shared by `config`, `up` and `status`, so the bytes the collector is given
+/// are the bytes `config` prints — the whole point of D2.
+fn render_one(file: &std::path::Path, want: Option<&str>) -> Result<(String, String)> {
+    let docs = super::manifest::load(file)?;
+    let mine: Vec<&super::manifest::ManifestDoc> = super::manifest::of_kind(&docs, k::TELEMETRY)
+        .into_iter()
+        .filter(|d| want.is_none_or(|w| d.metadata.name == w))
+        .collect();
+    let [doc] = mine[..] else {
+        if mine.is_empty() {
+            return Err(Error::Invalid(super::po::tf(
+                "{file}: no kind: Telemetry document{named}",
+                &[
+                    ("file", &file.display().to_string()),
+                    (
+                        "named",
+                        &want.map(|w| format!(" named '{w}'")).unwrap_or_default(),
+                    ),
+                ],
+            )));
+        }
+        let names: Vec<&str> = mine.iter().map(|d| d.metadata.name.as_str()).collect();
+        return Err(Error::Invalid(super::po::tf(
+            "{file} holds {n} Telemetry documents ({names}) and one collector runs per node — choose with --name",
+            &[
+                ("file", &file.display().to_string()),
+                ("n", &mine.len().to_string()),
+                ("names", &names.join(", ")),
+            ],
+        )));
+    };
+    let spec = super::manifest::spec_of::<TelemetrySpec>(doc)?;
+    let containers = collected_containers(&spec)?;
+    Ok((
+        doc.metadata.name.clone(),
+        render(&doc.metadata.name, &spec, &containers)?,
+    ))
+}
+
+/// The networks the collector has to be on to be reachable by what it collects.
+fn networks_of(containers: &[CollectedContainer]) -> Vec<String> {
+    let mut nets: Vec<String> = Vec::new();
+    for c in containers {
+        for n in &c.networks {
+            if !nets.contains(n) {
+                nets.push(n.clone());
+            }
+        }
+    }
+    nets
+}
+
+/// What the collector gets mounted: its configuration, and the log files the
+/// configuration names.
+///
+/// The second one is not optional and it is not obvious. Measured on
+/// 2026-12-19: with only the configuration mounted the collector started,
+/// announced «Everything is ready», logged NOT ONE line about the files it was
+/// told to watch, and collected nothing — no error, no warning, nothing to
+/// find. A `file_log` receiver whose path does not exist inside the container
+/// is simply quiet. So the directory the shim writes into is mounted at the
+/// SAME absolute path the rendered configuration names, read-only.
+fn collector_volumes(
+    config_dir: &std::path::Path,
+    containers: &[CollectedContainer],
+) -> Vec<String> {
+    let mut v = vec![format!("{}:{CONFIG_MOUNT}:ro", config_dir.display())];
+    let mut mounted: Vec<String> = Vec::new();
+    for c in containers {
+        // The parent of `<root>/containers/<id>/log` is the container's own
+        // directory: mounting that, and not the whole root, keeps the
+        // collector away from everything else the engine keeps there.
+        let Some(parent) = std::path::Path::new(&c.log_path).parent() else {
+            continue;
+        };
+        let p = parent.display().to_string();
+        if mounted.contains(&p) {
+            continue;
+        }
+        mounted.push(p.clone());
+        v.push(format!("{p}:{p}:ro"));
+    }
+    v
+}
+
+/// `telemetry up` — write the rendered configuration and put the collector on it.
+fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
+    let (document, config) = render_one(file, want)?;
+    let dir = telemetry_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Runtime {
+        context: "telemetry dir",
+        message: e.to_string(),
+    })?;
+    let manifest = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let source = serde_json::to_vec_pretty(&CollectorSource {
+        manifest: manifest.display().to_string(),
+        document: document.clone(),
+    })
+    .map_err(|e| Error::Invalid(e.to_string()))?;
+
+    let before = std::fs::read_to_string(config_path()).unwrap_or_default();
+    let changed = before != config;
+    delonix_state::write_atomic(&config_path(), config.as_bytes())
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    delonix_state::write_atomic(&source_path(), &source)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+
+    let (images, store) = super::util::open_stores()?;
+    let running = super::util::find(&store, COLLECTOR_CONTAINER).ok();
+    if let Some(existing) = &running {
+        if !changed {
+            println!(
+                "ok — the collector is already serving this configuration (container '{}', document '{document}')",
+                existing.name,
+            );
+            return Ok(());
+        }
+        // The collector reads its file once, at start-up: a changed
+        // configuration is a restart, not a signal. Removing it rather than
+        // restarting keeps `up` one path instead of two.
+        super::container::cmd_rm(&images, &store, &existing.id, true)?;
+    }
+
+    // Where the workloads are. A collector on a network of its own would
+    // resolve, listen and receive nothing.
+    let spec_containers = {
+        let docs = super::manifest::load(file)?;
+        let doc = super::manifest::of_kind(&docs, k::TELEMETRY)
+            .into_iter()
+            .find(|d| d.metadata.name == document)
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "Telemetry '{document}': vanished from {}",
+                    file.display()
+                ))
+            })?;
+        collected_containers(&super::manifest::spec_of::<TelemetrySpec>(doc)?)?
+    };
+    let nets = networks_of(&spec_containers);
+    let (first, rest) = nets
+        .split_first()
+        .map(|(f, r)| (f.clone(), r.to_vec()))
+        .unwrap_or_else(|| ("default".to_string(), Vec::new()));
+
+    super::container::cmd_run(
+        &images,
+        &store,
+        super::container::RunOpts {
+            detach: true,
+            name: Some(COLLECTOR_CONTAINER.to_string()),
+            net: first.clone(),
+            // Measured on 2026-12-18: the image runs as a NON-ROOT uid, and
+            // with the engine's root under `/home/<user>` (0750) it read no log
+            // file at all — zero records and zero errors, the quietest failure
+            // there is. Inside the rootless user namespace uid 0 is the user
+            // who owns those files.
+            user: Some("0:0".to_string()),
+            volumes: collector_volumes(&dir, &spec_containers),
+            image: COLLECTOR_IMAGE.to_string(),
+            command: vec![format!("--config={CONFIG_MOUNT}/otel.yaml")],
+            restart: "always".to_string(),
+            labels: vec![format!("delonix.io/telemetry={document}")],
+            quiet: true,
+            ..Default::default()
+        },
+    )?;
+    for net in &rest {
+        super::container::cmd_network_connect(&store, COLLECTOR_CONTAINER, net)?;
+    }
+
+    println!(
+        "ok — collector '{COLLECTOR_CONTAINER}' serving document '{document}' on {}",
+        if nets.is_empty() {
+            "the default network".to_string()
+        } else {
+            format!("{} network(s): {}", nets.len(), nets.join(", "))
+        },
+    );
+    println!("     configuration: {}", config_path().display());
+    println!(
+        "     reachable as {}:{OTLP_GRPC_PORT} (gRPC) and :{OTLP_HTTP_PORT} (HTTP)",
+        collector_dns(),
+    );
+    if !spec_containers.is_empty() {
+        let mounted: Vec<&str> = spec_containers
+            .iter()
+            .map(|c| c.log_path.as_str())
+            .filter(|p| !p.starts_with(super::util::state_root().to_string_lossy().as_ref()))
+            .collect();
+        if !mounted.is_empty() {
+            println!(
+                "     NOTE: {} log file(s) live outside the engine's root and are NOT mounted into the collector: {}",
+                mounted.len(),
+                mounted.join(", "),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `telemetry status` — serving or not, and whether the file still matches.
+fn cmd_status(output: Option<&str>) -> Result<()> {
+    let (_images, store) = super::util::open_stores_read()?;
+    let found = super::util::find(&store, COLLECTOR_CONTAINER).ok();
+    let source: Option<CollectorSource> = std::fs::read(source_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let on_disk = std::fs::read_to_string(config_path()).ok();
+    // Drift: the document is the source, so `status` renders it AGAIN and
+    // compares. A collector serving yesterday's file is the failure this
+    // answers — it reads its configuration once, at start-up.
+    let drift = match (&source, &on_disk) {
+        (Some(src), Some(disk)) => {
+            match render_one(std::path::Path::new(&src.manifest), Some(&src.document)) {
+                Ok((_, now)) => Some(now != *disk),
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+    let state = found
+        .as_ref()
+        .map(|c| format!("{:?}", c.status))
+        .unwrap_or_else(|| "absent".to_string());
+    if output == Some("json") {
+        let v = serde_json::json!({
+            "container": COLLECTOR_CONTAINER,
+            "state": state,
+            "image": COLLECTOR_IMAGE,
+            "document": source.as_ref().map(|s| s.document.clone()),
+            "manifest": source.as_ref().map(|s| s.manifest.clone()),
+            "config": config_path().display().to_string(),
+            "drift": drift,
+        });
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return Ok(());
+    }
+    let mut d = super::output::Describe::new();
+    d.field("Container", COLLECTOR_CONTAINER);
+    d.field("State", &state);
+    d.field_opt("Document", source.as_ref().map(|s| &s.document));
+    d.field_opt("Manifest", source.as_ref().map(|s| &s.manifest));
+    d.field("Configuration", config_path().display().to_string());
+    d.field(
+        "Drift",
+        match drift {
+            Some(true) => "YES — the document renders something else now; run `telemetry up`",
+            Some(false) => "no — the file is what the document renders",
+            None => "unknown — no document recorded, or it no longer renders",
+        },
+    );
+    d.print();
+    Ok(())
+}
+
+/// `telemetry down` — stop the collector, keep the file.
+fn cmd_down() -> Result<()> {
+    let (images, store) = super::util::open_stores()?;
+    match super::util::find(&store, COLLECTOR_CONTAINER) {
+        Ok(c) => {
+            super::container::cmd_rm(&images, &store, &c.id, true)?;
+            println!(
+                "ok — collector '{COLLECTOR_CONTAINER}' stopped; {} kept",
+                config_path().display()
+            );
+            Ok(())
+        }
+        Err(_) => {
+            println!("ok — no collector was running");
+            Ok(())
+        }
     }
 }
 
@@ -1163,11 +1520,14 @@ fn collected_containers(spec: &TelemetrySpec) -> Result<Vec<CollectedContainer>>
                 .display()
                 .to_string()
         });
+        let mut networks: Vec<String> = c.network.clone().into_iter().collect();
+        networks.extend(c.extra_networks.iter().map(|n| n.network.clone()));
         out.push(CollectedContainer {
             name: c.name.clone(),
             image: c.image.clone(),
             log_path,
             cri: c.log_cri,
+            networks,
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1419,6 +1779,7 @@ mod tests {
             image: "docker.io/library/busybox:latest".to_string(),
             log_path: format!("/root/containers/{name}-id/log"),
             cri,
+            networks: vec!["probe_default".to_string()],
         }
     }
 
@@ -1893,6 +2254,63 @@ mod tests {
             .contains("No container matched"),
             "a document that asks for no container is not missing one",
         );
+    }
+
+    #[test]
+    fn the_name_the_header_promises_is_the_container_that_answers_it() {
+        let text = rendered_text(LOG_DOC, &[container("web", false)]);
+        assert!(
+            text.contains(&format!("{COLLECTOR_CONTAINER}.delonix.internal:{OTLP_GRPC_PORT}")),
+            "the header must promise the name the collector actually answers to — measured: this engine's DNS serves `<container>.delonix.internal`, so a rename of the container renames the promise: {text}",
+        );
+        assert_eq!(
+            collector_dns(),
+            "otel.delonix.internal",
+            "the name ADR-0124 D2 promises"
+        );
+    }
+
+    #[test]
+    fn the_collector_image_is_pinned_by_digest() {
+        assert!(
+            COLLECTOR_IMAGE.contains("@sha256:"),
+            "a tag alone lets a node change collector between two `telemetry up`s, and every measurement of this ADR was made against one image: {COLLECTOR_IMAGE}",
+        );
+    }
+
+    #[test]
+    fn the_collector_mounts_its_configuration_and_every_log_directory_once() {
+        let mut twice = container("web", false);
+        twice.log_path = "/root/containers/shared/log".to_string();
+        let mut also = container("api", true);
+        also.log_path = "/root/containers/shared/log".to_string();
+        let v = collector_volumes(
+            std::path::Path::new("/root/telemetry"),
+            &[container("web", false), twice, also],
+        );
+        assert_eq!(
+            v,
+            vec![
+                format!("/root/telemetry:{CONFIG_MOUNT}:ro"),
+                "/root/containers/web-id:/root/containers/web-id:ro".to_string(),
+                "/root/containers/shared:/root/containers/shared:ro".to_string(),
+            ],
+            "measured: a file_log path that does not exist inside the container is SILENT — the collector said «Everything is ready» and watched nothing. And the path has to be the same on both sides, because the rendered configuration names the host's",
+        );
+    }
+
+    #[test]
+    fn the_collector_goes_where_the_workloads_are() {
+        let mut a = container("web", false);
+        a.networks = vec!["app_default".to_string()];
+        let mut b = container("api", true);
+        b.networks = vec!["app_default".to_string(), "data".to_string()];
+        assert_eq!(
+            networks_of(&[a, b]),
+            vec!["app_default", "data"],
+            "every network its workloads are on, each once: a collector on a network of its own would resolve, listen and receive nothing",
+        );
+        assert!(networks_of(&[]).is_empty());
     }
 
     #[test]

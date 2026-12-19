@@ -1099,12 +1099,16 @@ in <code>delonix volume</code>.</p>
   them and the step cache entries in <code>build-cache/</code> are internal state (read
   with <code>pipeline status -o json</code>, never from disk) — their shape may change
   while F4 (the release record) is built.
-* <strong><code>telemetry</code></strong> (<code>config</code>, ADR-0124 D2) — new group, NOT stable. Read-only:
-  it renders a <code>kind: Telemetry</code> document into the configuration of one
-  OpenTelemetry Collector and prints it. Nothing here starts a collector — the
-  <code>delonix-otel</code> system container that runs the rendered file is the next
-  slice, and <code>telemetry send</code>, <code>status</code> and <code>probe</code> come with it, so both the
-  verb set and the rendered file's shape may still change.
+* <strong><code>telemetry</code></strong> (<code>config</code>, <code>up</code>, <code>status</code>, <code>down</code>, ADR-0124 D2) — new group,
+  NOT stable. It renders a <code>kind: Telemetry</code> document into the configuration of
+  one OpenTelemetry Collector (<code>config</code>), writes it under
+  <code>$DELONIX_ROOT/telemetry/</code> and runs the collector on it as the container
+  <code>otel</code> (<code>up</code>, idempotent), says whether it is serving and whether the file
+  still matches the document (<code>status</code>), and stops it (<code>down</code>). The file, the
+  <code>source.json</code> beside it and the container's name are internal state — read
+  them with <code>telemetry status -o json</code>, never from disk. <code>telemetry send</code> and
+  <code>telemetry probe</code> are still to come, and the rendered file's shape may still
+  change with them.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the
   <code>runc</code>-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of <code>runc</code>/<code>crun</code>. New and EXPERIMENTAL surface — the
