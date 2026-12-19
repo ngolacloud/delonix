@@ -5,7 +5,9 @@
   key, and the refusal by name. C2 is built (2026-12-19): the keys in the recipe's `contract:`,
   push, pull and `describe`. C3's tooling is built (2026-12-19): the measured contract in each of
   the 11 recipes, `scripts/appliances/publish-contract.py`, and `vm image ls-remote` reading an
-  index tag; the tags are not yet republished. C4 is not built.
+  index tag. C3 is done (2026-12-19): the 11 tags of `ghcr.io/ngolacloud/delonix-vm-appliances`
+  carry their contract under the same tag, and the 15 digests they replaced are deleted. C4 is
+  not built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0145, measured 2026-12-16 against every local and remote ref, every worktree, the
@@ -160,7 +162,7 @@ OPNsense ships its LAN at `192.168.1.1/24`, and no network the engine creates ro
 | C0 | measure, per published appliance: the firmware it boots, the backends it boots on, the guest ports that answer, the time from `running` to `ready`, and where the management address comes from | a table in this ADR, one row per product, each cell measured or marked *not measured* — **done 2026-12-19**, see "Measured 2026-12-19 (C0)" |
 | C1 | D1: `firmware` in `annotations_of` / `apply_pulled_annotations`, the backend choice, and the refusal by name | `vm create` of a pulled `opnsense-26.1.2` re-annotated `firmware: bios` lands on libvirt, and `--backend cloud-hypervisor` is refused before a disk is created — **done 2026-12-19**: `backend_for_image_firmware` in `cmd/vm.rs`; the run is in the PR |
 | C2 | D2: the keys in `vm.yaml`, push, pull, `vm image describe` | a round trip through a local registry keeps every key; an image with no `appliance.*` key reads as not an appliance — **done 2026-12-19**: `cmd/appliance_contract.rs`; the round trip through a local `registry:2` is in the PR |
-| C3 | B1: a new revision tag for each appliance measured in C0 | `vm image ls-remote` of the official repository shows each product's newest tag with its contract, and the old tags have their old digests — tooling **done 2026-12-19** (the owner's choices: same tag, the old digest deleted; no `ready-timeout` until P4 and no `login` until P5); the republication is the next step |
+| C3 | B1: a new revision tag for each appliance measured in C0 | `vm image ls-remote` of the official repository shows each product's newest tag with its contract, and the old tags have their old digests — **done 2026-12-19** (the owner's choices: same tag, the old digest deleted; no `ready-timeout` until P4 and no `login` until P5): the 11 tags republished, `ls-remote` shows each one's product and version, a pull into an empty root `describe`s the contract (glpi, an index; opnsense, a manifest), and the 11 old digests plus the 4 old children of the indexes are deleted |
 | C4 | D3: `verify-<name>.sh` reads the contract | a deliberately wrong `ports` makes the verify fail |
 
 ## Measured 2026-12-19 (C0)
