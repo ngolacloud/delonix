@@ -460,6 +460,51 @@ id, is **not** an independent path to a false green: a payload whose resource na
 whose `dataPoints` are empty answered 200 at the collector and left **nothing** in Prometheus, not
 even `target_info`.
 
+**What a metric is CALLED in this stack, and who it says sent it** (2026-12-19, measured by posting
+each shape by hand through the pinned collector into the pinned `prom/prometheus:v3.17.0`; the
+`prometheus_remote_write` exporter is on its defaults, which is what the rendered document gives it).
+
+| sent | stored as |
+|---|---|
+| gauge, no unit | the name, unchanged |
+| gauge, `unit: "1"` | `…_ratio` |
+| gauge, `unit: "s"` | `…_seconds` |
+| gauge, `unit: "By"` | `…_bytes` |
+| gauge, `unit: "ms"` | `…_milliseconds` — **not converted to seconds** |
+| gauge, `unit: "%"` | `…_percent` |
+| gauge, `unit: "By"`, name already ending in `_bytes` | unchanged — **the suffix is not doubled** |
+| monotonic sum, no unit | `…_total` |
+| monotonic sum, `unit: "1"` | `…_total` only — **the counter suffix wins; no `_ratio`** |
+
+The de-duplication row is read against the `By` row above it, and both were in the SAME payload:
+`probe_size` arrived as `probe_size_bytes` while `probe_bytes` stayed `probe_bytes`. That control is
+not decoration — **the first reading of this table was wrong without it**. A first pass used a fixture
+called `…_percent` with `unit: "%"`, saw the name come back unchanged, and recorded «an unmapped unit
+is dropped in silence»; re-run with a name that does not already carry the suffix, `%` turned out to
+map to `_percent` like the rest. An absent suffix means the name already ends in it, never that the
+unit was ignored.
+
+| the resource the record carried | `job` |
+|---|---|
+| `service.name=sample-app` | `sample-app` |
+| the same, plus `service.namespace=production` | `production/sample-app` |
+| neither | **no `job` label at all** |
+
+The third row of the second table is the one that costs something, and it is not a naming
+inconvenience: the samples are stored, queryable and complete, and **nothing keyed on `job` finds
+them** — no dashboard variable, no `{job=~".+"}`, no per-service panel. It is the shape of quiet
+failure this ADR exists to remove, arriving from the one direction the engine does not control: a
+workload somebody else wrote. What the engine does control is protected, and was already: every app
+service of every `init` template sets `OTEL_SERVICE_NAME` to its own name, asserted over the
+generated `compose.yaml` of all eight, and the assertion now carries this measurement as its reason.
+Inventing a `service.name` for a record that arrived without one was NOT done: a placeholder identity
+is worse than an absent one, because it reads as an answer.
+
+For the probe's own canary the two tables are why the metric carries **no unit and is no counter**,
+pinned by a test beside the payload. The read-back is immune either way — it selects on the attribute
+— but anything that queries `delonix_canary` by name would go quietly empty, and the place to say so
+is where the unit would be added.
+
 **The control is an id that was never sent, looked for in the SAME answer.** Without it `found` is
 worth little: a read-back that matched on something present in every response would report every
 destination green forever. One request serves both, because asking twice would let the destination
@@ -1122,4 +1167,4 @@ every dashboard this stack ever ships unportable between two `stack up`s.
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0), its `file_log` receivers deliver a live container's lines, and `telemetry send` writes the one-liner's document and serves it | **met** — a live busybox's lines arrived in the pinned Loki and came back from `query_range`; on 2026-12-19 `telemetry send --from f2e --to loki=…` went from one command line to a canary read back out of that same Loki |
 | 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read. **And on the pinned Prometheus** since 2026-12-19, the second kind with a measured query: canary `c179facd7a2fffa5` read back out of `http://prometheus:9090`, a stopped Prometheus read `could not ask` (not `absent`) while the same probe still read Loki back, and a restarted one read back again with `3a2c485a4cf7f409`. The control is now checked against **two** answers, not one |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in the five that had it**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. All eight now honour it, each proved in a freshly generated project | a fresh `init` project arrives at the destinations with no edit |
-| 5 | `telemetry stack up` (D7) | **met, and the opt-in with it** — Prometheus, Loki AND Grafana, the data sources provisioned. On 2026-12-19, on a node with none of the three containers and no network, one `telemetry stack up` brought up all three and the collector in **47 s**; `telemetry probe`'s canary came back out of the pinned Loki **through Grafana's own data source proxy**, with a never-sent control absent from the same answer. **`--with graylog` is built too (F5c)**: the three images pinned, the heap pinned where the decision assumed it, the OTLP input created with the four measured fields, readiness asked where Graylog answers without a credential, and the host's `vm.max_map_count` refused by name before anything is pulled — on the same day, `up --with graylog` reached five services ready with the input `RUNNING`, and `probe` left canary `709a9b80aa8dd8f6` at all three kinds. That run was made **before Grafana joined the default stack**, so the five were Mongo, OpenSearch, Graylog, Loki and Prometheus; the six-service combination has not been started live, and what is measured about it is the table, not a run |
+| 5 | `telemetry stack up` (D7) | **met, and the opt-in with it** — Prometheus, Loki AND Grafana, the data sources provisioned. On 2026-12-19, on a node with none of the three containers and no network, one `telemetry stack up` brought up all three and the collector in **47 s**; `telemetry probe`'s canary came back out of the pinned Loki **through Grafana's own data source proxy**, with a never-sent control absent from the same answer. **`--with graylog` is built too (F5c)**: the three images pinned, the heap pinned where the decision assumed it, the OTLP input created with the four measured fields, readiness asked where Graylog answers without a credential, and the host's `vm.max_map_count` refused by name before anything is pulled — on the same day, `up --with graylog` reached five services ready with the input `RUNNING`, and `probe` left canary `709a9b80aa8dd8f6` at all three kinds. That run was made **before Grafana joined the default stack**, so the five were Mongo, OpenSearch, Graylog, Loki and Prometheus; the six-service combination has not been started live, and what is measured about it is the table, not a run. **The phase closes here**: the canary now reads back out of Prometheus as well as Loki, and the last two open questions of the phase — what a metric is CALLED in this stack and who it says sent it — are measured above, with the one that costs something (no `service.name` means no `job` label at all) carried as the reason of the assertion that protects the templates |
