@@ -1258,6 +1258,10 @@ pub enum StackCmd {
         /// The document's name.
         #[arg(long)]
         name: Option<String>,
+        /// An optional component to bring up as well. Only `graylog`, which the
+        /// owner kept out of the default stack because it costs ~2.5 GiB.
+        #[arg(long = "with")]
+        with: Vec<String>,
     },
     /// Stop the destinations. What they stored stays on disk.
     Down {
@@ -1288,9 +1292,12 @@ pub fn run(cmd: TelemetryCmd) -> Result<()> {
         } => cmd_send(from.as_deref(), engine, &to, name.as_deref(), dry_run),
         TelemetryCmd::Down => cmd_down(),
         TelemetryCmd::Stack(action) => match action {
-            StackCmd::Up { from, engine, name } => {
-                cmd_stack_up(from.as_deref(), engine, name.as_deref())
-            }
+            StackCmd::Up {
+                from,
+                engine,
+                name,
+                with,
+            } => cmd_stack_up(from.as_deref(), engine, name.as_deref(), &with),
             StackCmd::Down { collector } => cmd_stack_down(collector),
             StackCmd::Status { output } => cmd_stack_status(output.as_deref()),
         },
@@ -2903,22 +2910,67 @@ struct StackService {
     /// it plainly.
     container: &'static str,
     image: &'static str,
-    /// The file, and the bytes that go in it.
-    config_file: &'static str,
-    config_body: &'static str,
-    /// Where that file is mounted, and the arguments that point at it.
-    config_mount: &'static str,
+    /// The configuration file, if the service has one. `None` for the three of
+    /// `--with graylog`: measured, they are configured entirely by environment,
+    /// and inventing a file for them would mean inventing bytes nobody reads.
+    config: Option<StackConfig>,
     command: &'static [&'static str],
+    /// The environment the service needs to start AT ALL. Not a convenience:
+    /// OpenSearch's entrypoint quits without `DISABLE_INSTALL_DEMO_CONFIG`, and
+    /// its heap is pinned here because the owner's 2.42 GiB figure assumed it.
+    env: &'static [(&'static str, &'static str)],
     /// The writable directory the service needs, inside the container.
-    data_mount: &'static str,
+    data_mount: Option<&'static str>,
+    /// Who the container runs as. `Some("0:0")` for the reason F5a measured —
+    /// the bind-mounted data directory belongs to the engine's owner and these
+    /// images run as a uid that cannot write into it. `None` means the image's
+    /// own user, and OpenSearch is `None` because it REFUSES to be root: run as
+    /// uid 0 it prints «OpenSearch cannot run as root. Please start your
+    /// container as another user.» and exits — eleven times under
+    /// `restart: always`, measured on 2026-12-19 through the engine itself. Its
+    /// data directory is created world-writable instead, so the image's own uid
+    /// can write into it through the user namespace. Proved: the files came out
+    /// owned by subuid 100999 and survive `stack down`, which is what D7
+    /// promises.
+    user: Option<&'static str>,
     /// Published on the LOOPBACK, and the port the readiness probe asks.
     port: u16,
-    /// The path that answers while the service is still starting.
-    ready_path: &'static str,
-    /// `<kind>=<endpoint>`, for `--to`. The renderer appends each kind's own
-    /// suffix (`/otlp`, `/api/v1/write`) from the D4 table, so it is NOT
-    /// written here — two copies of a suffix is one copy too many.
-    destination_kind: &'static str,
+    /// Published too, and NOT asked: Graylog answers readiness on its API port
+    /// and receives OTLP on another.
+    extra_ports: &'static [u16],
+    /// The path that answers while the service is still starting. `None` for a
+    /// service with no HTTP of its own — Mongo. Measured reason not to invent
+    /// one: Graylog is not `ALIVE` until Mongo answers it, so Mongo's readiness
+    /// is already covered by the service that depends on it.
+    ready_path: Option<&'static str>,
+    /// `<kind>=<endpoint>`, for `--to`. `None` for a service that is not a
+    /// destination: OpenSearch and Mongo are Graylog's storage, not somewhere
+    /// the collector sends anything.
+    destination: Option<StackDestination>,
+}
+
+/// A configuration file the service reads once, at start-up.
+#[derive(Clone, Copy)]
+struct StackConfig {
+    file: &'static str,
+    body: &'static str,
+    /// The directory it is mounted into. The FILE is mounted, not the directory:
+    /// measured on Grafana, mounting a whole provisioning directory shadows the
+    /// empty sub-directories the image ships and it then logs an error for each
+    /// one at every start.
+    mount: &'static str,
+}
+
+/// How a service is named in the document the collector is given.
+#[derive(Clone, Copy)]
+struct StackDestination {
+    kind: &'static str,
+    /// NOT always the port readiness is asked on.
+    port: u16,
+    /// `Some("http")` for an endpoint the D4 table writes as a URL, `None` for
+    /// one it writes as `host:port` — `graylog: graylog:4317`, measured against
+    /// the renderer, which refuses a scheme there.
+    scheme: Option<&'static str>,
 }
 
 /// Loki's configuration, measured on the pinned image on 2026-12-19.
@@ -2976,23 +3028,34 @@ const STACK_SERVICES: &[StackService] = &[
     StackService {
         container: "loki",
         image: LOKI_IMAGE,
-        config_file: "config.yaml",
-        config_body: LOKI_CONFIG,
-        config_mount: "/etc/loki",
+        config: Some(StackConfig {
+            file: "config.yaml",
+            body: LOKI_CONFIG,
+            mount: "/etc/loki",
+        }),
         command: &["-config.file=/etc/loki/config.yaml"],
-        data_mount: "/loki",
+        env: &[],
+        data_mount: Some("/loki"),
+        user: Some("0:0"),
         port: 3100,
+        extra_ports: &[],
         // Measured: `/ready` answers 503 with a body while the ingester is
         // still joining the ring, and `ready` once it has.
-        ready_path: "/ready",
-        destination_kind: "loki",
+        ready_path: Some("/ready"),
+        destination: Some(StackDestination {
+            kind: "loki",
+            port: 3100,
+            scheme: Some("http"),
+        }),
     },
     StackService {
         container: "prometheus",
         image: PROMETHEUS_IMAGE,
-        config_file: "prometheus.yml",
-        config_body: PROMETHEUS_CONFIG,
-        config_mount: "/etc/prometheus",
+        config: Some(StackConfig {
+            file: "prometheus.yml",
+            body: PROMETHEUS_CONFIG,
+            mount: "/etc/prometheus",
+        }),
         // `--web.enable-remote-write-receiver` is not optional, and this is not
         // read out of documentation: without it the pinned image answers
         // `POST /api/v1/write` with 404 and the text «remote write receiver
@@ -3005,12 +3068,230 @@ const STACK_SERVICES: &[StackService] = &[
             "--storage.tsdb.path=/prometheus",
             "--web.enable-remote-write-receiver",
         ],
-        data_mount: "/prometheus",
+        env: &[],
+        data_mount: Some("/prometheus"),
+        user: Some("0:0"),
         port: 9090,
-        ready_path: "/-/ready",
-        destination_kind: "prometheus",
+        extra_ports: &[],
+        ready_path: Some("/-/ready"),
+        destination: Some(StackDestination {
+            kind: "prometheus",
+            port: 9090,
+            scheme: Some("http"),
+        }),
     },
 ];
+
+/// The three images `--with graylog` adds, pinned for the reason the rest are.
+///
+/// The Graylog digest is the owner's `7.2` from D7. The other two are the
+/// versions phase 1 measured the 2.42 GiB with, because that figure is what the
+/// owner decided `--with graylog` against and a different version would describe
+/// a different decision.
+const GRAYLOG_IMAGE: &str =
+    "graylog/graylog:7.2@sha256:6aa8a8f968b1599118c8d0a11cff39ed0863b93b228ff27811466a46d56ad77a";
+const OPENSEARCH_IMAGE: &str = "opensearchproject/opensearch:2.19.1";
+const MONGO_IMAGE: &str = "mongo:7.0";
+
+/// The three services of `--with graylog`, in the order they have to start.
+///
+/// Two measurements on 2026-12-19 shape this table, and neither is in the ADR:
+///
+/// * **The OpenSearch switch is not the one the ADR implies.** Setting
+///   `plugins.security.disabled=true` is not enough: from 2.12 the image's
+///   entrypoint runs the demo-configuration installer and QUITS without
+///   `OPENSEARCH_INITIAL_ADMIN_PASSWORD` — the container dies before OpenSearch
+///   starts, with its own message and not the engine's. `DISABLE_SECURITY_PLUGIN`
+///   and `DISABLE_INSTALL_DEMO_CONFIG` are the switches that work; with them,
+///   OpenSearch answered 200 in 37 s and Graylog in 23 s more.
+/// * **The heap is pinned here, on purpose.** D7 says so in words: left alone,
+///   the JVM sizes itself from the RAM it can see, so on a 16 GB laptop
+///   OpenSearch alone would reserve several GiB, and the 2.42 GiB the decision
+///   rests on is the best configured case. Measured here, rootless, with the
+///   heap pinned: graylog 798 MiB anon, opensearch 1 615, mongo 88 — **2 501 MiB
+///   irreducible**, which is MORE than the 2 114 the disposable VM reported and
+///   seven times the default stack's ~360. The owner's decision to keep this
+///   behind an opt-in comes out stronger, not weaker.
+const GRAYLOG_SERVICES: &[StackService] = &[
+    StackService {
+        container: "mongo",
+        image: MONGO_IMAGE,
+        config: None,
+        command: &[],
+        env: &[],
+        data_mount: Some("/data/db"),
+        user: Some("0:0"),
+        // Published nowhere and asked nothing: a database the operator has no
+        // business reaching, whose readiness Graylog's own `ALIVE` already
+        // covers. The port is still named because the DNS name and the port are
+        // how Graylog finds it on this network.
+        port: 27017,
+        extra_ports: &[],
+        ready_path: None,
+        destination: None,
+    },
+    StackService {
+        container: "opensearch",
+        image: OPENSEARCH_IMAGE,
+        config: None,
+        command: &[],
+        env: &[
+            ("OPENSEARCH_JAVA_OPTS", "-Xms1g -Xmx1g"),
+            ("discovery.type", "single-node"),
+            ("DISABLE_SECURITY_PLUGIN", "true"),
+            ("DISABLE_INSTALL_DEMO_CONFIG", "true"),
+            ("bootstrap.memory_lock", "false"),
+            // Graylog creates and manages its own indices and index sets; an
+            // index that appeared because something wrote to a name would be an
+            // index Graylog does not know it has.
+            ("action.auto_create_index", "false"),
+        ],
+        data_mount: Some("/usr/share/opensearch/data"),
+        // NOT root: the image refuses it. See `user` on the struct.
+        user: None,
+        port: 9200,
+        extra_ports: &[],
+        // ASKED, and this is the correction the live run earned. With no probe
+        // here, `up` started OpenSearch, moved on, and spent Graylog's whole
+        // 300 s budget on a Graylog that could never answer — 18m42s, and the
+        // error blamed Graylog for a failure one layer below it. Measured: `/`
+        // answers 200 once the node is up, 37 s on a warm image.
+        ready_path: Some("/"),
+        destination: None,
+    },
+    StackService {
+        container: "graylog",
+        image: GRAYLOG_IMAGE,
+        config: None,
+        command: &[],
+        env: &[
+            // Sixteen characters minimum, and the same on every start or the
+            // stored sessions and encrypted input fields stop decrypting. It is
+            // a LOCAL diagnostic stack reachable only on the loopback, so this
+            // is a fixed value and not a generated one: a secret that changed
+            // per `up` would silently invalidate what the previous `up` stored.
+            ("GRAYLOG_PASSWORD_SECRET", GRAYLOG_PASSWORD_SECRET),
+            ("GRAYLOG_ROOT_PASSWORD_SHA2", GRAYLOG_ROOT_PASSWORD_SHA2),
+            ("GRAYLOG_HTTP_EXTERNAL_URI", "http://127.0.0.1:9000/"),
+            ("GRAYLOG_MONGODB_URI", "mongodb://mongo:27017/graylog"),
+            ("GRAYLOG_ELASTICSEARCH_HOSTS", "http://opensearch:9200"),
+        ],
+        data_mount: Some("/usr/share/graylog/data/data"),
+        user: Some("0:0"),
+        port: 9000,
+        // NOT published, and the live run of 2026-12-19 is why. Publishing it
+        // took `127.0.0.1:4317` — the very port the collector publishes — and
+        // the collector then died without writing a line, so `stack up`
+        // reported five services `ready` and left the thing they exist to feed
+        // dead. Nothing on the HOST sends to this port: the canary goes to the
+        // COLLECTOR on 4318, the collector reaches Graylog inside the network by
+        // the DNS name of D2, and the read-back is Graylog's HTTP API on 9000,
+        // which IS published.
+        extra_ports: &[],
+        // Measured, and the reason this is not `/api/system`: `lbstatus`
+        // answers `ALIVE` with NO credential, while `/api/system` answers 401
+        // — a probe pointed at the second would read 401 for ever.
+        ready_path: Some("/api/system/lbstatus"),
+        destination: Some(StackDestination {
+            kind: "graylog",
+            port: GRAYLOG_OTLP_PORT,
+            // No scheme: the D4 table writes an `otlp_grpc` endpoint as
+            // `host:port`, and the renderer refuses one with a scheme.
+            scheme: None,
+        }),
+    },
+];
+
+/// The OTLP port of D4's `graylog` destination: gRPC, 4317.
+///
+/// The owner's default, and it is MEASURED and not read: #1618 proved delivery
+/// over 4317 with the collector's counters and the record back, after the jar
+/// reading alone had only proved the class exists.
+const GRAYLOG_OTLP_PORT: u16 = 4317;
+
+/// `admin`, SHA-256, as Graylog wants it.
+///
+/// Written out rather than computed so the value is reviewable: this is the
+/// password of a stack bound to the loopback of a developer's own machine, and
+/// the alternative — generating one per `up` — would lock the operator out of
+/// the Graylog the previous `up` left running.
+const GRAYLOG_ROOT_PASSWORD_SHA2: &str =
+    "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918";
+const GRAYLOG_PASSWORD_SECRET: &str = "delonix-telemetry-stack-local-secret";
+
+/// What `--with` understands, and what it refuses.
+fn stack_services(with: &[String]) -> std::result::Result<Vec<&'static StackService>, String> {
+    let mut out: Vec<&StackService> = STACK_SERVICES.iter().collect();
+    for name in with {
+        match name.as_str() {
+            // The three go in FRONT: Graylog cannot answer before Mongo and
+            // OpenSearch do, and `up` starts them in the order of this list.
+            "graylog" => {
+                let mut group: Vec<&StackService> = GRAYLOG_SERVICES.iter().collect();
+                group.extend(out);
+                out = group;
+            }
+            // REFUSED BY NAME, with the list: `--with tempo` is the obvious
+            // thing to try next — the ADR pins Tempo and D5 read a span back
+            // from it — and «unknown value» would not say that it is simply not
+            // built yet.
+            other => {
+                return Err(format!(
+                    "--with {other}: this stack knows only 'graylog'. Tempo and Grafana are \
+                     pinned in ADR-0124 but are not part of `stack up` yet; run them \
+                     yourself and point a `kind: Telemetry` document at them with \
+                     `telemetry up`"
+                ))
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Every service this command knows about, whatever `--with` said.
+///
+/// `down` and `status` use this and not `stack_services`: a `stack down` that
+/// only looked at the services NAMED on its own command line would leave 2.5 GiB
+/// of Graylog running and report `ok`, which is the shape of silent success this
+/// whole ADR exists to remove. Ownership is decided by the label, not by a flag.
+fn all_stack_services() -> Vec<&'static StackService> {
+    GRAYLOG_SERVICES
+        .iter()
+        .chain(STACK_SERVICES.iter())
+        .collect()
+}
+
+/// The host setting OpenSearch cannot start without.
+///
+/// Refused BEFORE anything is pulled, by the rule #1623 wrote into `up`: 2.3 GB
+/// of images and three containers, and then a Java exception out of a container
+/// the operator did not choose to run, is the worst possible way to learn that a
+/// sysctl is 65530. It is 262144 on this machine; the Linux default is 65530,
+/// and rootless cannot raise it, so the fix belongs to the operator.
+fn max_map_count_ok(read: &dyn Fn() -> Option<u64>) -> std::result::Result<(), String> {
+    const NEEDED: u64 = 262_144;
+    match read() {
+        Some(v) if v >= NEEDED => Ok(()),
+        Some(v) => Err(format!(
+            "vm.max_map_count is {v}, and OpenSearch needs at least {NEEDED} — \
+             `--with graylog` would pull 2.3 GB and then die inside a container. \
+             Raise it with `sudo sysctl -w vm.max_map_count={NEEDED}` (and in \
+             /etc/sysctl.d to keep it), or leave `--with graylog` out"
+        )),
+        // Unreadable is NOT a refusal: a kernel that does not publish the knob
+        // is not a kernel known to be below it, and refusing on absence would
+        // block a machine that works.
+        None => Ok(()),
+    }
+}
+
+fn host_max_map_count() -> Option<u64> {
+    std::fs::read_to_string("/proc/sys/vm/max_map_count")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
 
 fn stack_dir() -> std::path::PathBuf {
     telemetry_dir().join("stack")
@@ -3018,10 +3299,14 @@ fn stack_dir() -> std::path::PathBuf {
 
 /// `--to` for the whole stack: each service named by its container, which is
 /// its DNS name on this network.
-fn stack_destinations() -> Vec<String> {
-    STACK_SERVICES
+fn stack_destinations(services: &[&StackService]) -> Vec<String> {
+    services
         .iter()
-        .map(|s| format!("{}=http://{}:{}", s.destination_kind, s.container, s.port))
+        .filter_map(|s| s.destination.map(|d| (s.container, d)))
+        .map(|(container, d)| match d.scheme {
+            Some(scheme) => format!("{}={scheme}://{container}:{}", d.kind, d.port),
+            None => format!("{}={container}:{}", d.kind, d.port),
+        })
         .collect()
 }
 
@@ -3089,7 +3374,14 @@ fn can_keep_service(
     let Some((image, status)) = present else {
         return false;
     };
-    on_disk == Some(service.config_body) && image == service.image && status == "Running"
+    // A service with no file of its own has nothing to compare: `None == None`
+    // would be true for the wrong reason, so the question is asked only of the
+    // services that HAVE a file.
+    let config_matches = match service.config {
+        Some(c) => on_disk == Some(c.body),
+        None => true,
+    };
+    config_matches && image == service.image && status == "Running"
 }
 
 /// What a readiness probe found.
@@ -3156,7 +3448,11 @@ fn wait_until_ready_with(
     ask: &dyn Fn(&str) -> std::result::Result<u16, String>,
     rest: &dyn Fn(),
 ) -> Result<()> {
-    let url = ready_url(service);
+    // Nothing to ask: Mongo publishes no HTTP, and its readiness is covered by
+    // the Graylog that will not report `ALIVE` until Mongo answers it.
+    let Some(url) = ready_url(service) else {
+        return Ok(());
+    };
     let deadline = std::time::Instant::now() + budget;
     // It ASKS before it rests, so a service that is ready at once costs nothing:
     // Prometheus answered on the very first probe, measured.
@@ -3185,8 +3481,10 @@ fn wait_until_ready_with(
 /// Where the readiness question goes: the LOOPBACK port the service publishes,
 /// which is the only address the CLI can reach in rootless — the bridge lives
 /// in a user namespace the host cannot route into.
-fn ready_url(service: &StackService) -> String {
-    format!("http://127.0.0.1:{}{}", service.port, service.ready_path)
+fn ready_url(service: &StackService) -> Option<String> {
+    service
+        .ready_path
+        .map(|path| format!("http://127.0.0.1:{}{path}", service.port))
 }
 
 fn wait_until_ready(service: &StackService, budget: std::time::Duration) -> Result<()> {
@@ -3205,11 +3503,20 @@ fn wait_until_ready(service: &StackService, budget: std::time::Duration) -> Resu
 /// is asking a destination that exists. The reverse order would hand the
 /// collector a document whose endpoints resolve to nothing and report `ok`,
 /// which is the defect #1637 corrected one layer down.
-fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<()> {
+fn cmd_stack_up(
+    from: Option<&str>,
+    engine: bool,
+    name: Option<&str>,
+    with: &[String],
+) -> Result<()> {
     // EVERYTHING THAT CAN REFUSE COMES FIRST — the rule #1623 wrote into `up`.
     // A name this command cannot have is a refusal, and it is worth more before
     // a network exists than after two containers are running.
-    for s in STACK_SERVICES {
+    let services = stack_services(with).map_err(Error::Invalid)?;
+    if with.iter().any(|w| w == "graylog") {
+        max_map_count_ok(&host_max_map_count).map_err(Error::Invalid)?;
+    }
+    for s in &services {
         stack_name_is_free(s.container, &container_stack_owner).map_err(Error::Invalid)?;
     }
     // The document the collector will be given, VALIDATED against the same
@@ -3221,7 +3528,7 @@ fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<
     // watch itself is a strange thing to ship. Loki's own lines go to Loki.
     let source = from.unwrap_or(STACK_NETWORK);
     let document = name.unwrap_or(STACK_DOCUMENT);
-    let to = stack_destinations();
+    let to = stack_destinations(&services);
     let (document, spec) = send_spec(Some(source), engine, &to, Some(document))?;
 
     let (images, store) = super::util::open_stores()?;
@@ -3242,18 +3549,35 @@ fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<
         println!("created network '{STACK_NETWORK}'");
     }
 
-    for s in STACK_SERVICES {
+    for s in &services {
         let dir = stack_dir().join(s.container);
         let data = dir.join("data");
         std::fs::create_dir_all(&data).map_err(|e| Error::Runtime {
             context: "telemetry stack dir",
             message: e.to_string(),
         })?;
-        let config = dir.join(s.config_file);
+        // A service that does NOT run as root writes through the user namespace
+        // as a subuid, which owns nothing here. Measured: without this,
+        // OpenSearch starts and cannot write a byte. World-writable is the right
+        // mode and not a shortcut — the directory lives under the engine's own
+        // state root, and the alternative, chowning to a subuid this process
+        // would have to compute, is a map the engine already owns.
+        if s.user.is_none() {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o777)).map_err(
+                |e| Error::Runtime {
+                    context: "telemetry stack data dir",
+                    message: e.to_string(),
+                },
+            )?;
+        }
+        let config = s.config.map(|c| dir.join(c.file));
 
         // Read BEFORE writing: the comparison is what makes `up` idempotent, and
         // writing first would erase the very difference it has to see.
-        let on_disk = std::fs::read_to_string(&config).ok();
+        let on_disk = config
+            .as_ref()
+            .and_then(|c| std::fs::read_to_string(c).ok());
         let existing = super::util::find(&store, s.container).ok();
         let present = existing
             .as_ref()
@@ -3269,8 +3593,10 @@ fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<
             );
             continue;
         }
-        delonix_state::write_atomic(&config, s.config_body.as_bytes())
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        if let (Some(path), Some(c)) = (config.as_ref(), s.config) {
+            delonix_state::write_atomic(path, c.body.as_bytes())
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+        }
 
         if let Some(existing) = &existing {
             super::container::cmd_rm(&images, &store, &existing.id, true)?;
@@ -3286,22 +3612,29 @@ fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<
                 // the rootless user namespace: the data directory below belongs
                 // to the user who owns the engine's root, and these images run
                 // as a non-root uid that cannot write into it.
-                user: Some("0:0".to_string()),
-                volumes: vec![
-                    format!(
-                        "{}:{}",
-                        config.display(),
-                        format!("{}/{}", s.config_mount, s.config_file)
-                    ),
-                    format!("{}:{}", data.display(), s.data_mount),
-                ],
+                user: s.user.map(str::to_string),
+                volumes: {
+                    let mut v = Vec::new();
+                    if let (Some(path), Some(c)) = (config.as_ref(), s.config) {
+                        v.push(format!("{}:{}/{}", path.display(), c.mount, c.file));
+                    }
+                    if let Some(mount) = s.data_mount {
+                        v.push(format!("{}:{mount}", data.display()));
+                    }
+                    v
+                },
+                env: s.env.iter().map(|(k, val)| format!("{k}={val}")).collect(),
                 // On the LOOPBACK, like the collector's own two ports: rootless,
                 // the bridge lives in a user namespace the host cannot route
                 // into, so this is the only way the operator — or a Grafana on
                 // the host — reaches these at all. The readiness probe below
                 // asks through this very port, which means a stack that comes
                 // up `ok` is a stack the host can actually see.
-                ports: vec![format!("127.0.0.1:{}:{}", s.port, s.port)],
+                ports: std::iter::once(s.port)
+                    .filter(|_| s.ready_path.is_some() || s.destination.is_some())
+                    .chain(s.extra_ports.iter().copied())
+                    .map(|p| format!("127.0.0.1:{p}:{p}"))
+                    .collect(),
                 image: s.image.to_string(),
                 command: s.command.iter().map(|a| a.to_string()).collect(),
                 restart: "always".to_string(),
@@ -3320,7 +3653,20 @@ fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<
         use std::io::Write as _;
         let _ = std::io::stdout().flush();
         wait_until_ready(s, READY_BUDGET)?;
-        println!("ready on 127.0.0.1:{}", s.port);
+        match s.ready_path {
+            Some(_) => println!("ready on 127.0.0.1:{}", s.port),
+            // Said plainly rather than claiming a readiness nobody asked for.
+            None => println!("started (no endpoint of its own to ask)"),
+        }
+    }
+
+    // The input comes AFTER Graylog answers and BEFORE the document is written,
+    // because a document naming `graylog:4317` with no input behind it is the
+    // silent success this ADR exists to remove: measured, the published port
+    // accepts a TCP connection with zero inputs created, so nothing downstream
+    // would notice.
+    if let Some(graylog) = services.iter().find(|s| s.container == "graylog") {
+        ensure_graylog_input(graylog.port)?;
     }
 
     let doc = send_document(&document, spec)?;
@@ -3342,6 +3688,104 @@ fn cmd_stack_up(from: Option<&str>, engine: bool, name: Option<&str>) -> Result<
     cmd_up(&path, Some(&document))
 }
 
+/// The title of the input `--with graylog` creates. Looked up by it, so a second
+/// `up` adds nothing.
+const GRAYLOG_INPUT_TITLE: &str = "delonix-otlp";
+const GRAYLOG_INPUT_TYPE: &str = "org.graylog.inputs.otel.OTelGrpcInput";
+
+/// The configuration the input is created with.
+///
+/// FOUR fields, and the fourth is the measurement. `GET /api/system/inputs/types/…`
+/// declares three of them mandatory (`bind_address`, `port`,
+/// `max_inbound_msg_size`) and declares `insecure` OPTIONAL with a default of
+/// `true` — and a `POST` carrying only the three mandatory ones is REFUSED, with
+/// `HTTP 400 Missing or invalid input configuration.`, the same opaque message a
+/// missing mandatory field earns. Measured by bisection on 2026-12-19 against
+/// the pinned `graylog:7.2`: three fields 400, three plus `insecure` 201, three
+/// plus the empty `tls_*` and no `insecure` 400 again. The message names no
+/// field, so this is not discoverable by reading the error.
+fn graylog_input_body() -> serde_json::Value {
+    serde_json::json!({
+        "title": GRAYLOG_INPUT_TITLE,
+        "type": GRAYLOG_INPUT_TYPE,
+        "global": true,
+        "configuration": {
+            "bind_address": "0.0.0.0",
+            "port": GRAYLOG_OTLP_PORT,
+            "max_inbound_msg_size": 4_194_304,
+            "insecure": true,
+        },
+    })
+}
+
+/// Whether the list Graylog returned already holds our input.
+///
+/// PURE, with the answer passed in, for the reason #1637 and F5a both wrote
+/// down: a function that fetches its own answer is a function whose test
+/// measures the machine it runs on.
+fn graylog_input_present(inputs: &serde_json::Value) -> bool {
+    inputs
+        .get("inputs")
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| {
+            a.iter()
+                .any(|i| i.get("title").and_then(|t| t.as_str()) == Some(GRAYLOG_INPUT_TITLE))
+        })
+}
+
+/// Create the OTLP input, unless it is already there.
+///
+/// Graylog receives nothing until an input exists: the destination of D4 is a
+/// port, and the port is opened by an input, not by the server. Measured, with
+/// zero inputs created, a TCP connection to the published 4317 is ACCEPTED —
+/// podman publishes the port whether or not anything listens behind it — so
+/// «the port answers» is not evidence the input exists. The evidence is
+/// `/api/system/inputstates` reporting `RUNNING`, which is what `probe` then
+/// depends on.
+fn ensure_graylog_input(api_port: u16) -> Result<()> {
+    let base = format!("http://127.0.0.1:{api_port}/api/system/inputs");
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let get = client
+        .get(&base)
+        .basic_auth("admin", Some("admin"))
+        // Graylog refuses any state-changing request without it, and sends the
+        // same header back as a CSRF measure; it costs nothing on the GET and
+        // keeps both calls identical.
+        .header("X-Requested-By", "delonix")
+        .send()
+        .map_err(|e| Error::Invalid(format!("graylog inputs: {e}")))?;
+    let listed: serde_json::Value = get
+        .json()
+        .map_err(|e| Error::Invalid(format!("graylog inputs: {e}")))?;
+    if graylog_input_present(&listed) {
+        println!(
+            "graylog input '{GRAYLOG_INPUT_TITLE}' is already listening on {GRAYLOG_OTLP_PORT}"
+        );
+        return Ok(());
+    }
+    let created = client
+        .post(&base)
+        .basic_auth("admin", Some("admin"))
+        .header("X-Requested-By", "delonix")
+        .json(&graylog_input_body())
+        .send()
+        .map_err(|e| Error::Invalid(format!("graylog input: {e}")))?;
+    let status = created.status();
+    if !status.is_success() {
+        let body = created.text().unwrap_or_default();
+        return Err(Error::Invalid(format!(
+            "graylog refused the OTLP input (HTTP {}): {}",
+            status.as_u16(),
+            body.trim()
+        )));
+    }
+    println!("created graylog input '{GRAYLOG_INPUT_TITLE}' on {GRAYLOG_OTLP_PORT}");
+    Ok(())
+}
+
 /// `telemetry stack down` — stop the destinations. The data stays.
 ///
 /// Symmetrical with `telemetry down`, which leaves the rendered configuration on
@@ -3353,7 +3797,7 @@ fn cmd_stack_down(collector: bool) -> Result<()> {
     if collector {
         cmd_down()?;
     }
-    for s in STACK_SERVICES {
+    for s in all_stack_services() {
         if let Ok(existing) = super::util::find(&store, s.container) {
             let ours =
                 existing.labels.get(STACK_OWNER_LABEL).map(String::as_str) == Some(STACK_NETWORK);
@@ -3386,6 +3830,10 @@ fn cmd_stack_down(collector: bool) -> Result<()> {
     Ok(())
 }
 
+/// What a service with no endpoint of its own reports, kept in one place
+/// because the row text is matched on it.
+const NOTHING_TO_ASK: &str = "nothing to ask";
+
 /// One line of `telemetry stack status`.
 #[derive(Debug, serde::Serialize)]
 struct StackState {
@@ -3406,6 +3854,11 @@ fn stack_state_of(service: &StackService, present: Option<&str>, ready: &Ready) 
             (None, _) => "—".to_string(),
             (Some(_), Ready::Yes) => "ready".to_string(),
             (Some(_), Ready::NotYet(code)) => format!("starting (HTTP {code})"),
+            // «not asked» and «not answering» are different facts, and the live
+            // run of 2026-12-19 printed the second about Mongo, which has no
+            // endpoint to ask. Blaming a service for silence nobody asked for is
+            // the mirror image of the false `ready` the same run exposed.
+            (Some(_), Ready::NoAnswer(e)) if e == NOTHING_TO_ASK => "not asked".to_string(),
             (Some(_), Ready::NoAnswer(_)) => "not answering".to_string(),
         },
     }
@@ -3415,18 +3868,28 @@ fn cmd_stack_status(output: Option<&str>) -> Result<()> {
     let (_images, store) = super::util::open_stores_read()?;
     let listed = store.list().unwrap_or_default();
     let mut rows = Vec::new();
-    for s in STACK_SERVICES {
+    for s in all_stack_services() {
         let present = listed
             .iter()
             .find(|c| c.name == s.container)
             .map(|c| format!("{:?}", c.status));
-        let ready = if present.is_some() {
-            ready_of(probe_ready(
-                &format!("http://127.0.0.1:{}{}", s.port, s.ready_path),
-                std::time::Duration::from_secs(3),
-            ))
-        } else {
-            Ready::NoAnswer("absent".to_string())
+        // A service that is not up at all is not worth asking, and one absent
+        // from this node is not worth listing: `status` without `--with graylog`
+        // would otherwise print three `absent` rows for something the operator
+        // never asked for.
+        let optional = !STACK_SERVICES.iter().any(|b| b.container == s.container);
+        if present.is_none() && optional {
+            continue;
+        }
+        let ready = match (&present, ready_url(s)) {
+            (Some(_), Some(url)) => ready_of(probe_ready(&url, std::time::Duration::from_secs(3))),
+            // NOT `Ready::Yes`. The first version said that, and the live run
+            // of 2026-12-19 printed `opensearch  Failed(1)  ready` — a dead
+            // container reported as ready, which is the exact silent success
+            // this ADR exists to remove. A service with nothing to ask is a
+            // service whose readiness is UNKNOWN to this command.
+            (Some(_), None) => Ready::NoAnswer(NOTHING_TO_ASK.to_string()),
+            (None, _) => Ready::NoAnswer("absent".to_string()),
         };
         rows.push(stack_state_of(s, present.as_deref(), &ready));
     }
@@ -5188,8 +5651,19 @@ otelcol_process_uptime_seconds 95.5\n";
         // would have a private path into the renderer and would stop earning
         // the refusals a hand-written document earns.
         assert_eq!(
-            stack_destinations(),
+            stack_destinations(&stack_services(&[]).expect("the default stack")),
             vec![
+                "loki=http://loki:3100".to_string(),
+                "prometheus=http://prometheus:9090".to_string(),
+            ]
+        );
+        // And with the opt-in, the one endpoint of the six that is NOT a URL:
+        // the D4 table writes `otlp_grpc` as `host:port`, measured against the
+        // renderer, which refuses a scheme there.
+        assert_eq!(
+            stack_destinations(&stack_services(&["graylog".to_string()]).expect("the opt-in")),
+            vec![
+                "graylog=graylog:4317".to_string(),
                 "loki=http://loki:3100".to_string(),
                 "prometheus=http://prometheus:9090".to_string(),
             ]
@@ -5201,7 +5675,8 @@ otelcol_process_uptime_seconds 95.5\n";
         // The renderer appends each kind's suffix from the D4 table (`/otlp`,
         // `/api/v1/write`). A second copy here would go stale the day the table
         // changes, and the collector would be handed `/otlp/otlp`.
-        for d in stack_destinations() {
+        for d in stack_destinations(&stack_services(&["graylog".to_string()]).expect("every kind"))
+        {
             let (kind, endpoint) = d.split_once('=').expect("the `--to` form");
             let suffix = DESTINATIONS
                 .iter()
@@ -5223,7 +5698,7 @@ otelcol_process_uptime_seconds 95.5\n";
         let (document, spec) = send_spec(
             Some(STACK_NETWORK),
             false,
-            &stack_destinations(),
+            &stack_destinations(&stack_services(&[]).expect("the default stack")),
             Some(STACK_DOCUMENT),
         )
         .expect("the stack's own destinations are a valid document");
@@ -5264,7 +5739,7 @@ otelcol_process_uptime_seconds 95.5\n";
         // 0.103 s and nothing touched. Each of the three conditions is here
         // because leaving it out leaves a different lie standing.
         let s = &STACK_SERVICES[0];
-        let cfg = s.config_body;
+        let cfg = s.config.expect("loki has a file").body;
 
         assert!(
             can_keep_service(s, Some(cfg), Some((s.image, "Running"))),
@@ -5338,7 +5813,7 @@ otelcol_process_uptime_seconds 95.5\n";
         let text = err.to_string();
         assert!(text.contains("did not become ready"), "{text}");
         assert!(
-            text.contains(&ready_url(service)),
+            text.contains(&ready_url(service).expect("loki is asked")),
             "the operator has to be told WHICH url went unanswered: {text}"
         );
         assert!(
@@ -5441,7 +5916,9 @@ otelcol_process_uptime_seconds 95.5\n";
             .iter()
             .find(|s| s.container == "loki")
             .expect("loki is in the stack")
-            .config_body;
+            .config
+            .expect("loki has a file")
+            .body;
         for (needle, why) in [
             ("schema: v13", "the only schema 3.3.2 indexes into"),
             ("store: tsdb", "the index this schema needs"),
@@ -5483,19 +5960,325 @@ otelcol_process_uptime_seconds 95.5\n";
     }
 
     #[test]
+    fn with_refuses_a_name_it_does_not_know_and_says_what_it_does_know() {
+        let err = match stack_services(&["tempo".to_string()]) {
+            Err(e) => e,
+            Ok(_) => panic!("tempo is not built"),
+        };
+        assert!(err.contains("knows only 'graylog'"), "{err}");
+        // Tempo and Grafana are the two a person WILL try next: the ADR pins
+        // both and D5 read a span back from Tempo. «unknown value» would not say
+        // that they are pinned and simply not wired into this command yet.
+        assert!(
+            err.contains("Tempo and Grafana") && err.contains("telemetry up"),
+            "the refusal has to say where the pinned-but-unwired components stand, and what to do \
+             instead: {err}"
+        );
+        assert!(
+            stack_services(&[]).is_ok() && stack_services(&["graylog".to_string()]).is_ok(),
+            "the two it does know"
+        );
+    }
+
+    #[test]
+    fn the_opt_in_starts_graylogs_storage_before_graylog() {
+        let with = stack_services(&["graylog".to_string()]).expect("the opt-in");
+        let order: Vec<&str> = with.iter().map(|s| s.container).collect();
+        assert_eq!(
+            order,
+            vec!["mongo", "opensearch", "graylog", "loki", "prometheus"],
+            "`up` starts them in this order, and Graylog cannot answer `ALIVE` before Mongo and \
+             OpenSearch answer IT — measured: OpenSearch 200 in 37 s, Graylog 23 s after that",
+        );
+        assert_eq!(
+            stack_services(&[])
+                .expect("the default")
+                .iter()
+                .map(|s| s.container)
+                .collect::<Vec<_>>(),
+            vec!["loki", "prometheus"],
+            "and without the flag the ~2.5 GiB stays off: the owner's decision of 2026-12-18",
+        );
+    }
+
+    #[test]
+    fn the_otlp_input_carries_the_field_the_api_calls_optional() {
+        // THE measurement of this slice. `GET …/inputs/types/…OTelGrpcInput`
+        // declares `insecure` optional with a default of `true`, and a POST
+        // without it is refused — HTTP 400 «Missing or invalid input
+        // configuration.», the same opaque message a missing MANDATORY field
+        // earns. Bisected on 2026-12-19 against the pinned `graylog:7.2`:
+        // the three mandatory fields 400; plus `insecure` 201; plus the empty
+        // `tls_*` and no `insecure` 400 again.
+        let body = graylog_input_body();
+        let cfg = &body["configuration"];
+        assert_eq!(cfg["insecure"], serde_json::json!(true), "{body}");
+        for field in ["bind_address", "port", "max_inbound_msg_size"] {
+            assert!(
+                !cfg[field].is_null(),
+                "the mandatory '{field}' is missing: {body}"
+            );
+        }
+        assert_eq!(cfg["port"], serde_json::json!(GRAYLOG_OTLP_PORT));
+        assert_eq!(body["type"], serde_json::json!(GRAYLOG_INPUT_TYPE));
+        assert_eq!(body["global"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn a_second_up_does_not_create_the_input_twice() {
+        let listed = serde_json::json!({"inputs": [
+            {"title": "something else"},
+            {"title": GRAYLOG_INPUT_TITLE},
+        ]});
+        assert!(graylog_input_present(&listed));
+        assert!(!graylog_input_present(&serde_json::json!({"inputs": []})));
+        assert!(
+            !graylog_input_present(&serde_json::json!({"inputs": [{"title": "delonix-otlp-2"}]})),
+            "matched by the exact title, not by a prefix",
+        );
+        assert!(
+            !graylog_input_present(&serde_json::json!({})),
+            "an answer with no `inputs` at all is not an answer that HAS ours",
+        );
+    }
+
+    #[test]
+    fn opensearch_is_refused_before_anything_is_pulled_when_the_sysctl_is_low() {
+        // Measured: the Linux default is 65530 and OpenSearch dies inside a
+        // container with a Java exception. Refusing first is the rule #1623
+        // wrote into `up` — 2.3 GB of images and three containers is the worst
+        // possible way to learn about a sysctl.
+        let err = max_map_count_ok(&|| Some(65_530)).expect_err("below the floor");
+        assert!(err.contains("65530") && err.contains("262144"), "{err}");
+        assert!(
+            err.contains("sysctl -w vm.max_map_count=262144"),
+            "the refusal has to carry the command that fixes it — rootless cannot raise it: {err}",
+        );
+        assert!(
+            max_map_count_ok(&|| Some(262_144)).is_ok(),
+            "exactly the floor is enough"
+        );
+        assert!(max_map_count_ok(&|| Some(1_048_576)).is_ok());
+        assert!(
+            max_map_count_ok(&|| None).is_ok(),
+            "a kernel that does not publish the knob is not a kernel known to be below it — \
+             refusing on absence would block a machine that works",
+        );
+    }
+
+    #[test]
+    fn the_opt_ins_memory_is_pinned_where_the_decision_assumed_it() {
+        // D7 says it in words: left alone the JVM sizes itself from the RAM it
+        // can see, so the 2.42 GiB the owner decided against is the best
+        // CONFIGURED case. Unpinned, OpenSearch alone would reserve several GiB
+        // on a 16 GB laptop and the opt-in would cost far more than the ADR says.
+        let os = GRAYLOG_SERVICES
+            .iter()
+            .find(|s| s.container == "opensearch")
+            .expect("opensearch is in the opt-in");
+        let env: std::collections::HashMap<_, _> = os.env.iter().copied().collect();
+        assert_eq!(env.get("OPENSEARCH_JAVA_OPTS"), Some(&"-Xms1g -Xmx1g"));
+        // And the two switches measured on 2026-12-19: without them the image's
+        // entrypoint runs the demo-configuration installer and QUITS, asking for
+        // OPENSEARCH_INITIAL_ADMIN_PASSWORD, before OpenSearch ever starts.
+        assert_eq!(env.get("DISABLE_SECURITY_PLUGIN"), Some(&"true"));
+        assert_eq!(env.get("DISABLE_INSTALL_DEMO_CONFIG"), Some(&"true"));
+    }
+
+    #[test]
+    fn down_and_status_see_the_opt_in_even_when_the_flag_is_not_given() {
+        // A `stack down` that only looked at the services named on its own
+        // command line would leave 2.5 GiB of Graylog running and print `ok`,
+        // which is the exact shape of silent success this ADR exists to remove.
+        // Ownership is decided by the label, not by a flag.
+        let all: Vec<&str> = all_stack_services().iter().map(|s| s.container).collect();
+        for name in ["mongo", "opensearch", "graylog", "loki", "prometheus"] {
+            assert!(
+                all.contains(&name),
+                "`down` would leave '{name}' running: {all:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn graylog_is_asked_where_it_answers_without_a_credential() {
+        // Measured on 2026-12-19: `/api/system/lbstatus` answers 200 `ALIVE`
+        // with NO credential, while `/api/system` answers 401. A probe aimed at
+        // the second would read 401 until the budget ran out and then report a
+        // Graylog that was serving as one that never started.
+        let g = GRAYLOG_SERVICES
+            .iter()
+            .find(|s| s.container == "graylog")
+            .expect("graylog is in the opt-in");
+        assert_eq!(g.ready_path, Some("/api/system/lbstatus"));
+        // And the port it RECEIVES on is not the port it is ASKED on.
+        assert_eq!(g.port, 9000);
+        assert_eq!(
+            g.destination.expect("a destination").port,
+            GRAYLOG_OTLP_PORT
+        );
+        assert!(
+            !g.extra_ports.contains(&GRAYLOG_OTLP_PORT),
+            "publishing it takes the collector's own 127.0.0.1:4317 — measured: the collector then \
+             died without writing a line and `up` still reported five services ready",
+        );
+    }
+
+    #[test]
+    fn opensearch_does_not_run_as_root_and_everything_else_does() {
+        // Measured on 2026-12-19, through the engine, in the live run that
+        // earned this: as uid 0 the image prints «OpenSearch cannot run as
+        // root. Please start your container as another user.» and exits —
+        // eleven times, because `restart: always` kept trying. F5a runs every
+        // service as 0:0 for a measured reason of its own (the bind-mounted
+        // data directory belongs to the engine's owner), so the two constraints
+        // collide and only this service gets the exception.
+        let os = GRAYLOG_SERVICES
+            .iter()
+            .find(|s| s.container == "opensearch")
+            .expect("opensearch is in the opt-in");
+        assert_eq!(os.user, None, "as root it exits before it starts");
+        for s in all_stack_services() {
+            if s.container == "opensearch" {
+                continue;
+            }
+            assert_eq!(
+                s.user,
+                Some("0:0"),
+                "'{}': the data directory belongs to the engine's owner",
+                s.container,
+            );
+        }
+    }
+
+    #[test]
+    fn a_service_with_nothing_to_ask_is_not_reported_ready() {
+        // The live run of 2026-12-19 printed `opensearch  Failed(1)  ready`,
+        // because the first version of this answered `Ready::Yes` whenever
+        // there was no probe. A dead container reported as ready is the exact
+        // silent success this ADR exists to remove — found by running it, not
+        // by reading it.
+        let mongo = GRAYLOG_SERVICES
+            .iter()
+            .find(|s| s.container == "mongo")
+            .expect("mongo is in the opt-in");
+        assert!(mongo.ready_path.is_none(), "mongo publishes no HTTP");
+        let row = stack_state_of(
+            mongo,
+            Some("Failed(1)"),
+            &Ready::NoAnswer("nothing to ask".to_string()),
+        );
+        assert_ne!(
+            row.ready, "ready",
+            "a failed container is not ready: {row:?}"
+        );
+        assert_eq!(row.state, "Failed(1)");
+        // And it is not accused of silence either: nobody asked it anything.
+        assert_eq!(row.ready, "not asked", "{row:?}");
+        let answered_nothing = stack_state_of(
+            mongo,
+            Some("Running"),
+            &Ready::NoAnswer("connection refused".to_string()),
+        );
+        assert_eq!(
+            answered_nothing.ready, "not answering",
+            "a service that WAS asked and said nothing is a different fact",
+        );
+    }
+
+    #[test]
+    fn opensearch_is_waited_for_so_its_failure_is_not_blamed_on_graylog() {
+        // The whole cost of not asking, measured: `up` started OpenSearch, went
+        // straight on, and spent Graylog's entire 300 s budget on a Graylog that
+        // could never answer — 18m42s in all, and the error named Graylog for a
+        // failure one layer below it.
+        let with = stack_services(&["graylog".to_string()]).expect("the opt-in");
+        let os = with
+            .iter()
+            .find(|s| s.container == "opensearch")
+            .expect("in the opt-in");
+        assert_eq!(
+            os.ready_path,
+            Some("/"),
+            "OpenSearch answers 200 on `/` once the node is up, measured at 37 s on a warm image",
+        );
+        let asked: Vec<&str> = with
+            .iter()
+            .filter(|s| s.ready_path.is_some())
+            .map(|s| s.container)
+            .collect();
+        assert_eq!(
+            asked,
+            vec!["opensearch", "graylog", "loki", "prometheus"],
+            "every service that HAS an endpoint is asked, and in start order",
+        );
+    }
+
+    #[test]
+    fn no_service_claims_a_loopback_port_the_collector_already_publishes() {
+        // THE defect the live run of 2026-12-19 found. Graylog's OTLP port is
+        // 4317, and so is the collector's: publishing both put two containers on
+        // one host port, the collector died with no log at all, and `stack up`
+        // printed five services `ready` over a dead collector. Rootless, the
+        // engine's forwarder is what fails, which is why there was nothing in
+        // the container's log to read.
+        let collector = [OTLP_GRPC_PORT, OTLP_HTTP_PORT, COLLECTOR_METRICS_PORT];
+        let mut seen: Vec<(u16, &str)> = collector.iter().map(|p| (*p, "otel")).collect();
+        for s in all_stack_services() {
+            let published: Vec<u16> = std::iter::once(s.port)
+                .filter(|_| s.ready_path.is_some() || s.destination.is_some())
+                .chain(s.extra_ports.iter().copied())
+                .collect();
+            for p in published {
+                if let Some((_, owner)) = seen.iter().find(|(q, _)| *q == p) {
+                    panic!(
+                        "'{}' publishes 127.0.0.1:{p}, which '{owner}' already publishes — two \
+                         containers cannot hold one host port, and the one that loses dies \
+                         without a log",
+                        s.container,
+                    );
+                }
+                seen.push((p, s.container));
+            }
+        }
+    }
+
+    #[test]
+    fn the_storage_of_the_opt_in_is_not_a_destination() {
+        // OpenSearch and Mongo are Graylog's storage. Naming either as a
+        // destination would put it in `--to`, and the renderer would be handed a
+        // kind the D4 table does not have.
+        for name in ["mongo", "opensearch"] {
+            let s = GRAYLOG_SERVICES
+                .iter()
+                .find(|s| s.container == name)
+                .expect("in the opt-in");
+            assert!(
+                s.destination.is_none(),
+                "'{name}' is storage, not a destination"
+            );
+            assert!(
+                s.ready_path.is_none() || name != "mongo",
+                "mongo publishes no HTTP of its own",
+            );
+        }
+    }
+
+    #[test]
     fn every_service_publishes_the_port_its_readiness_probe_asks() {
         // The probe goes through the published loopback port, which means a
         // stack that reports `ready` is a stack the HOST can see. Rootless, the
         // bridge lives in a user namespace the CLI cannot route into — a probe
         // aimed inside the network would have reported nothing, exactly as the
         // collector's own `/metrics` did before #1620 published it.
-        for s in STACK_SERVICES {
-            assert!(
-                s.ready_path.starts_with('/'),
-                "'{}': the readiness path is a URL path: {}",
-                s.container,
-                s.ready_path
-            );
+        for s in all_stack_services() {
+            if let Some(path) = s.ready_path {
+                assert!(
+                    path.starts_with('/'),
+                    "'{}': the readiness path is a URL path: {path}",
+                    s.container,
+                );
+            }
             assert!(s.port > 0, "'{}' has no port to publish", s.container);
         }
     }
