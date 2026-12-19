@@ -490,8 +490,8 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 
 | phase | what | done when |
 |---|---|---|
-| 1 | Pin the collector, Loki, Prometheus, Grafana and Graylog versions; measure Loki's and Graylog's OTLP inputs and Graylog's memory | the canary of D5 read back from each, by hand, with the commands written down — **done except the Graylog canary**: five images pinned by digest, both OTLP inputs read in the artefacts, Loki's canary back |
+| 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
 | 3 | `telemetry status` and `telemetry probe` | a stopped destination turns red, and a restarted one green, without reading a log |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment | a fresh `init` project arrives at the destinations with no edit |
-| 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it |
+| 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |
