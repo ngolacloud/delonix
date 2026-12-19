@@ -30,7 +30,7 @@ pub(crate) const VM_IMAGE_KERNEL_MEDIA_TYPE: &str = "application/vnd.delonix.vmi
 pub(crate) const VM_IMAGE_INITRD_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.initrd";
 /// The layered format (ADR-0126 D1): the artifact type, and its config's media
 /// type. The layers themselves are ordinary OCI layers.
-pub(crate) const VM_IMAGE_V2_ARTIFACT_TYPE: &str = "application/vnd.delonix.vmimage.v2";
+pub(crate) const VM_IMAGE_V2_ARTIFACT_TYPE: &str = delonix_oci::registry::VM_IMAGE_V2_ARTIFACT_TYPE;
 pub(crate) const VM_IMAGE_V2_CONFIG_MEDIA_TYPE: &str =
     "application/vnd.delonix.vmimage.v2.config+json";
 /// In [`VmImageStore::layers_dir`]: the layers, bottom first.
@@ -3188,7 +3188,7 @@ pub(crate) fn cmd_ls_remote(source: &str) -> Result<()> {
     // A tag whose manifest cannot be read still gets its row, with `-` in the
     // columns: a listing that hides a tag because one HTTP call failed would be
     // worse than one that admits it does not know.
-    let mut t = output::Table::new(&["TAG", "DISTRO", "TYPE", "SIZE"]).right_align(3);
+    let mut t = output::Table::new(&["TAG", "PRODUCT", "DISTRO", "TYPE", "SIZE"]).right_align(4);
     for tag in tags.iter_mut() {
         let tag = std::mem::take(tag);
         match delonix_oci::registry::describe_remote_artifact(&root, source, &tag) {
@@ -3204,16 +3204,28 @@ pub(crate) fn cmd_ls_remote(source: &str) -> Result<()> {
                     (None, Some(r)) => r.to_string(),
                     (None, None) => "-".to_string(),
                 };
+                // The appliance's own name and version (ADR-0145 D2), read
+                // through the same check a pull applies: a tag whose contract
+                // does not parse is not shown as a product.
+                let product = super::appliance_contract::Contract::from_annotations(&a.annotations)
+                    .map(|c| match c.version {
+                        Some(v) => format!("{} {v}", c.product),
+                        None => c.product,
+                    })
+                    .unwrap_or_else(|| "-".into());
                 t.row(vec![
                     tag,
+                    product,
                     distro,
                     image_type_label(get("cloud-init")),
                     fmt_size(a.size),
                 ]);
             }
-            Err(_) => t.row(vec![tag, "-".into(), "-".into(), "-".into()]),
+            Err(_) => t.row(vec![tag, "-".into(), "-".into(), "-".into(), "-".into()]),
         }
     }
+    // PRODUCT says nothing in a repository of bases or golden nodes.
+    let t = t.drop_uninformative();
     t.print();
     Ok(())
 }

@@ -150,6 +150,27 @@ delonix vm image import monitoring-zabbix7.0-grafana13.2.2-r4.qcow2 -t monitorin
 delonix vm image push monitoring:7.0 ghcr.io/ngolacloud/delonix-vm-appliances:monitoring-7.0
 ```
 
+### The run contract on a tag already published
+
+Each recipe's `contract:` (ADR-0145 D2) rides on the manifest as
+`io.delonix.appliance.*`. A build from the recipe writes it. For a tag already
+published, `publish-contract.py` puts it on without uploading a blob again: a
+new manifest over the same blobs, pushed to the same tag (ADR-0145 C3, B1 as
+amended by ADR-0147). Under an OCI index, the keys go on the manifest the index
+names, which is what `vm image pull` and `vm image ls-remote` read.
+
+```bash
+./publish-contract.py --plan plan.json        # dry run: the keys that change, the new digests
+./publish-contract.py --apply plan.json       # push exactly those bytes; read each tag back
+./publish-contract.py --delete-old plan.json  # delete each replaced digest, once its tag names the new one
+```
+
+The dry run reads anonymously. The other two use `GHCR_USER`/`GHCR_TOKEN`, or
+the active `gh` account (`write:packages`, and `delete:packages` for the last
+step). Only `io.delonix.appliance.*` keys change. Against a registry on
+`127.0.0.1` it speaks plain HTTP with no token, which is how it is rehearsed
+against `registry:2`.
+
 ## Credentials
 
 Every image ships with a **known, public** password — they are in this
