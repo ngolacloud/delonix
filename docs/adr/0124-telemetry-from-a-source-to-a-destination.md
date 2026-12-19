@@ -114,6 +114,21 @@ find. A `file_log` receiver whose path does not exist inside the container is si
 collected container's own log directory is mounted read-only at the same absolute path the rendered
 configuration names.
 
+**`up` refuses a document it cannot serve, and it refuses it before it breaks anything.** Measured
+on 2026-12-19, two defects of the first version, both in the same place. A document whose sources
+resolved to no container fell back to the literal network `"default"` — which is not a network of
+this engine at all, whose own default is `private` — and died with `error[DX-4000] no such network
+default`, naming a network the person never wrote. Falling back to `private` instead would be worse
+than the error: the collector starts, listens on 4317/4318 where nothing can connect, and the name
+this decision promises resolves for nobody, because the internal DNS derives it from the container's
+**network**. So `up` refuses by name and says what to start. The second defect was the order: `up`
+wrote the configuration, overwrote `source.json` and **removed the running collector**, and only
+then worked out the network. Any refusal in that tail therefore took a working collector down with
+it and left `status` reporting `absent` against a configuration nobody served — with the drift
+reading `no`, because the on-disk state had already been replaced. Everything that can refuse now
+runs first: proved live, a refused `up` left `State: Running`, the same document and the
+configuration file byte-identical.
+
 **Phase 2's acceptance criterion is met for logs** (2026-12-19). From one document, through
 `delonix telemetry up`: a busybox container's lines arrived in the pinned `grafana/loki:3.3.2` and
 came back out of `query_range` carrying the engine's own attributes —

@@ -1260,6 +1260,48 @@ fn networks_of(containers: &[CollectedContainer]) -> Vec<String> {
     nets
 }
 
+/// Which network the collector joins first, and which ones it is connected to
+/// afterwards — or the refusal that says why there is none.
+///
+/// The first version fell back to the literal `"default"` when no source
+/// resolved to a container on a network. There is no such network: this
+/// engine's own default is **`private`** (`container run --net`, and
+/// `container.rs`'s `default_value = "private"`). Measured on 2026-12-19, a
+/// document with `from.stack: no-such-stack` therefore died with
+/// `error[DX-4000] no such network default` — an error naming a network the
+/// person never wrote, about a thing they never asked for.
+///
+/// Falling back to `private` instead would be worse, not better: it starts and
+/// says nothing. On a private namespace the collector listens on 4317/4318
+/// where nothing can connect, and the `otel.delonix.internal` name D2 promises
+/// comes from the container's **network** — on `private` it resolves for
+/// nobody. So `up` refuses by name, which is what the rest of this command
+/// does with every other impossible document.
+fn collector_networks(
+    document: &str,
+    containers: &[CollectedContainer],
+) -> Result<(String, Vec<String>)> {
+    let nets = networks_of(containers);
+    match nets.split_first() {
+        Some((first, rest)) => Ok((first.clone(), rest.to_vec())),
+        None if containers.is_empty() => Err(Error::Invalid(format!(
+            "Telemetry '{document}': no source resolved to a running container, so there is no \
+             network to put the collector on — and a collector nothing can reach collects \
+             nothing. Start the workloads the document names (`from.stack` or `from.workloads`) \
+             and run `telemetry up` again; `telemetry config` renders the file meanwhile."
+        ))),
+        None => Err(Error::Invalid(format!(
+            "Telemetry '{document}': the {} container(s) this document collects are on no \
+             network, so the collector has nowhere to be reached — the \
+             `otel.delonix.internal` name comes from the container's network, and on the \
+             default private namespace it resolves for nobody. Put them on one with \
+             `container run --net <network>` (or `stack up`, which makes one) and run \
+             `telemetry up` again.",
+            containers.len()
+        ))),
+    }
+}
+
 /// What the collector gets mounted: its configuration, and the log files the
 /// configuration names.
 ///
@@ -1308,29 +1350,16 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
     })
     .map_err(|e| Error::Invalid(e.to_string()))?;
 
-    let before = std::fs::read_to_string(config_path()).unwrap_or_default();
-    let changed = before != config;
-    delonix_state::write_atomic(&config_path(), config.as_bytes())
-        .map_err(|e| Error::Invalid(e.to_string()))?;
-    delonix_state::write_atomic(&source_path(), &source)
-        .map_err(|e| Error::Invalid(e.to_string()))?;
-
     let (images, store) = super::util::open_stores()?;
-    let running = super::util::find(&store, COLLECTOR_CONTAINER).ok();
-    if let Some(existing) = &running {
-        if !changed {
-            println!(
-                "ok — the collector is already serving this configuration (container '{}', document '{document}')",
-                existing.name,
-            );
-            return Ok(());
-        }
-        // The collector reads its file once, at start-up: a changed
-        // configuration is a restart, not a signal. Removing it rather than
-        // restarting keeps `up` one path instead of two.
-        super::container::cmd_rm(&images, &store, &existing.id, true)?;
-    }
 
+    // EVERYTHING THAT CAN REFUSE COMES FIRST. The first version wrote the file,
+    // overwrote `source.json` and REMOVED the running collector, and only then
+    // worked out which network to put the new one on. A document that cannot
+    // start therefore took a working collector down with it and left `status`
+    // reporting `absent` against a configuration nobody is serving — the
+    // on-disk state said the new document, so even the drift read `no`. The
+    // order below is the fix: resolve, refuse, and only then touch anything.
+    //
     // Where the workloads are. A collector on a network of its own would
     // resolve, listen and receive nothing.
     let spec_containers = {
@@ -1346,11 +1375,31 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
             })?;
         collected_containers(&super::manifest::spec_of::<TelemetrySpec>(doc)?)?
     };
+    let (first, rest) = collector_networks(&document, &spec_containers)?;
     let nets = networks_of(&spec_containers);
-    let (first, rest) = nets
-        .split_first()
-        .map(|(f, r)| (f.clone(), r.to_vec()))
-        .unwrap_or_else(|| ("default".to_string(), Vec::new()));
+
+    let before = std::fs::read_to_string(config_path()).unwrap_or_default();
+    let changed = before != config;
+    let running = super::util::find(&store, COLLECTOR_CONTAINER).ok();
+    if let Some(existing) = &running {
+        if !changed {
+            println!(
+                "ok — the collector is already serving this configuration (container '{}', document '{document}')",
+                existing.name,
+            );
+            return Ok(());
+        }
+    }
+    delonix_state::write_atomic(&config_path(), config.as_bytes())
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    delonix_state::write_atomic(&source_path(), &source)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    if let Some(existing) = &running {
+        // The collector reads its file once, at start-up: a changed
+        // configuration is a restart, not a signal. Removing it rather than
+        // restarting keeps `up` one path instead of two.
+        super::container::cmd_rm(&images, &store, &existing.id, true)?;
+    }
 
     super::container::cmd_run(
         &images,
@@ -2653,5 +2702,69 @@ otelcol_process_uptime_seconds 95.5\n";
             &doc["service"]["telemetry"]["metrics"]["readers"][0]["pull"]["exporter"]["prometheus"];
         assert_eq!(reader["host"].as_str(), Some("0.0.0.0"));
         assert_eq!(reader["port"].as_u64(), Some(COLLECTOR_METRICS_PORT as u64));
+    }
+
+    fn collected(name: &str, networks: &[&str]) -> CollectedContainer {
+        CollectedContainer {
+            name: name.to_string(),
+            image: "busybox".to_string(),
+            log_path: format!("/root/containers/{name}/log"),
+            cri: true,
+            networks: networks.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_document_whose_sources_resolve_to_nothing_is_refused_by_name() {
+        // Measured on 2026-12-19: the first version fell back to the literal
+        // `"default"` and the engine answered `error[DX-4000] no such network
+        // default` — a network the person never wrote about a thing they never
+        // asked for. `private` would be no better: it starts, and listens where
+        // nothing can connect.
+        let e = collector_networks("probe", &[]).expect_err("must refuse");
+        let m = e.to_string();
+        assert!(
+            m.contains("no source resolved to a running container"),
+            "says what is missing, not which network is: {m}"
+        );
+        assert!(
+            !m.contains("no such network"),
+            "never the old error, which named `default`: {m}"
+        );
+        assert!(
+            m.contains("telemetry config"),
+            "and points at the command that still works without containers: {m}"
+        );
+    }
+
+    #[test]
+    fn containers_on_no_network_are_refused_with_their_count() {
+        let e = collector_networks("probe", &[collected("a", &[]), collected("b", &[])])
+            .expect_err("must refuse");
+        let m = e.to_string();
+        assert!(m.contains("the 2 container(s)"), "{m}");
+        assert!(
+            m.contains("otel.delonix.internal"),
+            "the refusal says WHY a private namespace is useless — the name D2 promises comes \
+             from the network: {m}"
+        );
+    }
+
+    #[test]
+    fn the_first_network_is_the_one_the_collector_is_created_on() {
+        let (first, rest) = collector_networks(
+            "probe",
+            &[
+                collected("a", &["net-1"]),
+                collected("b", &["net-2", "net-1"]),
+            ],
+        )
+        .expect("two networks resolve");
+        assert_eq!(first, "net-1");
+        assert_eq!(
+            rest,
+            vec!["net-2".to_string()],
+            "the rest are connected afterwards, once"
+        );
     }
 }
