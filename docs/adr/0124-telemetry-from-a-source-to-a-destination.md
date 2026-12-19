@@ -407,7 +407,33 @@ in `compose.yaml`, each naming itself, and a gate in `scaffold.rs` derives the s
 dependency manifests rather than from a list, so the day `rust` gains the SDK the gate fails until
 its `compose.yaml` is wired too.
 
-Still to come for D6: the Kubernetes manifests, the Helm values, and the `rust` exporter.
+**The Helm half is done too, with the one difference the cluster forces** (2026-12-19). The seven
+charts carry the same three variables, and the endpoint is **not** the Compose one:
+`otel.delonix.internal` is served by this engine's own resolver and does not reach a pod — measured,
+there is not one reference to `delonix.internal` in the cluster, CNI or CRI paths, because a pod's
+DNS comes from the kubelet and CoreDNS. A chart shipping the Compose value would ship a name that
+never resolves, so the charts use `http://otel-collector:4318`, the in-namespace Service the
+OpenTelemetry Operator's own chart creates. The chart does not create it, and nothing breaks while
+it is absent (ADR-0061 D6 again), so the app ships pointing at it and starts exporting the day the
+collector exists.
+
+`values-staging.yaml` overrides `deployment.environment.name` and nothing else, which is the one
+place the environment differs. Two things were measured with `helm template` rather than assumed:
+Helm **deep-merges** the `env` map, so the overlay flips that single attribute and leaves
+`APP_ENV`, `LOG_LEVEL`, `PORT`, the endpoint and the service name intact; and the Deployment really
+reads it (`envFrom: configMapRef`). `helm lint`: 0 failed. And `deployment.environment.name` is
+**not** the same axis as `APP_ENV`, which stays `production` in every environment because it is the
+framework's *mode* — debug off, real settings — while this one says which deployment is reporting.
+Conflating them is why staging's numbers would otherwise land in production's.
+
+There are **no plain Kubernetes manifests** in the templates to wire: the only Kubernetes artefact a
+template ships is its Helm chart (measured — the `apiVersion: apps/v1` files all live under
+`deploy/helm/`, and a test already forbids the old `delonix-manifest*` files). The one remaining
+Kubernetes-shaped file, `deploy/otel-collector.yaml`, is a collector *configuration* with a `debug`
+exporter — the very thing the rejected alternative above describes — and its header no longer tells
+the reader to point the app at it by hand, because the app is already pointed somewhere.
+
+Still to come for D6: the `rust` exporter.
 
 ### D7. A local telemetry environment in one command (owner's decision: Graylog's place)
 
@@ -576,5 +602,5 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 | 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
 | 3 | `telemetry status` and `telemetry probe` — **`status` is done**, and `probe` sends the canary and accounts for it per destination; what is left is the **read-back**, which needs the vantage-point decision above | a stopped destination turns red, and a restarted one green, without reading a log |
-| 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **the Compose half is done**: the nine app services of the seven templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, each naming itself, behind a gate whose scope is derived; the manifests, the Helm values and the `rust` exporter are left | a fresh `init` project arrives at the destinations with no edit |
+| 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **Compose and Helm are done**: the nine app services of the seven templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the seven charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived. There were no plain Kubernetes manifests to wire. Only the `rust` exporter is left | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |

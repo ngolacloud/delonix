@@ -1,3 +1,8 @@
 # Helm values for the `staging` environment (cluster.yaml), applied over
 # deploy/helm/__NAME__/values.yaml. Only what staging changes goes here.
 replicaCount: 1
+
+# Telemetry says which environment it is, or every destination shows one
+# environment with two sets of numbers in it (ADR-0124 D6).
+env:
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=staging

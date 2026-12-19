@@ -3650,6 +3650,86 @@ mod tests {
         );
     }
 
+    /// ADR-0124 D6 in Kubernetes: the same three variables in the Helm values,
+    /// with the ONE difference the cluster forces.
+    ///
+    /// `otel.delonix.internal` is served by this engine's own resolver and does
+    /// NOT reach a pod — measured: not one reference to `delonix.internal` in
+    /// the cluster, CNI or CRI paths, because a pod's DNS comes from the
+    /// kubelet and CoreDNS. A chart that shipped the Compose value would ship a
+    /// name that never resolves, so the chart uses the conventional
+    /// in-namespace Service name instead, and `values-staging.yaml` is the one
+    /// place the environment attribute differs — without it both environments
+    /// report as `production` and a destination shows one environment with two
+    /// sets of numbers in it.
+    #[test]
+    fn the_chart_carries_the_same_wiring_and_staging_says_it_is_staging() {
+        let mut charts = 0;
+        for (tpl, files) in TEMPLATES {
+            let find = |want: &str| {
+                files
+                    .iter()
+                    .find(|(rel, _, _)| *rel == want)
+                    .map(|(_, body, _)| *body)
+            };
+            let Some(values) = find("deploy/helm/__NAME__/values.yaml") else {
+                continue;
+            };
+            let compose: serde_yaml::Value =
+                serde_yaml::from_str(find("compose.yaml").unwrap_or("{}")).unwrap_or_default();
+            // Same derivation as the Compose gate, read off its own result: a
+            // chart is in scope exactly when the app it deploys is wired.
+            let wired_in_compose = compose["services"].as_mapping().is_some_and(|m| {
+                m.values()
+                    .any(|s| !s["environment"]["OTEL_EXPORTER_OTLP_ENDPOINT"].is_null())
+            });
+            let doc: serde_yaml::Value = serde_yaml::from_str(values)
+                .unwrap_or_else(|e| panic!("{tpl}: values.yaml does not parse: {e}"));
+            let env = &doc["env"];
+            if !wired_in_compose {
+                assert!(
+                    env["OTEL_EXPORTER_OTLP_ENDPOINT"].is_null(),
+                    "{tpl}: the chart points at a collector the app cannot talk to"
+                );
+                continue;
+            }
+            assert_eq!(
+                env["OTEL_EXPORTER_OTLP_ENDPOINT"].as_str(),
+                Some("http://otel-collector:4318"),
+                "{tpl}: in a cluster the endpoint is an in-namespace Service, NOT \
+                 `otel.delonix.internal` — that name is this engine's resolver and never \
+                 resolves inside a pod"
+            );
+            assert_eq!(
+                env["OTEL_SERVICE_NAME"].as_str(),
+                Some("__NAME__"),
+                "{tpl}: the release names itself; the scaffolder substitutes the marker"
+            );
+            assert_eq!(
+                env["OTEL_RESOURCE_ATTRIBUTES"].as_str(),
+                Some("deployment.environment.name=production"),
+                "{tpl}: the default values are the production ones. This is NOT `APP_ENV`, \
+                 which stays `production` in every environment because it is the framework's \
+                 mode; this one says which deployment is reporting"
+            );
+            let staging: serde_yaml::Value =
+                serde_yaml::from_str(find("artifacts/values-staging.yaml").unwrap_or_else(|| {
+                    panic!("{tpl}: no artifacts/values-staging.yaml to say it is staging")
+                }))
+                .unwrap_or_else(|e| panic!("{tpl}: values-staging.yaml does not parse: {e}"));
+            assert_eq!(
+                staging["env"]["OTEL_RESOURCE_ATTRIBUTES"].as_str(),
+                Some("deployment.environment.name=staging"),
+                "{tpl}: staging has to SAY it is staging, or its numbers land in production's"
+            );
+            charts += 1;
+        }
+        assert_eq!(
+            charts, 7,
+            "the 7 charts of the 7 wired templates; if one left, say so in the same commit"
+        );
+    }
+
     #[test]
     fn every_template_ships_a_stack_that_points_at_its_compose_and_repeats_none_of_it() {
         for (tpl, files) in TEMPLATES {
