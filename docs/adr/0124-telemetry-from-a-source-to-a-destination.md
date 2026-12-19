@@ -132,6 +132,29 @@ stream labels, so a Loki query selects on `service_name` and filters on them.
 | container stdout/stderr | a file receiver on the log shim's files, with the container name, stack and image as attributes: **no** app change, **no** log driver change |
 | VMs | the `node_exporter` the image already ships (`--node-exporter`), plus OTLP from inside the guest |
 
+**The workload metrics port does not exist yet, and that is measured** (2026-12-19). The row above
+says the engine scrapes "the workload's declared port (`metricsPort`, or the label the catalog
+settles on)". Neither exists today, in any shape:
+
+- **`metricsPort` is in no Kind.** `grep` over every crate and binary finds the identifier nowhere.
+- **No workload Kind names its ports**, so the Kubernetes convention — scrape *the port called
+  `metrics`* — cannot be expressed. `PodPort` carries `containerPort`, `hostPort`, `protocol` and
+  `hostIP` and **no `name`**, unlike Kubernetes' `ContainerPort`; `ServiceSpec` carries a single
+  `port: u16`; `kind: Container` and `Workload`'s container block carry publish strings
+  (`ports: ["8080:80"]`); `kind: Job` carries no port at all.
+- **The label mechanism does exist**: fourteen `delonix.io/*` keys are in use, `delonix.io/stack`
+  being the one F2c's receiver already resolves workloads by.
+- **And the engine already has a precedent for naming a metrics source in a spec**, in the one place
+  the row above says is solved: `kind: VirtualMachine` and `vm image` take `node_exporter`, where a
+  bare `true` means `0.0.0.0:9100` and a string is the listen address.
+
+So the open part of D3 is narrower than "the label the catalog settles on" suggests: either a field
+is added to the container-side workload Kinds — following `node_exporter`'s shape, which the engine
+already ships — or `PodPort` gains a `name` and the Kubernetes convention becomes expressible, or a
+label carries it without touching any schema. Whichever it is, it is a catalog decision and no
+measurement decides it; what is measured here is only that **nothing in the tree can carry it
+today**, so this row of the table describes a collection the engine cannot yet perform.
+
 **Container stdout/stderr was measured on 2026-12-18**, against the real files the log shim writes
 and the pinned collector, because every line of that receiver is a place a log can disappear
 silently:
