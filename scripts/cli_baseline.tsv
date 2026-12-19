@@ -327,6 +327,7 @@
 ~	telemetry config
 ~	telemetry down
 ~	telemetry probe
+~	telemetry send
 ~	telemetry status
 ~	telemetry up
 ~	top

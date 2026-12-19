@@ -75,6 +75,39 @@ The CLI writes the same document, for the one-line case:
 delonix telemetry send --from gdg-arvore --to loki=http://loki:3100 --to prometheus=http://prometheus:9090
 ```
 
+**Built on 2026-12-19, and the line above is literally what it emits** — measured, not
+transcribed. Three decisions it made, each with its reason:
+
+- **It writes AND serves.** `send` is a verb about telemetry leaving, not about generating
+  YAML; `--dry-run` prints the document and changes nothing. Printing always, the way
+  `pipeline import` does, would have left the shortcut shortening nothing: the person would
+  still redirect to a file and run `up` by hand.
+- **The document lands in `$DELONIX_ROOT/telemetry/documents/<name>.yaml`, a directory of its
+  own.** `up` owns `telemetry/otel.yaml`, so `--name otel` would have written the manifest
+  exactly where the next `up` overwrites it with the collector's configuration. Separating the
+  two costs a directory; a refusal protecting one filename costs a rule nobody can guess.
+- **The shortcut emits the published shape and nothing else**, which is why the round trip is
+  the test that matters: what `send` writes is parsed back by the real deserializer and handed
+  to the same `validate_spec` the document path uses. A shortcut with its own dialect would be
+  a second surface to break, against the one thing D1 settled.
+
+What it deliberately does NOT express: the per-destination overrides (`signals:`,
+`secretRef:`) and the sources that are a map or a list (`workloads`, `cluster`, `vms`). Those
+have no honest one-flag form, and the document is the answer — which is precisely what this
+command hands over, written.
+
+The refusals are measured, all at rc=1: a `--to` with no `=`, with no kind before it, with no
+endpoint after it; neither `--from` nor `--engine`; a name that would climb out of the
+directory (`../fora`, `a/b`) or that the catalog would refuse anyway (`GRANDE`, `-x`, 64
+characters). An unknown destination kind is refused ONCE, by the document rule, with the list
+of nine — the flag parser deliberately does not check the kind, because two refusals for one
+mistake drift apart.
+
+One thing the live run caught that no unit test could: with the flags right but the workloads
+not running, `send` writes the document, prints its path, and THEN `up` refuses for want of a
+network. That is the wanted order — the person keeps a document that is correct and a path to
+it, and the refusal already says to start the workloads and run `telemetry up` again.
+
 **Decided by the owner, 2026-12-18: the new Kind in `core`, as written above.** The alternative
 on the table was a `telemetry:` block on the Kinds that already carry workloads (`Pod`,
 `Application`, `VirtualMachine`, `KubernetesCluster`), and it was not chosen.
@@ -767,7 +800,7 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 | phase | what | done when |
 |---|---|---|
 | 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
-| 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
+| 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0), its `file_log` receivers deliver a live container's lines, and `telemetry send` writes the one-liner's document and serves it | **met** — a live busybox's lines arrived in the pinned Loki and came back from `query_range`; on 2026-12-19 `telemetry send --from f2e --to loki=…` went from one command line to a canary read back out of that same Loki |
 | 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in the five that had it**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. All eight now honour it, each proved in a freshly generated project | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |

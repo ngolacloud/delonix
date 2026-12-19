@@ -43,10 +43,12 @@ use super::kinds as k;
 use std::collections::BTreeMap;
 
 use delonix_model::{Error, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// One of the three signals OpenTelemetry carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Signal {
     Logs,
@@ -344,7 +346,7 @@ pub(crate) fn destination_kinds() -> String {
 pub(crate) const DEFAULT_SECRET_KEY: &str = "token";
 
 /// A credential by reference — the same shape as the rest of the catalog.
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub(crate) struct SecretRef {
     /// Name of the `kind: Secret` (or `delonix secret set <name>`) record.
     pub name: String,
@@ -363,7 +365,7 @@ pub(crate) struct ResolvedSecret {
 /// Where the telemetry comes from. At least one of these has to say something:
 /// a document with an empty `from` would render a collector that scrapes
 /// nothing, start cleanly, and report nothing wrong.
-#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub(crate) struct Source {
     /// Every workload of this `kind: Stack`.
     #[serde(default)]
@@ -401,7 +403,7 @@ impl Source {
 /// one destination. The cost is that the kind arrives in a flattened map, so
 /// "exactly one, and it is a destination this engine knows" is checked here
 /// rather than by the deserializer.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub(crate) struct Destination {
     /// Overrides the destination kind's default signals.
     #[serde(default)]
@@ -415,7 +417,7 @@ pub(crate) struct Destination {
 }
 
 /// `spec` of `kind: Telemetry`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub(crate) struct TelemetrySpec {
     /// What is collected.
     #[serde(default)]
@@ -1153,11 +1155,8 @@ fn config_path() -> std::path::PathBuf {
 /// The configuration directory as the collector sees it.
 const CONFIG_MOUNT: &str = "/etc/delonix/telemetry";
 
-/// `delonix telemetry …` — read the document, show what it renders.
-///
-/// Only read-only verbs in this slice. Nothing here starts a collector: the
-/// `delonix-otel` system container that runs the rendered configuration is the
-/// slice after this one (ADR-0124 D2).
+/// `delonix telemetry …` — the document, what it renders, and the collector
+/// that serves it (ADR-0124 D2).
 #[derive(Debug, clap::Subcommand)]
 pub enum TelemetryCmd {
     /// Print the collector configuration a `kind: Telemetry` document renders to.
@@ -1193,13 +1192,14 @@ pub enum TelemetryCmd {
         #[arg(short = 'o', long = "output")]
         output: Option<String>,
     },
-    /// Send a canary through the running collector and say what became of it.
+    /// Send a canary through the running collector and read it back out of the
+    /// destination.
     ///
     /// One record per signal the document carries, each marked with a unique
-    /// `delonix.canary` attribute, posted to the collector's own OTLP/HTTP
-    /// endpoint; then the collector's counters are read until they move. It
-    /// answers "does anything leave this engine?" — it does NOT yet read the
-    /// canary back out of the destination, which is the other half of D5.
+    /// `delonix.canary` attribute; then the collector's counters are read until
+    /// they move, and the destination is asked for the canary from inside the
+    /// collector's netns. A control id that was never sent is looked for in the
+    /// same answer, so a hit means something.
     Probe {
         /// How long to wait for the counters to move, in seconds.
         #[arg(long, default_value = "20")]
@@ -1207,6 +1207,30 @@ pub enum TelemetryCmd {
         /// Machine-readable output.
         #[arg(short = 'o', long = "output")]
         output: Option<String>,
+    },
+    /// Write the `kind: Telemetry` document a one-liner means, and serve it.
+    ///
+    /// The shortcut of D1, for the case that fits on one line: name the stack
+    /// and the destinations and the engine writes the document for you. What it
+    /// wrote is left where `status` names it, so it can be read, adjusted and
+    /// kept in git — a shortcut that leaves nothing to inherit would be a
+    /// shortcut out of the catalog.
+    Send {
+        /// The `kind: Stack` whose workloads are collected.
+        #[arg(long)]
+        from: Option<String>,
+        /// Collect the engine itself as well.
+        #[arg(long)]
+        engine: bool,
+        /// A destination, as `<kind>=<endpoint>`. Repeat for more than one.
+        #[arg(long = "to", value_name = "KIND=ENDPOINT", required = true)]
+        to: Vec<String>,
+        /// The document's name. Default: the stack it collects.
+        #[arg(long)]
+        name: Option<String>,
+        /// Print the document and change nothing.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
     },
     /// Stop the collector. The rendered configuration stays on disk.
     Down,
@@ -1218,6 +1242,13 @@ pub fn run(cmd: TelemetryCmd) -> Result<()> {
         TelemetryCmd::Up { file, name } => cmd_up(&file, name.as_deref()),
         TelemetryCmd::Status { output } => cmd_status(output.as_deref()),
         TelemetryCmd::Probe { wait, output } => cmd_probe(wait, output.as_deref()),
+        TelemetryCmd::Send {
+            from,
+            engine,
+            to,
+            name,
+            dry_run,
+        } => cmd_send(from.as_deref(), engine, &to, name.as_deref(), dry_run),
         TelemetryCmd::Down => cmd_down(),
     }
 }
@@ -1349,6 +1380,213 @@ fn collector_volumes(
         v.push(format!("{p}:{p}:ro"));
     }
     v
+}
+
+/// Where `send` leaves the document it wrote.
+///
+/// A directory of its own, NOT `telemetry/`: `up` owns `telemetry/otel.yaml`,
+/// and `--name otel` would have made `send` write the manifest exactly where
+/// the next `up` overwrites it with the collector's configuration. Separating
+/// them is cheaper than a refusal that exists only to protect one filename.
+fn documents_dir() -> std::path::PathBuf {
+    telemetry_dir().join("documents")
+}
+
+/// The document `send` was told to write — refused before it becomes a path.
+///
+/// The name is `metadata.name` AND a filename, so `../x` or `a/b` would write
+/// outside the directory this command promises. The accepted set is the
+/// catalog's own (DNS-1123 label), not a path sanitizer: a name this engine
+/// would refuse in a manifest has no business arriving through a flag either.
+fn send_document_name(name: Option<&str>, from: Option<&str>, engine: bool) -> Result<String> {
+    let chosen = match (name, from, engine) {
+        (Some(n), _, _) => n.to_string(),
+        // The stack it collects is the best name there is: `status` then says
+        // which stack is being watched, not `default`.
+        (None, Some(stack), _) => stack.to_string(),
+        (None, None, true) => "engine".to_string(),
+        (None, None, false) => {
+            return Err(Error::Invalid(
+                super::po::t("telemetry send: --from or --engine, and at least one --to")
+                    .to_string(),
+            ));
+        }
+    };
+    let ok = !chosen.is_empty()
+        && chosen.len() <= 63
+        && chosen
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !chosen.starts_with('-')
+        && !chosen.ends_with('-');
+    if !ok {
+        return Err(Error::Invalid(super::po::tf(
+            "telemetry send: '{name}' is not a document name — lowercase letters, digits and '-', \
+             up to 63 characters, not starting or ending with '-'",
+            &[("name", &chosen)],
+        )));
+    }
+    Ok(chosen)
+}
+
+/// One `--to <kind>=<endpoint>`.
+///
+/// Split on the FIRST `=` and not the last: an endpoint carries `=` in a query
+/// string, and `--to otlp=https://x/?a=b` has to keep its query.
+fn parse_destination(arg: &str) -> Result<Destination> {
+    let refuse = |m: String| Error::Invalid(format!("telemetry send --to '{arg}': {m}"));
+    let Some((kind, endpoint)) = arg.split_once('=') else {
+        return Err(refuse(super::po::tf(
+            "expected <kind>=<endpoint>, one of {kinds}",
+            &[("kinds", &destination_kinds())],
+        )));
+    };
+    if kind.is_empty() {
+        return Err(refuse(super::po::tf(
+            "no destination kind before the '=' — one of {kinds}",
+            &[("kinds", &destination_kinds())],
+        )));
+    }
+    if endpoint.is_empty() {
+        return Err(refuse(
+            super::po::t("no endpoint after the '='").to_string(),
+        ));
+    }
+    // The kind is NOT checked here even though the table is right there:
+    // `validate_spec` already refuses an unknown kind, with the same list, for
+    // the document form as well. Two refusals for one mistake drift apart; this one
+    // only covers what the document form cannot express — a missing `=`.
+    Ok(Destination {
+        signals: None,
+        secret_ref: None,
+        endpoint: BTreeMap::from([(kind.to_string(), endpoint.to_string())]),
+    })
+}
+
+/// The `kind: Telemetry` document a one-line `send` means.
+fn send_document(name: &str, spec: TelemetrySpec) -> Result<super::manifest::ManifestDoc> {
+    // The apiVersion comes from the Kind TABLE. `pipeline import` measured what
+    // a literal costs: `ci.delonix.io/v1beta1` looked right and the engine
+    // answered «unknown apiVersion», so the command emitted a document only
+    // itself believed in.
+    let facts = super::kinds::facts(k::TELEMETRY).ok_or_else(|| {
+        Error::Invalid(super::po::t("kind: Telemetry is not in the Kind table").to_string())
+    })?;
+    Ok(super::manifest::ManifestDoc {
+        api_version: facts.api_version.into(),
+        kind: k::TELEMETRY.into(),
+        metadata: super::manifest::Metadata {
+            name: name.to_string(),
+            namespace: None,
+            labels: BTreeMap::new(),
+            annotations: BTreeMap::new(),
+        },
+        spec: serde_yaml::to_value(spec).map_err(|e| Error::Invalid(e.to_string()))?,
+    })
+}
+
+/// The document as a person reads it: pruned.
+///
+/// `manifest::to_yaml` materializes every default on purpose — that is what
+/// `stack plan -o yaml` is for. Here it is the wrong shape: a document whose
+/// three meaningful lines came from someone's flags should not arrive buried in
+/// `null`s they never typed. Same reasoning, same helper, as `pipeline import`.
+///
+/// One thing `prune` cannot do for us: it drops a `null`, an empty sequence and
+/// an empty mapping, and a `false` is none of those. In `spec.from` a `false`
+/// IS the absence — `engine: false` is what "no `--engine`" serializes to, and
+/// printing it invites the reader to wonder what else they turned off. Dropped
+/// here and not with `skip_serializing_if`, for the reason `prune` itself
+/// states: the struct is also what `stack plan -o yaml` and the published
+/// schema are built from, where materializing a default is the feature.
+fn send_yaml(doc: &super::manifest::ManifestDoc) -> Result<String> {
+    let value = serde_yaml::to_value(doc).map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut value = super::pipeline_import::prune(value);
+    if let Some(from) = value
+        .get_mut("spec")
+        .and_then(|s| s.get_mut("from"))
+        .and_then(serde_yaml::Value::as_mapping_mut)
+    {
+        from.retain(|_, v| v.as_bool() != Some(false));
+    }
+    serde_yaml::to_string(&value).map_err(|e| Error::Invalid(e.to_string()))
+}
+
+/// `telemetry send` — the one-line case of D1, written as a document.
+///
+/// What it does, in order, and the order is the point: build the document,
+/// VALIDATE it, and only then write or start anything. The F2d defect (#1623)
+/// was exactly this order inverted — `up` wrote its files and removed a running
+/// collector before discovering it could not start the new one.
+/// The flags, turned into a named document and VALIDATED — one function, so a
+/// test cannot pass against a second copy of this path.
+///
+/// It was two: `cmd_send` did this inline and the tests rebuilt it. A mutant
+/// that deleted the `validate_spec` call from `cmd_send` then killed nothing,
+/// because every refusal test was exercising its own reconstruction. Measured
+/// on 2026-12-19; the fix is that there is now only one path to delete from.
+fn send_spec(
+    from: Option<&str>,
+    engine: bool,
+    to: &[String],
+    name: Option<&str>,
+) -> Result<(String, TelemetrySpec)> {
+    let document = send_document_name(name, from, engine)?;
+    let destinations = to
+        .iter()
+        .map(|t| parse_destination(t))
+        .collect::<Result<Vec<_>>>()?;
+    let spec = TelemetrySpec {
+        from: Source {
+            stack: from.map(str::to_string),
+            workloads: None,
+            cluster: None,
+            vms: None,
+            engine,
+        },
+        to: destinations,
+    };
+    // Every refusal the document would earn, earned here: an unknown kind, a
+    // destination that needs a port, a signal a destination cannot take. The
+    // person sees them against the flags they typed, before a file exists.
+    validate_spec(&document, &spec)?;
+    Ok((document, spec))
+}
+
+fn cmd_send(
+    from: Option<&str>,
+    engine: bool,
+    to: &[String],
+    name: Option<&str>,
+    dry_run: bool,
+) -> Result<()> {
+    let (document, spec) = send_spec(from, engine, to, name)?;
+    let doc = send_document(&document, spec)?;
+    let yaml = send_yaml(&doc)?;
+
+    if dry_run {
+        print!("{yaml}");
+        return Ok(());
+    }
+
+    let dir = documents_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Runtime {
+        context: "telemetry documents dir",
+        message: e.to_string(),
+    })?;
+    let path = dir.join(format!("{document}.yaml"));
+    std::fs::write(&path, &yaml).map_err(|e| Error::Runtime {
+        context: "telemetry document",
+        message: e.to_string(),
+    })?;
+    // The path is printed BEFORE `up` runs, and on its own line. If `up` then
+    // refuses, the person still knows where the document it refused is, and can
+    // edit that file instead of retyping the flags.
+    println!(
+        "{}",
+        super::po::tf("wrote {path}", &[("path", &path.display().to_string())])
+    );
+    cmd_up(&path, Some(&document))
 }
 
 /// `telemetry up` — write the rendered configuration and put the collector on it.
@@ -2360,7 +2598,7 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
     // The read-back gets the same budget the counters got: a destination has its
     // own ingestion to do after the record leaves.
     let read_deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait.max(5));
-    let reads: Vec<(String, ReadBack, bool)> = dests
+    let reads: Vec<(&'static str, String, ReadBack, bool)> = dests
         .iter()
         .map(|d| {
             let endpoint = endpoint_for_read_back(&d.endpoint, &ip_of);
@@ -2372,7 +2610,7 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
                 deadline: read_deadline,
             };
             let (verdict, leaked) = read_back_of(d, &ask, &id, &control);
-            (format!("{} {}", d.kind, d.endpoint), verdict, leaked)
+            (d.kind, d.endpoint.clone(), verdict, leaked)
         })
         .collect();
 
@@ -2388,8 +2626,11 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
                 "send_failed": v.failed_after - v.failed_before,
                 "queue_size": v.queued_after,
             })).collect::<Vec<_>>(),
-            "read_back": reads.iter().map(|(what, r, leaked)| serde_json::json!({
-                "destination": what,
+            "read_back": reads.iter().map(|(kind, endpoint, r, leaked)| serde_json::json!({
+                // Kept as one string, the shape the first version published: a
+                // machine reader that already splits on the space would break
+                // for nothing. The HUMAN line is the one that changed.
+                "destination": format!("{kind} {endpoint}"),
                 "verdict": match r {
                     ReadBack::Found => "found",
                     ReadBack::Absent => "absent",
@@ -2417,15 +2658,22 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
     }
     if !reads.is_empty() {
         d.section("Read-back");
-        for (what, r, _) in &reads {
-            d.field(what, read_back_line(r));
+        for (kind, endpoint, r, _) in &reads {
+            // The KIND is the key and the endpoint goes in the value. The first
+            // version keyed on `"<kind> <endpoint>"`, and `field` pads a key to
+            // 16 columns and does NOT pad past it: `loki http://f2e-loki:3100`
+            // printed as `…:3100:read back`, with the verdict welded to the
+            // port. Measured on 2026-12-19, on the live run of the slice after
+            // it. Keying on the kind also lines this section up with
+            // `Destinations` directly above, which keys on the exporter.
+            d.field(kind, format!("{endpoint} — {}", read_back_line(r)));
         }
     }
     d.print();
-    let leaked: Vec<&str> = reads
+    let leaked: Vec<String> = reads
         .iter()
-        .filter(|(_, _, l)| *l)
-        .map(|(w, _, _)| w.as_str())
+        .filter(|(_, _, _, l)| *l)
+        .map(|(kind, endpoint, _, _)| format!("{kind} {endpoint}"))
         .collect();
     // The control is only EVIDENCE where a read-back actually happened. Claiming
     // «no destination returned it» after four «could not ask» would be the same
@@ -2433,7 +2681,7 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
     // when the first live run printed exactly that over a failed read-back.
     let asked = reads
         .iter()
-        .filter(|(_, r, _)| matches!(r, ReadBack::Found | ReadBack::Absent))
+        .filter(|(_, _, r, _)| matches!(r, ReadBack::Found | ReadBack::Absent))
         .count();
     if leaked.is_empty() {
         let control_note = if asked == 0 {
@@ -2578,6 +2826,199 @@ mod tests {
         validate_spec("obs", &spec(yaml))
             .expect_err("expected a refusal")
             .to_string()
+    }
+
+    /// The helper the `send` tests read: flags in, document YAML out, with the
+    /// same validation the command runs before it writes anything.
+    fn sent(from: Option<&str>, engine: bool, to: &[&str], name: Option<&str>) -> Result<String> {
+        // `send_spec`, the one `cmd_send` calls — NOT a reconstruction of it.
+        // The first version of this helper rebuilt the whole path, and a mutant
+        // that deleted `validate_spec` from the command survived every refusal
+        // test below.
+        let owned: Vec<String> = to.iter().map(|t| (*t).to_string()).collect();
+        let (document, spec) = send_spec(from, engine, &owned, name)?;
+        send_yaml(&send_document(&document, spec)?)
+    }
+
+    fn sent_err(from: Option<&str>, engine: bool, to: &[&str], name: Option<&str>) -> String {
+        sent(from, engine, to, name)
+            .expect_err("expected a refusal")
+            .to_string()
+    }
+
+    /// The ADR draws the one-liner AND the document it means. If the command
+    /// emitted anything else, the shortcut would be a second dialect of the same
+    /// Kind — and the whole point of D1 is that there is one.
+    #[test]
+    fn the_adr_one_liner_becomes_the_document_the_adr_draws() {
+        let out = sent(
+            Some("gdg-arvore"),
+            false,
+            &["loki=http://loki:3100", "prometheus=http://prometheus:9090"],
+            None,
+        )
+        .expect("the ADR's own example is accepted");
+        assert_eq!(
+            out,
+            "apiVersion: core.delonix.io/v1beta1\n\
+             kind: Telemetry\n\
+             metadata:\n  name: gdg-arvore\n\
+             spec:\n  from:\n    stack: gdg-arvore\n  to:\n\
+             \x20 - loki: http://loki:3100\n  - prometheus: http://prometheus:9090\n",
+            "the document a one-liner writes is the document the ADR draws"
+        );
+    }
+
+    /// What `send` writes has to be readable by the thing that consumes it. A
+    /// round trip through the real deserializer is the only check that means
+    /// anything here: a hand-written assertion on the text would pass happily on
+    /// a document `telemetry up` cannot parse.
+    #[test]
+    fn what_send_writes_parses_back_as_the_same_document() {
+        let out = sent(Some("shop"), true, &["loki=http://loki:3100"], None).expect("accepted");
+        let doc: crate::cmd::manifest::ManifestDoc =
+            serde_yaml::from_str(&out).expect("what send writes is a manifest document");
+        assert_eq!(doc.kind, k::TELEMETRY);
+        assert_eq!(doc.metadata.name, "shop");
+        let back: TelemetrySpec =
+            serde_yaml::from_value(doc.spec).expect("the spec parses as a TelemetrySpec");
+        assert_eq!(back.from.stack.as_deref(), Some("shop"));
+        assert!(back.from.engine, "`--engine` survives the round trip");
+        assert_eq!(back.to.len(), 1);
+        validate_spec("shop", &back).expect("and the renderer accepts it with no edit");
+    }
+
+    /// `engine: false` is what "no `--engine`" serializes to, and a document is
+    /// read by a person: printing a flag nobody set invites them to wonder what
+    /// else got turned off. `true` has to survive, or the pruning would be
+    /// eating the answer instead of the noise.
+    #[test]
+    fn the_document_never_carries_a_flag_nobody_set() {
+        let without = sent(Some("shop"), false, &["loki=http://l:3100"], None).expect("accepted");
+        assert!(
+            !without.contains("engine"),
+            "no --engine must leave no engine line:\n{without}"
+        );
+        let with = sent(Some("shop"), true, &["loki=http://l:3100"], None).expect("accepted");
+        assert!(
+            with.contains("engine: true"),
+            "--engine has to be in the document it writes:\n{with}"
+        );
+    }
+
+    /// Split on the FIRST `=`: an endpoint carries `=` in a query string, and an
+    /// endpoint that arrives truncated reaches a destination nobody named.
+    #[test]
+    fn an_endpoint_keeps_what_follows_a_second_equals() {
+        let out = sent(
+            Some("shop"),
+            false,
+            &["otlp=https://vendor.example.com:4317/?tenant=a=b"],
+            None,
+        )
+        .expect("accepted");
+        assert!(
+            out.contains("otlp: https://vendor.example.com:4317/?tenant=a=b"),
+            "the query string survives whole:\n{out}"
+        );
+    }
+
+    /// The name is `metadata.name` AND a filename. A name that climbs out of the
+    /// directory would write the document somewhere the command never promised,
+    /// and `telemetry status` would then name a path outside the engine's state.
+    #[test]
+    fn a_name_that_would_escape_the_directory_is_refused() {
+        for bad in ["../fora", "a/b", "GRANDE", "-x", "x-", "", "a b"] {
+            let why = sent_err(Some("shop"), false, &["loki=http://l:3100"], Some(bad));
+            assert!(
+                why.contains("is not a document name"),
+                "'{bad}' has to be refused as a name, got: {why}"
+            );
+        }
+        // And the one that cannot be refused by the name rule, because it is
+        // not the name that is wrong: 64 characters is one past the label.
+        let long = "a".repeat(64);
+        assert!(
+            sent_err(Some("shop"), false, &["loki=http://l:3100"], Some(&long))
+                .contains("is not a document name")
+        );
+        assert!(
+            sent(
+                Some("shop"),
+                false,
+                &["loki=http://l:3100"],
+                Some(&"a".repeat(63))
+            )
+            .is_ok(),
+            "63 is the label's limit, not 62"
+        );
+    }
+
+    /// Each `--to` mistake names ITSELF and the nine kinds. A refusal that said
+    /// only "invalid" would send the person to the documentation for a typo.
+    #[test]
+    fn every_to_that_is_not_kind_equals_endpoint_says_which_part_is_missing() {
+        let cases = [
+            ("loki", "expected <kind>=<endpoint>"),
+            ("=http://l:3100", "no destination kind before the '='"),
+            ("loki=", "no endpoint after the '='"),
+        ];
+        for (arg, expected) in cases {
+            let why = sent_err(Some("shop"), false, &[arg], None);
+            assert!(
+                why.contains(expected),
+                "--to '{arg}' should say «{expected}», said: {why}"
+            );
+            assert!(
+                why.contains(arg),
+                "--to '{arg}' should quote what was typed, said: {why}"
+            );
+        }
+        // The two that quote the kinds do; the third has a kind already.
+        for arg in ["loki", "=http://l:3100"] {
+            assert!(
+                sent_err(Some("shop"), false, &[arg], None).contains("prometheus|loki|graylog"),
+                "--to '{arg}' should list the destinations this engine reaches"
+            );
+        }
+    }
+
+    /// An unknown kind is refused ONCE, by `validate_spec`, with the list — the
+    /// same refusal the document form earns. Two refusals for one mistake drift
+    /// apart; this test is what keeps the second one from being added back.
+    #[test]
+    fn an_unknown_destination_kind_is_refused_by_the_document_rule_not_by_the_flag() {
+        let why = sent_err(Some("shop"), false, &["nada=http://l:3100"], None);
+        assert!(
+            why.contains("is not a destination this engine reaches"),
+            "the document's own refusal is the one that fires: {why}"
+        );
+        assert!(
+            !why.contains("expected <kind>=<endpoint>"),
+            "the flag parser must not refuse a well-formed pair: {why}"
+        );
+    }
+
+    /// The default name is the stack, because that is what `status` will show
+    /// to whoever asks what is being watched. `default` would answer nothing.
+    #[test]
+    fn the_default_name_says_what_is_being_collected() {
+        assert_eq!(
+            send_document_name(None, Some("shop"), false).expect("a stack names itself"),
+            "shop"
+        );
+        assert_eq!(
+            send_document_name(None, None, true).expect("the engine names itself"),
+            "engine"
+        );
+        assert_eq!(
+            send_document_name(Some("chosen"), Some("shop"), false).expect("an explicit name wins"),
+            "chosen"
+        );
+        let why = send_document_name(None, None, false)
+            .expect_err("neither a source nor the engine is nothing to collect")
+            .to_string();
+        assert!(why.contains("--from or --engine"), "{why}");
     }
 
     #[test]

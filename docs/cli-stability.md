@@ -566,7 +566,7 @@ networkDefaults:
   them and the step cache entries in `build-cache/` are internal state (read
   with `pipeline status -o json`, never from disk) — their shape may change
   while F4 (the release record) is built.
-* **`telemetry`** (`config`, `up`, `status`, `probe`, `down`, ADR-0124 D2) — new group,
+* **`telemetry`** (`config`, `send`, `up`, `status`, `probe`, `down`, ADR-0124 D2) — new group,
   NOT stable. It renders a `kind: Telemetry` document into the configuration of
   one OpenTelemetry Collector (`config`), writes it under
   `$DELONIX_ROOT/telemetry/` and runs the collector on it as the container
@@ -579,13 +579,21 @@ networkDefaults:
   never from disk or from the port directly. `probe` sends a canary with a
   unique `delonix.canary` attribute through the running collector — one record
   per signal the document carries, posted to the OTLP/HTTP port `up` publishes
-  on `127.0.0.1:4318` — and reports, per destination, whether the record left,
-  queued or was given up on. It does NOT read the canary back out of the
-  destination yet, and says so in its own output: that half of D5 is still to
-  come, so expect `probe` to grow a read-back and a destination that is green
-  only once its canary came back. `telemetry send` and
-  `telemetry probe` are still to come, and the rendered file's shape may still
-  change with them.
+  on `127.0.0.1:4318` — and then READS THE CANARY BACK out of the destination,
+  from inside the collector's netns, reporting one of four outcomes per
+  destination: read back, not read back, could not ask, or no read-back measured
+  for that destination kind yet. A control id that was never sent is looked for
+  in the same answer. Only `loki` has a measured read-back query; the other eight
+  destination kinds say so by name rather than guess a URL, so expect that list
+  to grow. `send` writes the `kind: Telemetry` document a one-liner means
+  (`--from <stack>`, `--engine`, `--to <kind>=<endpoint>`) under
+  `$DELONIX_ROOT/telemetry/documents/<name>.yaml` and then does what `up` does;
+  `--dry-run` prints the document and changes nothing. The document it writes is
+  the whole contract: the directory it lands in is internal state like the rest,
+  read with `telemetry status`, but what is IN the file is the published
+  `kind: Telemetry` shape and nothing else — a shortcut that emitted its own
+  dialect would be a second surface to break. The rendered collector file's shape
+  may still change.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
   `runc`-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of `runc`/`crun`. New and EXPERIMENTAL surface — the

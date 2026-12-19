@@ -891,9 +891,11 @@
               "type": "null"
             }
           ],
+          "default": null,
           "description": "The credential, when the destination needs one."
         },
         "signals": {
+          "default": null,
           "description": "Overrides the destination kind's default signals.",
           "items": {
             "$ref": "#/$defs/Signal"
@@ -7392,9 +7394,17 @@
       "properties": {
         "from": {
           "$ref": "#/$defs/Source",
+          "default": {
+            "cluster": null,
+            "engine": false,
+            "stack": null,
+            "vms": null,
+            "workloads": null
+          },
           "description": "What is collected."
         },
         "to": {
+          "default": [],
           "description": "Where it is sent.",
           "items": {
             "$ref": "#/$defs/Destination"
