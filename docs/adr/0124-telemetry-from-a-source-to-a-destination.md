@@ -127,6 +127,19 @@ digest**. It listens for OTLP on 4317/4318 and answers on a standard name,
 `otel.delonix.internal` (ADR-0048). Every exporter, retry, batch and queue is the collector's, so
 the engine owns a renderer and a supervisor, not a telemetry stack.
 
+**The collector joins the networks of BOTH ends, and in that order** (measured and fixed on
+2026-12-19). It is created on a network of the SOURCES — `otel.delonix.internal` is served on
+the network the container is created on, and the workloads are the ones that have to resolve
+it to push OTLP — and it is then connected to the network of every destination that is a
+container of this engine. Until that second half existed, a document with the workload on one
+network and Loki on another produced a collector with no route to the destination, and `up`
+printed `ok`: `container inspect` showed one network and an empty `extra_networks`, `probe`
+said `nothing left yet, 1 still queued — the destination is not answering`, and the read-back
+failed against the destination's own IP. Every proof before that had put both ends on the
+same network, which is the arrangement of the proof and not coverage of the case. A
+destination this engine does not know — an external `https://vendor…` — is skipped rather
+than refused: it has no network to join and leaves by the host's own route.
+
 The rendered configuration is a file a person can read (`delonix telemetry config`), so the
 abstraction never hides what is running.
 

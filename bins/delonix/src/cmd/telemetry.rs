@@ -1294,6 +1294,66 @@ fn render_one(file: &std::path::Path, want: Option<&str>) -> Result<(String, Str
     ))
 }
 
+/// The networks of the DESTINATIONS that are containers of this engine.
+///
+/// MEASURED on 2026-12-19, and the reason this exists: with the workload on one
+/// network and Loki on another — an arrangement no refusal prevents — `up` put the
+/// collector only on the workload's network and printed `ok`. Three proofs of the
+/// same thing: `container inspect otel` showed the workload's network with an empty
+/// `extra_networks` while the destination sat on a network of its own; `probe`
+/// reported `nothing left yet, 1 still queued — the destination is not answering`;
+/// and the read-back failed with `error sending request` against the destination's
+/// own IP. Every proof until then (F2d, D5, the read-back, `send`) had put workload
+/// and destination on the SAME network — the arrangement of the proof, not coverage.
+///
+/// A host this engine does not know is skipped, not refused: an external
+/// `https://vendor…` destination has no network to join and leaves by the host's
+/// own route, which works.
+/// PURE, with the lookup injected — the same shape `endpoint_for_read_back` uses
+/// one screen down, and for the same reason. The first version read the store
+/// itself and a mutant that threw the HOST away (`find(|_| true)`, so every
+/// destination resolved to whatever container came first) killed nothing: no unit
+/// test can stand up a store, so nothing measured the one line that matters.
+fn destination_networks(
+    dests: &[ResolvedDestination],
+    networks_of_host: &dyn Fn(&str) -> Vec<String>,
+) -> Vec<String> {
+    let mut nets: Vec<String> = Vec::new();
+    for d in dests {
+        let Some(host) = endpoint_host(&d.endpoint) else {
+            continue;
+        };
+        for n in networks_of_host(host) {
+            if !nets.contains(&n) {
+                nets.push(n);
+            }
+        }
+    }
+    nets
+}
+
+/// The engine's own answer to "what networks is the container called `<host>` on?"
+/// — empty for a name it does not know, which is how an external destination is
+/// skipped rather than refused.
+fn container_networks_by_name(host: &str) -> Vec<String> {
+    let Ok((_images, store)) = super::util::open_stores_read() else {
+        return Vec::new();
+    };
+    let Some(c) = store
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|c| c.name == host)
+    else {
+        return Vec::new();
+    };
+    c.network
+        .clone()
+        .into_iter()
+        .chain(c.extra_networks.iter().map(|n| n.network.clone()))
+        .collect()
+}
+
 /// The networks the collector has to be on to be reachable by what it collects.
 fn networks_of(containers: &[CollectedContainer]) -> Vec<String> {
     let mut nets: Vec<String> = Vec::new();
@@ -1327,10 +1387,27 @@ fn networks_of(containers: &[CollectedContainer]) -> Vec<String> {
 fn collector_networks(
     document: &str,
     containers: &[CollectedContainer],
+    destination_nets: &[String],
 ) -> Result<(String, Vec<String>)> {
     let nets = networks_of(containers);
     match nets.split_first() {
-        Some((first, rest)) => Ok((first.clone(), rest.to_vec())),
+        Some((first, rest)) => {
+            // THE FIRST NETWORK STILL COMES FROM THE SOURCES, and that order is
+            // the point: `otel.delonix.internal` is served on the network the
+            // collector is CREATED on (measured in F2d), and the workloads are
+            // the ones that have to resolve it to push OTLP. A destination's
+            // network joins afterwards, which is all the collector needs of it —
+            // it dials the destination, never the other way round. Putting a
+            // destination first would have fixed the delivery and broken the
+            // intake, with the same quietness.
+            let mut extra: Vec<String> = rest.to_vec();
+            for n in destination_nets {
+                if n != first && !extra.contains(n) {
+                    extra.push(n.clone());
+                }
+            }
+            Ok((first.clone(), extra))
+        }
         None if containers.is_empty() => Err(Error::Invalid(format!(
             "Telemetry '{document}': no source resolved to a running container, so there is no \
              network to put the collector on — and a collector nothing can reach collects \
@@ -1627,9 +1704,15 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
                     file.display()
                 ))
             })?;
-        collected_containers(&super::manifest::spec_of::<TelemetrySpec>(doc)?)?
+        let spec = super::manifest::spec_of::<TelemetrySpec>(doc)?;
+        let dests = validate_spec(&document, &spec)?;
+        (
+            collected_containers(&spec)?,
+            destination_networks(&dests, &container_networks_by_name),
+        )
     };
-    let (first, rest) = collector_networks(&document, &spec_containers)?;
+    let (spec_containers, dest_nets) = spec_containers;
+    let (first, rest) = collector_networks(&document, &spec_containers, &dest_nets)?;
 
     let before = std::fs::read_to_string(config_path()).unwrap_or_default();
     let changed = before != config;
@@ -2269,19 +2352,31 @@ fn read_back_in_netns(
 /// engine is the thing that assigned its address. A host it does not know is left
 /// exactly as written, so an external `https://…` destination still goes through
 /// real DNS, which works from here.
+/// The HOST an endpoint names, when it names one this engine could know.
+///
+/// `None` for anything there is nothing to look up in: no scheme, or an IPv6
+/// literal, which brings its own colons inside brackets and would be corrupted by
+/// splitting on `:`. Shared by the read-back (which wants the host's ADDRESS) and
+/// by `destination_networks` (which wants its NETWORKS), so the two cannot drift
+/// into disagreeing about what counts as a name.
+fn endpoint_host(endpoint: &str) -> Option<&str> {
+    let (_, rest) = endpoint.split_once("://")?;
+    let authority = rest.split_once('/').map_or(rest, |(a, _)| a);
+    if authority.starts_with('[') {
+        return None;
+    }
+    Some(authority.rsplit_once(':').map_or(authority, |(h, _)| h))
+}
+
 fn endpoint_for_read_back(endpoint: &str, ip_of: &dyn Fn(&str) -> Option<String>) -> String {
     let Some((scheme, rest)) = endpoint.split_once("://") else {
         return endpoint.to_string();
     };
     let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
-    // An IPv6 literal brings its own colons inside brackets: not a name, nothing
-    // to resolve, and splitting it on `:` would corrupt it.
-    if authority.starts_with('[') {
+    let Some(host) = endpoint_host(endpoint) else {
         return endpoint.to_string();
-    }
-    let (host, port) = authority
-        .rsplit_once(':')
-        .map_or((authority, None), |(h, p)| (h, Some(p)));
+    };
+    let port = authority.rsplit_once(':').map(|(_, p)| p);
     let Some(ip) = ip_of(host) else {
         return endpoint.to_string();
     };
@@ -3902,6 +3997,21 @@ otelcol_process_uptime_seconds 95.5\n";
         }
     }
 
+    /// A destination as `validate_spec` hands it over. Only the two fields the
+    /// network lookup reads are meaningful here; the rest is filled from the
+    /// kind's own table so the fixture cannot disagree with the catalog.
+    fn resolved(kind: &str, endpoint: &str) -> ResolvedDestination {
+        let k = destination(kind).expect("the fixture names a destination this engine knows");
+        ResolvedDestination {
+            kind: k.kind,
+            exporter: k.exporter,
+            endpoint: endpoint.to_string(),
+            exporter_endpoint: format!("{endpoint}{}", k.endpoint_suffix),
+            signals: k.default_signals.to_vec(),
+            secret: None,
+        }
+    }
+
     #[test]
     fn a_document_whose_sources_resolve_to_nothing_is_refused_by_name() {
         // Measured on 2026-12-19: the first version fell back to the literal
@@ -3909,7 +4019,7 @@ otelcol_process_uptime_seconds 95.5\n";
         // default` — a network the person never wrote about a thing they never
         // asked for. `private` would be no better: it starts, and listens where
         // nothing can connect.
-        let e = collector_networks("probe", &[]).expect_err("must refuse");
+        let e = collector_networks("probe", &[], &[]).expect_err("must refuse");
         let m = e.to_string();
         assert!(
             m.contains("no source resolved to a running container"),
@@ -3927,7 +4037,7 @@ otelcol_process_uptime_seconds 95.5\n";
 
     #[test]
     fn containers_on_no_network_are_refused_with_their_count() {
-        let e = collector_networks("probe", &[collected("a", &[]), collected("b", &[])])
+        let e = collector_networks("probe", &[collected("a", &[]), collected("b", &[])], &[])
             .expect_err("must refuse");
         let m = e.to_string();
         assert!(m.contains("the 2 container(s)"), "{m}");
@@ -3950,8 +4060,8 @@ otelcol_process_uptime_seconds 95.5\n";
             vec![collected("a", &["net-1"]), collected("b", &[])],
             vec![collected("a", &[]), collected("b", &["net-2"])],
         ] {
-            let (first, _) =
-                collector_networks("probe", &containers).expect("a network resolved, so it is Ok");
+            let (first, _) = collector_networks("probe", &containers, &[])
+                .expect("a network resolved, so it is Ok");
             assert!(
                 !first.is_empty(),
                 "an Ok always carries a first network to join"
@@ -3959,10 +4069,121 @@ otelcol_process_uptime_seconds 95.5\n";
         }
         for empty in [vec![], vec![collected("a", &[])]] {
             assert!(
-                collector_networks("probe", &empty).is_err(),
+                collector_networks("probe", &empty, &[]).is_err(),
                 "and every case that would leave the list empty refuses instead"
             );
         }
+    }
+
+    /// The defect this slice exists for. A destination on a network of its own
+    /// has to be JOINED, or the collector dials a name with no route to it — and
+    /// `up` said `ok` while it happened.
+    #[test]
+    fn a_destination_on_another_network_is_joined_too() {
+        let (first, rest) = collector_networks(
+            "probe",
+            &[collected("app", &["cargas"])],
+            &["destinos".to_string()],
+        )
+        .expect("the source resolved, so it is Ok");
+        assert_eq!(
+            first, "cargas",
+            "the collector is still CREATED on the source's network — that is where \
+             otel.delonix.internal has to resolve for the workloads"
+        );
+        assert_eq!(
+            rest,
+            vec!["destinos".to_string()],
+            "and the destination's network is connected afterwards"
+        );
+    }
+
+    /// A destination that is already where the workloads are must not be added a
+    /// second time: `container network connect` to a network the container is on
+    /// is an error, so a duplicate would turn the common arrangement into a
+    /// failure — the one every proof so far used.
+    #[test]
+    fn a_destination_on_the_same_network_is_not_joined_twice() {
+        let (first, rest) = collector_networks(
+            "probe",
+            &[collected("app", &["uma", "outra"])],
+            &["uma".to_string(), "outra".to_string()],
+        )
+        .expect("ok");
+        assert_eq!(first, "uma");
+        assert_eq!(
+            rest,
+            vec!["outra".to_string()],
+            "neither the first nor an already-listed network comes back"
+        );
+    }
+
+    /// Destination networks do NOT rescue a document with no sources. A collector
+    /// that reaches a destination but collects nothing sends nothing — and the
+    /// refusal has to keep naming the real gap.
+    #[test]
+    fn a_destination_network_does_not_stand_in_for_a_source() {
+        let why = collector_networks("probe", &[], &["destinos".to_string()])
+            .expect_err("no source is still a refusal")
+            .to_string();
+        assert!(
+            why.contains("no source resolved to a running container"),
+            "the refusal must still name the missing source: {why}"
+        );
+    }
+
+    /// The HOST is what decides which networks come back. A version that looked
+    /// the host up and then ignored it would join whatever container happened to
+    /// be first — and with the store behind a real lookup, nothing measured it.
+    #[test]
+    fn the_networks_joined_are_the_ones_of_the_host_the_endpoint_names() {
+        let lookup = |host: &str| -> Vec<String> {
+            match host {
+                "loki" => vec!["destinos".to_string()],
+                "prometheus" => vec!["metricas".to_string(), "destinos".to_string()],
+                _ => Vec::new(),
+            }
+        };
+        let dests = vec![
+            resolved("loki", "http://loki:3100"),
+            resolved("prometheus", "http://prometheus:9090"),
+        ];
+        assert_eq!(
+            destination_networks(&dests, &lookup),
+            vec!["destinos".to_string(), "metricas".to_string()],
+            "every network of every named destination, each once, in the order met"
+        );
+
+        // A destination this engine does not know brings nothing, and must not
+        // bring somebody else's networks either.
+        let unknown = vec![resolved("otlp", "https://vendor.example.com:4317")];
+        assert!(
+            destination_networks(&unknown, &lookup).is_empty(),
+            "an external destination has no network of this engine to join"
+        );
+    }
+
+    /// What counts as a host to look up, and what is left alone. An external
+    /// `https://…` has no network of this engine to join; an IPv6 literal must not
+    /// be split on its own colons.
+    #[test]
+    fn only_an_endpoint_that_names_something_has_a_host_to_resolve() {
+        assert_eq!(endpoint_host("http://loki:3100"), Some("loki"));
+        assert_eq!(endpoint_host("http://loki"), Some("loki"));
+        assert_eq!(
+            endpoint_host("https://vendor.example.com:4317/v1/logs"),
+            Some("vendor.example.com")
+        );
+        assert_eq!(
+            endpoint_host("http://[fd00::1]:3100"),
+            None,
+            "an IPv6 literal is an address, not a name — and splitting it on ':' corrupts it"
+        );
+        assert_eq!(
+            endpoint_host("loki:3100"),
+            None,
+            "no scheme is nothing this can read a host out of"
+        );
     }
 
     #[test]
@@ -3973,6 +4194,7 @@ otelcol_process_uptime_seconds 95.5\n";
                 collected("a", &["net-1"]),
                 collected("b", &["net-2", "net-1"]),
             ],
+            &[],
         )
         .expect("two networks resolve");
         assert_eq!(first, "net-1");
