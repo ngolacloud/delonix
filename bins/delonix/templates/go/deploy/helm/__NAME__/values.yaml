@@ -110,6 +110,8 @@ env:
   # environment because it is the framework's MODE — debug off, real settings.
   # This one says WHICH deployment is reporting, and `values-staging.yaml`
   # overrides it; without that override staging's numbers land in production's.
+  # The service reads it as the deployment's own answer and does not overwrite
+  # it from APP_ENV (internal/telemetry, `newResource`).
   OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=production
   PORT: "__PORT__"
   # HTTP_HOST is deliberately ABSENT: the service already defaults to 0.0.0.0,

@@ -466,9 +466,8 @@ Four things the exporter had to get right, each measured:
   `resource.New(WithFromEnv(), WithAttributes(...))` lets the explicit attribute win, so with
   `OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=staging` in the environment the resource
   still reads `production`, and `OTEL_SERVICE_NAME` loses to the code's own name too). Its
-  `values-staging.yaml` is therefore inert today, and the other five wired templates have to be
-  measured one by one, each SDK having its own precedence. That is a slice of its own, not a
-  footnote.
+  `values-staging.yaml` was therefore inert. **Fixed, and all eight templates measured** — see
+  below.
 - **A second `reqwest` major, on purpose.** The SDK's batch processor owns an OS thread with no
   tokio reactor on it, so the export call has to use a *blocking* HTTP client and cannot share the
   project's async one; `opentelemetry-otlp`'s own default client is `reqwest-blocking-client`, and
@@ -476,6 +475,41 @@ Four things the exporter had to get right, each measured:
   to `reqwest` 0.13 — renames the `rustls-tls` feature and touches every outbound call, which is a
   decision about the template's HTTP client and not about telemetry. Documented in the generated
   `README.md` so nobody has to rediscover it from `cargo tree -d`.
+
+**Who wins the deployment's own attributes, measured in all eight wired templates** (2026-12-19).
+The overlay only works if the process does not overwrite what it sets, and each SDK decides that
+differently. Measured by running each SDK, not by reading its documentation, with
+`OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=staging` and
+`OTEL_SERVICE_NAME=named-by-the-deployment` in the environment and `production` / the code's own
+name passed in the call the template makes:
+
+| template | what the template calls | who won before this slice |
+| --- | --- | --- |
+| `go` | `resource.New(WithFromEnv(), WithAttributes(…))` | **the code** — the later option wins (Go SDK, go 1.26.2) |
+| `django`, `fastapi` | `Resource.create({…})` | **the code** (Python SDK 1.46.2) |
+| `laravel` | `ResourceInfoFactory::emptyResource()->merge(ResourceInfo::create(…))` | **the code** — and from an EMPTY base, so no detector runs at all (PHP `open-telemetry/sdk` 1.20.0) |
+| `nextjs` | `new NodeTracerProvider({resource: resourceFromAttributes(…)})` | **the code** — the environment is never read (`@opentelemetry/sdk-trace-node` 2.11.0) |
+| `node`, `nestjs` | `new NodeSDK({resource: resourceFromAttributes(…)})` | **the environment** — NodeSDK's own detectors run and win, with the code's value as the fallback (`@opentelemetry/sdk-node` 0.222.0) |
+| `rust` | the fallback-only attributes of the slice above | **the environment**, by construction |
+
+So the overlay works today in `node` and `nestjs`, works in `rust`, and was inert in the other five.
+In PHP the measurement also showed the fix's shape: `merge` lets the ARGUMENT win, so
+`ResourceInfo::create(code)->merge(ResourceInfoFactory::defaultResource())` is the order that reads
+`staging`, while the template's order reads `production`.
+
+**`go` is fixed** (2026-12-19). `newResource` adds `service.name` only when neither
+`OTEL_SERVICE_NAME` nor `OTEL_RESOURCE_ATTRIBUTES` names it, and `deployment.environment.name` only
+when `OTEL_RESOURCE_ATTRIBUTES` does not, exactly as the Rust side does — one rule, two languages.
+Four tests in `internal/telemetry/telemetry_test.go` use `t.Setenv`, so they measure the real merge
+and not a fake: restoring the old unconditional attributes fails three of them. Proof over the wire,
+with the built binary and a receiver on `127.0.0.1:4318`: the exported resource reads
+`deployment.environment.name=staging` and the bytes contain no `production` at all, where the same
+binary before the fix exported `production`. `make check` (gofmt, vet, `go test -race`, build):
+rc=0.
+
+The remaining four — `django`, `fastapi`, `laravel`, `nextjs` — are a slice of their own: three
+different SDKs, three different fixes, and only `django` and `fastapi` have a `make check` in CI to
+prove it with.
 
 What the Rust service exports is **traces**, not metrics: it registers no metric instruments, and
 `tracing-opentelemetry`'s metrics layer turns every other field of the event into an attribute — so
@@ -651,5 +685,5 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 | 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
 | 3 | `telemetry status` and `telemetry probe` — **`status` is done**, and `probe` sends the canary and accounts for it per destination; what is left is the **read-back**, which needs the vantage-point decision above | a stopped destination turns red, and a restarted one green, without reading a log |
-| 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. One defect found by doing it and left for a slice of its own: in `go` (measured) and possibly in the other five, `APP_ENV` overwrites the `deployment.environment.name` the overlay sets | a fresh `init` project arrives at the destinations with no edit |
+| 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in `go`**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. The remaining four are a slice of their own | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it — **the memory part is measured** (2026-12-19, on the pinned `7.2`); the command is not built |
