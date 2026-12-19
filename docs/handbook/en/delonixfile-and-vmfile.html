@@ -727,6 +727,31 @@ leaves (a <code>.raw.qcow2</code> is ignored), and registers it with <code>image
 inside <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/scripts/appliances" target="_blank" rel="noopener"><code>scripts/appliances/</code></a>, a <code>vm.yaml</code> cannot make the host run a file of its choosing; <code>args</code>
 and <code>env</code> are validated too (no leading <code>-</code>, no <code>PATH</code>/<code>LD_*</code>/<code>BASH_ENV</code>…). The fields a builder
 decides itself (<code>packages</code>, <code>users</code>, <code>hostname</code>, <code>network</code>, <code>profile</code>…) are refused by name.</p>
+<p><strong>Run contract</strong> (<code>contract:</code>, ADR-0145 D2). Any route may declare what the image is and how it is
+run: <code>product</code> (required, <code>[a-z0-9-]</code>), <code>version</code>, <code>title</code>, <code>ports</code> (<code>web=443/tcp,api=55000/tcp</code>,
+the first one is the URL), <code>ready</code> (<code>https:web:/</code>, <code>http:web:/login</code> or <code>tcp:api</code>, naming a
+declared tcp port), <code>ready_timeout</code> (<code>900s</code>), <code>login</code> (ADR-0146's
+<code>user=&lt;name&gt;;password=file:|generated:|build-default:…</code>), <code>management</code> (<code>dhcp</code> or
+<code>static:&lt;address&gt;/&lt;prefix&gt;</code>) and <code>min_disk</code> (<code>40G</code>). Each key is checked when the recipe is read,
+and a bad one is refused with its name and value. The build records the contract on the image.
+<code>vm image push</code> writes it as <code>io.delonix.appliance.&lt;key&gt;</code> annotations (<code>ready-timeout</code>,
+<code>min-disk</code>), <code>vm image pull</code> reads them back, and <code>vm image describe</code> shows them under
+<code>Appliance:</code>. On a pull, a key that does not parse is dropped and the rest is kept. Without a valid
+<code>product</code>, nothing is kept: an image with no <code>io.delonix.appliance.*</code> key is not an appliance. The
+key is <code>contract:</code> and not <code>appliance.run:</code>, because <code>appliance:</code> already names the builder and
+<code>run:</code> holds the build's commands. A key is written to a recipe only together with the run that
+measured it (ADR-0145 D3).</p>
+<div class="code"><div class="code-head"><span class="lang">yaml</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-yaml">images:
+  glpi:
+    tag: &quot;glpi-11.0.9&quot;
+    build: {file: Vmfile}
+    contract:
+      product: glpi
+      version: &quot;11.0.9&quot;
+      ports: web=80/tcp
+      ready: &quot;http:web:/&quot;
+      management: dhcp
+</code></pre></div>
 <p>The per-distro folders under <code>images/</code> (<code>images/ubuntu/</code> first) each carry a <code>vm.yaml</code>, the
 cloud-init file, the artefacts and a README.</p>
 <h3 id="instructions">Instructions<a class="hanchor" href="#instructions" aria-label="#">#</a></h3>

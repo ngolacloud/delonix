@@ -137,6 +137,12 @@ pub struct VmImage {
     /// while its firmware loops on `No bootable option`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firmware: Option<ImageFirmware>,
+    /// The run contract of an appliance (ADR-0145 D2): from the recipe's
+    /// `contract:` on a build, from the `io.delonix.appliance.*` annotations
+    /// on a pull. `None` is an image that is not an appliance, which is every
+    /// image built or pulled before the contract existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) appliance: Option<super::appliance_contract::Contract>,
 }
 
 /// What an image's disk boots through (ADR-0145 D1). The manifest value is
@@ -1345,6 +1351,7 @@ fn build_spec(
             .expect("checked above");
         let compress = p.compress && !no_compress;
         let net = p.network || network;
+        let contract = p.contract;
         eprintln!(
             "{}",
             super::po::tf(
@@ -1403,6 +1410,13 @@ fn build_spec(
                     g.node_exporter,
                 )?
             }
+        }
+        // ADR-0145 D2: the recipe's contract goes on the record, so `vm image
+        // push` writes it and `vm image describe` shows it.
+        if let Some(c) = contract {
+            let mut img = store.get(&tag)?;
+            img.appliance = Some(c);
+            store.save(&img)?;
         }
     }
     Ok(())
@@ -1708,6 +1722,14 @@ fn describe_one(store: &VmImageStore, img: &VmImage) {
     d.field_opt("Default memory", img.default_memory.clone());
     d.field_opt("Default backend", img.default_backend.clone());
     d.field_opt("Firmware", img.firmware.map(|f| f.as_str().to_string()));
+    // The run contract, key by key, in the manifest's own spelling (ADR-0145
+    // D2): what `vm image push` writes and `delonix appliance` reads.
+    if let Some(c) = &img.appliance {
+        d.section("Appliance");
+        for (k, v) in c.entries() {
+            d.item(format!("{k}: {v}"));
+        }
+    }
     let qcow2 = store.qcow2_path(&img.name);
     d.field("Path", qcow2.to_string_lossy());
     // The `size` above is the build/pull one; this is what IS on disk now. If
@@ -2245,6 +2267,7 @@ fn official_base_from(
         base_sha256: None,
         boot: None,
         firmware: None,
+        appliance: None,
     };
     // Same metadata path a plain `vm pull` takes, so the base lands in the
     // store indistinguishable from one pulled by hand — including showing up
@@ -2708,6 +2731,7 @@ pub(crate) fn cmd_import(store: &VmImageStore, args: ImportArgs) -> Result<()> {
         base_sha256: None,
         boot: None,
         firmware: None,
+        appliance: None,
     };
     store.save(&img)?;
     println!("{tag}");
@@ -2766,6 +2790,9 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
             put("boot.bootloader-purged", "true".into());
         }
     }
+    if let Some(c) = &img.appliance {
+        c.to_annotations(&mut a);
+    }
     a
 }
 
@@ -2807,6 +2834,7 @@ pub(crate) fn apply_pulled_annotations(
     img.firmware = get("firmware")
         .and_then(ImageFirmware::parse)
         .or(img.firmware);
+    img.appliance = super::appliance_contract::Contract::from_annotations(a).or(img.appliance);
     img
 }
 
@@ -2921,6 +2949,7 @@ impl VmImage {
             base_sha256: None,
             boot: None,
             firmware: None,
+            appliance: None,
         }
     }
 }
@@ -4098,6 +4127,7 @@ platform cannot learn a VM's address and a backup is not quiesced",
         base_sha256,
         boot: None,
         firmware: None,
+        appliance: None,
     };
     store.save(&img)?;
     println!("{tag}");
@@ -11839,6 +11869,35 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         assert!(!json.contains("firmware"), "{json}");
         let loaded: VmImage = serde_json::from_str(&json).unwrap();
         assert_eq!(loaded.firmware, None);
+    }
+
+    #[test]
+    fn the_appliance_contract_travels_with_the_image_record() {
+        // ADR-0145 D2: what the record holds is what push writes, and what a
+        // pull reads back is what describe shows.
+        let mut orig = bare_img();
+        orig.appliance = Some(super::super::appliance_contract::Contract {
+            product: "glpi".into(),
+            version: Some("11.0.9".into()),
+            ports: Some("web=80/tcp".into()),
+            ready: Some("http:web:/".into()),
+            ..Default::default()
+        });
+        let a = annotations_of(&orig);
+        assert_eq!(a["io.delonix.appliance.product"], "glpi");
+        assert_eq!(a["io.delonix.appliance.ready"], "http:web:/");
+        let back = apply_pulled_annotations(bare_img(), &a);
+        assert_eq!(back.appliance, orig.appliance);
+
+        // Absent stays absent, on the manifest and in the record, and a
+        // record written before the field still loads.
+        assert!(!annotations_of(&bare_img())
+            .keys()
+            .any(|k| k.starts_with("io.delonix.appliance.")));
+        let json = serde_json::to_string(&bare_img()).unwrap();
+        assert!(!json.contains("appliance\""), "{json}");
+        let loaded: VmImage = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.appliance, None);
     }
 
     #[test]
