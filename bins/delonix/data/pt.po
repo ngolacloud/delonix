@@ -22811,8 +22811,8 @@ msgstr "o ambiente local inteiro, num nó que não tinha nada"
 msgid "is each destination running and answering?"
 msgstr "cada destino está de pé e a responder?"
 
-msgid "Loki and Prometheus, waited for, with the collector pointed at them"
-msgstr "Loki e Prometheus, esperados, com o colector apontado a eles"
+msgid "Loki, Prometheus and Grafana, each waited for, with the collector pointed at them"
+msgstr "Loki, Prometheus e Grafana, cada um esperado, com o colector apontado a eles"
 
 msgid "collect your own stack as well as the environment itself"
 msgstr "recolher o seu próprio stack além do próprio ambiente"
