@@ -396,6 +396,32 @@ heaviest of the six, two orders of magnitude above Prometheus — but the phase 
 `7.2` must record **`anon` and `file` separately**, not just `memory.current`, or it compares a
 number that mixes irreducible cost with cache.
 
+**Phase 5's re-measurement is done, and it reinforces D7 rather than softening it** (2026-12-19,
+`graylog/graylog:7.2` — the pinned version — with OpenSearch's heap pinned at 1 GiB exactly as
+before; proof in `.handoffs/delonix/adr-0124-phase1/phase5-memory-graylog72-20261219.log`). Read on
+each container's own cgroup leaf, five minutes after Graylog answered `ALIVE`, with `anon` and
+`file` separated as the condition above requires:
+
+| container | `memory.current` | `anon` | `file` | 6.1, for comparison |
+|---|---:|---:|---:|---:|
+| `graylog/graylog:7.2` | 814 MiB | **501 MiB** | 300 MiB | 908 MiB |
+| `opensearchproject/opensearch:2.19.1` | 1,737 MiB | **1,514 MiB** | 211 MiB | 1,472 MiB |
+| `mongo:7.0` | 201 MiB | **98 MiB** | 98 MiB | 101 MiB |
+| **total** | **2,753 MiB** | **2,114 MiB** | 610 MiB | 2,481 MiB |
+
+The expectation behind the condition was that a good share of the 2,481 MiB would turn out to be
+reclaimable cache. It is not: **cache is 610 MiB of 2,753 — 22%** — and the irreducible anonymous
+part alone, 2,114 MiB, is already 85% of the figure D7 was decided on. The pinned version's total is
+**higher** than 6.1's, not lower. Two facts sit inside that: **Graylog 7.2 itself costs less than
+6.1** (814 against 908), and the whole increase comes from OpenSearch (+265) and MongoDB (+100).
+
+Two measured cautions follow. `docker stats` reports `memory.current` − `inactive_file`, confirmed
+again here — 545.9 MiB for Graylog against its 814, 1.622 GiB for OpenSearch against its 1,737 — so
+anyone sizing a node from `docker stats` understates it by about a fifth. And **Graylog took 215 s
+to answer `ALIVE`** in this run against 80 s in another run on the same host the same night, the
+difference being host load (~40); `telemetry stack up` therefore cannot carry a short fixed timeout
+for it, for the same reason Grafana cannot.
+
 **Grafana 13.4.0 needs about eleven minutes to become healthy on a 2 vCPU node**, running its
 unified-storage migrations (`folders-dashboards`, `playlists`); until then `curl` gets
 `Connection reset by peer` with the port published and the container `running`. A reading taken
