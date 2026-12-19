@@ -571,9 +571,12 @@ networkDefaults:
   one OpenTelemetry Collector (`config`), writes it under
   `$DELONIX_ROOT/telemetry/` and runs the collector on it as the container
   `otel` (`up`, idempotent), says whether it is serving and whether the file
-  still matches the document (`status`), and stops it (`down`). The file, the
-  `source.json` beside it and the container's name are internal state — read
-  them with `telemetry status -o json`, never from disk. `telemetry send` and
+  still matches the document (`status`), and stops it (`down`). `status` also
+  reports, per destination, what the collector has sent, failed, queued and has
+  in flight, read from the collector's own metrics page, which `up` publishes on
+  `127.0.0.1:8888` — that port, the file, the `source.json` beside it and the
+  container's name are internal state, read with `telemetry status -o json` and
+  never from disk or from the port directly. `telemetry send` and
   `telemetry probe` are still to come, and the rendered file's shape may still
   change with them.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the

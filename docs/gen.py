@@ -1448,12 +1448,19 @@ um colector a servi-la — o contentor <code>otel</code>, da imagem fixada por d
 cargas estão, alcançável em <code>otel.delonix.internal:4317</code>. É idempotente: documento igual não
 reinicia nada. O <code>status</code> diz se está a servir e se o ficheiro no disco ainda é o que o
 documento rende agora — um colector a servir o ficheiro de ontem é a falha que isto responde, porque ele
-lê a configuração uma vez, ao arrancar.""",
+lê a configuração uma vez, ao arrancar. E responde à pergunta que vem a seguir, «está a chegar?», lendo os
+contadores do próprio colector: por destino, quantos registos saíram, quantos ficaram na fila e quantos
+foram dados por perdidos. Medido a 2026-12-19: com o destino em baixo <strong>não existe contador de
+falhas nenhum</strong> — o colector volta a tentar a partir da fila e só publica falhas quando desiste de
+um lote, por isso o <code>status</code> mostra os dois números lado a lado e diz «a tentar outra vez» em
+vez de «nada falhou». Esses contadores são servidos em <code>127.0.0.1:8888/metrics</code>, só no
+loopback, onde um Prometheus do hospedeiro também os lê.""",
         "subs": {},
         "examples": [
             ('Ver a configuração do collector que o documento rende', 'delonix telemetry config -f telemetry.yaml'),
             ('Pôr o collector a trabalhar nela, no nó', 'delonix telemetry up -f telemetry.yaml'),
-            ('Está a servir? e a configuração no disco ainda é a do documento?', 'delonix telemetry status'),
+            ('Está a servir? está a chegar ao destino? e o ficheiro ainda é o do documento?', 'delonix telemetry status'),
+            ('Os mesmos contadores em JSON, para um alerta', 'delonix telemetry status -o json'),
             ('Parar o collector, ficando com o ficheiro', 'delonix telemetry down'),
         ],
     },
