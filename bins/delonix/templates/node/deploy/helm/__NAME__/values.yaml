@@ -91,6 +91,26 @@ probes:
 env:
   APP_ENV: production
   LOG_LEVEL: info
+  # Born wired (ADR-0124 D6), with ONE difference from compose.yaml that was
+  # measured, not assumed: in Compose the endpoint is
+  # `otel.delonix.internal:4318`, the name this engine's own resolver serves,
+  # and that resolver does NOT reach into a Kubernetes pod — there is not one
+  # reference to `delonix.internal` in the cluster, CNI or CRI paths, because a
+  # pod's DNS comes from the kubelet and CoreDNS. So in the cluster the value is
+  # the conventional in-namespace Service of a collector, which this chart does
+  # NOT create: install one (the OpenTelemetry Operator's chart calls its
+  # Service exactly this) or point the value at yours. Nothing breaks while
+  # nothing is there — a collector that is down never fails a request
+  # (ADR-0061 D6) — so the app ships pointing at it and starts exporting the day
+  # the collector exists, with no rebuild.
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  # The release names itself, so a destination can tell two deployments apart.
+  OTEL_SERVICE_NAME: __NAME__
+  # NOT the same axis as `APP_ENV`, which stays `production` in every
+  # environment because it is the framework's MODE — debug off, real settings.
+  # This one says WHICH deployment is reporting, and `values-staging.yaml`
+  # overrides it; without that override staging's numbers land in production's.
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=production
   PORT: "__PORT__"
   # HTTP_HOST is deliberately ABSENT: the service already defaults to 0.0.0.0,
   # which is the only address a pod can be reached on.
