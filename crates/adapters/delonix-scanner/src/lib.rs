@@ -9,6 +9,8 @@
 //! Designed to run **before the build** (analyzing the `FROM` base) and on **already
 //! existing images** — exactly like `trivy`/`grype`, but embedded in the engine.
 
+#![forbid(unsafe_code)]
+
 use delonix_oci::{Image, ImageStore};
 use serde::{Deserialize, Serialize};
 use std::io::Read;

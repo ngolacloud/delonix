@@ -14,6 +14,8 @@
 //! `--addr` / `DELONIX_CRI_ADDR`, `--cap-ceiling` / `DELONIX_CRI_CAP_CEILING`,
 //! `--cap-ceiling-mode` / `DELONIX_CRI_CAP_CEILING_MODE`.
 
+#![forbid(unsafe_code)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 

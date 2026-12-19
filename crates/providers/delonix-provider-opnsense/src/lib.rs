@@ -77,6 +77,8 @@
 //!   compares the configured state with the running one, and its doc says
 //!   what that comparison cannot see.
 
+#![forbid(unsafe_code)]
+
 pub mod capabilities;
 mod error;
 mod nat;

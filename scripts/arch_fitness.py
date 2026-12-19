@@ -1264,6 +1264,50 @@ def silent_test_skips(files: list[Path], root: Path = ROOT) -> list[str]:
     return bad
 
 
+# A crate that has no `unsafe` says so to the compiler, at its root. Clippy's
+# `undocumented_unsafe_blocks` only asks a block to explain itself; it lets the
+# first block into `delonix-security` or `delonix-model` as easily as into
+# `delonix-linux`. `forbid` is the one level a module cannot lower with an
+# `allow`, so after it the crate can only gain `unsafe` by a reviewed edit of
+# its root. Measured 2026-12-19: 20 of the workspace's crates had no `unsafe`
+# and none declared it. The rule reads the code, not the comments: a doc line
+# that says "unsafe deserialization" does not exempt a crate.
+FORBID_UNSAFE = re.compile(r"#!\[\s*forbid\s*\(\s*unsafe_code\s*\)\s*\]")
+UNSAFE_WORD = re.compile(r"\bunsafe\b")
+# Target kinds whose `src_path` is a crate root compiled into the product.
+# `test`, `bench`, `example` and `custom-build` are crates of their own.
+ROOT_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro", "bin"}
+
+
+def missing_unsafe_forbid(pkgs: dict[str, dict], root: Path = ROOT) -> list[str]:
+    """Crate roots without `#![forbid(unsafe_code)]` in a package whose `src/` has no `unsafe`."""
+    bad: list[str] = []
+    for name, pkg in sorted(pkgs.items()):
+        src = Path(pkg["manifest_path"]).parent / "src"
+        files = sorted(src.rglob("*.rs")) if src.is_dir() else []
+        if any(
+            UNSAFE_WORD.search(rust_code_only(f.read_text(encoding="utf-8", errors="replace")))
+            for f in files
+        ):
+            continue
+        for target in pkg["targets"]:
+            if not ROOT_KINDS.intersection(target["kind"]):
+                continue
+            crate_root = Path(target["src_path"])
+            code = rust_code_only(crate_root.read_text(encoding="utf-8", errors="replace"))
+            if FORBID_UNSAFE.search(code):
+                continue
+            try:
+                rel = crate_root.relative_to(root).as_posix()
+            except ValueError:
+                rel = crate_root.as_posix()
+            bad.append(
+                f"{rel}: {name} has no `unsafe` -- declare #![forbid(unsafe_code)] at "
+                f"this root so none can enter"
+            )
+    return bad
+
+
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
@@ -1371,6 +1415,7 @@ def main() -> int:
     bad += misplaced(pkgs)
     bad += consumer_mentions()
     bad += silent_test_skips(integration_test_files())
+    bad += missing_unsafe_forbid(pkgs)
 
     # An exception with no phase is worse than the violation it covers.
     for key, (phase, reason) in EXCEPTIONS.items():

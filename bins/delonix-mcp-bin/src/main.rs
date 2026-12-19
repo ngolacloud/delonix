@@ -4,6 +4,8 @@
 //! Verbs: `serve [--transport stdio]` (the default transport, a child process of
 //! the AI client for one session, not a daemon), `doctor`, `capabilities`.
 
+#![forbid(unsafe_code)]
+
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;

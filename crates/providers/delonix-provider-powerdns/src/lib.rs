@@ -36,6 +36,8 @@
 //!   ([`Target::allow_plain_http`]); `https://` (a TLS proxy in front) is the
 //!   default.
 
+#![forbid(unsafe_code)]
+
 use delonix_model::codes::Reason;
 use serde_json::{json, Value};
 use std::time::Duration;
