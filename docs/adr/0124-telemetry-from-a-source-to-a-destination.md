@@ -139,7 +139,7 @@ root it can traverse.
 | `loki` | logs | OTLP/HTTP to Loki's native OTLP endpoint, `POST /otlp/v1/logs` — measured on Loki 3.3.2: HTTP 204, and the canary came back through `query_range` with `service.name` as an indexed label (there is no Loki exporter in contrib 0.161.0) |
 | `graylog` | **logs only** | OTLP/gRPC to Graylog's `OTelGrpcInput` on **4317** (`otlp_grpc`, logs *Stable*), or OTLP/HTTP to `OTelHttpInput` on **4318** `/v1/logs` from Graylog 7.x. **Needs Graylog >= 6.2**; there is no GELF exporter, and the `syslog` fallback is withdrawn — see below |
 | `otlp` | traces, metrics, logs | `otlp_grpc` / `otlp_http`. **The pinned trace backend is Tempo 3.1.2** (owner's decision, 2026-12-18): measured — a span sent through `otlphttp` came back from `/api/traces/<id>` in 5 s, whole |
-| `elasticsearch`, `opensearch`, `kafka`, `splunk`, `syslog` | logs (metrics where the exporter has them) | the contrib exporter of the same name |
+| `elasticsearch`, `opensearch`, `kafka`, `splunk`, `syslog` | logs (metrics where the exporter has them) | the contrib exporter of the same name. `syslog` needs a transform in front of it, or it delivers an empty record — see the third rule below |
 
 **The two OTLP endpoints this table relies on were measured, not assumed** (2026-12-18; proof in
 `.handoffs/delonix/adr-0124-phase1/` and `.handoffs/delonix/adr-0124-fase2/`):
@@ -181,7 +181,7 @@ to start with, or silently drops a credential from, is exactly the failure D5 ex
 | `token: ${env:...}` | `splunk` | `exporters::splunk_hec: requires a non-empty "token"` — it will not start without one |
 | *nothing, and a `secretRef` there is refused* | `kafka`, `syslog` | both answered `has invalid keys: headers`: they authenticate through blocks of their own |
 
-Two more rules came out of the same run:
+Three more rules came out of the same run:
 
 - **An `otlp_grpc` destination needs an explicit port**, whatever the scheme:
   `endpoint: https://otlp.example.com` was refused with `exporters::otlp_grpc::clientconfig:
@@ -192,6 +192,20 @@ Two more rules came out of the same run:
   empty credential. Measured: `splunk_hec` refused, and the exporters that carry a header started
   and would have exported unauthenticated. The rendered file therefore names, in its header, every
   variable it references and does not contain.
+- **The `syslog` exporter does not read the record's body**, so a destination reached through it
+  needs a transform in front of it. It reads `attributes["message"]` and `attributes["hostname"]`,
+  and sends RFC5424's nil value `-` for every field it does not find. Measured against a Graylog
+  Syslog TCP input: the export answered **HTTP 200**, the collector logged no error, and the
+  destination **stored** a message — `message: "- -"`, `source: "-"`. The body and the sender were
+  gone and nothing on the sending side said so, which is worse than a refused export: a credential
+  dropped in silence fails loudly at the destination, while a body dropped in silence stores an
+  empty record that looks like delivery. The renderer therefore gives these destinations their own
+  `logs/syslog` pipeline with a `transform/syslog` that maps `body` onto `attributes["message"]`
+  and `service.name` onto `attributes["hostname"]`. The pipeline is separate because every other
+  logs destination takes the body as it is. The pinned collector **accepts** what the renderer now
+  writes (`validate`, rc=0), and it does check the OTTL rather than merely the processor's name:
+  the same file with one statement broken on purpose came back with `processors::transform/syslog:
+  statement has invalid syntax at 1:34`.
 
 ### D5. "Is it arriving?" is answered by the destination, not by the sender
 

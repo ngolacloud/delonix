@@ -166,6 +166,37 @@ const METRICS: &[Signal] = &[Signal::Metrics];
 const ALL: &[Signal] = &[Signal::Logs, Signal::Metrics, Signal::Traces];
 const LOGS_TRACES: &[Signal] = &[Signal::Logs, Signal::Traces];
 
+/// The named logs pipeline that carries the destinations reached through the
+/// `syslog` exporter, and the transform in front of them. Named instances, not
+/// the bare `logs`/`transform`, because the other logs destinations keep the
+/// plain pipeline: the collector reads `<type>/<name>` as a distinct instance.
+const SYSLOG_PIPELINE: &str = "logs/syslog";
+const SYSLOG_TRANSFORM: &str = "transform/syslog";
+
+/// Maps an OTLP log record onto the two fields the `syslog` exporter reads, so
+/// the destination gets the record instead of RFC5424 nil values. See the
+/// comment at the pipeline that uses it for what was measured.
+fn syslog_transform() -> serde_yaml::Value {
+    map(vec![(
+        "log_statements",
+        serde_yaml::Value::Sequence(vec![map(vec![
+            ("context", serde_yaml::Value::from("log")),
+            (
+                "statements",
+                seq([
+                    // The body: without this the destination stores `- -`.
+                    "set(attributes[\"message\"], body) where attributes[\"message\"] == nil"
+                        .to_string(),
+                    // The sender: without this the destination's `source` is `-`.
+                    "set(attributes[\"hostname\"], resource.attributes[\"service.name\"]) \
+                     where attributes[\"hostname\"] == nil"
+                        .to_string(),
+                ]),
+            ),
+        ])]),
+    )])
+}
+
 /// The destinations of ADR-0124 D4, each with its measured capability.
 pub(crate) const DESTINATIONS: &[DestinationKind] = &[
     DestinationKind {
@@ -820,6 +851,7 @@ pub(crate) fn render_with(
     // share an exporter type (`graylog` and `otlp` are both `otlp_grpc`), and
     // an unnamed second instance would overwrite the first in silence.
     let mut exporters: Vec<(String, serde_yaml::Value)> = Vec::new();
+    let mut needs_syslog_transform = false;
     for d in &dests {
         let known = destination(d.kind).expect("resolved from the table");
         let address = serde_yaml::Value::from(d.exporter_endpoint.clone());
@@ -880,38 +912,83 @@ pub(crate) fn render_with(
     let mut pipelines: Vec<(&str, serde_yaml::Value)> = Vec::new();
     let mut logs_receivers = vec!["otlp".to_string()];
     logs_receivers.extend(log_receivers);
+    // The `syslog` exporter does not read a log record's BODY: it reads
+    // `attributes["message"]`, and sends the RFC5424 nil value `-` for every
+    // field it finds missing. Measured on 2026-12-18 against a Graylog Syslog
+    // TCP input: the export answered HTTP 200, the exporter logged no error and
+    // the destination STORED a message — whose content was `message: "- -"`,
+    // `source: "-"`. The body and the record's identity were gone, and nothing
+    // on the sending side said so. A credential dropped in silence fails loudly
+    // at the destination; a body dropped in silence stores an empty record, so
+    // this is the worse of the two silences and the one D5 exists to catch.
+    //
+    // So a destination reached through `syslog` gets its own logs pipeline with
+    // a transform in front of it: `message` carries the body, which is
+    // otherwise lost, and `hostname` carries `service.name`, which is otherwise
+    // `-` and leaves the destination's `source` unusable. The pipeline is
+    // separate, not shared, because every other logs destination takes the body
+    // as it is: adding `attributes["message"]` for them would duplicate the body
+    // into an attribute nobody asked for.
+    let syslog_exporter = |d: &ResolvedDestination| d.exporter == "syslog";
     for (signal, signal_receivers) in [
         (Signal::Logs, logs_receivers),
         (Signal::Metrics, metric_receivers.clone()),
         (Signal::Traces, vec!["otlp".to_string()]),
     ] {
-        let takers: Vec<String> = dests
+        let taking: Vec<&ResolvedDestination> = dests
             .iter()
             .filter(|d| d.signals.contains(&signal))
-            .map(|d| format!("{}/{}", d.exporter, d.kind))
             .collect();
-        if takers.is_empty() {
+        if taking.is_empty() {
             continue;
         }
-        pipelines.push((
-            signal.as_str(),
-            map(vec![
-                ("receivers", seq(signal_receivers)),
-                ("processors", seq(["batch".to_string()])),
-                ("exporters", seq(takers)),
-            ]),
-        ));
+        let name = |d: &ResolvedDestination| format!("{}/{}", d.exporter, d.kind);
+        let plain: Vec<String> = taking
+            .iter()
+            .filter(|d| !syslog_exporter(d))
+            .map(|d| name(d))
+            .collect();
+        if !plain.is_empty() {
+            pipelines.push((
+                signal.as_str(),
+                map(vec![
+                    ("receivers", seq(signal_receivers.clone())),
+                    ("processors", seq(["batch".to_string()])),
+                    ("exporters", seq(plain)),
+                ]),
+            ));
+        }
+        let through_syslog: Vec<String> = taking
+            .iter()
+            .filter(|d| syslog_exporter(d))
+            .map(|d| name(d))
+            .collect();
+        if !through_syslog.is_empty() {
+            needs_syslog_transform = true;
+            pipelines.push((
+                SYSLOG_PIPELINE,
+                map(vec![
+                    ("receivers", seq(signal_receivers)),
+                    (
+                        "processors",
+                        seq(["batch".to_string(), SYSLOG_TRANSFORM.to_string()]),
+                    ),
+                    ("exporters", seq(through_syslog)),
+                ]),
+            ));
+        }
     }
 
     let config = map(vec![
         ("receivers", map_owned(receivers)),
-        (
-            "processors",
-            map(vec![(
-                "batch",
-                serde_yaml::Value::Mapping(Default::default()),
-            )]),
-        ),
+        ("processors", {
+            let mut ps: Vec<(&str, serde_yaml::Value)> =
+                vec![("batch", serde_yaml::Value::Mapping(Default::default()))];
+            if needs_syslog_transform {
+                ps.push((SYSLOG_TRANSFORM, syslog_transform()));
+            }
+            map(ps)
+        }),
         ("exporters", map_owned(exporters)),
         ("service", map(vec![("pipelines", map(pipelines))])),
     ]);
@@ -1457,6 +1534,112 @@ mod tests {
                 .len(),
             2,
             "`engine: true` adds the engine's own scrape, and only to metrics",
+        );
+    }
+
+    #[test]
+    fn a_syslog_destination_carries_the_body_or_it_arrives_empty() {
+        // Measured 2026-12-18 against a Graylog Syslog TCP input: without the
+        // transform the POST answers HTTP 200, the exporter logs no error, the
+        // destination STORES a record — and its content is `message: "- -"`,
+        // `source: "-"`. So a rendered config that reaches a destination
+        // through `syslog` and has no transform in front of it is a config that
+        // loses every message in silence.
+        let got = rendered("from:\n  stack: s\nto:\n  - syslog: s.example.com\n");
+        let pipelines = got["service"]["pipelines"].as_mapping().expect("a mapping");
+        let names: Vec<&str> = pipelines
+            .keys()
+            .map(|k| k.as_str().expect("a name"))
+            .collect();
+        assert_eq!(
+            names,
+            vec![SYSLOG_PIPELINE],
+            "a destination reached through `syslog` belongs to its own logs pipeline",
+        );
+        let procs = got["service"]["pipelines"][SYSLOG_PIPELINE]["processors"]
+            .as_sequence()
+            .expect("a sequence")
+            .iter()
+            .map(|p| p.as_str().expect("a name"))
+            .collect::<Vec<_>>();
+        assert!(
+            procs.contains(&SYSLOG_TRANSFORM),
+            "without {SYSLOG_TRANSFORM} the destination stores `- -`: {procs:?}",
+        );
+        let statements = got["processors"][SYSLOG_TRANSFORM]["log_statements"][0]["statements"]
+            .as_sequence()
+            .expect("the transform is declared")
+            .iter()
+            .map(|s| s.as_str().expect("a statement").to_string())
+            .collect::<Vec<_>>();
+        assert!(
+            statements
+                .iter()
+                .any(|s| s.contains("attributes[\"message\"]") && s.contains("body")),
+            "the body has to reach `attributes[\"message\"]`, which is what the exporter reads: \
+             {statements:?}",
+        );
+        assert!(
+            statements
+                .iter()
+                .any(|s| s.contains("attributes[\"hostname\"]") && s.contains("service.name")),
+            "without `hostname` the destination's `source` is `-`: {statements:?}",
+        );
+    }
+
+    #[test]
+    fn a_syslog_destination_does_not_change_the_others() {
+        // The transform is for `syslog` alone: every other logs destination
+        // takes the body as it is, and an `attributes["message"]` added for them
+        // would duplicate the body into an attribute nobody asked for.
+        let got = rendered(
+            "from:\n  stack: s\nto:\n  - loki: http://loki:3100\n  - syslog: s.example.com\n",
+        );
+        let plain: Vec<&str> = got["service"]["pipelines"]["logs"]["exporters"]
+            .as_sequence()
+            .expect("the plain logs pipeline is still there")
+            .iter()
+            .map(|e| e.as_str().expect("a name"))
+            .collect();
+        assert_eq!(
+            plain,
+            vec!["otlp_http/loki"],
+            "Loki keeps the plain pipeline, with no transform in front of it",
+        );
+        let procs: Vec<&str> = got["service"]["pipelines"]["logs"]["processors"]
+            .as_sequence()
+            .expect("a sequence")
+            .iter()
+            .map(|p| p.as_str().expect("a name"))
+            .collect();
+        assert_eq!(
+            procs,
+            vec!["batch"],
+            "Loki gets no syslog transform: {procs:?}"
+        );
+        assert_eq!(
+            got["service"]["pipelines"][SYSLOG_PIPELINE]["exporters"]
+                .as_sequence()
+                .expect("the syslog pipeline is there")
+                .len(),
+            1,
+            "and the syslog destination is in its own",
+        );
+    }
+
+    #[test]
+    fn a_config_without_syslog_declares_no_transform() {
+        // The processor is not declared when nothing uses it: an unused
+        // processor in the map is noise the reader has to rule out.
+        let got = rendered("from:\n  stack: s\nto:\n  - loki: http://loki:3100\n");
+        let procs = got["processors"].as_mapping().expect("a mapping");
+        assert_eq!(
+            procs
+                .keys()
+                .map(|k| k.as_str().expect("a name"))
+                .collect::<Vec<_>>(),
+            vec!["batch"],
+            "only `batch` belongs there when no destination needs the transform",
         );
     }
 
