@@ -1104,9 +1104,12 @@ in <code>delonix volume</code>.</p>
   one OpenTelemetry Collector (<code>config</code>), writes it under
   <code>$DELONIX_ROOT/telemetry/</code> and runs the collector on it as the container
   <code>otel</code> (<code>up</code>, idempotent), says whether it is serving and whether the file
-  still matches the document (<code>status</code>), and stops it (<code>down</code>). The file, the
-  <code>source.json</code> beside it and the container's name are internal state — read
-  them with <code>telemetry status -o json</code>, never from disk. <code>telemetry send</code> and
+  still matches the document (<code>status</code>), and stops it (<code>down</code>). <code>status</code> also
+  reports, per destination, what the collector has sent, failed, queued and has
+  in flight, read from the collector's own metrics page, which <code>up</code> publishes on
+  <code>127.0.0.1:8888</code> — that port, the file, the <code>source.json</code> beside it and the
+  container's name are internal state, read with <code>telemetry status -o json</code> and
+  never from disk or from the port directly. <code>telemetry send</code> and
   <code>telemetry probe</code> are still to come, and the rendered file's shape may still
   change with them.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the
