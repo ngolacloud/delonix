@@ -717,6 +717,84 @@ explicitly; shipping it without that would make the opt-in cost far more than th
 Measured proof: `.handoffs/delonix/adr-0124-phase1/graylog-memory-20261218.log`, with the
 script that produced it beside it.
 
+**`--with graylog` is built** (2026-12-19, F5c), and building it measured four things this
+section did not have. Each was measured against the pinned `graylog:7.2` and
+`opensearchproject/opensearch:2.19.1`, in rootless containers on a developer's own machine.
+
+- **The switch that turns OpenSearch's security off is not the one this ADR implies.**
+  `plugins.security.disabled=true` is not enough: from 2.12 the image's entrypoint runs the
+  demo-configuration installer and **quits** without `OPENSEARCH_INITIAL_ADMIN_PASSWORD`, so the
+  container dies before OpenSearch starts, with its own message and not the engine's. The switches
+  that work are `DISABLE_SECURITY_PLUGIN` and `DISABLE_INSTALL_DEMO_CONFIG`. With them, OpenSearch
+  answered 200 in 37 s and Graylog 23 s after that — on a quiet machine with warm images, which is
+  exactly the number that must not become the budget.
+- **The OTLP input takes FOUR fields, not three.**
+  `GET /api/system/inputs/types/org.graylog.inputs.otel.OTelGrpcInput` declares three mandatory
+  (`bind_address`, `port`, `max_inbound_msg_size`) and declares `insecure` **optional**, with a
+  default of `true` — and a `POST` carrying only the three mandatory ones is refused with
+  `HTTP 400 Missing or invalid input configuration.`, the same opaque message a missing mandatory
+  field earns. Bisected: three fields 400, three plus `insecure` 201, three plus the empty `tls_*`
+  and no `insecure` 400 again, all ten with their defaults 201. The message names no field, so this
+  is not discoverable by reading the error. `max_inbound_msg_size` is mandatory on the gRPC input
+  only; `OTelHttpInput` has two mandatory fields.
+- **A published port accepts TCP with no input behind it.** With zero inputs created, a connection
+  to the published `127.0.0.1:4317` is accepted — the runtime publishes the port whether or not
+  anything listens. So «the port answers» is not evidence that Graylog can receive; the evidence is
+  `/api/system/inputstates` reporting `RUNNING`, and `telemetry probe` reading the canary back.
+- **Graylog's readiness is asked without a credential.** `/api/system/lbstatus` answers 200 `ALIVE`
+  with no credential while `/api/system` answers 401, so the probe asks the first. One aimed at the
+  second would read 401 until the budget ran out and then report a Graylog that was serving as one
+  that never started.
+
+**And the memory figure, re-measured a third time.** Rootless, with the heap pinned, reading each
+container's own cgroup leaf with `anon` separated from cache: graylog **798 MiB** anon of 825
+`current`, opensearch **1,615** of 1,685, mongo **88** of 271 — **2,501 MiB irreducible** of 2,781
+total. That is *more* than the 2,114 the disposable VM reported in phase 5, and seven times the
+default stack's ~360 MiB. **The owner's decision to keep Graylog behind an opt-in comes out
+stronger each time it is measured**, and the heap is pinned in the services table for the reason
+stated above: unpinned, this figure describes nothing.
+
+**One host prerequisite, refused by name before anything is pulled.** OpenSearch needs
+`vm.max_map_count` at 262,144 or more; the Linux default is 65,530 and a rootless engine cannot
+raise it. `--with graylog` reads `/proc/sys/vm/max_map_count` first and refuses with the `sysctl`
+command that fixes it, because 2.3 GB of images and three containers, followed by a Java exception
+out of a container the operator did not choose to run, is the worst possible way to learn about a
+sysctl. A kernel that does not publish the knob is **not** refused: absence is not knowledge that it
+is too low.
+
+**Three defects of this slice were found by RUNNING it, not by reading it**, and each is now
+guarded by a test:
+
+1. **OpenSearch refuses to be root.** F5a runs every service as `0:0`, for a measured reason of its
+   own — the bind-mounted data directory belongs to the engine's owner and these images run as a uid
+   that cannot write into it. OpenSearch run as uid 0 prints «OpenSearch cannot run as root. Please
+   start your container as another user.» and exits; under `restart: always` it did so eleven times.
+   The two constraints collide, so this one service runs as the image's own user and its data
+   directory is created world-writable instead. Proved: the files come out owned by subuid 100999
+   and survive `stack down`, which is what this section promises.
+2. **The collector and Graylog both wanted `127.0.0.1:4317`.** Publishing Graylog's OTLP port took
+   the port the collector publishes; the collector then died **without writing a single line**,
+   because in rootless it is the engine's forwarder that fails, and `stack up` reported five
+   services `ready` over a dead collector. Nothing on the host sends to that port — the canary goes
+   to the collector on 4318, the collector reaches Graylog by the DNS name of D2, and the read-back
+   is Graylog's HTTP API on 9000 — so it is not published at all.
+3. **A service with no endpoint was reported `ready`.** The first version answered `Ready::Yes`
+   whenever there was nothing to ask, and the live run printed `opensearch  Failed(1)  ready`: a
+   dead container called ready, which is exactly the silent success this ADR exists to remove. A
+   service with nothing to ask now reads `not asked`, which is also not `not answering` — blaming a
+   service for silence nobody asked for is the mirror image of the same mistake.
+
+**Proof, end to end, on a node with neither network nor container** (2026-12-19): one
+`telemetry stack up --with graylog` created the network, started Mongo, OpenSearch, Graylog, Loki
+and Prometheus in that order, waited until each that has an endpoint answered, created the OTLP
+input, wrote the document and put the collector on it. `stack status` then read
+`opensearch ready`, `graylog ready`, `loki ready`, `prometheus ready`, `mongo not asked`;
+`/api/system/inputstates` read `{'delonix-otlp': 'RUNNING'}`; `telemetry status` read
+`Drift: no` with the three destinations listed; and `telemetry probe` sent canary
+`709a9b80aa8dd8f6` and accounted for it at all three — with Loki reading it back and Graylog
+reporting, truthfully, that no read-back is measured for its kind yet. A second `up` changed
+nothing and took **0.09 s**.
+
 **The other two destinations of the default stack, measured the same way** (2026-12-18, disposable
 VM, default configuration of each image, cgroup leaf, five minutes at rest **after each reported
 healthy**):
@@ -1018,4 +1096,4 @@ every dashboard this stack ever ships unportable between two `stack up`s.
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0), its `file_log` receivers deliver a live container's lines, and `telemetry send` writes the one-liner's document and serves it | **met** — a live busybox's lines arrived in the pinned Loki and came back from `query_range`; on 2026-12-19 `telemetry send --from f2e --to loki=…` went from one command line to a canary read back out of that same Loki |
 | 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in the five that had it**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. All eight now honour it, each proved in a freshly generated project | a fresh `init` project arrives at the destinations with no edit |
-| 5 | `telemetry stack up` (D7) | **met as D7 writes it** — Prometheus, Loki AND Grafana, the data sources provisioned. On 2026-12-19, on a node with none of the three containers and no network, one `telemetry stack up` brought up all three and the collector in **47 s**; `telemetry probe`'s canary came back out of the pinned Loki **through Grafana's own data source proxy**, with a never-sent control absent from the same answer. `--with graylog` (F5c) is still to come |
+| 5 | `telemetry stack up` (D7) | **met, and the opt-in with it** — Prometheus, Loki AND Grafana, the data sources provisioned. On 2026-12-19, on a node with none of the three containers and no network, one `telemetry stack up` brought up all three and the collector in **47 s**; `telemetry probe`'s canary came back out of the pinned Loki **through Grafana's own data source proxy**, with a never-sent control absent from the same answer. **`--with graylog` is built too (F5c)**: the three images pinned, the heap pinned where the decision assumed it, the OTLP input created with the four measured fields, readiness asked where Graylog answers without a credential, and the host's `vm.max_map_count` refused by name before anything is pulled — on the same day, `up --with graylog` reached five services ready with the input `RUNNING`, and `probe` left canary `709a9b80aa8dd8f6` at all three kinds. That run was made **before Grafana joined the default stack**, so the five were Mongo, OpenSearch, Graylog, Loki and Prometheus; the six-service combination has not been started live, and what is measured about it is the table, not a run |

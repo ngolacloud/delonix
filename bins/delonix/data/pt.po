@@ -22805,6 +22805,13 @@ msgstr ""
 "O `kind: Stack` cujas cargas são recolhidas. Omissão: o próprio stack da "
 "telemetria, para o ambiente se vigiar a si mesmo"
 
+msgid ""
+"An optional component to bring up as well. Only `graylog`, which the owner "
+"kept out of the default stack because it costs ~2.5 GiB"
+msgstr ""
+"Um componente opcional para pôr de pé também. Só `graylog`, que o dono "
+"deixou fora da pilha omissa por custar ~2,5 GiB"
+
 msgid "The document's name"
 msgstr "O nome do documento"
 
