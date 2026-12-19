@@ -1808,7 +1808,7 @@ pub(crate) fn canary_payload(signal: Signal, id: &str, now_nanos: u128) -> serde
                 "observedTimeUnixNano": ns,
                 "severityNumber": 9,
                 "severityText": "INFO",
-                "body": {"stringValue": format!("delonix telemetry canary {id}")},
+                "body": {"stringValue": format!("canary {id} from delonix telemetry probe")},
                 "attributes": attrs,
             }]}],
         }]}),
@@ -3134,7 +3134,7 @@ otelcol_process_uptime_seconds 95.5\n";
         );
         assert_eq!(
             rec["body"]["stringValue"].as_str(),
-            Some("delonix telemetry canary abc123"),
+            Some("canary abc123 from delonix telemetry probe"),
             "a person reading the destination's UI should see what this is"
         );
         assert_eq!(
