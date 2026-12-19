@@ -271,6 +271,25 @@ Three more rules came out of the same run:
 - `delonix telemetry status` shows, per destination, what the collector has sent and failed to
   send (its own `otelcol_exporter_sent_*` and `otelcol_exporter_send_failed_*`), and the last
   error.
+- **There is no "failed" counter while a destination is merely unreachable.** Measured on
+  2026-12-19 on `otel/opentelemetry-collector-contrib:0.161.0`: with Loki stopped and lines still
+  being produced, the collector published `otelcol_exporter_queue_size` (21) and
+  `otelcol_exporter_in_flight_requests` (10) and **no `otelcol_exporter_send_failed_*` series at
+  all** — it retries from the queue and only counts a failure once it gives a batch up. A
+  `status` that reads only the two counters this decision names therefore reports "nothing
+  failed" about a destination that has stopped receiving. So the command shows sent, failed,
+  queued and in-flight side by side, never summed, and its verdict reads *retrying — nothing
+  given up yet* while the queue is above zero. The same measurement also fixed the counter names:
+  this version publishes them **without** the `_total` suffix the OpenTelemetry convention asks
+  for, so the reading matches on the prefix.
+- **The counters are served on the host loopback, not inside the network.** The collector's own
+  `/metrics` defaults to `localhost:8888`, which nothing outside the container reaches, so the
+  renderer writes a `service.telemetry.metrics.readers` block binding it to `0.0.0.0:8888` and
+  `telemetry up` publishes it as `127.0.0.1:8888`. Binding it on the network alone was tried
+  first and does not work: rootless, the bridge lives in a user namespace the CLI cannot route
+  into, so `status` read nothing from the container's own leased IP — the page answered a probe
+  run *inside* the network (79 `otelcol_*` lines) and not the CLI. On the loopback the same page
+  also answers a Prometheus on the host, which is the operator's own way to watch the watcher.
 - `delonix telemetry probe` sends a **canary** with a unique id — one log line, one metric sample,
   one span — and **reads it back** through each destination's own query API (Prometheus
   `/api/v1/query`, Loki `/loki/api/v1/query`, Graylog's search API, Tempo's `/api/traces/<id>`).
@@ -469,6 +488,6 @@ the two numbers can be compared. **Nothing from phase 1 is unmeasured.**
 |---|---|---|
 | 1 | Pin the collector, Loki, Prometheus, Grafana and Graylog versions; measure Loki's and Graylog's OTLP inputs and Graylog's memory | the canary of D5 read back from each, by hand, with the commands written down — **done except the Graylog canary**: five images pinned by digest, both OTLP inputs read in the artefacts, Loki's canary back |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **the document, the renderer and the log sources are done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0) and whose `file_log` receivers deliver a live container's lines | `gdg-arvore`'s logs and the engine's metrics arrive in Loki and Prometheus from one document |
-| 3 | `telemetry status` and `telemetry probe` | a stopped destination turns red, and a restarted one green, without reading a log |
+| 3 | `telemetry status` and `telemetry probe` — **`status` is done**: it reads the collector's own counters and reports, per destination, sent / failed / queued / in flight, measured live against a destination that was stopped underneath it | a stopped destination turns red, and a restarted one green, without reading a log |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | green `telemetry probe` on a machine that had none of it |

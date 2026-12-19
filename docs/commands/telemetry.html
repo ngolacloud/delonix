@@ -518,7 +518,13 @@ um colector a servi-la — o contentor <code>otel</code>, da imagem fixada por d
 cargas estão, alcançável em <code>otel.delonix.internal:4317</code>. É idempotente: documento igual não
 reinicia nada. O <code>status</code> diz se está a servir e se o ficheiro no disco ainda é o que o
 documento rende agora — um colector a servir o ficheiro de ontem é a falha que isto responde, porque ele
-lê a configuração uma vez, ao arrancar.</p>
+lê a configuração uma vez, ao arrancar. E responde à pergunta que vem a seguir, «está a chegar?», lendo os
+contadores do próprio colector: por destino, quantos registos saíram, quantos ficaram na fila e quantos
+foram dados por perdidos. Medido a 2026-12-19: com o destino em baixo <strong>não existe contador de
+falhas nenhum</strong> — o colector volta a tentar a partir da fila e só publica falhas quando desiste de
+um lote, por isso o <code>status</code> mostra os dois números lado a lado e diz «a tentar outra vez» em
+vez de «nada falhou». Esses contadores são servidos em <code>127.0.0.1:8888/metrics</code>, só no
+loopback, onde um Prometheus do hospedeiro também os lê.</p>
 
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix telemetry &lt;COMMAND&gt;
 
@@ -545,7 +551,8 @@ SEE ALSO:
   delonix › telemetry</code></pre></div>
 <h2><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h2><div class="ex"><div class="cap">Ver a configuração do collector que o documento rende</div><pre><code>delonix telemetry config -f telemetry.yaml</code></pre></div>
 <div class="ex"><div class="cap">Pôr o collector a trabalhar nela, no nó</div><pre><code>delonix telemetry up -f telemetry.yaml</code></pre></div>
-<div class="ex"><div class="cap">Está a servir? e a configuração no disco ainda é a do documento?</div><pre><code>delonix telemetry status</code></pre></div>
+<div class="ex"><div class="cap">Está a servir? está a chegar ao destino? e o ficheiro ainda é o do documento?</div><pre><code>delonix telemetry status</code></pre></div>
+<div class="ex"><div class="cap">Os mesmos contadores em JSON, para um alerta</div><pre><code>delonix telemetry status -o json</code></pre></div>
 <div class="ex"><div class="cap">Parar o collector, ficando com o ficheiro</div><pre><code>delonix telemetry down</code></pre></div>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="../commands/pipeline.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab">delonix pipeline</span></a><a class="pn-next" href="../commands/get.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab">delonix get</span></a></nav>
 <footer><span class='lang-pt'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Referência gerada do <code>--help</code> real do binário por <code>docs/gen.py</code>.</span><span class='lang-en'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Reference generated from the real <code>--help</code> of the binary by <code>docs/gen.py</code>.</span></footer>

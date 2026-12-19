@@ -614,6 +614,11 @@ pub(crate) fn validate_spec(name: &str, spec: &TelemetrySpec) -> Result<Vec<Reso
 pub(crate) const OTLP_GRPC_PORT: u16 = 4317;
 /// The HTTP port, the same two numbers every OTLP SDK defaults to.
 pub(crate) const OTLP_HTTP_PORT: u16 = 4318;
+/// Where the collector serves its OWN metrics, which is how D5's first question
+/// — "what has it sent, and what failed?" — is answered without asking the
+/// destination. The collector's default is `localhost:8888`, which nothing
+/// outside the container could reach, so the renderer binds it wide.
+pub(crate) const COLLECTOR_METRICS_PORT: u16 = 8888;
 
 /// Where a destination's credential arrives, for the renderer to reference and
 /// the supervisor to fill. One variable per destination kind, so two
@@ -993,7 +998,37 @@ pub(crate) fn render_with(
             map(ps)
         }),
         ("exporters", map_owned(exporters)),
-        ("service", map(vec![("pipelines", map(pipelines))])),
+        (
+            "service",
+            map(vec![
+                (
+                    "telemetry",
+                    map(vec![(
+                        "metrics",
+                        map(vec![(
+                            "readers",
+                            serde_yaml::Value::Sequence(vec![map(vec![(
+                                "pull",
+                                map(vec![(
+                                    "exporter",
+                                    map(vec![(
+                                        "prometheus",
+                                        map(vec![
+                                            ("host", serde_yaml::Value::from("0.0.0.0")),
+                                            (
+                                                "port",
+                                                serde_yaml::Value::from(COLLECTOR_METRICS_PORT),
+                                            ),
+                                        ]),
+                                    )]),
+                                )]),
+                            )])]),
+                        )]),
+                    )]),
+                ),
+                ("pipelines", map(pipelines)),
+            ]),
+        ),
     ]);
 
     let body = serde_yaml::to_string(&config)
@@ -1331,6 +1366,16 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
             // who owns those files.
             user: Some("0:0".to_string()),
             volumes: collector_volumes(&dir, &spec_containers),
+            // The collector's own `/metrics` page, published on the loopback
+            // ONLY. Measured on 2026-12-19: bound inside the network it was
+            // unreachable from the CLI — rootless, the bridge lives in a user
+            // namespace the host cannot route into, so `telemetry status` read
+            // nothing and said only "did not answer". Published here, the same
+            // page also answers a Prometheus running on the host, which is the
+            // operator's own way to watch the watcher.
+            ports: vec![format!(
+                "127.0.0.1:{COLLECTOR_METRICS_PORT}:{COLLECTOR_METRICS_PORT}"
+            )],
             image: COLLECTOR_IMAGE.to_string(),
             command: vec![format!("--config={CONFIG_MOUNT}/otel.yaml")],
             restart: "always".to_string(),
@@ -1374,6 +1419,162 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
 }
 
 /// `telemetry status` — serving or not, and whether the file still matches.
+/// What the collector's own metrics say about ONE destination.
+///
+/// The names are the collector's, measured on
+/// `otel/opentelemetry-collector-contrib:0.161.0`: `otelcol_exporter_sent_*`,
+/// `otelcol_exporter_send_failed_*`, `otelcol_exporter_queue_size` and
+/// `otelcol_exporter_in_flight_requests`, all labelled `exporter="<id>"`.
+///
+/// Two measured facts shape the reading:
+///
+/// * this version publishes the counters WITHOUT the `_total` suffix the
+///   OpenTelemetry convention asks for, so the two counters are matched by
+///   their PREFIX — `otelcol_exporter_sent_` and `otelcol_exporter_send_failed_`
+///   — which reads this version and a later one that adds the suffix. (The
+///   explicit `strip_suffix` written first was dead code: a mutant that removed
+///   it killed no test, because the prefix match had already done the work.)
+/// * **while a destination is merely unreachable there is no `send_failed`
+///   series at all.** The collector retries from the queue, and only publishes
+///   `send_failed_*` once it gives a batch up. So `failed: None` does not mean
+///   "nothing failed": with `queue` above zero it means "still retrying", which
+///   is why the two are reported side by side and never summed.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct ExporterHealth {
+    pub exporter: String,
+    pub sent: Option<f64>,
+    pub failed: Option<f64>,
+    pub queue: Option<f64>,
+    pub in_flight: Option<f64>,
+}
+
+/// The `exporter="…"` label of one Prometheus sample line, if it has one.
+fn label_value(line: &str, key: &str) -> Option<String> {
+    let braces = line.find('{')?..line.find('}')?;
+    let labels = &line[braces.start + 1..braces.end];
+    for pair in labels.split(',') {
+        let (k, v) = pair.split_once('=')?;
+        if k.trim() == key {
+            return Some(v.trim().trim_matches('"').to_string());
+        }
+    }
+    None
+}
+
+/// Read the collector's own `/metrics` page into one row per destination.
+///
+/// Pure on purpose: the scrape is one line of I/O elsewhere, and this is what
+/// the tests exercise, with the bytes a real collector served.
+pub(crate) fn parse_exporter_health(page: &str) -> Vec<ExporterHealth> {
+    let mut rows: BTreeMap<String, ExporterHealth> = BTreeMap::new();
+    for line in page.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        let (head, value) = match line.rsplit_once(' ') {
+            Some(p) => p,
+            None => continue,
+        };
+        let value: f64 = match value.parse() {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let name = head.split('{').next().unwrap_or(head);
+        let exporter = match label_value(line, "exporter") {
+            Some(e) => e,
+            None => continue,
+        };
+        let row = rows
+            .entry(exporter.clone())
+            .or_insert_with(|| ExporterHealth {
+                exporter,
+                ..Default::default()
+            });
+        // The signal suffix (`_log_records`, `_spans`, `_metric_points`) is
+        // deliberately folded away: one destination carries one signal in this
+        // renderer, and the question is "did it arrive?", not "which kind".
+        let slot = if let Some(rest) = name.strip_prefix("otelcol_exporter_sent_") {
+            if rest.is_empty() {
+                None
+            } else {
+                Some(&mut row.sent)
+            }
+        } else if let Some(rest) = name.strip_prefix("otelcol_exporter_send_failed_") {
+            if rest.is_empty() {
+                None
+            } else {
+                Some(&mut row.failed)
+            }
+        } else if name == "otelcol_exporter_queue_size" {
+            Some(&mut row.queue)
+        } else if name == "otelcol_exporter_in_flight_requests" {
+            Some(&mut row.in_flight)
+        } else {
+            None
+        };
+        if let Some(slot) = slot {
+            *slot = Some(slot.unwrap_or(0.0) + value);
+        }
+    }
+    rows.into_values().collect()
+}
+
+/// Scrape the running collector's own metrics endpoint.
+///
+/// On the loopback, where `telemetry up` publishes it. The container's own
+/// leased IP was the first attempt and it does not work: rootless, the bridge
+/// lives inside a user namespace, so the CLI — which runs outside it — got
+/// `error sending request` for every address the internal DNS serves.
+fn scrape_exporter_health() -> Result<Vec<ExporterHealth>> {
+    let url = format!("http://127.0.0.1:{COLLECTOR_METRICS_PORT}/metrics");
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| Error::Invalid(format!("telemetry status: HTTP client: {e}")))?;
+    let body = client
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.text())
+        .map_err(|e| {
+            Error::Invalid(format!(
+                "telemetry status: the collector's own metrics endpoint at {url} did not answer: \
+                 {e}. The collector serves it only while running, and only when the \
+                 configuration carries the `service.telemetry.metrics.readers` block this \
+                 renderer writes — a collector started by an older `telemetry up` has to be \
+                 run again"
+            ))
+        })?;
+    Ok(parse_exporter_health(&body))
+}
+
+/// One destination's line in `telemetry status`, in words.
+fn health_line(h: &ExporterHealth) -> String {
+    let n = |v: Option<f64>| match v {
+        Some(v) => format!("{v}"),
+        None => "—".to_string(),
+    };
+    let verdict = match (
+        h.sent.unwrap_or(0.0),
+        h.failed.unwrap_or(0.0),
+        h.queue.unwrap_or(0.0),
+    ) {
+        (_, f, _) if f > 0.0 => "giving up on batches",
+        (_, _, q) if q > 0.0 => "retrying — nothing given up yet",
+        (s, _, _) if s > 0.0 => "arriving",
+        _ => "nothing sent yet",
+    };
+    format!(
+        "sent {}, failed {}, queued {}, in flight {} — {}",
+        n(h.sent),
+        n(h.failed),
+        n(h.queue),
+        n(h.in_flight),
+        verdict
+    )
+}
+
 fn cmd_status(output: Option<&str>) -> Result<()> {
     let (_images, store) = super::util::open_stores_read()?;
     let found = super::util::find(&store, COLLECTOR_CONTAINER).ok();
@@ -1397,6 +1598,21 @@ fn cmd_status(output: Option<&str>) -> Result<()> {
         .as_ref()
         .map(|c| format!("{:?}", c.status))
         .unwrap_or_else(|| "absent".to_string());
+    // D5's first question — "is it arriving?" — answered from the collector's
+    // own counters, not from the destination. An unreachable endpoint is not an
+    // error of `status` itself: the command still has to say what it DOES know,
+    // so the failure travels as a sentence, not as a non-zero exit.
+    let running = found
+        .as_ref()
+        .is_some_and(|c| matches!(c.status, delonix_model::records::Status::Running));
+    let (health, health_error): (Vec<ExporterHealth>, Option<String>) = if running {
+        match scrape_exporter_health() {
+            Ok(h) => (h, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        }
+    } else {
+        (Vec::new(), None)
+    };
     if output == Some("json") {
         let v = serde_json::json!({
             "container": COLLECTOR_CONTAINER,
@@ -1406,6 +1622,17 @@ fn cmd_status(output: Option<&str>) -> Result<()> {
             "manifest": source.as_ref().map(|s| s.manifest.clone()),
             "config": config_path().display().to_string(),
             "drift": drift,
+            "destinations": health
+                .iter()
+                .map(|h| serde_json::json!({
+                    "exporter": h.exporter,
+                    "sent": h.sent,
+                    "send_failed": h.failed,
+                    "queue_size": h.queue,
+                    "in_flight_requests": h.in_flight,
+                }))
+                .collect::<Vec<_>>(),
+            "metrics_error": health_error,
         });
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         return Ok(());
@@ -1424,6 +1651,15 @@ fn cmd_status(output: Option<&str>) -> Result<()> {
             None => "unknown — no document recorded, or it no longer renders",
         },
     );
+    if !health.is_empty() {
+        d.section("Destinations");
+        for h in &health {
+            d.field(&h.exporter, health_line(h));
+        }
+    }
+    if let Some(e) = &health_error {
+        d.field("Destinations", e);
+    }
     d.print();
     Ok(())
 }
@@ -2326,5 +2562,96 @@ mod tests {
             named, declared,
             "TELEMETRY_SPEC_FIELDS is what the unknown-field warning reads: a field missing from it warns about itself",
         );
+    }
+
+    /// The bytes a real collector served at 127.0.0.1:8888 on 2026-12-19, while
+    /// its destination was DOWN. Kept verbatim, labels and all: the parser has
+    /// to survive the label sets this version actually writes, which differ
+    /// between the three series (`data_type` on two, `server_address` and
+    /// `url_path` on the third).
+    const REAL_PAGE: &str = "\
+# HELP otelcol_exporter_in_flight_requests Current number of in-flight requests\n\
+# TYPE otelcol_exporter_in_flight_requests gauge\n\
+otelcol_exporter_in_flight_requests{data_type=\"logs\",exporter=\"otlp_http/loki\"} 10\n\
+otelcol_exporter_queue_size{data_type=\"logs\",exporter=\"otlp_http/loki\"} 21\n\
+otelcol_exporter_sent_log_records{exporter=\"otlp_http/loki\",server_address=\"loki\",server_port=\"3100\",url_path=\"/otlp/v1/logs\"} 13\n\
+otelcol_receiver_accepted_log_records{receiver=\"otlp\",transport=\"http\"} 1\n\
+otelcol_process_uptime_seconds 95.5\n";
+
+    #[test]
+    fn the_collectors_own_page_reads_as_one_row_per_destination() {
+        let rows = parse_exporter_health(REAL_PAGE);
+        assert_eq!(
+            rows,
+            vec![ExporterHealth {
+                exporter: "otlp_http/loki".to_string(),
+                sent: Some(13.0),
+                failed: None,
+                queue: Some(21.0),
+                in_flight: Some(10.0),
+            }],
+            "the three series of one exporter fold into one row, and the receiver and process \
+             series — which carry no `exporter` label — are not destinations"
+        );
+    }
+
+    #[test]
+    fn an_unreachable_destination_has_no_send_failed_series_at_all() {
+        // Measured, not assumed: with Loki stopped the collector published
+        // `queue_size` and `in_flight_requests` and NO `send_failed_*`. So the
+        // reading has to say "retrying", never "nothing failed", and never sum
+        // the two. A `failed` of `None` with a queue above zero is the live
+        // shape of "still trying".
+        let rows = parse_exporter_health(REAL_PAGE);
+        assert!(rows[0].failed.is_none(), "no series, no number");
+        assert_eq!(
+            health_line(&rows[0]),
+            "sent 13, failed —, queued 21, in flight 10 — retrying — nothing given up yet"
+        );
+    }
+
+    #[test]
+    fn a_counter_that_grows_a_total_suffix_still_counts() {
+        // This collector version publishes `otelcol_exporter_sent_log_records`
+        // WITHOUT the `_total` the OpenTelemetry convention asks for. A later
+        // version adding it must not silently zero the reading.
+        let rows = parse_exporter_health(
+            "otelcol_exporter_sent_log_records_total{exporter=\"otlp_grpc/graylog\"} 7\n\
+             otelcol_exporter_send_failed_log_records_total{exporter=\"otlp_grpc/graylog\"} 2\n",
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sent, Some(7.0));
+        assert_eq!(rows[0].failed, Some(2.0));
+        assert_eq!(
+            health_line(&rows[0]),
+            "sent 7, failed 2, queued —, in flight — — giving up on batches",
+            "a destination that drops batches says so first, whatever else it sent"
+        );
+    }
+
+    #[test]
+    fn signals_of_the_same_destination_add_up() {
+        // One document can send logs AND traces to the same OTLP endpoint, and
+        // the collector counts them in separate series. The question `status`
+        // answers is "did it arrive?", so they are summed into one row.
+        let rows = parse_exporter_health(
+            "otelcol_exporter_sent_log_records{exporter=\"otlp_grpc/otlp\"} 4\n\
+             otelcol_exporter_sent_spans{exporter=\"otlp_grpc/otlp\"} 6\n",
+        );
+        assert_eq!(rows[0].sent, Some(10.0));
+    }
+
+    #[test]
+    fn the_rendered_collector_serves_its_own_metrics_on_every_interface() {
+        // Default is `localhost:8888`, which inside a container nothing outside
+        // it can reach. Without this block `telemetry status` has no counters
+        // to read at all — it is the whole mechanism of D5's first question.
+        let s = spec("from:\n  stack: s\nto:\n  - loki: http://loki:3100\n");
+        let out = render_with("t", &s, "127.0.0.1:9900", &[]).expect("renders");
+        let doc: serde_yaml::Value = serde_yaml::from_str(&out).expect("valid yaml");
+        let reader =
+            &doc["service"]["telemetry"]["metrics"]["readers"][0]["pull"]["exporter"]["prometheus"];
+        assert_eq!(reader["host"].as_str(), Some("0.0.0.0"));
+        assert_eq!(reader["port"].as_u64(), Some(COLLECTOR_METRICS_PORT as u64));
     }
 }
