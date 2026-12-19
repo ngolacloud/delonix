@@ -802,7 +802,7 @@ healthy**):
 | component | `memory.current` | of which anonymous | file cache | ready in |
 |---|---|---|---|---|
 | `prom/prometheus:v3.17.0` | **34 MiB** | 33 MiB | ~0 | **3 s** |
-| `grafana/grafana:13.4.0` | **408 MiB** | **192 MiB** | **197 MiB** (+12 slab) | **~11 min** |
+| `grafana/grafana:13.4.0` | **408 MiB** | **192 MiB** | **197 MiB** (+12 slab) | **>181 s** (see below) |
 
 **Grafana costs neither 408 MiB nor the 210 MiB `docker stats` prints.** The two were reconciled by
 reading `memory.stat` rather than picking one: **`docker stats` = `memory.current` −
@@ -845,12 +845,21 @@ to answer `ALIVE`** in this run against 80 s in another run on the same host the
 difference being host load (~40); `telemetry stack up` therefore cannot carry a short fixed timeout
 for it, for the same reason Grafana cannot.
 
-**Grafana 13.4.0 needs about eleven minutes to become healthy on a 2 vCPU node**, running its
+**Grafana 13.4.0 took longer than 181 s to become healthy on that 2 vCPU node**, running its
 unified-storage migrations (`folders-dashboards`, `playlists`); until then `curl` gets
 `Connection reset by peer` with the port published and the container `running`. A reading taken
 before that is worthless: at 134 MiB it was still migrating. So `telemetry stack up` must not call
 Grafana ready when `run` returns — it waits for `/api/health` to answer
-`{"database":"ok"}`. Measured proof:
+`{"database":"ok"}`.
+
+**The upper bound is NOT measured, and an earlier revision of this ADR said «about eleven minutes»
+on the strength of it.** The log is explicit about why: the script polled `/api/health` every 3 s
+from `22:32:33` and gave up at `22:35:34`, reporting it NOT ready; the next probe was a separate
+reading at `22:44:17`, which found it healthy on its fourth attempt. Nothing asked in the 528 s in
+between. So the evidence bounds the time at **more than 181 s and less than 704 s**, and «eleven
+minutes» was the distance between two measurements rather than a time to ready. F5b measured the
+same image seven times and found the real spread; the correction is in that section. Measured
+proof:
 `.handoffs/delonix/adr-0124-phase1/prometheus-grafana-memory-20261218.log` and
 `...-cgroup-stat-20261218.txt`.
 
@@ -944,13 +953,37 @@ nothing created.
 
 ### Grafana, measured (F5b, 2026-12-19)
 
-**It was ready in 75 s here, and this ADR measured ~11 MINUTES on a 2-vCPU
-node** — the same pinned `13.4.0`, host load alone, nine times over. That is the
-third independent measurement saying the same thing, and it is why the readiness
-budget is **per service** and not one number: wide enough for Grafana's worst
-case it would leave `up` stuck for eleven minutes on a Loki that is never coming
-back, and narrow enough for Loki it would fail a Grafana that was working.
-Grafana's budget is 720 s; the other two have 300 s each.
+**Seven starts of the same pinned `13.4.0` on the SAME machine ranged from 26 s
+to 339 s** — a thirteen-fold spread with nothing changed but the state of the
+page cache:
+
+| CPU cap | `/api/health` green in |
+|---|---:|
+| 22 cores, first start after `pull` (cold cache) | **339 s** |
+| 22 cores | 176 s |
+| 22 cores | 88 s |
+| 22 cores | 26 s |
+| **2 vCPU** | **83 s** |
+| **1 vCPU** | **43 s** |
+
+Three more starts while this section was being written, with the image already
+unpacked, landed at 31 s, 36 s and 42 s — inside the same range and at its fast
+end, which is what a warm page cache predicts.
+
+**Less CPU was faster.** The capped starts beat two of the uncapped ones, so the
+spread is not the core count: it is the page cache and the disk, over a 518 MB
+image and the 832 migrations the start-up log counts across five migrators
+(`HTTP Server Listen` appears only at +23.9 s of the process's own log). An
+earlier revision of this section read the phase-1 figure as «~11 minutes on a
+2-vCPU node» and gave it as the reason for the budget. The conclusion survives,
+the reason does not: phase 1 never measured an upper bound (see above), and
+capping this machine to 2 vCPU produced 83 s, not eleven minutes.
+
+The budget is **per service** because of the spread, not because of the core
+count: wide enough for Grafana's cold start it would leave `up` stuck for twelve
+minutes on a Loki that is never coming back, and narrow enough for Loki it would
+fail a Grafana that was working. Grafana's budget is 720 s — over twice the
+slowest start there is evidence for — and the other two have 300 s each.
 
 Before the listener exists `curl` gets no status at all (`000`), which matches
 what phase 1 saw and is the second readiness shape `stack up` has to tolerate.
@@ -969,7 +1002,74 @@ below, so D7 holds with both sides now measured.
 
 **The image takes 3m45s to unpack** (517 MB, the largest of the six). That is
 not start-up time and is paid once per node, but it is most of what a first
-`stack up` spends.
+`stack up` spends — and it is the same unpacking that makes the first start the
+slowest of the seven above.
+
+**Anonymous read access, and no credential anywhere** (owner's decision,
+2026-12-19). `telemetry stack up` ends by printing one address — the provisioned
+dashboard — and nothing to type. The engine starts this stack on the operator's
+own node, on the loopback, so a login form between them and the panels buys no
+security and costs the thing the stack is for. Measured in both directions on
+the pinned image: with `GF_AUTH_ANONYMOUS_ENABLED=true` and
+`GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer`, `/api/search` and
+`/api/dashboards/uid/delonix-telemetry` answer **200** with no credential; the
+control is the SAME pinned image started beside it without those two variables,
+which answers **401** on both routes. A write is still refused: an anonymous
+`POST /api/dashboards/db` gets **403** with «Permissions needed: any of
+dashboards:create, dashboards:write». `Viewer` and not `Editor`: a panel changed in the browser must not
+become the truth, the provisioned file is — which is also why the dashboard
+provider sets `allowUiUpdates: false`.
+
+**The stack ships a dashboard, not an empty Grafana.** Three provisioned files,
+each mounted individually: `datasources/delonix.yaml`, the provider
+`dashboards/delonix.yaml`, and `dashboards/telemetry.json`. Its panels read the
+collector's OWN counters and Loki's logs, so the dashboard answers this ADR's
+opening question — «did anything arrive?» — before any workload is instrumented.
+The dashboard lives under the configuration mount and not under
+`/var/lib/grafana`: it is part of what this engine version ships, so `stack up`
+replaces it like any other configuration file, while `down` deliberately keeps
+the data volume.
+
+**Two defects were found by measuring the dashboard instead of looking at it,
+and both are the ADR's own failure shape.** First, `scrape_configs: []` — the
+honest shape of a Prometheus that only receives remote writes — meant that the
+collector served `otelcol_receiver_accepted_log_records` on `:8888` for the whole
+run and **nothing read it**: a query through Grafana answered `status: success`
+with **zero series**, so a panel asking «did anything arrive?» would have been
+empty for ever with all four containers healthy. Prometheus now scrapes exactly
+one target, `otel:8888`, taken from the same two constants the renderer uses.
+Second, the panels first written asked for `otelcol_receiver_accepted_spans`,
+which this collector **never creates**: a signal's counters appear only once that
+signal has been accepted, and no document of this stack collects traces. Measured
+in three steps — 20 metric names scraped before anything was sent, none of them a
+receiver counter; `otelcol_receiver_accepted_log_records{receiver="otlp"} = 1`
+within one scrape of the canary; 35 names afterwards, `*_spans` in neither set. A
+panel whose metric does not exist reads «No data», which is indistinguishable
+from a broken one.
+
+**A third defect was found by a mutant, not by a test.** With the container's
+`RunOpts` built inline inside `stack up`, DELETING the line that passes the
+service's environment left all 105 tests green: the owner's read-only access was
+a table entry that reached nothing, and the only way to notice would have been to
+start Grafana and meet a login form. Asserting on the table is not asserting on
+what the engine does with it, so what `run` is told is now built by a pure
+function of its own and measured — the environment, one mount per configuration
+file, the loopback port and the owner label. Twelve mutants, twelve dead.
+
+**What the dashboard shows is therefore in, out and lost**: accepted and sent on
+one panel per signal (accepted without sent is a collector holding a queue, and
+that difference is the diagnosis), plus a panel of `refused` and `failed`, which
+is how a record disappears while every container reports healthy. That panel is
+the standing version of what D5's canary answers for a single moment. Measured
+through the anonymous proxy after a canary: all nine expressions answer `200` and
+`success` with real series — `accepted` 1 and 10, `sent` 11, metric points 1 and
+1, and every loss counter at 0.
+
+**Provisioning file by file, and not by mounting the directory.** Measured on
+2026-12-19: mounting the whole `provisioning` directory COVERS the empty
+`plugins/` and `alerting/` subdirectories the image ships, and Grafana logs two
+`level=error` lines on every start. Mounted file by file the start-up log is
+clean.
 
 **Proof of class A, end to end:** canary `b5f87c8606d2ab5b` left `telemetry
 probe`, went through the collector into Loki, and came back **through Grafana's
@@ -996,4 +1096,4 @@ every dashboard this stack ever ships unportable between two `stack up`s.
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0), its `file_log` receivers deliver a live container's lines, and `telemetry send` writes the one-liner's document and serves it | **met** — a live busybox's lines arrived in the pinned Loki and came back from `query_range`; on 2026-12-19 `telemetry send --from f2e --to loki=…` went from one command line to a canary read back out of that same Loki |
 | 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in the five that had it**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. All eight now honour it, each proved in a freshly generated project | a fresh `init` project arrives at the destinations with no edit |
-| 5 | `telemetry stack up` (D7) | **met, and the opt-in with it** — Prometheus, Loki AND Grafana, the data sources provisioned. On 2026-12-19, on a node with none of the three containers and no network, one `telemetry stack up` brought up all three and the collector in **47 s**; `telemetry probe`'s canary came back out of the pinned Loki **through Grafana's own data source proxy**, with a never-sent control absent from the same answer. **`--with graylog` is built too (F5c)**: the three images pinned, the heap pinned where the decision assumed it, the OTLP input created with the four measured fields, readiness asked where Graylog answers without a credential, and the host's `vm.max_map_count` refused by name before anything is pulled — on the same day, `up --with graylog` reached five destinations ready with the input `RUNNING`, and `probe` left canary `709a9b80aa8dd8f6` at all three kinds |
+| 5 | `telemetry stack up` (D7) | **met, and the opt-in with it** — Prometheus, Loki AND Grafana, the data sources provisioned. On 2026-12-19, on a node with none of the three containers and no network, one `telemetry stack up` brought up all three and the collector in **47 s**; `telemetry probe`'s canary came back out of the pinned Loki **through Grafana's own data source proxy**, with a never-sent control absent from the same answer. **`--with graylog` is built too (F5c)**: the three images pinned, the heap pinned where the decision assumed it, the OTLP input created with the four measured fields, readiness asked where Graylog answers without a credential, and the host's `vm.max_map_count` refused by name before anything is pulled — on the same day, `up --with graylog` reached five services ready with the input `RUNNING`, and `probe` left canary `709a9b80aa8dd8f6` at all three kinds. That run was made **before Grafana joined the default stack**, so the five were Mongo, OpenSearch, Graylog, Loki and Prometheus; the six-service combination has not been started live, and what is measured about it is the table, not a run |
