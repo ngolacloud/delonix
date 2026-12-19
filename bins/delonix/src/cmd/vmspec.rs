@@ -66,6 +66,12 @@ pub(crate) struct Image {
     /// Build by running one of the repository's appliance builders
     /// (`scripts/appliances/build-<builder>.sh`).
     pub(crate) appliance: Option<Appliance>,
+    /// The run contract the image carries in its manifest (ADR-0145 D2):
+    /// `product`, `ports`, `ready`… Any route may declare it, a Vmfile build
+    /// as well as a builder. Not `appliance.run:` as the ADR first wrote:
+    /// `appliance:` already chooses the builder, and `run:` holds the build's
+    /// commands.
+    pub(crate) contract: Option<super::appliance_contract::Contract>,
     pub(crate) size: Option<String>,
     pub(crate) hostname: Option<String>,
     pub(crate) vcpus: Option<u32>,
@@ -290,6 +296,8 @@ pub(crate) struct Plan {
     pub(crate) route: Route,
     pub(crate) network: bool,
     pub(crate) compress: bool,
+    /// Checked; recorded on the image once it is built.
+    pub(crate) contract: Option<super::appliance_contract::Contract>,
 }
 
 // ─── templating ────────────────────────────────────────────────────────────
@@ -706,12 +714,17 @@ pub(crate) fn baseline_steps(baseline: Baseline, pm: &str) -> Option<BaselinePla
 pub(crate) fn plan(name: &str, img: &Image, dir: &Path, cli_network: bool) -> Result<Plan> {
     let ctx = |m: String| ctx_err(name, m);
     let compress = img.compress.unwrap_or(true);
+    if let Some(c) = &img.contract {
+        c.validate()
+            .map_err(|why| ctx(super::po::tf("`contract:` {why}", &[("why", &why)])))?;
+    }
     let base = |route| Plan {
         name: name.to_string(),
         tag: img.tag.clone(),
         route,
         network: img.network,
         compress,
+        contract: img.contract.clone(),
     };
 
     // ── build.file: a VMfile that already exists ───────────────────────────
@@ -2284,6 +2297,46 @@ mod tests {
             "{e}"
         );
         assert!(one("images:\n  g:\n    profile: rootless\n    k8s: {version: '1.36'}\n").is_err());
+    }
+
+    #[test]
+    fn a_contract_rides_on_any_route_and_is_checked_by_name() {
+        // ADR-0145 D2. glpi and wazuh build from a Vmfile, OPNsense and
+        // Proxmox from a builder: both carry a contract, and it is not a
+        // content field `build:` refuses.
+        let y = "images:\n  g:\n    build: {file: Vmfile}\n    tag: glpi-11.0.9\n    contract:\n      product: glpi\n      version: 11.0.9\n      ports: web=80/tcp\n      ready: http:web:/\n      management: dhcp\n";
+        let p = one(y).unwrap();
+        assert!(matches!(p.route, Route::File { .. }));
+        let c = p.contract.expect("the contract is planned");
+        assert_eq!(c.product, "glpi");
+        assert_eq!(c.ready.as_deref(), Some("http:web:/"));
+
+        let p = one("images:\n  o:\n    appliance: {builder: opnsense}\n    contract: {product: opnsense, management: \"static:192.168.1.1/24\"}\n").unwrap();
+        assert!(matches!(p.route, Route::Appliance(_)));
+        assert_eq!(p.contract.unwrap().product, "opnsense");
+
+        // A recipe without one plans none: not an appliance.
+        assert!(one("images:\n  b:\n    build: {file: VMfile}\n")
+            .unwrap()
+            .contract
+            .is_none());
+
+        // Fail-closed, naming the key and its value.
+        let e = one("images:\n  g:\n    build: {file: Vmfile}\n    contract: {product: glpi, ports: web=80/tcp, ready: \"http:ui:/\"}\n")
+            .err()
+            .expect("a ready naming no declared port is refused")
+            .to_string();
+        assert!(e.contains("ready 'http:ui:/'"), "{e}");
+        // A key the contract does not have is an unknown field, not ignored.
+        assert!(one(
+            "images:\n  g:\n    build: {file: Vmfile}\n    contract: {product: glpi, url: x}\n"
+        )
+        .is_err());
+        // `product` is required.
+        assert!(
+            one("images:\n  g:\n    build: {file: Vmfile}\n    contract: {version: \"1\"}\n")
+                .is_err()
+        );
     }
 
     #[test]

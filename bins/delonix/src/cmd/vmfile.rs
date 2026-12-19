@@ -1416,6 +1416,7 @@ pub(crate) fn build_parsed_with(
         base_sha256: None,
         boot: direct.map(|d| d.boot),
         firmware: None,
+        appliance: None,
     };
     store.save(&img)?;
     println!("{tag}");
