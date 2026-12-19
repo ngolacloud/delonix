@@ -376,7 +376,9 @@ Three more rules came out of the same run:
   also answers a Prometheus on the host, which is the operator's own way to watch the watcher.
 - `delonix telemetry probe` sends a **canary** with a unique id — one log line, one metric sample,
   one span — and **reads it back** through each destination's own query API (Prometheus
-  `/api/v1/query`, Loki `/loki/api/v1/query`, Graylog's search API, Tempo's `/api/traces/<id>`).
+  `/api/v1/query_range`, Loki `/loki/api/v1/query_range`, Graylog's search API, Tempo's
+  `/api/traces/<id>`; the two that are built are the `_range` forms, because a window said out loud
+  is a window that cannot close before the event it is looking for).
   A destination is green only when its canary came back. A send that succeeded and a destination
   that never stored anything look the same from the sender; only the read-back tells them apart.
 - **The probe carries the canary id as an attribute, and looks for that.** Measured on
@@ -431,8 +433,32 @@ D5 uses to prove itself.
 #1133, where a VM that was serving read as closed; here it is worse, because a red destination is the
 line a person acts on. Measured: a **stopped** destination reads `could not ask`, not `absent` — a
 container that is down answered nothing, and saying it dropped the record would be inventing. And
-`unsupported` is separate because only `loki` has a **measured** read-back query today; the other
-eight kinds say so by name rather than guess a URL, which is this ADR's own standard.
+`unsupported` is separate because only `loki` and `prometheus` have a **measured** read-back query
+today; the other seven kinds say so by name rather than guess a URL, which is this ADR's own
+standard.
+
+**The Prometheus read-back selects on the canary's ATTRIBUTE, and the metric name is the trap**
+(2026-12-19, against the pinned `prom/prometheus:v3.17.0`). The probe's own metric arrives
+**unrenamed** — `delonix_canary`, because the payload carries no `unit` — which is exactly what makes
+`query=delonix_canary` look like the obvious read-back. It was measured to be wrong by reproducing
+the rename on demand: the same canary sent with `unit: "1"` is stored as `delonix_canary_ratio`, and
+the name query then answered **HTTP 200 with a non-empty vector that did not contain the id just
+stored** — a red destination with the data sitting in it, the same defect D5 names for the first
+Prometheus read-back. `{delonix_canary!=""}` found it. The selector is DERIVED from `CANARY_ATTR`
+with every non-alphanumeric character underscored, which is Prometheus's own label rule, measured:
+`delonix.canary` arrives as the label `delonix_canary`, value verbatim.
+
+`{job="delonix"}` was measured to work too (14 series, 7 canaries and 7 `target_info`) and was NOT
+chosen: `job` is the remote-write translation of `service.name`, so a `service.namespace` added one
+day would make it `<namespace>/delonix`. Three further measurements shape the URL. The **instant**
+query returns only the current canary (2 series of the 14) because the older samples are stale, so
+history cannot produce a false green; the explicit window is kept anyway, to say so rather than lean
+on a default lookback. `step` is **mandatory** — without it the API answers HTTP 400, `cannot parse
+"" to a valid duration`, which this command would report as «could not ask», blaming the destination
+for a URL of ours. And `target_info`, which carries the resource attributes and therefore the canary
+id, is **not** an independent path to a false green: a payload whose resource names the canary but
+whose `dataPoints` are empty answered 200 at the collector and left **nothing** in Prometheus, not
+even `target_info`.
 
 **The control is an id that was never sent, looked for in the SAME answer.** Without it `found` is
 worth little: a read-back that matched on something present in every response would report every
@@ -1094,6 +1120,6 @@ every dashboard this stack ever ships unportable between two `stack up`s.
 |---|---|---|
 | 1 | Pin the collector, Loki, Prometheus, Grafana, Graylog and Tempo versions; measure Loki's and Graylog's OTLP inputs and the stack's memory | the canary of D5 read back from each, by hand, with the commands written down — **done**: six images pinned by digest, both OTLP inputs read in the artefacts, and the canary read back over **five paths** (Loki, Prometheus, Tempo, Graylog/HTTP, Graylog/gRPC). Memory re-measured on the pinned `7.2` with `anon` separated from cache |
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0), its `file_log` receivers deliver a live container's lines, and `telemetry send` writes the one-liner's document and serves it | **met** — a live busybox's lines arrived in the pinned Loki and came back from `query_range`; on 2026-12-19 `telemetry send --from f2e --to loki=…` went from one command line to a canary read back out of that same Loki |
-| 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read |
+| 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read. **And on the pinned Prometheus** since 2026-12-19, the second kind with a measured query: canary `c179facd7a2fffa5` read back out of `http://prometheus:9090`, a stopped Prometheus read `could not ask` (not `absent`) while the same probe still read Loki back, and a restarted one read back again with `3a2c485a4cf7f409`. The control is now checked against **two** answers, not one |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in the five that had it**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. All eight now honour it, each proved in a freshly generated project | a fresh `init` project arrives at the destinations with no edit |
 | 5 | `telemetry stack up` (D7) | **met, and the opt-in with it** — Prometheus, Loki AND Grafana, the data sources provisioned. On 2026-12-19, on a node with none of the three containers and no network, one `telemetry stack up` brought up all three and the collector in **47 s**; `telemetry probe`'s canary came back out of the pinned Loki **through Grafana's own data source proxy**, with a never-sent control absent from the same answer. **`--with graylog` is built too (F5c)**: the three images pinned, the heap pinned where the decision assumed it, the OTLP input created with the four measured fields, readiness asked where Graylog answers without a credential, and the host's `vm.max_map_count` refused by name before anything is pulled — on the same day, `up --with graylog` reached five services ready with the input `RUNNING`, and `probe` left canary `709a9b80aa8dd8f6` at all three kinds. That run was made **before Grafana joined the default stack**, so the five were Mongo, OpenSearch, Graylog, Loki and Prometheus; the six-service combination has not been started live, and what is measured about it is the table, not a run |

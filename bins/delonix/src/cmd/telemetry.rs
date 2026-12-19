@@ -2492,6 +2492,69 @@ fn loki_read_back_url(endpoint: &str, sent_nanos: u128, until_nanos: u128) -> St
     )
 }
 
+/// The label an OTLP attribute arrives as in Prometheus.
+///
+/// Measured on 2026-12-19 against the pinned `prom/prometheus:v3.17.0`, through
+/// the remote-write receiver: `delonix.canary` arrives as the label
+/// `delonix_canary`, value verbatim. Derived here rather than written out so the
+/// read-back cannot drift from `CANARY_ATTR` — rename the attribute and the
+/// selector follows.
+///
+/// Anything that is not a letter, a digit or `_` becomes `_`, which is
+/// Prometheus's own rule for a label name. A leading digit is not handled
+/// because an attribute starting with one is not something this engine sends.
+fn prometheus_label(attr: &str) -> String {
+    attr.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// A nanosecond instant as the seconds-with-fraction Prometheus wants.
+///
+/// Measured: `start=<seconds>.123456789` is accepted (HTTP 200). Whole seconds would be
+/// enough for the window this read-back asks about, but truncating the send
+/// instant downwards and the read instant downwards can only ever narrow the
+/// window at both ends, and this ADR has already paid once for a window that
+/// ended before the event it was looking for.
+fn prometheus_seconds(nanos: u128) -> String {
+    format!("{}.{:09}", nanos / 1_000_000_000, nanos % 1_000_000_000)
+}
+
+/// The URL that asks Prometheus for the canary, over the window `[sent, until]`.
+///
+/// **It selects on the canary's ATTRIBUTE and never on the metric name**, and
+/// that is not caution, it is a reproduced defect. Measured on 2026-12-19 against
+/// the pinned `prom/prometheus:v3.17.0`: a canary carrying `unit: "1"` is stored
+/// under `delonix_canary_ratio`, so `query=delonix_canary` answered 200 with a
+/// non-empty vector that did **not** contain the id that had just been stored —
+/// a RED destination with the data sitting in it, which is the exact shape D5
+/// exists to catch. `{delonix_canary!=""}` found it. The probe's own payload
+/// carries no unit today and is NOT renamed, which is precisely why selecting on
+/// the name would look correct until the day somebody adds one.
+///
+/// It does not select on `{job="delonix"}` either, though that was measured to
+/// work: `job` is the remote-write translation of `service.name`, and adding a
+/// `service.namespace` would make it `<namespace>/delonix`. The attribute is the
+/// one thing that arrived verbatim.
+///
+/// **`step` is mandatory**, measured: without it the API answers HTTP 400,
+/// `cannot parse "" to a valid duration`. Five seconds, which over a window of a
+/// few seconds is one or two points — enough, since the question is whether the
+/// sample is there at all and not what shape it has.
+fn prometheus_read_back_url(endpoint: &str, sent_nanos: u128, until_nanos: u128) -> String {
+    // The same second of slack behind the send as Loki's, and for the same
+    // reason: the clock that stamps the sample is the collector's, not ours.
+    let start = sent_nanos.saturating_sub(1_000_000_000);
+    let end = until_nanos.max(sent_nanos);
+    let q = encode_query(&format!("{{{}!=\"\"}}", prometheus_label(CANARY_ATTR)));
+    format!(
+        "{}/api/v1/query_range?query={q}&start={}&end={}&step=5",
+        endpoint.trim_end_matches('/'),
+        prometheus_seconds(start),
+        prometheus_seconds(end),
+    )
+}
+
 /// The wall clock in nanoseconds, or 0 if the clock is before the epoch.
 fn now_nanos() -> u128 {
     std::time::SystemTime::now()
@@ -2528,6 +2591,10 @@ fn read_back_fetch(
         // `now_nanos()` and not the send instant: the window has to reach up to
         // THIS attempt, or a retry asks the same too-early question again.
         "loki" => loki_read_back_url(endpoint, sent_nanos, now_nanos()),
+        // Measured the same way and on the same day as Loki's, against the
+        // pinned Prometheus, with the metric-rename defect reproduced on demand
+        // first. See `prometheus_read_back_url`.
+        "prometheus" => prometheus_read_back_url(endpoint, sent_nanos, now_nanos()),
         // Every other kind by name, rather than a guessed URL. This ADR's own
         // standard — the nine destination rows were each measured — and a
         // read-back nobody has watched work is exactly the «answers 200 and
@@ -5828,6 +5895,66 @@ otelcol_process_uptime_seconds 95.5\n";
 
     /// A trailing slash on the endpoint must not produce `//loki/api/...`.
     #[test]
+    fn the_prometheus_label_is_the_attribute_with_every_other_character_underscored() {
+        // The rule Prometheus applies to a label name, and the reason the
+        // selector is DERIVED from `CANARY_ATTR`: rename the attribute and the
+        // read-back follows it, instead of quietly asking about a label nobody
+        // writes any more.
+        assert_eq!(prometheus_label("delonix.canary"), "delonix_canary");
+        assert_eq!(prometheus_label(CANARY_ATTR), "delonix_canary");
+        assert_eq!(prometheus_label("a.b-c/d"), "a_b_c_d");
+    }
+
+    #[test]
+    fn the_prometheus_read_back_selects_on_the_attribute_and_never_on_the_metric_name() {
+        let url = prometheus_read_back_url("http://prometheus:9090", 5_000_000_000, 7_000_000_000);
+        assert!(
+            url.contains(&encode_query("{delonix_canary!=\"\"}")),
+            "the selector is the canary's own attribute: {url}"
+        );
+        // THE defect, reproduced on 2026-12-19 before this function existed: a
+        // canary carrying `unit: "1"` is stored as `delonix_canary_ratio`, and
+        // `query=delonix_canary` then answered 200 with a non-empty vector that
+        // did not contain the id just stored — red, with the data inside.
+        assert!(
+            !url.contains("query=delonix_canary&") && !url.contains("query=delonix_canary_"),
+            "a read-back that names the metric reports red over a destination that kept it: {url}"
+        );
+    }
+
+    #[test]
+    fn the_prometheus_read_back_carries_the_step_its_api_demands() {
+        // Measured: without `step` the API answers HTTP 400, `cannot parse "" to
+        // a valid duration` — which this command would report as «could not
+        // ask», blaming the destination for a URL of ours.
+        let url = prometheus_read_back_url("http://prometheus:9090", 1, 2);
+        assert!(url.contains("&step="), "query_range requires a step: {url}");
+    }
+
+    #[test]
+    fn the_prometheus_window_opens_a_second_before_the_send_and_closes_at_the_read() {
+        // Seconds with a fraction, which Prometheus accepts (measured, HTTP 200),
+        // and the same second of slack Loki's window has: the clock that stamps
+        // the sample belongs to the collector, not to us.
+        let url = prometheus_read_back_url("http://prometheus:9090", 5_000_000_000, 9_000_000_000);
+        assert!(url.contains("&start=4.000000000&"), "{url}");
+        assert!(url.contains("&end=9.000000000&"), "{url}");
+        // And a read instant BEFORE the send cannot narrow the window past the
+        // send, for the reason the Loki version documents.
+        let back = prometheus_read_back_url("http://prometheus:9090", 5_000_000_000, 1);
+        assert!(back.contains("&end=5.000000000&"), "{back}");
+    }
+
+    #[test]
+    fn the_prometheus_read_back_url_survives_a_trailing_slash() {
+        let url = prometheus_read_back_url("http://prometheus:9090/", 1, 2);
+        assert!(
+            url.starts_with("http://prometheus:9090/api/v1/query_range?"),
+            "{url}"
+        );
+    }
+
+    #[test]
     fn the_read_back_url_survives_a_trailing_slash_on_the_endpoint() {
         let a = loki_read_back_url("http://loki:3100", 42, 99);
         let b = loki_read_back_url("http://loki:3100/", 42, 99);
@@ -5957,7 +6084,7 @@ otelcol_process_uptime_seconds 95.5\n";
     /// than a silent `Unsupported`.
     #[test]
     fn every_destination_kind_without_a_measured_query_says_so_by_name() {
-        let measured = ["loki"];
+        let measured = ["loki", "prometheus"];
         for k in DESTINATIONS {
             let dest = ResolvedDestination {
                 kind: k.kind,
