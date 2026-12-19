@@ -1392,7 +1392,6 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
         collected_containers(&super::manifest::spec_of::<TelemetrySpec>(doc)?)?
     };
     let (first, rest) = collector_networks(&document, &spec_containers)?;
-    let nets = networks_of(&spec_containers);
 
     let before = std::fs::read_to_string(config_path()).unwrap_or_default();
     let changed = before != config;
@@ -1463,10 +1462,14 @@ fn cmd_up(file: &std::path::Path, want: Option<&str>) -> Result<()> {
 
     println!(
         "ok — collector '{COLLECTOR_CONTAINER}' serving document '{document}' on {}",
-        if nets.is_empty() {
-            "the default network".to_string()
+        if rest.is_empty() {
+            format!("network '{first}'")
         } else {
-            format!("{} network(s): {}", nets.len(), nets.join(", "))
+            format!(
+                "{} network(s): {first}, {}",
+                rest.len() + 1,
+                rest.join(", ")
+            )
         },
     );
     println!("     configuration: {}", config_path().display());
@@ -3077,6 +3080,33 @@ otelcol_process_uptime_seconds 95.5\n";
             "the refusal says WHY a private namespace is useless — the name D2 promises comes \
              from the network: {m}"
         );
+    }
+
+    #[test]
+    fn a_resolved_document_always_names_at_least_one_network() {
+        // This is what made the success line's «no networks» branch dead code.
+        // It printed «the default network» — the very fiction the refusal above
+        // exists to remove — and nothing could reach it, because every case
+        // that leaves the list empty returns Err. The invariant is the reason
+        // the branch is gone, so it is pinned here rather than left implicit.
+        for containers in [
+            vec![collected("a", &["net-1"])],
+            vec![collected("a", &["net-1"]), collected("b", &[])],
+            vec![collected("a", &[]), collected("b", &["net-2"])],
+        ] {
+            let (first, _) =
+                collector_networks("probe", &containers).expect("a network resolved, so it is Ok");
+            assert!(
+                !first.is_empty(),
+                "an Ok always carries a first network to join"
+            );
+        }
+        for empty in [vec![], vec![collected("a", &[])]] {
+            assert!(
+                collector_networks("probe", &empty).is_err(),
+                "and every case that would leave the list empty refuses instead"
+            );
+        }
     }
 
     #[test]
