@@ -1,7 +1,7 @@
 # ADR-0145: An appliance image carries its own run contract in its manifest
 
 - **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation; B1 as amended
-  by ADR-0147). Nothing is built.
+  by ADR-0147). C0 is measured (2026-12-19, below). Nothing is built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0145, measured 2026-12-16 against every local and remote ref, every worktree, the
@@ -151,11 +151,81 @@ OPNsense ships its LAN at `192.168.1.1/24`, and no network the engine creates ro
 
 | Phase | What | Done when |
 |---|---|---|
-| C0 | measure, per published appliance: the firmware it boots, the backends it boots on, the guest ports that answer, the time from `running` to `ready`, and where the management address comes from | a table in this ADR, one row per product, each cell measured or marked *not measured* |
+| C0 | measure, per published appliance: the firmware it boots, the backends it boots on, the guest ports that answer, the time from `running` to `ready`, and where the management address comes from | a table in this ADR, one row per product, each cell measured or marked *not measured* — **done 2026-12-19**, see "Measured 2026-12-19 (C0)" |
 | C1 | D1: `firmware` in `annotations_of` / `apply_pulled_annotations`, the backend choice, and the refusal by name | `vm create` of a pulled `opnsense-26.1.2` re-annotated `firmware: bios` lands on libvirt, and `--backend cloud-hypervisor` is refused before a disk is created |
 | C2 | D2: the keys in `vm.yaml`, push, pull, `vm image describe` | a round trip through a local registry keeps every key; an image with no `appliance.*` key reads as not an appliance |
 | C3 | B1: a new revision tag for each appliance measured in C0 | `vm image ls-remote` of the official repository shows each product's newest tag with its contract, and the old tags have their old digests |
 | C4 | D3: `verify-<name>.sh` reads the contract | a deliberately wrong `ports` makes the verify fail |
+
+## Measured 2026-12-19 (C0)
+
+**Method.**
+- Each of the 11 tags of `ghcr.io/ngolacloud/delonix-vm-appliances` was pulled with the
+  `develop` engine (`bd5a67828`, release build) into a store of its own.
+- *Firmware:* read from the first MiB of the pulled disk. An MBR with boot code means BIOS; a
+  GPT with a BIOS boot partition and an ESP means both firmwares.
+- *Backends:* each image was created twice, with `vm create --disk <image> --backend
+  cloud-hypervisor` and `--backend libvirt`, each with its ports published on `127.0.0.1`.
+  One VM ran at a time, on the image's own vCPU and memory, except where noted.
+- *Running → ready:* the seconds from `vm create` returning to the first answer below 500 on the
+  UI port through `--publish`, polled every 5 s.
+- *Ports that answer:* probed through `--publish` by protocol (HTTP, HTTPS, a banner, a TLS
+  handshake). A bare TCP connect is not evidence; see finding 3.
+- *Listening in the guest:* `ss -ltn` over `vm ssh`, on the images with cloud-init. The list
+  includes ports bound to loopback.
+- *Signature:* the repository's tag list, which has no `.sig` tag.
+
+| product (tag) | firmware (disk) | cloud-hypervisor | libvirt | ports that answer through `--publish` | listening in the guest | running → ready | management address | signed |
+|---|---|---|---|---|---|---|---|---|
+| opnsense (`opnsense-26.1.2`) | bios: MBR, one `0xa5` partition, no ESP | **does not boot**: `BdsDxe: No bootable option or device was found`, and `vm create` exits 0 with the VM `Running` | boots to `login:` (console screenshot) | none: 443, 80 and 22 refused | not measured: no cloud-init, and no route to the guest | never (600 s on each backend) | **static** `192.168.1.1/24`: no DHCP lease on libvirt's `default` network | no |
+| glpi (`glpi-11.0.9`) | bios + uefi: GPT, BIOS boot + ESP | boots | boots | 80 (HTTP 200), 22 (SSH) | 22, 53, 80, 3306, 62354 | 63–343 s over 4 runs | dhcp | no |
+| monitoring (`monitoring-7.0`) | bios + uefi | boots | boots | 80 (HTTP 200, Zabbix), 3000 (Grafana, `/api/health`), 22 (SSH) | exposed: 22, 80, 1514, 3000, 10050, 10051; loopback: 53, 3100, 5432, 8081, 9090, 9093, 9096, 9100, 9115, 12345 | Zabbix 26–82 s over 3 runs; Grafana 15 s after Zabbix (one run) | dhcp | no |
+| wazuh (`wazuh-4.14.11`) | bios + uefi | boots | boots | 443 (HTTPS 302), 55000 (HTTPS 401), 1515 (TLS), 22 (SSH); 1514 accepts and sends nothing | 22, 53, 443, 1514, 1515, 9200, 9300, 55000 | 133–840 s over 4 runs | dhcp | no |
+| proxmox-ve (`proxmox-ve-9.2`) | bios + uefi | boots | boots | 8006 (HTTPS 200; HTTP is redirected), 22 (SSH) | not measured: no cloud-init | 31–48 s | dhcp | no |
+| proxmox-backup-server (`proxmox-backup-server-4.2`) | bios + uefi | boots | boots | 8007 (HTTPS 200), 22 (SSH) | not measured: no cloud-init | 45–123 s | dhcp | no |
+| proxmox-mail-gateway (`proxmox-mail-gateway-9.1`) | bios + uefi | boots | boots | 8006 (HTTPS 200), 25 (ESMTP banner), 22 (SSH) | not measured: no cloud-init | 52–61 s | dhcp | no |
+| proxmox-datacenter-manager (`proxmox-datacenter-manager-1.1`) | bios + uefi | boots | boots | 8443 (HTTPS 200), 22 (SSH) | not measured: no cloud-init | 15–20 s | dhcp | no |
+| truenas-scale (`truenas-scale-25.10.5`) | bios + uefi | boots | boots | 80 (HTTP 302), 443 (HTTPS); 22 does not answer | not measured: no cloud-init | 100–106 s | dhcp | no |
+| carbonio (`carbonio-26.9.0`), with `--memory 8G` | bios + uefi | boots | boots | 22 (SSH); 443 and 6071 do not answer | 22, 53, 5432 | not applicable: no UI until `carbonio-finish-install --fqdn` runs (by hand, README) | dhcp | no |
+| openstack (`openstack-2026.1`), with `--memory 8G` | bios + uefi | boots | boots | 22 (SSH); 80 does not answer | 22, 53 | not applicable: a host image, and Kolla is not deployed (README) | dhcp | no |
+
+- *Management address, "dhcp":* on libvirt, the engine read a lease on `default`
+  (`192.168.122.0/24`). On Cloud Hypervisor the address in `vm ls` is computed from the MAC
+  (finding 2); there, the UI answering through the forwarder is what proves the guest took it.
+- *Why carbonio and openstack ran at 8G and not 16G:* other work on the host left about 17 GiB
+  free. Both reached SSH, and neither has a UI at that point at any memory size.
+
+**Findings.**
+1. **D1's defect is confirmed, and the published manifest only half-hides it.** The OPNsense
+   manifest already carries `firmware: bios` and `default-backend: libvirt`, written by the
+   ADR-0147 T2 re-annotation, so a plain `vm create` lands on libvirt. With an explicit
+   `--backend cloud-hypervisor`, the engine still creates a VM that loops in its firmware, and
+   exits 0. C1 still has its refusal to build. No other published tag carries `firmware`.
+2. On Cloud Hypervisor, the IP that `vm ls` shows is computed from the MAC, not observed. It is
+   there whether or not the guest booted, as it was for the OPNsense that never booted.
+3. **A TCP connect through `--publish` proves nothing on Cloud Hypervisor.** The forwarder
+   accepts on the host side whether or not the guest listens: 443, 80 and 22 "connected" on an
+   OPNsense still in its firmware. A `ready: tcp:<port>` (D2) checked from the host would pass
+   at once. The `ready` of P4 must speak the protocol, or check from inside the guest.
+4. **Time to ready varies by a factor of 5 or 6 on this host.**
+   - glpi took 63–343 s and wazuh 133–840 s over 4 runs each. One of the runs swapped the
+     backend order, to separate a cold page cache from the backend.
+   - The order did not explain it: the same image was faster and slower on each backend. The
+     host was shared with other work.
+   - A `ready-timeout` written from one run would be wrong. It needs the worst case measured,
+     with a margin, on the machine class it promises.
+5. **One answer is not "ready" for wazuh.** In one run, 443 answered (302) at 217 s, and
+   seconds later it was not listening: the first boot was still restarting the dashboard. P4
+   needs a rule for stability, such as several answers in a row or the first-boot unit having
+   exited.
+6. **monitoring has two UIs.** Grafana (3000) answered 15 s after Zabbix (80), in the one run that timed both. A `ready`
+   on the first port says nothing about the second.
+7. **The four layered appliances lost their catalogue keys.** The tags published on 2026-12-19
+   carry only `io.delonix.vmimage.*`. The T4 manifests they replaced also had
+   `io.delonix.appliance.product`, `appliance.version` and `vmimage.build`. Nothing reads them
+   yet. The owner decided on 2026-12-19 that they come back in C2/C3, written by the engine
+   from `vm.yaml`, and not by hand.
+8. None of the 11 tags is signed.
 
 ## Consequences
 
