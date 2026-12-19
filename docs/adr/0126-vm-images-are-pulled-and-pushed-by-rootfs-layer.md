@@ -24,7 +24,8 @@
   to another repository mounts them from the base's. Measured with the GLPI: 290 MB of its
   662 MB are the base's, neither sent nor fetched again. D-P3 (c) is built: the golden recipe
   takes `--layered` with `--from-scratch`, and `vm-image.yml` builds and pushes the bases
-  layered. D-P3 (d), publishing the appliances layered, is still to do.
+  layered. D-P3 (d) is done (2026-12-19): the four software appliances are published layered
+  on the Ubuntu 24.04 base, each carrying the base's 28 layers under the base's digests.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
   are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
   either» was true when written and is not true now.
@@ -154,6 +155,37 @@ Ubuntu 24.04 base, `--no-k8s --from-scratch --layered`):
   disk. It is now written whenever the base boots through firmware. The rebuilt GLPI, pulled
   onto the base, passed `scripts/appliances/verify-glpi.sh` with 78 ok and 0 failed.
 
+**Measured 2026-12-19, D-P3 (d)** (`vm image build --layered --network -f images/<product>/Vmfile`
+on the published `delonix-vm-base:ubuntu-24.04`, each image passing its
+`scripts/appliances/verify-<product>.sh` before `vm image push --layered` to
+`ghcr.io/ngolacloud/delonix-vm-appliances`; the manifests read back from ghcr):
+
+| tag | index digest | manifest entries | of them the base's | bytes of its own | verify |
+|---|---|---|---|---|---|
+| `glpi-11.0.9` | `sha256:9bb50e8ba0bb…` | 49 | 28, 420,089,065 B | 372,362,459 | 78 ok, 0 failed |
+| `carbonio-26.9.0` | `sha256:5c4684c08dc1…` | 47 | 28, 420,089,065 B | 4,115,852,318 | 58 ok, 0 failed |
+| `monitoring-7.0` | `sha256:46790fb241e1…` | 42 | 28, 420,089,065 B | 1,148,817,019 | 40 ok, 0 failed |
+| `wazuh-4.14.11` | `sha256:298e61b29826…` | 46 | 28, 420,089,065 B | 3,788,176,880 | 24 ok, 0 failed |
+
+- The base's manifest has 29 entries: its 28 tree layers and its boot area. Every appliance
+  carries the 28 as they are, and a boot area of its own.
+- Every tag serves `application/vnd.oci.image.index.v1+json`.
+- The four appliances are not signed. As in ADR-0147 T4, only the bases are signed, in CI.
+- OpenStack is not on this path. `images/openstack/build-openstack.sh` is not a Vmfile, so it is
+  still published as one disk.
+- Three defects stood in the way, all fixed on `develop`:
+  - `FROM ubuntu:24.04` did not take the base's `distro`. The golden records
+    `distro: "ubuntu"` and `ubuntu_release: "24.04"`, the bootstrap table spells it
+    `ubuntu/24.04`, and `--layered` refused the published base (#1613).
+  - The tree build's chroot had an empty `/run`, with no `/run/lock`. The image's `/var/lock`
+    points at it, and `carbonio-message-dispatcher-ce`, which ships `/var/lock/carbonio/…`,
+    failed to unpack (#1617).
+  - A failed step's log was kept inside the build's work directory, which goes on every exit.
+    The error named a file that was gone. It is now kept beside that directory (#1617).
+- The time to pack the layers was taken with a debug binary and is not recorded here. `perf`
+  showed the unoptimised build (`miniz_oxide` deflate, `Range` iteration not inlined). A
+  release build must measure it.
+
 ### D2 — Pull downloads the missing layers and assembles the disk locally
 
 1. **Download:** pull reads the manifest and downloads only the layers the local store does not
@@ -227,7 +259,7 @@ ADR-0113's P1–P3 come first. This ADR adds:
 |---|---|---|
 | D-P1 | The layered format: export a built tree's layers and the v2 config; push with per-layer skip | A Vmfile `FROM scratch` image pushed to a local registry has one layer per cached step, and a second push uploads nothing |
 | D-P2 | Pull: missing layers only, local assembly, `debugfs` fixes, rpm relabel, rc 69 without libguestfs, both formats | The same image pulled on a clean root boots with ADR-0110's checks (cloud-init done, 0 failed units, address, root grown, fresh machine-id, SELinux Enforcing with 0 AVC on rpm) on both backends; pulling a second image on the same base downloads only its own layers (measured in bytes) |
-| D-P3 | CI publishes the official images in the layered format, derived images built `FROM` the published base. In slices: (a) `FROM <distro>` pulls a layered official base; (b) `--layered` on `FROM <layered image>` (both built, 2026-12-18); (c) `vm-image.yml` publishes the bases layered (built 2026-12-18); (d) the appliances are published layered on them | `vm-image.yml` publishes layered tags; `delonix-vm-k8s` and the appliances share the `delonix-vm-base` layers in the registry (same digests) |
+| D-P3 | CI publishes the official images in the layered format, derived images built `FROM` the published base. In slices: (a) `FROM <distro>` pulls a layered official base; (b) `--layered` on `FROM <layered image>` (both built, 2026-12-18); (c) `vm-image.yml` publishes the bases layered (built 2026-12-18); (d) the appliances are published layered on them (done 2026-12-19: glpi, carbonio, monitoring, wazuh; OpenStack stays one disk) | `vm-image.yml` publishes layered tags; `delonix-vm-k8s` and the appliances share the `delonix-vm-base` layers in the registry (same digests) |
 
 ## Alternatives considered
 
