@@ -3150,6 +3150,16 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["telemetry up", "telemetry status"],
     },
     Entry {
+        path: "telemetry send",
+        group: "Declarative",
+        examples: &[
+            ("one line: collect a stack and send it to two destinations", "delonix telemetry send --from gdg-arvore --to loki=http://loki:3100 --to prometheus=http://prometheus:9090"),
+            ("see the document it would write, and write nothing", "delonix telemetry send --from gdg-arvore --to loki=http://loki:3100 --dry-run"),
+            ("the engine's own metrics, with no stack at all", "delonix telemetry send --engine --to prometheus=http://prometheus:9090"),
+        ],
+        see_also: &["telemetry up", "telemetry config", "telemetry probe"],
+    },
+    Entry {
         path: "telemetry config",
         group: "Declarative",
         examples: &[

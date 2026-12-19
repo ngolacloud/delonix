@@ -1099,7 +1099,7 @@ in <code>delonix volume</code>.</p>
   them and the step cache entries in <code>build-cache/</code> are internal state (read
   with <code>pipeline status -o json</code>, never from disk) — their shape may change
   while F4 (the release record) is built.
-* <strong><code>telemetry</code></strong> (<code>config</code>, <code>up</code>, <code>status</code>, <code>probe</code>, <code>down</code>, ADR-0124 D2) — new group,
+* <strong><code>telemetry</code></strong> (<code>config</code>, <code>send</code>, <code>up</code>, <code>status</code>, <code>probe</code>, <code>down</code>, ADR-0124 D2) — new group,
   NOT stable. It renders a <code>kind: Telemetry</code> document into the configuration of
   one OpenTelemetry Collector (<code>config</code>), writes it under
   <code>$DELONIX_ROOT/telemetry/</code> and runs the collector on it as the container
@@ -1112,13 +1112,21 @@ in <code>delonix volume</code>.</p>
   never from disk or from the port directly. <code>probe</code> sends a canary with a
   unique <code>delonix.canary</code> attribute through the running collector — one record
   per signal the document carries, posted to the OTLP/HTTP port <code>up</code> publishes
-  on <code>127.0.0.1:4318</code> — and reports, per destination, whether the record left,
-  queued or was given up on. It does NOT read the canary back out of the
-  destination yet, and says so in its own output: that half of D5 is still to
-  come, so expect <code>probe</code> to grow a read-back and a destination that is green
-  only once its canary came back. <code>telemetry send</code> and
-  <code>telemetry probe</code> are still to come, and the rendered file's shape may still
-  change with them.
+  on <code>127.0.0.1:4318</code> — and then READS THE CANARY BACK out of the destination,
+  from inside the collector's netns, reporting one of four outcomes per
+  destination: read back, not read back, could not ask, or no read-back measured
+  for that destination kind yet. A control id that was never sent is looked for
+  in the same answer. Only <code>loki</code> has a measured read-back query; the other eight
+  destination kinds say so by name rather than guess a URL, so expect that list
+  to grow. <code>send</code> writes the <code>kind: Telemetry</code> document a one-liner means
+  (<code>--from &lt;stack&gt;</code>, <code>--engine</code>, <code>--to &lt;kind&gt;=&lt;endpoint&gt;</code>) under
+  <code>$DELONIX_ROOT/telemetry/documents/&lt;name&gt;.yaml</code> and then does what <code>up</code> does;
+  <code>--dry-run</code> prints the document and changes nothing. The document it writes is
+  the whole contract: the directory it lands in is internal state like the rest,
+  read with <code>telemetry status</code>, but what is IN the file is the published
+  <code>kind: Telemetry</code> shape and nothing else — a shortcut that emitted its own
+  dialect would be a second surface to break. The rendered collector file's shape
+  may still change.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the
   <code>runc</code>-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of <code>runc</code>/<code>crun</code>. New and EXPERIMENTAL surface — the
