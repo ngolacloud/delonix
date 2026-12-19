@@ -841,7 +841,7 @@ até ele voltar a arrancar.</p>
 <tr>
 <td><code>DELONIX_VM_CPU_QUOTA_CORES</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:cpu_quota_micros</code></a></td>
-<td>Tecto de CPU (<code>&lt;cputune&gt;&lt;quota&gt;</code>) para um domínio libvirt, em cores.</td>
+<td>Tecto de CPU (<code>&lt;cputune&gt;&lt;global_quota&gt;</code>) para um domínio libvirt, em cores.</td>
 <td>Sem valor → vCPUs + 1 (o core extra é para as threads de emulador e de IO do QEMU). Um número positivo → esse número de cores. <code>off</code> → sem tecto.</td>
 <td></td>
 </tr>
