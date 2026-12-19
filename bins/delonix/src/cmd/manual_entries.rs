@@ -3160,6 +3160,43 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["telemetry up", "telemetry config", "telemetry probe"],
     },
     Entry {
+        path: "telemetry stack",
+        group: "Declarative",
+        examples: &[
+            ("the whole local environment, on a node that had nothing", "delonix telemetry stack up"),
+            ("is each destination running and answering?", "delonix telemetry stack status"),
+        ],
+        see_also: &["telemetry stack up", "telemetry probe", "telemetry up"],
+    },
+    Entry {
+        path: "telemetry stack up",
+        group: "Run",
+        examples: &[
+            ("Loki and Prometheus, waited for, with the collector pointed at them", "delonix telemetry stack up"),
+            ("collect your own stack as well as the environment itself", "delonix telemetry stack up --from gdg-arvore"),
+            ("prove the canary reaches a destination that now exists", "delonix telemetry stack up && delonix telemetry probe"),
+        ],
+        see_also: &["telemetry stack status", "telemetry probe", "telemetry send"],
+    },
+    Entry {
+        path: "telemetry stack down",
+        group: "Run",
+        examples: &[
+            ("stop the destinations; what they stored stays on disk", "delonix telemetry stack down"),
+            ("stop the collector with them", "delonix telemetry stack down --collector"),
+        ],
+        see_also: &["telemetry stack up", "telemetry down"],
+    },
+    Entry {
+        path: "telemetry stack status",
+        group: "Inspect",
+        examples: &[
+            ("running, and answering, per destination", "delonix telemetry stack status"),
+            ("the same answer for a script", "delonix telemetry stack status -o json"),
+        ],
+        see_also: &["telemetry stack up", "telemetry status", "telemetry probe"],
+    },
+    Entry {
         path: "telemetry config",
         group: "Declarative",
         examples: &[

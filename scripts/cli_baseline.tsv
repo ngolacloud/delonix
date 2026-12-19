@@ -328,6 +328,9 @@
 ~	telemetry down
 ~	telemetry probe
 ~	telemetry send
+~	telemetry stack down
+~	telemetry stack status
+~	telemetry stack up
 ~	telemetry status
 ~	telemetry up
 ~	top

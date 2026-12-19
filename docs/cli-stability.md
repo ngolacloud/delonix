@@ -566,7 +566,7 @@ networkDefaults:
   them and the step cache entries in `build-cache/` are internal state (read
   with `pipeline status -o json`, never from disk) — their shape may change
   while F4 (the release record) is built.
-* **`telemetry`** (`config`, `send`, `up`, `status`, `probe`, `down`, ADR-0124 D2) — new group,
+* **`telemetry`** (`config`, `send`, `up`, `status`, `probe`, `down`, `stack`, ADR-0124 D2) — new group,
   NOT stable. It renders a `kind: Telemetry` document into the configuration of
   one OpenTelemetry Collector (`config`), writes it under
   `$DELONIX_ROOT/telemetry/` and runs the collector on it as the container
@@ -593,7 +593,19 @@ networkDefaults:
   read with `telemetry status`, but what is IN the file is the published
   `kind: Telemetry` shape and nothing else — a shortcut that emitted its own
   dialect would be a second surface to break. The rendered collector file's shape
-  may still change.
+  may still change. `stack up|down|status` (ADR-0124 D7) runs the DESTINATIONS
+  themselves on a node that had none: it creates the network
+  `delonix-telemetry`, starts `loki` and `prometheus` from pinned digests, waits
+  until each answers its own readiness path, and then does what `send` does. The
+  container names are part of the contract and not an implementation detail —
+  the engine's DNS derives `loki.delonix.internal` from them, which is how the
+  document can name the destinations — so a container of that name which is not
+  the stack's stops `up` by name rather than being replaced. Everything under
+  `$DELONIX_ROOT/telemetry/stack/` is internal state, read with
+  `telemetry stack status`; `down` leaves it in place, because what was
+  collected is the reason the stack existed. Only Loki and Prometheus so far:
+  Grafana and `--with graylog` are not built, and until they are, `stack up`
+  starts exactly the two destinations named here.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
   `runc`-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of `runc`/`crun`. New and EXPERIMENTAL surface — the

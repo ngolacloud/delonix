@@ -1099,7 +1099,7 @@ in <code>delonix volume</code>.</p>
   them and the step cache entries in <code>build-cache/</code> are internal state (read
   with <code>pipeline status -o json</code>, never from disk) — their shape may change
   while F4 (the release record) is built.
-* <strong><code>telemetry</code></strong> (<code>config</code>, <code>send</code>, <code>up</code>, <code>status</code>, <code>probe</code>, <code>down</code>, ADR-0124 D2) — new group,
+* <strong><code>telemetry</code></strong> (<code>config</code>, <code>send</code>, <code>up</code>, <code>status</code>, <code>probe</code>, <code>down</code>, <code>stack</code>, ADR-0124 D2) — new group,
   NOT stable. It renders a <code>kind: Telemetry</code> document into the configuration of
   one OpenTelemetry Collector (<code>config</code>), writes it under
   <code>$DELONIX_ROOT/telemetry/</code> and runs the collector on it as the container
@@ -1126,7 +1126,19 @@ in <code>delonix volume</code>.</p>
   read with <code>telemetry status</code>, but what is IN the file is the published
   <code>kind: Telemetry</code> shape and nothing else — a shortcut that emitted its own
   dialect would be a second surface to break. The rendered collector file's shape
-  may still change.
+  may still change. <code>stack up|down|status</code> (ADR-0124 D7) runs the DESTINATIONS
+  themselves on a node that had none: it creates the network
+  <code>delonix-telemetry</code>, starts <code>loki</code> and <code>prometheus</code> from pinned digests, waits
+  until each answers its own readiness path, and then does what <code>send</code> does. The
+  container names are part of the contract and not an implementation detail —
+  the engine's DNS derives <code>loki.delonix.internal</code> from them, which is how the
+  document can name the destinations — so a container of that name which is not
+  the stack's stops <code>up</code> by name rather than being replaced. Everything under
+  <code>$DELONIX_ROOT/telemetry/stack/</code> is internal state, read with
+  <code>telemetry stack status</code>; <code>down</code> leaves it in place, because what was
+  collected is the reason the stack existed. Only Loki and Prometheus so far:
+  Grafana and <code>--with graylog</code> are not built, and until they are, <code>stack up</code>
+  starts exactly the two destinations named here.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the
   <code>runc</code>-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of <code>runc</code>/<code>crun</code>. New and EXPERIMENTAL surface — the
