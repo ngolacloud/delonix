@@ -178,7 +178,7 @@ baseline, because the docs gates check commands, not paths.
 
 | Phase | ADR | What | Done when |
 |---|---|---|---|
-| P0 | 0145 C0 | measure every published appliance: firmware, the backends it boots on, ports, time to ready, management address, signature | the table is in ADR-0145, each cell measured or marked *not measured* |
+| P0 | 0145 C0 | measure every published appliance: firmware, the backends it boots on, ports, time to ready, management address, signature | the table is in ADR-0145, each cell measured or marked *not measured* — **done 2026-12-19** (ADR-0145, "Measured 2026-12-19 (C0)") |
 | P1 | 0145 C1 | `firmware` in the image keys, and `vm create` obeys it | the pulled OPNsense lands on libvirt by itself, and `--backend cloud-hypervisor` is refused by name |
 | P2 | 0145 C2–C3 | the `appliance.*` keys, and new revision tags with the measured contract | `vm image describe` of each new tag shows its contract, and the old digests are unchanged |
 | P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts |
