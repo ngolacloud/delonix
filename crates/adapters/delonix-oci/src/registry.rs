@@ -3514,56 +3514,45 @@ pub struct RemoteArtifact {
     pub annotations: BTreeMap<String, String>,
 }
 
-/// Reads one tag's manifest (a single GET, no blob transfer).
+/// Reads one tag's manifest: one GET, no blob transfer, and two when the tag
+/// names the OCI index a layered VM image is published under (ADR-0126 D4).
+///
+/// Through [`open_artifact`], the pull's own reader. Asking for the manifest
+/// alone, as this did before, got the index tags nothing: `vm image ls-remote`
+/// showed `-` in every column for the four layered appliances published on
+/// 2026-12-19. The size is what a pull of the tag fetches: every layer of a
+/// layered image, and the disk alone for a single-layer one (its kernel and
+/// initrd, when it has them, stay out of the number as before).
 pub fn describe_remote_artifact(
     root: &std::path::Path,
     source: &str,
     tag: &str,
 ) -> Result<RemoteArtifact> {
-    let (host, repo, _) = parse_reference(source);
-    let http = reqwest::blocking::Client::builder()
-        .user_agent("delonix/0.1")
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(reg_err)?;
-    let creds = crate::auth::lookup(root, &host);
-    let cache = anonymous_cache(root, &creds);
-    let mut c = Client {
-        http,
-        host,
-        repo,
-        token: None,
-        creds,
-        mount_from: None,
-        token_cache: cache,
-        token_from_cache: false,
-        upload_chunk: UPLOAD_CHUNK,
-        chunked: false,
-    };
-    let url = c.manifest_url(tag);
-    let bytes = read_capped(
-        c.fetch(&url, "application/vnd.oci.image.manifest.v1+json")?,
-        MAX_MANIFEST_BYTES,
-        "manifest",
-    )?;
-    let manifest: ImageManifest = serde_json::from_slice(&bytes)
-        .map_err(|e| Error::Registry(format!("invalid artifact manifest: {e}")))?;
-    let layer = manifest
-        .layers()
+    let s = open_artifact(root, &format!("{source}:{tag}"))?;
+    let first = s
+        .layers
         .first()
         .ok_or_else(|| Error::Registry("artifact manifest has no layers".into()))?;
+    let layered = s
+        .artifact_type
+        .as_deref()
+        .is_some_and(|t| t == VM_IMAGE_V2_ARTIFACT_TYPE);
+    let size = if layered {
+        s.layers.iter().map(|l| l.size).sum()
+    } else {
+        first.size
+    };
     Ok(RemoteArtifact {
         tag: tag.to_string(),
-        digest: layer.digest().to_string(),
-        size: layer.size() as u64,
-        annotations: manifest
-            .annotations()
-            .clone()
-            .unwrap_or_default()
-            .into_iter()
-            .collect(),
+        digest: first.digest.clone(),
+        size,
+        annotations: s.annotations.clone(),
     })
 }
+
+/// The artifact type of a layered VM image (ADR-0126). The bin publishes
+/// under this one name, so a describe and a push cannot disagree on it.
+pub const VM_IMAGE_V2_ARTIFACT_TYPE: &str = "application/vnd.delonix.vmimage.v2";
 
 /// Pull of an artifact published by [`push_oci_artifact`] — resolves the
 /// manifest and returns the bytes of the (single) layer.
@@ -5955,6 +5944,67 @@ mod tests {
     /// through it: the session names the index, which is what the tag names
     /// and what cosign signs, and its blobs are the entry's. An index with no
     /// entry for this host, or whose entry is not what it says, is refused.
+    /// `vm image ls-remote` reads each tag through `describe_remote_artifact`.
+    /// Asking only for the manifest got an index tag nothing, and the four
+    /// layered appliances published on 2026-12-19 listed as `-` in every
+    /// column. Through the index, the entry's annotations come back, and the
+    /// size is every layer a pull fetches.
+    #[test]
+    fn describing_a_tag_reads_through_the_index_a_layered_image_is_published_under() {
+        let (port, _gets, _h) = serve_anon_registry();
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (a, b) = (dir.join("a.tgz"), dir.join("b.tgz"));
+        std::fs::write(&a, b"base-layer").unwrap();
+        std::fs::write(&b, b"app").unwrap();
+        const L: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
+        const C: &str = "application/vnd.delonix.vmimage.v2.config+json";
+        let mut ann = std::collections::BTreeMap::new();
+        ann.insert(
+            "io.delonix.appliance.product".to_string(),
+            "glpi".to_string(),
+        );
+        crate::registry::push_oci_artifact_files_with_config(
+            dir,
+            &format!("127.0.0.1:{port}/vm:glpi-11.0.9"),
+            super::VM_IMAGE_V2_ARTIFACT_TYPE,
+            C,
+            br#"{"v":1}"#,
+            &[(L, a.as_path()), (L, b.as_path())],
+            &ann,
+            None,
+            None,
+        )
+        .unwrap();
+        let d =
+            super::describe_remote_artifact(dir, &format!("127.0.0.1:{port}/vm"), "glpi-11.0.9")
+                .unwrap();
+        assert_eq!(
+            d.annotations
+                .get("io.delonix.appliance.product")
+                .map(String::as_str),
+            Some("glpi")
+        );
+        assert_eq!(d.size, (b"base-layer".len() + b"app".len()) as u64);
+
+        // A single-layer artifact keeps the size it always had: its one disk.
+        let disk = dir.join("d.qcow2");
+        std::fs::write(&disk, b"qcow2-bytes").unwrap();
+        crate::registry::push_oci_artifact_file(
+            dir,
+            &format!("127.0.0.1:{port}/vm:plain"),
+            "application/vnd.delonix.vmimage.v1+qcow2",
+            &disk,
+            &std::collections::BTreeMap::new(),
+            None,
+        )
+        .unwrap();
+        let d =
+            super::describe_remote_artifact(dir, &format!("127.0.0.1:{port}/vm"), "plain").unwrap();
+        assert_eq!(d.size, b"qcow2-bytes".len() as u64);
+        assert!(d.annotations.is_empty());
+    }
+
     #[test]
     fn a_layered_vm_image_is_read_through_the_oci_index_it_is_published_under() {
         use super::{read_capped, ARTIFACT_INDEX, ARTIFACT_MANIFEST};
