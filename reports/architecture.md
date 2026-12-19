@@ -15,8 +15,8 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | provider | 11 | 57,300 |
 | interface | 4 | 43,700 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 247,000 |
-| **total** | **43** | **501,600** |
+| bin | 7 | 247,200 |
+| **total** | **43** | **501,800** |
 
 ## Lines per crate
 
@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 240,100 |
+| delonix-bin ⚠️ >20k | 240,300 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -106,8 +106,8 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
 | delonix-stack | 52,600 | 23 | ✓ |
-| delonix-compute | 33,500 | 9 | ✓ |
-| delonix-artifact | 33,000 | 15 | ✓ |
+| delonix-compute | 33,600 | 9 | ✓ |
+| delonix-artifact | 33,100 | 15 | ✓ |
 | delonix-networking | 21,500 | 27 | ✓ |
 | delonix-cluster | 20,600 | 11 | ✓ |
 | delonix-storage | 11,400 | 9 | ✓ |
@@ -125,7 +125,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **192,900** | | |
+| **context total** | **193,100** | | |
 
 ## Ratchets
 
@@ -146,7 +146,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 192,900 | 193,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 193,100 | 193,500 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |

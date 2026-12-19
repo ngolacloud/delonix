@@ -857,6 +857,16 @@ flags win over `VCPUS`/`MEMORY`; for the backend, `--backend` > the image's `HYP
 writes) > the legacy per-root default > auto-detection (`resolve_vm_defaults` in `cmd/vm.rs`, and
 `delonix_vm::standing_backend_choice`).
 
+The image's firmware comes after that order (ADR-0145 D1, `backend_for_image_firmware` in
+`cmd/vm.rs`). A pulled image whose manifest says `io.delonix.vmimage.firmware: bios` has a disk that
+boots only through BIOS, and Cloud Hypervisor boots only through UEFI. When no backend is named, it
+goes to libvirt, whose SeaBIOS boots it. When `cloud-hypervisor` is named, by `--backend`, a
+manifest's `provider`, `DELONIX_VM_BACKEND` or the standing default, `vm create` and `stack apply`
+refuse it by name before anything is created. Before this, the result was a VM in `Running` whose
+firmware looped on `BdsDxe: No bootable option or device was found` (OPNsense, measured
+2026-12-19). `uefi`, and an image without the key, change nothing. `vm image describe` shows the
+value as `Firmware`, and `vm push` writes it back as the same annotation.
+
 **Offline by default, and why.** A `RUN` that reaches the internet produces a different image
 depending on when it ran. `--network` is opt-in because the most common thing a VMfile wants is to
 install a package. With `--network`, libguestfs's appliance gets its network from `passt`, which has

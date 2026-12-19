@@ -1290,6 +1290,15 @@ flags win over <code>VCPUS</code>/<code>MEMORY</code>; for the backend, <code>--
 <code>DELONIX_VM_BACKEND</code> &gt; the node's <code>defaultProvider</code> (providers file, which <code>vm default-backend --set</code>
 writes) &gt; the legacy per-root default &gt; auto-detection (<code>resolve_vm_defaults</code> in <code>cmd/vm.rs</code>, and
 <code>delonix_vm::standing_backend_choice</code>).</p>
+<p>The image's firmware comes after that order (ADR-0145 D1, <code>backend_for_image_firmware</code> in
+<code>cmd/vm.rs</code>). A pulled image whose manifest says <code>io.delonix.vmimage.firmware: bios</code> has a disk that
+boots only through BIOS, and Cloud Hypervisor boots only through UEFI. When no backend is named, it
+goes to libvirt, whose SeaBIOS boots it. When <code>cloud-hypervisor</code> is named, by <code>--backend</code>, a
+manifest's <code>provider</code>, <code>DELONIX_VM_BACKEND</code> or the standing default, <code>vm create</code> and <code>stack apply</code>
+refuse it by name before anything is created. Before this, the result was a VM in <code>Running</code> whose
+firmware looped on <code>BdsDxe: No bootable option or device was found</code> (OPNsense, measured
+2026-12-19). <code>uefi</code>, and an image without the key, change nothing. <code>vm image describe</code> shows the
+value as <code>Firmware</code>, and <code>vm push</code> writes it back as the same annotation.</p>
 <p><strong>Offline by default, and why.</strong> A <code>RUN</code> that reaches the internet produces a different image
 depending on when it ran. <code>--network</code> is opt-in because the most common thing a VMfile wants is to
 install a package. With <code>--network</code>, libguestfs's appliance gets its network from <code>passt</code>, which has
