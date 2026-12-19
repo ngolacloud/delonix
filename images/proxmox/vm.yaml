@@ -14,6 +14,16 @@ version: 1
 images:
   pve:
     tag: "proxmox-ve-${TAG:-9.2}"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
+    # measured (ADR-0144 P4 and P5).
+    contract:
+      product: proxmox-ve
+      version: "${TAG:-9.2}"
+      title: "Proxmox VE — virtualization"
+      ports: web=8006/tcp,ssh=22/tcp
+      ready: "https:web:/"
+      management: dhcp
     distro: proxmox-ve
     release: "${TAG:-9.2}-${ISO_REV:-1}"
     vcpus: 4
@@ -26,6 +36,16 @@ images:
 
   pbs:
     tag: "proxmox-backup-server-${TAG:-4.2}"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
+    # measured (ADR-0144 P4 and P5).
+    contract:
+      product: proxmox-backup-server
+      version: "${TAG:-4.2}"
+      title: "Proxmox Backup Server — backup"
+      ports: web=8007/tcp,ssh=22/tcp
+      ready: "https:web:/"
+      management: dhcp
     distro: proxmox-backup-server
     release: "${TAG:-4.2}-${ISO_REV:-1}"
     vcpus: 2
@@ -38,6 +58,16 @@ images:
 
   pmg:
     tag: "proxmox-mail-gateway-${TAG:-9.1}"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
+    # measured (ADR-0144 P4 and P5).
+    contract:
+      product: proxmox-mail-gateway
+      version: "${TAG:-9.1}"
+      title: "Proxmox Mail Gateway — mail filtering"
+      ports: web=8006/tcp,smtp=25/tcp,ssh=22/tcp
+      ready: "https:web:/"
+      management: dhcp
     distro: proxmox-mail-gateway
     release: "${TAG:-9.1}-${ISO_REV:-1}"
     vcpus: 2
@@ -50,6 +80,16 @@ images:
 
   pdm:
     tag: "proxmox-datacenter-manager-${TAG:-1.1}"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
+    # measured (ADR-0144 P4 and P5).
+    contract:
+      product: proxmox-datacenter-manager
+      version: "${TAG:-1.1}"
+      title: "Proxmox Datacenter Manager — many clusters, one view"
+      ports: web=8443/tcp,ssh=22/tcp
+      ready: "https:web:/"
+      management: dhcp
     distro: proxmox-datacenter-manager
     release: "${TAG:-1.1}-${ISO_REV:-1}"
     vcpus: 2

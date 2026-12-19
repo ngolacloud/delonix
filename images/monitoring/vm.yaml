@@ -13,6 +13,16 @@ version: 1
 images:
   monitoring:
     tag: "monitoring-7.0"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
+    # measured (ADR-0144 P4 and P5).
+    contract:
+      product: monitoring
+      version: "7.0"
+      title: "Zabbix and Grafana — monitoring"
+      ports: web=80/tcp,grafana=3000/tcp,ssh=22/tcp
+      ready: "http:web:/"
+      management: dhcp
     build:
       file: Vmfile
     # The packages and the release assets are fetched during the build.

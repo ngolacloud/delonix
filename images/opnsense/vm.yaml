@@ -14,6 +14,16 @@ version: 1
 images:
   opnsense:
     tag: "opnsense-${TAG:-26.1.2}"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
+    # measured (ADR-0144 P4 and P5).
+    contract:
+      product: opnsense
+      version: "${TAG:-26.1.2}"
+      title: "OPNsense — firewall and router"
+      # Its LAN is fixed in the image, and no network the engine makes routes
+      # it (ADR-0145 B3). So no port answered and it never reached ready.
+      management: "static:192.168.1.1/24"
     distro: opnsense
     release: "${TAG:-26.1.2}"
     vcpus: 2
