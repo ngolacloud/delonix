@@ -603,9 +603,14 @@ networkDefaults:
   the stack's stops `up` by name rather than being replaced. Everything under
   `$DELONIX_ROOT/telemetry/stack/` is internal state, read with
   `telemetry stack status`; `down` leaves it in place, because what was
-  collected is the reason the stack existed. Only Loki and Prometheus so far:
-  Grafana and `--with graylog` are not built, and until they are, `stack up`
-  starts exactly the two destinations named here.
+  collected is the reason the stack existed. Grafana comes up with them, LAST
+  and by default (D7), with the Prometheus and Loki data sources provisioned at
+  the fixed uids `delonix-prometheus` and `delonix-loki` — fixed because a
+  dashboard refers to a data source by uid, so generated ones would make every
+  dashboard unportable between two `stack up`s. Those uids and the data source
+  names are therefore part of this contract; the provisioning file's path under
+  `$DELONIX_ROOT` is not. `--with graylog` is NOT built: until it is, `stack up`
+  starts exactly the three services named here.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
   `runc`-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of `runc`/`crun`. New and EXPERIMENTAL surface — the

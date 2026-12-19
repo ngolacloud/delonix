@@ -864,6 +864,52 @@ exactly `loki` and `prometheus`. A container of that name that does not carry th
 stack's label stops `up` at `rc=1` **before the network exists** — measured, with
 nothing created.
 
+### Grafana, measured (F5b, 2026-12-19)
+
+**It was ready in 75 s here, and this ADR measured ~11 MINUTES on a 2-vCPU
+node** — the same pinned `13.4.0`, host load alone, nine times over. That is the
+third independent measurement saying the same thing, and it is why the readiness
+budget is **per service** and not one number: wide enough for Grafana's worst
+case it would leave `up` stuck for eleven minutes on a Loki that is never coming
+back, and narrow enough for Loki it would fail a Grafana that was working.
+Grafana's budget is 720 s; the other two have 300 s each.
+
+Before the listener exists `curl` gets no status at all (`000`), which matches
+what phase 1 saw and is the second readiness shape `stack up` has to tolerate.
+
+**Memory, at rest for five minutes:** `memory.current` 382 MiB, **229 MiB
+anonymous**, 136 MiB cache. Against the 192 MiB anonymous this ADR recorded for
+a default Grafana, **provisioning two data sources and serving queries costs
+~37 MiB more** — the honest number for the Grafana this stack actually runs.
+Read right after provisioning and querying it was 737 MiB, almost all of it
+reclaimable cache; the irreducible figure is the one above.
+
+**The whole minimum stack therefore costs ~309 MiB that cannot be reclaimed**
+(Loki 46 + Prometheus 34 + Grafana 229), of which Grafana alone is three
+quarters. Against the Graylog trio's 2,114 MiB it is still an order of magnitude
+below, so D7 holds with both sides now measured.
+
+**The image takes 3m45s to unpack** (517 MB, the largest of the six). That is
+not start-up time and is paid once per node, but it is most of what a first
+`stack up` spends.
+
+**Proof of class A, end to end:** canary `b5f87c8606d2ab5b` left `telemetry
+probe`, went through the collector into Loki, and came back **through Grafana's
+data source proxy** (`/api/datasources/proxy/uid/delonix-loki/...`), carrying
+`delonix_canary` verbatim; an id that was never sent was absent from the same
+answer. Both data sources also pass Grafana's own health check — «Successfully
+queried the Prometheus API» and «Data source successfully connected».
+
+**`access: proxy` is load-bearing, not a default.** With `direct` the BROWSER
+resolves the data source URL, and a browser on the host cannot reach a rootless
+bridge: every panel would fail while Grafana reported itself healthy. The URLs
+are container names for the same reason the collector's document can name the
+destinations — the engine's internal DNS serves them on this network.
+
+**The uids are fixed (`delonix-prometheus`, `delonix-loki`), not generated**,
+because a dashboard refers to a data source by uid: generated ones would make
+every dashboard this stack ever ships unportable between two `stack up`s.
+
 ## Phases
 
 | phase | what | done when |
@@ -872,4 +918,4 @@ nothing created.
 | 2 | `kind: Telemetry` (or the block D1 settles), the renderer, the `delonix-otel` system container, `telemetry send` and `telemetry config` — **done**: `telemetry config` renders a document the pinned collector accepts (`validate`, rc=0), its `file_log` receivers deliver a live container's lines, and `telemetry send` writes the one-liner's document and serves it | **met** — a live busybox's lines arrived in the pinned Loki and came back from `query_range`; on 2026-12-19 `telemetry send --from f2e --to loki=…` went from one command line to a canary read back out of that same Loki |
 | 3 | `telemetry status` and `telemetry probe` — **done**: `status` reads the collector's counters, `probe` sends the canary, accounts for it per destination and **reads it back** from inside the collector's netns | **met** — measured on the pinned Loki: the canary read back, a stopped destination reads `could not ask`, a restarted one reads back again, with no log read |
 | 4 | The templates (D6), the `rust` exporter, the ADR-0061 amendment — **done**: the ten app services of the eight templates that declare an OpenTelemetry SDK are born pointing at `otel.delonix.internal:4318`, and the eight charts at `otel-collector:4318`, each naming itself, with `values-staging.yaml` saying it is staging — all behind gates whose scope is derived; there were no plain Kubernetes manifests to wire; and `rust` exports its spans, proved end to end from a generated project. The defect found by doing it is measured in all eight and **fixed in the five that had it**: `APP_ENV` overwrote the `deployment.environment.name` the overlay sets in `go`, `django`, `fastapi`, `laravel` and `nextjs`, while `node`, `nestjs` and `rust` always honoured it. All eight now honour it, each proved in a freshly generated project | a fresh `init` project arrives at the destinations with no edit |
-| 5 | `telemetry stack up` (D7) | **met for Loki and Prometheus** — on 2026-12-19, on a node with neither container nor network, one `telemetry stack up` created the network, started both pinned destinations, waited until each answered, wrote the document and put the collector on it in 22 s; `telemetry probe` then read canary `c5b5c9fd7e58adc4` back out of the pinned Loki. Grafana (F5b) and `--with graylog` (F5c) are still to come |
+| 5 | `telemetry stack up` (D7) | **met as D7 writes it** — Prometheus, Loki AND Grafana, the data sources provisioned. On 2026-12-19, on a node with none of the three containers and no network, one `telemetry stack up` brought up all three and the collector in **47 s**; `telemetry probe`'s canary came back out of the pinned Loki **through Grafana's own data source proxy**, with a never-sent control absent from the same answer. `--with graylog` (F5c) is still to come |

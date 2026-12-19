@@ -3172,7 +3172,7 @@ pub static ENTRIES: &[Entry] = &[
         path: "telemetry stack up",
         group: "Run",
         examples: &[
-            ("Loki and Prometheus, waited for, with the collector pointed at them", "delonix telemetry stack up"),
+            ("Loki, Prometheus and Grafana, each waited for, with the collector pointed at them", "delonix telemetry stack up"),
             ("collect your own stack as well as the environment itself", "delonix telemetry stack up --from gdg-arvore"),
             ("prove the canary reaches a destination that now exists", "delonix telemetry stack up && delonix telemetry probe"),
         ],
