@@ -308,6 +308,45 @@ pub(crate) fn credentials(d: &Delivery) -> CredentialsSpec {
     }
 }
 
+/// D2: an image that makes its own login keeps it where it made it, and the
+/// engine copies nothing out of the guest (L2). The record gets the user and
+/// WHERE the password is, never a password — `CredentialsSpec` already has
+/// `password` optional and a `note`, so this is the same field D1 fills.
+/// `None` for every other kind of login.
+pub(crate) fn pointer(login: Option<&str>) -> Option<CredentialsSpec> {
+    match login.and_then(parse)? {
+        Login {
+            user,
+            source: Source::Generated(path),
+        } => Some(CredentialsSpec {
+            user: Some(user),
+            password: None,
+            note: Some(format!("on the VM: {path}")),
+        }),
+        _ => None,
+    }
+}
+
+/// The command that prints a D2 password: `vm ssh` as the image's own user,
+/// who may `sudo` (every appliance's `90-delonix`), and `cat` of the path.
+///
+/// `vm ssh` hands what follows `--` to the guest's shell joined by spaces, so
+/// a word of the path that is not plain needs TWO layers of quotes: one for
+/// the shell this line is pasted into, one for the guest's. A plain path is
+/// printed as it is, because that is the command a person would type.
+pub(crate) fn reveal_command(vm: &str, path: &str) -> String {
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-+@:".contains(&b))
+    };
+    let word = |s: &str| match plain(s) {
+        true => s.to_string(),
+        false => super::remote::shell_quote(&super::remote::shell_quote(s)),
+    };
+    format!("delonix vm ssh {} -- sudo cat {}", word(vm), word(path))
+}
+
 /// Step 3: the reference on the VM record.
 pub(crate) fn record(vm: &str, spec: &CredentialsSpec) -> Result<()> {
     let st: delonix_state::JsonStore<delonix_compute::Vm> =
@@ -453,6 +492,68 @@ mod tests {
         assert_eq!(judge(Some(&ours), "itsm"), Existing::Ours);
         assert_eq!(judge(Some(&ours), "other"), Existing::Theirs);
         assert_eq!(judge(Some(&theirs), "itsm"), Existing::Theirs);
+    }
+
+    /// D2 records the user and where the password is — and no password, so
+    /// `vm ls --credentials --reveal` has nothing to open and nothing stale.
+    #[test]
+    fn a_generated_login_records_where_it_is_and_no_password() {
+        let p = pointer(Some(
+            "user=admin;password=generated:/root/wazuh-passwords.txt",
+        ))
+        .unwrap();
+        assert_eq!(p.user.as_deref(), Some("admin"));
+        assert_eq!(p.password, None);
+        assert_eq!(
+            p.note.as_deref(),
+            Some("on the VM: /root/wazuh-passwords.txt")
+        );
+        for other in [
+            None,
+            Some("user=glpi;password=file:/etc/delonix/admin-password"),
+            Some("user=root;password=build-default:unknown"),
+            Some("not a login"),
+        ] {
+            assert_eq!(pointer(other), None, "{other:?}");
+        }
+    }
+
+    /// The printed command is run by a shell, so it is checked by one: `sh`
+    /// splits it as the person's shell would, and the guest's half is split
+    /// again as `vm ssh` hands it on. The path must come out of BOTH as one
+    /// word, the same bytes it went in as.
+    #[test]
+    fn the_reveal_command_survives_both_shells() {
+        assert_eq!(
+            reveal_command("siem", "/root/wazuh-passwords.txt"),
+            "delonix vm ssh siem -- sudo cat /root/wazuh-passwords.txt"
+        );
+        for path in [
+            "/root/wazuh-passwords.txt",
+            "/root/a b/it's here",
+            "/tmp/$(id)",
+        ] {
+            let line = reveal_command("siem", path);
+            let words = |script: &str| -> Vec<String> {
+                let out = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(format!("for w in {script}; do printf '%s\\0' \"$w\"; done"))
+                    .output()
+                    .unwrap();
+                String::from_utf8(out.stdout)
+                    .unwrap()
+                    .split('\0')
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            };
+            // The person's shell.
+            let local = words(&line);
+            let guest_half = local[local.iter().position(|w| w == "--").unwrap() + 1..].join(" ");
+            // The guest's shell, given the words joined by spaces.
+            let remote = words(&guest_half);
+            assert_eq!(remote, ["sudo", "cat", path], "{line}");
+        }
     }
 
     /// `--admin-password-file` on an image that reads no file is refused

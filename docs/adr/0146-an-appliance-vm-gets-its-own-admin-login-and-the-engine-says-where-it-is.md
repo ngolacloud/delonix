@@ -3,7 +3,9 @@
 - **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation). **L-a built
   2026-12-20** (D1: `delonix appliance` makes the password, keeps it in `<vm>-admin`, records
   `credentials:` and hands the file in through the seed; measured on glpi, see "L-a, as built").
-  L-b, L-c and L-d are not built.
+  **L-b built 2026-12-21** (D2 for wazuh: the record points at `/root/wazuh-passwords.txt` and
+  the summary prints the `vm ssh` command; measured, see "L-b, as built"). Carbonio is not
+  declared, for the reason given there. L-c and L-d are not built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0146, measured with 0144 and 0145 (see ADR-0145).
@@ -182,6 +184,57 @@ now declares `login`). freepbx is not a published appliance, and `delonix-freepb
 still reads only `/etc/delonix/freepbx-admin-password`, so L1's "reads the new path first" is
 not built. No published tag carries `login` until `scripts/appliances/publish-contract.py` is run
 again, which is the owner's act, as it was for ADR-0145 C3.
+
+## L-b, as built (2026-12-21)
+
+**What the verb does.** For an image whose `login` is `password=generated:<path>`, and only when
+the VM is about to be created (as for D1):
+
+1. After `vm create` returns, it records `credentials: {user, note: "on the VM: <path>"}` on the
+   VM (`appliance_login::pointer`). No password, and no `kind: Secret`: the engine holds nothing it
+   did not make (L2), so nothing goes stale when someone changes the password in the product.
+2. The summary's login line is the user, then where the password is, then the command that
+   prints it, in that order:
+   `admin  (made on the VM, in /root/wazuh-passwords.txt)  delonix vm ssh siem -- sudo cat /root/wazuh-passwords.txt`.
+   The line is the same whether the record holds the note or not, because the image says where
+   the file is either way. A path with a character a shell would read is quoted twice, once for
+   the shell the line is pasted into and once for the guest's, since `vm ssh` hands what follows
+   `--` to the guest joined by spaces. A test runs the line through `sh` twice and gets the path
+   back as one word.
+
+`images/wazuh/vm.yaml` declares `login: "user=admin;password=generated:/root/wazuh-passwords.txt"`.
+As with glpi, no published tag carries the key until `publish-contract.py` is run again.
+
+**Measured on 2026-12-21**, the published wazuh build (`sha256:a47c77873238…`), with that `login`
+added to the local copy of its contract, on cloud-hypervisor:
+
+- `vm ls --credentials -o json` gave `user: admin`, `password: null` and
+  `note: "on the VM: /root/wazuh-passwords.txt"`. No secret was created.
+- The summary printed the line above, with this VM's name.
+- That command, pasted as printed, exited 0 and printed the vendor tool's output: 49 lines, one
+  of them `The password for user admin is …`.
+- **The login.** Run inside the guest against `127.0.0.1`, with the password on stdin: the
+  indexer (`:9200`, basic auth) and the dashboard's own `/auth/login` both gave `200`. The same
+  password with one character added gave `401` on both, and the printed one again gave `200`, so
+  the `401` is the refusal and not a second request going wrong.
+
+**Carbonio is not declared.** Its image carries no password at all. `/root/.carbonio-admin-password`
+is written by `carbonio-finish-install`, which the operator runs by hand with the machine's FQDN
+(`images/carbonio/README.md`). Until then the file does not exist, and the command the summary
+would print fails. Its admin user, `zextras@<domain>`, is also a fact of that run and not of the
+image. D2 is true of carbonio only after a step the engine does not take, so the image keeps no
+`login` key and the summary says `login: not declared by this image` (D4). Declaring it belongs
+with whatever makes carbonio's install part of the first boot.
+
+**Two things this measurement found that are not this phase's** (both in the `/sprint` plan):
+- A re-run of `delonix appliance` on a VM that exists builds a new publish plan. The VM's own
+  `127.0.0.1:8445` is held (by the VM itself), so the plan takes `8446`, waits on a port nothing
+  publishes, and ends in DX-8503 every time. Measured three times with `--ready-timeout 40`, while
+  `curl` got `302` on `8445`. This is the same family as the plan's item 68 (a VM's own port
+  refused as someone else's).
+- The ready check's `reqwest` client takes `HTTPS_PROXY` from the environment, and its target is
+  always `127.0.0.1`. Seen once: with `HTTPS_PROXY` pointing nowhere, the check to the right port
+  never settled while `curl` got `302` from it. Not measured against a control.
 
 ## Consequences
 
