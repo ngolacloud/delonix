@@ -577,6 +577,12 @@ Options:
           
           [default: 120]
 
+      --ready-timeout &lt;READY_TIMEOUT&gt;
+          Seconds to wait for the PRODUCT&#x27;s own `ready` check, after the guest answers. Default: the image&#x27;s measured `ready-timeout`, or 900
+
+      --no-wait-ready
+          Return as soon as the guest answers, without waiting for the product&#x27;s own check. The summary then says the product was not checked
+
       --rm
           Throwaway VM: destroy it as soon as it is stopped
 
