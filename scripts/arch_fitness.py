@@ -453,6 +453,9 @@ CLI_DESTINATION = {
     "container": "delonix-compute", "pod": "delonix-compute", "workload": "delonix-compute",
     "vm": "delonix-compute", "vmspec": "delonix-compute", "system_container": "delonix-compute",
     "oci_runtime": "delonix-compute", "application": "delonix-compute", "job": "delonix-compute",
+    # `appliance` (ADR-0144) produces a plain VM and holds no table of products: the
+    # reading of an image's own contract is `appliance_contract`, in delonix-artifact.
+    "appliance": "delonix-compute",
     # delonix-networking
     "network": "delonix-networking", "netroute": "delonix-networking", "firewall": "delonix-networking",
     "network_access_rule": "delonix-networking", "service": "delonix-networking", "svc": "delonix-networking",

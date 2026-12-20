@@ -22790,3 +22790,150 @@ msgstr "mandar um canário e dizer o que cada destino lhe fez"
 
 msgid "wait longer, for an exporter that batches slowly"
 msgstr "esperar mais, para um exportador que agrupa devagar"
+
+msgid "no official appliance repository is configured"
+msgstr "não há nenhum repositório oficial de appliances configurado"
+
+msgid "name a product with --image, or list them with `delonix appliance ls`"
+msgstr "nomeie um produto com --image, ou liste-os com `delonix appliance ls`"
+
+msgid "no appliance called '{product}' — this repository publishes: {have}\n\nsee them with:\n  delonix appliance ls"
+msgstr "não há nenhuma appliance chamada '{product}' — este repositório publica: {have}\n\nveja-as com:\n  delonix appliance ls"
+
+msgid "'{product}' is not published at that version — the published tag is {have}"
+msgstr "'{product}' não está publicado nessa versão — a etiqueta publicada é {have}"
+
+msgid "'{product}' has more than one tag ({tags}), and this verb resolves by the one tag a product has — name the version you want"
+msgstr "'{product}' tem mais do que uma etiqueta ({tags}), e este verbo resolve pela etiqueta única de cada produto — nomeie a versão que quer"
+
+msgid "'{reference}' carries no io.delonix.appliance.product, so it is not an appliance — `delonix vm create` boots any other image"
+msgstr "'{reference}' não traz io.delonix.appliance.product, por isso não é uma appliance — o `delonix vm create` arranca qualquer outra imagem"
+
+msgid "'{reference}' has no layers: it is not a VM image"
+msgstr "'{reference}' não tem camadas: não é uma imagem de VM"
+
+msgid "VM '{name}' is a {was}, not a {product} — give this one another --name, or remove it with `delonix vm rm {name}`"
+msgstr "a VM '{name}' é um {was}, não um {product} — dê outro --name a esta, ou remova-a com `delonix vm rm {name}`"
+
+msgid "VM '{name}' was created from another build of {product} ({was}) and keeps its own disk: this run does not upgrade it"
+msgstr "a VM '{name}' foi criada de outra compilação do {product} ({was}) e mantém o seu próprio disco: esta passagem não a actualiza"
+
+msgid "download  {size}"
+msgstr "descarga  {size}"
+
+msgid "download  nothing: this digest is already in the store"
+msgstr "descarga  nada: este digest já está no armazém"
+
+msgid "store     {free} free"
+msgstr "armazém   {free} livres"
+
+msgid "memory    {avail} available"
+msgstr "memória   {avail} disponíveis"
+
+msgid "refused:"
+msgstr "recusado:"
+
+msgid "{size} pulled"
+msgstr "{size} puxados"
+
+msgid "already in the store"
+msgstr "já está no armazém"
+
+msgid "the registry could not be reached: this is the build the store already held"
+msgstr "não foi possível chegar ao registo: esta é a compilação que o armazém já tinha"
+
+msgid "note: the guest answered, but the product itself was not checked — this image declares no ready check"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — esta imagem não declara nenhuma verificação de prontidão"
+
+msgid "{user}  (password in {path} on the guest)"
+msgstr "{user}  (palavra-passe em {path} no convidado)"
+
+msgid "{user}  (made on first boot, in {path} on the guest)"
+msgstr "{user}  (feita no primeiro arranque, em {path} no convidado)"
+
+msgid "{user}  (a build default, the same on every VM of this image)"
+msgstr "{user}  (um valor por omissão da compilação, igual em todas as VMs desta imagem)"
+
+msgid "A catalogued appliance, up and ready to use, in one command (ADR-0144)"
+msgstr "Uma appliance do catálogo, de pé e pronta a usar, num só comando (ADR-0144)"
+
+msgid "A catalogued appliance, up and ready to use, in one command (ADR-0144).\n\n`delonix appliance --image glpi` resolves the product, preflights the host, pulls by digest, boots it through `vm create` and prints the URL and the login. It holds no table of products: everything it knows about one is read from that image's own manifest (ADR-0145), so a new appliance needs a registry push and no new release of this binary. `appliance ls` lists what is published. NOT stable: see `docs/cli-stability.md`."
+msgstr "Uma appliance do catálogo, de pé e pronta a usar, num só comando (ADR-0144).\n\nO `delonix appliance --image glpi` resolve o produto, sonda o hospedeiro antes de descarregar, puxa pelo digest, arranca-o pelo `vm create` e imprime o URL e as credenciais. Não guarda nenhuma tabela de produtos: tudo o que sabe de um deles lê-o do manifesto dessa imagem (ADR-0145), por isso uma appliance nova chega por um push ao registo e sem lançamento novo deste binário. O `appliance ls` lista o que está publicado. NÃO é estável: ver `docs/cli-stability.md`."
+
+msgid "One row per product of the official repository, read from the manifests"
+msgstr "Uma linha por produto do repositório oficial, lida dos manifestos"
+
+msgid "The product: `glpi`, `glpi:11.0.9`, `glpi@sha256:…`, or a full reference of your own. `delonix appliance ls` lists them"
+msgstr "O produto: `glpi`, `glpi:11.0.9`, `glpi@sha256:…`, ou uma referência completa sua. O `delonix appliance ls` lista-os"
+
+msgid "Name of the VM (default: the product's own name)"
+msgstr "Nome da VM (por omissão: o nome do próprio produto)"
+
+msgid "Print the digest, the preflight's numbers and the `vm create` this amounts to. Pulls nothing and creates nothing"
+msgstr "Imprime o digest, os números da sondagem e o `vm create` a que isto equivale. Não puxa nada nem cria nada"
+
+msgid "Publish nothing: the summary then gives the guest's own address"
+msgstr "Não publica nada: o resumo passa a dar o endereço do próprio convidado"
+
+msgid "Publish exactly these instead of the UI port, `vm create --publish`'s own spelling (repeatable)"
+msgstr "Publica exactamente estes em vez da porta da interface, na grafia do próprio `vm create --publish` (repetível)"
+
+msgid "Refuse an image not signed by this key, as `vm image pull --verify` does (A5)"
+msgstr "Recusa uma imagem não assinada por esta chave, como o `vm image pull --verify` faz (A5)"
+
+msgid "vCPUs (default: the image's own)"
+msgstr "vCPUs (por omissão: os da própria imagem)"
+
+msgid "Memory (default: the image's own)"
+msgstr "Memória (por omissão: a da própria imagem)"
+
+msgid "Disk size, whole GiB (default: the image's own)"
+msgstr "Tamanho do disco, em GiB inteiros (por omissão: o da própria imagem)"
+
+msgid "`cloud-hypervisor`|`libvirt` (default: what the image's firmware can boot on)"
+msgstr "`cloud-hypervisor`|`libvirt` (por omissão: aquele em que o firmware da imagem consegue arrancar)"
+
+msgid "Ingress network for the tap"
+msgstr "Rede de entrada para o tap"
+
+msgid "Isolation namespace"
+msgstr "Espaço de nomes de isolamento"
+
+msgid "Static IP (libvirt nat mode)"
+msgstr "IP fixo (libvirt em modo nat)"
+
+msgid "Authorized public SSH key, repeatable"
+msgstr "Chave SSH pública autorizada, repetível"
+
+msgid "Seconds to wait for the guest to answer (default 120)"
+msgstr "Segundos a esperar que o convidado responda (por omissão 120)"
+
+msgid "Throwaway VM: destroy it as soon as it is stopped"
+msgstr "VM descartável: destruí-la assim que for parada"
+
+msgid "a product, up and ready to use, in one word"
+msgstr "um produto, de pé e pronto a usar, numa palavra"
+
+msgid "under a name of your own"
+msgstr "com um nome seu"
+
+msgid "one version, or one build"
+msgstr "uma versão, ou uma compilação"
+
+msgid "what it would do, without pulling or creating anything"
+msgstr "o que faria, sem puxar nem criar nada"
+
+msgid "reach it from another machine instead of this one's loopback"
+msgstr "chegar-lhe de outra máquina em vez do loopback desta"
+
+msgid "what is published: product, version, size, and whether it is already here"
+msgstr "o que está publicado: produto, versão, tamanho, e se já cá está"
+
+msgid "a repository of your own"
+msgstr "um repositório seu"
+
+msgid "Read a repository of your own instead of the official one"
+msgstr "Lê um repositório seu em vez do oficial"
+
+msgid "note: the guest answered, but the product itself was not checked — waiting for the image's own ready check is not built yet"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — esperar pela verificação de prontidão da própria imagem ainda não está construído"

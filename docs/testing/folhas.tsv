@@ -19,6 +19,7 @@
 # regravado: 2026-12-08, trace de duas corridas numa VM descartavel (binario cd7b65c4):
 # e2e.sh PASS=1744 FAIL=7 + e2e_grupos.sh PASS=119 FAIL=0 — 346 de 379; 74 folhas B/E passam a A.
 cli	api-resources	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	appliance ls	B	verbo fino sobre `vm create` (ADR-0144 P3); provado por 20 testes do proprio PR #1648 e ao vivo via CLI (VM a responder HTTP 200), a bateria portavel ainda nao o exerce (precisa de userns sem privilegio)
 cli	apply	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	backup create	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	backup inspect	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)

@@ -1,6 +1,7 @@
 =	api-resources
 ~	app deploy
 ~	app get
+=	appliance ls
 ~	app ls
 ~	apply
 ~	app new

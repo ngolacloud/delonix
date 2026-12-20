@@ -566,6 +566,20 @@ networkDefaults:
   them and the step cache entries in `build-cache/` are internal state (read
   with `pipeline status -o json`, never from disk) — their shape may change
   while F4 (the release record) is built.
+* **`appliance`** (`ls`, and the verb itself, ADR-0144 D1–D4) — new group, NOT
+  stable until P4 has been measured on both backends. It resolves a product to
+  the one tag its repository publishes (ADR-0147 D1), preflights the host,
+  pulls BY DIGEST and boots it through `vm create`. What IS a contract: the
+  grammar (`--image <product>[:<version>|@sha256:…]`), that an explicit flag
+  always beats the image's own default, that only the first declared port is
+  published and only on `127.0.0.1` (A3), that the VM it creates is a plain VM
+  managed by `vm ls`/`vm stop`/`vm rm`, and the `delonix.io/appliance`
+  annotation (`<product>@<digest>`) a re-run is judged by. What is NOT: the
+  summary's wording and layout, the name the pulled image is registered under
+  in the store, and the host port a privileged guest port lands on when the
+  first candidate is taken. The `ready` check itself is NOT yet waited for —
+  `--wait` is `vm create`'s, the GUEST answering, and the summary says so in
+  words until P4 lands.
 * **`telemetry`** (`config`, `send`, `up`, `status`, `probe`, `down`, `stack`, ADR-0124 D2) — new group,
   NOT stable. It renders a `kind: Telemetry` document into the configuration of
   one OpenTelemetry Collector (`config`), writes it under
@@ -609,8 +623,10 @@ networkDefaults:
   dashboard refers to a data source by uid, so generated ones would make every
   dashboard unportable between two `stack up`s. Those uids and the data source
   names are therefore part of this contract; the provisioning file's path under
-  `$DELONIX_ROOT` is not. `--with graylog` is NOT built: until it is, `stack up`
-  starts exactly the three services named here.
+  `$DELONIX_ROOT` is not. `--with graylog` (D7) adds three more — graylog,
+  opensearch and mongo — and is an OPT-IN for the reason the decision gives: it
+  reserves about 2.5 GiB that the default stack does not. Without the flag,
+  `stack up` starts exactly the three services named here.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
   `runc`-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of `runc`/`crun`. New and EXPERIMENTAL surface — the

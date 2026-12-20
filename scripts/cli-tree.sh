@@ -137,6 +137,13 @@ classify() {
       # `api-resources`, nunca `→` porque não há decisão externa por trás,
       # só o mesmo mecanismo a mudar de casa dentro deste repo.
       else if (c == "network connect" || c == "network disconnect") cls = "="
+      # `appliance` (ADR-0144 P3): verbo novo, e `appliance ls` nasce no
+      # destino — lista o catálogo de appliances, que antes não existia em
+      # lado nenhum. Não parte nenhuma grafia antiga, logo `=` e não `~`,
+      # exactamente como o `api-resources`, o `mcp` e o `builder prune`. Sem
+      # este braço caía no `else` final e a linha de base passava a dizer
+      # «muda de grafia» sobre uma folha que nunca teve outra.
+      else if (c ~ /^appliance /)                                 cls = "="
       # `compatibility docker`: superfície nova (delonix-engine/SKILL.md §4),
       # a mesma tabela que já existia em `serve docker-api --matrix` exposta
       # por um caminho novo — nasce no destino, sem grafia antiga para partir.

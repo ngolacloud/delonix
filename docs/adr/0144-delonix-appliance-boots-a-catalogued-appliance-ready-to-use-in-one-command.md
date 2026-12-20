@@ -183,7 +183,7 @@ baseline, because the docs gates check commands, not paths.
 | P0 | 0145 C0 | measure every published appliance: firmware, the backends it boots on, ports, time to ready, management address, signature | the table is in ADR-0145, each cell measured or marked *not measured* — **done 2026-12-19** (ADR-0145, "Measured 2026-12-19 (C0)") |
 | P1 | 0145 C1 | `firmware` in the image keys, and `vm create` obeys it | the pulled OPNsense lands on libvirt by itself, and `--backend cloud-hypervisor` is refused by name — **done 2026-12-19** (ADR-0145 C1) |
 | P2 | 0145 C2–C3 | the `appliance.*` keys, and new revision tags with the measured contract | `vm image describe` of each new tag shows its contract, and the old digests are unchanged — C2 and C3 **done 2026-12-19** (the 11 tags republished with their contract, the old digests deleted, by the owner's choice of ADR-0147) |
-| P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts |
+| P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts — **done 2026-12-19** ("Measured 2026-12-19 (P3)" below) |
 | P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running |
 | P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases |
 | P6 | 0144 A4 | `pull:` on `kind: VirtualMachine`, if A4 is accepted | `stack apply` of the `--dry-run -o yaml` output gives the same VM |
@@ -201,3 +201,123 @@ P1 is worth shipping alone. It fixes a default that does not boot, whatever happ
 - The verb is only as honest as the contract it reads. ADR-0145 D3 and C4 are what keep the
   contract true, and without them `ready` would be a claim the engine repeats without checking.
 - The VM is a plain VM. There is no second lifecycle to learn, to document, or to keep in step.
+
+## Measured 2026-12-19 (P3)
+
+The verb is built, without the wait for `ready`. Everything below was run against the published
+repository and this host, with the binary rebuilt at each step.
+
+### The catalogue is the repository's tag list, and no product is named in the code
+
+`delonix appliance ls` printed **eleven rows**, which is exactly the eleven tags ADR-0147 D4 left
+in `ghcr.io/ngolacloud/delonix-vm-appliances`, each with the title, cloud-init, default vCPU and
+memory, firmware, whether `ready` is declared, the download size, and whether the digest is
+already in the store (`proxmox-ve` was, the other ten were not). The products are read through
+`vm image pull`'s own reader (`apply_pulled_annotations`), so `appliance ls` cannot drift from
+what a pull would have recorded.
+
+### `--image <product>` resolves to the one tag, and a shared prefix resolves to nothing
+
+The four products whose names begin `proxmox-` are what makes this a measurement rather than a
+claim. `--image proxmox` is refused — *"no appliance called 'proxmox' — this repository
+publishes: …"*, exit **1**, listing all eleven — while `--image proxmox-ve` resolves to
+`proxmox-ve-9.2`. A resolver matching on a prefix would have booted one of the four for a name no
+product has. `--image glpi:10.0.0` is refused by naming the tag that does exist
+(`glpi-11.0.9`), exit **1**.
+
+### The refusal this phase exists for, with nothing downloaded
+
+In a store on a 200 MiB tmpfs (a user namespace, `DELONIX_ROOT` pointed at it), both
+`--image glpi` and `--image glpi --dry-run` exited **1** with
+
+> the image store has 200.0 MiB free and the download is 755.7 MiB
+
+and `du -sb` on that store read **0 bytes before and 0 bytes after**. The refusal is not a
+property of `--dry-run`: the real path refuses at the same point, which is what "before the
+download starts" has to mean.
+
+### `--dry-run`, and the backend a BIOS image lands on
+
+```
+$ delonix appliance --image glpi --dry-run
+ghcr.io/ngolacloud/delonix-vm-appliances@sha256:1bd210e08008…
+download  755.7 MiB
+store     9.22 GiB free
+memory    11.91 GiB available
+
+delonix vm create glpi --disk <the pulled image> --memory 4G --publish 127.0.0.1:8080:80/tcp --wait --boot-timeout 120
+
+$ delonix appliance --image opnsense --dry-run
+…
+delonix vm create opnsense --disk <the pulled image> --memory 2G --backend libvirt --wait --boot-timeout 120
+```
+
+`--backend libvirt` on the second line is nobody's flag: opnsense is the one published image whose
+manifest says `firmware: bios`, and ADR-0145 D1's decision is applied **in the preflight**, not
+only in `vm create`. `vm create` sees that key once the image is in the store, so on its own it
+refuses a 645 MiB download's worth of minutes too late.
+
+### The product booted, and the URL answered
+
+```
+$ delonix appliance --image glpi --name p3glpi --boot-timeout 300
+glpi 11.0.9 755.7 MiB pulled
+p3glpi   2 vCPU · 4G
+
+  url      http://127.0.0.1:8080/
+  console  delonix vm console p3glpi
+  ssh      delonix vm update p3glpi --publish-add 22:22
+
+note: the guest answered, but the product itself was not checked — waiting for
+the image's own ready check is not built yet
+```
+
+`curl http://127.0.0.1:8080/` answered **HTTP 200**. `vm ls` showed it `Running` on
+cloud-hypervisor with `127.0.0.1:8080→80/tcp` published, and `describe vm p3glpi` showed
+`Appliance: glpi@sha256:1bd210e08008…` under its disk. The glpi contract declares
+`ports: web=80/tcp,ssh=22/tcp`, so 80 was published (as 8080, since 80 is privileged) and 22 was
+left with the line that publishes it — on a loopback, an ssh port nobody asked for is noise.
+
+**The re-run (D3) is safe and cheap.** The same command again took **6.1 s**, pulled nothing,
+recreated nothing, and printed the same summary. The same `--name` with `--image wazuh` was
+refused in under a second — *"VM 'p3glpi' is a glpi, not a wazuh"* — which is **before** the
+3.92 GiB that image would have cost.
+
+### Three defects this slice found in itself, by being run
+
+None of these came from the tests. Each came from using the verb, and each now has one.
+
+1. **The summary said the opposite of the contract it had just read.** The note printed *"this
+   image declares no ready check"* for glpi, which declares `ready: http:web:/`. A verb whose
+   whole claim is that it reads the manifest was misreporting the manifest. There are now two
+   sentences, one per case, and a test that fails if an image declaring a check is told it
+   declares none.
+2. **A re-run reported a 755.7 MiB download for an image already in the store.** The store's
+   record of a LAYERED image (ADR-0126 D4) keeps the manifest's digest, and a single-layer one
+   keeps the sha256 of the qcow2 — the first layer's. Comparing only the layer's never matched,
+   so the real path would have fetched the whole image again on every re-run. Both digests are
+   compared now (`in_store`), with a test for each record shape.
+3. **`vm describe` did not show the appliance**, which D1 requires in so many words. It now
+   prints `Appliance: <product>@<digest>` under the disk, which is where the disk came from.
+
+### Two things this slice does not pretend
+
+- **The product is not waited for.** `--wait` is `vm create`'s: it returns when the guest
+  answers. The summary says so in words — *"the guest answered, but the product itself was not
+  checked"* — until P4 lands. Saying "ready" about a first boot still making certificates is the
+  failure this ADR was written against.
+- **The login is printed, never filled in.** The summary says where the password is
+  (`file:`/`generated:` name a path inside the guest) and names a `build-default` as a default
+  **without printing its value**. Filling it in is ADR-0146 (P5).
+
+### A defect this slice found in the phase before it
+
+`docs/cli-stability.md` still said `--with graylog` *"is NOT built"* after the ADR-0124 F5c that
+built it was merged (#1645, two hours earlier). Corrected here, in the same file this phase had to
+touch anyway: a stability document that denies a shipped flag is worse than one that omits it.
+
+### What P3 leaves for P4
+
+The `ready` wait itself, on both backends, and with it the removal of the "not checked" note. The
+contract keys it needs (`ready`, `ready-timeout`) are already read, validated and carried on the
+record — seven of the eleven products declare one.

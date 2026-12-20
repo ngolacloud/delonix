@@ -721,6 +721,24 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::pipeline::PipelineCmd,
     },
+    /// A catalogued appliance, up and ready to use, in one command (ADR-0144).
+    ///
+    /// `delonix appliance --image glpi` resolves the product, preflights the
+    /// host, pulls by digest, boots it through `vm create` and prints the URL
+    /// and the login. It holds no table of products: everything it knows about
+    /// one is read from that image's own manifest (ADR-0145), so a new
+    /// appliance needs a registry push and no new release of this binary.
+    /// `appliance ls` lists what is published. NOT stable: see
+    /// `docs/cli-stability.md`.
+    // `args_conflicts_with_subcommands`: `--image` and the `ls` subcommand are
+    // two different requests, and clap must not try to read both (ADR-0144 A1).
+    #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
+    Appliance {
+        #[command(flatten)]
+        args: cmd::appliance::ApplianceArgs,
+        #[command(subcommand)]
+        action: Option<cmd::appliance::ApplianceCmd>,
+    },
     /// Telemetry: what a `kind: Telemetry` document renders to (ADR-0124).
     ///
     /// The document says what is collected and where it goes; the engine
@@ -2312,6 +2330,7 @@ fn run() -> Result<()> {
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
         Cmd::Pipeline { action } => cmd::pipeline::run(action),
+        Cmd::Appliance { args, action } => cmd::appliance::run(args, action),
         Cmd::Telemetry { action } => cmd::telemetry::run(action),
         Cmd::App { action } => cmd::appdeploy::run(action),
         Cmd::Cluster {
@@ -3062,6 +3081,7 @@ mod cli_stability_classification_tests {
     const NOT_STABLE_GROUPS: &[&str] = &[
         "api-resources",
         "app",
+        "appliance",
         "apply",
         "backup",
         "bucket",
