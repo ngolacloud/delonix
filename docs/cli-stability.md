@@ -566,8 +566,8 @@ networkDefaults:
   them and the step cache entries in `build-cache/` are internal state (read
   with `pipeline status -o json`, never from disk) — their shape may change
   while F4 (the release record) is built.
-* **`appliance`** (`ls`, and the verb itself, ADR-0144 D1–D4) — new group, NOT
-  stable until P4 has been measured on both backends. It resolves a product to
+* **`appliance`** (`ls`, and the verb itself, ADR-0144 D1–D5) — new group, NOT
+  stable until the wait for `ready` has been measured on both backends. It resolves a product to
   the one tag its repository publishes (ADR-0147 D1), preflights the host,
   pulls BY DIGEST and boots it through `vm create`. What IS a contract: the
   grammar (`--image <product>[:<version>|@sha256:…]`), that an explicit flag
@@ -577,9 +577,14 @@ networkDefaults:
   annotation (`<product>@<digest>`) a re-run is judged by. What is NOT: the
   summary's wording and layout, the name the pulled image is registered under
   in the store, and the host port a privileged guest port lands on when the
-  first candidate is taken. The `ready` check itself is NOT yet waited for —
-  `--wait` is `vm create`'s, the GUEST answering, and the summary says so in
-  words until P4 lands.
+  first candidate is taken. The product's own `ready` check IS waited for
+  (ADR-0144 D2.5): what is a contract there is that a run which prints no note
+  waited for the product itself, that a timeout is DX-8503 and exit 124 with
+  the VM left running, and that a check this host cannot prove is reported as
+  such and never as a success. What is NOT: the number of answers the run
+  requires, the gap between them and the 900 s default budget — all three are
+  measurements (ADR-0145 C0), and a better measurement is allowed to move
+  them.
 * **`telemetry`** (`config`, `send`, `up`, `status`, `probe`, `down`, `stack`, ADR-0124 D2) — new group,
   NOT stable. It renders a `kind: Telemetry` document into the configuration of
   one OpenTelemetry Collector (`config`), writes it under

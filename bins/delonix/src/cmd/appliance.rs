@@ -431,9 +431,13 @@ pub(crate) struct Measured {
     /// glpi declares `http:web:/`, and the first draft of this summary told
     /// the reader it declared none.
     pub(crate) declares_ready: bool,
-    /// `true` while the product's own check is not waited for. Phase P4 is
-    /// what makes this `false`.
+    /// `true` when the product's own check was NOT what this run waited for:
+    /// no `ready` key, a check nothing here could prove, or `--no-wait-ready`.
+    /// Phase P4 is what made it stop being always `true`.
     pub(crate) product_unchecked: bool,
+    /// Why a declared check could not be proved from this host, when that is
+    /// what happened. The summary says WHICH of the two it was.
+    pub(crate) unprovable: Option<super::appliance_ready::Unprovable>,
 }
 
 /// The summary's lines. **Pure**, and it leaves a field with nothing to say
@@ -464,13 +468,23 @@ pub(crate) fn summary_lines(m: &Measured) -> Vec<String> {
     if m.product_unchecked {
         out.push(String::new());
         out.push(
-            match m.declares_ready {
-                // The image HAS a check and this slice does not run it yet.
-                // Phase P4 is the one that deletes this line.
-                true => super::po::t(
-                    "note: the guest answered, but the product itself was not checked — waiting for the image's own ready check is not built yet",
+            match (m.declares_ready, &m.unprovable) {
+                // Trap 1 of `appliance_ready`: the publish forwarder answers
+                // on the host side whether or not the guest listens, so a
+                // `tcp:` connect from here is not evidence of anything.
+                (_, Some(super::appliance_ready::Unprovable::TcpThroughForwarder)) => super::po::t(
+                    "note: the guest answered, but the product itself was not checked — this image's check is a tcp connect, which a published port answers whether or not the guest listens",
                 ),
-                false => super::po::t(
+                // Declared, and nothing published leads to the named port.
+                (_, Some(super::appliance_ready::Unprovable::NoHostPath)) => super::po::t(
+                    "note: the guest answered, but the product itself was not checked — this run published no host port for the port its check names",
+                ),
+                // The person asked not to wait. Said as their own choice, so
+                // nobody reads it as the engine having failed at something.
+                (true, None) => super::po::t(
+                    "note: the guest answered, but the product itself was not checked — --no-wait-ready was given",
+                ),
+                (false, None) => super::po::t(
                     "note: the guest answered, but the product itself was not checked — this image declares no ready check",
                 ),
             }
@@ -572,6 +586,14 @@ pub struct ApplianceArgs {
     /// Seconds to wait for the guest to answer (default 120).
     #[arg(long = "boot-timeout", default_value_t = 120)]
     pub boot_timeout: u64,
+    /// Seconds to wait for the PRODUCT's own `ready` check, after the guest
+    /// answers. Default: the image's measured `ready-timeout`, or 900.
+    #[arg(long = "ready-timeout")]
+    pub ready_timeout: Option<u64>,
+    /// Return as soon as the guest answers, without waiting for the product's
+    /// own check. The summary then says the product was not checked.
+    #[arg(long = "no-wait-ready")]
+    pub no_wait_ready: bool,
     /// Throwaway VM: destroy it as soon as it is stopped.
     #[arg(long = "rm")]
     pub rm: bool,
@@ -985,8 +1007,50 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     super::vm::run(create_for(&args, &name, &local, &memory, &backend, &plan))?;
     remember(&name, &r.product, &r.digest)?;
 
-    print_summary(&r, &contract, &name, &plan, &memory, &backend);
+    // Step 5 (D2.5): wait for the PRODUCT, now that the guest has answered.
+    // `--no-wait-ready` collapses to the P3 behaviour, and keeps the note.
+    let ready_plan = match args.no_wait_ready {
+        true => super::appliance_ready::Plan::Skipped,
+        false => super::appliance_ready::plan(
+            contract.ready.as_deref(),
+            plan_port_name(&contract, &plan).zip(plan.url_port),
+        ),
+    };
+    let ready_in = wait_for_ready(
+        &ready_plan,
+        super::appliance_ready::budget(contract.ready_timeout.as_deref(), args.ready_timeout),
+        &name,
+    )?;
+
+    print_summary(
+        &r,
+        &contract,
+        &name,
+        &plan,
+        &memory,
+        &backend,
+        ready_in,
+        &ready_plan,
+    );
     Ok(())
+}
+
+/// The contract's own NAME for the port `publish_plan` published — the first
+/// declared port, which is the one it maps (A3). Returned as the contract
+/// spells it so `ready` can be matched against it by name and not by number:
+/// two products can serve different things on 443.
+fn plan_port_name<'a>(contract: &'a Contract, plan: &Publish) -> Option<&'a str> {
+    plan.url_port?;
+    let ports = contract.ports.as_deref()?;
+    let declared = parse_ports(ports).ok()?;
+    let (name, _, _) = declared.first()?;
+    // `Vec<(String, u16, String)>` is owned by this frame, so the name is
+    // found again in the contract's own string to borrow from it.
+    ports
+        .split(',')
+        .filter_map(|i| i.split_once('='))
+        .map(|(n, _)| n)
+        .find(|n| n == name)
 }
 
 /// The `appliance` annotation an existing VM carries, `None` when there is no
@@ -1218,6 +1282,7 @@ fn print_dry_run(
 }
 
 /// The summary (D2.6). Every line is a fact this run measured.
+#[allow(clippy::too_many_arguments)]
 fn print_summary(
     r: &Resolved,
     contract: &Contract,
@@ -1225,6 +1290,8 @@ fn print_summary(
     plan: &Publish,
     memory: &Option<String>,
     backend: &Option<String>,
+    ready_in: Option<std::time::Duration>,
+    ready_plan: &super::appliance_ready::Plan,
 ) {
     let version = contract.version.clone().unwrap_or_default();
     println!(
@@ -1248,6 +1315,15 @@ fn print_summary(
         backend.clone(),
         Some(format!("{} vCPU", r.image.default_vcpus.unwrap_or(1))),
         memory.clone(),
+        // The time belongs to the shape line (D2.6's example) and only when
+        // there IS one: a run that did not wait for the product says nothing
+        // about how long the product took.
+        ready_in.map(|d| {
+            super::po::tf(
+                "ready in {time}",
+                &[("time", &super::output::fmt_elapsed(d))],
+            )
+        }),
     ]
     .into_iter()
     .flatten()
@@ -1264,9 +1340,110 @@ fn print_summary(
         vm: name.to_string(),
         left: plan.left.clone(),
         declares_ready: contract.ready.is_some(),
-        product_unchecked: true,
+        product_unchecked: ready_in.is_none(),
+        unprovable: match ready_plan {
+            super::appliance_ready::Plan::Unprovable { why, .. } => Some(*why),
+            _ => None,
+        },
     }) {
         println!("{line}");
+    }
+}
+
+/// Waits for the product's own `ready` check (D2.5), and returns how long it
+/// took. `Ok(None)` means the wait was not run at all — the caller turns that
+/// into the summary's note, with the reason it already holds.
+///
+/// A deadline that passes is DX-8503 and exit 124, exactly as `vm create
+/// --wait` does, and the VM is LEFT RUNNING: the usual reason to get here is a
+/// timeout that was too short for this host, and destroying the VM would throw
+/// away the one thing the person needs to look at. The message says so, and
+/// names the console.
+fn wait_for_ready(
+    plan: &super::appliance_ready::Plan,
+    budget: std::time::Duration,
+    vm: &str,
+) -> Result<Option<std::time::Duration>> {
+    use super::appliance_ready as ready;
+    let ready::Plan::Ask { url, port } = plan else {
+        return Ok(None);
+    };
+    // One client for the whole wait, so TLS is set up once. `danger_accept_
+    // invalid_certs`: an appliance on its first boot serves a certificate it
+    // generated for itself, and this check asks "does the product answer",
+    // never "is this certificate trusted" — the same decision the OPNsense,
+    // Proxmox and TrueNAS providers already make, and the connection is to
+    // 127.0.0.1 through a forwarder this run created.
+    let client = reqwest::blocking::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| Error::Runtime {
+            context: "ready check client",
+            message: e.to_string(),
+        })?;
+    let start = std::time::Instant::now();
+    let deadline = start + budget;
+    let frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let tty = super::output::color_enabled();
+    let mut i = 0usize;
+    let mut run = 0u32;
+    loop {
+        let answered = client
+            .get(url)
+            .send()
+            .map(|r| ready::answered(r.status().as_u16()))
+            .unwrap_or(false);
+        run = ready::tally(run, answered);
+        if ready::settled(run) {
+            if tty {
+                eprint!("\r\x1b[K");
+            }
+            return Ok(Some(start.elapsed()));
+        }
+        if std::time::Instant::now() >= deadline {
+            if tty {
+                eprint!("\r\x1b[K");
+            }
+            // The two timeouts read differently on purpose. "Never answered"
+            // and "answered and would not hold" send a person to different
+            // places: the first to the boot, the second to the service's own
+            // log, and telling them apart is the whole reason the run is
+            // counted rather than the answers totalled.
+            let why = match run {
+                0 => super::po::tf(
+                    "vm '{vm}' is running, but {url} never answered within the ready timeout — `delonix vm console {vm}` to watch the first boot",
+                    &[("vm", vm), ("url", url)],
+                ),
+                _ => super::po::tf(
+                    "vm '{vm}' is running and {url} answered, but not steadily enough to call ready — the product is still starting; `delonix vm console {vm}` to watch it",
+                    &[("vm", vm), ("url", url)],
+                ),
+            };
+            return Err(Error::coded(8503, Error::Timeout(why)));
+        }
+        // The gap is slept in slices so the spinner keeps turning: the probe
+        // cadence is the contract's, the frame rate is the reader's, and
+        // tying them together would leave a still spinner for two seconds at
+        // a time.
+        let until = std::time::Instant::now() + ready::STABLE_GAP;
+        while std::time::Instant::now() < until {
+            if tty {
+                eprint!(
+                    "\r\x1b[K{} {}",
+                    frames[i % 10],
+                    super::po::tf(
+                        "waiting for {port} on '{vm}'...",
+                        &[("port", port), ("vm", vm)]
+                    )
+                );
+                use std::io::Write;
+                let _ = std::io::stderr().flush();
+            }
+            i += 1;
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
     }
 }
 
@@ -1592,6 +1769,7 @@ mod tests {
             guest_ip: None,
             declares_ready: true,
             product_unchecked: true,
+            unprovable: None,
         };
         let value_at: Vec<usize> = summary_lines(&m)
             .iter()
@@ -1612,19 +1790,27 @@ mod tests {
         );
     }
 
-    /// The honesty this slice owes P4: `--wait` returns when the GUEST
-    /// answers, and a first boot still making certificates is not ready.
+    /// The honesty this verb owes: when the product was NOT checked, the note
+    /// says WHICH of the four reasons it was. Four separate sentences and not
+    /// one with a hole in it — a person reading "not checked" can do nothing,
+    /// and a person reading "this run published no host port for the port its
+    /// check names" knows to pass `--publish`.
     #[test]
     fn the_summary_says_the_product_was_not_checked_and_which_case_it_is() {
-        let declared = Measured {
+        // Declared, provable, and the person asked not to wait.
+        let asked_not_to = Measured {
             vm: "glpi".into(),
             url: Some("http://127.0.0.1:8080/".into()),
             declares_ready: true,
             product_unchecked: true,
             ..Default::default()
         };
-        let lines = summary_lines(&declared);
+        let lines = summary_lines(&asked_not_to);
         assert!(lines.iter().any(|l| l.contains("not checked")), "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.contains("--no-wait-ready")),
+            "the one reason that is the person's own choice says so: {lines:?}"
+        );
         assert!(
             !lines.iter().any(|l| l.contains("declares no ready check")),
             "an image that DOES declare one must not be told it declares none: {lines:?}"
@@ -1641,6 +1827,60 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("declares no ready check")),
             "and an image that declares none is told exactly that"
+        );
+
+        // Trap 1: the measured OPNsense case. The note must name the reason,
+        // because "not checked" over a `tcp:` check invites the reader to
+        // conclude the check simply has not run yet.
+        let forwarded = Measured {
+            vm: "fw".into(),
+            declares_ready: true,
+            product_unchecked: true,
+            unprovable: Some(super::super::appliance_ready::Unprovable::TcpThroughForwarder),
+            ..Default::default()
+        };
+        assert!(
+            summary_lines(&forwarded)
+                .iter()
+                .any(|l| l.contains("tcp connect")),
+            "the tcp case names itself"
+        );
+
+        let no_path = Measured {
+            vm: "mon".into(),
+            declares_ready: true,
+            product_unchecked: true,
+            unprovable: Some(super::super::appliance_ready::Unprovable::NoHostPath),
+            ..Default::default()
+        };
+        assert!(
+            summary_lines(&no_path)
+                .iter()
+                .any(|l| l.contains("published no host port")),
+            "and so does the unpublished-port case"
+        );
+    }
+
+    /// The other half: a run that DID wait says nothing at all about the
+    /// product not being checked. The note is the one line P4 exists to
+    /// delete, and a stale copy of it would unsay the whole phase.
+    #[test]
+    fn a_run_that_waited_for_the_product_prints_no_note_at_all() {
+        let checked = Measured {
+            vm: "itsm".into(),
+            url: Some("http://127.0.0.1:8080/".into()),
+            declares_ready: true,
+            product_unchecked: false,
+            ..Default::default()
+        };
+        let lines = summary_lines(&checked);
+        assert!(
+            !lines.iter().any(|l| l.contains("not checked")),
+            "a checked product is not announced as unchecked: {lines:?}"
+        );
+        assert!(
+            lines.last().is_some_and(|l| !l.is_empty()),
+            "and no blank line is left dangling where the note used to be: {lines:?}"
         );
     }
 

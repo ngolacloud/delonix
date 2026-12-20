@@ -22935,5 +22935,29 @@ msgstr "um repositório seu"
 msgid "Read a repository of your own instead of the official one"
 msgstr "Lê um repositório seu em vez do oficial"
 
-msgid "note: the guest answered, but the product itself was not checked — waiting for the image's own ready check is not built yet"
-msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — esperar pela verificação de prontidão da própria imagem ainda não está construído"
+msgid "note: the guest answered, but the product itself was not checked — --no-wait-ready was given"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — foi dado --no-wait-ready"
+
+msgid "note: the guest answered, but the product itself was not checked — this image's check is a tcp connect, which a published port answers whether or not the guest listens"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — a verificação desta imagem é uma ligação tcp, a que uma porta do host publicada responde quer o convidado escute quer não"
+
+msgid "note: the guest answered, but the product itself was not checked — this run published no host port for the port its check names"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — esta execução não publicou nenhuma porta do host para a porta que a verificação nomeia"
+
+msgid "ready in {time}"
+msgstr "pronto em {time}"
+
+msgid "vm '{vm}' is running, but {url} never answered within the ready timeout — `delonix vm console {vm}` to watch the first boot"
+msgstr "vm '{vm}' está a correr, mas {url} nunca respondeu dentro do tempo limite de prontidão — `delonix vm console {vm}` para ver o primeiro arranque"
+
+msgid "vm '{vm}' is running and {url} answered, but not steadily enough to call ready — the product is still starting; `delonix vm console {vm}` to watch it"
+msgstr "vm '{vm}' está a correr e {url} respondeu, mas não de forma suficientemente estável para lhe chamar pronto — o produto ainda está a arrancar; `delonix vm console {vm}` para o ver"
+
+msgid "waiting for {port} on '{vm}'..."
+msgstr "à espera de {port} em '{vm}'..."
+
+msgid "Seconds to wait for the PRODUCT's own `ready` check, after the guest answers. Default: the image's measured `ready-timeout`, or 900"
+msgstr "Segundos a esperar pela verificação `ready` do PRÓPRIO produto, depois de o convidado responder. Por omissão: o `ready-timeout` medido da imagem, ou 900"
+
+msgid "Return as soon as the guest answers, without waiting for the product's own check. The summary then says the product was not checked"
+msgstr "Volta assim que o convidado responder, sem esperar pela verificação do próprio produto. O resumo diz então que o produto não foi verificado"

@@ -72,12 +72,28 @@ delonix appliance ls
    the run cannot change what is booted.
 4. **Create,** through the same handler as `vm create`, with the contract's defaults and the
    login seed of ADR-0146 D1.
-5. **Wait for `ready`** (ADR-0145 D2), up to `ready-timeout`, or `--boot-timeout` if given.
-   - The spinner says which step it is on: `booting`, then `waiting for https:web`.
+5. **Wait for `ready`** (ADR-0145 D2), up to `ready-timeout`, or `--ready-timeout` if given.
+   - The spinner says which step it is on: `booting`, then `waiting for web`.
    - A timeout exits 124 with DX-8503, as `vm create --wait` already does, and leaves the VM
      running.
    - An image with no `ready` key gets `vm create --wait`, and the summary says the product
      itself was not checked.
+
+   **The rule for "ready" (decided in P4).** ADR-0145's C0 measurements left this open —
+   "P4 needs a rule for stability" — and they also decide what the rule has to be. Each of the
+   three below answers one measured failure, and each is a constant of its own in
+   `appliance_ready.rs` so that a future measurement can move it with its reason:
+
+   | rule | value | the measurement it answers |
+   |---|---|---|
+   | the answer must HOLD | 3 answers in a row, 2 s apart, any failure resetting the run to zero | wazuh answered 302 on 443 at 217 s and seconds later was not listening — its first boot was still restarting the dashboard (ADR-0145 C0, point 5) |
+   | a `tcp:` check is never an answer | reported as *unprovable*, with the reason | the forwarder accepts on the host side whether or not the guest listens: 443, 80 and 22 all "connected" on an OPNsense still in its firmware (point 3) |
+   | the default budget is the worst case, not the typical one | 900 s when the contract declares no `ready-timeout` | time to ready varies by a factor of 5 or 6 on one host (glpi 63–343 s, wazuh 133–840 s over four runs each) — so a budget written from one run is wrong (point 4) |
+
+   A check the contract declares but this host cannot prove is NOT silently downgraded to a
+   success: the summary names which of the two it was, because "not checked" alone tells a
+   person nothing they can act on, while "this run published no host port for the port its
+   check names" tells them to pass `--publish`.
 6. **Summary.** It prints the URL, the login (ADR-0146) and the next commands. Every line is a
    fact measured in this run. A field with nothing to say is left out, not printed as `-`. The
    output below is illustrative:
@@ -184,7 +200,7 @@ baseline, because the docs gates check commands, not paths.
 | P1 | 0145 C1 | `firmware` in the image keys, and `vm create` obeys it | the pulled OPNsense lands on libvirt by itself, and `--backend cloud-hypervisor` is refused by name — **done 2026-12-19** (ADR-0145 C1) |
 | P2 | 0145 C2–C3 | the `appliance.*` keys, and new revision tags with the measured contract | `vm image describe` of each new tag shows its contract, and the old digests are unchanged — C2 and C3 **done 2026-12-19** (the 11 tags republished with their contract, the old digests deleted, by the owner's choice of ADR-0147) |
 | P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts — **done 2026-12-19** ("Measured 2026-12-19 (P3)" below) |
-| P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running |
+| P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running — **done 2026-12-20** ("Measured 2026-12-20 (P4)" below), measured on glpi (both backends) and on wazuh, which is the product the stability rule was written for: 178 s to ready over `https`, `rc=0` |
 | P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases |
 | P6 | 0144 A4 | `pull:` on `kind: VirtualMachine`, if A4 is accepted | `stack apply` of the `--dry-run -o yaml` output gives the same VM |
 
@@ -201,6 +217,95 @@ P1 is worth shipping alone. It fixes a default that does not boot, whatever happ
 - The verb is only as honest as the contract it reads. ADR-0145 D3 and C4 are what keep the
   contract true, and without them `ready` would be a claim the engine repeats without checking.
 - The VM is a plain VM. There is no second lifecycle to learn, to document, or to keep in step.
+
+## Measured 2026-12-20 (P4)
+
+The wait for the product itself is built. Everything below was run from this host with the debug
+binary, against the published tags, and every number is from a run and not from a table.
+
+### The summary stops saying "not checked"
+
+```
+$ delonix appliance --image glpi --name p4glpi
+glpi 11.0.9 already in the store
+p4glpi   2 vCPU · 4G · ready in 1m33s
+
+  url      http://127.0.0.1:8080/
+  console  delonix vm console p4glpi
+  ssh      delonix vm update p4glpi --publish-add 22:22
+```
+
+`rc=0` in 105 s of wall clock, of which 93 s were the product. The note P3 had to print is GONE,
+and it is gone because the product answered three times in a row and not because the line was
+deleted — the four cases that still print it are the four the summary names by reason.
+
+### Both backends
+
+```
+p4glpi   2 vCPU · 4G · ready in 1m33s              # cloud-hypervisor (the default), rc=0, 105 s
+p4lv     libvirt · 2 vCPU · 4G · ready in 2m43s    # --backend libvirt,        rc=0, 240 s
+```
+
+The same image, the same contract, 93 s against 163 s to ready. Which is inside the factor of 5
+or 6 C0 measured on this host for glpi alone (63–343 s), so the gap is not evidence about the
+backends — it is evidence that a single number for `ready-timeout` could not have been right.
+
+### A timeout too short is exit 124, and the VM is left running
+
+```
+$ delonix appliance --image glpi --name p4curto --ready-timeout 10
+error[DX-8503] timed out: vm 'p4curto' is running, but http://127.0.0.1:8081/ never answered
+  within the ready timeout — `delonix vm console p4curto` to watch the first boot
+rc=124
+$ delonix vm ls
+p4curto  glpi-1bd210e08008  cloud-hypervisor  2  4G  Running  10.200.254.205  Up 19 seconds  127.0.0.1:8081→80/tcp
+```
+
+Which is the contract D2.5 asks for: the VM is the one thing the person needs to look at, so a
+budget that was too short for this host does not take it away from them.
+
+### wazuh, the product this phase's rule was written for
+
+```
+$ delonix appliance --image wazuh --name p4wazuh
+wazuh 4.14.11 3.92 GiB pulled
+p4wazuh   4 vCPU · 8G · ready in 2m58s
+
+  url      https://127.0.0.1:8445/
+  console  delonix vm console p4wazuh
+  api      delonix vm update p4wazuh --publish-add 55000:55000
+  enrol    delonix vm update p4wazuh --publish-add 1515:1515
+  ssh      delonix vm update p4wazuh --publish-add 22:22
+```
+
+`rc=0`. 178 s to ready, inside the 133–840 s C0 measured for it, and the summary arrived only
+after the dashboard answered three times over — which is what the phase was asked for.
+
+Two things only this run could prove. It is **`https`**, so the self-signed certificate a first
+boot generates for itself is exercised for real: the check asks whether the product answers, never
+whether its certificate is trusted, and over a forwarder this run created to `127.0.0.1`. And
+wazuh declares four ports, of which the run publishes one, so the other three are listed as
+`vm update --publish-add` lines rather than silently dropped.
+
+The run took 3706 s end to end, of which the product was 178 s: 3.92 GiB pulled with four resumed
+blobs, then 10m15s applying 45 layers. Worth recording because it is the number a person actually
+waits through on a first pull, and none of it is the `ready` wait this phase added.
+
+### The contract keys, measured across all eleven published tags
+
+| | count | which |
+|---|---|---|
+| declare `ready` | **8 of 11** | all but carbonio, openstack and opnsense |
+| declare `ready-timeout` | **0 of 11** | so every published appliance gets the 900 s default |
+| use `http`/`https` | **8 of 8** | not one published tag uses `tcp:` |
+| name the FIRST declared port | **8 of 8** | which is the one port `publish_plan` publishes (A3) |
+
+The last two rows are worth stating plainly, because they bound what this phase proved at
+runtime. The `tcp:` path and the "no host path" path are the two the summary reports as
+unprovable, and **no published image exercises either**: they are proved by the unit tests of
+`appliance_ready.rs`, not by a run. They exist because ADR-0145 C0 measured the trap, and the
+day a recipe declares `ready: tcp:api` is the day the engine would otherwise have started
+reporting a forwarder's own answer as a product's.
 
 ## Measured 2026-12-19 (P3)
 
@@ -320,4 +425,5 @@ touch anyway: a stability document that denies a shipped flag is worse than one 
 
 The `ready` wait itself, on both backends, and with it the removal of the "not checked" note. The
 contract keys it needs (`ready`, `ready-timeout`) are already read, validated and carried on the
-record — seven of the eleven products declare one.
+record — eight of the eleven products declare a `ready` (measured in P4; this line first said
+seven, and the three without one are carbonio, openstack and opnsense).

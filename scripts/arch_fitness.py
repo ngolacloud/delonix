@@ -492,6 +492,13 @@ CLI_DESTINATION = {
     "vmfile_bootstrap": "delonix-artifact", "vmfile_tree": "delonix-artifact",
     "vmimage": "delonix-artifact", "vmimage_layered": "delonix-artifact",
     "appliance_contract": "delonix-artifact",
+    # `appliance_ready` is the same substance as `appliance_contract`: it reads
+    # ONE key of the image's own contract (`ready`) and turns it into what can
+    # be asked, plus the rule measured in ADR-0145 C0 for when an answer counts.
+    # It touches no VM — the probing itself stays in `cmd/appliance.rs`, which
+    # is where the host is — so it belongs with the contract and not with
+    # compute.
+    "appliance_ready": "delonix-artifact",
     "vmimage_bootarea": "delonix-artifact",
     # `distroless` straddles two consumers — `scaffold` (delonix-cli) reads the
     # registry and the token it substitutes, `util` (delonix-engine) reads the
