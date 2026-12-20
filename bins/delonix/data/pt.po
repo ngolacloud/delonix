@@ -10022,6 +10022,15 @@ msgstr "Vm '{name}': tem `disk` E `build` — uma VM arranca de UM disco. Fica c
 msgid "Vm '{name}': needs `disk` (an existing image) or `build` (produce one from a VMfile)"
 msgstr "Vm '{name}': precisa de `disk` (uma imagem existente) ou de `build` (produzir uma a partir de um VMfile)"
 
+msgid "Vm '{name}': needs `disk` (an image that exists), `build` (produce one from a VMfile) or `pull` (fetch one from a registry)"
+msgstr "Vm '{name}': precisa de `disk` (uma imagem que existe), de `build` (produzir uma a partir de um VMfile) ou de `pull` (puxar uma de um registo)"
+
+msgid "Vm '{name}': {fields} are set together — a VM boots ONE disk. Keep exactly one: `disk` names an image, `build` produces it, `pull` fetches it"
+msgstr "Vm '{name}': {fields} estão definidos ao mesmo tempo — uma VM arranca de UM disco. Fica com exactamente um: o `disk` nomeia uma imagem, o `build` produz uma, o `pull` puxa uma"
+
+msgid "Vm '{name}': the disk source resolved to {source} with nothing declared for it"
+msgstr "Vm '{name}': a fonte do disco resolveu para {source} sem nada declarado para ela"
+
 msgid "Vm '{name}': no VMfile at {path}"
 msgstr "Vm '{name}': não há VMfile em {path}"
 

@@ -2,9 +2,11 @@
 
 - **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation; A2 as amended by
   ADR-0147). Asked by the owner: "`delonix appliance` with `--image`/`--name` already brings up a
-  VM appliance ready to use, an alias to bring up appliances". The verb is not built yet; P0–P2
-  (ADR-0145 C0–C3: the measurement, the firmware key, the run contract on the 11 published tags)
-  are done (2026-12-19).
+  VM appliance ready to use, an alias to bring up appliances". P0–P2 (ADR-0145 C0–C3: the
+  measurement, the firmware key, the run contract on the 11 published tags) are done (2026-12-19),
+  the verb itself since P3 (2026-12-19), the wait for the product since P4 (2026-12-20), and the
+  declarative source of the disk since P6a (2026-12-20). P5's L-a (the login handed in) landed the
+  same day; its L-b…L-d, and P6b (the `--dry-run -o yaml` that prints the document), are open.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0144, measured with 0145 and 0146 (see ADR-0145).
@@ -202,7 +204,8 @@ baseline, because the docs gates check commands, not paths.
 | P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts — **done 2026-12-19** ("Measured 2026-12-19 (P3)" below) |
 | P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running — **done 2026-12-20** ("Measured 2026-12-20 (P4)" below), measured on glpi (both backends) and on wazuh, which is the product the stability rule was written for: 178 s to ready over `https`, `rc=0` |
 | P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases — **L-a done 2026-12-20** (D1, measured on glpi; see ADR-0146 "L-a, as built"); L-b and L-c not built |
-| P6 | 0144 A4 | `pull:` on `kind: VirtualMachine`, if A4 is accepted | `stack apply` of the `--dry-run -o yaml` output gives the same VM |
+| P6a | 0144 A4 | `pull:` on `kind: VirtualMachine` | a document with `pull:` boots the pulled image, and `stack plan` names that disk before anything is fetched — **done 2026-12-20** ("Measured 2026-12-20 (P6a)" below) |
+| P6b | 0144 A4 | `delonix appliance --dry-run -o yaml`, the document the run is equal to | `stack apply` of that output gives the same VM |
 
 P1 is worth shipping alone. It fixes a default that does not boot, whatever happens to the verb.
 
@@ -217,6 +220,60 @@ P1 is worth shipping alone. It fixes a default that does not boot, whatever happ
 - The verb is only as honest as the contract it reads. ADR-0145 D3 and C4 are what keep the
   contract true, and without them `ready` would be a claim the engine repeats without checking.
 - The VM is a plain VM. There is no second lifecycle to learn, to document, or to keep in step.
+
+## Measured 2026-12-20 (P6a)
+
+`kind: VirtualMachine` now answers "where does this disk come from" three ways, and exactly one per
+document: `disk:` names an image that exists, `build:` produces it from a VMfile, and `pull:`
+fetches it from an OCI registry — the reference as a string, which is the shape `kind: Image`
+already has (A4).
+
+What the slice had to get right, and how it is held:
+
+| | |
+|---|---|
+| The plan must not pull | `stack plan` has to name the disk the apply WILL boot, and a plan that fetched two gigabytes to find out would not be a plan. The store name a pull lands under is derived in ONE place (`vmimage::local_name_for`) and used by both sides, so they cannot disagree: `ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` → `delonix-vm-appliances:glpi-11.0.9`. Proved by a test that reads the plan's `disk` field against an EMPTY store and then asserts the store is still empty; and by mutation — `local_name_for` returning the whole reference fails it with `left: "ghcr.io/…"`, `right: "delonix-vm-appliances:…"` |
+| Exactly one source, and the refusal names the right fields | With two sources there was one way to collide and the message could name the pair in advance (`disk` and `build`). With three there are four ways, and that message would name the wrong fields three times out of four. The arithmetic is now a pure function over the eight combinations, and the refusal lists the fields that ARE set. The message is checked by POSITION — the sentence's subject, before the dash — because every field name also appears after it, in the line explaining what each one does: a `contains("build")` over the whole message passes on a document that never mentioned `build` (the pre-existing test asserted `contains("both")`, which passes on a message naming only one field; it now names both) |
+| An apply of an unchanged document fetches nothing | The pull is skipped when the derived name is already in the store, and it checks the qcow2 and not the record: a pull that wrote its metadata and lost the blob leaves a name that resolves and a VM that cannot boot. A tag that MOVED in the registry is therefore not re-fetched — the document pins a digest when that matters, which is what `delonix appliance` already records on the VM |
+
+The English of the collision message was wrong on its first draft: it said "are both set" about up
+to three fields. It says "are set together".
+
+**Measured live**, on this host, against the published glpi tag:
+
+| what | measured |
+|---|---|
+| a document with `pull:` and nothing in the store | `stack apply` rc=0 in **17m25s**: pull 17m20s (48 layers applied in 9m25s, then 5m50s turning the tree into a disk), and `vm ls` shows `p6pull` **Running** on `delonix-vm-appliances_glpi-11.0.9` — the name `local_name_for` derives — with `127.0.0.1:8099→80/tcp` published |
+| a second document from the SAME reference | rc=0 in **7,5s**, with no `pulling` line at all. That is the skip, measured: 17m20s against 7,5s for the same reference |
+| the guest boots that disk | the overlay grows (190 MiB written in the first minutes) and `cloud-hypervisor` is alive on its socket |
+| a first attempt | the pull died mid-blob with `DX-9401 registry error` from ghcr.io, and NOTHING was created — fail-closed. The retry resumed and finished |
+
+Two things measured here that are NOT this slice's, and are recorded rather than fixed:
+
+- **An `apply` of the same document twice is refused when the VM publishes a port.** The second
+  `stack apply -f` of the very document the first one applied fails with
+  `DX-1000 … port 8099/tcp is already in use on the host by slirp4netns — not a delonix container
+  or VM`. It is held by the forwarder of the VM that document owns, and the message says it is not
+  a delonix VM when it is exactly that. Nothing in this slice touches the port check (ADR-0130);
+  the slice only made it easy to hit, because a `pull:` document is the first one that is worth
+  applying twice.
+- **The published port did not answer within 15 minutes**, host side (`127.0.0.1:8099`) or guest
+  side (`10.200.254.114:80`), on a VM the engine reports as `Running` and whose overlay keeps
+  growing. The forwarder itself is up — `ss -tlnp` shows `slirp4netns` listening on 8099 — so the
+  host-to-forwarder half exists and what is missing is the guest serving on 80. That forwarder
+  surviving is itself a measurement another finding asked for: this `apply` ran inside a
+  `systemd-run --user` unit, and the published port was still held minutes later — where two VMs
+  created from inside a tool call that then ended had no listener on the host at all. Measured with
+  `delonix appliance` in P4, the same product answered in 1m33s. **The cause is not measured**:
+  the two paths differ in how the port is published (`--publish` against `ports:`) and possibly in
+  the seed, and naming one of those as the reason without measuring it is the kind of guess this
+  ADR exists to stop.
+
+**Not in this slice, and why it is a phase of its own (P6b):** the `--dry-run -o yaml` that prints
+the document a run is equal to. The verb's own `--verify <key>` has no declarative form — a path to
+a key file is per-machine state, the very thing `kind: Image`'s `pullSecret` exists to avoid — so a
+document cannot yet be the equal of every run, and saying it could is the kind of claim this ADR
+was written against.
 
 ## Measured 2026-12-20 (P4)
 

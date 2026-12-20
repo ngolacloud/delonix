@@ -2954,6 +2954,21 @@ impl VmImage {
     }
 }
 
+/// The store name a `pull` of `source` lands under, when the caller names
+/// none: the reference's last path segment, tag and all
+/// (`ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` →
+/// `delonix-vm-appliances:glpi-11.0.9`).
+///
+/// ONE function, because two callers have to agree on it: [`cmd_pull`] creates
+/// the image under this name, and a `kind: VirtualMachine` with `pull:`
+/// (ADR-0144 A4) has to say which disk it WILL boot before anything is pulled
+/// — a plan never pulls. Two copies of this rule would make the plan name one
+/// disk and the apply create another, and the plan would report a change on
+/// every run.
+pub(crate) fn local_name_for(source: &str) -> String {
+    source.rsplit('/').next().unwrap_or(source).to_string()
+}
+
 pub(crate) fn cmd_pull(
     store: &VmImageStore,
     source: &str,
@@ -2968,7 +2983,7 @@ pub(crate) fn cmd_pull(
     // line it replaces carried the whole source reference, wrapped on an
     // ordinary terminal, and stacked a new row on every repaint. Draws only
     // on a tty, throttled by the renderer (see `output::PullRenderer`).
-    let name = name.unwrap_or_else(|| source.rsplit('/').next().unwrap_or(source).to_string());
+    let name = name.unwrap_or_else(|| local_name_for(source));
     // The manifest decides the format (ADR-0126 D4): a v2 config is a layered
     // image, assembled here; anything else is the single disk. Everything
     // after this reads the manifest read now, pinned by its digest.
@@ -7936,6 +7951,29 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The store name a `pull` derives, in the three shapes a reference comes
+    /// in. Written down because a second caller now depends on it: a
+    /// `kind: VirtualMachine` with `pull:` names this disk in its plan before
+    /// anything is fetched (ADR-0144 A4).
+    ///
+    /// A digest-pinned reference keeps the digest IN the name — this is what
+    /// `vm image pull` has always done with it, not something this slice
+    /// chose, and it is why a document that pins one reads
+    /// `delonix-vm-appliances@sha256:…` in `vm image ls`.
+    #[test]
+    fn the_store_name_a_pull_derives_from_a_reference() {
+        let n = super::local_name_for;
+        assert_eq!(
+            n("ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9"),
+            "delonix-vm-appliances:glpi-11.0.9"
+        );
+        assert_eq!(
+            n("ghcr.io/ngolacloud/delonix-vm-appliances@sha256:cb5ceec9a229"),
+            "delonix-vm-appliances@sha256:cb5ceec9a229"
+        );
+        // No path at all: the reference IS the name.
+        assert_eq!(n("glpi:11.0.9"), "glpi:11.0.9");
+    }
 
     /// Splits the unit into `(section, key, value)`, so a directive's SECTION
     /// can be asserted and not only its presence.
