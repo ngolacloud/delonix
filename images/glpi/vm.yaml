@@ -13,14 +13,17 @@ images:
   glpi:
     tag: "glpi-11.0.9"
     # The run contract (ADR-0145 D2), each key measured on both backends in
-    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
-    # measured (ADR-0144 P4 and P5).
+    # ADR-0145 C0 (2026-12-19). No ready-timeout until one is measured (ADR-0144
+    # P4). `login` measured with ADR-0146 L-a (2026-12-20): glpi-first-boot reads
+    # the password `delonix appliance` hands in at this path, and deletes it.
+    # The published tag carries it once publish-contract.py is run again.
     contract:
       product: glpi
       version: "11.0.9"
       title: "GLPI — asset inventory and ITSM"
       ports: web=80/tcp,ssh=22/tcp
       ready: "http:web:/"
+      login: "user=glpi;password=file:/etc/delonix/admin-password"
       management: dhcp
     build:
       file: Vmfile

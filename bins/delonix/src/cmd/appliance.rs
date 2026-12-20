@@ -16,8 +16,11 @@
 //! about a first boot still making certificates is the exact failure ADR-0144
 //! was written against, so this slice does not say it.
 //!
-//! The login is printed as the contract states it, and nothing is filled in or
-//! read out of the guest — that is ADR-0146 (P5).
+//! The login (ADR-0146, P5): an image whose `login` is `password=file:` gets
+//! a password made here (or read from `--admin-password-file`), kept in the
+//! `kind: Secret` `<vm>-admin` and handed in through the seed
+//! ([`super::appliance_login`]). The other two sources are printed as the
+//! contract states them; nothing is read out of the guest.
 
 use delonix_model::{Error, Result};
 
@@ -495,29 +498,42 @@ pub(crate) fn summary_lines(m: &Measured) -> Vec<String> {
 }
 
 /// How the contract's `login` reads in the summary. The password is NEVER
-/// printed, only where it is: `file:/…` and `generated:/…` name a path inside
-/// the guest, and a `build-default` is the one case where the value IS the
-/// secret, so it is named as a default rather than shown (ADR-0146).
-pub(crate) fn login_line(login: &str) -> Option<String> {
-    let (user, password) = login.split_once(';')?;
-    let user = user.strip_prefix("user=")?;
-    let (kind, value) = password.strip_prefix("password=")?.split_once(':')?;
+/// printed, only where it is (ADR-0146).
+///
+/// `recorded` is the VM record's `credentials:`. When it names a secret, that
+/// is the answer, whatever the contract says: the verb handed that password in
+/// (D1), and `vm ls --credentials --reveal` prints it. A `file:` login with
+/// nothing recorded is a VM this engine did not give one to — created before
+/// P5, or by `vm create` — and the summary says so instead of pointing at a
+/// path the image deletes once it has read it.
+pub(crate) fn login_line(
+    login: &str,
+    recorded: Option<&delonix_compute::credentials::CredentialsSpec>,
+) -> Option<String> {
+    use super::appliance_login::{parse, Source};
+    let l = parse(login)?;
+    if let Some(secret) = recorded.and_then(|c| c.password.as_ref()) {
+        let user = recorded.and_then(|c| c.user.as_deref()).unwrap_or(&l.user);
+        return Some(super::po::tf(
+            "{user}  (secret {secret})  delonix vm ls --credentials --reveal",
+            &[("user", user), ("secret", &secret.secret)],
+        ));
+    }
     // Through the catalogue, one key per sentence: these are sentences, not
     // labels, and a sentence assembled in Rust can never be translated.
-    Some(match kind {
-        "file" => super::po::tf(
-            "{user}  (password in {path} on the guest)",
-            &[("user", user), ("path", value)],
+    Some(match l.source {
+        Source::File(_) => super::po::tf(
+            "{user}  (this engine handed this VM no password: it holds none for it)",
+            &[("user", &l.user)],
         ),
-        "generated" => super::po::tf(
+        Source::Generated(path) => super::po::tf(
             "{user}  (made on first boot, in {path} on the guest)",
-            &[("user", user), ("path", value)],
+            &[("user", &l.user), ("path", &path)],
         ),
-        "build-default" => super::po::tf(
+        Source::BuildDefault(_) => super::po::tf(
             "{user}  (a build default, the same on every VM of this image)",
-            &[("user", user)],
+            &[("user", &l.user)],
         ),
-        _ => return None,
     })
 }
 
@@ -597,6 +613,11 @@ pub struct ApplianceArgs {
     /// Throwaway VM: destroy it as soon as it is stopped.
     #[arg(long = "rm")]
     pub rm: bool,
+    /// Hand the image this admin password, read from a file and never from the
+    /// command line, instead of one made for the VM. Only for an image that
+    /// reads one (its login is `password=file:`).
+    #[arg(long = "admin-password-file", value_name = "FILE")]
+    pub admin_password_file: Option<std::path::PathBuf>,
 }
 
 pub fn run(args: ApplianceArgs, action: Option<ApplianceCmd>) -> Result<()> {
@@ -928,12 +949,13 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     // another product is a refusal, and refusing it after a 2 GiB download
     // would be the same insult the preflight exists to avoid (D3).
     let existing = recorded_appliance(&name)?;
-    match rerun(existing.as_deref(), &r.product, &r.digest) {
+    let rerun_is = rerun(existing.as_deref(), &r.product, &r.digest);
+    match &rerun_is {
         Rerun::OtherProduct { was } => {
             return Err(Error::Invalid(super::po::tf(
                 "VM '{name}' is a {was}, not a {product} — give this one another --name, or \
                  remove it with `delonix vm rm {name}`",
-                &[("name", &name), ("was", &was), ("product", &r.product)],
+                &[("name", &name), ("was", was), ("product", &r.product)],
             )))
         }
         Rerun::OtherDigest { was } => eprintln!(
@@ -941,7 +963,7 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
             super::po::tf(
                 "VM '{name}' was created from another build of {product} ({was}) and keeps its \
                  own disk: this run does not upgrade it",
-                &[("name", &name), ("product", &r.product), ("was", &was)],
+                &[("name", &name), ("product", &r.product), ("was", was)],
             )
         ),
         Rerun::Same | Rerun::Create => {}
@@ -979,8 +1001,30 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     // print it and so a held port is refused with nothing downloaded (D2.2).
     let plan = publish_for(&args, contract.ports.as_deref(), &name)?;
 
+    // The login (ADR-0146 D1), decided before the pull for the same reason: a
+    // file that is refused, or a secret of that name that is someone else's,
+    // costs no download. Only for a VM about to be CREATED — one that exists
+    // was given its login on its own first boot, and keeps it.
+    let delivery = match rerun_is {
+        Rerun::Create => super::appliance_login::plan(
+            contract.login.as_deref(),
+            &name,
+            args.admin_password_file.as_deref(),
+        )?,
+        _ if args.admin_password_file.is_some() => {
+            return Err(Error::Invalid(super::po::tf(
+                "--admin-password-file: VM '{name}' already exists and keeps the login its first boot set — to change it, change it in the product",
+                &[("name", &name)],
+            )))
+        }
+        _ => None,
+    };
+
     if args.dry_run {
-        print_dry_run(&r, &args, &name, &memory, &backend, &plan, &findings);
+        let seed = delivery
+            .as_ref()
+            .map(|_| std::path::PathBuf::from("<the login seed>"));
+        print_dry_run(&r, &args, &name, &memory, &backend, &plan, &findings, seed);
         return Ok(());
     }
 
@@ -1004,7 +1048,12 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     // Step 4: create, through `vm create`'s own handler. Everything the
     // contract decided is passed as the flags a person would have written, so
     // there is one creation path and not two.
-    super::vm::run(create_for(&args, &name, &local, &memory, &backend, &plan))?;
+    match &delivery {
+        None => super::vm::run(create_for(
+            &args, &name, &local, &memory, &backend, &plan, None,
+        ))?,
+        Some(d) => create_with_login(&args, &name, &local, &memory, &backend, &plan, d)?,
+    }
     remember(&name, &r.product, &r.digest)?;
 
     // Step 5 (D2.5): wait for the PRODUCT, now that the guest has answered.
@@ -1051,6 +1100,48 @@ fn plan_port_name<'a>(contract: &'a Contract, plan: &Publish) -> Option<&'a str>
         .filter_map(|i| i.split_once('='))
         .map(|(n, _)| n)
         .find(|n| n == name)
+}
+
+/// Creates the VM with its login handed in (ADR-0146 D1): the secret first,
+/// then the create with the seed that carries the file, then the reference on
+/// the record. A create that fails takes the secret with it — a password for a
+/// VM that does not exist is one nobody can use — and the document, which
+/// holds the password in clear, is removed whatever happens.
+#[allow(clippy::too_many_arguments)]
+fn create_with_login(
+    args: &ApplianceArgs,
+    name: &str,
+    local: &str,
+    memory: &Option<String>,
+    backend: &Option<String>,
+    plan: &Publish,
+    d: &super::appliance_login::Delivery,
+) -> Result<()> {
+    let keys = args
+        .ssh_keys
+        .iter()
+        .map(|k| super::vm::resolve_ssh_key(k))
+        .collect::<Result<Vec<_>>>()?;
+    let doc = super::appliance_login::user_data(name, &keys, d)?;
+    super::appliance_login::keep(d, name)?;
+    let created = super::appliance_login::write_user_data(name, &doc).and_then(|seed| {
+        let out = super::vm::run(create_for(
+            args,
+            name,
+            local,
+            memory,
+            backend,
+            plan,
+            Some(seed.clone()),
+        ));
+        let _ = std::fs::remove_file(&seed);
+        out
+    });
+    if let Err(e) = created {
+        super::appliance_login::forget(d);
+        return Err(e);
+    }
+    super::appliance_login::record(name, &super::appliance_login::credentials(d))
 }
 
 /// The `appliance` annotation an existing VM carries, `None` when there is no
@@ -1138,6 +1229,7 @@ fn create_for(
     memory: &Option<String>,
     backend: &Option<String>,
     plan: &Publish,
+    user_data: Option<std::path::PathBuf>,
 ) -> super::vm::VmCmd {
     super::vm::VmCmd::Create {
         name: name.to_string(),
@@ -1155,7 +1247,7 @@ fn create_for(
         seed: None,
         hostname: None,
         ssh_keys: args.ssh_keys.clone(),
-        user_data: None,
+        user_data,
         restart_policy: None,
         hugepages: false,
         cpu_affinity: None,
@@ -1194,6 +1286,7 @@ fn create_line(c: &super::vm::VmCmd) -> String {
         backend,
         publish,
         boot_timeout,
+        user_data,
         ..
     } = c
     else {
@@ -1215,12 +1308,16 @@ fn create_line(c: &super::vm::VmCmd) -> String {
     for p in publish {
         out.push_str(&format!(" --publish {p}"));
     }
+    if let Some(u) = user_data {
+        out.push_str(&format!(" --user-data {}", u.display()));
+    }
     out.push_str(&format!(" --wait --boot-timeout {boot_timeout}"));
     out
 }
 
 /// `--dry-run` (D3): the resolved digest, the preflight's numbers, and the
 /// `vm create` the run would amount to. Pulls nothing, creates nothing.
+#[allow(clippy::too_many_arguments)]
 fn print_dry_run(
     r: &Resolved,
     args: &ApplianceArgs,
@@ -1229,6 +1326,7 @@ fn print_dry_run(
     backend: &Option<String>,
     plan: &Publish,
     findings: &[Finding],
+    seed: Option<std::path::PathBuf>,
 ) {
     println!("{}", r.pinned);
     match r.download {
@@ -1276,7 +1374,8 @@ fn print_dry_run(
             r.local.as_deref().unwrap_or("<the pulled image>"),
             memory,
             backend,
-            plan
+            plan,
+            seed,
         ))
     );
 }
@@ -1336,7 +1435,10 @@ fn print_summary(
             .url_port
             .and_then(|p| url_for(contract.ready.as_deref(), p)),
         guest_ip: guest_address(name),
-        login: contract.login.as_deref().and_then(login_line),
+        login: contract
+            .login
+            .as_deref()
+            .and_then(|l| login_line(l, super::appliance_login::recorded(name).as_ref())),
         vm: name.to_string(),
         left: plan.left.clone(),
         declares_ready: contract.ready.is_some(),
@@ -1929,14 +2031,57 @@ mod tests {
     /// The password is never printed, only where it is (ADR-0146).
     #[test]
     fn the_login_line_says_where_the_password_is_and_never_what_it_is() {
-        let line = login_line("user=admin;password=file:/etc/delonix/admin-password").unwrap();
-        assert!(line.contains("admin") && line.contains("/etc/delonix/admin-password"));
-        let made = login_line("user=wazuh;password=generated:/root/wazuh-passwords.txt").unwrap();
+        let file = "user=admin;password=file:/etc/delonix/admin-password";
+        // Nothing recorded: the engine says it holds nothing, and does not
+        // point at a path the image deletes once it has read it.
+        let none = login_line(file, None).unwrap();
+        assert!(none.starts_with("admin  ("), "{none}");
+        assert!(!none.contains("/etc/delonix"), "{none}");
+        let made = login_line(
+            "user=wazuh;password=generated:/root/wazuh-passwords.txt",
+            None,
+        )
+        .unwrap();
         assert!(made.contains("first boot"), "{made}");
-        let built = login_line("user=root;password=build-default:opnsense").unwrap();
+        let built = login_line("user=root;password=build-default:opnsense", None).unwrap();
         assert!(
             !built.contains("opnsense"),
             "a build default is named as one, never shown: {built}"
+        );
+        assert_eq!(login_line("admin:secret", None), None);
+    }
+
+    /// D1 handed a password in: the line names the user, then the secret, then
+    /// the command that prints it — in that order, by position (ADR-0144 D2.6's
+    /// example line).
+    #[test]
+    fn a_login_handed_in_points_at_its_secret_and_the_command_that_reveals_it() {
+        use delonix_compute::credentials::{CredentialsSpec, SecretKeyRef};
+        let rec = CredentialsSpec {
+            user: Some("glpi".into()),
+            password: Some(SecretKeyRef {
+                secret: "itsm-admin".into(),
+                key: "password".into(),
+            }),
+            note: None,
+        };
+        let line = login_line(
+            "user=glpi;password=file:/etc/delonix/admin-password",
+            Some(&rec),
+        )
+        .unwrap();
+        let at = |needle: &str| {
+            line.find(needle)
+                .unwrap_or_else(|| panic!("{needle}: {line}"))
+        };
+        assert!(line.starts_with("glpi  "), "{line}");
+        assert!(
+            at("(secret itsm-admin)") < at("delonix vm ls --credentials --reveal"),
+            "{line}"
+        );
+        assert!(
+            line.ends_with("delonix vm ls --credentials --reveal"),
+            "{line}"
         );
     }
 }

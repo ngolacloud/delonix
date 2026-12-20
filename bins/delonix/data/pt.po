@@ -22845,8 +22845,41 @@ msgstr "não foi possível chegar ao registo: esta é a compilação que o armaz
 msgid "note: the guest answered, but the product itself was not checked — this image declares no ready check"
 msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — esta imagem não declara nenhuma verificação de prontidão"
 
-msgid "{user}  (password in {path} on the guest)"
-msgstr "{user}  (palavra-passe em {path} no convidado)"
+msgid "{user}  (secret {secret})  delonix vm ls --credentials --reveal"
+msgstr "{user}  (segredo {secret})  delonix vm ls --credentials --reveal"
+
+msgid "{user}  (this engine handed this VM no password: it holds none for it)"
+msgstr "{user}  (este motor não entregou palavra-passe nenhuma a esta VM: não guarda nenhuma para ela)"
+
+msgid "--admin-password-file {path}: {err}"
+msgstr "--admin-password-file {path}: {err}"
+
+msgid "--admin-password-file {path}: the password has {n} characters, and the images that take one refuse fewer than 12 on their first boot"
+msgstr "--admin-password-file {path}: a palavra-passe tem {n} caracteres, e as imagens que aceitam uma recusam menos de 12 no primeiro arranque"
+
+msgid "--admin-password-file {path}: the password is longer than 256 characters"
+msgstr "--admin-password-file {path}: a palavra-passe tem mais de 256 caracteres"
+
+msgid "--admin-password-file {path}: the password has a control character"
+msgstr "--admin-password-file {path}: a palavra-passe tem um carácter de controlo"
+
+msgid "--admin-password-file {path}: the file has more than one line, and a password is one"
+msgstr "--admin-password-file {path}: o ficheiro tem mais de uma linha, e uma palavra-passe é uma só"
+
+msgid "--admin-password-file: this image does not read an admin password from a file (its login is not `password=file:`), so there is nowhere to hand one in"
+msgstr "--admin-password-file: esta imagem não lê a palavra-passe de administração de um ficheiro (o login dela não é `password=file:`), por isso não há onde a entregar"
+
+msgid "the VM name '{vm}' is too long to keep its login in a secret named '{secret}' (at most 64 characters) — give a shorter --name"
+msgstr "o nome da VM '{vm}' é longo demais para guardar o login num segredo chamado '{secret}' (no máximo 64 caracteres) — dá um --name mais curto"
+
+msgid "a secret named '{secret}' already exists and was not made by `delonix appliance` for this VM — give this VM another --name, or remove it with `delonix secret rm {secret}`"
+msgstr "já existe um segredo chamado '{secret}' e não foi o `delonix appliance` que o fez para esta VM — dá outro --name a esta VM, ou remove-o com `delonix secret rm {secret}`"
+
+msgid "--admin-password-file: VM '{name}' already exists and keeps the login its first boot set — to change it, change it in the product"
+msgstr "--admin-password-file: a VM '{name}' já existe e mantém o login que o primeiro arranque definiu — para o mudar, muda-o no produto"
+
+msgid "Hand the image this admin password, read from a file and never from the command line, instead of one made for the VM. Only for an image that reads one (its login is `password=file:`)"
+msgstr "Entrega à imagem esta palavra-passe de administração, lida de um ficheiro e nunca da linha de comandos, em vez de uma feita para a VM. Só para uma imagem que a lê (o login dela é `password=file:`)"
 
 msgid "{user}  (made on first boot, in {path} on the guest)"
 msgstr "{user}  (feita no primeiro arranque, em {path} no convidado)"

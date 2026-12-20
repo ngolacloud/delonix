@@ -7294,7 +7294,7 @@ fn describe_one(
 // ---------------------------------------------------------------------------
 
 /// Resolve a `--ssh-key` entry: literal, or `@path` to read from a file.
-fn resolve_ssh_key(spec: &str) -> Result<String> {
+pub(crate) fn resolve_ssh_key(spec: &str) -> Result<String> {
     match spec.strip_prefix('@') {
         Some(path) => std::fs::read_to_string(path)
             .map(|s| s.trim().to_string())

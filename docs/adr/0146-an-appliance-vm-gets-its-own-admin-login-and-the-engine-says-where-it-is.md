@@ -1,7 +1,9 @@
 # ADR-0146: An appliance VM gets its own admin login, and the engine says where it is
 
-- **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation). Nothing is
-  built.
+- **Status:** **Accepted** (2026-12-16, by the owner, with every recommendation). **L-a built
+  2026-12-20** (D1: `delonix appliance` makes the password, keeps it in `<vm>-admin`, records
+  `credentials:` and hands the file in through the seed; measured on glpi, see "L-a, as built").
+  L-b, L-c and L-d are not built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0146, measured with 0144 and 0145 (see ADR-0145).
@@ -117,6 +119,69 @@ The owner accepted every recommendation below:
 | L-b | D2 for wazuh and carbonio | the summary prints the `vm ssh` command, and that command prints a password that logs in |
 | L-c | D3 for the build-default appliances | the summary's login line carries `(vendor default — change it)`, checked by its position on the line, not by a substring |
 | L-d | glpi and monitoring move from D3 to D1, together with ADR-0138 M3 and M4 | as L-a, for each of them |
+
+## L-a, as built (2026-12-20)
+
+**What the verb does.** For an image whose `login` is `password=file:<path>`, and only when the
+VM is about to be created (a VM that exists keeps the login its own first boot set):
+
+1. 24 characters of `[A-Za-z0-9]` from `/dev/urandom` (rejection sampling, so no letter is
+   likelier than another), or the file `--admin-password-file` names. A given password keeps
+   everything but one trailing newline, and is refused below 12 characters, above 256, with a
+   control character or with a second line. The 12 is not product knowledge: every image that
+   takes a password today (glpi, monitoring, freepbx) refuses fewer on its first boot, inside the
+   guest, where the person running the verb never reads the log.
+2. `kind: Secret` `<vm>-admin`, keys `password` and `appliance_vm=<vm>`. The second key is how a
+   re-create after `vm rm` tells its own leftover secret (replaced) from a person's secret that
+   happens to have the name (refused, with `--name` and `secret rm` as the two ways out). The
+   refusal comes before the pull, so a taken name costs no download.
+3. `credentials:` on the VM record, the reference only (`appliance_login.rs`).
+4. The file, through the seed `vm create --user-data` builds. The document is the engine's own
+   seed (`build_user_data_with_files`, the same function as the engine's), so the account, the
+   SSH keys and the console's autologin are what they always were, plus one line.
+
+A create that fails removes the secret again, and the user-data document, which holds the
+password in clear, is removed whatever happens.
+
+**One departure from the text of D1: the file is written from `bootcmd`, not `write_files`.** A
+`write_files` list in user-data replaces the one an image bakes in `/etc/cloud/cloud.cfg.d`
+whole, the trap measured on 2026-12-15 for `runcmd` (the engine's seed claims `bootcmd` and
+nothing else for that reason). `bootcmd` runs on every boot, so the line writes the file only
+when its stamp under `/var/lib/delonix/seed-files/` is absent: a first-boot unit that deletes the
+file after reading it does not get it back on the next boot. The password stays inside one
+single-quoted word handed to `printf`, a shell builtin, so it is never the argv of a process.
+
+**Measured on 2026-12-20**, two VMs from the published glpi build
+(`sha256:1bd210e08008…`), with `login: user=glpi;password=file:/etc/delonix/admin-password` added
+to the local copy of its contract (the published tag does not carry the key yet):
+
+- `vm ls --credentials` printed `glpi  (secret p5a-one-admin)` and `glpi  (secret
+  p5a-two-admin)`; `--reveal` gave two different 24-character passwords; `vm describe` printed
+  neither.
+- In the guest, `/etc/delonix/admin-password` was `root:root`, mode 600, 25 bytes, and its
+  sha256 was the secret's. `cloud-init.log` ran `config-bootcmd` with SUCCESS, and the stamp was
+  there.
+- `glpi-first-boot` logged `admin password set (given at creation)` and deleted the file.
+- **The web login**, through GLPI's own form with its CSRF token, run inside each guest against
+  `127.0.0.1` with the password on stdin. On each of the two VMs, its own revealed password gave
+  `302` to `/front/central.php` and the other VM's password gave `400`; a made-up one gave `400`,
+  and the right one again gave `302`, so the `400` is the refusal and not a second request going
+  wrong.
+- **Two things this measurement found that are not this phase's.** The host was saturated
+  (`/proc/pressure/io` full avg300 22.5 %, load 19–26 on 22 cores), and the first try of one VM
+  hit `glpi-first-boot`'s own `TimeoutStartSec=1800` with 13.5 s of CPU used; re-created half an
+  hour later it finished in about 5 minutes. The first boot is bounded by the disk, and 1800 s is
+  not enough on a busy one. And `glpi-first-boot.service` and
+  `monitoring-first-boot.service` are ordered after their databases but not after
+  `cloud-init.service`, unlike freepbx's unit: they find the file because cloud-init's network
+  stage happens to finish first, not because anything orders it.
+
+**What L-a did not do.** The Context table above is out of date for glpi and monitoring: since
+ADR-0147 T3 and T4 both read `/etc/delonix/admin-password` (they are D1 images, and the glpi recipe
+now declares `login`). freepbx is not a published appliance, and `delonix-freepbx-first-boot`
+still reads only `/etc/delonix/freepbx-admin-password`, so L1's "reads the new path first" is
+not built. No published tag carries `login` until `scripts/appliances/publish-contract.py` is run
+again, which is the owner's act, as it was for ADR-0145 C3.
 
 ## Consequences
 
