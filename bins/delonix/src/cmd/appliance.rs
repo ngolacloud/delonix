@@ -506,9 +506,14 @@ pub(crate) fn summary_lines(m: &Measured) -> Vec<String> {
 /// nothing recorded is a VM this engine did not give one to — created before
 /// P5, or by `vm create` — and the summary says so instead of pointing at a
 /// path the image deletes once it has read it.
+///
+/// A `generated:` login (D2) is the appliance's own, made on the VM: the line
+/// names where, then the command that prints it — the engine never holds it,
+/// so there is no secret to point at instead.
 pub(crate) fn login_line(
     login: &str,
     recorded: Option<&delonix_compute::credentials::CredentialsSpec>,
+    vm: &str,
 ) -> Option<String> {
     use super::appliance_login::{parse, Source};
     let l = parse(login)?;
@@ -527,8 +532,15 @@ pub(crate) fn login_line(
             &[("user", &l.user)],
         ),
         Source::Generated(path) => super::po::tf(
-            "{user}  (made on first boot, in {path} on the guest)",
-            &[("user", &l.user), ("path", &path)],
+            "{user}  (made on the VM, in {path})  {command}",
+            &[
+                ("user", &l.user),
+                ("path", &path),
+                (
+                    "command",
+                    &super::appliance_login::reveal_command(vm, &path),
+                ),
+            ],
         ),
         Source::BuildDefault(_) => super::po::tf(
             "{user}  (a build default, the same on every VM of this image)",
@@ -1049,9 +1061,19 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     // contract decided is passed as the flags a person would have written, so
     // there is one creation path and not two.
     match &delivery {
-        None => super::vm::run(create_for(
-            &args, &name, &local, &memory, &backend, &plan, None,
-        ))?,
+        None => {
+            super::vm::run(create_for(
+                &args, &name, &local, &memory, &backend, &plan, None,
+            ))?;
+            // D2: the record says whose login it is and where the appliance
+            // keeps it. Only on a create, as D1: a VM that existed keeps the
+            // record its own creation wrote.
+            if rerun_is == Rerun::Create {
+                if let Some(c) = super::appliance_login::pointer(contract.login.as_deref()) {
+                    super::appliance_login::record(&name, &c)?;
+                }
+            }
+        }
         Some(d) => create_with_login(&args, &name, &local, &memory, &backend, &plan, d)?,
     }
     remember(&name, &r.product, &r.digest)?;
@@ -1438,7 +1460,7 @@ fn print_summary(
         login: contract
             .login
             .as_deref()
-            .and_then(|l| login_line(l, super::appliance_login::recorded(name).as_ref())),
+            .and_then(|l| login_line(l, super::appliance_login::recorded(name).as_ref(), name)),
         vm: name.to_string(),
         left: plan.left.clone(),
         declares_ready: contract.ready.is_some(),
@@ -2034,21 +2056,15 @@ mod tests {
         let file = "user=admin;password=file:/etc/delonix/admin-password";
         // Nothing recorded: the engine says it holds nothing, and does not
         // point at a path the image deletes once it has read it.
-        let none = login_line(file, None).unwrap();
+        let none = login_line(file, None, "itsm").unwrap();
         assert!(none.starts_with("admin  ("), "{none}");
         assert!(!none.contains("/etc/delonix"), "{none}");
-        let made = login_line(
-            "user=wazuh;password=generated:/root/wazuh-passwords.txt",
-            None,
-        )
-        .unwrap();
-        assert!(made.contains("first boot"), "{made}");
-        let built = login_line("user=root;password=build-default:opnsense", None).unwrap();
+        let built = login_line("user=root;password=build-default:opnsense", None, "fw").unwrap();
         assert!(
             !built.contains("opnsense"),
             "a build default is named as one, never shown: {built}"
         );
-        assert_eq!(login_line("admin:secret", None), None);
+        assert_eq!(login_line("admin:secret", None, "x"), None);
     }
 
     /// D1 handed a password in: the line names the user, then the secret, then
@@ -2068,6 +2084,7 @@ mod tests {
         let line = login_line(
             "user=glpi;password=file:/etc/delonix/admin-password",
             Some(&rec),
+            "itsm",
         )
         .unwrap();
         let at = |needle: &str| {
@@ -2083,5 +2100,37 @@ mod tests {
             line.ends_with("delonix vm ls --credentials --reveal"),
             "{line}"
         );
+    }
+
+    /// D2 (ADR-0146 L-b): the appliance made the password, so the line names
+    /// the user, then where it is, then the command that prints it — that
+    /// order, by position, and the command for THIS VM. The record's note
+    /// (no password) changes nothing: there is no secret to point at.
+    #[test]
+    fn a_login_the_appliance_made_points_at_the_command_that_prints_it() {
+        use delonix_compute::credentials::CredentialsSpec;
+        let login = "user=admin;password=generated:/root/wazuh-passwords.txt";
+        let rec = CredentialsSpec {
+            user: Some("admin".into()),
+            password: None,
+            note: Some("on the VM: /root/wazuh-passwords.txt".into()),
+        };
+        for recorded in [None, Some(&rec)] {
+            let line = login_line(login, recorded, "siem").unwrap();
+            let at = |needle: &str| {
+                line.find(needle)
+                    .unwrap_or_else(|| panic!("{needle}: {line}"))
+            };
+            assert!(line.starts_with("admin  ("), "{line}");
+            assert!(
+                at("/root/wazuh-passwords.txt)") < at("  delonix vm ssh"),
+                "{line}"
+            );
+            assert!(
+                line.ends_with("  delonix vm ssh siem -- sudo cat /root/wazuh-passwords.txt"),
+                "{line}"
+            );
+            assert!(!line.contains("--reveal"), "{line}");
+        }
     }
 }

@@ -13,8 +13,12 @@ images:
   wazuh:
     tag: "wazuh-4.14.11"
     # The run contract (ADR-0145 D2), each key measured on both backends in
-    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
-    # measured (ADR-0144 P4 and P5).
+    # ADR-0145 C0 (2026-12-19). No ready-timeout until one is measured
+    # (ADR-0144 P4). `login` is ADR-0146 D2 (L-b): wazuh-first-boot runs the
+    # vendor's password tool and keeps its output, the dashboard's `admin`
+    # included, in this file (0600); the engine points at it and copies
+    # nothing. The published tag carries it once publish-contract.py is run
+    # again.
     contract:
       product: wazuh
       version: "4.14.11"
@@ -23,6 +27,7 @@ images:
       # it is not listed as answering.
       ports: web=443/tcp,api=55000/tcp,enrol=1515/tcp,ssh=22/tcp
       ready: "https:web:/"
+      login: "user=admin;password=generated:/root/wazuh-passwords.txt"
       management: dhcp
     build:
       file: Vmfile
