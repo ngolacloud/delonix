@@ -201,7 +201,7 @@ baseline, because the docs gates check commands, not paths.
 | P2 | 0145 C2–C3 | the `appliance.*` keys, and new revision tags with the measured contract | `vm image describe` of each new tag shows its contract, and the old digests are unchanged — C2 and C3 **done 2026-12-19** (the 11 tags republished with their contract, the old digests deleted, by the owner's choice of ADR-0147) |
 | P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts — **done 2026-12-19** ("Measured 2026-12-19 (P3)" below) |
 | P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running — **done 2026-12-20** ("Measured 2026-12-20 (P4)" below), measured on glpi (both backends) and on wazuh, which is the product the stability rule was written for: 178 s to ready over `https`, `rc=0` |
-| P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases |
+| P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases — **L-a done 2026-12-20** (D1, measured on glpi; see ADR-0146 "L-a, as built"); L-b and L-c not built |
 | P6 | 0144 A4 | `pull:` on `kind: VirtualMachine`, if A4 is accepted | `stack apply` of the `--dry-run -o yaml` output gives the same VM |
 
 P1 is worth shipping alone. It fixes a default that does not boot, whatever happens to the verb.
@@ -413,7 +413,8 @@ None of these came from the tests. Each came from using the verb, and each now h
   failure this ADR was written against.
 - **The login is printed, never filled in.** The summary says where the password is
   (`file:`/`generated:` name a path inside the guest) and names a `build-default` as a default
-  **without printing its value**. Filling it in is ADR-0146 (P5).
+  **without printing its value**. Filling it in is ADR-0146 (P5); its L-a (2026-12-20) does it
+  for `file:`, and the line then names the secret and `vm ls --credentials --reveal`.
 
 ### A defect this slice found in the phase before it
 

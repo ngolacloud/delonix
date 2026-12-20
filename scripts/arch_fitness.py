@@ -456,6 +456,9 @@ CLI_DESTINATION = {
     # `appliance` (ADR-0144) produces a plain VM and holds no table of products: the
     # reading of an image's own contract is `appliance_contract`, in delonix-artifact.
     "appliance": "delonix-compute",
+    # `appliance_login` (ADR-0146 D1) is the VM's `credentials:` and its seed —
+    # the same context as `appliance` and `vm`, whose record and seed it fills.
+    "appliance_login": "delonix-compute",
     # delonix-networking
     "network": "delonix-networking", "netroute": "delonix-networking", "firewall": "delonix-networking",
     "network_access_rule": "delonix-networking", "service": "delonix-networking", "svc": "delonix-networking",
