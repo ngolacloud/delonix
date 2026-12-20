@@ -8184,6 +8184,13 @@
           "x-delonix-update": "live"
         },
         "provider": {},
+        "pull": {
+          "description": "Pull the base disk from an OCI registry, instead of naming one already\nin the store or building it — the third answer to \"where does this disk\ncome from\" (ADR-0144 A4), and the same shape `kind: Image` has:\nthe reference, as a string.\n\nWithout it, booting a published appliance from a manifest took two\ncommands and a hand-copied name between them — `delonix vm image pull`\nand then a document saying `disk: <whatever that pull happened to call\nit>`. The image lands in the store under the reference's last segment,\nderived in ONE place so that the plan names the disk the apply will\ncreate: `ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` boots\n`delonix-vm-appliances:glpi-11.0.9`.\n\nThe pull is skipped when that name is already in the store: a 2 GiB\ndownload on every `apply` of an unchanged document is not convergence.\nA tag that MOVED in the registry is therefore not re-fetched — pin a\ndigest (`…@sha256:…`) when that matters, which is what\n`delonix appliance` records on the VM for exactly this reason.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "requiredCapabilities": {
           "default": [],
           "description": "Capabilities the backend must support on this host, by catalog name\n(`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider\nls` lists them; CLI `--require`). An unknown name is refused as invalid;\na backend that lacks one is refused before anything is created, and\nauto-detection only picks a backend that has them all (ADR-0050 D6).",

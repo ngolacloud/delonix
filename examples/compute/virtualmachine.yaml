@@ -1,8 +1,10 @@
 # ============================================================================
 # kind: VirtualMachine — a declarative VM (libvirt / Cloud Hypervisor / Proxmox)
 #
-# `disk` (a base image from the VM store, or a qcow2/raw path) is required
-#     unless the image is BUILT from a VMfile (`spec.build`). Everything
+# `disk` (a base image from the VM store, or a qcow2/raw path) is ONE of the
+#     three ways to say where the disk comes from, and exactly one is declared:
+#     `disk` names an image that exists, `build` produces it from a VMfile, and
+#     `pull` fetches it from an OCI registry (ADR-0144 A4). Everything
 #     hypervisor-neutral may be written flat at the top of `spec` OR grouped
 #     (resources/network/boot/cloudInit); what only ONE hypervisor understands
 #     goes under `provider: { type, spec }`. Base image: `delonix vm image ls`.
@@ -288,7 +290,28 @@ spec:
   vcpus: 2
   memory: 2G
 
-# ── 11. 9p volumes from a NAS — storage for a VM without writing cloud-init or XML
+# ── 11. the disk is PULLED from a registry (spec.pull) — mutually exclusive with `disk`/`build`
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: VirtualMachine
+metadata:
+  name: itsm
+spec:
+  # The reference, as `kind: Image`'s `pull:` takes it. The image lands in the
+  # store under the reference's last segment — here `delonix-vm-appliances:glpi-11.0.9`
+  # — and THAT is the disk this VM boots; `stack plan` names it before anything
+  # is fetched. An apply whose image is already in the store pulls nothing.
+  # A tag that moved in the registry is not re-fetched: pin `…@sha256:…` when
+  # the exact build matters — the digest then stays in the store name, so
+  # `vm image ls` reads `delonix-vm-appliances@sha256:…`.
+  pull: ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9
+  vcpus: 2
+  memory: 4G
+  # The appliance serves on 80; publish it on the host as `delonix appliance` does.
+  ports:
+    - "8080:80"                       # 127.0.0.1:8080 → guest :80
+
+# ── 12. 9p volumes from a NAS — storage for a VM without writing cloud-init or XML
 ---
 apiVersion: compute.delonix.io/v1beta1
 kind: VirtualMachine

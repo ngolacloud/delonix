@@ -1700,8 +1700,10 @@ spec:
 <pre data-file="examples/compute/virtualmachine.yaml" data-validated="schema"><code># ============================================================================
 # kind: VirtualMachine — a declarative VM (libvirt / Cloud Hypervisor / Proxmox)
 #
-# `disk` (a base image from the VM store, or a qcow2/raw path) is required
-#     unless the image is BUILT from a VMfile (`spec.build`). Everything
+# `disk` (a base image from the VM store, or a qcow2/raw path) is ONE of the
+#     three ways to say where the disk comes from, and exactly one is declared:
+#     `disk` names an image that exists, `build` produces it from a VMfile, and
+#     `pull` fetches it from an OCI registry (ADR-0144 A4). Everything
 #     hypervisor-neutral may be written flat at the top of `spec` OR grouped
 #     (resources/network/boot/cloudInit); what only ONE hypervisor understands
 #     goes under `provider: { type, spec }`. Base image: `delonix vm image ls`.
@@ -1987,7 +1989,28 @@ spec:
   vcpus: 2
   memory: 2G
 
-# ── 11. 9p volumes from a NAS — storage for a VM without writing cloud-init or XML
+# ── 11. the disk is PULLED from a registry (spec.pull) — mutually exclusive with `disk`/`build`
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: VirtualMachine
+metadata:
+  name: itsm
+spec:
+  # The reference, as `kind: Image`&#x27;s `pull:` takes it. The image lands in the
+  # store under the reference&#x27;s last segment — here `delonix-vm-appliances:glpi-11.0.9`
+  # — and THAT is the disk this VM boots; `stack plan` names it before anything
+  # is fetched. An apply whose image is already in the store pulls nothing.
+  # A tag that moved in the registry is not re-fetched: pin `…@sha256:…` when
+  # the exact build matters — the digest then stays in the store name, so
+  # `vm image ls` reads `delonix-vm-appliances@sha256:…`.
+  pull: ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9
+  vcpus: 2
+  memory: 4G
+  # The appliance serves on 80; publish it on the host as `delonix appliance` does.
+  ports:
+    - &quot;8080:80&quot;                       # 127.0.0.1:8080 → guest :80
+
+# ── 12. 9p volumes from a NAS — storage for a VM without writing cloud-init or XML
 ---
 apiVersion: compute.delonix.io/v1beta1
 kind: VirtualMachine
@@ -2002,7 +2025,7 @@ spec:
     - name: dados-nas        # the NAS kind: Volume declared at the top
       mountPath: /mnt/dados  # where the VM mounts it
       readOnly: false</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 62</span><span class='lang-en'><code>spec</code> fields — 62</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 63</span><span class='lang-en'><code>spec</code> fields — 63</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>allowMacSpoofing</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>Opt THIS VM&#x27;s primary NIC out of the MAC anti-spoofing: the libvirt nwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the engine network&#x27;s MAC pin, whose source-address check stays (ADR-0121). The guest may then send frames with any source MAC — what a hypervisor-in-a-VM needs for its own guests, and what a hostile guest needs to impersonate a neighbour. Off by default; granted only by the node policy (`allowSourceCheckOptOut`); refused where there is no filter.</td></tr>
 <tr><td><code>allow_mac_spoofing</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>Opt THIS VM&#x27;s primary NIC out of the MAC anti-spoofing: the libvirt nwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the engine network&#x27;s MAC pin, whose source-address check stays (ADR-0121). The guest may then send frames with any source MAC — what a hypervisor-in-a-VM needs for its own guests, and what a hostile guest needs to impersonate a neighbour. Off by default; granted only by the node policy (`allowSourceCheckOptOut`); refused where there is no filter.</td></tr>
 <tr><td><code>allowedSources</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>Source prefixes this VM may send from beyond its own address — the addresses a nested hypervisor&#x27;s guests use (`vm create --allow-source`, ADR-0121). Canonical `a.b.c.d/len`, each inside one the node policy grants (`allowedSourcePrefixes`); cloud-hypervisor only, refused on any other backend. Empty = none.</td></tr>
@@ -2048,6 +2071,7 @@ spec:
 <tr><td><code>network</code></td><td>string | object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>ports</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>Guest ports published on the host (`vm create --publish`, ADR-0130): `[hostIp:]hostPort:guestPort[/tcp|udp]`, the host IP `127.0.0.1` when omitted. A host port another VM, a container or a host process holds is refused before the VM is created. Empty = none.</td></tr>
 <tr><td><code>provider</code></td><td>object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>pull</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>Pull the base disk from an OCI registry, instead of naming one already in the store or building it — the third answer to &quot;where does this disk come from&quot; (ADR-0144 A4), and the same shape `kind: Image` has: the reference, as a string. Without it, booting a published appliance from a manifest took two commands and a hand-copied name between them — `delonix vm image pull` and then a document saying `disk: &lt;whatever that pull happened to call it&gt;`. The image lands in the store under the reference&#x27;s last segment, derived in ONE place so that the plan names the disk the apply will create: `ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` boots `delonix-vm-appliances:glpi-11.0.9`. The pull is skipped when that name is already in the store: a 2 GiB download on every `apply` of an unchanged document is not convergence. A tag that MOVED in the registry is therefore not re-fetched — pin a digest (`…@sha256:…`) when that matters, which is what `delonix appliance` records on the VM for exactly this reason.</td></tr>
 <tr><td><code>requiredCapabilities</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Capabilities the backend must support on this host, by catalog name (`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider ls` lists them; CLI `--require`). An unknown name is refused as invalid; a backend that lacks one is refused before anything is created, and auto-detection only picks a backend that has them all (ADR-0050 D6).</td></tr>
 <tr><td><code>required_capabilities</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Capabilities the backend must support on this host, by catalog name (`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider ls` lists them; CLI `--require`). An unknown name is refused as invalid; a backend that lacks one is refused before anything is created, and auto-detection only picks a backend that has them all (ADR-0050 D6).</td></tr>
 <tr><td><code>resources</code></td><td>object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>

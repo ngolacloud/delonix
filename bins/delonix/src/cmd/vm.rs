@@ -90,6 +90,26 @@ pub(crate) struct VmSpec {
     /// nothing kept them in step.
     #[serde(default)]
     build: Option<VmBuildSpec>,
+    /// Pull the base disk from an OCI registry, instead of naming one already
+    /// in the store or building it — the third answer to "where does this disk
+    /// come from" (ADR-0144 A4), and the same shape `kind: Image` has:
+    /// the reference, as a string.
+    ///
+    /// Without it, booting a published appliance from a manifest took two
+    /// commands and a hand-copied name between them — `delonix vm image pull`
+    /// and then a document saying `disk: <whatever that pull happened to call
+    /// it>`. The image lands in the store under the reference's last segment,
+    /// derived in ONE place so that the plan names the disk the apply will
+    /// create: `ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` boots
+    /// `delonix-vm-appliances:glpi-11.0.9`.
+    ///
+    /// The pull is skipped when that name is already in the store: a 2 GiB
+    /// download on every `apply` of an unchanged document is not convergence.
+    /// A tag that MOVED in the registry is therefore not re-fetched — pin a
+    /// digest (`…@sha256:…`) when that matters, which is what
+    /// `delonix appliance` records on the VM for exactly this reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pull: Option<String>,
     /// vCPUs. **Optional so that "omitted" and "1" are different things**: an
     /// image built from a `VMfile` records its own `VCPUS`/`MEMORY`, and those
     /// only apply where the manifest said nothing. `default_value_t` had to go
@@ -335,6 +355,7 @@ pub(crate) const VM_SPEC_FIELDS: &[&str] = &[
     "firmware",
     "cmdline",
     "seed",
+    "pull",
     "hostname",
     "sshKeys",
     "ssh_keys",
@@ -2095,9 +2116,16 @@ fn desired_vm_fields(
     name: &str,
     spec: &VmSpec,
 ) -> std::collections::BTreeMap<String, String> {
-    let reference = match &spec.build {
-        Some(b) => b.tag.clone().unwrap_or_else(|| format!("{name}:latest")),
-        None => spec.disk.clone(),
+    // The disk this document WILL boot, named without pulling or building
+    // anything. A `pull:` is named through the same `local_name_for` the pull
+    // itself uses, so the plan and the apply cannot disagree about which image
+    // the VM ends up on. A spec with more than one source is refused by
+    // `resolve_vm_disk` at apply; the plan keeps naming one rather than
+    // reporting nothing, which is what it did for `disk`+`build` already.
+    let reference = match (&spec.build, &spec.pull) {
+        (Some(b), _) => b.tag.clone().unwrap_or_else(|| format!("{name}:latest")),
+        (None, Some(reference)) => super::vmimage::local_name_for(reference),
+        (None, None) => spec.disk.clone(),
     };
     let (disk, meta) = resolve_image_ref(store, &reference);
     let (vcpus, memory, backend) = resolve_vm_defaults(
@@ -3449,23 +3477,84 @@ fn refuse_cloud_init_on_appliance(asked: &[(bool, &str)]) -> Result<()> {
     )))
 }
 
-/// The disk a `kind: VirtualMachine` boots from, BUILDING it first when the manifest says to.
+/// Where a `kind: VirtualMachine` gets its base disk. Three answers since
+/// ADR-0144 A4, and exactly one per document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiskSource {
+    /// `disk:` — an image already in the store, or a path.
+    Named,
+    /// `build:` — produced from a VMfile.
+    Built,
+    /// `pull:` — fetched from an OCI registry.
+    Pulled,
+}
+
+/// Which of the three a spec declares, or the names of the ones it declared
+/// when that is not exactly one (empty when it declared none).
 ///
-/// Fail-closed on both sides of the exclusivity, and the two errors say
-/// different things because the mistakes are different: neither field is a
-/// manifest with nothing to boot, and both is a manifest whose two answers
-/// cannot be reconciled — silently letting `disk` win would make the `build:`
-/// block look honoured while it was ignored, which is the failure mode this
-/// repo keeps removing.
+/// **Pure**, and separate from [`resolve_vm_disk`] because the arithmetic is
+/// the part that can be wrong in eight ways and the pulling is the part that
+/// needs a registry. The refusal names the fields that ARE set rather than a
+/// pair guessed in advance: with two sources there was one possible collision,
+/// with three there are four, and a message naming the wrong two reads as a
+/// bug in the engine.
+fn disk_source(
+    disk_declared: bool,
+    has_build: bool,
+    has_pull: bool,
+) -> std::result::Result<DiskSource, Vec<&'static str>> {
+    let set: Vec<&'static str> = [
+        (disk_declared, "disk"),
+        (has_build, "build"),
+        (has_pull, "pull"),
+    ]
+    .into_iter()
+    .filter_map(|(on, field)| on.then_some(field))
+    .collect();
+    match (set.len(), set.first()) {
+        (1, Some(&"disk")) => Ok(DiskSource::Named),
+        (1, Some(&"build")) => Ok(DiskSource::Built),
+        (1, Some(&"pull")) => Ok(DiskSource::Pulled),
+        _ => Err(set),
+    }
+}
+
+/// The refusal for a spec that does not name exactly one disk source, from the
+/// fields it DID set. One function, so the plan and the apply refuse the same
+/// document with the same words.
+fn no_single_disk_source(name: &str, set: &[&str]) -> Error {
+    if set.is_empty() {
+        return Error::Invalid(super::po::tf(
+            "Vm '{name}': needs `disk` (an image that exists), `build` (produce one from a \
+             VMfile) or `pull` (fetch one from a registry)",
+            &[("name", name)],
+        ));
+    }
+    Error::Invalid(super::po::tf(
+        "Vm '{name}': {fields} are set together — a VM boots ONE disk. Keep exactly one: \
+         `disk` names an image, `build` produces it, `pull` fetches it",
+        &[("name", name), ("fields", &set.join(" and "))],
+    ))
+}
+
+/// The disk a `kind: VirtualMachine` boots from, BUILDING or PULLING it first
+/// when the manifest says to.
+///
+/// Fail-closed on every side of the exclusivity, and the two refusals say
+/// different things because the mistakes are different: no source at all is a
+/// manifest with nothing to boot, and more than one is a manifest whose
+/// answers cannot be reconciled — silently letting `disk` win would make the
+/// `build:` block look honoured while it was ignored, which is the failure
+/// mode this repo keeps removing.
 ///
 /// `manifest_dir` and not the process's working directory: a manifest has to
 /// mean the same thing from wherever it is applied.
 ///
 /// Returns the disk AND the image's metadata when the reference names one of
-/// ours (see [`resolve_image_ref`]) — the `build:` branch resolves the tag it
-/// just produced through the same lookup, so the two branches hand `apply` the
-/// same two things and a built image's `VCPUS`/`MEMORY`/`HYPERVISOR` apply
-/// exactly like a named one's.
+/// ours (see [`resolve_image_ref`]) — the `build:` and `pull:` branches both
+/// resolve what they just produced through the same lookup, so every branch
+/// hands `apply` the same two things and a built or pulled image's
+/// `VCPUS`/`MEMORY`/`HYPERVISOR` apply exactly like a named one's.
 fn resolve_vm_disk(
     store: &super::vmimage::VmImageStore,
     name: &str,
@@ -3473,18 +3562,31 @@ fn resolve_vm_disk(
     manifest_dir: &std::path::Path,
 ) -> Result<(String, Option<super::vmimage::VmImage>)> {
     let declared = !spec.disk.trim().is_empty();
-    match (&spec.build, declared) {
-        (Some(_), true) => Err(Error::Invalid(super::po::tf(
-            "Vm '{name}': `disk` and `build` are both set — a VM boots ONE disk. Keep `build` to \
-             produce it, or `disk` to name one that already exists",
-            &[("name", name)],
-        ))),
-        (None, false) => Err(Error::Invalid(super::po::tf(
-            "Vm '{name}': needs `disk` (an existing image) or `build` (produce one from a VMfile)",
-            &[("name", name)],
-        ))),
-        (None, true) => Ok(resolve_image_ref(store, &spec.disk)),
-        (Some(b), false) => {
+    let source = disk_source(declared, spec.build.is_some(), spec.pull.is_some())
+        .map_err(|set| no_single_disk_source(name, &set))?;
+    match (source, &spec.build, &spec.pull) {
+        (DiskSource::Named, _, _) => Ok(resolve_image_ref(store, &spec.disk)),
+        // A pull writes the image under the name `local_name_for` derives, and
+        // `desired_vm_fields` names that same disk in the plan WITHOUT pulling
+        // — one rule, one place.
+        (DiskSource::Pulled, _, Some(reference)) => {
+            let local = super::vmimage::local_name_for(reference);
+            // Already in the store: nothing to fetch. `apply` runs on every
+            // reconcile, and re-downloading gigabytes for an unchanged
+            // document is not convergence. The qcow2 and not the record: a
+            // pull that wrote its metadata and lost the blob leaves a name
+            // that resolves and a VM that cannot boot (the case
+            // `resolve_or_pull_vm_image` already handles for the golden).
+            if !store.qcow2_path(&local).exists() {
+                output::announced(
+                    &super::po::tf("pulling {reference}…", &[("reference", reference)]),
+                    "⬇️",
+                    || super::vmimage::cmd_pull(store, reference, Some(local.clone()), None),
+                )?;
+            }
+            Ok(resolve_image_ref(store, &local))
+        }
+        (DiskSource::Built, Some(b), _) => {
             let context = manifest_dir.join(&b.context);
             let file = match &b.file {
                 Some(f) => context.join(f),
@@ -3517,6 +3619,13 @@ fn resolve_vm_disk(
             // not boot what it had produced.
             Ok(resolve_image_ref(store, &tag))
         }
+        // `disk_source` returned a source whose field is `None`, which it can
+        // only do if the two stopped agreeing. Nothing is pulled or built on a
+        // guess.
+        (source, _, _) => Err(Error::Invalid(super::po::tf(
+            "Vm '{name}': the disk source resolved to {source} with nothing declared for it",
+            &[("name", name), ("source", &format!("{source:?}"))],
+        ))),
     }
 }
 
@@ -7753,10 +7862,78 @@ mod tests {
         assert!(delonix_vm::valid_backend_name("$(id)").is_err());
     }
 
-    /// Exactly one of `disk`/`build`, and the two refusals say different
-    /// things because the mistakes are different: neither is a manifest with
-    /// nothing to boot, both is a manifest with two answers that do not
-    /// reconcile. Letting `disk` win in silence would make the `build:` block
+    /// Exactly one of `disk`/`build`/`pull` (ADR-0144 A4). All eight
+    /// combinations, so no pair is privileged: with two sources there was one
+    /// way to collide, with three there are four, and a refusal that named a
+    /// pair chosen in advance would name the wrong fields three times out of
+    /// four.
+    #[test]
+    fn exactly_one_disk_source_of_the_three() {
+        use super::DiskSource::{Built, Named, Pulled};
+        assert_eq!(super::disk_source(true, false, false), Ok(Named));
+        assert_eq!(super::disk_source(false, true, false), Ok(Built));
+        assert_eq!(super::disk_source(false, false, true), Ok(Pulled));
+        assert_eq!(super::disk_source(false, false, false), Err(vec![]));
+        assert_eq!(
+            super::disk_source(true, true, false),
+            Err(vec!["disk", "build"])
+        );
+        assert_eq!(
+            super::disk_source(true, false, true),
+            Err(vec!["disk", "pull"])
+        );
+        assert_eq!(
+            super::disk_source(false, true, true),
+            Err(vec!["build", "pull"])
+        );
+        assert_eq!(
+            super::disk_source(true, true, true),
+            Err(vec!["disk", "build", "pull"])
+        );
+    }
+
+    /// The refusal names the fields the document DID set, and not the others.
+    /// Checked by POSITION — the subject of the sentence, before the dash —
+    /// because every field name also appears after it, in the line that
+    /// explains what each one does: a `contains("build")` over the whole
+    /// message passes on a document that never mentioned `build`.
+    #[test]
+    fn the_refusal_names_only_the_sources_that_are_set() {
+        let e = super::no_single_disk_source("v", &["disk", "pull"]).to_string();
+        let subject = e.split('—').next().expect("the message has a dash");
+        assert!(subject.contains("disk") && subject.contains("pull"), "{e}");
+        assert!(
+            !subject.contains("build"),
+            "names a source the document does not set: {e}"
+        );
+        // None set is a different mistake and says a different thing: there is
+        // nothing to boot, rather than two answers that do not reconcile.
+        let none = super::no_single_disk_source("v", &[]).to_string();
+        assert!(none.contains("needs"), "{none}");
+        assert!(!none.contains("together"), "{none}");
+    }
+
+    /// The plan names the disk a `pull:` WILL create, deriving it through the
+    /// same `local_name_for` the pull itself uses — without pulling, which a
+    /// plan must never do. Two copies of that rule would make the plan name
+    /// one disk and the apply create another, so every plan would report a
+    /// change that no apply could settle.
+    #[test]
+    fn the_plan_names_the_disk_a_pull_will_create_without_pulling() {
+        let (_tmp, store) = test_store();
+        let spec: super::VmSpec =
+            serde_yaml::from_str("pull: ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9\n")
+                .unwrap();
+        let f = super::desired_vm_fields(&store, "itsm", &spec);
+        assert_eq!(f["disk"], "delonix-vm-appliances:glpi-11.0.9");
+        // Nothing was fetched: the store this ran against is still empty.
+        assert!(store.list().unwrap_or_default().is_empty());
+    }
+
+    /// The same rule THROUGH `resolve_vm_disk` itself, and not only through
+    /// the pure `disk_source` above: the refusals come out of the real
+    /// function, and a `disk:` the store does not know still passes through as
+    /// a path. Letting `disk` win in silence would make the `build:` block
     /// look honoured while it was ignored.
     #[test]
     fn a_kind_vm_needs_exactly_one_of_disk_or_build() {
@@ -7765,8 +7942,12 @@ mod tests {
         let (_tmp, store) = test_store();
 
         let e = super::resolve_vm_disk(&store, "v", &spec("disk: img\nbuild: {tag: x}"), dir)
-            .unwrap_err();
-        assert!(e.to_string().contains("both"), "{e}");
+            .unwrap_err()
+            .to_string();
+        // The subject names BOTH fields that are set — `contains("both")` used
+        // to pass on a message that named only one of them.
+        let subject = e.split('—').next().expect("the message has a dash");
+        assert!(subject.contains("disk") && subject.contains("build"), "{e}");
 
         let e = super::resolve_vm_disk(&store, "v", &spec("vcpus: 1"), dir).unwrap_err();
         assert!(e.to_string().contains("needs"), "{e}");
