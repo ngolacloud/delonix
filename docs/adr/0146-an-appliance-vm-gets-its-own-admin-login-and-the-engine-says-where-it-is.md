@@ -6,8 +6,9 @@
   **L-b built 2026-12-21** (D2 for wazuh: the record points at `/root/wazuh-passwords.txt` and
   the summary prints the `vm ssh` command; measured, see "L-b, as built"). Carbonio is not
   declared, for the reason given there. **L-c built 2026-12-21** (D3: the summary's login line
-  is the user and ADR-0048's `(vendor default — change it)`, checked by position; no image
-  declares a `build-default:` login yet, see "L-c, as built"). L-d is not built.
+  is the user and ADR-0048's `(vendor default — change it)`, checked by position; the
+  four Proxmox images and TrueNAS declare theirs since 2026-12-21, measured; OPNsense does not,
+  see "L-c, as built"). L-d is not built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0146, measured with 0144 and 0145 (see ADR-0145).
@@ -256,11 +257,17 @@ The test checks the line by position (prefix the user, then two spaces, then the
 suffix, and nothing left over), not by a substring, and checks that the value never appears.
 
 **What L-c did not do.**
-- **No image declares a `build-default:` login yet.** The opnsense, truenas and proxmox recipes
-  say "no login until measured", and the only measurement is the published OPNsense answering
-  `root` / `opnsense` on 2026-12-08, before ADR-0145 C3 republished its tags. Each of those images
-  gets its `login` key when its default login is measured against the published digest. Until
-  then the summary says `login: not declared by this image` for them (D4), which is true.
+- **OPNsense declares no login yet.** Its published image answers only on its own static LAN
+  address and only on libvirt, so its login was not measured against the digest ADR-0145 C3
+  republished. The recipe stays without the key, and the summary says `login: not declared by this
+  image` (D4), which is true.
+- The other five were measured on 2026-12-21 against their published digests, by calling the
+  product's own API twice: the declared login is accepted, and the same user with another password
+  gets 401. `root` / `delonix-admin` on Proxmox VE 9.2, Backup Server 4.2, Mail Gateway 9.1 and
+  Datacenter Manager 1.1 (`/api2/json/access/ticket`, realm `pam`), and `truenas_admin` /
+  `delonix-admin` on TrueNAS SCALE 25.10.5 (`/api/v2.0/system/info`). Their recipes now carry
+  `login: "user=…;password=build-default:…"`. **A published tag carries the key only after
+  `publish-contract.py` runs again for it.**
 - Not measured live: the line is a pure function, and the summary prints what it returns (the
   L-b measurement shows that path on a real VM).
 - Read in the code, not measured: `vm ls --credentials` looks a VM's vendor default up by the
