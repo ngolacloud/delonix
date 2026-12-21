@@ -1976,7 +1976,7 @@ pub(crate) fn parse_exporter_health(page: &str) -> Vec<ExporterHealth> {
 /// `error sending request` for every address the internal DNS serves.
 fn scrape_exporter_health() -> Result<Vec<ExporterHealth>> {
     let url = format!("http://127.0.0.1:{COLLECTOR_METRICS_PORT}/metrics");
-    let client = reqwest::blocking::Client::builder()
+    let client = super::util::local_http()
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .map_err(|e| Error::Invalid(format!("telemetry status: HTTP client: {e}")))?;
@@ -2311,7 +2311,7 @@ pub(crate) enum ReadBack {
 /// destination's shape. Prints the status on the FIRST line so the parent can tell
 /// «the destination answered 404» from «the body happens to be empty».
 pub(crate) fn run_probe_get(url: &str, timeout_ms: u64) -> Result<()> {
-    let client = reqwest::blocking::Client::builder()
+    let client = super::util::local_http()
         .timeout(std::time::Duration::from_millis(timeout_ms))
         .build()
         .map_err(|e| Error::Invalid(format!("probe-get: HTTP client: {e}")))?;
@@ -2744,7 +2744,7 @@ fn cmd_probe(wait: u64, output: Option<&str>) -> Result<()> {
 
     let id = canary_id();
     let before = scrape_exporter_health()?;
-    let client = reqwest::blocking::Client::builder()
+    let client = super::util::local_http()
         .timeout(std::time::Duration::from_secs(5))
         .build()
         .map_err(|e| Error::Invalid(format!("telemetry probe: HTTP client: {e}")))?;
@@ -3801,7 +3801,7 @@ fn ready_of(status: std::result::Result<u16, String>) -> Ready {
 }
 
 fn probe_ready(url: &str, timeout: std::time::Duration) -> std::result::Result<u16, String> {
-    let client = reqwest::blocking::Client::builder()
+    let client = super::util::local_http()
         .timeout(timeout)
         .build()
         .map_err(|e| e.to_string())?;
@@ -4237,7 +4237,7 @@ fn graylog_input_present(inputs: &serde_json::Value) -> bool {
 /// depends on.
 fn ensure_graylog_input(api_port: u16) -> Result<()> {
     let base = format!("http://127.0.0.1:{api_port}/api/system/inputs");
-    let client = reqwest::blocking::Client::builder()
+    let client = super::util::local_http()
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| Error::Invalid(e.to_string()))?;
