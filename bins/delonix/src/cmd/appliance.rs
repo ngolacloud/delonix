@@ -424,13 +424,17 @@ pub(crate) enum Rerun {
     OtherDigest { was: String },
     /// Another product entirely. Refused, naming both (D3).
     OtherProduct { was: String },
+    /// A VM this verb did not make: the name is taken, and there is no product
+    /// to name. Refused.
+    NotAnAppliance,
 }
 
 /// What the annotation of an existing VM allows. **Pure.**
 ///
-/// `recorded` is the annotation as the record holds it, `None` for a VM that
-/// is not an appliance at all — which is still a refusal, because the name is
-/// taken by something this verb did not create and must not adopt.
+/// `recorded` is the annotation as the record holds it: `None` when there is no
+/// VM of that name, empty for a VM that is not an appliance at all — which is
+/// still a refusal, because the name is taken by something this verb did not
+/// create and must not adopt.
 pub(crate) fn rerun(recorded: Option<&str>, product: &str, digest: &str) -> Rerun {
     let Some(was) = recorded else {
         return Rerun::Create;
@@ -439,7 +443,9 @@ pub(crate) fn rerun(recorded: Option<&str>, product: &str, digest: &str) -> Reru
         Some(pair) => pair,
         None => (was, ""),
     };
-    if was_product != product {
+    if was_product.is_empty() {
+        Rerun::NotAnAppliance
+    } else if was_product != product {
         Rerun::OtherProduct {
             was: was_product.to_string(),
         }
@@ -1029,6 +1035,13 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
                 &[("name", &name), ("was", was), ("product", &r.product)],
             )))
         }
+        Rerun::NotAnAppliance => {
+            return Err(Error::Invalid(super::po::tf(
+                "VM '{name}' exists and is not an appliance — give this one another --name, or \
+                 remove it with `delonix vm rm {name}`",
+                &[("name", &name)],
+            )))
+        }
         Rerun::OtherDigest { was } => eprintln!(
             "{}",
             super::po::tf(
@@ -1237,9 +1250,8 @@ fn recorded_appliance(name: &str) -> Result<Option<String>> {
     let st: delonix_state::JsonStore<delonix_compute::Vm> =
         delonix_state::JsonStore::open(state_root().join("vms"))?;
     Ok(match st.load(name) {
-        // A VM of this name that is NOT an appliance still owns the name. An
-        // empty product matches none, so the re-run rules refuse it as
-        // another product, which is what it is.
+        // A VM of this name that is NOT an appliance still owns the name: the
+        // empty mark is what the re-run rules refuse it by.
         Ok(vm) => Some(vm.annotations.get(ANNOTATION).cloned().unwrap_or_default()),
         Err(_) => None,
     })
@@ -2027,10 +2039,8 @@ mod tests {
             }
         );
         // A VM of that name that is not an appliance at all owns the name too.
-        assert!(matches!(
-            rerun(Some(""), "glpi", d),
-            Rerun::OtherProduct { .. }
-        ));
+        // No product to name, so it is not «another product».
+        assert_eq!(rerun(Some(""), "glpi", d), Rerun::NotAnAppliance);
     }
 
     /// D2.6: a field with nothing to say is left OUT, not printed as `-`. A
