@@ -171,7 +171,12 @@ pub const CONTAINER_CATALOGUE: &[VendorEntry] = &[
 ];
 
 /// The VM images this repository builds (`scripts/appliances/README.md`, «known,
-/// public» passwords), keyed by the name they are imported under.
+/// public» passwords), keyed by the product's name.
+///
+/// Only products whose installer sets ONE password at build. glpi, monitoring,
+/// wazuh and ceph make their own on each VM's first boot and refuse the shared
+/// `delonix-admin` that earlier builds had: an entry for them would print a
+/// login that does not work.
 pub const VM_CATALOGUE: &[VendorEntry] = &[
     VendorEntry {
         images: &["opnsense"],
@@ -200,15 +205,6 @@ pub const VM_CATALOGUE: &[VendorEntry] = &[
         images: &["truenas-scale"],
         login: DefaultLogin::Account {
             user: "truenas_admin",
-            password: "delonix-admin",
-            user_env: None,
-            password_env: &[],
-        },
-    },
-    VendorEntry {
-        images: &["glpi"],
-        login: DefaultLogin::Account {
-            user: "glpi",
             password: "delonix-admin",
             user_env: None,
             password_env: &[],
@@ -247,11 +243,38 @@ pub fn container_default(image: &str) -> Option<&'static VendorEntry> {
         .find(|e| e.images.contains(&repo.as_str()))
 }
 
-/// The catalogue entry for a VM image name as the image store keeps it
-/// (`proxmox-ve:9.2`), if catalogued.
+/// The repository the appliance images are published in, one tag per product:
+/// a `pull` keeps `<this>:<product>-<version>` as the image's name.
+const APPLIANCE_REPOSITORY: &str = "delonix-vm-appliances";
+
+/// The catalogue entry for a VM image name as the image store keeps it, if
+/// catalogued. The same product is stored under three names, by how it got here:
+/// `proxmox-ve:9.2` (imported), `delonix-vm-appliances:proxmox-ve-9.2`
+/// (`vm image pull`) and `proxmox-ve-<12 digits of the digest>`
+/// (`delonix appliance`).
 pub fn vm_default(image_name: &str) -> Option<&'static VendorEntry> {
-    let stem = image_name.split(':').next().unwrap_or(image_name);
-    VM_CATALOGUE.iter().find(|e| e.images.contains(&stem))
+    let name = match image_name.split_once(':') {
+        Some((APPLIANCE_REPOSITORY, tag)) => tag,
+        Some((stem, _)) => stem,
+        None => image_name,
+    };
+    VM_CATALOGUE
+        .iter()
+        .find(|e| e.images.iter().any(|product| is_build_of(name, product)))
+}
+
+/// Is `name` the product itself, or a build of it — `<product>-<version>` or
+/// `<product>-<12 hex digits>`? Anything else after the dash is another image
+/// (`opnsense-lab`), and its login is not ours to guess.
+fn is_build_of(name: &str, product: &str) -> bool {
+    let Some(rest) = name.strip_prefix(product) else {
+        return false;
+    };
+    rest.is_empty()
+        || rest.strip_prefix('-').is_some_and(|build| {
+            build.starts_with(|c: char| c.is_ascii_digit())
+                || (build.len() == 12 && build.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
 }
 
 /// Where a workload's login comes from, after the three rules.
@@ -399,6 +422,39 @@ mod tests {
             Resolved::VendorDefault { user, password: "delonix-admin" } if user == "root"
         ));
         assert_eq!(vm_default("ubuntu:24.04").map(|e| e.images), None);
+    }
+
+    #[test]
+    fn a_vm_image_is_recognised_under_every_name_the_store_gives_it() {
+        let user = |name: &str| match resolve(None, vm_default(name), &[]) {
+            Resolved::VendorDefault { user, .. } => Some(user),
+            _ => None,
+        };
+        for (name, want) in [
+            ("opnsense", "root"),
+            ("opnsense:26.1", "root"),
+            ("opnsense-1a2b3c4d5e6f", "root"),
+            ("opnsense-a1b2c3d4e5f6", "root"),
+            ("truenas-scale-25.10.5", "truenas_admin"),
+            ("delonix-vm-appliances:proxmox-ve-9.2-r2", "root"),
+            ("delonix-vm-appliances:proxmox-backup-server-4.0", "root"),
+        ] {
+            assert_eq!(user(name).as_deref(), Some(want), "{name}");
+        }
+        for name in [
+            "opnsense-lab",
+            "opnsense2",
+            "proxmox-9.2",
+            "delonix-vm-appliances",
+            "elsewhere:opnsense-26.1",
+            // Their first boot makes the password; the old shared one is refused.
+            "glpi:11.0.9",
+            "delonix-vm-appliances:glpi-11.0.9",
+            "glpi-1bd210e08008",
+            "delonix-vm-appliances:monitoring-7.0",
+        ] {
+            assert_eq!(user(name), None, "{name}");
+        }
     }
 
     #[test]
