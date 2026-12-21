@@ -671,8 +671,10 @@ pub struct ApplianceArgs {
     /// Authorized public SSH key, repeatable.
     #[arg(long = "ssh-key")]
     pub ssh_keys: Vec<String>,
-    /// Seconds to wait for the guest to answer (default 120).
-    #[arg(long = "boot-timeout", default_value_t = 120)]
+    /// Seconds to wait for the guest to answer (default 300).
+    // More than `vm create`'s 120: TrueNAS SCALE took 137 s to answer for the
+    // first time, with one build running beside it (2026-12-21).
+    #[arg(long = "boot-timeout", default_value_t = 300)]
     pub boot_timeout: u64,
     /// Seconds to wait for the PRODUCT's own `ready` check, after the guest
     /// answers. Default: the image's measured `ready-timeout`, or 900.
@@ -1145,21 +1147,44 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     // there is one creation path and not two.
     match &delivery {
         None => {
-            super::vm::run(create_for(
+            let created = super::vm::run(create_for(
                 &args, &name, &local, &memory, &backend, &plan, None,
-            ))?;
-            // D2: the record says whose login it is and where the appliance
-            // keeps it. Only on a create, as D1: a VM that existed keeps the
-            // record its own creation wrote.
+            ));
+            // The mark and the login are written only on a create: a VM that
+            // existed keeps what its own creation wrote, and the digest it was
+            // booted from does not change because a newer one was asked for.
             if rerun_is == Rerun::Create {
-                if let Some(c) = super::appliance_login::pointer(contract.login.as_deref()) {
-                    super::appliance_login::record(&at, &c)?;
-                }
+                after_create(
+                    created,
+                    || super::vm::recorded(&at).is_some(),
+                    || {
+                        remember(&at, &r.product, &r.digest)?;
+                        // D2: whose login it is and where the appliance keeps it.
+                        match super::appliance_login::pointer(contract.login.as_deref()) {
+                            Some(c) => super::appliance_login::record(&at, &c),
+                            None => Ok(()),
+                        }
+                    },
+                    || {},
+                    &at,
+                )?;
+            } else {
+                created?;
             }
         }
-        Some(d) => create_with_login(&args, &name, &at, &local, &memory, &backend, &plan, d)?,
+        // A login is planned only for a VM about to be created.
+        Some(d) => create_with_login(
+            &args,
+            &name,
+            &at,
+            &local,
+            &memory,
+            &backend,
+            &plan,
+            d,
+            || remember(&at, &r.product, &r.digest),
+        )?,
     }
-    remember(&at, &r.product, &r.digest)?;
 
     // Step 5 (D2.5): wait for the PRODUCT, now that the guest has answered.
     // `--no-wait-ready` collapses to the P3 behaviour, and keeps the note.
@@ -1207,11 +1232,42 @@ fn plan_port_name<'a>(contract: &'a Contract, plan: &Publish) -> Option<&'a str>
         .find(|n| n == name)
 }
 
+/// What a create leaves behind. What decides is whether the VM EXISTS, not
+/// whether the create returned well: it also waits for the guest, and a guest
+/// that takes longer than the wait is a failure over a VM that is there and
+/// already has its login. That VM is marked and its login recorded, so the same
+/// command goes on from it; undoing would throw away the only copy of a
+/// password the VM uses. Only a create that left no VM is undone.
+fn after_create(
+    created: Result<()>,
+    exists: impl FnOnce() -> bool,
+    keep: impl FnOnce() -> Result<()>,
+    undo: impl FnOnce(),
+    vm: &str,
+) -> Result<()> {
+    let Err(e) = created else {
+        return keep();
+    };
+    if !exists() {
+        undo();
+        return Err(e);
+    }
+    match keep() {
+        Ok(()) => super::output::info(&super::po::tf(
+            "VM '{name}' is kept, with its login: run the same command again to go on waiting for it",
+            &[("name", vm)],
+        )),
+        // The create's own error is the answer; this one is said beside it.
+        Err(k) => super::output::warn(&k.to_string()),
+    }
+    Err(e)
+}
+
 /// Creates the VM with its login handed in (ADR-0146 D1): the secret first,
-/// then the create with the seed that carries the file, then the reference on
-/// the record. A create that fails takes the secret with it — a password for a
-/// VM that does not exist is one nobody can use — and the document, which
-/// holds the password in clear, is removed whatever happens.
+/// then the create with the seed that carries the file, then `mark` and the
+/// reference on the record. A create that left no VM takes the secret with it
+/// ([`after_create`]); the document, which holds the password in clear, is
+/// removed whatever happens.
 #[allow(clippy::too_many_arguments)]
 fn create_with_login(
     args: &ApplianceArgs,
@@ -1222,6 +1278,7 @@ fn create_with_login(
     backend: &Option<String>,
     plan: &Publish,
     d: &super::appliance_login::Delivery,
+    mark: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let keys = args
         .ssh_keys
@@ -1243,11 +1300,16 @@ fn create_with_login(
         let _ = std::fs::remove_file(&seed);
         out
     });
-    if let Err(e) = created {
-        super::appliance_login::forget(d);
-        return Err(e);
-    }
-    super::appliance_login::record(at, &super::appliance_login::credentials(d))
+    after_create(
+        created,
+        || super::vm::recorded(at).is_some(),
+        || {
+            mark()?;
+            super::appliance_login::record(at, &super::appliance_login::credentials(d))
+        },
+        || super::appliance_login::forget(d),
+        at,
+    )
 }
 
 /// The `appliance` annotation an existing VM carries, `None` when there is no
@@ -2013,6 +2075,31 @@ mod tests {
         // `tcp:` says nothing about a browser, and neither does no key at all.
         assert_eq!(url_for(Some("tcp:api"), 55000), None);
         assert_eq!(url_for(None, 8443), None);
+    }
+
+    /// The wait for the guest is inside the create, so a guest slower than the
+    /// wait used to lose its mark AND the secret holding its password, while the
+    /// VM went on booting with that password (measured on glpi, 2026-12-21).
+    #[test]
+    fn a_create_that_failed_over_a_vm_that_exists_keeps_its_login() {
+        let run = |created: Result<()>, exists: bool| {
+            let (kept, undone) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let out = after_create(
+                created,
+                || exists,
+                || {
+                    kept.set(kept.get() + 1);
+                    Ok(())
+                },
+                || undone.set(undone.get() + 1),
+                "web",
+            );
+            (out.is_ok(), kept.get(), undone.get())
+        };
+        let late = || Err(Error::Invalid("the guest did not answer in time".into()));
+        assert_eq!(run(Ok(()), true), (true, 1, 0));
+        assert_eq!(run(late(), true), (false, 1, 0), "the VM is there: keep it");
+        assert_eq!(run(late(), false), (false, 0, 1), "no VM: nothing to keep");
     }
 
     #[test]

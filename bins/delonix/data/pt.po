@@ -22827,6 +22827,9 @@ msgstr "a VM '{name}' é um {was}, não um {product} — dê outro --name a esta
 msgid "VM '{name}' exists and is not an appliance — give this one another --name, or remove it with `delonix vm rm {name}`"
 msgstr "a VM '{name}' já existe e não é uma appliance — dê outro --name a esta, ou remova-a com `delonix vm rm {name}`"
 
+msgid "VM '{name}' is kept, with its login: run the same command again to go on waiting for it"
+msgstr "a VM '{name}' fica, com o login dela: repita o mesmo comando para continuar à espera"
+
 msgid "VM '{name}' was created from another build of {product} ({was}) and keeps its own disk: this run does not upgrade it"
 msgstr "a VM '{name}' foi criada de outra compilação do {product} ({was}) e mantém o seu próprio disco: esta passagem não a actualiza"
 
@@ -22947,8 +22950,8 @@ msgstr "IP fixo (libvirt em modo nat)"
 msgid "Authorized public SSH key, repeatable"
 msgstr "Chave SSH pública autorizada, repetível"
 
-msgid "Seconds to wait for the guest to answer (default 120)"
-msgstr "Segundos a esperar que o convidado responda (por omissão 120)"
+msgid "Seconds to wait for the guest to answer (default 300)"
+msgstr "Segundos a esperar que o convidado responda (por omissão 300)"
 
 msgid "Throwaway VM: destroy it as soon as it is stopped"
 msgstr "VM descartável: destruí-la assim que for parada"
