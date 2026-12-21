@@ -1,8 +1,9 @@
 # ADR-0123: `Pod` and `Volume` are the Kinds a person writes, and each one translates to Kubernetes
 
 - **Status:** Accepted (2026-12-10, by the owner) — the direction, the field tables and the five
-  recommendations of «Open questions» were accepted together. Nothing implemented: the slices
-  below are the order of the work.
+  recommendations of «Open questions» were accepted together. **Slices 1 to 6 are built**
+  (status corrected 2026-12-21): 1 (#1344), 2 (#1352, #1361), 3 (#1372, #1377, #1383), 4 (#1366),
+  5 (#1389) and 6 (#1392). The slices below stay as the order the work was done in.
 - **Date:** 2026-12-10
 - **Deciders:** Walter Angolar
 - **Supersedes, if accepted:** ADR-0086 **D4** («`Application` is the only Kind written for
