@@ -5,8 +5,10 @@
   VM appliance ready to use, an alias to bring up appliances". P0–P2 (ADR-0145 C0–C3: the
   measurement, the firmware key, the run contract on the 11 published tags) are done (2026-12-19),
   the verb itself since P3 (2026-12-19), the wait for the product since P4 (2026-12-20), and the
-  declarative source of the disk since P6a (2026-12-20). P5's L-a (the login handed in) landed the
-  same day; its L-b…L-d, and P6b (the `--dry-run -o yaml` that prints the document), are open.
+  declarative source of the disk since P6a (2026-12-20). P5 is done since 2026-12-21: L-a (the login handed
+  in, 2026-12-20), L-b (a login the appliance made, pointed at) and L-c (a build default, flagged).
+  ADR-0146's L-d goes with ADR-0138 M3/M4. P6b (the `--dry-run -o yaml` that prints the document)
+  is open.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0144, measured with 0145 and 0146 (see ADR-0145).
@@ -203,7 +205,7 @@ baseline, because the docs gates check commands, not paths.
 | P2 | 0145 C2–C3 | the `appliance.*` keys, and new revision tags with the measured contract | `vm image describe` of each new tag shows its contract, and the old digests are unchanged — C2 and C3 **done 2026-12-19** (the 11 tags republished with their contract, the old digests deleted, by the owner's choice of ADR-0147) |
 | P3 | 0144 D1–D4 | the verb without `ready`: resolve, preflight, pull, create, summary, `ls`, `--dry-run`, re-run | `delonix appliance --image glpi` gives a running VM and a URL. A store without room is refused before the download starts — **done 2026-12-19** ("Measured 2026-12-19 (P3)" below) |
 | P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running — **done 2026-12-20** ("Measured 2026-12-20 (P4)" below), measured on glpi (both backends) and on wazuh, which is the product the stability rule was written for: 178 s to ready over `https`, `rc=0` |
-| P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases — **L-a done 2026-12-20** (D1, measured on glpi; see ADR-0146 "L-a, as built"); **L-b done 2026-12-21** (D2 for wazuh: the printed `vm ssh` command gave the `admin` password, which logged in to the indexer and the dashboard; carbonio left undeclared, see ADR-0146 "L-b, as built"); L-c not built |
+| P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases — **L-a done 2026-12-20** (D1, measured on glpi; see ADR-0146 "L-a, as built"); **L-b done 2026-12-21** (D2 for wazuh: the printed `vm ssh` command gave the `admin` password, which logged in to the indexer and the dashboard; carbonio left undeclared, see ADR-0146 "L-b, as built"); **L-c done 2026-12-21** (D3: the line carries `(vendor default — change it)`, checked by position; no image declares a build default until its login is measured) — **P5 done 2026-12-21** |
 | P6a | 0144 A4 | `pull:` on `kind: VirtualMachine` | a document with `pull:` boots the pulled image, and `stack plan` names that disk before anything is fetched — **done 2026-12-20** ("Measured 2026-12-20 (P6a)" below) |
 | P6b | 0144 A4 | `delonix appliance --dry-run -o yaml`, the document the run is equal to | `stack apply` of that output gives the same VM |
 
