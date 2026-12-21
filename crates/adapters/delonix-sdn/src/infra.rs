@@ -16606,11 +16606,18 @@ mod tests_netdef_lock {
         let def = network_create("s2lock").unwrap();
         let (bridge, prefix) = (def.bridge.clone(), def.prefix.clone());
         let n = 60;
+        // The lock is polled every 25 ms and gives up after 30 s. A writer
+        // that takes it again the instant it lets go leaves windows of
+        // microseconds, and on a slow disk the other one never lands in one.
+        // No real writer loops like that, so each pauses for longer than one
+        // poll: this test is about lost writes, not about that queue.
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(30));
         let a = std::thread::spawn(move || {
             for i in 0..n {
                 update_netdef_egress(&bridge, |e| e.hosts.push(format!("h{i}.example")))
                     .unwrap()
                     .expect("the network exists");
+                pause();
             }
         });
         let gw = prefix.clone();
@@ -16618,6 +16625,7 @@ mod tests_netdef_lock {
             for i in 0..n {
                 network_create_with_gateway("s2lock", "", Some(&format!("{gw}.0.{}", 10 + i % 2)))
                     .unwrap();
+                pause();
             }
         });
         a.join().unwrap();

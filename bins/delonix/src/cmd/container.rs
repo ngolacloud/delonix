@@ -11783,10 +11783,15 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains(&format!("{hp}/udp")), "{msg}");
         // And the TCP side of the same number is a different question. It is only
-        // free if no neighbour in the parallel battery holds it, so the property is
-        // asked a few times — a check that answered about UDP here would fail all.
-        let tcp_is_a_separate_question =
-            (0..5).any(|_| super::host_port_conflict_error(&hp, "5070", None, "tcp").is_none());
+        // free if nobody else on this machine holds it, so it is asked about a
+        // DIFFERENT held port each time: asking five times about one port only
+        // repeats the neighbour's answer. A check that answered about UDP here
+        // would fail all.
+        let tcp_is_a_separate_question = (0..5).any(|_| {
+            let held = UdpSocket::bind("127.0.0.1:0").expect("bind an ephemeral udp port");
+            let hp = held.local_addr().unwrap().port().to_string();
+            super::host_port_conflict_error(&hp, "5070", None, "tcp").is_none()
+        });
         assert!(
             tcp_is_a_separate_question,
             "a held udp port must not read as a tcp conflict"
