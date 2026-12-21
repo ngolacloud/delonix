@@ -4892,9 +4892,12 @@ pub(crate) fn issues_summary(
 }
 
 /// Built-in network names (not references to a `kind: Network`): containers
-/// have `host`/`none`; VMs use `bridge` as the ingress default.
+/// have `host`/`none`; VMs have the field's own default (`ingress`, always
+/// there) and `bridge`, the default of older records. A container does NOT take
+/// `ingress` by name: `container run --network ingress` answers DX-4000.
 fn is_builtin_net(net: &str, is_vm: bool) -> bool {
-    matches!(net, "" | "host" | "none") || (is_vm && net == "bridge")
+    matches!(net, "" | "host" | "none")
+        || (is_vm && (net == "bridge" || net == super::vm::default_network()))
 }
 
 /// Extracts the named VOLUME names from a `spec.volumes` (`["data:/x", ...]`).
@@ -7852,6 +7855,23 @@ spec: { disk: d, network: bridge }
 ",
         );
         assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    /// A VM's own default network, written out. It is not a `kind: Network` and
+    /// is always there — and only a VM takes it by name.
+    #[test]
+    fn a_vm_may_spell_its_default_network_and_a_container_may_not() {
+        let doc = |kind: &str, spec: &str| {
+            check(&format!(
+                "apiVersion: delonix.io/v1\nkind: {kind}\nmetadata: {{ name: x }}\nspec: {{ {spec}, network: {} }}\n",
+                crate::cmd::vm::default_network()
+            ))
+        };
+        let vm = doc("VirtualMachine", "disk: d");
+        assert!(vm.is_empty(), "{vm:?}");
+        let container = doc("Container", "image: nginx");
+        assert_eq!(container.len(), 1, "{container:?}");
+        assert!(container[0].contains("network 'ingress'"), "{container:?}");
     }
 
     #[test]

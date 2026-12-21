@@ -262,7 +262,8 @@ Two defects that only the live run showed, both fixed here:
 
 - the first document said `network: ingress`, which is the default, and `stack validate` refused
   it: it looks a NAMED network up among the declared and the stored ones, and `ingress` is
-  neither. The default is now left out;
+  neither. The default is now left out (and since 2026-12-21 `validate` takes `ingress` on a VM,
+  so a document written by hand may say it);
 - the VM made from the document did not carry `delonix.io/appliance`, so `delonix appliance` over
   that name refused it as another product. The document carries the mark and `stack apply` records
   it.
