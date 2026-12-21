@@ -654,27 +654,6 @@ pub(crate) fn sweep_containers(
         out.containers += 1;
     }
 
-    /// Is the VM behind a `vm-<name>` ingress ref still running?
-    ///
-    /// Reads the record AND checks the pid, because the two can disagree: a VM whose
-    /// host died keeps `status: Running` on disk until something reconciles it, and
-    /// that stale record is exactly what would keep a dead ref alive. A name the
-    /// store does not know is not alive either — the VM was removed and its ref
-    /// outlived it.
-    fn vm_is_alive(name: &str) -> bool {
-        let st: delonix_state::JsonStore<delonix_compute::Vm> =
-            match delonix_state::JsonStore::open(super::util::state_root().join("vms")) {
-                Ok(s) => s,
-                // Cannot tell → do NOT reap. Freeing the ref of a live VM cuts its
-                // network; leaving a stale one costs a refcount.
-                Err(_) => return true,
-            };
-        match st.load(name) {
-            Ok(vm) => matches!(vm.status, delonix_model::records::Status::Running) && vm.is_live(),
-            Err(_) => false,
-        }
-    }
-
     // Ids still alive AFTER step 1 — the basis for deciding what is orphan.
     let live_ids: HashSet<String> = store.list()?.iter().map(|c| c.id.clone()).collect();
 
@@ -712,7 +691,7 @@ pub(crate) fn sweep_containers(
         if id.starts_with("cri-") {
             live_refs.insert(id);
         } else if let Some(name) = id.strip_prefix("vm-") {
-            if vm_is_alive(name) {
+            if vm_ref_is_alive(&super::util::state_root(), name) {
                 live_refs.insert(id);
             }
         }
@@ -784,6 +763,29 @@ pub(crate) fn sweep_containers(
     }
 
     Ok(out)
+}
+
+/// Is the VM behind a `vm-<reference>` ingress ref still running?
+///
+/// `reference` is the VM's node-wide identity, `<ns>/<name>` outside
+/// `default`, so it is looked for among the records of EVERY namespace: asking
+/// only the default store called a live VM of another namespace dead.
+///
+/// Reads the record AND checks the pid, because the two can disagree: a VM whose
+/// host died keeps `status: Running` on disk until something reconciles it, and
+/// that stale record is exactly what would keep a dead ref alive. A name the
+/// store does not know is not alive either — the VM was removed and its ref
+/// outlived it.
+fn vm_ref_is_alive(base: &std::path::Path, reference: &str) -> bool {
+    // Cannot tell → do NOT reap. Freeing the ref of a live VM cuts its network;
+    // leaving a stale one costs a refcount.
+    let Ok(records) = delonix_vm::records(base) else {
+        return true;
+    };
+    records
+        .iter()
+        .filter(|vm| super::vm::vm_ref(vm) == reference)
+        .any(|vm| matches!(vm.status, delonix_model::records::Status::Running) && vm.is_live())
 }
 
 /// **PURE** — the host ports the live containers' publish specs
@@ -2237,10 +2239,15 @@ impl VmStateScan {
 pub(crate) fn scan_vm_state(base: &std::path::Path) -> Result<VmStateScan> {
     refuse_unreadable_vms(base)?;
     let dir = base.join("vms");
-    let live: HashSet<String> = delonix_vm::list(base)?
-        .into_iter()
-        .map(|v| v.name)
+    let vms = delonix_vm::list(base)?;
+    // `vms/<namespace>/` is the whole state of that namespace. A leftover
+    // `<namespace>.qcow2` beside it would make it read as one dead VM's
+    // directory, and the sweep would take every VM inside.
+    let namespaces: HashSet<String> = vms
+        .iter()
+        .map(|v| super::vm::vm_ns(v).to_string())
         .collect();
+    let live: HashSet<String> = vms.into_iter().map(|v| v.name).collect();
 
     // Every live record, concatenated. A candidate whose name appears anywhere
     // in here is pointed at by a VM that still exists — an extra disk, a seed
@@ -2259,6 +2266,7 @@ pub(crate) fn scan_vm_state(base: &std::path::Path) -> Result<VmStateScan> {
         .map(|rd| {
             rd.flatten()
                 .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|e| !namespaces.contains(e))
                 .collect()
         })
         .unwrap_or_default();
@@ -2283,6 +2291,17 @@ pub(crate) struct VmSweep {
     pub vms: usize,
     pub failed: Vec<String>,
     pub freed: Reclaimed,
+}
+
+/// **PURE** — the VMs `--stopped` takes, each by its full reference
+/// (`<ns>/<name>` outside `default`). The preview and the sweep both read this
+/// one: `vms` spans every namespace, and destroying by the bare name took the VM
+/// of `default` with that name — another machine, running or not.
+pub(crate) fn stopped_vms(vms: &[delonix_compute::Vm]) -> Vec<String> {
+    vms.iter()
+        .filter(|vm| !matches!(vm.status, delonix_model::records::Status::Running))
+        .map(super::vm::vm_ref)
+        .collect()
 }
 
 /// Everything in `vms/` that no VM record accounts for — and, with `stopped`,
@@ -2316,24 +2335,22 @@ pub(crate) fn sweep_vms(base: &std::path::Path, stopped: bool) -> Result<VmSweep
     }
 
     if stopped {
-        for vm in vms {
-            if !matches!(vm.status, delonix_model::records::Status::Running) {
-                // The same teardown as `vm destroy` — and a failure is REPORTED.
-                // It used to be `.is_ok()`: a provider that refused the removal
-                // (libvirt, Proxmox) made the VM survive while the summary said
-                // nothing, so the prune looked like it did nothing at all.
-                match delonix_vm::destroy(base, &vm.name, false, false) {
-                    Ok(d) => {
-                        out.vms += 1;
-                        out.freed.add(Reclaimed {
-                            bytes: d.freed_bytes,
-                            partial: false,
-                        });
-                    }
-                    Err(e) => {
-                        eprintln!("vm prune: could not destroy '{}': {e}", vm.name);
-                        out.failed.push(vm.name.clone());
-                    }
+        for name in stopped_vms(&vms) {
+            // The same teardown as `vm destroy` — and a failure is REPORTED.
+            // It used to be `.is_ok()`: a provider that refused the removal
+            // (libvirt, Proxmox) made the VM survive while the summary said
+            // nothing, so the prune looked like it did nothing at all.
+            match delonix_vm::destroy(base, &name, false, false) {
+                Ok(d) => {
+                    out.vms += 1;
+                    out.freed.add(Reclaimed {
+                        bytes: d.freed_bytes,
+                        partial: false,
+                    });
+                }
+                Err(e) => {
+                    eprintln!("vm prune: could not destroy '{name}': {e}");
+                    out.failed.push(name);
                 }
             }
         }
@@ -2343,6 +2360,76 @@ pub(crate) fn sweep_vms(base: &std::path::Path, stopped: bool) -> Result<VmSweep
 
 #[cfg(test)]
 mod tests {
+    /// Writes a record of `name` in `ns` the way the engine lays it out, and an
+    /// overlay beside it. `pid`: a live process makes the VM a running one.
+    fn put_vm(base: &std::path::Path, ns: &str, name: &str, pid: Option<i32>) {
+        let mut vm = delonix_compute::Vm::new(
+            name.into(),
+            "d".into(),
+            "o".into(),
+            1,
+            "1G".into(),
+            "default".into(),
+            "t".into(),
+            "m".into(),
+            "s".into(),
+        );
+        vm.namespace = ns.into();
+        vm.pid = pid;
+        vm.status = match pid {
+            Some(_) => delonix_model::records::Status::Running,
+            None => delonix_model::records::Status::Stopped,
+        };
+        let dir = delonix_compute::vm::vms_root(base, ns);
+        delonix_state::JsonStore::<delonix_compute::Vm>::open(&dir)
+            .unwrap()
+            .save(name, &vm)
+            .unwrap();
+        std::fs::write(dir.join(format!("{name}.qcow2")), b"disk").unwrap();
+    }
+
+    /// The ref of a VM outside `default` is `vm-<ns>/<name>`. Asking only the
+    /// default store called it dead, and the GC took a live VM's network ref.
+    #[test]
+    fn a_live_vm_of_another_namespace_keeps_its_ingress_ref() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = std::process::id() as i32;
+        put_vm(tmp.path(), "prod", "web", Some(me));
+        put_vm(tmp.path(), "default", "web", None);
+        assert!(super::vm_ref_is_alive(tmp.path(), "prod/web"));
+        assert!(!super::vm_ref_is_alive(tmp.path(), "web"));
+        assert!(!super::vm_ref_is_alive(tmp.path(), "gone/web"));
+    }
+
+    /// A leftover disk named like a namespace must not turn that namespace's
+    /// directory into debris: the sweep removes a doomed directory whole.
+    #[test]
+    fn a_namespace_directory_is_never_vm_debris() {
+        let tmp = tempfile::tempdir().unwrap();
+        put_vm(tmp.path(), "prod", "db", None);
+        std::fs::write(tmp.path().join("vms/prod.qcow2"), b"old").unwrap();
+        let out = super::sweep_vms(tmp.path(), false).unwrap();
+        assert_eq!(out.entries, 1, "only the leftover disk goes");
+        assert!(tmp.path().join("vms/prod/db.json").exists());
+        assert!(tmp.path().join("vms/prod/db.qcow2").exists());
+    }
+
+    /// `vm prune --stopped` with the same name in two namespaces: the stopped
+    /// one is named in full, and the running VM of `default` is not named at all.
+    #[test]
+    fn a_stopped_vm_is_pruned_by_its_full_reference() {
+        let tmp = tempfile::tempdir().unwrap();
+        put_vm(
+            tmp.path(),
+            "default",
+            "web",
+            Some(std::process::id() as i32),
+        );
+        put_vm(tmp.path(), "prod", "web", None);
+        let vms = delonix_vm::records(tmp.path()).unwrap();
+        assert_eq!(super::stopped_vms(&vms), ["prod/web"]);
+    }
+
     /// ADR-0130 D3: a VM's published ports — canonical, with their bind
     /// address — are live for the hostfwd reaper as a container's `-p` is, a
     /// stopped VM's included: leaving them out took every VM's port down.
