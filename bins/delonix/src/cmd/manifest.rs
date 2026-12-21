@@ -714,11 +714,13 @@ pub fn plan_name(doc: &ManifestDoc) -> String {
         //
         // - `Container`, `Service`, `GitOpsSource`, `Pipeline` — `actual()`
         //   builds its name with `scoped_plan_name`, so the plan name must too.
-        // - `Pod` and `VirtualMachine` are `Namespaced::Always` and are
-        //   deliberately NOT here: their `actual()` yields the bare name on both
-        //   sides. Scoping one side only is the defect this comment exists to
-        //   stop; making both sides scope is ADR-0069 Pending #2, a structural
-        //   change that touches the pod netns and the live VM adapter.
+        // - `VirtualMachine` — `actual()` names it with `vm::vm_ref`, the same
+        //   form. The engine keys a VM by `(namespace, name)` since ADR-0086 D7
+        //   (which supersedes ADR-0069 Pending #2 for VMs).
+        // - `Pod` is `Namespaced::Always` and deliberately NOT here: its
+        //   `actual()` yields the bare name on both sides, because the pod
+        //   netns (`pod-<name>`) is still one per name on the node. Scoping one
+        //   side only is the defect this comment exists to stop.
         //
         // `Pipeline` was missing and `actual()` scoped: measured 2026-12-15, a
         // pipeline in namespace `production` was written to
@@ -727,7 +729,7 @@ pub fn plan_name(doc: &ManifestDoc) -> String {
         // `desired` called it `web` and `actual` called it `production/web`. A
         // `--prune` would have seen the record as an orphan, and the ownership
         // stamp looked up `default/web` and failed.
-        k::CONTAINER | k::SERVICE | k::GITOPS_SOURCE | k::PIPELINE => scoped_plan_name(
+        k::CONTAINER | k::SERVICE | k::GITOPS_SOURCE | k::PIPELINE | k::VM => scoped_plan_name(
             doc.metadata.namespace.as_deref().unwrap_or_default(),
             &doc.metadata.name,
         ),
@@ -2666,10 +2668,9 @@ spec: {}
     /// looked up `default/web` and failed with a warning, and a `--prune` would
     /// have read the record as an orphan.
     ///
-    /// `Pod` and `VirtualMachine` are deliberately absent: they are
-    /// `Namespaced::Always` and their `actual()` yields the bare name on BOTH
-    /// sides, which is consistent. Scoping one side only is the defect; scoping
-    /// both for them is ADR-0069 Pending #2.
+    /// `Pod` is deliberately absent: it is `Namespaced::Always` and its
+    /// `actual()` yields the bare name on BOTH sides, which is consistent.
+    /// Scoping one side only is the defect.
     #[test]
     fn a_namespaced_pipeline_has_the_same_plan_name_on_both_sides() {
         let docs = load_str(

@@ -2084,17 +2084,21 @@ fn declared_uncompared(doc: &ManifestDoc) -> super::conditions::Declared {
     super::conditions::Declared::of(&doc.spec, &filled, RECONCILED_VM_FIELDS, &[], &[])
 }
 
-/// Every VM's [`super::conditions::CREATED_SPEC`], by name.
+/// Every VM's [`super::conditions::CREATED_SPEC`], by reference ([`vm_ref`]),
+/// across every namespace.
 pub(crate) fn created_specs(
 ) -> Result<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
-    Ok(st
-        .list()?
+    created_specs_in(&state_root())
+}
+
+fn created_specs_in(
+    base: &std::path::Path,
+) -> Result<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
+    Ok(delonix_vm::records(base)?
         .into_iter()
         .filter_map(|vm| {
             let raw = vm.annotations.get(super::conditions::CREATED_SPEC)?;
-            Some((vm.name.clone(), super::reconcile::decode_last_applied(raw)?))
+            Some((vm_ref(&vm), super::reconcile::decode_last_applied(raw)?))
         })
         .collect())
 }
@@ -2199,7 +2203,7 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     }
     Ok(super::reconcile::Desired {
         kind: k::VM.into(),
-        name: doc.metadata.name.clone(),
+        name: manifest::plan_name(doc),
         fields,
         converges: true,
         ownable: true,
@@ -2293,11 +2297,14 @@ fn hand_added_devices(vm: &delonix_compute::Vm) -> Option<String> {
 /// happens to be off — paying a `virsh` round-trip per VM to learn something the
 /// plan does not use would make planning slow for nothing.
 pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
-    let base = state_root();
+    actual_in(&state_root())
+}
+
+fn actual_in(base: &std::path::Path) -> Result<Vec<super::reconcile::Actual>> {
     // An unreadable store is an ERROR, not an empty machine: an empty list plans
     // `Create` for every declared VM, and a second VM of the same name on a
     // provider that still has the first.
-    Ok(delonix_vm::list(&base)?
+    Ok(delonix_vm::list(base)?
         .into_iter()
         .map(|vm| {
             let mut f = std::collections::BTreeMap::new();
@@ -2323,7 +2330,7 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
             }
             super::reconcile::Actual {
                 kind: k::VM.into(),
-                name: vm.name.clone(),
+                name: vm_ref(&vm),
                 fields: f,
                 owner: vm.labels.get(super::reconcile::STACK_LABEL).cloned(),
                 last_applied: vm
@@ -2419,7 +2426,7 @@ pub(crate) fn facts(
 ) -> Result<std::collections::BTreeMap<(String, String), super::reconcile::Facts>> {
     Ok(delonix_vm::list(&state_root())?
         .iter()
-        .map(|vm| ((k::VM.to_string(), vm.name.clone()), facts_of_vm(vm)))
+        .map(|vm| ((k::VM.to_string(), vm_ref(vm)), facts_of_vm(vm)))
         .collect())
 }
 
@@ -3204,8 +3211,18 @@ pub(crate) fn stamp(
     created: Option<&std::collections::BTreeMap<String, String>>,
     protected: bool,
 ) -> Result<()> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
+    stamp_in(&state_root(), name, stack, fields, created, protected)
+}
+
+fn stamp_in(
+    base: &std::path::Path,
+    name: &str,
+    stack: &str,
+    fields: &std::collections::BTreeMap<String, String>,
+    created: Option<&std::collections::BTreeMap<String, String>>,
+    protected: bool,
+) -> Result<()> {
+    let (st, record) = record_store(base, name)?;
     let created = created.map(super::reconcile::encode_last_applied);
     // The document's own labels go on with the stamp: the one step every
     // applied VM passes through, created or adopted.
@@ -3215,7 +3232,7 @@ pub(crate) fn stamp(
             .get(super::reconcile::LABELS_FIELD)
             .map(String::as_str),
     );
-    st.update(name, |vm| {
+    st.update(record, |vm| {
         set_labels(&mut vm.labels, &own);
         vm.labels
             .insert(super::reconcile::STACK_LABEL.into(), stack.to_string());
@@ -3260,8 +3277,7 @@ fn set_labels(
 /// here is a bug in the plan's classification, and is refused instead of
 /// half-applied.
 pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Result<()> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
+    let (st, record) = record_store(&state_root(), name)?;
     let mut grow_vcpus: Option<u32> = None;
     let mut grow_memory: Option<String> = None;
     for d in diffs {
@@ -3275,7 +3291,7 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
             "memory" if d.hot => grow_memory = d.to.clone(),
             "labels" => {
                 let delta = super::reconcile::labels_delta(d.from.as_deref(), d.to.as_deref());
-                st.update(name, |vm| {
+                st.update(record, |vm| {
                     set_labels(&mut vm.labels, &delta);
                     true
                 })?;
@@ -3661,19 +3677,29 @@ pub(crate) fn recorded(reference: &str) -> Option<delonix_compute::Vm> {
 }
 
 /// Changes the annotations of the VM a reference names, in ITS namespace's
-/// store. Opening `vms/` by hand finds only the VMs of `default`.
+/// store.
 pub(crate) fn annotate(
     reference: &str,
     f: impl FnOnce(&mut std::collections::BTreeMap<String, String>),
 ) -> Result<()> {
-    let (ns, name) = reference.split_once('/').unwrap_or(("default", reference));
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(delonix_compute::vm::vms_root(&state_root(), ns))?;
-    st.update(name, |vm| {
+    let (st, record) = record_store(&state_root(), reference)?;
+    st.update(record, |vm| {
         f(&mut vm.annotations);
         true
     })?;
     Ok(())
+}
+
+/// The store that holds the VM a reference names, and the key it has there.
+/// Opening `vms/` by hand reaches only the VMs of `default`: a `prod/web`
+/// lives in `vms/prod/`, and its bare name in `vms/` is another machine.
+fn record_store<'a>(
+    base: &std::path::Path,
+    reference: &'a str,
+) -> Result<(delonix_state::JsonStore<delonix_compute::Vm>, &'a str)> {
+    let (ns, name) = manifest::split_plan_name(reference);
+    let root = delonix_compute::vm::vms_root(base, ns);
+    Ok((delonix_state::JsonStore::open(root)?, name))
 }
 
 /// What a `kind: VirtualMachine` hands the guest from the host, as the node
@@ -4012,7 +4038,10 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
         refuse_inert_vm_isolation(cfg.namespace.as_deref(), cfg.backend.as_deref())?;
         let vm = delonix_vm::create(&base, &cfg)?;
         announce_source_grants(&base, &vm);
-        println!("{}", super::po::tf("vm/{name}: ensured", &[("name", name)]));
+        println!(
+            "{}",
+            super::po::tf("vm/{name}: ensured", &[("name", &vm_ref(&vm))])
+        );
         super::vm_publish::warn_not_forwarded(&vm);
         // The document's own labels, for the path that does not stamp (`vm
         // apply` outside a stack). Additive — removal is the plan's.
@@ -7571,6 +7600,67 @@ mod tests {
         assert_eq!(super::vm_ns(&mk("prod")), "prod");
         // Two `web` in different namespaces are distinct records (different ns).
         assert_ne!(super::vm_ns(&mk("prod")), super::vm_ns(&mk("staging")));
+    }
+
+    /// Two VMs called `web`, one per namespace, are two resources of a plan
+    /// (ADR-0086 D7). The plan used to know both as `web`: it compared the
+    /// document of one with the record of the other, and the ownership stamp
+    /// for `prod/web` was written on the `web` of `default`.
+    #[test]
+    fn a_stack_tells_a_vm_from_its_homonym_in_another_namespace() {
+        let tmp = tempfile::tempdir().unwrap();
+        for ns in ["default", "prod"] {
+            let vm: delonix_compute::Vm = serde_json::from_value(serde_json::json!({
+                "name": "web", "namespace": ns, "disk": format!("/{ns}"), "overlay": "/o",
+                "vcpus": 1, "memory": "64M", "network": "", "tap": "", "mac": "",
+                "api_socket": "", "status": "Stopped", "created_unix": 0,
+                "backend": "cloud-hypervisor"
+            }))
+            .unwrap();
+            let reference = super::vm_ref(&vm);
+            let (st, key) = super::record_store(tmp.path(), &reference).unwrap();
+            assert_eq!(key, "web");
+            st.save(key, &vm).unwrap();
+        }
+        let doc = crate::cmd::manifest::load_str(
+            "apiVersion: delonix.io/v1\nkind: VirtualMachine\nmetadata: { name: web, namespace: prod }\nspec: { disk: /prod }\n",
+            "t",
+        )
+        .unwrap();
+        let reference = crate::cmd::manifest::plan_name(&doc[0]);
+        assert_eq!(reference, "prod/web");
+
+        let created = [("command".to_string(), "x".to_string())].into();
+        super::stamp_in(
+            tmp.path(),
+            &reference,
+            "s",
+            &Default::default(),
+            Some(&created),
+            false,
+        )
+        .unwrap();
+
+        let mut seen: Vec<_> = super::actual_in(tmp.path())
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.name, a.fields["disk"].clone(), a.owner))
+            .collect();
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "prod/web".to_string(),
+                    "/prod".to_string(),
+                    Some("s".to_string())
+                ),
+                ("web".to_string(), "/default".to_string(), None),
+            ],
+            "the stack that applied `prod/web` owns that VM, and only that one"
+        );
+        let specs = super::created_specs_in(tmp.path()).unwrap();
+        assert_eq!(specs.keys().collect::<Vec<_>>(), ["prod/web"]);
     }
 
     #[test]
