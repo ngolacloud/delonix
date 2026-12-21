@@ -5,7 +5,9 @@
   `credentials:` and hands the file in through the seed; measured on glpi, see "L-a, as built").
   **L-b built 2026-12-21** (D2 for wazuh: the record points at `/root/wazuh-passwords.txt` and
   the summary prints the `vm ssh` command; measured, see "L-b, as built"). Carbonio is not
-  declared, for the reason given there. L-c and L-d are not built.
+  declared, for the reason given there. **L-c built 2026-12-21** (D3: the summary's login line
+  is the user and ADR-0048's `(vendor default — change it)`, checked by position; no image
+  declares a `build-default:` login yet, see "L-c, as built"). L-d is not built.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0146, measured with 0144 and 0145 (see ADR-0145).
@@ -235,6 +237,34 @@ with whatever makes carbonio's install part of the first boot.
 - The ready check's `reqwest` client takes `HTTPS_PROXY` from the environment, and its target is
   always `127.0.0.1`. Seen once: with `HTTPS_PROXY` pointing nowhere, the check to the right port
   never settled while `curl` got `302` from it. Not measured against a control.
+
+## L-c, as built (2026-12-21)
+
+**What the verb does.** For an image whose `login` is `password=build-default:<value-or-unknown>`,
+the summary's login line is the user, two spaces, and `(vendor default — change it)`, and nothing
+after it: `root  (vendor default — change it)`. The flag is the same catalogue entry
+`vm ls --credentials` prints (ADR-0048), so the two never say it in two ways, and it stands where
+a password would stand, so the default is never read as this VM's own login. The default itself is
+not printed, with or without `unknown`: an unchanged default is the live password, and ADR-0048
+shows one only under `--reveal`. Nothing is recorded on the VM: there is no secret, and the image
+already says what the login is.
+
+The test checks the line by position (prefix the user, then two spaces, then the flag as the
+suffix, and nothing left over), not by a substring, and checks that the value never appears.
+
+**What L-c did not do.**
+- **No image declares a `build-default:` login yet.** The opnsense, truenas and proxmox recipes
+  say "no login until measured", and the only measurement is the published OPNsense answering
+  `root` / `opnsense` on 2026-12-08, before ADR-0145 C3 republished its tags. Each of those images
+  gets its `login` key when its default login is measured against the published digest. Until
+  then the summary says `login: not declared by this image` for them (D4), which is true.
+- Not measured live: the line is a pure function, and the summary prints what it returns (the
+  L-b measurement shows that path on a real VM).
+- Read in the code, not measured: `vm ls --credentials` looks a VM's vendor default up by the
+  image's name (`credentials::vm_default`), and `delonix appliance` stores its pull as
+  `<product>-<digest>` (`opnsense-1a2b3c4d5e6f`), which no entry of that table matches. So a VM
+  the verb made shows no vendor default there, while the summary does. This is in the `/sprint`
+  plan.
 
 ## Consequences
 

@@ -22893,9 +22893,6 @@ msgstr "Entrega à imagem esta palavra-passe de administração, lida de um fich
 msgid "{user}  (made on the VM, in {path})  {command}"
 msgstr "{user}  (feita na VM, em {path})  {command}"
 
-msgid "{user}  (a build default, the same on every VM of this image)"
-msgstr "{user}  (um valor por omissão da compilação, igual em todas as VMs desta imagem)"
-
 msgid "A catalogued appliance, up and ready to use, in one command (ADR-0144)"
 msgstr "Uma appliance do catálogo, de pé e pronta a usar, num só comando (ADR-0144)"
 

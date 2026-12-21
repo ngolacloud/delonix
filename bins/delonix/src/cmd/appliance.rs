@@ -542,9 +542,16 @@ pub(crate) fn login_line(
                 ),
             ],
         ),
-        Source::BuildDefault(_) => super::po::tf(
-            "{user}  (a build default, the same on every VM of this image)",
-            &[("user", &l.user)],
+        // D3: every copy of the image shares this login, so the line says so
+        // in ADR-0048's own words — the SAME catalogue entry `vm ls
+        // --credentials` prints — and puts them where a password would stand,
+        // so nobody reads the default as this VM's own. The value is not
+        // printed: an unchanged default IS the live password, and ADR-0048
+        // shows one only under `--reveal`.
+        Source::BuildDefault(_) => format!(
+            "{}  {}",
+            l.user,
+            super::po::t("(vendor default — change it)")
         ),
     })
 }
@@ -2059,12 +2066,41 @@ mod tests {
         let none = login_line(file, None, "itsm").unwrap();
         assert!(none.starts_with("admin  ("), "{none}");
         assert!(!none.contains("/etc/delonix"), "{none}");
-        let built = login_line("user=root;password=build-default:opnsense", None, "fw").unwrap();
-        assert!(
-            !built.contains("opnsense"),
-            "a build default is named as one, never shown: {built}"
-        );
         assert_eq!(login_line("admin:secret", None, "x"), None);
+    }
+
+    /// D3 (ADR-0146 L-c): a login every copy of the image shares carries
+    /// ADR-0048's `(vendor default — change it)` in the place a password would
+    /// stand — the user, two spaces, then the flag, and nothing after it — and
+    /// never the default itself. Checked by position: a line that said "not a
+    /// vendor default — change it" somewhere would hold the substring too.
+    #[test]
+    fn a_build_default_login_is_flagged_where_the_password_would_stand() {
+        for (login, user, value) in [
+            (
+                "user=root;password=build-default:opnsense",
+                "root",
+                "opnsense",
+            ),
+            (
+                "user=root@pam;password=build-default:unknown",
+                "root@pam",
+                "unknown",
+            ),
+        ] {
+            let line = login_line(login, None, "fw").unwrap();
+            assert_eq!(
+                line.strip_prefix(user)
+                    .and_then(|rest| rest.strip_prefix("  "))
+                    .and_then(|rest| rest.strip_suffix("(vendor default — change it)")),
+                Some(""),
+                "{line}"
+            );
+            assert!(
+                !line.contains(value),
+                "a build default is never shown: {line}"
+            );
+        }
     }
 
     /// D1 handed a password in: the line names the user, then the secret, then
