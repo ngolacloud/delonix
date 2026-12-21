@@ -260,7 +260,10 @@ arranca o firmware da imagem —, puxa pelo digest e arranca-o pelo mesmo caminh
 <code>vm create</code>. <strong>Não guarda nenhuma tabela de produtos</strong>: tudo o que sabe de
 um deles lê-o do manifesto dessa imagem, por isso uma appliance nova chega por um push ao registo
 e sem lançamento novo deste binário. A VM que cria é uma VM normal: o <code>vm ls</code>,
-<code>vm stop</code> e <code>vm rm</code> tratam dela.""",
+<code>vm stop</code> e <code>vm rm</code> tratam dela. Com <code>--dry-run -o yaml</code> imprime o
+<code>kind: VirtualMachine</code> a que a corrida equivale, com o digest fixado, para o
+<code>stack apply -f</code>; um flag que o manifesto não sabe dizer (<code>--verify</code>,
+<code>--disk-size</code>, <code>--rm</code>, <code>--admin-password-file</code>) é recusado pelo nome.""",
         "subs": {
             "ls": {"examples": [
                 ("O que está publicado: produto, versão, tamanho, e se já cá está",

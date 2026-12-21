@@ -7,8 +7,8 @@
   the verb itself since P3 (2026-12-19), the wait for the product since P4 (2026-12-20), and the
   declarative source of the disk since P6a (2026-12-20). P5 is done since 2026-12-21: L-a (the login handed
   in, 2026-12-20), L-b (a login the appliance made, pointed at) and L-c (a build default, flagged).
-  ADR-0146's L-d goes with ADR-0138 M3/M4. P6b (the `--dry-run -o yaml` that prints the document)
-  is open.
+  ADR-0146's L-d goes with ADR-0138 M3/M4. P6b (the `--dry-run -o yaml` that prints the
+  document) is done since 2026-12-21, so P6 is done and the plan has no open phase.
 - **Date:** 2026-12-16
 - **Deciders:** Walter Angolar (owner)
 - **Number:** 0144, measured with 0145 and 0146 (see ADR-0145).
@@ -207,7 +207,7 @@ baseline, because the docs gates check commands, not paths.
 | P4 | 0144 D2.5 | the wait for `ready` | wazuh's summary arrives only after the dashboard answers, and a `ready-timeout` too short gives exit 124 with the VM still running — **done 2026-12-20** ("Measured 2026-12-20 (P4)" below), measured on glpi (both backends) and on wazuh, which is the product the stability rule was written for: 178 s to ready over `https`, `rc=0` |
 | P5 | 0146 L-a…L-c | the login: freepbx given, wazuh and carbonio pointed at, build defaults flagged | per ADR-0146's phases — **L-a done 2026-12-20** (D1, measured on glpi; see ADR-0146 "L-a, as built"); **L-b done 2026-12-21** (D2 for wazuh: the printed `vm ssh` command gave the `admin` password, which logged in to the indexer and the dashboard; carbonio left undeclared, see ADR-0146 "L-b, as built"); **L-c done 2026-12-21** (D3: the line carries `(vendor default — change it)`, checked by position; no image declares a build default until its login is measured) — **P5 done 2026-12-21** |
 | P6a | 0144 A4 | `pull:` on `kind: VirtualMachine` | a document with `pull:` boots the pulled image, and `stack plan` names that disk before anything is fetched — **done 2026-12-20** ("Measured 2026-12-20 (P6a)" below) |
-| P6b | 0144 A4 | `delonix appliance --dry-run -o yaml`, the document the run is equal to | `stack apply` of that output gives the same VM |
+| P6b | 0144 A4 | `delonix appliance --dry-run -o yaml`, the document the run is equal to | `stack apply` of that output gives the same VM — **done 2026-12-21** ("Measured 2026-12-21 (P6b)" below) |
 
 P1 is worth shipping alone. It fixes a default that does not boot, whatever happens to the verb.
 
@@ -222,6 +222,49 @@ P1 is worth shipping alone. It fixes a default that does not boot, whatever happ
 - The verb is only as honest as the contract it reads. ADR-0145 D3 and C4 are what keep the
   contract true, and without them `ready` would be a claim the engine repeats without checking.
 - The VM is a plain VM. There is no second lifecycle to learn, to document, or to keep in step.
+
+## Measured 2026-12-21 (P6b)
+
+`delonix appliance --image <product> --dry-run -o yaml` prints the `kind: VirtualMachine` the run is
+equal to, on stdout and alone there, so it can be piped or saved. It is built from the same
+`vm create` the run makes, and that struct is taken apart with no `..`: a new `vm create` flag does
+not compile until somebody has said what it is in a document.
+
+**A run does not always have an equal document, and the verb says so instead of printing a
+different VM.** Decided in this slice:
+
+| what the run has | in the document |
+|---|---|
+| the resolved digest | `pull: …@sha256:…`; when the registry did not answer, `disk:` with the store's name, and a note that another node does not have it |
+| `--verify`, `--admin-password-file`, `--disk-size`, `--rm` | refused, naming every one that was given and why. No field was added to the Kind to carry them |
+| the login the run hands in (ADR-0146 D1) | nothing: a document holds no password. A note at its head and on stderr says the VM will make its own on its first boot |
+| a login the appliance makes (ADR-0146 D2) | `credentials:` with the user and where the password is |
+| the waits (`--boot-timeout`, `--ready-timeout`, `--no-wait-ready`) | nothing: they belong to the run, not to the VM |
+| what the run left to the image (vCPU, network) | left out, so the image still decides |
+
+**Measured live**, on this host, against the published glpi tag: `stack validate` and `stack plan`
+rc=0 on the document as printed, `stack apply` rc=0 in 3m31s (the image was pulled again, because
+the pinned reference is a new name in the store). Next to it, `delonix appliance --image glpi`
+created a second VM, and the two records were compared field by field. What differs is identity
+(name, addresses, host port, paths, times), what `stack apply` stamps on everything it owns, and
+the store's name for the same digest.
+
+**The product answers in both.** With the two VMs making their first boot side by side, the one
+from the document gave 200 on its published port within 3m30s of its creation, and the one from the
+verb was `ready in 3m07s`. That is the measurement P6a was missing: its declarative VM never
+answered in 15 minutes. It did not happen again here, and its cause is still not known.
+
+Two defects that only the live run showed, both fixed here:
+
+- the first document said `network: ingress`, which is the default, and `stack validate` refused
+  it: it looks a NAMED network up among the declared and the stored ones, and `ingress` is
+  neither. The default is now left out;
+- the VM made from the document did not carry `delonix.io/appliance`, so `delonix appliance` over
+  that name refused it as another product. The document carries the mark and `stack apply` records
+  it.
+
+Applying the same document twice is still refused while the VM holds its own port, as P6a
+recorded.
 
 ## Measured 2026-12-20 (P6a)
 

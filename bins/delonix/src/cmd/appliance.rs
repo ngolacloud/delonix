@@ -576,6 +576,15 @@ pub struct ApplianceArgs {
     /// amounts to. Pulls nothing and creates nothing.
     #[arg(long = "dry-run")]
     pub dry_run: bool,
+    /// With `--dry-run`: print the `kind: VirtualMachine` this run is equal to,
+    /// for `stack apply -f`, instead of the `vm create` line.
+    #[arg(
+        short = 'o',
+        long = "output",
+        value_name = "FORMAT",
+        requires = "dry_run"
+    )]
+    pub output: Option<super::appliance_document::DocumentFormat>,
     /// Publish nothing: the summary then gives the guest's own address.
     #[arg(long = "no-publish", conflicts_with = "publish")]
     pub no_publish: bool,
@@ -960,6 +969,11 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
         ));
     };
     let asked = asked_for(image).map_err(|why| Error::Invalid(super::po::t_dyn(&why)))?;
+    // Before the registry is asked anything: a flag with no declarative form
+    // is wrong whatever the image turns out to be.
+    if args.output.is_some() {
+        super::appliance_document::refuse_undeclarable(&args)?;
+    }
     let r = resolve(&asked)?;
     let name = args.name.clone().unwrap_or_else(|| r.product.clone());
     let contract = r.image.appliance.clone().unwrap_or_default();
@@ -1019,6 +1033,12 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     // What the host publishes, decided before the pull so `--dry-run` can
     // print it and so a held port is refused with nothing downloaded (D2.2).
     let plan = publish_for(&args, contract.ports.as_deref(), &name)?;
+
+    // Before the login is planned: that would make a password, and a document
+    // has no use for one.
+    if args.output.is_some() {
+        return print_document(&r, &contract, &args, &name, &memory, &backend, &plan);
+    }
 
     // The login (ADR-0146 D1), decided before the pull for the same reason: a
     // file that is refused, or a secret of that name that is someone else's,
@@ -1187,6 +1207,19 @@ fn recorded_appliance(name: &str) -> Result<Option<String>> {
     })
 }
 
+/// The same mark, from a document that carries it (`--dry-run -o yaml` writes
+/// it): the VM `stack apply` makes is then the appliance the run would have
+/// made, and `delonix appliance` over that name knows it instead of refusing
+/// it as somebody else's VM. A document without the mark leaves the record's.
+pub(crate) fn carry(
+    declared: &std::collections::BTreeMap<String, String>,
+    record: &mut std::collections::BTreeMap<String, String>,
+) {
+    if let Some(mark) = declared.get(ANNOTATION) {
+        record.insert(ANNOTATION.to_string(), mark.clone());
+    }
+}
+
 /// Writes `<product>@<digest>` on the record (D1), so `vm describe` shows what
 /// the VM was booted from and a re-run can be judged.
 fn remember(name: &str, product: &str, digest: &str) -> Result<()> {
@@ -1251,7 +1284,7 @@ fn publish_for(args: &ApplianceArgs, ports: Option<&str>, vm: &str) -> Result<Pu
 
 /// The `vm create` this run amounts to. One place builds it, so `--dry-run`
 /// cannot print a line that differs from the one that runs.
-fn create_for(
+pub(crate) fn create_for(
     args: &ApplianceArgs,
     name: &str,
     disk: &str,
@@ -1407,6 +1440,55 @@ fn print_dry_run(
             seed,
         ))
     );
+}
+
+/// `--dry-run -o yaml` (A4): the document this run is equal to on stdout, and
+/// what a document cannot carry on stderr AND at its head.
+#[allow(clippy::too_many_arguments)]
+fn print_document(
+    r: &Resolved,
+    contract: &Contract,
+    args: &ApplianceArgs,
+    name: &str,
+    memory: &Option<String>,
+    backend: &Option<String>,
+    plan: &Publish,
+) -> Result<()> {
+    use super::appliance_document::Disk;
+    let mut notes = Vec::new();
+    let login = contract.login.as_deref();
+    if let Some(super::appliance_login::Source::File(_)) = login
+        .and_then(super::appliance_login::parse)
+        .map(|l| l.source)
+    {
+        notes.push(super::po::tf(
+            "the admin password is not in this document: `delonix appliance` makes one and hands it in, and a VM made from the document makes its own on its first boot, kept inside the guest",
+            &[],
+        ));
+    }
+    let disk = match r.offline {
+        false => Disk::Pull(&r.pinned),
+        true => {
+            notes.push(super::po::tf(
+                "the registry did not answer: `disk:` names the image in this node's store, and another node does not have it",
+                &[],
+            ));
+            Disk::Store(&r.pinned)
+        }
+    };
+    let create = create_for(args, name, &r.pinned, memory, backend, plan, None);
+    let text = super::appliance_document::render(
+        &create,
+        &format!("{}@{}", r.product, r.digest),
+        disk,
+        super::appliance_login::pointer(login).as_ref(),
+        &notes,
+    )?;
+    for n in &notes {
+        super::output::warn(n);
+    }
+    print!("{text}");
+    Ok(())
 }
 
 /// The summary (D2.6). Every line is a fact this run measured.

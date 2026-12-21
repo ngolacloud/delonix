@@ -1114,7 +1114,7 @@ fn default_vcpus() -> u32 {
 fn default_memory() -> String {
     "1G".to_string()
 }
-fn default_network() -> String {
+pub(crate) fn default_network() -> String {
     // The default ingress network (bridge delonix0/10.200, always present) — NOT
     // "bridge", which `resolve_net` would treat as a PRIVATE network to create
     // first (`vm create dev` failed with "ingress network 'bridge'" — the default
@@ -3999,6 +3999,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             // ones that were added by hand and are being kept.
             vm.annotations
                 .insert(DECLARED_DEVICES_ANNOTATION.into(), declared.clone());
+            super::appliance::carry(&doc.metadata.annotations, &mut vm.annotations);
             true
         })?;
     }
