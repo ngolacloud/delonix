@@ -103,6 +103,7 @@ pub(crate) mod resource;
 pub use delonix_stack::revision;
 pub mod appliance;
 pub mod appliance_contract;
+pub mod appliance_document;
 pub mod appliance_login;
 pub mod appliance_ready;
 pub mod codes;

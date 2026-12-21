@@ -513,7 +513,10 @@ arranca o firmware da imagem —, puxa pelo digest e arranca-o pelo mesmo caminh
 <code>vm create</code>. <strong>Não guarda nenhuma tabela de produtos</strong>: tudo o que sabe de
 um deles lê-o do manifesto dessa imagem, por isso uma appliance nova chega por um push ao registo
 e sem lançamento novo deste binário. A VM que cria é uma VM normal: o <code>vm ls</code>,
-<code>vm stop</code> e <code>vm rm</code> tratam dela.</p>
+<code>vm stop</code> e <code>vm rm</code> tratam dela. Com <code>--dry-run -o yaml</code> imprime o
+<code>kind: VirtualMachine</code> a que a corrida equivale, com o digest fixado, para o
+<code>stack apply -f</code>; um flag que o manifesto não sabe dizer (<code>--verify</code>,
+<code>--disk-size</code>, <code>--rm</code>, <code>--admin-password-file</code>) é recusado pelo nome.</p>
 
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix appliance [OPTIONS]
        delonix appliance &lt;COMMAND&gt;
@@ -530,6 +533,11 @@ Options:
 
       --dry-run
           Print the digest, the preflight&#x27;s numbers and the `vm create` this amounts to. Pulls nothing and creates nothing
+
+  -o, --output &lt;FORMAT&gt;
+          With `--dry-run`: print the `kind: VirtualMachine` this run is equal to, for `stack apply -f`, instead of the `vm create` line
+          
+          [possible values: yaml]
 
       --no-publish
           Publish nothing: the summary then gives the guest&#x27;s own address

@@ -23000,3 +23000,27 @@ msgstr "Segundos a esperar pela verificação `ready` do PRÓPRIO produto, depoi
 
 msgid "Return as soon as the guest answers, without waiting for the product's own check. The summary then says the product was not checked"
 msgstr "Volta assim que o convidado responder, sem esperar pela verificação do próprio produto. O resumo diz então que o produto não foi verificado"
+
+msgid "With `--dry-run`: print the `kind: VirtualMachine` this run is equal to, for `stack apply -f`, instead of the `vm create` line"
+msgstr "Com `--dry-run`: imprime o `kind: VirtualMachine` a que esta corrida equivale, para o `stack apply -f`, em vez da linha do `vm create`"
+
+msgid "-o yaml: this run has no equal document, because of"
+msgstr "-o yaml: esta corrida não tem documento equivalente, por causa de"
+
+msgid "a key file is a path on this machine, and a manifest is applied on others"
+msgstr "um ficheiro de chave é um caminho nesta máquina, e um manifesto aplica-se noutras"
+
+msgid "a manifest never holds a password, nor hands one to the guest"
+msgstr "um manifesto nunca guarda uma palavra-passe, nem entrega nenhuma ao convidado"
+
+msgid "`kind: VirtualMachine` has no disk size: the VM takes the image's own"
+msgstr "o `kind: VirtualMachine` não tem tamanho de disco: a VM fica com o da própria imagem"
+
+msgid "a VM declared in a manifest is kept, not destroyed when it stops"
+msgstr "uma VM declarada num manifesto mantém-se, não é destruída quando pára"
+
+msgid "the admin password is not in this document: `delonix appliance` makes one and hands it in, and a VM made from the document makes its own on its first boot, kept inside the guest"
+msgstr "a palavra-passe de administração não está neste documento: o `delonix appliance` faz uma e entrega-a, e uma VM feita a partir do documento faz a sua no primeiro arranque, guardada dentro do convidado"
+
+msgid "the registry did not answer: `disk:` names the image in this node's store, and another node does not have it"
+msgstr "o registo não respondeu: o `disk:` nomeia a imagem na store deste nó, e outro nó não a tem"

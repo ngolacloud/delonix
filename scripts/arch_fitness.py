@@ -459,6 +459,8 @@ CLI_DESTINATION = {
     # `appliance_login` (ADR-0146 D1) is the VM's `credentials:` and its seed —
     # the same context as `appliance` and `vm`, whose record and seed it fills.
     "appliance_login": "delonix-compute",
+    # `appliance_document` (ADR-0144 P6b) writes the `kind: VirtualMachine` a run equals.
+    "appliance_document": "delonix-compute",
     # delonix-networking
     "network": "delonix-networking", "netroute": "delonix-networking", "firewall": "delonix-networking",
     "network_access_rule": "delonix-networking", "service": "delonix-networking", "svc": "delonix-networking",
