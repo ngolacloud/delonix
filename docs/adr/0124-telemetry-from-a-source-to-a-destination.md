@@ -1,16 +1,20 @@
 # ADR-0124: Telemetry from a source to a destination — one collector the engine runs, destinations named by kind, the app born wired
 
-- **Status:** **Accepted** (2026-12-18, by the owner) — both of the owner's decisions were made
-  the same day, each with its evidence: **D1**, the new `kind: Telemetry` (see D1), and **D7**,
+- **Status:** **Accepted** (2026-12-18, by the owner); **phases 1 to 5 are built** (closed
+  2026-12-19, status corrected 2026-12-21). Both of the owner's decisions were made on the day it
+  was accepted, each with its evidence: **D1**, the new `kind: Telemetry` (see D1), and **D7**,
   Graylog behind `--with graylog` and out of the default stack, decided with phase 1's measured
-  figure in hand (see D7). **Nothing is built yet.** **Phase 1 is closed: nothing in it is left
-  to measure.** Six images are pinned by tag, digest and bytes, both OTLP inputs were read in the
-  artefacts, and the resting memory is measured wherever it decided anything. On 2026-12-18 the
-  D5 canary came back
-  from Graylog 7.2 (`OTelHttpInput`, HTTP 200, read back in 5 s with the OTLP semantics kept as
-  fields), from Prometheus and, after the owner pinned **Tempo** as the trace backend that same
-  day, from Tempo as well — so the canary is proven for all four destination kinds. Phases 2-5
-  are free to be built, and phase 2 is under way.
+  figure in hand (see D7). What each phase was accepted on is in the Phases table.
+  **Still open, each of them said by the engine or by this document rather than dropped:**
+  - **D3's sources `cluster` and `vms`**: the document accepts the two fields and the renderer
+    refuses them by name («is not collected yet»), so neither can collect nothing in silence.
+  - **D3's workload metrics port**: no Kind can carry it, and which one should is a catalog
+    decision (see D3).
+  - **D5's read-back beyond Loki and Prometheus**: for the other destination kinds `probe` accounts
+    for the canary leaving and says `no read-back measured for this destination kind yet`. Graylog
+    and Tempo gave the canary back by hand in phase 1, not through the command.
+  - **`stack up --with graylog` with Grafana in the default stack**: the six services together have
+    not been started live (see phase 5).
 - **Date:** 2026-12-10
 - **Deciders:** Walter Angolar
 - **Relates to:** ADR-0040 P3 (the engine's own observability: `delonix-telemetry`, OTLP spans,
