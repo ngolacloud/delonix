@@ -3941,7 +3941,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             // here. See `VmConfig::serial_capture`.
             serial_capture: false,
             // Governed by a `scope: vm` policy of this manifest: born closed.
-            policy_hold: super::firewall::guest_policy_targets(docs, "vm").contains(name.as_str()),
+            policy_hold: super::firewall::governs_vm(docs, doc),
             name: name.clone(),
             // `disk` and not `spec.disk`: this is the one `resolve_vm_disk`
             // resolved — the on-disk path of one of our images, or the tag

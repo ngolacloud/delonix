@@ -15490,6 +15490,9 @@ msgid "Roll back by hand with the token the message names (`POST /cluster/sdn/ro
 msgstr "Reverte à mão com o token que a mensagem nomeia (`POST /cluster/sdn/rollback` com `lock-token` e `release-lock=1`) e repete a alteração."
 
 # NetworkPolicy scope: vm (ADR-0052)
+msgid "{kind} '{name}' (scope vm) → there is no VM '{target}'; this manifest declares '{other}' — write `target: {other}`"
+msgstr "{kind} '{name}' (scope vm) → não há nenhuma VM '{target}'; este manifesto declara '{other}' — escreva `target: {other}`"
+
 msgid "{kind} '{name}' (scope vm) → target '{target}' is not a declared or existing VirtualMachine"
 msgstr "{kind} '{name}' (scope vm) → o alvo '{target}' não é uma VirtualMachine declarada nem existente"
 

@@ -5720,12 +5720,35 @@ fn validate_graph_full(
                         // The declared and existing VMs resolve here too; whether
                         // the VM's backend has a firewall is the apply's question
                         // (ADR-0052), not the graph's.
-                        match resolve_ref(target) {
-                            Resolution::Resolved => {}
-                            Resolution::Ambiguous(c) => {
-                                issues.push(ambiguity_issue(&doc.kind, name, target, &c))
-                            }
-                            Resolution::NotFound => issues.push(super::po::tf(
+                        //
+                        // The apply reads a bare target as the VM of `default`
+                        // and of no other namespace, so it is asked the same way
+                        // here: resolving `web` through a `prod/web` let the VM be
+                        // created open before the policy failed to find it.
+                        let (ns, vm) = manifest::split_plan_name(target);
+                        let reference = manifest::scoped_plan_name(ns, vm);
+                        let known = |r: &String| {
+                            existing_scoped.contains(r)
+                                || docs
+                                    .iter()
+                                    .any(|d| d.kind == k::VM && &manifest::plan_name(d) == r)
+                        };
+                        let elsewhere = docs
+                            .iter()
+                            .find(|d| d.kind == k::VM && d.metadata.name == vm)
+                            .map(manifest::plan_name);
+                        match elsewhere {
+                            _ if known(&reference) => {}
+                            Some(other) => issues.push(super::po::tf(
+                                "{kind} '{name}' (scope vm) → there is no VM '{target}'; this manifest declares '{other}' — write `target: {other}`",
+                                &[
+                                    ("kind", &doc.kind),
+                                    ("name", name),
+                                    ("target", target),
+                                    ("other", &other),
+                                ],
+                            )),
+                            None => issues.push(super::po::tf(
                                 "{kind} '{name}' (scope vm) → target '{target}' is not a declared or existing VirtualMachine",
                                 &[("kind", &doc.kind), ("name", name), ("target", target)],
                             )),
@@ -6427,6 +6450,28 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
         // The VM is refused; the Pod `pp` (named by `p1`) and the Container are not.
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert!(issues[0].contains("scope: vm"), "{issues:?}");
+    }
+
+    /// A `scope: vm` target is a VM reference: a bare name is the VM of
+    /// `default`. Resolving it through a homonym in another namespace passed the
+    /// validation of a policy whose VM does not exist.
+    #[test]
+    fn a_vm_policy_target_is_resolved_in_the_namespace_it_names() {
+        let issues = |target: &str| {
+            let d = manifest::load_str(
+                &format!(
+                    "apiVersion: delonix.io/v1\nkind: VirtualMachine\nmetadata: {{ name: web, namespace: prod }}\nspec: {{ disk: x }}\n---\napiVersion: delonix.io/v1\nkind: NetworkPolicy\nmetadata: {{ name: p }}\nspec: {{ target: {target}, scope: vm, direction: ingress, defaultPolicy: deny, rules: [] }}\n"
+                ),
+                "t",
+            )
+            .unwrap();
+            validate_graph_with(&d, &[], &[], &[], &[])
+        };
+        assert_eq!(issues("prod/web"), Vec::<String>::new());
+        let bare = issues("web");
+        assert_eq!(bare.len(), 1, "{bare:?}");
+        assert!(bare[0].contains("`target: prod/web`"), "{bare:?}");
+        assert_eq!(issues("dev/other").len(), 1);
     }
 
     /// **A hot field that nobody compares never converges.**
