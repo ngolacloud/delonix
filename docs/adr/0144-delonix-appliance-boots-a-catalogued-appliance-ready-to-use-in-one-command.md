@@ -119,6 +119,10 @@ $ delonix appliance --image glpi --name itsm
 - **A re-run is safe.**
   - The same `--name` with the same product starts the VM if it is stopped, waits for `ready` and
     prints the summary again. This is `vm create`'s "create (or auto-recover)".
+    The ports are the ones the VM's record publishes, never planned again: until 2026-12-21 the
+    plan found the VM's own port held, moved to the next one and waited there until DX-8503, with
+    the product up. Measured on glpi published at 8081: the re-run is `ready in 4.4s`, and 16.8s
+    from stopped, where the previous binary asked at 8080 and gave up.
   - The same `--name` with a different image is refused, and the message names both.
 
 ### D4 — `appliance ls`

@@ -348,6 +348,44 @@ pub(crate) fn publish_plan(ports: &str, free: &dyn Fn(u16) -> bool) -> Publish {
     out
 }
 
+/// What a VM that already exists publishes, read back from its record instead
+/// of planned again.
+///
+/// A re-run used to plan: the VM's own port was held (by the VM), so the plan
+/// moved to the next free one, waited there for a product nobody was
+/// forwarding, and ended in DX-8503 with the product up — measured on wazuh,
+/// which answered on 8445 while the run asked on 8446.
+///
+/// `recorded` are canonical specs. The URL is only built on a port that
+/// 127.0.0.1 reaches: one bound to a single other address is published, and
+/// not there. **Pure.**
+pub(crate) fn published_already(ports: Option<&str>, recorded: &[String]) -> Publish {
+    let taken: Vec<(u16, u16, bool)> = recorded
+        .iter()
+        .filter_map(|s| {
+            let (addr, host, guest, _) = delonix_sdn::parse_publish_addr(s).ok()?;
+            let bind = delonix_sdn::publish_bind_addr(addr.as_deref());
+            let on_loopback = matches!(bind.as_str(), "127.0.0.1" | "0.0.0.0");
+            Some((guest.parse().ok()?, host.parse().ok()?, on_loopback))
+        })
+        .collect();
+    let declared = ports.and_then(|p| parse_ports(p).ok()).unwrap_or_default();
+    Publish {
+        specs: recorded.to_vec(),
+        url_port: declared.first().and_then(|(_, ui, _)| {
+            taken
+                .iter()
+                .find(|(guest, _, near)| guest == ui && *near)
+                .map(|(_, host, _)| *host)
+        }),
+        left: declared
+            .into_iter()
+            .filter(|(_, port, _)| !taken.iter().any(|(guest, _, _)| guest == port))
+            .map(|(name, port, _)| (name, port))
+            .collect(),
+    }
+}
+
 /// The URL the summary prints: the scheme comes from the contract's own
 /// `ready` check, which is the only place the image says whether its UI speaks
 /// http or https. Without a `ready` key there is nothing to go on, and the
@@ -1258,6 +1296,9 @@ fn publish_for(args: &ApplianceArgs, ports: Option<&str>, vm: &str) -> Result<Pu
             url_port: None,
         });
     }
+    if let Some(recorded) = ports_of_existing(args, vm)? {
+        return Ok(published_already(ports, &recorded));
+    }
     let Some(ports) = ports else {
         return Ok(Publish {
             specs: Vec::new(),
@@ -1280,6 +1321,21 @@ fn publish_for(args: &ApplianceArgs, ports: Option<&str>, vm: &str) -> Result<Pu
         .is_ok()
     };
     Ok(publish_plan(ports, &free))
+}
+
+/// The ports the VM of this name publishes, `None` when there is no such VM.
+/// One that is up answers on what it was booted with; one that is not will be
+/// started by this run, with what its next boot publishes.
+fn ports_of_existing(args: &ApplianceArgs, vm: &str) -> Result<Option<Vec<String>>> {
+    use delonix_model::records::Status;
+    let ns = args.namespace.as_deref().unwrap_or("default");
+    Ok(delonix_vm::list(&state_root())?
+        .into_iter()
+        .find(|v| v.name == vm && super::vm::vm_ns(v) == ns)
+        .map(|v| match v.status {
+            Status::Running | Status::Paused => v.boot.published_ports,
+            _ => v.next_published_ports().to_vec(),
+        }))
 }
 
 /// The `vm create` this run amounts to. One place builds it, so `--dry-run`
@@ -1894,6 +1950,33 @@ mod tests {
         assert_eq!(
             p.left,
             vec![("api".to_string(), 55000), ("agent".to_string(), 1514)]
+        );
+    }
+
+    /// A re-run asks where the VM answers, not where a new one would be put.
+    #[test]
+    fn a_vm_that_exists_is_asked_on_the_port_it_publishes() {
+        let wazuh = Some("web=443/tcp,agents=1514/tcp,api=55000/tcp");
+        let one = |s: &str| published_already(wazuh, &[s.to_string()]);
+        let p = one("127.0.0.1:8445:443/tcp");
+        assert_eq!(p.url_port, Some(8445));
+        assert_eq!(p.specs, ["127.0.0.1:8445:443/tcp"]);
+        assert_eq!(
+            p.left,
+            [("agents".to_string(), 1514), ("api".to_string(), 55000)]
+        );
+        // Every address includes loopback; one other address does not.
+        assert_eq!(one("0.0.0.0:8445:443/tcp").url_port, Some(8445));
+        assert_eq!(one("192.168.1.5:8445:443/tcp").url_port, None);
+        // The UI is not published: no URL, and it is listed as left.
+        let api = one("127.0.0.1:55000:55000/tcp");
+        assert_eq!(api.url_port, None);
+        assert_eq!(api.left[0], ("web".to_string(), 443));
+        // A VM that publishes nothing keeps publishing nothing.
+        let none = published_already(wazuh, &[]);
+        assert_eq!(
+            (none.specs.len(), none.url_port, none.left.len()),
+            (0, None, 3)
         );
     }
 
