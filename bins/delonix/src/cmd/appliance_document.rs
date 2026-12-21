@@ -169,9 +169,7 @@ fn spec(
         p.insert("type".into(), ty.into());
         set("provider", Value::Mapping(p));
     }
-    // The default is left out and not spelled: `stack validate` looks a NAMED
-    // network up among the declared and the stored ones, and `ingress` is
-    // neither — measured, it refused every document that said it.
+    // The default is left out, as every other field at its default is.
     if *network != super::vm::default_network() {
         set("network", network.as_str().into());
     }
