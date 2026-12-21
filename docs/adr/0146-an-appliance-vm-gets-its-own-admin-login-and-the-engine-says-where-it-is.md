@@ -176,9 +176,12 @@ to the local copy of its contract (the published tag does not carry the key yet)
   hit `glpi-first-boot`'s own `TimeoutStartSec=1800` with 13.5 s of CPU used; re-created half an
   hour later it finished in about 5 minutes. The first boot is bounded by the disk, and 1800 s is
   not enough on a busy one. And `glpi-first-boot.service` and
-  `monitoring-first-boot.service` are ordered after their databases but not after
-  `cloud-init.service`, unlike freepbx's unit: they find the file because cloud-init's network
-  stage happens to finish first, not because anything orders it.
+  `monitoring-first-boot.service` name their databases in `After=` but not `cloud-init.service`,
+  unlike freepbx's unit. This list first said that nothing orders them; **that was wrong, measured
+  2026-12-21.** Both images are Ubuntu 24.04, whose `cloud-init.service` declares
+  `Before=sysinit.target`, and every ordinary service starts after `sysinit.target`. On a glpi VM
+  with `cloud-init.service` held back 40 s, the published unit still started 2.4 s after it
+  finished.
 
 **What L-a did not do.** The Context table above is out of date for glpi and monitoring: since
 ADR-0147 T3 and T4 both read `/etc/delonix/admin-password` (they are D1 images, and the glpi recipe
