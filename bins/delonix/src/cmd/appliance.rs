@@ -1020,26 +1020,31 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     }
     let r = resolve(&asked)?;
     let name = args.name.clone().unwrap_or_else(|| r.product.clone());
+    // What the engine and every message call it: `<ns>/<name>` outside
+    // `default`. The bare name is only for the `vm create` this run makes,
+    // which takes the namespace beside it.
+    let at =
+        delonix_compute::vm::scoped_vm_name(args.namespace.as_deref().unwrap_or("default"), &name);
     let contract = r.image.appliance.clone().unwrap_or_default();
 
     // What the VM already is, BEFORE anything is pulled: a name held by
     // another product is a refusal, and refusing it after a 2 GiB download
     // would be the same insult the preflight exists to avoid (D3).
-    let existing = recorded_appliance(&name)?;
+    let existing = recorded_appliance(&at);
     let rerun_is = rerun(existing.as_deref(), &r.product, &r.digest);
     match &rerun_is {
         Rerun::OtherProduct { was } => {
             return Err(Error::Invalid(super::po::tf(
                 "VM '{name}' is a {was}, not a {product} — give this one another --name, or \
                  remove it with `delonix vm rm {name}`",
-                &[("name", &name), ("was", was), ("product", &r.product)],
+                &[("name", &at), ("was", was), ("product", &r.product)],
             )))
         }
         Rerun::NotAnAppliance => {
             return Err(Error::Invalid(super::po::tf(
                 "VM '{name}' exists and is not an appliance — give this one another --name, or \
                  remove it with `delonix vm rm {name}`",
-                &[("name", &name)],
+                &[("name", &at)],
             )))
         }
         Rerun::OtherDigest { was } => eprintln!(
@@ -1047,7 +1052,7 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
             super::po::tf(
                 "VM '{name}' was created from another build of {product} ({was}) and keeps its \
                  own disk: this run does not upgrade it",
-                &[("name", &name), ("product", &r.product), ("was", was)],
+                &[("name", &at), ("product", &r.product), ("was", was)],
             )
         ),
         Rerun::Same | Rerun::Create => {}
@@ -1098,13 +1103,13 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     let delivery = match rerun_is {
         Rerun::Create => super::appliance_login::plan(
             contract.login.as_deref(),
-            &name,
+            &at,
             args.admin_password_file.as_deref(),
         )?,
         _ if args.admin_password_file.is_some() => {
             return Err(Error::Invalid(super::po::tf(
                 "--admin-password-file: VM '{name}' already exists and keeps the login its first boot set — to change it, change it in the product",
-                &[("name", &name)],
+                &[("name", &at)],
             )))
         }
         _ => None,
@@ -1148,13 +1153,13 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
             // record its own creation wrote.
             if rerun_is == Rerun::Create {
                 if let Some(c) = super::appliance_login::pointer(contract.login.as_deref()) {
-                    super::appliance_login::record(&name, &c)?;
+                    super::appliance_login::record(&at, &c)?;
                 }
             }
         }
-        Some(d) => create_with_login(&args, &name, &local, &memory, &backend, &plan, d)?,
+        Some(d) => create_with_login(&args, &name, &at, &local, &memory, &backend, &plan, d)?,
     }
-    remember(&name, &r.product, &r.digest)?;
+    remember(&at, &r.product, &r.digest)?;
 
     // Step 5 (D2.5): wait for the PRODUCT, now that the guest has answered.
     // `--no-wait-ready` collapses to the P3 behaviour, and keeps the note.
@@ -1168,13 +1173,13 @@ fn cmd_up(args: ApplianceArgs) -> Result<()> {
     let ready_in = wait_for_ready(
         &ready_plan,
         super::appliance_ready::budget(contract.ready_timeout.as_deref(), args.ready_timeout),
-        &name,
+        &at,
     )?;
 
     print_summary(
         &r,
         &contract,
-        &name,
+        &at,
         &plan,
         &memory,
         &backend,
@@ -1211,6 +1216,7 @@ fn plan_port_name<'a>(contract: &'a Contract, plan: &Publish) -> Option<&'a str>
 fn create_with_login(
     args: &ApplianceArgs,
     name: &str,
+    at: &str,
     local: &str,
     memory: &Option<String>,
     backend: &Option<String>,
@@ -1223,8 +1229,8 @@ fn create_with_login(
         .map(|k| super::vm::resolve_ssh_key(k))
         .collect::<Result<Vec<_>>>()?;
     let doc = super::appliance_login::user_data(name, &keys, d)?;
-    super::appliance_login::keep(d, name)?;
-    let created = super::appliance_login::write_user_data(name, &doc).and_then(|seed| {
+    super::appliance_login::keep(d, at)?;
+    let created = super::appliance_login::write_user_data(at, &doc).and_then(|seed| {
         let out = super::vm::run(create_for(
             args,
             name,
@@ -1241,20 +1247,15 @@ fn create_with_login(
         super::appliance_login::forget(d);
         return Err(e);
     }
-    super::appliance_login::record(name, &super::appliance_login::credentials(d))
+    super::appliance_login::record(at, &super::appliance_login::credentials(d))
 }
 
 /// The `appliance` annotation an existing VM carries, `None` when there is no
 /// VM of that name.
-fn recorded_appliance(name: &str) -> Result<Option<String>> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
-    Ok(match st.load(name) {
-        // A VM of this name that is NOT an appliance still owns the name: the
-        // empty mark is what the re-run rules refuse it by.
-        Ok(vm) => Some(vm.annotations.get(ANNOTATION).cloned().unwrap_or_default()),
-        Err(_) => None,
-    })
+fn recorded_appliance(vm: &str) -> Option<String> {
+    // A VM of this name that is NOT an appliance still owns the name: the empty
+    // mark is what the re-run rules refuse it by.
+    super::vm::recorded(vm).map(|vm| vm.annotations.get(ANNOTATION).cloned().unwrap_or_default())
 }
 
 /// The same mark, from a document that carries it (`--dry-run -o yaml` writes
@@ -1272,15 +1273,10 @@ pub(crate) fn carry(
 
 /// Writes `<product>@<digest>` on the record (D1), so `vm describe` shows what
 /// the VM was booted from and a re-run can be judged.
-fn remember(name: &str, product: &str, digest: &str) -> Result<()> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
-    st.update(name, |vm| {
-        vm.annotations
-            .insert(ANNOTATION.to_string(), format!("{product}@{digest}"));
-        true
-    })?;
-    Ok(())
+fn remember(vm: &str, product: &str, digest: &str) -> Result<()> {
+    super::vm::annotate(vm, |a| {
+        a.insert(ANNOTATION.to_string(), format!("{product}@{digest}"));
+    })
 }
 
 /// What this run publishes (A3), and the host port the URL is built on.
@@ -1731,9 +1727,7 @@ fn wait_for_ready(
 
 /// The guest's own address, read from the record this run just wrote.
 fn guest_address(name: &str) -> Option<String> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms")).ok()?;
-    st.load(name).ok()?.ip
+    super::vm::recorded(name)?.ip
 }
 
 #[cfg(test)]

@@ -85,8 +85,13 @@ pub(crate) fn parse(login: &str) -> Option<Login> {
 }
 
 /// The secret a VM's login is kept in.
+///
+/// `vm` is the VM's reference: `web` in `default` and `prod/web` are two VMs
+/// with two passwords, so they get two secrets (`web-admin`, `prod-web-admin`).
+/// The one name two VMs can still share, `prod-web` and `prod/web`, is refused
+/// by [`judge`], which compares the whole reference.
 pub(crate) fn secret_name(vm: &str) -> String {
-    format!("{vm}-admin")
+    format!("{}-admin", vm.replace('/', "-"))
 }
 
 /// `n` characters of [`ALPHABET`] from `bytes`, by rejection: a byte of 248 or
@@ -349,23 +354,17 @@ pub(crate) fn reveal_command(vm: &str, path: &str) -> String {
 
 /// Step 3: the reference on the VM record.
 pub(crate) fn record(vm: &str, spec: &CredentialsSpec) -> Result<()> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(super::util::state_root().join("vms"))?;
-    st.update(vm, |r| {
-        r.annotations.insert(
+    super::vm::annotate(vm, |a| {
+        a.insert(
             super::credentials::ANNOTATION.to_string(),
             super::credentials::encode(spec),
         );
-        true
-    })?;
-    Ok(())
+    })
 }
 
 /// The `credentials:` a VM record carries, if any.
 pub(crate) fn recorded(vm: &str) -> Option<CredentialsSpec> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(super::util::state_root().join("vms")).ok()?;
-    super::credentials::declared_on(&st.load(vm).ok()?.annotations)
+    super::credentials::declared_on(&super::vm::recorded(vm)?.annotations)
 }
 
 /// Step 4's document: the engine's own seed for this VM, plus the file.
@@ -390,7 +389,8 @@ pub(crate) fn user_data(vm: &str, ssh_keys: &[String], d: &Delivery) -> Result<S
 pub(crate) fn write_user_data(vm: &str, doc: &str) -> Result<PathBuf> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    let path = super::util::state_root().join(format!(".appliance-{vm}-user-data"));
+    let path =
+        super::util::state_root().join(format!(".appliance-{}-user-data", vm.replace('/', "-")));
     // A leftover of a run that was killed between the write and the removal:
     // ours by its name, and in the state root, which only this user can open.
     let _ = std::fs::remove_file(&path);
@@ -407,6 +407,20 @@ pub(crate) fn write_user_data(vm: &str, doc: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two VMs of one name in two namespaces are two logins: the second run
+    /// used to find `<name>-admin`, take it for its own and replace the
+    /// password of the first.
+    #[test]
+    fn the_same_name_in_two_namespaces_keeps_two_secrets() {
+        assert_eq!(secret_name("web"), "web-admin");
+        assert_eq!(secret_name("prod/web"), "prod-web-admin");
+        assert!(delonix_model::secret::valid_name(&secret_name("prod/web")));
+        // `prod-web` in `default` shares the name, not the owner.
+        let theirs = BTreeMap::from([(OWNER_KEY.to_string(), "prod-web".to_string())]);
+        assert_eq!(judge(Some(&theirs), "prod/web"), Existing::Theirs);
+        assert_eq!(judge(Some(&theirs), "prod-web"), Existing::Ours);
+    }
 
     #[test]
     fn the_three_sources_parse_and_anything_else_does_not() {
