@@ -2871,6 +2871,12 @@ fn ephemeral_grace(vm: &delonix_compute::Vm) -> Option<u64> {
     vm.annotations.get(EPHEMERAL_ANNOTATION)?.parse().ok()
 }
 
+/// The transient unit that removes a throwaway VM later. A unit name takes no
+/// `/`, and a VM name takes no `:`, so `prod/web` and `prod-web` stay two units.
+fn removal_unit(name: &str) -> String {
+    format!("delonix-vm-rm-{}", name.replace('/', ":"))
+}
+
 /// What happens to a throwaway VM once it is stopped: destroyed right away, or
 /// — with a grace period — handed to a systemd transient timer that destroys it
 /// later. No daemon of ours: systemd owns the wait, and the destroy it runs is
@@ -2887,7 +2893,7 @@ fn after_stopped(base: &std::path::Path, name: &str) {
         let _ = cmd_destroy(base, &[name.to_string()], true, false);
         return;
     }
-    let unit = format!("delonix-vm-rm-{name}");
+    let unit = removal_unit(name);
     // Already armed: leave it alone. Scheduling again (every `vm ls` reaps)
     // failed with «unit already loaded» and, once the unit had failed, re-armed
     // the deadline so the destroy never arrived.
@@ -2954,7 +2960,7 @@ fn after_stopped(base: &std::path::Path, name: &str) {
 /// VM re-created under the same name. Best effort: no user systemd, or no
 /// timer, is the ordinary case and not worth a message.
 fn cancel_scheduled_removal(name: &str) {
-    let unit = format!("delonix-vm-rm-{name}");
+    let unit = removal_unit(name);
     for verb in [
         ["stop", &format!("{unit}.timer")],
         ["reset-failed", &format!("{unit}.service")],
@@ -2977,7 +2983,7 @@ fn reap_ephemeral(base: &std::path::Path) {
         if ephemeral_grace(&vm).is_some()
             && !matches!(vm.status, delonix_model::records::Status::Running)
         {
-            after_stopped(base, &vm.name);
+            after_stopped(base, &vm_ref(&vm));
         }
     }
 }
@@ -3140,11 +3146,7 @@ fn cmd_prune(base: &std::path::Path, stopped: bool, force: bool) -> Result<()> {
         ));
     }
     if stopped {
-        let doomed: Vec<String> = delonix_vm::list(base)?
-            .into_iter()
-            .filter(|vm| !matches!(vm.status, delonix_model::records::Status::Running))
-            .map(|vm| vm.name)
-            .collect();
+        let doomed = super::prune::stopped_vms(&delonix_vm::list(base)?);
         if !doomed.is_empty() {
             lines.push(super::prune::listed(
                 &super::prune::by_count(
@@ -3646,6 +3648,13 @@ pub(crate) fn vm_ns(vm: &delonix_compute::Vm) -> &str {
     } else {
         &vm.namespace
     }
+}
+
+/// The reference every engine call takes for THIS VM: `<ns>/<name>`, or the
+/// bare name in `default`. A record from `delonix_vm::list` comes from any
+/// namespace, and its bare `name` handed back names the VM of `default`.
+pub(crate) fn vm_ref(vm: &delonix_compute::Vm) -> String {
+    delonix_compute::vm::scoped_vm_name(vm_ns(vm), &vm.name)
 }
 
 /// What a `kind: VirtualMachine` hands the guest from the host, as the node
