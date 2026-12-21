@@ -2856,14 +2856,9 @@ fn ephemeral_policy(rm: bool, rm_after: Option<&str>) -> Result<Option<u64>> {
 }
 
 fn mark_ephemeral(name: &str, grace: u64) -> Result<()> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
-    st.update(name, |vm| {
-        vm.annotations
-            .insert(EPHEMERAL_ANNOTATION.into(), grace.to_string());
-        true
-    })?;
-    Ok(())
+    annotate(name, |a| {
+        a.insert(EPHEMERAL_ANNOTATION.into(), grace.to_string());
+    })
 }
 
 /// The throwaway grace of a VM, if it is one.
@@ -3657,6 +3652,30 @@ pub(crate) fn vm_ref(vm: &delonix_compute::Vm) -> String {
     delonix_compute::vm::scoped_vm_name(vm_ns(vm), &vm.name)
 }
 
+/// The record a reference (`<ns>/<name>`, bare in `default`) names, as stored.
+pub(crate) fn recorded(reference: &str) -> Option<delonix_compute::Vm> {
+    delonix_vm::records(&state_root())
+        .ok()?
+        .into_iter()
+        .find(|vm| vm_ref(vm) == reference)
+}
+
+/// Changes the annotations of the VM a reference names, in ITS namespace's
+/// store. Opening `vms/` by hand finds only the VMs of `default`.
+pub(crate) fn annotate(
+    reference: &str,
+    f: impl FnOnce(&mut std::collections::BTreeMap<String, String>),
+) -> Result<()> {
+    let (ns, name) = reference.split_once('/').unwrap_or(("default", reference));
+    let st: delonix_state::JsonStore<delonix_compute::Vm> =
+        delonix_state::JsonStore::open(delonix_compute::vm::vms_root(&state_root(), ns))?;
+    st.update(name, |vm| {
+        f(&mut vm.annotations);
+        true
+    })?;
+    Ok(())
+}
+
 /// What a `kind: VirtualMachine` hands the guest from the host, as the node
 /// policy's `denyDevicePassthrough` judges it. PURE.
 ///
@@ -4433,7 +4452,11 @@ pub fn run(action: VmCmd) -> Result<()> {
             // idempotent/auto-heal, so a re-create over a live VM must never have
             // its seed cleaned up underneath it — only a directory this call
             // brought into being is ours to remove. See `seed_to_clean` below.
-            let vmdir = state_root().join("vms").join(&name);
+            let vmdir = delonix_compute::vm::vms_root(
+                &state_root(),
+                namespace.as_deref().unwrap_or("default"),
+            )
+            .join(&name);
             let vmdir_existed = vmdir.exists();
             // Only a caller-supplied `--user-data` is packaged here now: it IS a
             // local file, so it is a seed by nature. `--hostname`/`--ssh-key`
@@ -4579,8 +4602,11 @@ pub fn run(action: VmCmd) -> Result<()> {
             // point is that the VMM process exists. Whether the guest booted is
             // what `--wait` goes and finds out, and it is the only thing
             // entitled to say "is up".
+            // Every later question is about THIS VM: by its full reference, or
+            // a VM made with `--namespace` is looked for in `default`.
+            let at = vm_ref(&vm);
             if let Some(grace) = ephemeral {
-                mark_ephemeral(&vm.name, grace)?;
+                mark_ephemeral(&at, grace)?;
                 eprintln!(
                     "{}",
                     if grace == 0 {
@@ -4612,19 +4638,15 @@ pub fn run(action: VmCmd) -> Result<()> {
             // Dynamic boot: --console attaches to the serial console (watch the
             // boot live); --wait shows a spinner until the VM gets an IP.
             if console {
-                return cmd_console(&base, &vm.name, None);
+                return cmd_console(&base, &at, None);
             }
             if wait {
-                wait_for_boot(
-                    &base,
-                    &vm.name,
-                    std::time::Duration::from_secs(boot_timeout),
-                )?;
+                wait_for_boot(&base, &at, std::time::Duration::from_secs(boot_timeout))?;
             }
-            let fresh = delonix_vm::status(&base, &vm.name).ok();
+            let fresh = delonix_vm::status(&base, &at).ok();
             let ip = fresh.as_ref().and_then(|v| v.ip.clone());
             let ssh_user = fresh.as_ref().map(|v| default_ssh_user(v));
-            print_vm_next_steps(&vm.name, ip.as_deref(), injected_key, ssh_user, ephemeral);
+            print_vm_next_steps(&at, ip.as_deref(), injected_key, ssh_user, ephemeral);
             Ok(())
         }
         VmCmd::Image { action } => super::vmimage::run(action),
@@ -4955,7 +4977,7 @@ pub fn run(action: VmCmd) -> Result<()> {
             if wait {
                 wait_for_boot(
                     &base,
-                    &vm.name,
+                    &vm_ref(&vm),
                     std::time::Duration::from_secs(boot_timeout),
                 )?;
             }
