@@ -50,14 +50,17 @@ impl Asked<'_> {
 /// The published ports a VM may be created with: every spec expanded and
 /// normalised, then checked against every other holder of its host port. The
 /// first conflict is refused by name, with the ways out; nothing is created.
-/// `own` are the canonical ports the VM itself holds already: a host port among
-/// them is busy on the host because the VM forwards it, not because someone
-/// else has it.
+///
+/// A port the VM itself forwards is busy on the host because of the VM, not
+/// because someone else has it ([`forwarded_by`]). That is looked up HERE, from
+/// `namespace` and the name in `asked`, and is not the caller's to pass: it was
+/// an argument once, `stack apply` and `vm create` both passed an empty list,
+/// and applying the same document twice was refused for the VM's own port.
 pub(crate) fn resolve(
     base: &Path,
     asked: Asked<'_>,
+    namespace: &str,
     specs: &[String],
-    own: &[String],
 ) -> Result<Vec<String>> {
     let ports: Vec<String> = specs
         .iter()
@@ -67,6 +70,11 @@ pub(crate) fn resolve(
         .iter()
         .map(|s| delonix_sdn::normalize_publish_spec(s).map_err(Error::from))
         .collect::<Result<Vec<_>>>()?;
+    // Nothing asked for, nothing to look up: most VMs publish no port.
+    let own = match ports.is_empty() {
+        true => Vec::new(),
+        false => forwarded_by(&delonix_vm::list(base)?, namespace, &asked.vm()),
+    };
     let mut seen: Vec<(String, String)> = Vec::new();
     for spec in &ports {
         let (addr, hp, gp, proto) = delonix_sdn::parse_publish_addr(spec)?;
@@ -126,7 +134,7 @@ pub(crate) fn resolve(
                 ],
             )));
         }
-        if !holds(own, &hp) && delonix_sdn::host_port_busy(&bind, port, transport) {
+        if !holds(&own, &hp) && delonix_sdn::host_port_busy(&bind, port, transport) {
             let who = delonix_sdn::host_port_owner_process(port)
                 .unwrap_or_else(|| super::po::t("another process").to_string());
             return Err(Error::Invalid(super::po::tf(
@@ -145,6 +153,19 @@ pub(crate) fn resolve(
         }
     }
     Ok(ports)
+}
+
+/// The ports the VM `(namespace, name)` is forwarding right now. Only what it
+/// was BOOTED with, and only while it is up: a stopped VM forwards nothing, and
+/// a port waiting for the next boot is not forwarded yet, so whoever has either
+/// of those is somebody else. **Pure.**
+fn forwarded_by(vms: &[delonix_compute::Vm], namespace: &str, name: &str) -> Vec<String> {
+    use delonix_model::records::Status;
+    vms.iter()
+        .filter(|v| v.name == name && super::vm::vm_ns(v) == namespace)
+        .filter(|v| matches!(v.status, Status::Running | Status::Paused))
+        .flat_map(|v| v.boot.published_ports.iter().cloned())
+        .collect()
 }
 
 /// The VM whose record publishes host port `host_port`, other than `except`.
@@ -192,8 +213,7 @@ pub(crate) fn update(
             )));
         }
     }
-    let own: Vec<String> = vm.held_ports().cloned().collect();
-    let added = resolve(base, Asked::Update(name), add, &own)?;
+    let added = resolve(base, Asked::Update(name), super::vm::vm_ns(&vm), add)?;
     for spec in &added {
         let (_, hp, _, proto) = delonix_sdn::parse_publish_addr(spec)?;
         let taken = next.iter().any(|p| {
@@ -401,6 +421,48 @@ mod tests {
         );
         assert_eq!(vm_holding(dir.path(), "18080", Some("web")).unwrap(), None);
         assert_eq!(vm_holding(dir.path(), "8000", None).unwrap(), None);
+    }
+
+    /// The port a VM forwards is its own only while it does: same name AND
+    /// namespace, up, and from this boot. Each `false` row is a port that is
+    /// busy because of somebody else, and must stay refused.
+    #[test]
+    fn a_vm_owns_the_host_ports_it_is_forwarding_and_no_others() {
+        use delonix_model::records::Status;
+        let vm = |ns: &str, status: Status| {
+            let mut v = delonix_compute::Vm::new(
+                "web".into(),
+                "/d".into(),
+                "/o".into(),
+                1,
+                "1G".into(),
+                "ingress".into(),
+                "tap".into(),
+                "52:54:00:00:00:01".into(),
+                String::new(),
+            );
+            v.namespace = ns.into();
+            v.status = status;
+            v.boot.published_ports = vec!["127.0.0.1:18080:8000/tcp".into()];
+            v.pending_published_ports = Some(vec!["127.0.0.1:19090:9000/tcp".into()]);
+            v
+        };
+        let owns =
+            |v: delonix_compute::Vm, port: &str| holds(&forwarded_by(&[v], "default", "web"), port);
+        assert!(owns(vm("default", Status::Running), "18080"));
+        assert!(
+            owns(vm("", Status::Running), "18080"),
+            "no namespace is default"
+        );
+        assert!(owns(vm("default", Status::Paused), "18080"));
+        assert!(
+            !owns(vm("default", Status::Running), "19090"),
+            "next boot's"
+        );
+        assert!(!owns(vm("default", Status::Stopped), "18080"));
+        assert!(!owns(vm("default", Status::Crashed), "18080"));
+        assert!(!owns(vm("ops", Status::Running), "18080"), "a homonym");
+        assert!(forwarded_by(&[vm("default", Status::Running)], "default", "db").is_empty());
     }
 
     /// `--publish-rm` names a port by what the operator remembers of it; a

@@ -1274,8 +1274,8 @@ fn publish_for(args: &ApplianceArgs, ports: Option<&str>, vm: &str) -> Result<Pu
         super::vm_publish::resolve(
             &base,
             super::vm_publish::Asked::Flag(vm),
+            args.namespace.as_deref().unwrap_or("default"),
             &[format!("127.0.0.1:{p}:{p}")],
-            &[],
         )
         .is_ok()
     };
