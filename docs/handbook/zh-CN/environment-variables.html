@@ -537,7 +537,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 </tr>
 <tr>
 <td><code>DELONIX_STORAGE_HELPER_SOCKET</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-storage/src/domain/helper.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-storage/<wbr>src/<wbr>domain/<wbr>helper.<wbr>rs:socket_path</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-pool-helper/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-pool-helper/<wbr>src/<wbr>lib.<wbr>rs:socket_path</code></a></td>
 <td>引擎连接的存储特权辅助程序的套接字（ADR-0067 D3），取代 <code>/<wbr>run/<wbr>delonix-storage-helper.<wbr>sock</code>。</td>
 <td>一个路径。</td>
 <td>只由引擎读取；辅助程序从不读取它。路径不存在时，驱动需要特权的存储池会以 DX-6206 被拒绝。</td>
@@ -614,11 +614,11 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td><strong>通过这个代理，一个容器可以越过某个后端自身的 ingress 策略，到达任意 namespace 里任何已注册的后端。</strong> 安全警告。<strong>是被协调的，不是一次性安装</strong>（见下文）。</td>
 </tr>
 <tr>
-<td><code>DELONIX_ENABLE_IPV6</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:ipv6_sdn_enabled</code></a></td>
-<td>重新给 SDN 上的容器分配 IPv6 地址，也是启动 Router Advertisement 发射器（<code>control_plane_threads</code>）的那个开关。</td>
-<td><code>1</code> → 启用；其他任何值 → 容器里的 IPv6 被禁用，转发被拒绝，任何网桥上都不发射 RA。</td>
-<td><strong>没有任何防火墙规则、namespace 隔离或 <code>Dependency</code> 会应用到 IPv6 上</strong>——每一条策略都只针对 IPv4。安全警告。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>，<em>«the unfiltered IPv6 path»</em>。</td>
+<td><code>DELONIX_DISABLE_IPV6</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:ipv6_enabled</code></a></td>
+<td>把双栈 IPv6 SDN 完全关掉：不分配任何 ULA，并恢复 <code>table ip6</code> 的拒绝以及每个 netns 上的 <code>disable_ipv6</code>。v6 默认是受治理且开启的（ADR-0082）——防火墙只有一张 <code>inet</code> 表，所以凡是治理 v4 的面（ingress/egress、<code>policy deny</code>、namespace 隔离、反欺骗）同样治理 v6——这个开关是留给不想要任何 v6 的内核或站点的逃生口。</td>
+<td><code>1</code> → 关掉 IPv6（恢复拒绝）；其他任何值 → 出厂默认：v6 开启且受治理。<code>DELONIX_ENABLE_IPV6=1</code> 作为无操作别名被接受。</td>
+<td>v6 东西向和 v6→holder 已受治理并可用；v6→互联网还需要宿主机本身有可用的 v6 上行。ADR-0082。</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_UNENFORCED_ISOLATION</code></td>
@@ -780,7 +780,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <tbody>
 <tr>
 <td><code>DELONIX_HYPERVISOR_FW</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:default_ch_firmware</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor/<wbr>src/<wbr>lib.<wbr>rs:default_ch_firmware</code></a></td>
 <td>当没有给出 <code>--firmware</code> 时，Cloud Hypervisor 启动用的固件。</td>
 <td>一个文件路径，只在它存在时才用。否则用 <code>DEFAULT_CH_FIRMWARES</code> 里第一个存在的（EDK2 的 <code>CLOUDHV.fd</code> 排在 <code>hypervisor-fw</code> 前面）。</td>
 <td>为什么 EDK2 的构建排在前面，见<a href="microvm-setup.html">构建 microVM</a>。</td>
@@ -794,35 +794,35 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 </tr>
 <tr>
 <td><code>DELONIX_VM_MEM_HARD_LIMIT</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>libvirt domain 是否会在整个 QEMU 进程上得到一个 <code>&lt;memtune&gt;&lt;hard_limit&gt;</code>。</td>
 <td><code>off</code> → 没有硬性上限；其他任何值 → 有。</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_MEM_OVERHEAD_PCT</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>硬性上限允许超出 guest 内存的余量。</td>
 <td>百分比，接受范围 5–200；默认 <code>25</code>；至少 1 GiB 的余量。超出范围 → 25。</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_CPU_QUOTA_CORES</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:cpu_quota_micros</code></a></td>
-<td>一个 libvirt domain 的 CPU 上限（<code>&lt;cputune&gt;&lt;quota&gt;</code>），以核心数为单位。</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:cpu_quota_micros</code></a></td>
+<td>一个 libvirt domain 的 CPU 上限（<code>&lt;cputune&gt;&lt;global_quota&gt;</code>），以核心数为单位。</td>
 <td>未设置 → vCPU 数 + 1（多出来那一核给 QEMU 的 emulator 和 IO 线程用）。一个正数 → 那么多核心。<code>off</code> → 没有上限。</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_IO_MAX_BPS</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
 <td>根磁盘吞吐量上限（<code>&lt;iotune&gt;&lt;total_bytes_sec&gt;</code>）。</td>
 <td>字节/秒，正整数。未设置或 0 → 没有上限（opt-in）。</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_IO_MAX_IOPS</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
 <td>根磁盘 IOPS 上限（<code>&lt;iotune&gt;&lt;total_iops_sec&gt;</code>）。</td>
 <td>正整数。未设置或 0 → 没有上限（opt-in）。</td>
 <td></td>
@@ -1137,10 +1137,10 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <tbody>
 <tr>
 <td><code>DELONIX_BIN</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a>（被 <code>delonix-cri</code>、<code>delonix-mgmt</code>、<code>delonix-mcp</code> 使用）</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a>（被 <code>delonix-cri</code>、<code>delonix-mgmt</code>、<code>delonix-mcp</code> 使用，以及 <code>delonix-sdn</code> 启动网络 holder 时使用）</td>
 <td>某个服务端为了生命周期操作而回调的那个 <code>delonix</code> 可执行文件。</td>
 <td>一个路径。未设置：服务端可执行文件旁边的那个 <code>delonix</code>，然后是 <code>PATH</code> 上的 <code>delonix</code>。</td>
-<td>由 <code>delonix serve …</code> / <code>delonix mcp</code>（<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>）设置为正在运行的 CLI。只有当你直接启动一个服务端二进制文件、并且想让它调用某个特定的 CLI 时，手动设置它才是合理的。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> 和 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> 也会读一个同名的变量，来选择它们要检查的二进制文件（见<a href="build-and-test.html">克隆、构建与测试</a>）。</td>
+<td>由 <code>delonix serve …</code> / <code>delonix mcp</code>（<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>）设置为正在运行的 CLI。只有当你直接启动一个服务端二进制文件、并且想让它调用某个特定的 CLI 时，手动设置它才是合理的；<strong>或者当你要测试的引擎构建不叫 <code>delonix</code> 时</strong>：这种情况下 holder 来自 <code>cli_bin</code>，所以没有这个变量就会用已安装的 <code>delonix</code>，那是另一个构建。<code>delonix-sdn</code> 在替换时会同时给出两个路径的警告（<code>infra.<wbr>rs:engine_exe_from</code>）。<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> 和 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> 也会读一个同名的变量，来选择它们要检查的二进制文件（见<a href="build-and-test.html">克隆、构建与测试</a>）。</td>
 </tr>
 <tr>
 <td><code>DELONIX_DISPATCH_VERSION</code></td>
@@ -1179,7 +1179,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 </tr>
 <tr>
 <td><code>DELONIX_INTERNAL</code></td>
-<td>由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a>（<code>start_control</code> 和其他 holder 的 spawn）、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:launch_vmm</code></a>、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>runtime_svc/<wbr>lifecycle.<wbr>rs</code></a>、<code>spdy.rs</code>、<code>streaming.rs</code> 设置在子进程上</td>
+<td>由 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a>（<code>start_control</code> 和其他 holder 的 spawn）、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor/<wbr>src/<wbr>lib.<wbr>rs:launch_vmm</code></a>、<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>runtime_svc/<wbr>lifecycle.<wbr>rs</code></a>、<code>spdy.rs</code>、<code>streaming.rs</code> 设置在子进程上</td>
 <td>标记一次机器对机器的调用。</td>
 <td>设为 <code>1</code>。</td>
 <td><strong>在当前代码里没有读取者</strong>：<code>runtime_svc/<wbr>lifecycle.<wbr>rs:delonix</code> 里的注释说它会「绕过分组命令的屏障（bypasses the grouped-commands barrier）」，但已经没有任何东西再读这个变量了。它依然被写入，也出现在网络进程的 environ 里（见 <code>infra.<wbr>rs:env_names_this_root</code> 的测试）。</td>
@@ -1433,7 +1433,7 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_AGENT_VMID</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:o_ip_vem_do_agente_de_um_convidado_a_serio</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_ip_comes_from_the_agent_of_a_real_guest</code></a></td>
 <td>一个已经存在、跑着 QEMU guest agent 的 VM，测试会读取它的 IP。</td>
 <td>一个 VM id。</td>
 <td>未设置时跳过，即使 URL 已经设置了也一样。</td>

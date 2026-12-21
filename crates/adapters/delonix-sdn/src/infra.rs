@@ -2413,18 +2413,50 @@ fn engine_exe() -> Result<std::path::PathBuf> {
         context: "current_exe",
         message: e.to_string(),
     })?;
-    Ok(engine_exe_from(current, delonix_host::dispatch::cli_bin))
+    let (exe, substituted) = engine_exe_from(current, delonix_host::dispatch::cli_bin);
+    if let Some(why) = substituted {
+        tracing::warn!("{why}");
+    }
+    Ok(exe)
 }
 
+/// The path, and — when it is NOT this process's own executable — a line
+/// saying so.
+///
+/// The substitution is right for the node API and the CRI, and it is a trap
+/// for anything else: a build of the engine under another name
+/// (`target/debug/delonix-spike`, a renamed artifact) gets a holder from
+/// `/usr/local/bin/delonix`, which is a DIFFERENT BUILD, and every netns the
+/// run creates comes from code nobody is testing. Measured twice on
+/// 2026-12-10: an A/B of the DNS fix compared the installed binary with
+/// itself and said the fix changed nothing.
+///
+/// The warning is a RETURN VALUE, not a `tracing::warn!` inside this
+/// function, so the test can read it without standing up a subscriber. It
+/// names both paths, because "the holder ran the wrong binary" is only
+/// actionable next to which one it ran instead.
+///
+/// Refusing instead of warning was considered and rejected: a node API or a
+/// CRI under its own `DELONIX_ROOT` is the normal case, not the suspicious
+/// one, and refusing there would break the path this substitution exists for.
 fn engine_exe_from(
     current: std::path::PathBuf,
     cli_bin: impl FnOnce() -> std::path::PathBuf,
-) -> std::path::PathBuf {
+) -> (std::path::PathBuf, Option<String>) {
     if current.file_name().is_some_and(|n| n == "delonix") {
-        current
-    } else {
-        cli_bin()
+        return (current, None);
     }
+    let chosen = cli_bin();
+    let why = format!(
+        "the holder will run {} and not {}, because this executable is not named `delonix` \
+         and only the engine CLI understands `netns pin`. Expected for delonix-node-api and \
+         delonix-cri. If {} IS the build under test, point DELONIX_BIN at it — otherwise the \
+         holder is a different build from the one being measured.",
+        chosen.display(),
+        current.display(),
+        current.display(),
+    );
+    (chosen, Some(why))
 }
 
 #[cfg(test)]
@@ -2466,17 +2498,63 @@ mod engine_exe_tests {
     fn a_server_spawns_the_holder_from_the_engine_cli_not_from_itself() {
         let cli = || PathBuf::from("/opt/delonix/bin/delonix");
         assert_eq!(
-            engine_exe_from(PathBuf::from("/opt/delonix/bin/delonix-node-api"), cli),
+            engine_exe_from(PathBuf::from("/opt/delonix/bin/delonix-node-api"), cli).0,
             PathBuf::from("/opt/delonix/bin/delonix")
         );
         assert_eq!(
-            engine_exe_from(PathBuf::from("/usr/bin/delonix-cri"), cli),
+            engine_exe_from(PathBuf::from("/usr/bin/delonix-cri"), cli).0,
             PathBuf::from("/opt/delonix/bin/delonix")
         );
         // The CLI keeps its own build for the holder.
         assert_eq!(
-            engine_exe_from(PathBuf::from("/tree/target/debug/delonix"), cli),
+            engine_exe_from(PathBuf::from("/tree/target/debug/delonix"), cli).0,
             PathBuf::from("/tree/target/debug/delonix")
+        );
+    }
+
+    /// Substituting the binary is never silent.
+    ///
+    /// What this closes: a build of the engine under another name gets a
+    /// holder from the INSTALLED `delonix`, and the run then exercises code
+    /// that is not the code under test. Twice on 2026-12-10 that turned an
+    /// A/B of the DNS fix into a comparison of the installed binary with
+    /// itself. Nothing in the output said so.
+    #[test]
+    fn substituting_the_holder_binary_says_which_one_it_ran_and_which_one_it_skipped() {
+        let cli = || PathBuf::from("/usr/local/bin/delonix");
+
+        // The case that bites: a renamed build of the engine itself.
+        let (exe, why) = engine_exe_from(PathBuf::from("/tree/target/debug/delonix-spike"), cli);
+        assert_eq!(exe, PathBuf::from("/usr/local/bin/delonix"));
+        let why = why.expect("a substituted binary must say so");
+        // Both paths, or the warning cannot be acted on: the one that ran and
+        // the one that did not.
+        assert!(
+            why.contains("/usr/local/bin/delonix"),
+            "it has to name what ran: {why}"
+        );
+        assert!(
+            why.contains("/tree/target/debug/delonix-spike"),
+            "it has to name what was skipped: {why}"
+        );
+        // And the way out, by name: `cli_bin` reads it.
+        assert!(
+            why.contains("DELONIX_BIN"),
+            "it has to name the way to fix it: {why}"
+        );
+
+        // The expected case still warns — it is a different program, and the
+        // line is what makes the unexpected one legible when it appears in
+        // the same log.
+        assert!(engine_exe_from(PathBuf::from("/usr/bin/delonix-cri"), cli)
+            .1
+            .is_some());
+
+        // The CLI's own build: nothing was substituted, so there is nothing
+        // to say. A warning here would be noise on every single netns.
+        assert_eq!(
+            engine_exe_from(PathBuf::from("/tree/target/debug/delonix"), cli).1,
+            None
         );
     }
 }
@@ -16528,11 +16606,18 @@ mod tests_netdef_lock {
         let def = network_create("s2lock").unwrap();
         let (bridge, prefix) = (def.bridge.clone(), def.prefix.clone());
         let n = 60;
+        // The lock is polled every 25 ms and gives up after 30 s. A writer
+        // that takes it again the instant it lets go leaves windows of
+        // microseconds, and on a slow disk the other one never lands in one.
+        // No real writer loops like that, so each pauses for longer than one
+        // poll: this test is about lost writes, not about that queue.
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(30));
         let a = std::thread::spawn(move || {
             for i in 0..n {
                 update_netdef_egress(&bridge, |e| e.hosts.push(format!("h{i}.example")))
                     .unwrap()
                     .expect("the network exists");
+                pause();
             }
         });
         let gw = prefix.clone();
@@ -16540,6 +16625,7 @@ mod tests_netdef_lock {
             for i in 0..n {
                 network_create_with_gateway("s2lock", "", Some(&format!("{gw}.0.{}", 10 + i % 2)))
                     .unwrap();
+                pause();
             }
         });
         a.join().unwrap();

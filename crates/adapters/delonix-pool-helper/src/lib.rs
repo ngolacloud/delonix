@@ -26,6 +26,8 @@
 //! Pool creation and destruction are never on the socket: they are
 //! administrator commands run at a terminal (ADR-0067 D3.3, D5).
 
+#![forbid(unsafe_code)]
+
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Component, Path, PathBuf};

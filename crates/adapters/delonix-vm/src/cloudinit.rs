@@ -38,6 +38,102 @@ pub fn build_user_data(
     ssh_keys: &[String],
     volumes: &[VmVolume],
 ) -> String {
+    build_user_data_with_files(hostname, ci_user, ssh_keys, volumes, &[])
+}
+
+/// A file the seed writes into the guest ONCE, before the guest's own units
+/// run: the admin password `delonix appliance` hands an image that reads one
+/// (ADR-0146 D1).
+///
+/// It is written from `bootcmd` and NOT from `write_files`, though the ADR
+/// names `write_files`: a `write_files` list in user-data replaces the one an
+/// image bakes in `/etc/cloud/cloud.cfg.d` whole — the trap measured on
+/// 2026-12-15 for `runcmd` (see [`build_user_data`]) — and the engine's seed
+/// already claims `bootcmd` and nothing else. `bootcmd` also runs before
+/// `write_files` in the same stage, so a unit that waited for the file the
+/// `write_files` way finds it at least as early.
+///
+/// `bootcmd` runs on EVERY boot, so each file carries a stamp under
+/// [`SEED_FILE_STAMPS`]: a first-boot unit that deletes the file after reading
+/// it (glpi, monitoring, freepbx all do) does not get it back on the next boot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeedFile {
+    path: String,
+    content: String,
+}
+
+/// Where the stamp of each delivered [`SeedFile`] lives in the guest.
+pub const SEED_FILE_STAMPS: &str = "/var/lib/delonix/seed-files";
+
+impl SeedFile {
+    /// Refuses what the `bootcmd` line could not carry intact: a relative
+    /// path, and a control character in either field. A newline would end the
+    /// YAML block the line lives in, and the shell quoting is only as good as
+    /// the line it is on.
+    pub fn new(path: &str, content: &str) -> std::result::Result<Self, String> {
+        if !path.starts_with('/') || path.ends_with('/') {
+            return Err(format!(
+                "the seed file '{path}' is not an absolute file path"
+            ));
+        }
+        if path.chars().any(char::is_control) {
+            return Err(format!(
+                "the seed file path '{}' has a control character",
+                path.escape_debug()
+            ));
+        }
+        if content.is_empty() {
+            return Err(format!("the seed file '{path}' is empty"));
+        }
+        if content.chars().any(char::is_control) {
+            return Err(format!(
+                "the content of the seed file '{path}' has a control character"
+            ));
+        }
+        Ok(Self {
+            path: path.to_string(),
+            content: content.to_string(),
+        })
+    }
+
+    /// The path inside the guest.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The one shell line that writes it, mode 0600, unless its stamp in
+    /// `stamps` says it was already written. The content stays inside one
+    /// single-quoted word handed to `printf`, a builtin: it never becomes the
+    /// argv of a process another user could read in `ps`.
+    pub fn script(&self, stamps: &str) -> String {
+        let stamp = format!(
+            "{stamps}/{}.done",
+            self.path.trim_start_matches('/').replace('/', "_")
+        );
+        let dir = match self.path.rsplit_once('/') {
+            Some(("", _)) | None => "/".to_string(),
+            Some((d, _)) => d.to_string(),
+        };
+        format!(
+            "[ -e {stamp} ] || ( umask 077 && mkdir -p {dir} {stamps} && printf '%s\\n' {content} > {path} && chmod 0600 {path} && : > {stamp} )",
+            stamp = shell_quote(&stamp),
+            dir = shell_quote(&dir),
+            stamps = shell_quote(stamps),
+            content = shell_quote(&self.content),
+            path = shell_quote(&self.path),
+        )
+    }
+}
+
+/// [`build_user_data`], plus `files` written once from `bootcmd` (see
+/// [`SeedFile`]).
+pub fn build_user_data_with_files(
+    hostname: &str,
+    ci_user: &str,
+    ssh_keys: &[String],
+    volumes: &[VmVolume],
+    files: &[SeedFile],
+) -> String {
     let mut out = String::from("#cloud-config\n");
     out.push_str(&format!("hostname: {hostname}\n"));
     out.push_str("package_update: false\n");
@@ -108,6 +204,12 @@ pub fn build_user_data(
     ));
     out.push_str("  - [ systemctl, daemon-reload ]\n");
     out.push_str("  - [ systemctl, --no-block, restart, serial-getty@ttyS0 ]\n");
+    for f in files {
+        out.push_str(&format!(
+            "  - {}\n",
+            yaml_single(&f.script(SEED_FILE_STAMPS))
+        ));
+    }
     // Mount each 9p volume shared by the domain's `<filesystem>`. The `_netdev`
     // avoids blocking the boot if the share isn't ready; `trans=virtio`
     // + `9p2000.L` is the dialect that libvirt/QEMU expose. This way the guest
@@ -132,6 +234,13 @@ pub fn build_user_data(
 /// cannot end the quote.
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// `s` as one YAML single-quoted scalar: nothing inside is an escape, and the
+/// only character to double is `'` itself. The shell line of a [`SeedFile`] is
+/// full of `'`, `|` and `&`, which a plain scalar would misread.
+fn yaml_single(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
 }
 
 fn build_meta_data(instance_id: &str, hostname: &str) -> String {
@@ -441,6 +550,78 @@ mod tests {
                 )
             );
         }
+    }
+
+    /// A seed file rides in `bootcmd`, never in `write_files` (which would
+    /// erase the image's own list), and the document without one is byte for
+    /// byte what it always was.
+    #[test]
+    fn a_seed_file_rides_in_bootcmd_and_leaves_write_files_to_the_image() {
+        let f = SeedFile::new("/etc/delonix/admin-password", "s3cret-it's-$HOME").unwrap();
+        let with =
+            build_user_data_with_files("no1", DEFAULT_CI_USER, &[], &[], std::slice::from_ref(&f));
+        let without = build_user_data("no1", DEFAULT_CI_USER, &[], &[]);
+        assert_eq!(
+            without,
+            build_user_data_with_files("no1", DEFAULT_CI_USER, &[], &[], &[])
+        );
+        let top: Vec<&str> = with
+            .lines()
+            .filter(|l| !l.starts_with([' ', '#', '-']) && l.contains(':'))
+            .map(|l| l.split(':').next().unwrap())
+            .collect();
+        assert!(!top.contains(&"write_files"), "{with}");
+        // The one line it added is the last item of `bootcmd`, which is the
+        // last key: everything else is unchanged.
+        let added: Vec<&str> = with
+            .lines()
+            .filter(|l| !without.lines().any(|w| w == *l))
+            .collect();
+        assert_eq!(added.len(), 1, "{with}");
+        assert!(added[0].starts_with("  - '[ -e "), "{}", added[0]);
+        assert_eq!(with.lines().last(), Some(added[0]));
+    }
+
+    /// The line, run by a real shell: the content arrives byte for byte with
+    /// one newline, mode 0600, and a second boot after the guest deleted the
+    /// file does NOT write it back.
+    #[test]
+    fn a_seed_file_is_written_once_with_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("etc/delonix/admin-password");
+        let stamps = dir.path().join("stamps");
+        let content = r#"a'b"c$HOME\n`x` %s"#;
+        let f = SeedFile::new(&target.display().to_string(), content).unwrap();
+        let line = f.script(&stamps.display().to_string());
+        let run = || {
+            let st = std::process::Command::new("sh")
+                .args(["-c", &line])
+                .status()
+                .unwrap();
+            assert!(st.success(), "{line}");
+        };
+        run();
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            format!("{content}\n")
+        );
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
+        std::fs::remove_file(&target).unwrap();
+        run();
+        assert!(!target.exists(), "the second boot wrote the file back");
+    }
+
+    #[test]
+    fn a_seed_file_refuses_what_its_line_could_not_carry() {
+        assert!(SeedFile::new("etc/x", "v").is_err());
+        assert!(SeedFile::new("/etc/", "v").is_err());
+        assert!(SeedFile::new("/etc/x\ny", "v").is_err());
+        assert!(SeedFile::new("/etc/x", "").is_err());
+        assert!(SeedFile::new("/etc/x", "a\nb").is_err());
+        assert!(SeedFile::new("/etc/x", "a\rb").is_err());
+        assert!(SeedFile::new("/etc/x", "v").is_ok());
     }
 
     /// The generated `users:` block does not break lines: the list entry comes

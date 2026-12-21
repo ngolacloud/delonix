@@ -876,6 +876,38 @@
       ],
       "type": "object"
     },
+    "Destination": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "One entry of `spec.to`: `- <kind>: <endpoint>`, plus the optional overrides.\n\nThe endpoint is the KEY and not a `kind:`/`url:` pair, because that is the\nform the owner decided: `- loki: http://loki:3100` reads as one line about\none destination. The cost is that the kind arrives in a flattened map, so\n\"exactly one, and it is a destination this engine knows\" is checked here\nrather than by the deserializer.",
+      "properties": {
+        "secretRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The credential, when the destination needs one."
+        },
+        "signals": {
+          "default": null,
+          "description": "Overrides the destination kind's default signals.",
+          "items": {
+            "$ref": "#/$defs/Signal"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "DestinationsSpec": {
       "additionalProperties": false,
       "description": "`spec.destinations` — what the operator already authorized (D3).",
@@ -5246,6 +5278,27 @@
       ],
       "type": "object"
     },
+    "SecretRef": {
+      "description": "A credential by reference — the same shape as the rest of the catalog.",
+      "properties": {
+        "key": {
+          "default": null,
+          "description": "Key inside it. Default [`DEFAULT_SECRET_KEY`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Name of the `kind: Secret` (or `delonix secret set <name>`) record.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "SecretSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: Secret` — a bag of key/value pairs encrypted at-rest,\nconsumed by `Container.secret` (env/files) and `Storage.passwordSecret`\n(`password` key). Closes the \"no CLI\" gap: the secret is declared in YAML\ninstead of `delonix secret create`.",
@@ -5476,6 +5529,15 @@
       },
       "type": "object"
     },
+    "Signal": {
+      "description": "One of the three signals OpenTelemetry carries.",
+      "enum": [
+        "logs",
+        "metrics",
+        "traces"
+      ],
+      "type": "string"
+    },
     "SnapshotSpec": {
       "additionalProperties": false,
       "description": "`spec` of `kind: Snapshot`.",
@@ -5504,6 +5566,55 @@
         "targetKind",
         "targetName"
       ],
+      "type": "object"
+    },
+    "Source": {
+      "description": "Where the telemetry comes from. At least one of these has to say something:\na document with an empty `from` would render a collector that scrapes\nnothing, start cleanly, and report nothing wrong.",
+      "properties": {
+        "cluster": {
+          "default": null,
+          "description": "A `kind: KubernetesCluster` this engine made.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine": {
+          "default": false,
+          "description": "The engine itself: a scrape of `serve api /metrics`.",
+          "type": "boolean"
+        },
+        "stack": {
+          "default": null,
+          "description": "Every workload of this `kind: Stack`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vms": {
+          "default": null,
+          "description": "VMs by name — the `node_exporter` the image already ships, plus OTLP\nfrom inside the guest (ADR-0124 D3).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "workloads": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null,
+          "description": "Workloads carrying these labels, whatever stack they belong to.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "SourceSpec": {
@@ -7277,6 +7388,32 @@
       },
       "type": "object"
     },
+    "TelemetrySpec": {
+      "additionalProperties": false,
+      "description": "`spec` of `kind: Telemetry`.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Source",
+          "default": {
+            "cluster": null,
+            "engine": false,
+            "stack": null,
+            "vms": null,
+            "workloads": null
+          },
+          "description": "What is collected."
+        },
+        "to": {
+          "default": [],
+          "description": "Where it is sent.",
+          "items": {
+            "$ref": "#/$defs/Destination"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "TlsSpec": {
       "description": "Proxy TLS configuration.",
       "properties": {
@@ -8047,6 +8184,13 @@
           "x-delonix-update": "live"
         },
         "provider": {},
+        "pull": {
+          "description": "Pull the base disk from an OCI registry, instead of naming one already\nin the store or building it — the third answer to \"where does this disk\ncome from\" (ADR-0144 A4), and the same shape `kind: Image` has:\nthe reference, as a string.\n\nWithout it, booting a published appliance from a manifest took two\ncommands and a hand-copied name between them — `delonix vm image pull`\nand then a document saying `disk: <whatever that pull happened to call\nit>`. The image lands in the store under the reference's last segment,\nderived in ONE place so that the plan names the disk the apply will\ncreate: `ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` boots\n`delonix-vm-appliances:glpi-11.0.9`.\n\nThe pull is skipped when that name is already in the store: a 2 GiB\ndownload on every `apply` of an unchanged document is not convergence.\nA tag that MOVED in the registry is therefore not re-fetched — pin a\ndigest (`…@sha256:…`) when that matters, which is what\n`delonix appliance` records on the VM for exactly this reason.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "requiredCapabilities": {
           "default": [],
           "description": "Capabilities the backend must support on this host, by catalog name\n(`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider\nls` lists them; CLI `--require`). An unknown name is refused as invalid;\na backend that lacks one is refused before anything is created, and\nauto-detection only picks a backend that has them all (ADR-0050 D6).",
@@ -9259,6 +9403,31 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "Telemetry"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "apiVersion": {
+            "enum": [
+              "core.delonix.io/v1beta1",
+              "delonix.io/v1"
+            ]
+          },
+          "spec": {
+            "$ref": "#/$defs/TelemetrySpec"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "Workload"
           }
         },
@@ -9409,6 +9578,7 @@
         "Stack",
         "StoragePool",
         "SystemContainer",
+        "Telemetry",
         "Tunnel",
         "VirtualMachine",
         "Vm",

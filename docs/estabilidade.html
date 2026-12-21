@@ -470,7 +470,8 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="commands/stack.html">delonix stack</a>
 <a href="commands/compose.html">delonix compose</a>
 <a href="commands/gitops.html">delonix gitops</a>
-<a href="commands/pipeline.html">delonix pipeline</a></details>
+<a href="commands/pipeline.html">delonix pipeline</a>
+<a href="commands/telemetry.html">delonix telemetry</a></details>
 <details><summary><span class='lang-pt'>Recursos</span><span class='lang-en'>Resources</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/get.html">delonix get</a>
 <a href="commands/describe.html">delonix describe</a>
 <a href="commands/delete.html">delonix delete</a></details>
@@ -495,6 +496,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="commands/man.html">delonix man</a></details>
 <details><summary><span class='lang-pt'>System</span><span class='lang-en'>System</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/info.html">delonix info</a>
 <a href="commands/events.html">delonix events</a></details>
+<details><summary><span class='lang-pt'>Lifecycle</span><span class='lang-en'>Lifecycle</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/appliance.html">delonix appliance</a></details>
 <details><summary><span class='lang-pt'>Advanced</span><span class='lang-en'>Advanced</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/node-ca.html">delonix node-ca</a>
 <a href="commands/node-enroll.html">delonix node-enroll</a>
 <a href="commands/node-api-client.html">delonix node-api</a></details></details>
@@ -1098,6 +1100,72 @@ in <code>delonix volume</code>.</p>
   them and the step cache entries in <code>build-cache/</code> are internal state (read
   with <code>pipeline status -o json</code>, never from disk) — their shape may change
   while F4 (the release record) is built.
+* <strong><code>appliance</code></strong> (<code>ls</code>, and the verb itself, ADR-0144 D1–D5) — new group, NOT
+  stable until the wait for <code>ready</code> has been measured on both backends. It resolves a product to
+  the one tag its repository publishes (ADR-0147 D1), preflights the host,
+  pulls BY DIGEST and boots it through <code>vm create</code>. What IS a contract: the
+  grammar (<code>--image &lt;product&gt;[:&lt;version&gt;|@sha256:…]</code>), that an explicit flag
+  always beats the image's own default, that only the first declared port is
+  published and only on <code>127.0.0.1</code> (A3), that the VM it creates is a plain VM
+  managed by <code>vm ls</code>/<code>vm stop</code>/<code>vm rm</code>, and the <code>delonix.io/appliance</code>
+  annotation (<code>&lt;product&gt;@&lt;digest&gt;</code>) a re-run is judged by. What is NOT: the
+  summary's wording and layout, the name the pulled image is registered under
+  in the store, and the host port a privileged guest port lands on when the
+  first candidate is taken. The product's own <code>ready</code> check IS waited for
+  (ADR-0144 D2.5): what is a contract there is that a run which prints no note
+  waited for the product itself, that a timeout is DX-8503 and exit 124 with
+  the VM left running, and that a check this host cannot prove is reported as
+  such and never as a success. What is NOT: the number of answers the run
+  requires, the gap between them and the 900 s default budget — all three are
+  measurements (ADR-0145 C0), and a better measurement is allowed to move
+  them.
+* <strong><code>telemetry</code></strong> (<code>config</code>, <code>send</code>, <code>up</code>, <code>status</code>, <code>probe</code>, <code>down</code>, <code>stack</code>, ADR-0124 D2) — new group,
+  NOT stable. It renders a <code>kind: Telemetry</code> document into the configuration of
+  one OpenTelemetry Collector (<code>config</code>), writes it under
+  <code>$DELONIX_ROOT/telemetry/</code> and runs the collector on it as the container
+  <code>otel</code> (<code>up</code>, idempotent), says whether it is serving and whether the file
+  still matches the document (<code>status</code>), and stops it (<code>down</code>). <code>status</code> also
+  reports, per destination, what the collector has sent, failed, queued and has
+  in flight, read from the collector's own metrics page, which <code>up</code> publishes on
+  <code>127.0.0.1:8888</code> — that port, the file, the <code>source.json</code> beside it and the
+  container's name are internal state, read with <code>telemetry status -o json</code> and
+  never from disk or from the port directly. <code>probe</code> sends a canary with a
+  unique <code>delonix.canary</code> attribute through the running collector — one record
+  per signal the document carries, posted to the OTLP/HTTP port <code>up</code> publishes
+  on <code>127.0.0.1:4318</code> — and then READS THE CANARY BACK out of the destination,
+  from inside the collector's netns, reporting one of four outcomes per
+  destination: read back, not read back, could not ask, or no read-back measured
+  for that destination kind yet. A control id that was never sent is looked for
+  in the same answer. Only <code>loki</code> and <code>prometheus</code> have a measured read-back
+  query; the other seven destination kinds say so by name rather than guess a
+  URL, so expect that list to grow. <code>send</code> writes the <code>kind: Telemetry</code> document a one-liner means
+  (<code>--from &lt;stack&gt;</code>, <code>--engine</code>, <code>--to &lt;kind&gt;=&lt;endpoint&gt;</code>) under
+  <code>$DELONIX_ROOT/telemetry/documents/&lt;name&gt;.yaml</code> and then does what <code>up</code> does;
+  <code>--dry-run</code> prints the document and changes nothing. The document it writes is
+  the whole contract: the directory it lands in is internal state like the rest,
+  read with <code>telemetry status</code>, but what is IN the file is the published
+  <code>kind: Telemetry</code> shape and nothing else — a shortcut that emitted its own
+  dialect would be a second surface to break. The rendered collector file's shape
+  may still change. <code>stack up|down|status</code> (ADR-0124 D7) runs the DESTINATIONS
+  themselves on a node that had none: it creates the network
+  <code>delonix-telemetry</code>, starts <code>loki</code> and <code>prometheus</code> from pinned digests, waits
+  until each answers its own readiness path, and then does what <code>send</code> does. The
+  container names are part of the contract and not an implementation detail —
+  the engine's DNS derives <code>loki.delonix.internal</code> from them, which is how the
+  document can name the destinations — so a container of that name which is not
+  the stack's stops <code>up</code> by name rather than being replaced. Everything under
+  <code>$DELONIX_ROOT/telemetry/stack/</code> is internal state, read with
+  <code>telemetry stack status</code>; <code>down</code> leaves it in place, because what was
+  collected is the reason the stack existed. Grafana comes up with them, LAST
+  and by default (D7), with the Prometheus and Loki data sources provisioned at
+  the fixed uids <code>delonix-prometheus</code> and <code>delonix-loki</code> — fixed because a
+  dashboard refers to a data source by uid, so generated ones would make every
+  dashboard unportable between two <code>stack up</code>s. Those uids and the data source
+  names are therefore part of this contract; the provisioning file's path under
+  <code>$DELONIX_ROOT</code> is not. <code>--with graylog</code> (D7) adds three more — graylog,
+  opensearch and mongo — and is an OPT-IN for the reason the decision gives: it
+  reserves about 2.5 GiB that the default stack does not. Without the flag,
+  <code>stack up</code> starts exactly the three services named here.
 * <strong><code>oci-runtime</code></strong> (<code>create</code>/<code>start</code>/<code>state</code>/<code>kill</code>/<code>delete</code>, ADR-0080) — the
   <code>runc</code>-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of <code>runc</code>/<code>crun</code>. New and EXPERIMENTAL surface — the

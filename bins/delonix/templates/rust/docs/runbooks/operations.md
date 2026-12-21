@@ -21,9 +21,21 @@ sure the signal reaches the process as PID 1.
 Structured JSON on stdout. Every line emitted while handling a request carries
 its `trace_id` and `request_id`; the same trace id is echoed on the response
 (`x-trace-id`) and on the outbound webhook (`traceparent`), so one request is
-one trace end to end. To export spans, run a collector and set
-`OTEL_EXPORTER_OTLP_ENDPOINT` (a ready-made dev collector is in
-`deploy/otel-collector.yaml`).
+one trace end to end.
+
+The spans are also EXPORTED, over OTLP/HTTP, whenever
+`OTEL_EXPORTER_OTLP_ENDPOINT` names a collector — which `compose.yaml` and the
+Helm values already do (ADR-0124 D6), so a deployed container exports without
+any edit. With export on, that `trace_id` is the exported span's own id, so the
+log line and the trace are the same trace. A ready-made dev collector is in
+`deploy/otel-collector.yaml`; `OTEL_SDK_DISABLED=true` switches export off with
+the endpoint still set.
+
+Export failures never fail a request. The SDK logs them on this process's own
+stdout, as `Export.Failed.Exhausted` (target `opentelemetry-otlp`) and
+`BatchSpanProcessor.ExportError` (target `opentelemetry_sdk`) — those lines mean
+telemetry was dropped, not that the service is unhealthy. See README.md for the
+full variable list.
 
 ## Cache
 `REDIS_URL` turns on the read-through cache; unset uses an in-process cache. A

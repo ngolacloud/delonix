@@ -15,6 +15,8 @@
 //! listener without that material is refused: the contract is never served in
 //! cleartext over TCP.
 
+#![forbid(unsafe_code)]
+
 use std::os::fd::RawFd;
 use std::process::ExitCode;
 use std::sync::Arc;

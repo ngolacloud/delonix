@@ -9,13 +9,23 @@
   script. Measured against a local registry: a second image on the same base fetched its own
   3 layers (36.7 MB of 339.3 MB), and pulling the digest an image already has fetches nothing.
   Debian `BOOT direct`, Debian `BOOT firmware` and Rocky 9 pulled disks booted on cloud-hypervisor
-  and libvirt with ADR-0110's checks; Rocky came up SELinux Enforcing with 0 AVC. D-P3 (CI) is
-  still to do. **Open, for the owner:**
-  - `BOOT firmware` needs libguestfs to pull: grub is written into the disk by the appliance, as
-    in the build. D2 says Debian and Ubuntu images need none, and the official bases are
-    `BOOT firmware`.
-  - Measured for D4: `delonix` 0.2.1 does not refuse a layered tag. It stores the first layer as
-    the qcow2 and returns rc 0.
+  and libvirt with ADR-0110's checks; Rocky came up SELinux Enforcing with 0 AVC. **Boot area
+  built (2026-12-18, the owner's decision of that day):** a `BOOT firmware` image carries the
+  bytes grub writes outside the root filesystem as a blob of its own (D1), so its pull needs no
+  libguestfs. A Debian trixie firmware image was pulled with a `virt-customize` that fails if
+  called, and it was never called. Its disk booted through EFI on cloud-hypervisor and through
+  BIOS on libvirt. A Rocky 9 firmware image ran the appliance for the relabel only, and booted
+  both ways, SELinux Enforcing with 0 AVC. **D4 decided (2026-12-18, by the owner):** a
+  layered tag is published under an OCI index, which 0.2.1 is refused (measured against
+  `registry:2`). `vm image pull` reads indexes and `vm image push --layered` publishes one
+  (both built). **Sharing decided (2026-12-18, by the owner):** the appliances start from the
+  published base and share its layers (D1). D-P3 (a) and (b) are built: a `--layered` build on a
+  layered base publishes the base's blobs under the base's digests, then its own, and a push
+  to another repository mounts them from the base's. Measured with the GLPI: 290 MB of its
+  662 MB are the base's, neither sent nor fetched again. D-P3 (c) is built: the golden recipe
+  takes `--layered` with `--from-scratch`, and `vm-image.yml` builds and pushes the bases
+  layered. D-P3 (d) is done (2026-12-19): the four software appliances are published layered
+  on the Ubuntu 24.04 base, each carrying the base's 28 layers under the base's digests.
   **Measured 2026-12-15:** its prerequisite IS built: ADR-0113 P1 is on `develop` (`638c6b5d3`, #1404), and so
   are P2 (`93f7746c8`, #1410) and P3 (`cfc1b6f23`, #1421, closed by #1424). «which is not built
   either» was true when written and is not true now.
@@ -68,6 +78,15 @@ A VM image is published as an OCI image manifest:
   (`application/vnd.oci.image.layer.v1.tar+gzip`, with whiteouts), as produced by the build cache
   of ADR-0113 and ADR-0122.
 - **Kernel and initrd:** layers of their own, with the media types used today.
+- **Boot area (`BOOT firmware`):** a blob of its own,
+  `application/vnd.delonix.vmimage.v2.bootarea.raw+gzip`. It holds the bytes grub writes outside
+  the root filesystem: the MBR's boot code (bytes 0–439, not the partition table) and sectors
+  2048–135167, which are the BIOS boot partition and the ESP of the layout the disk script makes.
+  The config names it (`delonix.boot_area`: digest, size and that layout), and the pull refuses
+  another layout. grub's files inside the root filesystem (`/boot/grub` or `/boot/grub2`,
+  `/etc/default/grub`, `/etc/fstab`, the `/boot/efi` mount point) are one more layer on top.
+  This is the owner's decision of 2026-12-18. Without it, grub is written by the appliance on
+  every pull, and a Debian or Ubuntu image would need libguestfs, against D2.
 - **Config:** a Delonix VM config blob, `application/vnd.delonix.vmimage.v2.config+json`. It
   carries what turns the tree into a bootable disk:
   - boot mode;
@@ -84,6 +103,89 @@ are built with `--no-cache` (D5). A base re-bootstrapped in a separate job there
 new digests. Derived official images must start from the published base so that they share its
 layers. This covers the k8s golden image, the appliances and the recipes in `images/`.
 
+**Decided by the owner (2026-12-18): the appliances start from the published base and share its
+layers.** A `--layered` build whose last stage is `FROM <a layered image>` runs on that image's
+own layers, in the tree path, instead of on a copy of its disk:
+- The base's layers are applied once into the bottom cache entry, keyed by their `diff_id`s.
+  The recipe's lines are layers on top, as on a `FROM scratch` stage.
+- The image publishes the base's blobs as they are, under the base's digests, then its own. A
+  registry that holds the base answers them by `HEAD`, and a store that has the base links them.
+- What the disk needs comes from the base's config: boot mode, cmdline, the size when the
+  stage sets no `SIZE`, and the family (from the release its distro names). The files the base
+  wrote with its filesystem's UUID get the new disk's. grub is written again on the new disk and
+  exported with it.
+- It is refused when the base has no layers in the store (a single disk), boots directly, or
+  names a release this engine does not bootstrap.
+- `FROM <distro>:<release>` pulls the official base through the same dispatch as `vm image
+  pull`, so a base published under an index (D4) is assembled with its layers kept.
+- Pushed to a repository of its own on the registry its base came from, the image asks for each
+  of the base's blobs as a cross-repository mount (`?mount=<digest>&from=<base repository>`)
+  before sending it. A registry keeps a blob once whatever repository names it, but without the
+  mount a push to a new repository sends every byte again.
+
+**Measured 2026-12-18** (`registry:2`, the GLPI recipe of `images/glpi` built `--layered` on an
+Ubuntu 24.04 `BOOT firmware` base built `--layered`):
+
+| | Layers | Bytes |
+|---|---|---|
+| the base | 9 | 289,945,129 |
+| the GLPI | 29 | 662,218,348 |
+| of which its own | 20 | 372,273,219 |
+
+- The GLPI's first 9 digests are the base's. Its build applied them in 46 s and ran every recipe
+  step in the tree path, then 2 steps inside the guest.
+- Pushed without the mount, the registry's storage grew only by the GLPI's own bytes, but its
+  31 blobs all went over the network: the 9 of the base were sent again.
+- With the mount, the 9 base blobs were linked (`201`, no byte sent) and only the GLPI's 22 went
+  up: its 20 layers, its config and its boot area.
+- Pulled into a store that already held the base, the GLPI fetched those 22 and none of the
+  base's 9.
+
+**Measured 2026-12-18, D-P3 (c)** (the `vm-image.yml` steps run here against `registry:2`, the
+Ubuntu 24.04 base, `--no-k8s --from-scratch --layered`):
+- The build exported 28 layers, 411,115,165 bytes. The qcow2, compressed with zstd, is 166 MB.
+  A first pull of the base alone downloads more, and the gain comes with every appliance on it.
+- The boot probe reached the kernel under SeaBIOS and OVMF. The push printed the index digest,
+  `image sign` signed it, and `image verify` on the tag named that digest. A key that signed
+  nothing was refused with DX-1414.
+- `vm image pull --verify` assembled the disk in a clean store, with `distro` recorded (a base
+  for a `--layered` build). The pulled disk passed the boot probe under both firmwares.
+- The first build did not boot: grub stopped, with the base's `grub.cfg`, which names the
+  base's filesystem UUID. The recipe says no `BOOT`, so grub was never written on the new
+  disk. It is now written whenever the base boots through firmware. The rebuilt GLPI, pulled
+  onto the base, passed `scripts/appliances/verify-glpi.sh` with 78 ok and 0 failed.
+
+**Measured 2026-12-19, D-P3 (d)** (`vm image build --layered --network -f images/<product>/Vmfile`
+on the published `delonix-vm-base:ubuntu-24.04`, each image passing its
+`scripts/appliances/verify-<product>.sh` before `vm image push --layered` to
+`ghcr.io/ngolacloud/delonix-vm-appliances`; the manifests read back from ghcr):
+
+| tag | index digest | manifest entries | of them the base's | bytes of its own | verify |
+|---|---|---|---|---|---|
+| `glpi-11.0.9` | `sha256:9bb50e8ba0bb…` | 49 | 28, 420,089,065 B | 372,362,459 | 78 ok, 0 failed |
+| `carbonio-26.9.0` | `sha256:5c4684c08dc1…` | 47 | 28, 420,089,065 B | 4,115,852,318 | 58 ok, 0 failed |
+| `monitoring-7.0` | `sha256:46790fb241e1…` | 42 | 28, 420,089,065 B | 1,148,817,019 | 40 ok, 0 failed |
+| `wazuh-4.14.11` | `sha256:298e61b29826…` | 46 | 28, 420,089,065 B | 3,788,176,880 | 24 ok, 0 failed |
+
+- The base's manifest has 29 entries: its 28 tree layers and its boot area. Every appliance
+  carries the 28 as they are, and a boot area of its own.
+- Every tag serves `application/vnd.oci.image.index.v1+json`.
+- The four appliances are not signed. As in ADR-0147 T4, only the bases are signed, in CI.
+- OpenStack is not on this path. `images/openstack/build-openstack.sh` is not a Vmfile, so it is
+  still published as one disk.
+- Three defects stood in the way, all fixed on `develop`:
+  - `FROM ubuntu:24.04` did not take the base's `distro`. The golden records
+    `distro: "ubuntu"` and `ubuntu_release: "24.04"`, the bootstrap table spells it
+    `ubuntu/24.04`, and `--layered` refused the published base (#1613).
+  - The tree build's chroot had an empty `/run`, with no `/run/lock`. The image's `/var/lock`
+    points at it, and `carbonio-message-dispatcher-ce`, which ships `/var/lock/carbonio/…`,
+    failed to unpack (#1617).
+  - A failed step's log was kept inside the build's work directory, which goes on every exit.
+    The error named a file that was gone. It is now kept beside that directory (#1617).
+- The time to pack the layers was taken with a debug binary and is not recorded here. `perf`
+  showed the unoptimised build (`miniz_oxide` deflate, `Range` iteration not inlined). A
+  release build must measure it.
+
 ### D2 — Pull downloads the missing layers and assembles the disk locally
 
 1. **Download:** pull reads the manifest and downloads only the layers the local store does not
@@ -99,7 +201,9 @@ layers. This covers the k8s golden image, the appliances and the recipes in `ima
    reboot.
    - If the image needs a relabel and the host has no libguestfs, the pull is refused with
      rc 69 **before anything is downloaded**. This is the same rule #1375 gave `vm image build`.
-   - Debian and Ubuntu images do not need libguestfs to be pulled.
+   - Debian and Ubuntu images do not need libguestfs to be pulled. A `BOOT firmware` image
+     carries grub in its boot area (D1), which the pull writes over the disk it made. The
+     appliance writes grub only for a firmware image published without a boot area.
 4. **Result:** the assembled qcow2 is stored under the image's local name, as today. It is
    keyed by the manifest digest, so pulling the same digest again assembles nothing.
 
@@ -120,6 +224,22 @@ per-layer renderer.
 - **Binaries older than this change** cannot pull the new tags. What they do when they meet a
   v2 manifest must be measured before the first layered publish. If it is not a clear refusal,
   the minimum version that can pull goes in the CHANGELOG and in the error the new format gives.
+  - **Measured 2026-12-18 against a local `registry:2`:** `delonix` 0.2.1 does not refuse a
+    layered manifest. It stores the first layer as the qcow2 and returns rc 0. The same manifest
+    published under an OCI index is refused: rc 4, and nothing is stored. The registry does the
+    refusing (404, «accept header does not support OCI indexes»), because 0.2.1 asks only for a
+    manifest. Its message, «no such image», misleads, since the image exists. ghcr's
+    negotiation is not measured.
+  - **Decided by the owner (2026-12-18): a layered tag is published under an OCI index, and the
+    pull reads indexes.** The pull asks for a manifest or an index. Through an index it takes
+    the `linux/<arch>` manifest entry, or the only entry when that entry names no platform, and
+    checks it against the digest and size the index gives. It refuses an index with no entry for
+    this host instead of picking another. The digest the pull records and verifies is the
+    index's: that is what the tag names, and what cosign signs, as for a container image pulled
+    through an index.
+  - **The push:** `vm image push --layered` sends the manifest by its digest, then puts an index
+    with that one entry under the tag. The entry's platform is the one the config names. The
+    digest it prints is the index's. A destination pinned by digest gets the manifest alone.
 
 ### D5 — The build rules from ADR-0113's open questions, decided
 
@@ -139,7 +259,7 @@ ADR-0113's P1–P3 come first. This ADR adds:
 |---|---|---|
 | D-P1 | The layered format: export a built tree's layers and the v2 config; push with per-layer skip | A Vmfile `FROM scratch` image pushed to a local registry has one layer per cached step, and a second push uploads nothing |
 | D-P2 | Pull: missing layers only, local assembly, `debugfs` fixes, rpm relabel, rc 69 without libguestfs, both formats | The same image pulled on a clean root boots with ADR-0110's checks (cloud-init done, 0 failed units, address, root grown, fresh machine-id, SELinux Enforcing with 0 AVC on rpm) on both backends; pulling a second image on the same base downloads only its own layers (measured in bytes) |
-| D-P3 | CI publishes the official images in the layered format, derived images built `FROM` the published base | `vm-image.yml` publishes layered tags; `delonix-vm-k8s` shares the `delonix-vm-base` layers in the registry (same digests) |
+| D-P3 | CI publishes the official images in the layered format, derived images built `FROM` the published base. In slices: (a) `FROM <distro>` pulls a layered official base; (b) `--layered` on `FROM <layered image>` (both built, 2026-12-18); (c) `vm-image.yml` publishes the bases layered (built 2026-12-18); (d) the appliances are published layered on them (done 2026-12-19: glpi, carbonio, monitoring, wazuh; OpenStack stays one disk) | `vm-image.yml` publishes layered tags; `delonix-vm-k8s` and the appliances share the `delonix-vm-base` layers in the registry (same digests) |
 
 ## Alternatives considered
 

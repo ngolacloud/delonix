@@ -71,6 +71,38 @@ class Telemetry:
             log.warning("telemetry not flushed before the deadline; the last batch is lost")
 
 
+def _named_in_env(key: str) -> bool:
+    """Whether OTEL_RESOURCE_ATTRIBUTES already carries `key`."""
+    for pair in (os.environ.get("OTEL_RESOURCE_ATTRIBUTES") or "").split(","):
+        name, sep, _ = pair.partition("=")
+        if sep and name.strip() == key:
+            return True
+    return False
+
+
+def _resource(service: str, version: str, environment: str) -> Resource:
+    """The resource every span and metric carries: what the environment says
+    (`Resource.create` runs the SDK's own OTEL_SERVICE_NAME /
+    OTEL_RESOURCE_ATTRIBUTES detector) plus this process's fallbacks for what it
+    does not say.
+
+    `service.name` and `deployment.environment.name` are the DEPLOYMENT's answer,
+    not the build's. Passing them unconditionally made the code's values win —
+    measured, on this SDK — which turned `artifacts/values-staging.yaml`, whose
+    whole job is to say `deployment.environment.name=staging`, into a file with no
+    effect and filed staging's telemetry under production. APP_ENV is the
+    framework's MODE (debug off, real settings) and stays `production` in every
+    environment; which environment is REPORTING is a different axis, and only the
+    deployment knows it.
+    """
+    attributes: dict[str, str] = {"service.version": version}
+    if not _named_in_env("deployment.environment.name"):
+        attributes["deployment.environment.name"] = environment
+    if not os.environ.get("OTEL_SERVICE_NAME") and not _named_in_env("service.name"):
+        attributes["service.name"] = service
+    return Resource.create(attributes)
+
+
 def setup_telemetry(
     service: str, version: str, environment: str, *, install_globals: bool = True
 ) -> Telemetry:
@@ -78,13 +110,7 @@ def setup_telemetry(
     their own providers to `create_app` instead."""
     if os.environ.get("OTEL_SDK_DISABLED", "").strip().lower() == "true":
         return Telemetry(NoOpTracerProvider(), NoOpMeterProvider())
-    resource = Resource.create(
-        {
-            "service.name": service,
-            "service.version": version,
-            "deployment.environment.name": environment,
-        }
-    )
+    resource = _resource(service, version, environment)
     # shutdown_on_exit=False: `Telemetry.shutdown` is the one, bounded, shutdown.
     tracer_provider = SdkTracerProvider(resource=resource, shutdown_on_exit=False)
     if _exporting("TRACES"):

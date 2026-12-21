@@ -80,6 +80,14 @@ The published ports are part of the VM's record: `vm describe` and `vm ls` show 
 keeps them, `vm destroy` releases them. A host port already taken is refused by name before the
 VM is created, as `container run -p` refuses it.
 
+**The VM's own port is not a conflict** (2026-12-21). A port that the VM being applied is
+forwarding right now is busy because of that VM, so `stack apply` of an unchanged document, and
+`vm create` run again, go through. Until then both were refused, and the message blamed the VM's own
+forwarder ("in use by slirp4netns — not a delonix container or VM"), so a document with `ports:`
+could be applied only once. "Its own" is narrow: the same name in the same namespace, up, and
+booted with that port. The port of a stopped VM, taken meanwhile by another process, is still
+refused, and so is a port that only the next boot will publish.
+
 ### D4 — `app deploy` with `target: vm`
 
 With D1–D3, ADR-0127's VM target:

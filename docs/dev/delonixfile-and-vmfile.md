@@ -389,6 +389,34 @@ inside `scripts/appliances/`, a `vm.yaml` cannot make the host run a file of its
 and `env` are validated too (no leading `-`, no `PATH`/`LD_*`/`BASH_ENV`…). The fields a builder
 decides itself (`packages`, `users`, `hostname`, `network`, `profile`…) are refused by name.
 
+**Run contract** (`contract:`, ADR-0145 D2). Any route may declare what the image is and how it is
+run: `product` (required, `[a-z0-9-]`), `version`, `title`, `ports` (`web=443/tcp,api=55000/tcp`,
+the first one is the URL), `ready` (`https:web:/`, `http:web:/login` or `tcp:api`, naming a
+declared tcp port), `ready_timeout` (`900s`), `login` (ADR-0146's
+`user=<name>;password=file:|generated:|build-default:…`), `management` (`dhcp` or
+`static:<address>/<prefix>`) and `min_disk` (`40G`). Each key is checked when the recipe is read,
+and a bad one is refused with its name and value. The build records the contract on the image.
+`vm image push` writes it as `io.delonix.appliance.<key>` annotations (`ready-timeout`,
+`min-disk`), `vm image pull` reads them back, and `vm image describe` shows them under
+`Appliance:`. On a pull, a key that does not parse is dropped and the rest is kept. Without a valid
+`product`, nothing is kept: an image with no `io.delonix.appliance.*` key is not an appliance. The
+key is `contract:` and not `appliance.run:`, because `appliance:` already names the builder and
+`run:` holds the build's commands. A key is written to a recipe only together with the run that
+measured it (ADR-0145 D3).
+
+  ```yaml
+  images:
+    glpi:
+      tag: "glpi-11.0.9"
+      build: {file: Vmfile}
+      contract:
+        product: glpi
+        version: "11.0.9"
+        ports: web=80/tcp
+        ready: "http:web:/"
+        management: dhcp
+  ```
+
 The per-distro folders under `images/` (`images/ubuntu/` first) each carry a `vm.yaml`, the
 cloud-init file, the artefacts and a README.
 
@@ -650,8 +678,27 @@ the Rocky 9 cloud image's 937.7 MiB and 436 packages. Debian bookworm: 422.2 MiB
 `VmImage.distro` records the bootstrapped release (`debian/trixie`).
 
 **The layers, exported** (ADR-0126 D-P1, `vm image build --layered`): a `FROM scratch` last
-stage also writes its tree's layers beside the disk, in `<store>/<name>.layers/`, for
-`vm image push --layered <name> <destination>`:
+stage, or a last stage `FROM` a layered image, also writes its tree's layers beside the disk, in
+`<store>/<name>.layers/`, for `vm image push --layered <name> <destination>`:
+
+- **On a layered base** (`FROM <image>` whose layers are in the store, ADR-0126 D1, the owner's
+  decision of 2026-12-18), the stage runs in the tree path on the base's own layers, not on a
+  copy of its disk (`TreeStart::Base` in `vmfile_tree.rs`).
+  - The base's layers are applied once into the bottom cache entry, keyed by their `diff_id`s.
+  - At export that entry is not packed again: the base's blobs are linked from its `.layers`
+    directory under the digests it was published with, and the recipe's layers follow.
+  - From the base's config come the boot mode, the cmdline, the size when the stage sets no
+    `SIZE`, and the release (by the distro it records). The finish replaces the base's
+    filesystem UUID with the new disk's. grub's packages are not installed again, but grub is
+    written on the new disk although the recipe says no `BOOT` (`final_stage_tail_with`): the
+    base's `grub.cfg` names the base's UUID, and a disk that kept it never found its root.
+  - It is refused when the base is a single disk, boots directly, or has a release this engine
+    does not bootstrap. `FROM ubuntu:24.04` pulls the official base through `vm image pull`'s
+    dispatch, so a layered base keeps its layers.
+  - `vm image push --layered` to another repository on the registry the base was pulled from
+    mounts the base's blobs from it (`layered_mount_source` in `vmimage.rs`: the store's
+    image, pulled from the same host, that shares the most layers). Without it the base's
+    bytes went over the network again on every appliance's first push.
 
 - One gzip'd OCI layer per layer of the tree, bottom first, named by digest, with `layers.json`
   (digest, `diff_id`, size) and `config.json`, the v2 config: boot mode, filesystem, size, UUID,
@@ -666,10 +713,21 @@ stage also writes its tree's layers beside the disk, in `<store>/<name>.layers/`
   hard-linked into the image's directory. Rootless, the packing runs in the build's user
   namespace (`__ovlrun layer`), where the subordinate owners read as the ids the image means.
 - The tail (identity reset, kernel hold, footprint) goes into the finish layer even when the
-  appliance runs it again on the disk: the layers must say what the disk says. Grub stays the
-  appliance's, because it writes a disk, not files.
+  appliance runs it again on the disk: the layers must say what the disk says.
+- grub is written by the appliance, into a disk. For `BOOT firmware` the build then reads it
+  back out of that disk (`vmimage_bootarea.rs`, ADR-0126 D1). The boot area becomes a blob of
+  its own, `bootarea.raw.gz`: the MBR's boot code (bytes 0–439, not the partition table) and
+  sectors 2048–135167, which hold the BIOS boot partition and the ESP of `DISK_SH`'s layout.
+  grub's files in the root filesystem become one more layer: `/boot/grub` or `/boot/grub2`,
+  `/etc/default/grub`, `/etc/fstab` and the `/boot/efi` mount point. `debugfs` copies them out
+  with their owners, modes and times, and reads the root partition in place (`?offset=`). The
+  config names the area (`delonix.boot_area`: digest, size and the layout), and the same disk
+  gives the same blob, since its gzip header carries no time.
 - `push --layered` sends the layers and the config. A layer the registry already holds is
-  answered by `HEAD` and not sent. It needs a destination: the official repositories keep the
+  answered by `HEAD` and not sent. The manifest goes up by its digest, and the tag names an OCI
+  index whose one entry is that manifest, for the platform the config names (ADR-0126 D4). A
+  binary that asks only for a manifest, such as 0.2.1, is refused the tag. Without the index
+  it would store a layer as a disk. The digest printed is the index's. It needs a destination: the official repositories keep the
   single-disk format until `vm image pull` reads layers (D4, D-P2).
 - Measured on 2026-12-18 against a local `registry:2` with an Ubuntu 24.04 recipe (`BOOT
   firmware`, one `RUN`): 8 layers, 7 of them cache entries. The first push uploaded the config and
@@ -683,11 +741,19 @@ v2 config is a layered image, which is assembled on this host. Anything else is 
 pulled as before, pinned to the digest of the manifest just read. The layered pull lives in
 `vmimage_layered.rs`:
 
+- The tag names an OCI index over the manifest (ADR-0126 D4), which `delonix` 0.2.1 is
+  refused. A tag that names the manifest directly is read too. `delonix_oci::registry::open_artifact`
+  asks for either. Through an index it reads the `linux/<arch>` manifest entry, or the only
+  entry when that entry names no platform, by its digest, and checks the digest and the size
+  the index gives. An index with no entry for this host is refused. The session names the
+  index's digest, which is what the tag names and what a signature covers.
+
 - Before any layer moves, it reads the config and checks every value that reaches a command
   line or a script: size, UUID, root mode, boot, family, device nodes, cmdline and `diff_id`s.
   It then refuses a host without the tools the assembly runs, with rc 69: e2fsprogs, sfdisk and
-  qemu-img; `mkfs.vfat` for `BOOT firmware`; libguestfs for grub and for the rpm relabel. A
-  rootless user with no subordinate id range is refused too.
+  qemu-img; `mkfs.vfat` for `BOOT firmware`; libguestfs for the rpm relabel, and for grub only
+  when a firmware image carries no boot area. A rootless user with no subordinate id range is
+  refused too. The config's boot area and the manifest's are the same blob, or the pull stops.
 - A layer another image of the store holds (`<name>.layers/<hex>.tar.gz`, by name and size) is
   linked from there and announced as already there. So is a kernel or initrd another image
   boots (`*.vmlinuz`, `*.initrd`, by size). The download checks every digest either way.
@@ -697,8 +763,10 @@ pulled as before, pinned to the digest of the manifest just read. The layered pu
   attributes are kept. Each uncompressed tar is hashed as it streams and checked against its
   `diff_id`. Rootless, this runs in the build's user namespace (`__ovlrun unpack`).
 - The tree becomes the disk with the build's own `DISK_SH`: the same layout, the UUID and root
-  mode from the config, and the device nodes written by `debugfs`. The appliance runs only for
-  grub and for the relabel, as in the build. The layers stay in `<name>.layers/` for the next
+  mode from the config, and the device nodes written by `debugfs`. The boot area is then
+  written over the disk, the MBR's boot code at byte 0 and the rest at sector 2048. A length
+  other than its layout's is refused before a byte is written. The appliance runs only for the
+  relabel, and for grub when the image has no boot area. The layers stay in `<name>.layers/` for the next
   image on the same base. An interrupted pull resumes from `<name>.layers.pull/`, which
   `vm image rm` also removes.
 - Measured on 2026-12-18 against a local `registry:2`, with Debian trixie `BOOT direct` and a
@@ -716,6 +784,16 @@ pulled as before, pinned to the digest of the manifest just read. The layered pu
   - `BOOT firmware` (Debian trixie) and Rocky 9 (`BOOT direct`, relabelled in the pull) were
     proven the same way. Their pulled disks booted on both backends with the same checks: the
     firmware one through grub, and the Rocky one SELinux Enforcing with 0 AVC and nothing
+    unlabeled.
+  - The boot area, measured the same day with Debian trixie `BOOT firmware`: a 169 513-byte blob
+    and a 4.9 MB layer of grub's files, on top of the image's 6 layers. The pull ran with a
+    `virt-customize` on `PATH` that fails if called, and it was never called: 1 min 55 s, with
+    no step inside a guest. The pulled disk's MBR boot code and sectors 2048–135167 are the
+    built disk's, byte for byte. It booted on cloud-hypervisor through EFI and on libvirt
+    through BIOS, with the same checks.
+  - Rocky 9 `BOOT firmware`: a 194 946-byte boot area and `/boot/grub2` in the layer on top.
+    The appliance ran for the relabel only (2 steps, 33.4 s). The pulled disk booted through EFI
+    on cloud-hypervisor and through BIOS on libvirt, SELinux Enforcing with 0 AVC and nothing
     unlabeled.
   - A binary older than this change (0.2.1) **does not refuse** a layered tag. It stores the
     first layer as the qcow2 and returns rc 0 (D4).
@@ -795,15 +873,27 @@ A stage is a **whole disk**, not a layer (`build`):
    `VmImage` metadata record is saved next to it.
 
 Recorded metadata: `digest` and `size`; `default_vcpus`/`default_memory`/`default_backend` from the
-file; `cloud_init: true`; `built_by: "delonix <version>"`; `distro` and `kernel_version`
-**inherited** only when the final `FROM` is a local image (a URL gives nothing to inherit, and the
-code refuses to guess).
+file; `cloud_init: true`; `built_by: "delonix <version>"`; `distro`, the release and `kernel_version`
+**inherited** only when the final `FROM` is a local image, or a `<distro>:<release>` built on the
+official base `delonix-vm-base:<distro>-<release>` (`official_base_meta`: an appliance `FROM
+ubuntu:24.04` records `ubuntu` and `24.04`, and its push annotates them). A URL, or a build that fell
+back to the distro's cloud image, gives nothing to inherit, and the code refuses to guess.
 
 `vm create` applies the recorded defaults only where the caller did not decide: `--vcpus`/`--memory`
 flags win over `VCPUS`/`MEMORY`; for the backend, `--backend` > the image's `HYPERVISOR` >
 `DELONIX_VM_BACKEND` > the node's `defaultProvider` (providers file, which `vm default-backend --set`
 writes) > the legacy per-root default > auto-detection (`resolve_vm_defaults` in `cmd/vm.rs`, and
 `delonix_vm::standing_backend_choice`).
+
+The image's firmware comes after that order (ADR-0145 D1, `backend_for_image_firmware` in
+`cmd/vm.rs`). A pulled image whose manifest says `io.delonix.vmimage.firmware: bios` has a disk that
+boots only through BIOS, and Cloud Hypervisor boots only through UEFI. When no backend is named, it
+goes to libvirt, whose SeaBIOS boots it. When `cloud-hypervisor` is named, by `--backend`, a
+manifest's `provider`, `DELONIX_VM_BACKEND` or the standing default, `vm create` and `stack apply`
+refuse it by name before anything is created. Before this, the result was a VM in `Running` whose
+firmware looped on `BdsDxe: No bootable option or device was found` (OPNsense, measured
+2026-12-19). `uefi`, and an image without the key, change nothing. `vm image describe` shows the
+value as `Firmware`, and `vm push` writes it back as the same annotation.
 
 **Offline by default, and why.** A `RUN` that reaches the internet produces a different image
 depending on when it ran. `--network` is opt-in because the most common thing a VMfile wants is to

@@ -438,7 +438,17 @@ impl Describe {
     /// `Key:          value`
     pub fn field(&mut self, key: &str, val: impl AsRef<str>) -> &mut Self {
         let k = format!("{key}:");
-        self.lines.push(format!("{k:<KEY_W$}{}", val.as_ref()));
+        // A key that FILLS the column used to weld itself to the value:
+        // `{k:<16}` pads up to 16 columns and never past them, so a key of 15
+        // characters (`Default backend:`) and any longer one printed with no
+        // space at all before the value. Measured on 2026-12-19 on
+        // `telemetry probe` against the local stack, where the key is the
+        // exporter id: `prometheus_remote_write/prometheus:1 record(s) left`.
+        // One space is the FLOOR, and the floor is all that changes — a key
+        // that already fits keeps the exact column it had, which is why no
+        // other command's output moves.
+        let w = KEY_W.max(k.chars().count() + 1);
+        self.lines.push(format!("{k:<w$}{}", val.as_ref()));
         self
     }
 
@@ -2289,5 +2299,34 @@ mod tests {
             down.contains(super::super::po::t("download complete")),
             "{down}"
         );
+    }
+    #[test]
+    fn a_key_that_fills_the_column_still_gets_a_space() {
+        // `{k:<16}` pads UP TO 16 columns and never past them, so a key of 15
+        // characters, and any longer one, welded itself to the value. Measured
+        // on 2026-12-19 on `telemetry probe` against the local telemetry stack,
+        // where the key is the exporter id:
+        // `prometheus_remote_write/prometheus:1 record(s) left`. The literal key
+        // `Default backend` was already affected in the shipped product.
+        let mut d = Describe::new();
+        d.field("Default backend", "nginx");
+        d.field("prometheus_remote_write/prometheus", "1 record(s) left");
+        for line in &d.lines {
+            let (key, rest) = line.split_once(':').expect("a key and a value");
+            assert!(
+                rest.starts_with(' '),
+                "'{key}:' welded itself to its value: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_that_fits_keeps_the_column_it_always_had() {
+        // The floor is all that changes. If a key that already fits moved, every
+        // golden in the repo would move with it, and the fix would cost more
+        // than the defect it corrects.
+        let mut d = Describe::new();
+        d.field("Canary", "c5b5c9fd7e58adc4");
+        assert_eq!(d.lines[0], "Canary:         c5b5c9fd7e58adc4");
     }
 }

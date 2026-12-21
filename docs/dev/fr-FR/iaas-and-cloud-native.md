@@ -337,6 +337,35 @@ crate entre dans la table `LAYERS` et dans le répertoire de sa couche dans le m
 peut dépendre que dans la direction autorisée. Voir
 [Architecture](architecture.md#layers-and-the-allowed-direction).
 
+### Interopérable et portable
+
+**En général.** Une charge décrite pour un moteur peut être exécutée par un autre, et un outil
+conçu pour l’écosystème peut piloter ce moteur, parce que les deux côtés parlent une spécification
+qu’aucun d’eux ne possède. La portabilité est la même promesse déplacée dans le temps et sur le
+matériel : un artefact construit aujourd’hui tourne encore sur un autre hôte, un autre noyau, un
+autre hyperviseur.
+
+**Dans Delonix.** Le moteur implémente des spécifications qu’il n’a pas écrites, et mesure sa
+conformité avec la suite **amont** plutôt qu’avec une des siennes : `critest` v1.36.0 de cri-tools
+produit les chiffres de [Conformité CRI](../../cri-conformance.md), reproductibles avec
+`scripts/critest.sh`. Les images sont OCI (`crates/adapters/delonix-oci`) ; le contrat du nœud
+génère `docs/api/openapi.yaml` et jamais l’inverse (`scripts/contract_gate.py`) ; `kind: Pod` et
+`kind: Volume` se traduisent en objets Kubernetes (ADR-0123, **Accepted**). La portabilité du
+substrat, c’est à cela que sert `crates/providers/` — onze, de `delonix-provider-libvirt` et
+`delonix-provider-cloud-hypervisor` jusqu’à `delonix-provider-vz` sur macOS
+([macos.md](../../macos.md)) — atteints par un seul jeu de ports. Et l’affirmation reste honnête grâce
+à un gate, pas à la bonne volonté : [compatibility.md](../../compatibility.md) est GÉNÉRÉ depuis
+`tests/interop/results/*.jsonl` par `scripts/gen_compatibility.py --check`, qui échoue sur une
+édition à la main, sur une matrice périmée, et sur toute case qui annonce « compatible » sans
+version d’outil ni artefact de preuve existant dans l’arbre. Voir aussi
+[network-compatibility.md](../../network-compatibility.md).
+
+**Ce qu’il vous demande.** N’écrivez jamais une affirmation de compatibilité à la main —
+enregistrez l’exécution et laissez la matrice en être générée. Quand vous touchez un chemin défini
+par une spécification extérieure, lisez la spécification, pas notre implémentation de celle-ci. Et
+laissez `not verified` là où rien n’a été mesuré : c’est une phrase vraie, et une affirmation à sa
+place ne le serait pas.
+
 ### Jetable et idempotent
 
 **En général.** N’importe quel processus peut être arrêté et redémarré rapidement et en sécurité,
@@ -394,6 +423,29 @@ s’exécuter depuis un timer systemd plutôt que comme un processus résident.
 systemd, un timer, l’activation par socket ou un superviseur par workload résout le problème. Si
 aucun ne le fait, écrivez d’abord l’ADR. Voir
 [Initiation au cloud native](cloud-native-primer.md#410-daemonless-in-one-paragraph).
+
+### Performance et efficacité opérationnelle
+
+**En général.** Ce que le moteur coûte par lui-même, par opposition à ce que la charge a demandé :
+le temps que prend une commande, ce qu’un nœud dépense quand il ne se passe rien, et ce qu’il reste
+de l’hôte pour le travail que l’opérateur est venu faire.
+
+**Dans Delonix.** Trois choses le portent. Le **daemonless** (ci-dessus) met le coût au repos à
+zéro processus et zéro mémoire résidente — entre deux commandes, il n’y a rien à payer. Les
+chiffres sont **mesurés, pas annoncés** : [measured-comparison.md](../../measured-comparison.md)
+exécute chaque ligne sur Docker, Podman et Delonix, sur la même machine le même jour, et garde les
+lignes où Delonix s’en sort **moins bien**. Et une régression ne passe pas en silence :
+`scripts/bench.sh --json --runs 10` alimente `scripts/bench_gate.py`, qui compare la médiane à
+l’entrée de cette machine dans `scripts/bench_baseline.json` et est fait pour distinguer une vraie
+régression du bruit du banc lui-même — il lit la dispersion autant que la médiane, et **refuse de
+juger** plutôt que de prendre une exécution lente pour une régression quand la charge de l’hôte
+dépasse le seuil.
+
+**Ce qu’il vous demande.** Si vous changez quelque chose sur un chemin chaud, lancez le banc, et
+lisez la dispersion avant la médiane. Ne déplacez pas un seuil pour faire passer un gate rouge au
+vert : un gate qui se déclenche sur son propre bruit est mis en sourdine en une semaine, ce qui est
+pire que de ne jamais en avoir eu. Et si vous augmentez le coût propre du moteur pour acheter autre
+chose, dites-le dans l’ADR — cet échange est une décision, pas un détail.
 
 ## Le prisme des douze facteurs, côté fournisseur
 

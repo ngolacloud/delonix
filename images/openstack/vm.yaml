@@ -14,6 +14,16 @@ version: 1
 images:
   openstack:
     tag: "openstack-${TAG:-2026.1}"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
+    # measured (ADR-0144 P4 and P5).
+    contract:
+      product: openstack
+      version: "${TAG:-2026.1}"
+      title: "OpenStack — a Kolla host, before the deploy"
+      # Kolla is not deployed in the image (README), so no ready.
+      ports: ssh=22/tcp
+      management: dhcp
     distro: ubuntu
     release: "24.04"
     vcpus: 6

@@ -12,6 +12,16 @@ version: 1
 images:
   carbonio:
     tag: "carbonio-26.9.0"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout and no login until they are
+    # measured (ADR-0144 P4 and P5).
+    contract:
+      product: carbonio
+      version: "26.9.0"
+      title: "Carbonio CE — mail and collaboration"
+      # No UI until `carbonio-finish-install --fqdn` runs (README), so no ready.
+      ports: ssh=22/tcp
+      management: dhcp
     build:
       file: Vmfile
     # The packages and the vendor's key are fetched during the build.

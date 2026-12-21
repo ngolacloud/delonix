@@ -91,6 +91,7 @@ BASELINE = REPO / "scripts" / "folhas_baseline.json"
 CLI_BASELINE = REPO / "scripts" / "cli_baseline.tsv"
 CLI_TRACE = REPO / "scripts" / "cli_exec_trace.tsv"
 NODE_PROTO_DIR = REPO / "proto" / "delonix" / "node" / "v1"
+NODE_SERVICE_RS = REPO / "crates" / "interfaces" / "delonix-node-api" / "src" / "service.rs"
 MGMT_SRC = REPO / "crates" / "interfaces" / "delonix-mgmt" / "src" / "lib.rs"
 MCP_SRC = REPO / "crates" / "interfaces" / "delonix-mcp" / "src" / "lib.rs"
 CRI_PROTO = REPO / "crates" / "interfaces" / "delonix-cri" / "proto" / "api.proto"
@@ -154,6 +155,54 @@ def node_rpcs() -> list[str]:
     for p in protos:
         names.update(proto_rpcs(p))
     return sorted(names)
+
+
+def node_rpc_service() -> dict[str, str]:
+    """`rpc <Name>` -> the `service <Name>` that declares it, from the protos."""
+    out: dict[str, str] = {}
+    for proto in sorted(NODE_PROTO_DIR.glob("*.proto")):
+        current = ""
+        for line in _read(proto).splitlines():
+            svc = re.match(r"\s*service\s+(\w+)", line)
+            if svc:
+                current = svc.group(1)
+                continue
+            rpc = re.match(r"\s*rpc\s+(\w+)", line)
+            if rpc and current:
+                out[rpc.group(1)] = current
+    return out
+
+
+def node_registered_services() -> dict[str, int]:
+    """The services `service.rs:router_with()` registers -> the line that does it.
+
+    Derived, like `cli_executed()`, and for the same reason: for YEARS 29
+    node-api rows said "serviço inteiro declarado e nao registado em
+    service.rs:router()" while the router registered every one of them. The
+    denominator was derived and the CLASS was not, so the drift was invisible
+    (measured 2026-12-18; the rows were class D, and class D is what the
+    inventory calls "the biggest open decision").
+    """
+    out: dict[str, int] = {}
+    for n, line in enumerate(_read(NODE_SERVICE_RS).splitlines(), 1):
+        m = re.search(r"(\w+)ServiceServer::<\w+>::NAME", line)
+        if m:
+            out[f"{m.group(1)}Service"] = n
+    return out
+
+
+def node_unserved_rpcs() -> set[str]:
+    """The RPCs whose handler answers `unserved(...)`: the honest class D.
+
+    Matched on the handler body, not on a list: a method that stops returning
+    `unserved` must stop being D, and one that starts must become D.
+    """
+    src = _read(NODE_SERVICE_RS)
+    out: set[str] = set()
+    for m in re.finditer(r"async fn (\w+)\((?:.|\n)*?\n    \}", src):
+        if "unserved(" in m.group(0):
+            out.add(m.group(1))
+    return out
 
 
 def mgmt_routes() -> list[str]:
@@ -255,6 +304,73 @@ def inventory_counts() -> dict[str, dict[str, int]]:
     return out
 
 
+# The classes of `scripts/cli_baseline.tsv`, as the inventory's CLI table names
+# them. The class is the first field of that file: what the CLI restructuring
+# does to the leaf, not how it is proved.
+CLI_DESTINATIONS = ("=", "~", "→", "!")
+
+
+def cli_figures() -> dict[str, int]:
+    """What section 1 of the inventory publishes about the CLI, from its sources."""
+    leaves: dict[str, str] = {}
+    for line in _read(CLI_BASELINE).splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            cls, _, leaf = line.strip().partition("\t")
+            leaves[leaf.strip()] = cls.strip()
+    out = {"all": len(leaves), "invoked under assertion": len(set(leaves) & cli_executed())}
+    for cls in CLI_DESTINATIONS:
+        out[f"class {cls}"] = sum(1 for c in leaves.values() if c == cls)
+    return out
+
+
+def inventory_prose() -> list[str]:
+    """The numbers of the inventory that live OUTSIDE its counts table.
+
+    The counts table was checked and the prose around it was not, so the prose
+    drifted alone. Measured 2026-12-20: the title of section 1 said 300 leaves,
+    the paragraph under it 273, and the checked table 401 — one document, three
+    answers. Two rules close it:
+
+      * the CLI's current figures are a block of their own (`folhas:cli`),
+        compared row by row with the files they come from;
+      * a numbered section title carries no number, because a title is the one
+        place where a count cannot say which day it was measured.
+    """
+    failures = []
+    text = _read(INVENTORY)
+    try:
+        block = text.split("<!-- folhas:cli:begin", 1)[1].split("<!-- folhas:cli:end", 1)[0]
+    except IndexError:
+        return [
+            "docs/testing/folhas-inventario.md has no folhas:cli block — the "
+            "CLI's figures would be prose again, which nothing checks"
+        ]
+    said: dict[str, int] = {}
+    for line in block.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not line.startswith("|") or len(cells) != 2 or not re.search(r"\d", cells[1]):
+            continue
+        # `class `=` (keeps its spelling)` is the row of `class =`.
+        name = re.sub(r"\s*\(.*\)$", "", cells[0].replace("`", ""))
+        said[name] = int(re.sub(r"[^0-9]", "", cells[1]))
+    for name, measured in cli_figures().items():
+        if name not in said:
+            failures.append(f"cli: the folhas:cli table has no `{name}` row")
+        elif said[name] != measured:
+            failures.append(
+                f"cli: the folhas:cli table says {said[name]} for `{name}`, "
+                f"the sources say {measured}"
+            )
+    for title in re.findall(r"(?m)^## \d+\. (.*)$", text):
+        if re.search(r"\d", title):
+            failures.append(
+                f"the section title {title!r} in docs/testing/folhas-inventario.md "
+                f"carries a number — a title cannot say when it was measured, and "
+                f"no check reads it"
+            )
+    return failures
+
+
 def read_table() -> tuple[dict[tuple[str, str], tuple[str, str]], list[str]]:
     """`(surface, leaf) -> (class, evidence)`, plus the malformed lines."""
     rows: dict[tuple[str, str], tuple[str, str]] = {}
@@ -288,6 +404,9 @@ def evaluate() -> tuple[dict[str, dict], list[str]]:
     rows, failures = read_table()
     derived = {name: fn() for name, fn in SURFACES.items()}
     executed = cli_executed()
+    node_service = node_rpc_service()
+    node_registered = node_registered_services()
+    node_unserved = node_unserved_rpcs()
     per_surface: dict[str, dict] = {}
 
     for surface, leaves in derived.items():
@@ -327,6 +446,27 @@ def evaluate() -> tuple[dict[str, dict], list[str]]:
                     failures.append(
                         f"cli: {leaf!r} IS recorded executed in the trace but the "
                         f"table calls it class {cls} — promote it to A"
+                    )
+
+            # The node-api's class is cross-checked against the SOURCE, the
+            # way the CLI's class A is cross-checked against the trace.
+            if surface == "node-api":
+                service = node_service.get(leaf, "")
+                at = node_registered.get(service)
+                claims_absent = re.search(
+                    r"nao registad|não registad|not registered", evidence
+                )
+                if at and claims_absent:
+                    failures.append(
+                        f"node-api: {leaf!r} says {service} is not registered, but "
+                        f"service.rs:{at} registers it — re-measure the row"
+                    )
+                snake = re.sub(r"(?<!^)(?=[A-Z])", "_", leaf).lower()
+                if cls == "D" and at and snake not in node_unserved:
+                    failures.append(
+                        f"node-api: {leaf!r} is class D, yet {service} is registered "
+                        f"(service.rs:{at}) and its handler does not answer "
+                        f"`unserved` — class D is for UNIMPLEMENTED or a named defect"
                     )
 
             if not evidence or evidence == "-":
@@ -391,6 +531,7 @@ def evaluate() -> tuple[dict[str, dict], list[str]]:
                         f"for '{key}', its own column adds up to {column}"
                     )
 
+    failures.extend(inventory_prose())
     return per_surface, failures
 
 

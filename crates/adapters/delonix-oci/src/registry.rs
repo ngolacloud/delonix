@@ -3133,6 +3133,19 @@ pub fn push_oci_artifact_files(
 /// root-filesystem layers become a bootable disk. A layer the registry already
 /// holds is not sent (D3), which is the whole point of the format: an image on
 /// a published base sends only its own layers.
+///
+/// The manifest goes up by its digest and the tag names an OCI index over it
+/// (ADR-0126 D4, the owner's decision of 2026-12-18): a binary that asks only
+/// for a manifest, as 0.2.1 does, is refused the tag instead of storing a layer
+/// as a disk. The digest returned is the index's, what the tag names, the pull
+/// records and a signature covers. A target pinned by digest gets the manifest
+/// alone, as before.
+///
+/// `mount_from` names a repository on the same registry that holds the base
+/// this image was built on: each layer the target lacks is first asked for as
+/// a cross-repository mount from it (`?mount=&from=`), so an appliance pushed
+/// to its own repository links the base's layers instead of sending them
+/// again. A layer the source does not hold is uploaded as without it.
 #[allow(clippy::too_many_arguments)]
 pub fn push_oci_artifact_files_with_config(
     root: &std::path::Path,
@@ -3143,6 +3156,7 @@ pub fn push_oci_artifact_files_with_config(
     files: &[(&str, &std::path::Path)],
     annotations: &BTreeMap<String, String>,
     events: Option<PushEventCb>,
+    mount_from: Option<&str>,
 ) -> Result<String> {
     let layers = files
         .iter()
@@ -3156,6 +3170,8 @@ pub fn push_oci_artifact_files_with_config(
         layers,
         annotations,
         events,
+        true,
+        mount_from,
     )
 }
 
@@ -3196,9 +3212,12 @@ fn push_artifact_layers(
         layers,
         annotations,
         events,
+        false,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_artifact_layers_with(
     root: &std::path::Path,
     target: &str,
@@ -3207,6 +3226,8 @@ fn push_artifact_layers_with(
     layers: Vec<(&str, ArtifactLayer<'_>)>,
     annotations: &BTreeMap<String, String>,
     events: Option<PushEventCb>,
+    under_index: bool,
+    mount_from: Option<&str>,
 ) -> Result<String> {
     if layers.is_empty() {
         return Err(Error::Registry(
@@ -3222,7 +3243,7 @@ fn push_artifact_layers_with(
         repo: repo.clone(),
         token: None,
         creds,
-        mount_from: None,
+        mount_from: mount_from.map(str::to_string),
         token_cache: None,
         token_from_cache: false,
         upload_chunk: UPLOAD_CHUNK,
@@ -3343,9 +3364,25 @@ fn push_artifact_layers_with(
     // run, so the same image pushed twice got two manifest digests (measured
     // 2026-12-18: `e9361d9e…` then `945f97bb…` for one layered image).
     let manifest_bytes = serde_json::to_vec(&serde_json::to_value(&manifest)?)?;
-    c.push_manifest(&refr, &manifest_bytes, MediaType::ImageManifest.as_ref())?;
-
-    let digest = format!("sha256:{}", sha256_hex(&manifest_bytes));
+    let manifest_digest = format!("sha256:{}", sha256_hex(&manifest_bytes));
+    let digest = if under_index && !refr.starts_with("sha256:") {
+        c.push_manifest(
+            &manifest_digest,
+            &manifest_bytes,
+            MediaType::ImageManifest.as_ref(),
+        )?;
+        let index = artifact_index(
+            &manifest_digest,
+            manifest_bytes.len(),
+            artifact_type,
+            config_bytes,
+        )?;
+        c.push_manifest(&refr, &index, ARTIFACT_INDEX)?;
+        format!("sha256:{}", sha256_hex(&index))
+    } else {
+        c.push_manifest(&refr, &manifest_bytes, MediaType::ImageManifest.as_ref())?;
+        manifest_digest
+    };
     tracing::info!(host = %host, repo = %repo, reference = %refr, digest = %digest, "pushed: {host}/{repo}:{refr}");
     Ok(digest)
 }
@@ -3477,56 +3514,45 @@ pub struct RemoteArtifact {
     pub annotations: BTreeMap<String, String>,
 }
 
-/// Reads one tag's manifest (a single GET, no blob transfer).
+/// Reads one tag's manifest: one GET, no blob transfer, and two when the tag
+/// names the OCI index a layered VM image is published under (ADR-0126 D4).
+///
+/// Through [`open_artifact`], the pull's own reader. Asking for the manifest
+/// alone, as this did before, got the index tags nothing: `vm image ls-remote`
+/// showed `-` in every column for the four layered appliances published on
+/// 2026-12-19. The size is what a pull of the tag fetches: every layer of a
+/// layered image, and the disk alone for a single-layer one (its kernel and
+/// initrd, when it has them, stay out of the number as before).
 pub fn describe_remote_artifact(
     root: &std::path::Path,
     source: &str,
     tag: &str,
 ) -> Result<RemoteArtifact> {
-    let (host, repo, _) = parse_reference(source);
-    let http = reqwest::blocking::Client::builder()
-        .user_agent("delonix/0.1")
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(reg_err)?;
-    let creds = crate::auth::lookup(root, &host);
-    let cache = anonymous_cache(root, &creds);
-    let mut c = Client {
-        http,
-        host,
-        repo,
-        token: None,
-        creds,
-        mount_from: None,
-        token_cache: cache,
-        token_from_cache: false,
-        upload_chunk: UPLOAD_CHUNK,
-        chunked: false,
-    };
-    let url = c.manifest_url(tag);
-    let bytes = read_capped(
-        c.fetch(&url, "application/vnd.oci.image.manifest.v1+json")?,
-        MAX_MANIFEST_BYTES,
-        "manifest",
-    )?;
-    let manifest: ImageManifest = serde_json::from_slice(&bytes)
-        .map_err(|e| Error::Registry(format!("invalid artifact manifest: {e}")))?;
-    let layer = manifest
-        .layers()
+    let s = open_artifact(root, &format!("{source}:{tag}"))?;
+    let first = s
+        .layers
         .first()
         .ok_or_else(|| Error::Registry("artifact manifest has no layers".into()))?;
+    let layered = s
+        .artifact_type
+        .as_deref()
+        .is_some_and(|t| t == VM_IMAGE_V2_ARTIFACT_TYPE);
+    let size = if layered {
+        s.layers.iter().map(|l| l.size).sum()
+    } else {
+        first.size
+    };
     Ok(RemoteArtifact {
         tag: tag.to_string(),
-        digest: layer.digest().to_string(),
-        size: layer.size() as u64,
-        annotations: manifest
-            .annotations()
-            .clone()
-            .unwrap_or_default()
-            .into_iter()
-            .collect(),
+        digest: first.digest.clone(),
+        size,
+        annotations: s.annotations.clone(),
     })
 }
+
+/// The artifact type of a layered VM image (ADR-0126). The bin publishes
+/// under this one name, so a describe and a push cannot disagree on it.
+pub const VM_IMAGE_V2_ARTIFACT_TYPE: &str = "application/vnd.delonix.vmimage.v2";
 
 /// Pull of an artifact published by [`push_oci_artifact`] — resolves the
 /// manifest and returns the bytes of the (single) layer.
@@ -3821,7 +3847,9 @@ pub struct RemoteBlob {
 /// config before any layer moves).
 pub struct ArtifactSession {
     c: Client,
-    /// `sha256:<hex>` of the manifest's bytes: what cosign signs.
+    /// `sha256:<hex>` of what the tag names: the manifest's bytes, or the OCI
+    /// index's when the artifact is published under one (ADR-0126 D4). It is
+    /// what cosign signs, as for a container image pulled through an index.
     pub manifest_digest: String,
     /// The source, pinned to [`Self::manifest_digest`].
     pub pinned: String,
@@ -3831,7 +3859,101 @@ pub struct ArtifactSession {
     pub annotations: BTreeMap<String, String>,
 }
 
-/// Reads the manifest `source` names (one GET, no blob).
+const ARTIFACT_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
+const ARTIFACT_INDEX: &str = "application/vnd.oci.image.index.v1+json";
+/// What an artifact pull asks a tag for: the manifest, or the OCI index a
+/// layered VM image is published under (ADR-0126 D4). A binary that asks only
+/// for the manifest is refused that tag by a registry that negotiates (measured
+/// against `registry:2`: 404, «accept header does not support OCI indexes»),
+/// instead of storing a layer as a disk.
+const ACCEPT_ARTIFACT: &str =
+    "application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json";
+
+/// The OCI index a layered VM image's tag names (ADR-0126 D4): one entry,
+/// the manifest, for the platform its config names (`linux/<host arch>` when
+/// it names none). Through a `Value`, so the same image gives the same bytes.
+fn artifact_index(
+    manifest_digest: &str,
+    manifest_size: usize,
+    artifact_type: &str,
+    config: &[u8],
+) -> Result<Vec<u8>> {
+    let c: serde_json::Value = serde_json::from_slice(config).unwrap_or_default();
+    let field = |k: &str, default: &str| {
+        c.get(k)
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or(default)
+            .to_string()
+    };
+    let index = serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": ARTIFACT_INDEX,
+        "manifests": [{
+            "mediaType": ARTIFACT_MANIFEST,
+            "digest": manifest_digest,
+            "size": manifest_size,
+            "artifactType": artifact_type,
+            "platform": {
+                "architecture": field("architecture", target_arch()),
+                "os": field("os", "linux"),
+            },
+        }],
+    });
+    Ok(serde_json::to_vec(&index)?)
+}
+
+/// The served bytes are an index: by the content type, or by the `mediaType`
+/// they carry when a registry serves a generic one.
+fn is_index(content_type: &str, body: &[u8]) -> bool {
+    if content_type.contains("image.index") || content_type.contains("manifest.list") {
+        return true;
+    }
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("mediaType")?.as_str().map(|m| m == ARTIFACT_INDEX))
+        .unwrap_or(false)
+}
+
+/// The manifest an artifact index names for this host: the `linux/<arch>`
+/// entry, or the only entry when it names no platform. Anything else is
+/// refused, never resolved to an arbitrary entry (as for a container image).
+fn artifact_entry(index: &ImageIndex) -> Result<&Descriptor> {
+    let manifests: Vec<Descriptor> = index
+        .manifests()
+        .iter()
+        .filter(|m| m.media_type().to_string() == ARTIFACT_MANIFEST)
+        .cloned()
+        .collect();
+    let arch = target_arch();
+    let variant = target_variant();
+    let found = select_platform_manifest(&manifests, arch, variant)
+        .map(|d| d.digest().to_string())
+        .or_else(|| match index.manifests().as_slice() {
+            [only] if only.platform().is_none() => Some(only.digest().to_string()),
+            _ => None,
+        });
+    let Some(digest) = found else {
+        return Err(Error::Registry(format!(
+            "the artifact index names no manifest for linux/{arch} ({} entries)",
+            index.manifests().len()
+        )));
+    };
+    index
+        .manifests()
+        .iter()
+        .find(|m| {
+            m.digest().to_string() == digest && m.media_type().to_string() == ARTIFACT_MANIFEST
+        })
+        .ok_or_else(|| {
+            Error::Registry(format!(
+                "the artifact index names {digest}, which is not an image manifest"
+            ))
+        })
+}
+
+/// Reads the manifest `source` names (one GET, no blob; two when the tag names
+/// an index).
 pub fn open_artifact(root: &std::path::Path, source: &str) -> Result<ArtifactSession> {
     let (host, repo, refr) = parse_reference(source);
     let creds = crate::auth::lookup(root, &host);
@@ -3849,13 +3971,41 @@ pub fn open_artifact(root: &std::path::Path, source: &str) -> Result<ArtifactSes
         chunked: false,
     };
     let url = c.manifest_url(&refr);
-    let bytes = read_capped(
-        c.fetch(&url, "application/vnd.oci.image.manifest.v1+json")?,
-        MAX_MANIFEST_BYTES,
-        "manifest",
-    )?;
-    verify_manifest_digest(&refr, &bytes)?;
-    let manifest_digest = format!("sha256:{}", sha256_hex(&bytes));
+    let resp = c.fetch(&url, ACCEPT_ARTIFACT)?;
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let top = read_capped(resp, MAX_MANIFEST_BYTES, "manifest")?;
+    verify_manifest_digest(&refr, &top)?;
+    let manifest_digest = format!("sha256:{}", sha256_hex(&top));
+    let bytes = if is_index(&content_type, &top) {
+        // The entry is read by its digest, and checked against it: the index
+        // fixes the manifest as a digest fixes a tag.
+        let index: ImageIndex = serde_json::from_slice(&top)
+            .map_err(|e| Error::Registry(format!("invalid artifact index: {e}")))?;
+        let entry = artifact_entry(&index)?;
+        let digest = entry.digest().to_string();
+        let url = c.manifest_url(&digest);
+        let bytes = read_capped(
+            c.fetch(&url, ARTIFACT_MANIFEST)?,
+            MAX_MANIFEST_BYTES,
+            "manifest",
+        )?;
+        verify_manifest_digest(&digest, &bytes)?;
+        if bytes.len() as u64 != entry.size() {
+            return Err(Error::DigestMismatch(format!(
+                "the index names {digest} as {} bytes, and the registry served {}",
+                entry.size(),
+                bytes.len()
+            )));
+        }
+        bytes
+    } else {
+        top
+    };
     let manifest: ImageManifest = serde_json::from_slice(&bytes)
         .map_err(|e| Error::Registry(format!("invalid artifact manifest: {e}")))?;
     let blob = |d: &Descriptor| RemoteBlob {
@@ -5614,6 +5764,7 @@ mod tests {
                     .map(|i| (format!("io.delonix.test.k{i}"), format!("v{i}")))
                     .collect::<BTreeMap<_, _>>(),
                 Some(cb),
+                None,
             )
             .unwrap();
             let got = log.lock().unwrap().clone();
@@ -5644,13 +5795,38 @@ mod tests {
             "the base layer the registry holds is not sent again"
         );
 
-        let body = reqwest::blocking::Client::new()
-            .get(format!("http://127.0.0.1:{port}/v2/vm/manifests/b"))
-            .header("Accept", "application/vnd.oci.image.manifest.v1+json")
-            .send()
-            .unwrap()
-            .bytes()
-            .unwrap();
+        // The tag names an index (ADR-0126 D4), whose one entry is the
+        // manifest, for this host's platform.
+        let get = |refr: &str| -> Vec<u8> {
+            reqwest::blocking::Client::new()
+                .get(format!("http://127.0.0.1:{port}/v2/vm/manifests/{refr}"))
+                .header(
+                    "Accept",
+                    "application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json",
+                )
+                .send()
+                .unwrap()
+                .bytes()
+                .unwrap()
+                .to_vec()
+        };
+        let tag = get("b");
+        let index: serde_json::Value = serde_json::from_slice(&tag).unwrap();
+        assert_eq!(
+            index["mediaType"],
+            "application/vnd.oci.image.index.v1+json"
+        );
+        let entries = index["manifests"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["artifactType"], T);
+        assert_eq!(entries[0]["platform"]["os"], "linux");
+        assert_eq!(entries[0]["platform"]["architecture"], target_arch());
+        let body = get(entries[0]["digest"].as_str().unwrap());
+        assert_eq!(entries[0]["size"], body.len());
+        assert_eq!(
+            entries[0]["digest"],
+            format!("sha256:{}", sha256_hex(&body))
+        );
         let m: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(m["artifactType"], T);
         assert_eq!(m["config"]["mediaType"], C);
@@ -5704,6 +5880,7 @@ mod tests {
                 config,
                 &[(L, base.as_path()), (L, own.as_path())],
                 &Default::default(),
+                None,
                 None,
             )
             .unwrap()
@@ -5761,6 +5938,179 @@ mod tests {
         // The pinned reference reads the same manifest.
         let again = super::open_artifact(dir, &s.pinned).unwrap();
         assert_eq!(again.manifest_digest, s.manifest_digest);
+    }
+
+    /// A layered VM image published under an OCI index (ADR-0126 D4) is read
+    /// through it: the session names the index, which is what the tag names
+    /// and what cosign signs, and its blobs are the entry's. An index with no
+    /// entry for this host, or whose entry is not what it says, is refused.
+    /// `vm image ls-remote` reads each tag through `describe_remote_artifact`.
+    /// Asking only for the manifest got an index tag nothing, and the four
+    /// layered appliances published on 2026-12-19 listed as `-` in every
+    /// column. Through the index, the entry's annotations come back, and the
+    /// size is every layer a pull fetches.
+    #[test]
+    fn describing_a_tag_reads_through_the_index_a_layered_image_is_published_under() {
+        let (port, _gets, _h) = serve_anon_registry();
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (a, b) = (dir.join("a.tgz"), dir.join("b.tgz"));
+        std::fs::write(&a, b"base-layer").unwrap();
+        std::fs::write(&b, b"app").unwrap();
+        const L: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
+        const C: &str = "application/vnd.delonix.vmimage.v2.config+json";
+        let mut ann = std::collections::BTreeMap::new();
+        ann.insert(
+            "io.delonix.appliance.product".to_string(),
+            "glpi".to_string(),
+        );
+        crate::registry::push_oci_artifact_files_with_config(
+            dir,
+            &format!("127.0.0.1:{port}/vm:glpi-11.0.9"),
+            super::VM_IMAGE_V2_ARTIFACT_TYPE,
+            C,
+            br#"{"v":1}"#,
+            &[(L, a.as_path()), (L, b.as_path())],
+            &ann,
+            None,
+            None,
+        )
+        .unwrap();
+        let d =
+            super::describe_remote_artifact(dir, &format!("127.0.0.1:{port}/vm"), "glpi-11.0.9")
+                .unwrap();
+        assert_eq!(
+            d.annotations
+                .get("io.delonix.appliance.product")
+                .map(String::as_str),
+            Some("glpi")
+        );
+        assert_eq!(d.size, (b"base-layer".len() + b"app".len()) as u64);
+
+        // A single-layer artifact keeps the size it always had: its one disk.
+        let disk = dir.join("d.qcow2");
+        std::fs::write(&disk, b"qcow2-bytes").unwrap();
+        crate::registry::push_oci_artifact_file(
+            dir,
+            &format!("127.0.0.1:{port}/vm:plain"),
+            "application/vnd.delonix.vmimage.v1+qcow2",
+            &disk,
+            &std::collections::BTreeMap::new(),
+            None,
+        )
+        .unwrap();
+        let d =
+            super::describe_remote_artifact(dir, &format!("127.0.0.1:{port}/vm"), "plain").unwrap();
+        assert_eq!(d.size, b"qcow2-bytes".len() as u64);
+        assert!(d.annotations.is_empty());
+    }
+
+    #[test]
+    fn a_layered_vm_image_is_read_through_the_oci_index_it_is_published_under() {
+        use super::{read_capped, ARTIFACT_INDEX, ARTIFACT_MANIFEST};
+        let (port, _gets, _h) = serve_anon_registry();
+        let tmp = scratch();
+        let dir = tmp.path();
+        let layer = dir.join("l.tgz");
+        std::fs::write(&layer, b"layer").unwrap();
+        const L: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
+        const C: &str = "application/vnd.delonix.vmimage.v2.config+json";
+        const T: &str = "application/vnd.delonix.vmimage.v2";
+        let pushed = crate::registry::push_oci_artifact_files_with_config(
+            dir,
+            &format!("127.0.0.1:{port}/vm:entry"),
+            T,
+            C,
+            br#"{"v":1}"#,
+            &[(L, layer.as_path())],
+            &Default::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        // What the push publishes is read through: the session names the
+        // index the push returned.
+        let published = super::open_artifact(dir, &format!("127.0.0.1:{port}/vm:entry")).unwrap();
+        assert_eq!(published.manifest_digest, pushed);
+        assert_eq!(published.config.media_type, C);
+        let mut c = test_client(&format!("127.0.0.1:{port}"), "vm");
+        let url = c.manifest_url(&pushed);
+        let top = read_capped(c.fetch(&url, ARTIFACT_INDEX).unwrap(), 1 << 20, "i").unwrap();
+        let top: serde_json::Value = serde_json::from_slice(&top).unwrap();
+        let entry = top["manifests"][0]["digest"].as_str().unwrap().to_string();
+        let url = c.manifest_url(&entry);
+        let bytes = read_capped(c.fetch(&url, ARTIFACT_MANIFEST).unwrap(), 1 << 20, "m").unwrap();
+        let mut push_index = |tag: &str, manifests: serde_json::Value| -> String {
+            let index = serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": 2,
+                "mediaType": ARTIFACT_INDEX,
+                "manifests": manifests,
+            }))
+            .unwrap();
+            c.push_manifest(tag, &index, ARTIFACT_INDEX).unwrap();
+            format!("sha256:{}", sha256_hex(&index))
+        };
+        let described = |platform: Option<&str>, size: usize| {
+            let mut d = serde_json::json!({
+                "mediaType": ARTIFACT_MANIFEST,
+                "digest": entry,
+                "size": size,
+                "artifactType": T,
+            });
+            if let Some(arch) = platform {
+                d["platform"] = serde_json::json!({"os": "linux", "architecture": arch});
+            }
+            d
+        };
+        let index = push_index(
+            "idx",
+            serde_json::json!([described(Some(target_arch()), bytes.len())]),
+        );
+        let s = super::open_artifact(dir, &format!("127.0.0.1:{port}/vm:idx")).unwrap();
+        assert_eq!(
+            s.manifest_digest, index,
+            "the session names what the tag names"
+        );
+        assert_ne!(s.manifest_digest, entry);
+        assert!(s.pinned.ends_with(&format!("@{index}")), "{}", s.pinned);
+        assert_eq!(s.artifact_type.as_deref(), Some(T));
+        assert_eq!(s.config.media_type, C);
+        assert_eq!(s.layers.len(), 1);
+        let again = super::open_artifact(dir, &s.pinned).unwrap();
+        assert_eq!(again.manifest_digest, index);
+        assert_eq!(again.layers, s.layers);
+
+        // One entry naming no platform is that entry.
+        push_index("bare", serde_json::json!([described(None, bytes.len())]));
+        assert!(super::open_artifact(dir, &format!("127.0.0.1:{port}/vm:bare")).is_ok());
+        // No entry for this host: refused, not resolved to another.
+        let other = if target_arch() == "amd64" {
+            "arm64"
+        } else {
+            "amd64"
+        };
+        push_index(
+            "other",
+            serde_json::json!([described(Some(other), bytes.len())]),
+        );
+        let e = super::open_artifact(dir, &format!("127.0.0.1:{port}/vm:other"))
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("no manifest for linux/"), "{e}");
+        // An entry whose size is not what the index says.
+        push_index(
+            "lies",
+            serde_json::json!([described(Some(target_arch()), bytes.len() + 1)]),
+        );
+        let e = super::open_artifact(dir, &format!("127.0.0.1:{port}/vm:lies"))
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("bytes"), "{e}");
+        // An entry that is itself an index.
+        let mut nested = described(Some(target_arch()), bytes.len());
+        nested["mediaType"] = serde_json::json!(ARTIFACT_INDEX);
+        push_index("nested", serde_json::json!([nested]));
+        assert!(super::open_artifact(dir, &format!("127.0.0.1:{port}/vm:nested")).is_err());
     }
 
     /// `vm image pull`/`push` draw one line per layer of the artifact, so the

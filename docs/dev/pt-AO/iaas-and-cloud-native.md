@@ -323,6 +323,32 @@ Proxmox remoto é mais um backend.
 tabela `LAYERS` e no directório da sua camada no mesmo commit, e só pode depender na direcção
 permitida. Ver [Arquitectura](architecture.md#layers-and-the-allowed-direction).
 
+### Interoperável e portável
+
+**Em geral.** Uma carga descrita para um motor pode correr noutro, e uma ferramenta feita para o
+ecossistema consegue conduzir este motor, porque os dois lados falam uma especificação que nenhum
+deles possui. A portabilidade é a mesma promessa movida no tempo e no equipamento: um artefacto
+construído hoje continua a correr noutro hospedeiro, noutro kernel, noutro hipervisor.
+
+**No Delonix.** O motor implementa especificações que não escreveu, e mede a sua conformidade com a
+bateria **a montante** e não com uma sua: o `critest` v1.36.0 do cri-tools produz os números em
+[Conformidade CRI](../../cri-conformance.md), reproduzíveis com `scripts/critest.sh`. As imagens são
+OCI (`crates/adapters/delonix-oci`); o contrato do nó gera o `docs/api/openapi.yaml` e nunca o
+contrário (`scripts/contract_gate.py`); o `kind: Pod` e o `kind: Volume` traduzem-se para objectos
+Kubernetes (ADR-0123, **Aceite**). A portabilidade do substrato é para o que serve o
+`crates/providers/` — onze, do `delonix-provider-libvirt` e do
+`delonix-provider-cloud-hypervisor` ao `delonix-provider-vz` no macOS ([macos.md](../../macos.md)) —
+alcançados por um só conjunto de ports. E a afirmação mantém-se honesta por um portão, não por boa
+vontade: o [compatibility.md](../../compatibility.md) é GERADO de `tests/interop/results/*.jsonl` pelo
+`scripts/gen_compatibility.py --check`, que falha numa edição à mão, numa matriz velha, e em
+qualquer célula que diga «compatível» sem versão da ferramenta e sem um artefacto de prova que
+exista na árvore. Ver também [network-compatibility.md](../../network-compatibility.md).
+
+**O que te pede.** Nunca escrevas uma afirmação de compatibilidade à mão — regista a corrida e
+deixa a matriz ser gerada dela. Quando mexeres num caminho que uma especificação de fora define, lê
+a especificação e não a nossa implementação dela. E deixa o `not verified` onde nada foi medido: é
+uma frase verdadeira, e uma afirmação no lugar dela não seria.
+
 ### Descartável e idempotente
 
 **Em geral.** Qualquer processo pode ser parado e arrancado de novo rapidamente e em segurança, e
@@ -375,6 +401,28 @@ partir de um timer systemd em vez de um processo residente.
 **O que te pede.** Antes de acrescentar um processo de vida longa, verifica se uma unit systemd, um
 timer, activação por socket ou um supervisor por workload resolve o problema. Se nenhum resolver,
 escreve o ADR primeiro. Ver [Introdução ao cloud native](cloud-native-primer.md#410-daemonless-in-one-paragraph).
+
+### Desempenho e eficiência operacional
+
+**Em geral.** O que o motor custa por si, por oposição ao que a carga pediu: o tempo que um comando
+leva, o que um nó gasta enquanto não se passa nada, e quanto do hospedeiro sobra para o trabalho
+que o operador veio mesmo fazer.
+
+**No Delonix.** São três coisas a sustentá-lo. O **daemonless** (acima) põe o custo em repouso a
+zero processos e zero memória residente — entre comandos não há nada a pagar. Os números são
+**medidos, não afirmados**: o [measured-comparison.md](../../measured-comparison.md) corre cada linha
+no Docker, no Podman e no Delonix, na mesma máquina e no mesmo dia, e guarda as linhas em que o
+Delonix sai **pior**. E uma regressão não entra em silêncio: o `scripts/bench.sh --json --runs 10`
+alimenta o `scripts/bench_gate.py`, que compara a mediana com a entrada daquela máquina no
+`scripts/bench_baseline.json` e foi feito para distinguir uma regressão a sério do ruído do próprio
+banco — lê a dispersão além da mediana, e **recusa julgar** em vez de dar uma corrida lenta por
+regressão quando a carga do hospedeiro está acima do limiar.
+
+**O que te pede.** Se mexeres em algo num caminho quente, corre o banco, e lê a dispersão antes de
+leres a mediana. Não mexas num limiar para pôr verde um portão vermelho: um portão que dispara com
+o seu próprio ruído é silenciado numa semana, o que é pior do que nunca o ter tido. E se subires o
+custo do próprio motor para comprar outra coisa, di-lo no ADR — essa troca é uma decisão, não um
+pormenor.
 
 ## A lente dos doze factores, do lado do fornecedor
 

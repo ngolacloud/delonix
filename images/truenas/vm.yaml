@@ -14,6 +14,20 @@ version: 1
 images:
   truenas:
     tag: "truenas-scale-${TAG:-25.10.5}"
+    # The run contract (ADR-0145 D2), each key measured on both backends in
+    # ADR-0145 C0 (2026-12-19). No ready-timeout until one is measured (ADR-0144
+    # P4). `login` measured against the published digest (2026-12-21): the
+    # API answers 200 to this login and 401 to another password.
+    # The published tag carries it once publish-contract.py is run again.
+    contract:
+      product: truenas-scale
+      version: "${TAG:-25.10.5}"
+      title: "TrueNAS SCALE — storage"
+      # 22 did not answer.
+      ports: web=443/tcp,http=80/tcp
+      ready: "https:web:/"
+      login: "user=truenas_admin;password=build-default:delonix-admin"
+      management: dhcp
     distro: truenas
     release: "${TAG:-25.10.5}"
     vcpus: 2

@@ -3107,6 +3107,126 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["pipeline import", "pipeline run", "pipeline status", "pipeline suspend"],
     },
     Entry {
+        path: "appliance",
+        group: "Lifecycle",
+        examples: &[
+            ("a product, up and ready to use, in one word", "delonix appliance --image glpi"),
+            ("under a name of your own", "delonix appliance --image glpi --name itsm"),
+            ("one version, or one build", "delonix appliance --image glpi:11.0.9"),
+            ("what it would do, without pulling or creating anything", "delonix appliance --image wazuh --dry-run"),
+            ("reach it from another machine instead of this one's loopback", "delonix appliance --image glpi --publish 0.0.0.0:8080:80"),
+        ],
+        see_also: &["appliance ls", "vm create", "vm image pull", "vm ls"],
+    },
+    Entry {
+        path: "appliance ls",
+        group: "Inspect",
+        examples: &[
+            ("what is published: product, version, size, and whether it is already here", "delonix appliance ls"),
+            ("a repository of your own", "delonix appliance ls --source ghcr.io/acme/appliances"),
+        ],
+        see_also: &["appliance", "vm image ls-remote", "vm image ls"],
+    },
+    Entry {
+        path: "telemetry",
+        group: "Declarative",
+        examples: &[
+            ("see the collector configuration a kind: Telemetry document renders to", "delonix telemetry config -f telemetry.yaml"),
+            ("pick one document when the file holds several", "delonix telemetry config -f telemetry.yaml --name observability"),
+        ],
+        see_also: &["telemetry config", "manifest validate", "stack apply"],
+    },
+    Entry {
+        path: "telemetry up",
+        group: "Declarative",
+        examples: &[
+            ("render the document and put the collector to work on it", "delonix telemetry up -f telemetry.yaml"),
+            ("change the document and run it again: the collector picks up the new configuration", "delonix telemetry up -f telemetry.yaml"),
+        ],
+        see_also: &["telemetry config", "telemetry status", "telemetry down"],
+    },
+    Entry {
+        path: "telemetry status",
+        group: "Declarative",
+        examples: &[
+            ("serving? and is the file on disk still what the document renders?", "delonix telemetry status"),
+            ("the same for a script", "delonix telemetry status -o json"),
+        ],
+        see_also: &["telemetry up", "telemetry config", "container logs"],
+    },
+    Entry {
+        path: "telemetry probe",
+        group: "Declarative",
+        examples: &[
+            ("send a canary and say what each destination did with it", "delonix telemetry probe"),
+            ("wait longer, for an exporter that batches slowly", "delonix telemetry probe --wait 60"),
+            ("the same for a script", "delonix telemetry probe -o json"),
+        ],
+        see_also: &["telemetry status", "telemetry up", "telemetry config"],
+    },
+    Entry {
+        path: "telemetry down",
+        group: "Declarative",
+        examples: &[("stop the collector; the rendered configuration stays on disk", "delonix telemetry down")],
+        see_also: &["telemetry up", "telemetry status"],
+    },
+    Entry {
+        path: "telemetry send",
+        group: "Declarative",
+        examples: &[
+            ("one line: collect a stack and send it to two destinations", "delonix telemetry send --from gdg-arvore --to loki=http://loki:3100 --to prometheus=http://prometheus:9090"),
+            ("see the document it would write, and write nothing", "delonix telemetry send --from gdg-arvore --to loki=http://loki:3100 --dry-run"),
+            ("the engine's own metrics, with no stack at all", "delonix telemetry send --engine --to prometheus=http://prometheus:9090"),
+        ],
+        see_also: &["telemetry up", "telemetry config", "telemetry probe"],
+    },
+    Entry {
+        path: "telemetry stack",
+        group: "Declarative",
+        examples: &[
+            ("the whole local environment, on a node that had nothing", "delonix telemetry stack up"),
+            ("is each destination running and answering?", "delonix telemetry stack status"),
+        ],
+        see_also: &["telemetry stack up", "telemetry probe", "telemetry up"],
+    },
+    Entry {
+        path: "telemetry stack up",
+        group: "Run",
+        examples: &[
+            ("Loki, Prometheus and Grafana, each waited for, with the collector pointed at them", "delonix telemetry stack up"),
+            ("collect your own stack as well as the environment itself", "delonix telemetry stack up --from gdg-arvore"),
+            ("prove the canary reaches a destination that now exists", "delonix telemetry stack up && delonix telemetry probe"),
+        ],
+        see_also: &["telemetry stack status", "telemetry probe", "telemetry send"],
+    },
+    Entry {
+        path: "telemetry stack down",
+        group: "Run",
+        examples: &[
+            ("stop the destinations; what they stored stays on disk", "delonix telemetry stack down"),
+            ("stop the collector with them", "delonix telemetry stack down --collector"),
+        ],
+        see_also: &["telemetry stack up", "telemetry down"],
+    },
+    Entry {
+        path: "telemetry stack status",
+        group: "Inspect",
+        examples: &[
+            ("running, and answering, per destination", "delonix telemetry stack status"),
+            ("the same answer for a script", "delonix telemetry stack status -o json"),
+        ],
+        see_also: &["telemetry stack up", "telemetry status", "telemetry probe"],
+    },
+    Entry {
+        path: "telemetry config",
+        group: "Declarative",
+        examples: &[
+            ("print it: what you read is byte for byte what the collector is given", "delonix telemetry config -f telemetry.yaml"),
+            ("keep it, and let the collector itself check it", "delonix telemetry config -f telemetry.yaml > otel.yaml"),
+        ],
+        see_also: &["telemetry", "manifest validate", "serve api"],
+    },
+    Entry {
         path: "pipeline import",
         group: "Create",
         examples: &[

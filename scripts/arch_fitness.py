@@ -453,6 +453,14 @@ CLI_DESTINATION = {
     "container": "delonix-compute", "pod": "delonix-compute", "workload": "delonix-compute",
     "vm": "delonix-compute", "vmspec": "delonix-compute", "system_container": "delonix-compute",
     "oci_runtime": "delonix-compute", "application": "delonix-compute", "job": "delonix-compute",
+    # `appliance` (ADR-0144) produces a plain VM and holds no table of products: the
+    # reading of an image's own contract is `appliance_contract`, in delonix-artifact.
+    "appliance": "delonix-compute",
+    # `appliance_login` (ADR-0146 D1) is the VM's `credentials:` and its seed —
+    # the same context as `appliance` and `vm`, whose record and seed it fills.
+    "appliance_login": "delonix-compute",
+    # `appliance_document` (ADR-0144 P6b) writes the `kind: VirtualMachine` a run equals.
+    "appliance_document": "delonix-compute",
     # delonix-networking
     "network": "delonix-networking", "netroute": "delonix-networking", "firewall": "delonix-networking",
     "network_access_rule": "delonix-networking", "service": "delonix-networking", "svc": "delonix-networking",
@@ -488,6 +496,15 @@ CLI_DESTINATION = {
     "vmfile_kernel": "delonix-artifact", "vmspec_small": "delonix-artifact",
     "vmfile_bootstrap": "delonix-artifact", "vmfile_tree": "delonix-artifact",
     "vmimage": "delonix-artifact", "vmimage_layered": "delonix-artifact",
+    "appliance_contract": "delonix-artifact",
+    # `appliance_ready` is the same substance as `appliance_contract`: it reads
+    # ONE key of the image's own contract (`ready`) and turns it into what can
+    # be asked, plus the rule measured in ADR-0145 C0 for when an answer counts.
+    # It touches no VM — the probing itself stays in `cmd/appliance.rs`, which
+    # is where the host is — so it belongs with the contract and not with
+    # compute.
+    "appliance_ready": "delonix-artifact",
+    "vmimage_bootarea": "delonix-artifact",
     # `distroless` straddles two consumers — `scaffold` (delonix-cli) reads the
     # registry and the token it substitutes, `util` (delonix-engine) reads the
     # fallback on the pull path — and the substance decides: the module IS a table
@@ -529,6 +546,11 @@ CLI_DESTINATION = {
     # ADR-0137 F2: the executor of a Pipeline — the run graph, the step cache and
     # the run history, the same context as the Kind it executes.
     "pipeline_run": "delonix-stack",
+    # ADR-0124 D1: the `kind: Telemetry` document — its spec, the destinations
+    # it may name and the signals each of those can receive. It renders nothing
+    # and runs nothing (the renderer and the `delonix-otel` supervisor are D2),
+    # so what it owns is manifest knowledge, like `pipeline`: the same context.
+    "telemetry": "delonix-stack",
     # ADR-0137 F7: the translator that reads a GitHub Actions workflow and
     # writes a `kind: Pipeline`, refusing by name what it cannot honour. It
     # reads one file and applies nothing, so it extracts with the Kind whose
@@ -1257,6 +1279,50 @@ def silent_test_skips(files: list[Path], root: Path = ROOT) -> list[str]:
     return bad
 
 
+# A crate that has no `unsafe` says so to the compiler, at its root. Clippy's
+# `undocumented_unsafe_blocks` only asks a block to explain itself; it lets the
+# first block into `delonix-security` or `delonix-model` as easily as into
+# `delonix-linux`. `forbid` is the one level a module cannot lower with an
+# `allow`, so after it the crate can only gain `unsafe` by a reviewed edit of
+# its root. Measured 2026-12-19: 20 of the workspace's crates had no `unsafe`
+# and none declared it. The rule reads the code, not the comments: a doc line
+# that says "unsafe deserialization" does not exempt a crate.
+FORBID_UNSAFE = re.compile(r"#!\[\s*forbid\s*\(\s*unsafe_code\s*\)\s*\]")
+UNSAFE_WORD = re.compile(r"\bunsafe\b")
+# Target kinds whose `src_path` is a crate root compiled into the product.
+# `test`, `bench`, `example` and `custom-build` are crates of their own.
+ROOT_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro", "bin"}
+
+
+def missing_unsafe_forbid(pkgs: dict[str, dict], root: Path = ROOT) -> list[str]:
+    """Crate roots without `#![forbid(unsafe_code)]` in a package whose `src/` has no `unsafe`."""
+    bad: list[str] = []
+    for name, pkg in sorted(pkgs.items()):
+        src = Path(pkg["manifest_path"]).parent / "src"
+        files = sorted(src.rglob("*.rs")) if src.is_dir() else []
+        if any(
+            UNSAFE_WORD.search(rust_code_only(f.read_text(encoding="utf-8", errors="replace")))
+            for f in files
+        ):
+            continue
+        for target in pkg["targets"]:
+            if not ROOT_KINDS.intersection(target["kind"]):
+                continue
+            crate_root = Path(target["src_path"])
+            code = rust_code_only(crate_root.read_text(encoding="utf-8", errors="replace"))
+            if FORBID_UNSAFE.search(code):
+                continue
+            try:
+                rel = crate_root.relative_to(root).as_posix()
+            except ValueError:
+                rel = crate_root.as_posix()
+            bad.append(
+                f"{rel}: {name} has no `unsafe` -- declare #![forbid(unsafe_code)] at "
+                f"this root so none can enter"
+            )
+    return bad
+
+
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
@@ -1364,6 +1430,7 @@ def main() -> int:
     bad += misplaced(pkgs)
     bad += consumer_mentions()
     bad += silent_test_skips(integration_test_files())
+    bad += missing_unsafe_forbid(pkgs)
 
     # An exception with no phase is worse than the violation it covers.
     for key, (phase, reason) in EXCEPTIONS.items():

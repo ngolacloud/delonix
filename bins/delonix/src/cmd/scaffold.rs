@@ -3562,6 +3562,177 @@ mod tests {
     /// The rest of the old glue stays gone: no Delonixfile, no
     /// `delonix-manifest*`, no opt-in tunnel file, and nothing that tells a
     /// reader to build with `delonix build -t`.
+    /// ADR-0124 D6: a template whose dependency manifest declares an
+    /// OpenTelemetry SDK is born pointing at the collector `telemetry up` runs.
+    ///
+    /// The list of templates is DERIVED, never written here: a template is in
+    /// scope exactly when its **dependency manifest** declares an OpenTelemetry
+    /// SDK — `go.mod`, `package.json`, `requirements*.txt`, `pyproject.toml`,
+    /// `composer.json` or `Cargo.toml`. That is what makes this a gate rather
+    /// than a snapshot, and the derivation had to be measured to get right: the
+    /// first version looked for the variable's NAME in the template's source,
+    /// and caught the `rust` template, whose `src/telemetry.rs` names it in a
+    /// comment while the crate has no exporter at all. Reading a name in a
+    /// comment is not being able to export. The declared dependency is, and it
+    /// separates the seven that can from the five server templates (nginx,
+    /// httpd, haproxy, wordpress, odoo) — third-party programs that never read
+    /// an `OTEL_*` variable — and from `rust`, which D6 says has still to gain
+    /// the exporter the others have. When it does, this test fails until its
+    /// `compose.yaml` is wired too, which is the point.
+    #[test]
+    fn a_template_that_can_export_is_born_pointing_at_the_collector() {
+        let manifests = [
+            "go.mod",
+            "package.json",
+            "pyproject.toml",
+            "composer.json",
+            "Cargo.toml",
+        ];
+        let mut wired = 0;
+        for (tpl, files) in TEMPLATES {
+            let reads_it = files.iter().any(|(rel, body, _)| {
+                let file = rel.rsplit('/').next().unwrap_or(rel);
+                let is_manifest = manifests.contains(&file)
+                    || (file.starts_with("requirements") && file.ends_with(".txt"));
+                is_manifest && (body.contains("opentelemetry") || body.contains("open-telemetry"))
+            });
+            let compose = files
+                .iter()
+                .find(|(rel, _, _)| *rel == "compose.yaml")
+                .map(|(_, body, _)| *body);
+            let Some(compose) = compose else { continue };
+            let doc: serde_yaml::Value = serde_yaml::from_str(compose)
+                .unwrap_or_else(|e| panic!("{tpl}: compose.yaml does not parse: {e}"));
+            let services = doc["services"]
+                .as_mapping()
+                .unwrap_or_else(|| panic!("{tpl}: compose.yaml has no services"));
+            for (name, svc) in services {
+                let env = &svc["environment"];
+                // Only the app's own services carry `APP_ENV`; a database or a
+                // broker in the same file is not the app and exports nothing.
+                if env["APP_ENV"].as_str().is_none() {
+                    continue;
+                }
+                let name = name.as_str().unwrap_or_default();
+                if !reads_it {
+                    assert!(
+                        env["OTEL_EXPORTER_OTLP_ENDPOINT"].is_null(),
+                        "{tpl}/{name}: points at a collector, but nothing in the template declares \
+                         an OpenTelemetry SDK — that is a comment pretending to be a feature"
+                    );
+                    continue;
+                }
+                assert_eq!(
+                    env["OTEL_EXPORTER_OTLP_ENDPOINT"].as_str(),
+                    Some("http://otel.delonix.internal:4318"),
+                    "{tpl}/{name}: the OTLP/HTTP port of the collector, by the internal name the \
+                     engine's DNS serves — `delonix telemetry up` names the container `otel` for \
+                     exactly this"
+                );
+                assert_eq!(
+                    env["OTEL_SERVICE_NAME"].as_str(),
+                    Some(name),
+                    "{tpl}/{name}: the service names ITSELF — and the cost of forgetting was \
+                     measured on 2026-12-19 against the pinned Prometheus: a resource with no \
+                     `service.name` is stored with NO `job` label at all, not with a placeholder, \
+                     so the samples are there and nothing keyed on `job` finds them. With it, \
+                     `job` is the name; with a `service.namespace` too, `<namespace>/<name>`"
+                );
+                assert_eq!(
+                    env["OTEL_RESOURCE_ATTRIBUTES"].as_str(),
+                    Some("deployment.environment.name=production"),
+                    "{tpl}/{name}: the same environment `APP_ENV` already declares"
+                );
+                wired += 1;
+            }
+        }
+        assert!(
+            wired >= 10,
+            "10 app services across 8 templates were wired when this was written; {wired} now — if \
+             a template left, lower it in the same commit with the reason"
+        );
+    }
+
+    /// ADR-0124 D6 in Kubernetes: the same three variables in the Helm values,
+    /// with the ONE difference the cluster forces.
+    ///
+    /// `otel.delonix.internal` is served by this engine's own resolver and does
+    /// NOT reach a pod — measured: not one reference to `delonix.internal` in
+    /// the cluster, CNI or CRI paths, because a pod's DNS comes from the
+    /// kubelet and CoreDNS. A chart that shipped the Compose value would ship a
+    /// name that never resolves, so the chart uses the conventional
+    /// in-namespace Service name instead, and `values-staging.yaml` is the one
+    /// place the environment attribute differs — without it both environments
+    /// report as `production` and a destination shows one environment with two
+    /// sets of numbers in it.
+    #[test]
+    fn the_chart_carries_the_same_wiring_and_staging_says_it_is_staging() {
+        let mut charts = 0;
+        for (tpl, files) in TEMPLATES {
+            let find = |want: &str| {
+                files
+                    .iter()
+                    .find(|(rel, _, _)| *rel == want)
+                    .map(|(_, body, _)| *body)
+            };
+            let Some(values) = find("deploy/helm/__NAME__/values.yaml") else {
+                continue;
+            };
+            let compose: serde_yaml::Value =
+                serde_yaml::from_str(find("compose.yaml").unwrap_or("{}")).unwrap_or_default();
+            // Same derivation as the Compose gate, read off its own result: a
+            // chart is in scope exactly when the app it deploys is wired.
+            let wired_in_compose = compose["services"].as_mapping().is_some_and(|m| {
+                m.values()
+                    .any(|s| !s["environment"]["OTEL_EXPORTER_OTLP_ENDPOINT"].is_null())
+            });
+            let doc: serde_yaml::Value = serde_yaml::from_str(values)
+                .unwrap_or_else(|e| panic!("{tpl}: values.yaml does not parse: {e}"));
+            let env = &doc["env"];
+            if !wired_in_compose {
+                assert!(
+                    env["OTEL_EXPORTER_OTLP_ENDPOINT"].is_null(),
+                    "{tpl}: the chart points at a collector the app cannot talk to"
+                );
+                continue;
+            }
+            assert_eq!(
+                env["OTEL_EXPORTER_OTLP_ENDPOINT"].as_str(),
+                Some("http://otel-collector:4318"),
+                "{tpl}: in a cluster the endpoint is an in-namespace Service, NOT \
+                 `otel.delonix.internal` — that name is this engine's resolver and never \
+                 resolves inside a pod"
+            );
+            assert_eq!(
+                env["OTEL_SERVICE_NAME"].as_str(),
+                Some("__NAME__"),
+                "{tpl}: the release names itself; the scaffolder substitutes the marker"
+            );
+            assert_eq!(
+                env["OTEL_RESOURCE_ATTRIBUTES"].as_str(),
+                Some("deployment.environment.name=production"),
+                "{tpl}: the default values are the production ones. This is NOT `APP_ENV`, \
+                 which stays `production` in every environment because it is the framework's \
+                 mode; this one says which deployment is reporting"
+            );
+            let staging: serde_yaml::Value =
+                serde_yaml::from_str(find("artifacts/values-staging.yaml").unwrap_or_else(|| {
+                    panic!("{tpl}: no artifacts/values-staging.yaml to say it is staging")
+                }))
+                .unwrap_or_else(|e| panic!("{tpl}: values-staging.yaml does not parse: {e}"));
+            assert_eq!(
+                staging["env"]["OTEL_RESOURCE_ATTRIBUTES"].as_str(),
+                Some("deployment.environment.name=staging"),
+                "{tpl}: staging has to SAY it is staging, or its numbers land in production's"
+            );
+            charts += 1;
+        }
+        assert_eq!(
+            charts, 8,
+            "the 8 charts of the 8 wired templates; if one left, say so in the same commit"
+        );
+    }
+
     #[test]
     fn every_template_ships_a_stack_that_points_at_its_compose_and_repeats_none_of_it() {
         for (tpl, files) in TEMPLATES {

@@ -40,6 +40,16 @@ services:
       APP_ENV: production
       APP_DEBUG: "false"
       LOG_LEVEL: info
+      # Born wired (ADR-0124 D6): the app points at the collector that
+      # `delonix telemetry up` runs, by the internal name this engine's DNS
+      # serves from the container's name. With no `kind: Telemetry` document
+      # nothing listens there and the app behaves exactly as before — a
+      # collector that is down never fails a request (ADR-0061 D6). With one,
+      # this same image starts arriving at the destinations with no rebuild and
+      # no edit to this file.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel.delonix.internal:4318
+      OTEL_SERVICE_NAME: __NAME__
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=production
       LOG_CHANNEL: json
       DB_CONNECTION: sqlite
       DB_DATABASE: /var/lib/app/database.sqlite
@@ -87,6 +97,10 @@ services:
       APP_ENV: production
       APP_DEBUG: "false"
       LOG_LEVEL: info
+      # Born wired, like the service above (ADR-0124 D6).
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel.delonix.internal:4318
+      OTEL_SERVICE_NAME: __NAME__-worker
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=production
       LOG_CHANNEL: json
       DB_CONNECTION: sqlite
       DB_DATABASE: /var/lib/app/database.sqlite

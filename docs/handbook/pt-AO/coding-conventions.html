@@ -311,7 +311,7 @@ o que cada crate contém em <a href="crates.html">Crates</a>, os idiomas de Rust
 </tr>
 <tr>
 <td><strong><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a></strong></td>
-<td>Direcção das camadas, directório do crate = camada, versões só na raiz, nomes de consumidores, e os ratchets de dívida listados em <a href="architecture.html#layers-and-the-allowed-direction">Arquitectura</a> (vê <a href="#4-structure-where-code-goes">§4</a> e <a href="#5-internal-api-and-boundaries">§5</a>).</td>
+<td>Direcção das camadas, directório do crate = camada, versões só na raiz, nomes de consumidores, <code>#![forbid(unsafe_code)]</code> em todo o crate sem <code>unsafe</code> (<a href="#7-unsafe-syscalls-and-processes">§7</a>), e os ratchets de dívida listados em <a href="architecture.html#layers-and-the-allowed-direction">Arquitectura</a> (vê <a href="#4-structure-where-code-goes">§4</a> e <a href="#5-internal-api-and-boundaries">§5</a>).</td>
 <td><strong>Imposto (gate)</strong>: job de CI <code>arch</code>, linha de base em <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_baseline.json" target="_blank" rel="noopener"><code>scripts/<wbr>arch_baseline.<wbr>json</code></a>.</td>
 </tr>
 <tr>
@@ -980,6 +980,13 @@ let rc = unsafe {
 <p>O comentário tem de enunciar o invariante que torna a chamada correcta. «same» só é aceitável
   imediatamente a seguir a uma chamada idêntica e justificada (como em <code>delonix-linux/src/lib.rs</code>
   logo a seguir ao primeiro <code>_exit(126)</code>).
+- <strong>Um crate sem <code>unsafe</code> proíbe-o na raiz:</strong> <code>#![forbid(unsafe_code)]</code> no seu <code>lib.rs</code> /
+  <code>main.rs</code>. O <code>forbid</code> é o único nível que um módulo não consegue baixar com um <code>allow</code>, por isso
+  o primeiro bloco <code>unsafe</code> só entra por uma edição revista da raiz. Um crate que precisa de
+  <code>unsafe</code> não o declara; um crate que perde o último bloco <code>unsafe</code> tem de o acrescentar.
+  <strong>Imposto (gate)</strong>: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/arch_fitness.py" target="_blank" rel="noopener"><code>scripts/arch_fitness.py</code></a> <code>missing_unsafe_forbid()</code> (job de CI <code>arch</code>); lê o
+  código em <code>src/</code>, por isso «unsafe» num comentário ou numa string não isenta o crate, e um bloco
+  <code>unsafe</code> em <code>tests/</code> também não.
 - <strong>Nenhum <code>clone()</code>/<code>fork()</code> cru num processo multi-thread</strong> (os servidores tokio, o shim da API
   Docker). O <code>clone</code> não corre os handlers <code>pthread_atfork</code>, por isso o filho pode ficar em deadlock
   no lock do malloc. Re-executa antes um spec tipado, entregue por um ficheiro <code>0600</code>/<code>O_EXCL</code> em

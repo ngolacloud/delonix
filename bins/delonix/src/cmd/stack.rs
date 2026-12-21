@@ -1657,7 +1657,7 @@ fn ls(file: Option<PathBuf>) -> Result<()> {
                     .and_then(|c| c.ip.as_deref()),
                 k::VM => vms
                     .iter()
-                    .find(|v| &v.name == name)
+                    .find(|v| super::vm::vm_ref(v) == manifest::plan_name(doc))
                     .and_then(|v| v.ip.as_deref()),
                 _ => None,
             };
@@ -1907,7 +1907,7 @@ fn presence(
         },
         // `status` (and not the raw record) so the state comes reconciled with the
         // backend — a VM that died externally shows as Stopped, not Running.
-        k::VM => match delonix_vm::status(&root, name) {
+        k::VM => match delonix_vm::status(&root, &manifest::plan_name(doc)) {
             Ok(vm) => ("yes".into(), vm.status.to_string()),
             Err(_) => ("no".into(), "-".into()),
         },
@@ -4892,9 +4892,12 @@ pub(crate) fn issues_summary(
 }
 
 /// Built-in network names (not references to a `kind: Network`): containers
-/// have `host`/`none`; VMs use `bridge` as the ingress default.
+/// have `host`/`none`; VMs have the field's own default (`ingress`, always
+/// there) and `bridge`, the default of older records. A container does NOT take
+/// `ingress` by name: `container run --network ingress` answers DX-4000.
 fn is_builtin_net(net: &str, is_vm: bool) -> bool {
-    matches!(net, "" | "host" | "none") || (is_vm && net == "bridge")
+    matches!(net, "" | "host" | "none")
+        || (is_vm && (net == "bridge" || net == super::vm::default_network()))
 }
 
 /// Extracts the named VOLUME names from a `spec.volumes` (`["data:/x", ...]`).
@@ -5717,12 +5720,35 @@ fn validate_graph_full(
                         // The declared and existing VMs resolve here too; whether
                         // the VM's backend has a firewall is the apply's question
                         // (ADR-0052), not the graph's.
-                        match resolve_ref(target) {
-                            Resolution::Resolved => {}
-                            Resolution::Ambiguous(c) => {
-                                issues.push(ambiguity_issue(&doc.kind, name, target, &c))
-                            }
-                            Resolution::NotFound => issues.push(super::po::tf(
+                        //
+                        // The apply reads a bare target as the VM of `default`
+                        // and of no other namespace, so it is asked the same way
+                        // here: resolving `web` through a `prod/web` let the VM be
+                        // created open before the policy failed to find it.
+                        let (ns, vm) = manifest::split_plan_name(target);
+                        let reference = manifest::scoped_plan_name(ns, vm);
+                        let known = |r: &String| {
+                            existing_scoped.contains(r)
+                                || docs
+                                    .iter()
+                                    .any(|d| d.kind == k::VM && &manifest::plan_name(d) == r)
+                        };
+                        let elsewhere = docs
+                            .iter()
+                            .find(|d| d.kind == k::VM && d.metadata.name == vm)
+                            .map(manifest::plan_name);
+                        match elsewhere {
+                            _ if known(&reference) => {}
+                            Some(other) => issues.push(super::po::tf(
+                                "{kind} '{name}' (scope vm) → there is no VM '{target}'; this manifest declares '{other}' — write `target: {other}`",
+                                &[
+                                    ("kind", &doc.kind),
+                                    ("name", name),
+                                    ("target", target),
+                                    ("other", &other),
+                                ],
+                            )),
+                            None => issues.push(super::po::tf(
                                 "{kind} '{name}' (scope vm) → target '{target}' is not a declared or existing VirtualMachine",
                                 &[("kind", &doc.kind), ("name", name), ("target", target)],
                             )),
@@ -6010,6 +6036,21 @@ fn validate_graph_full(
                                     &[("name", name), ("ns", svc_ns)],
                                 ));
                             }
+                        }
+                    }
+                    Err(e) => issues.push(e.to_string()),
+                }
+            }
+            k::TELEMETRY => {
+                // ADR-0124 D1. A telemetry pipeline that is wrong is silent by
+                // nature — the collector starts, the exporter reports success,
+                // and the destination stores nothing — so `validate` is the
+                // loud moment. The typed parse also catches a spec the
+                // unknown-field warning would only whisper about.
+                match manifest::spec_of::<super::telemetry::TelemetrySpec>(doc) {
+                    Ok(spec) => {
+                        if let Err(e) = super::telemetry::validate_spec(name, &spec) {
+                            issues.push(e.to_string());
                         }
                     }
                     Err(e) => issues.push(e.to_string()),
@@ -6409,6 +6450,28 @@ spec: { target: cc, direction: ingress, defaultPolicy: deny, rules: [] }
         // The VM is refused; the Pod `pp` (named by `p1`) and the Container are not.
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert!(issues[0].contains("scope: vm"), "{issues:?}");
+    }
+
+    /// A `scope: vm` target is a VM reference: a bare name is the VM of
+    /// `default`. Resolving it through a homonym in another namespace passed the
+    /// validation of a policy whose VM does not exist.
+    #[test]
+    fn a_vm_policy_target_is_resolved_in_the_namespace_it_names() {
+        let issues = |target: &str| {
+            let d = manifest::load_str(
+                &format!(
+                    "apiVersion: delonix.io/v1\nkind: VirtualMachine\nmetadata: {{ name: web, namespace: prod }}\nspec: {{ disk: x }}\n---\napiVersion: delonix.io/v1\nkind: NetworkPolicy\nmetadata: {{ name: p }}\nspec: {{ target: {target}, scope: vm, direction: ingress, defaultPolicy: deny, rules: [] }}\n"
+                ),
+                "t",
+            )
+            .unwrap();
+            validate_graph_with(&d, &[], &[], &[], &[])
+        };
+        assert_eq!(issues("prod/web"), Vec::<String>::new());
+        let bare = issues("web");
+        assert_eq!(bare.len(), 1, "{bare:?}");
+        assert!(bare[0].contains("`target: prod/web`"), "{bare:?}");
+        assert_eq!(issues("dev/other").len(), 1);
     }
 
     /// **A hot field that nobody compares never converges.**
@@ -7837,6 +7900,23 @@ spec: { disk: d, network: bridge }
 ",
         );
         assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    /// A VM's own default network, written out. It is not a `kind: Network` and
+    /// is always there — and only a VM takes it by name.
+    #[test]
+    fn a_vm_may_spell_its_default_network_and_a_container_may_not() {
+        let doc = |kind: &str, spec: &str| {
+            check(&format!(
+                "apiVersion: delonix.io/v1\nkind: {kind}\nmetadata: {{ name: x }}\nspec: {{ {spec}, network: {} }}\n",
+                crate::cmd::vm::default_network()
+            ))
+        };
+        let vm = doc("VirtualMachine", "disk: d");
+        assert!(vm.is_empty(), "{vm:?}");
+        let container = doc("Container", "image: nginx");
+        assert_eq!(container.len(), 1, "{container:?}");
+        assert!(container[0].contains("network 'ingress'"), "{container:?}");
     }
 
     #[test]

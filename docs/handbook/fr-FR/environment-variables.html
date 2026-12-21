@@ -560,7 +560,7 @@ et la façon de démonter l’infra isolée, se trouvent dans
 </tr>
 <tr>
 <td><code>DELONIX_STORAGE_HELPER_SOCKET</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-storage/src/domain/helper.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-storage/<wbr>src/<wbr>domain/<wbr>helper.<wbr>rs:socket_path</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-pool-helper/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-pool-helper/<wbr>src/<wbr>lib.<wbr>rs:socket_path</code></a></td>
 <td>Le socket de l’assistant privilégié de stockage que le MOTEUR contacte (ADR-0067 D3), à la place de <code>/<wbr>run/<wbr>delonix-storage-helper.<wbr>sock</code>.</td>
 <td>Un chemin.</td>
 <td>Lue par le moteur seulement ; l’assistant ne la lit jamais. Si le chemin n’existe pas, un pool dont le pilote exige un privilège est refusé avec DX-6206.</td>
@@ -639,11 +639,11 @@ n’a sa place dans une configuration de production. Lisez la section de <a clas
 <td><strong>Via le proxy, un container atteint n’importe quel backend enregistré, dans n’importe quel namespace, en passant outre la politique d’ingress propre à ce backend.</strong> Avertissement de sécurité. <strong>Réconciliée, pas installée-une-fois</strong> (voir ci-dessous).</td>
 </tr>
 <tr>
-<td><code>DELONIX_ENABLE_IPV6</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:ipv6_sdn_enabled</code></a></td>
-<td>Redonne aux containers des adresses IPv6 sur le SDN, et c’est ce qui démarre l’émetteur de Router Advertisements (<code>control_plane_threads</code>).</td>
-<td><code>1</code> → activé ; toute autre valeur → IPv6 désactivé dans le container, transfert refusé, et aucun RA émis sur aucun bridge.</td>
-<td><strong>Aucune règle de pare-feu, isolation de namespace ou <code>Dependency</code> ne s’applique à IPv6</strong> — toutes les politiques sont IPv4 uniquement. Avertissement de sécurité. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a>, <em>«the unfiltered IPv6 path»</em>.</td>
+<td><code>DELONIX_DISABLE_IPV6</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs:ipv6_enabled</code></a></td>
+<td>Coupe entièrement le SDN IPv6 double pile : aucun ULA n’est attribué et le refus de la <code>table ip6</code> ainsi que le <code>disable_ipv6</code> par netns sont rétablis. v6 est GOUVERNÉ et ACTIF par défaut (ADR-0082) — le pare-feu est une seule table <code>inet</code>, donc toute surface qui gouverne v4 (ingress/egress, <code>policy deny</code>, isolation de namespace, anti-spoofing) gouverne aussi v6 — et cet interrupteur est l’échappatoire pour un noyau ou un site qui ne veut aucun v6.</td>
+<td><code>1</code> → IPv6 coupé (refus rétabli) ; toute autre valeur → la valeur livrée : v6 actif et gouverné. <code>DELONIX_ENABLE_IPV6=1</code> est accepté comme alias sans effet.</td>
+<td>v6 est-ouest et v6→holder sont gouvernés et opérationnels ; v6→Internet exige en plus que l’hôte ait un uplink v6 fonctionnel. ADR-0082.</td>
 </tr>
 <tr>
 <td><code>DELONIX_ALLOW_UNENFORCED_ISOLATION</code></td>
@@ -811,7 +811,7 @@ existe déjà tant qu’il n’est pas redémarré.</p>
 <tbody>
 <tr>
 <td><code>DELONIX_HYPERVISOR_FW</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:default_ch_firmware</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor/<wbr>src/<wbr>lib.<wbr>rs:default_ch_firmware</code></a></td>
 <td>Firmware que Cloud Hypervisor démarre lorsque <code>--firmware</code> n’est pas donné.</td>
 <td>Un chemin de fichier, utilisé seulement s’il existe. Sinon le premier existant parmi <code>DEFAULT_CH_FIRMWARES</code> (EDK2 <code>CLOUDHV.fd</code> avant <code>hypervisor-fw</code>).</td>
 <td>Voir <a href="microvm-setup.html">Construire des microVMs</a> pour savoir pourquoi le build EDK2 passe en premier.</td>
@@ -825,35 +825,35 @@ existe déjà tant qu’il n’est pas redémarré.</p>
 </tr>
 <tr>
 <td><code>DELONIX_VM_MEM_HARD_LIMIT</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>Si les domaines libvirt reçoivent un <code>&lt;memtune&gt;&lt;hard_limit&gt;</code> sur l’ensemble du processus QEMU.</td>
 <td><code>off</code> → pas de limite stricte ; toute autre valeur → activée.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_MEM_OVERHEAD_PCT</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>Marge au-dessus de la mémoire de l’invité autorisée par la limite stricte.</td>
 <td>Pourcentage, plage acceptée 5–200 ; défaut <code>25</code> ; au moins 1 GiB de marge. Hors plage → 25.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_CPU_QUOTA_CORES</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:cpu_quota_micros</code></a></td>
-<td>Plafond CPU (<code>&lt;cputune&gt;&lt;quota&gt;</code>) d’un domaine libvirt, en cœurs.</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:cpu_quota_micros</code></a></td>
+<td>Plafond CPU (<code>&lt;cputune&gt;&lt;global_quota&gt;</code>) d’un domaine libvirt, en cœurs.</td>
 <td>Non définie → vCPU + 1 (le cœur supplémentaire est pour l’émulateur et les threads d’E/S de QEMU). Un nombre positif → autant de cœurs. <code>off</code> → aucun plafond.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_IO_MAX_BPS</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
 <td>Plafond de débit du disque racine (<code>&lt;iotune&gt;&lt;total_bytes_sec&gt;</code>).</td>
 <td>Octets/s, entier positif. Non définie ou 0 → aucun plafond (opt-in).</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_IO_MAX_IOPS</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
 <td>Plafond d’IOPS du disque racine (<code>&lt;iotune&gt;&lt;total_iops_sec&gt;</code>).</td>
 <td>Entier positif. Non définie ou 0 → aucun plafond (opt-in).</td>
 <td></td>
@@ -1176,10 +1176,10 @@ qu’une commande normale se comporte comme une passe interne.</p>
 <tbody>
 <tr>
 <td><code>DELONIX_BIN</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a> (utilisée par <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-mcp</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a> (utilisée par <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-mcp</code>, et par <code>delonix-sdn</code> quand il lance le holder réseau)</td>
 <td>L’exécutable <code>delonix</code> qu’un serveur rappelle pour les opérations de cycle de vie.</td>
 <td>Un chemin. Non définie : le <code>delonix</code> situé à côté de l’exécutable du serveur, puis <code>delonix</code> dans le <code>PATH</code>.</td>
-<td>Définie par <code>delonix serve …</code> / <code>delonix mcp</code> (<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>) sur la CLI en cours d’exécution. La définir à la main n’est légitime que lorsque vous démarrez directement un binaire serveur et voulez qu’il appelle une CLI précise. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> et <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> lisent aussi une variable de ce nom pour choisir le binaire qu’ils inspectent (voir <a href="build-and-test.html">Cloner, compiler et tester</a>).</td>
+<td>Définie par <code>delonix serve …</code> / <code>delonix mcp</code> (<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>) sur la CLI en cours d’exécution. La définir à la main n’est légitime que lorsque vous démarrez directement un binaire serveur et voulez qu’il appelle une CLI précise, <strong>ou lorsque la build du moteur que vous testez ne s’appelle pas <code>delonix</code></strong> : le holder vient alors de <code>cli_bin</code>, donc sans cette variable c’est le <code>delonix</code> INSTALLÉ, une autre build. <code>delonix-sdn</code> avertit en nommant les deux chemins lorsqu’il substitue (<code>infra.<wbr>rs:engine_exe_from</code>). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> et <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> lisent aussi une variable de ce nom pour choisir le binaire qu’ils inspectent (voir <a href="build-and-test.html">Cloner, compiler et tester</a>).</td>
 </tr>
 <tr>
 <td><code>DELONIX_DISPATCH_VERSION</code></td>
@@ -1218,7 +1218,7 @@ qu’une commande normale se comporte comme une passe interne.</p>
 </tr>
 <tr>
 <td><code>DELONIX_INTERNAL</code></td>
-<td>définie sur les enfants par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a> (<code>start_control</code> et les autres lancements du holder), <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:launch_vmm</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>runtime_svc/<wbr>lifecycle.<wbr>rs</code></a>, <code>spdy.rs</code>, <code>streaming.rs</code></td>
+<td>définie sur les enfants par <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a> (<code>start_control</code> et les autres lancements du holder), <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor/<wbr>src/<wbr>lib.<wbr>rs:launch_vmm</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>runtime_svc/<wbr>lifecycle.<wbr>rs</code></a>, <code>spdy.rs</code>, <code>streaming.rs</code></td>
 <td>Marque une invocation de machine à machine.</td>
 <td>Définie à <code>1</code>.</td>
 <td><strong>Aucun lecteur dans le code actuel</strong> : le commentaire dans <code>runtime_svc/<wbr>lifecycle.<wbr>rs:delonix</code> dit qu’elle « bypasses the grouped-commands barrier », mais plus rien ne lit la variable. Elle est toujours écrite, et elle apparaît dans l’environ des processus réseau (voir les tests de <code>infra.<wbr>rs:env_names_this_root</code>).</td>
@@ -1474,7 +1474,7 @@ variable au moment où le programme s’exécute.</p>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_AGENT_VMID</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:o_ip_vem_do_agente_de_um_convidado_a_serio</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_ip_comes_from_the_agent_of_a_real_guest</code></a></td>
 <td>Une VM existante, avec l’agent invité QEMU en cours d’exécution, dont le test lit l’IP.</td>
 <td>Un id de VM.</td>
 <td>Sauté lorsqu’elle n’est pas définie, même avec l’URL définie.</td>

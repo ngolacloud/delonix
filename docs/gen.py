@@ -250,6 +250,28 @@ def source_link_html(name):
 # ---------------------------------------------------------------- conteúdo
 
 GROUPS = {
+    "appliance": {
+        "title": "delonix appliance",
+        "tagline": "Uma appliance do catálogo, de pé e pronta a usar, num só comando: resolve, sonda, puxa, arranca.",
+        "intro": """Um verbo fino sobre o <code>vm create</code> (ADR-0144). Resolve o produto pela
+etiqueta única que o seu repositório publica (ADR-0147), sonda o hospedeiro <strong>antes</strong> de
+descarregar — recusa uma store sem espaço nomeando os dois números, e recusa um backend que não
+arranca o firmware da imagem —, puxa pelo digest e arranca-o pelo mesmo caminho que o
+<code>vm create</code>. <strong>Não guarda nenhuma tabela de produtos</strong>: tudo o que sabe de
+um deles lê-o do manifesto dessa imagem, por isso uma appliance nova chega por um push ao registo
+e sem lançamento novo deste binário. A VM que cria é uma VM normal: o <code>vm ls</code>,
+<code>vm stop</code> e <code>vm rm</code> tratam dela. Com <code>--dry-run -o yaml</code> imprime o
+<code>kind: VirtualMachine</code> a que a corrida equivale, com o digest fixado, para o
+<code>stack apply -f</code>; um flag que o manifesto não sabe dizer (<code>--verify</code>,
+<code>--disk-size</code>, <code>--rm</code>, <code>--admin-password-file</code>) é recusado pelo nome.""",
+        "subs": {
+            "ls": {"examples": [
+                ("O que está publicado: produto, versão, tamanho, e se já cá está",
+                 "delonix appliance ls"),
+            ]},
+        },
+    },
+
     "bucket": {
         "title": "delonix bucket",
         "tagline": "Armazenamento de objectos S3 (buckets): ls, inspect, rm.",
@@ -1430,6 +1452,45 @@ segredos e workspace de entrada não mudaram vem da cache. Uma pipeline nunca ap
             ('O temporizador de cada pipeline, e a última corrida', 'delonix pipeline status'),
             ('Parar as corridas do temporizador durante um incidente, sem um commit', 'delonix pipeline suspend web -n production'),
             ('Deixar o próximo disparo obter o ref outra vez', 'delonix pipeline resume web -n production'),
+        ],
+    },
+    "telemetry": {
+        "title": "delonix telemetry",
+        "tagline": "Telemetria (ADR-0124): ver a configuração que um documento rende.",
+        "intro": """Um <code>kind: Telemetry</code> diz DE ONDE e PARA ONDE num documento só, e o motor
+rende-o na configuração de um OpenTelemetry Collector por nó — o motor configura uma pilha de
+telemetria, nunca a reimplementa. <code>telemetry config</code> imprime essa configuração, byte a byte
+como o collector a vai receber: a abstracção não esconde nada. Cada destino traz a sua capacidade
+medida — o <code>prometheus_remote_write</code> só leva métricas, o Loki e o Graylog só registos — e
+o endereço é escrito na forma que o exportador aceita (o <code>kafka</code> quer
+<code>brokers</code>, o <code>opensearch</code> aninha o cliente HTTP). O que a fatia ainda não
+recolhe é recusado pelo nome, em vez de sair uma configuração silenciosamente incompleta. O
+<code>telemetry up</code> escreve essa configuração em <code>&lt;raiz&gt;/telemetry/otel.yaml</code> e põe
+um colector a servi-la — o contentor <code>otel</code>, da imagem fixada por digest, nas redes onde as
+cargas estão, alcançável em <code>otel.delonix.internal:4317</code>. É idempotente: documento igual não
+reinicia nada. O <code>status</code> diz se está a servir e se o ficheiro no disco ainda é o que o
+documento rende agora — um colector a servir o ficheiro de ontem é a falha que isto responde, porque ele
+lê a configuração uma vez, ao arrancar. E responde à pergunta que vem a seguir, «está a chegar?», lendo os
+contadores do próprio colector: por destino, quantos registos saíram, quantos ficaram na fila e quantos
+foram dados por perdidos. Medido a 2026-12-19: com o destino em baixo <strong>não existe contador de
+falhas nenhum</strong> — o colector volta a tentar a partir da fila e só publica falhas quando desiste de
+um lote, por isso o <code>status</code> mostra os dois números lado a lado e diz «a tentar outra vez» em
+vez de «nada falhou». Esses contadores são servidos em <code>127.0.0.1:8888/metrics</code>, só no
+loopback, onde um Prometheus do hospedeiro também os lê. O <code>telemetry probe</code> vai um passo
+mais longe: manda um <strong>canário</strong> com um id único — um registo por cada sinal que o
+documento leva, marcado com o atributo <code>delonix.canary</code> — e espera que os contadores
+mexam, para dizer, por destino, se o registo saiu, se ficou na fila ou se foi dado por perdido. O id
+viaja como <strong>atributo</strong> e nunca como nome da métrica, trace id ou <code>source</code>,
+porque três dos quatro destinos medidos transformam esses. E diz o que ainda NÃO prova: que saiu não
+é que o destino guardou — só ir buscar o canário de volta ao destino fecha essa pergunta.""",
+        "subs": {},
+        "examples": [
+            ('Ver a configuração do collector que o documento rende', 'delonix telemetry config -f telemetry.yaml'),
+            ('Pôr o collector a trabalhar nela, no nó', 'delonix telemetry up -f telemetry.yaml'),
+            ('Está a servir? está a chegar ao destino? e o ficheiro ainda é o do documento?', 'delonix telemetry status'),
+            ('Os mesmos contadores em JSON, para um alerta', 'delonix telemetry status -o json'),
+            ('Mandar um canário e ver o que cada destino lhe fez', 'delonix telemetry probe'),
+            ('Parar o collector, ficando com o ficheiro', 'delonix telemetry down'),
         ],
     },
     "system": {
@@ -6601,6 +6662,18 @@ KINDS_DOC = [
      "nome) — entra por <code>kubeconfigSecretRef</code>, do cofre cifrado em repouso; a opção "
      "<code>app deploy --kubeconfig</code> continua lá, porque é escrita na máquina onde se está e não fica "
      "guardada em lado nenhum."),
+    ("Telemetry", "telemetry/telemetry.yaml", "DE ONDE e PARA ONDE, num documento só (ADR-0124): "
+     "<code>spec.from</code> diz o que se recolhe — um stack, cargas por etiqueta, um cluster, VMs ou o "
+     "próprio motor (<code>engine: true</code>) — e <code>spec.to</code> diz para onde vai, cada destino "
+     "nomeado pelo seu <strong>tipo</strong>. O motor não reimplementa uma pilha de telemetria: renderiza "
+     "isto para a configuração de UM OpenTelemetry Collector por nó. Cada destino recebe por omissão os "
+     "sinais que sabe receber, e os que <strong>não</strong> sabe são recusados aqui em vez de configurados "
+     "para o silêncio — o <code>prometheus</code> leva métricas (o exporter <code>prometheus_remote_write</code> "
+     "não carrega mais nada), o <code>loki</code> leva logs (o ponto final nativo é "
+     "<code>POST /otlp/v1/logs</code>, medido no Loki 3.3.2) e o <code>graylog</code> leva logs, porque o "
+     "input OpenTelemetry do Graylog só conhece <code>ExportLogsServiceRequest</code> e só existe de 6.2.0 "
+     "para cima (a imagem fixada é a 7.2). Um envio que tem sucesso contra um destino que não guarda nada "
+     "é indistinguível de um que chegou: é por isso que a recusa é no documento."),
 ]
 
 # Each Kind is now ONE single example file (in examples/<group>/<kind>.yaml)
@@ -6759,6 +6832,18 @@ KINDS_DOC_EN = [
     "<code>fromFile:</code> are refused by name) — it comes in through <code>kubeconfigSecretRef</code>, out of "
     "the encrypted-at-rest vault; the <code>app deploy --kubeconfig</code> flag is still there, because it is "
     "typed on the machine you are on and is committed nowhere.",
+    "FROM where and TO where, in one document (ADR-0124): <code>spec.from</code> says what is collected — a "
+    "stack, workloads by label, a cluster, VMs or the engine itself (<code>engine: true</code>) — and "
+    "<code>spec.to</code> says where it goes, each destination named by its <strong>kind</strong>. The engine "
+    "does not reimplement a telemetry stack: it renders this into the configuration of ONE OpenTelemetry "
+    "Collector per node. Each destination receives by default the signals it can receive, and the ones it "
+    "<strong>cannot</strong> are refused here rather than configured into a silence — <code>prometheus</code> "
+    "takes metrics (the <code>prometheus_remote_write</code> exporter carries nothing else), <code>loki</code> "
+    "takes logs (its native endpoint is <code>POST /otlp/v1/logs</code>, measured on Loki 3.3.2) and "
+    "<code>graylog</code> takes logs, because Graylog's OpenTelemetry input knows only "
+    "<code>ExportLogsServiceRequest</code> and exists only from 6.2.0 on (the pinned image is 7.2). A send that "
+    "succeeds against a destination that stores nothing is indistinguishable from one that arrived: that is why "
+    "the refusal lives in the document.",
 ]
 
 

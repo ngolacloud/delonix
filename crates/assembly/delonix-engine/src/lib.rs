@@ -11,6 +11,8 @@
 //! dependencies become this crate's (assembly may depend on a provider; an
 //! adapter may not).
 
+#![forbid(unsafe_code)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

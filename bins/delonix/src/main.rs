@@ -721,6 +721,34 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::pipeline::PipelineCmd,
     },
+    /// A catalogued appliance, up and ready to use, in one command (ADR-0144).
+    ///
+    /// `delonix appliance --image glpi` resolves the product, preflights the
+    /// host, pulls by digest, boots it through `vm create` and prints the URL
+    /// and the login. It holds no table of products: everything it knows about
+    /// one is read from that image's own manifest (ADR-0145), so a new
+    /// appliance needs a registry push and no new release of this binary.
+    /// `appliance ls` lists what is published. NOT stable: see
+    /// `docs/cli-stability.md`.
+    // `args_conflicts_with_subcommands`: `--image` and the `ls` subcommand are
+    // two different requests, and clap must not try to read both (ADR-0144 A1).
+    #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
+    Appliance {
+        #[command(flatten)]
+        args: cmd::appliance::ApplianceArgs,
+        #[command(subcommand)]
+        action: Option<cmd::appliance::ApplianceCmd>,
+    },
+    /// Telemetry: what a `kind: Telemetry` document renders to (ADR-0124).
+    ///
+    /// The document says what is collected and where it goes; the engine
+    /// renders it into the configuration of one OpenTelemetry Collector per
+    /// node and never reimplements a telemetry stack. `telemetry config`
+    /// prints that configuration, so the abstraction hides nothing.
+    Telemetry {
+        #[command(subcommand)]
+        action: cmd::telemetry::TelemetryCmd,
+    },
     /// Applications: generated from a template, registered on this node, deployed.
     ///
     /// `app new` writes a project and records it under its name; `app ls`,
@@ -875,6 +903,25 @@ enum Cmd {
         ports: String,
         /// Per-port connect timeout.
         #[arg(long = "timeout-ms", default_value = "300")]
+        timeout_ms: u64,
+    },
+    // Why the netns and not the host: a destination named by the engine's own
+    // DNS (`http://loki:3100`) resolves ONLY on the network it serves. The CLI
+    // on the host is not on that network — the same reason the canary needed a
+    // published port. Measured on 2026-12-19: by IP the host reached Loki, by
+    // name it answered `error sending request`, because `join_argv` enters with
+    // `-m` and the child reads the holder's `resolv.conf`. Same shape as
+    // `probe-ports`, one layer up — see `cmd::telemetry::read_back_in_netns`.
+    /// (internal) HTTP GET a URL and print the status line and the body.
+    /// NOT for manual use — `telemetry probe` launches it inside the collector's
+    /// netns, the only place the destination's own name resolves.
+    #[command(hide = true)]
+    ProbeGet {
+        /// The URL to GET.
+        #[arg(long)]
+        url: String,
+        /// Request timeout.
+        #[arg(long = "timeout-ms", default_value = "5000")]
         timeout_ms: u64,
     },
     /// (internal) The relay that forwards a libvirt nat VM's published ports
@@ -2283,6 +2330,8 @@ fn run() -> Result<()> {
         Cmd::Backup { action } => cmd::rbackup::cmd_backup(action),
         Cmd::Gitops { action } => cmd::gitops::run(action),
         Cmd::Pipeline { action } => cmd::pipeline::run(action),
+        Cmd::Appliance { args, action } => cmd::appliance::run(args, action),
+        Cmd::Telemetry { action } => cmd::telemetry::run(action),
         Cmd::App { action } => cmd::appdeploy::run(action),
         Cmd::Cluster {
             name,
@@ -2307,6 +2356,7 @@ fn run() -> Result<()> {
             ports,
             timeout_ms,
         } => cmd::vm::run_probe_ports(&ip, &ports, timeout_ms),
+        Cmd::ProbeGet { url, timeout_ms } => cmd::telemetry::run_probe_get(&url, timeout_ms),
         Cmd::IngressProxy { config } => cmd::ingress_proxy::run(&config),
         Cmd::VmPortForward { config } => cmd::vm_publish::run_port_forward(&config),
         Cmd::Swarm { .. } => docker_api_shim("swarm"),
@@ -3031,6 +3081,7 @@ mod cli_stability_classification_tests {
     const NOT_STABLE_GROUPS: &[&str] = &[
         "api-resources",
         "app",
+        "appliance",
         "apply",
         "backup",
         "bucket",
@@ -3070,6 +3121,7 @@ mod cli_stability_classification_tests {
         "stack",
         "system",
         "systemcontainer",
+        "telemetry",
         "version",
         "vm",
         "volume",
@@ -3078,11 +3130,11 @@ mod cli_stability_classification_tests {
     ];
 
     /// `help` is `clap`-synthesized; no version has ever promised anything
-    /// about it. `ingress-proxy` and `probe-ports` are `#[command(hide = true)]`
-    /// — real in the tree (so `get_subcommands()` sees it) but not a public
-    /// surface a user ever types; `stack apply` and `vm ls --ports` launch them
-    /// by argv, inside the holder's netns. None belongs in either stability
-    /// list.
+    /// about it. `ingress-proxy`, `probe-ports` and `probe-get` are
+    /// `#[command(hide = true)]` — real in the tree (so `get_subcommands()` sees
+    /// it) but not a public surface a user ever types; `stack apply`, `vm ls
+    /// --ports` and `telemetry probe` launch them by argv, inside a netns. None
+    /// belongs in either stability list.
     // The hidden Docker/Podman compatibility shims are neither stable nor
     // unstable PUBLIC surface — they exist only to turn a ported `docker
     // swarm`/`podman machine` into an actionable error. Excluded like the other
@@ -3091,6 +3143,7 @@ mod cli_stability_classification_tests {
         "help",
         "ingress-proxy",
         "probe-ports",
+        "probe-get",
         "vm-port-forward",
         "swarm",
         "node",

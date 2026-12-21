@@ -36,13 +36,13 @@
 
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
-| cli | **391** | 346 | 39 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
-| node-api | **72** | 18 | 7 | 18 | 29 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
+| cli | **401** | 346 | 49 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
+| node-api | **72** | 18 | 31 | 22 | 1 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **18** | 0 | 5 | 13 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
-| kinds | **180** | 40 | 100 | 8 | 28 | 4 | `kinds.rs` `FACTS` — 36 kinds × 5 verbs |
-| **total** | **727** | **429** | **160** | **63** | **65** | **10** | — |
+| kinds | **185** | 40 | 100 | 8 | 33 | 4 | `kinds.rs` `FACTS` — 37 kinds × 5 verbs |
+| **total** | **742** | **429** | **194** | **67** | **42** | **10** | — |
 
 <!-- folhas:counts:end -->
 
@@ -67,6 +67,14 @@
 > either. Proven against these numbers: restoring the drifted row makes the
 > gate print one `FAIL` per wrong column and nothing for `D`.
 
+**Which numbers are today's.** Only the two blocks the gate reads: the table
+above and the CLI table in section 1. Every other number in the sections below
+is a dated measurement — of 2026-10-18 to 2026-10-20 unless the text gives
+another date — and stays as the record of it. The section titles carried counts
+until 2026-12-21, and they had drifted: the CLI's said 300 leaves, its first
+paragraph said 273, and the table said 401. A title now carries none, and the
+gate refuses one that does.
+
 Three denominator notes, because the count above is the **gate**'s and there
 are legitimate different readings:
 
@@ -88,13 +96,27 @@ are legitimate different readings:
 
 ---
 
-## 1. CLI — 300 leaves
+## 1. CLI
 
-`scripts/cli-tree.sh --count` → **316 commands · 273 leaves · 40 groups**;
-restructuring classes 169 `~`, 85 `=`, 17 `→`, 2 `!`. `--gate` **rc=0**.
+<!-- folhas:cli:begin — verified against scripts/cli_baseline.tsv and scripts/cli_exec_trace.tsv by scripts/folhas_gate.py -->
 
-`scripts/cli_exec_ratchet.py` **rc=0** → **263 of 273 invoked under assertion —
-96.3%**. Trace provenance: 2026-10-20, commit `2663c846`, isolated root,
+| CLI leaves | n |
+|---|---:|
+| all | **401** |
+| class `=` (keeps its spelling) | 101 |
+| class `~` (changes spelling) | 281 |
+| class `→` (moves elsewhere) | 17 |
+| class `!` (removed) | 2 |
+| invoked under assertion | **346** |
+
+<!-- folhas:cli:end -->
+
+**Measured on 2026-10-20**, commit `2663c846`, and kept as the record of that
+day: `scripts/cli-tree.sh --count` → 316 commands · 273 leaves · 40 groups;
+restructuring classes 169 `~`, 85 `=`, 17 `→`, 2 `!`. `--gate` rc=0.
+
+`scripts/cli_exec_ratchet.py` rc=0 → 263 of 273 invoked under assertion —
+96.3%. Trace provenance: 2026-10-20, commit `2663c846`, isolated root,
 `PASS=1340 FAIL=0 SKIP=16`.
 
 > **Update of 2026-10-22 (merge of `origin/main` `4b860b51`).** The CLI
@@ -179,7 +201,7 @@ key generated at `<DELONIX_ROOT>/keys/image-signing.key`. Only signature
 
 ---
 
-## 2. Node API — 59 RPCs, in both encodings
+## 2. Node API — every RPC, in both encodings
 
 Contract `proto/delonix/node/v1/{node,infra,compute,operations,common}.proto`.
 The REST routes are **generated**, not hand-written
@@ -205,6 +227,29 @@ not even registered in `service.rs:router()` (:519-549) —, plus
 and return `service.rs:unserved`. **Class D, and it is the biggest open
 decision in this inventory** (see "Decisions I need from you").
 
+> **Superseded on 2026-12-18 — re-measured, and the paragraph above no longer
+> holds.** All **eleven** services the proto declares are registered in
+> `service.rs:router()`: `NodeService` (:1648), `NetworkService` (:1652),
+> `VolumeService` (:1656), `ContainerService` (:1660), `OperationService`
+> (:1664), `VirtualMachineService` (:1668), `StorageService` (:1672),
+> `ImageService` (:1676), `PodService` (:1680), `StackService` (:1684),
+> `AppService` (:1688). `ConnectContainer` and `DisconnectContainer` are
+> implemented too — they call `network_ops::connect_in`/`disconnect_in`
+> (`service.rs:653`, `:672`); only `Console` (`:1232`) still answers
+> `unserved`, so node-api's class D is **1**, not 29. The 28 rows moved to
+> **B** (24: implemented, and either no test calls them or only `#[ignore]`
+> ones do) and **C** (4: a call site in a suite that runs by default —
+> `grpc_list_providers.rs`, `common/mod.rs`), each row in
+> `docs/testing/folhas.tsv` carrying the line that proves it.
+>
+> The drift lasted because nothing derived this: `scripts/folhas_gate.py`
+> cross-checked class A for the CLI against the execution trace and nothing at
+> all for the other six surfaces, so a row could keep saying "not registered"
+> for years. It now derives registration for node-api and fails on that claim.
+> The counts above are the re-measured ones; the numbers in the per-service
+> table that follows are those of 2026-10-18 (59 RPCs across 9 services) and
+> are left as the record of that measurement.
+
 **Structural gap (class C, entire surface):** the battery exercises **only
 the REST encoding**. Every call is `curl --unix-socket`; there is no
 `grpcurl` nor a gRPC client in `scripts/` or `tests/`. gRPC is only exercised
@@ -228,7 +273,7 @@ measured by `scripts/e2e_node_network_ops.py` (`scenario_replay`).
 
 ---
 
-## 3. Mgmt API — 40 operations
+## 3. Mgmt API
 
 Router and handlers in a single file: `delonix-mgmt/src/lib.rs:router`
 (:188-278), 32 flat `.route()`s, no `nest`, no `merge`, no middleware. Starts
@@ -268,7 +313,7 @@ removal is your decision, not mine.
 
 ---
 
-## 4. MCP — 15 tools
+## 4. MCP
 
 All in `crates/interfaces/delonix-mcp/src/lib.rs` (router `#[tool_router]`,
 :297-768). **stdio-only** transport — `delonix-mcp-bin/src/main.rs:28-33`
@@ -309,7 +354,7 @@ they do not exist, a repo-wide grep returns zero.
 
 ---
 
-## 5. CRI — 34 RPCs
+## 5. CRI
 
 | | n |
 |---|---:|
@@ -357,7 +402,7 @@ repo's proto (`StreamContainers`, `StreamContainerStats`, `StreamPodSandboxes`,
 
 ---
 
-## 6. Kinds — 26 kinds × 5 verbs = 130 cells
+## 6. Kinds — one cell per Kind and verb
 
 > **Update of 2026-10-22.** `GitOpsSource` (ADR-0021) entered the catalog
 > after this measurement: `apply`, `plan` and `delete` are **A** (the
@@ -478,7 +523,7 @@ share variants.
 
 ---
 
-## 7. Providers — 9 crates
+## 7. Providers
 
 | provider | ops | live.rs | ops covered live | route trace | failure injection |
 |---|---:|---|---|---|---|
@@ -567,6 +612,11 @@ by hand.
    services that are not served. Implementing is far beyond one TDD cycle
    per leaf; the briefing's alternative is "explicit decision to remove/defer
    with an ADR". Which?
+   **CLOSED (2026-12-18): there is nothing to decide — the premise is false.**
+   All four services are registered in `service.rs:router()` and implemented;
+   `Console` (`:1232`) is the one RPC left answering `unserved`. The question
+   stood for two months because no check derived registration; `folhas_gate.py`
+   now derives it and fails on a row that claims otherwise.
 2. **`delonix-mgmt` is marked for removal** by ADR-0042 D-E/F. Prove its 40
    operations or leave them as they are until the migration?
 3. **The CRI baseline contradicts itself** (79/24 published vs 82/21 with

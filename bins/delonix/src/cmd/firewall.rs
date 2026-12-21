@@ -1378,6 +1378,19 @@ pub(crate) fn guest_policy_targets<'a>(
         .collect()
 }
 
+/// Whether a `scope: vm` policy of this manifest governs the VM `vm` declares.
+/// By REFERENCE, `<namespace>/<name>` outside `default`, which is how `target`
+/// names it: by the bare name, `target: prod/web` governed nothing and the VM
+/// was created open, and `target: web` caught the `web` of every namespace.
+pub(crate) fn governs_vm(docs: &[ManifestDoc], vm: &ManifestDoc) -> bool {
+    let reference = manifest::plan_name(vm);
+    guest_policy_targets(docs, "vm").into_iter().any(|t| {
+        // `default/web` is a way to write `web`.
+        let (ns, name) = manifest::split_plan_name(t);
+        manifest::scoped_plan_name(ns, name) == reference
+    })
+}
+
 /// The directions of `target` that a `scope` policy of this manifest declares.
 fn guest_declared_directions(
     docs: &[ManifestDoc],
@@ -2856,6 +2869,29 @@ spec: { target: web, direction: ingress, defaultPolicy: deny, rules: [] }
                 !guest_policy_targets(&d, scope).contains("web"),
                 "a container policy leaked into scope {scope}"
             );
+        }
+    }
+
+    /// A policy governs the VM its `target` names, namespace included — and not
+    /// the VM of the same name in another one.
+    #[test]
+    fn a_vm_policy_governs_the_vm_of_its_own_namespace_only() {
+        let vm = |ns: &str| {
+            docs_of(&format!(
+                "apiVersion: delonix.io/v1\nkind: VirtualMachine\nmetadata: {{ name: web, namespace: {ns} }}\nspec: {{ disk: d }}\n"
+            ))
+            .remove(0)
+        };
+        for (target, in_default, in_prod) in [
+            ("web", true, false),
+            ("default/web", true, false),
+            ("prod/web", false, true),
+        ] {
+            let policy = docs_of(&format!(
+                "apiVersion: delonix.io/v1\nkind: NetworkPolicy\nmetadata: {{ name: p }}\nspec: {{ target: {target}, scope: vm, direction: ingress, defaultPolicy: deny, rules: [] }}\n"
+            ));
+            assert_eq!(governs_vm(&policy, &vm("default")), in_default, "{target}");
+            assert_eq!(governs_vm(&policy, &vm("prod")), in_prod, "{target}");
         }
     }
 

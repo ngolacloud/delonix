@@ -1,0 +1,28 @@
+# ADR-0124 D1: one document says FROM and TO. Rendered into the configuration of
+# one OpenTelemetry Collector per node (D2) — this engine does not reimplement
+# a telemetry stack, it configures one.
+apiVersion: core.delonix.io/v1beta1
+kind: Telemetry
+metadata:
+  name: observabilidade
+spec:
+  from:
+    # Every workload of this stack, plus the engine's own `serve api /metrics`.
+    stack: gdg-arvore
+    engine: true
+  to:
+    # Metrics by default: the `prometheus_remote_write` exporter carries nothing
+    # else (logs and traces are both `Undefined` in contrib 0.161.0).
+    - prometheus: http://prometheus:9090
+    # Logs by default, and logs ONLY: Loki's native OTLP endpoint is
+    # `POST /otlp/v1/logs`, measured on Loki 3.3.2.
+    - loki: http://loki:3100
+    # Graylog's OpenTelemetry input: gRPC on 4317, logs only, and it needs
+    # Graylog >= 6.2 (it arrived in 6.2.0; the pinned image is 7.2).
+    - graylog: graylog:4317
+      secretRef:
+        name: graylog-otlp
+        key: bearerToken
+    # Anything that speaks OTLP — Tempo, Jaeger, a vendor — takes all three.
+    - otlp: https://otlp.example.com:4317
+      signals: [logs, metrics, traces]

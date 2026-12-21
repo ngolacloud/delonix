@@ -631,7 +631,7 @@ and how to tear the isolated infra down, is in
 </tr>
 <tr>
 <td><code>DELONIX_STORAGE_HELPER_SOCKET</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-storage/src/domain/helper.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-storage/<wbr>src/<wbr>domain/<wbr>helper.<wbr>rs:socket_path</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-pool-helper/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-pool-helper/<wbr>src/<wbr>lib.<wbr>rs:socket_path</code></a></td>
 <td>The privileged storage helper's socket the ENGINE dials (ADR-0067 D3), instead of <code>/<wbr>run/<wbr>delonix-storage-helper.<wbr>sock</code>.</td>
 <td>A path.</td>
 <td>Read by the engine only; the helper never reads it. When the path does not exist, a pool whose driver needs privilege is refused with DX-6206.</td>
@@ -894,7 +894,7 @@ already exists until it is booted again.</p>
 <tbody>
 <tr>
 <td><code>DELONIX_HYPERVISOR_FW</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:default_ch_firmware</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor/<wbr>src/<wbr>lib.<wbr>rs:default_ch_firmware</code></a></td>
 <td>Firmware Cloud Hypervisor boots when <code>--firmware</code> is not given.</td>
 <td>A file path, used only if it exists. Otherwise the first existing of <code>DEFAULT_CH_FIRMWARES</code> (EDK2 <code>CLOUDHV.fd</code> before <code>hypervisor-fw</code>).</td>
 <td>See <a href="microvm-setup.html">Building microVMs</a> for why the EDK2 build comes first.</td>
@@ -908,35 +908,35 @@ already exists until it is booted again.</p>
 </tr>
 <tr>
 <td><code>DELONIX_VM_MEM_HARD_LIMIT</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>Whether libvirt domains get a <code>&lt;memtune&gt;&lt;hard_limit&gt;</code> on the whole QEMU process.</td>
 <td><code>off</code> → no hard limit; anything else → on.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_MEM_OVERHEAD_PCT</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>Margin above guest memory allowed by the hard limit.</td>
 <td>Percent, accepted range 5–200; default <code>25</code>; at least 1 GiB of margin. Out of range → 25.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_CPU_QUOTA_CORES</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:cpu_quota_micros</code></a></td>
-<td>CPU ceiling (<code>&lt;cputune&gt;&lt;quota&gt;</code>) for a libvirt domain, in cores.</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:cpu_quota_micros</code></a></td>
+<td>CPU ceiling (<code>&lt;cputune&gt;&lt;global_quota&gt;</code>) for a libvirt domain, in cores.</td>
 <td>Unset → vCPUs + 1 (the extra core is for QEMU's emulator and IO threads). A positive number → that many cores. <code>off</code> → no ceiling.</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_IO_MAX_BPS</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
 <td>Root disk throughput ceiling (<code>&lt;iotune&gt;&lt;total_bytes_sec&gt;</code>).</td>
 <td>Bytes/s, positive integer. Unset or 0 → no ceiling (opt-in).</td>
 <td></td>
 </tr>
 <tr>
 <td><code>DELONIX_VM_IO_MAX_IOPS</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:vm_iotune_xml</code></a></td>
 <td>Root disk IOPS ceiling (<code>&lt;iotune&gt;&lt;total_iops_sec&gt;</code>).</td>
 <td>Positive integer. Unset or 0 → no ceiling (opt-in).</td>
 <td></td>
@@ -1255,6 +1255,27 @@ are test settings — see <a href="#test-only">Test-only</a>.</p>
 <td>A positive integer; read by glibc, not by the engine.</td>
 <td>Set it and the engine leaves it alone: the operator's value wins.</td>
 </tr>
+<tr>
+<td><code>DELONIX_TELEMETRY_GRAYLOG_TOKEN</code></td>
+<td>written, not read: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/telemetry.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>telemetry.<wbr>rs:credential_env</code></a> names it and the rendered collector configuration references it</td>
+<td>The credential of a <code>graylog</code> destination of a <code>kind: Telemetry</code> document (ADR-0124 D4).</td>
+<td>A bearer token. No default.</td>
+<td><strong>The engine never reads it and never writes it into the file</strong>: the renderer emits <code>${env:...}</code> and the supervisor fills it from the <code>secretRef</code> the document names (ADR-0124 D6). An unset variable expands to the empty string, so the collector starts with an empty credential — measured: <code>splunk_hec</code> refuses, the header exporters start unauthenticated. One variable per destination kind, so two destinations never share a token by accident.</td>
+</tr>
+<tr>
+<td><code>DELONIX_TELEMETRY_OPENSEARCH_TOKEN</code></td>
+<td>written, not read: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/telemetry.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>telemetry.<wbr>rs:credential_env</code></a> names it and the rendered collector configuration references it</td>
+<td>The credential of a <code>opensearch</code> destination of a <code>kind: Telemetry</code> document (ADR-0124 D4).</td>
+<td>A bearer token. No default.</td>
+<td><strong>The engine never reads it and never writes it into the file</strong>: the renderer emits <code>${env:...}</code> and the supervisor fills it from the <code>secretRef</code> the document names (ADR-0124 D6). An unset variable expands to the empty string, so the collector starts with an empty credential — measured: <code>splunk_hec</code> refuses, the header exporters start unauthenticated. One variable per destination kind, so two destinations never share a token by accident.</td>
+</tr>
+<tr>
+<td><code>DELONIX_TELEMETRY_SPLUNK_TOKEN</code></td>
+<td>written, not read: <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/telemetry.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>telemetry.<wbr>rs:credential_env</code></a> names it and the rendered collector configuration references it</td>
+<td>The credential of a <code>splunk</code> destination of a <code>kind: Telemetry</code> document (ADR-0124 D4).</td>
+<td>A bearer token, carried in <code>token:</code> rather than a header. No default.</td>
+<td><strong>The engine never reads it and never writes it into the file</strong>: the renderer emits <code>${env:...}</code> and the supervisor fills it from the <code>secretRef</code> the document names (ADR-0124 D6). An unset variable expands to the empty string, so the collector starts with an empty credential — measured: <code>splunk_hec</code> refuses, the header exporters start unauthenticated. One variable per destination kind, so two destinations never share a token by accident.</td>
+</tr>
 </tbody>
 </table></div>
 <h2 id="set-by-the-engine-itself-internal">Set by the engine itself / internal<a class="hanchor" href="#set-by-the-engine-itself-internal" aria-label="#">#</a></h2>
@@ -1273,10 +1294,10 @@ normal command behave like an internal pass.</p>
 <tbody>
 <tr>
 <td><code>DELONIX_BIN</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a> (used by <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-mcp</code>)</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-host/src/dispatch.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-host/<wbr>src/<wbr>dispatch.<wbr>rs:cli_bin</code></a> (used by <code>delonix-cri</code>, <code>delonix-mgmt</code>, <code>delonix-mcp</code>, and by <code>delonix-sdn</code> when it spawns the network holder)</td>
 <td>The <code>delonix</code> executable a server runs back for lifecycle operations.</td>
 <td>A path. Unset: the <code>delonix</code> next to the server's executable, then <code>delonix</code> on <code>PATH</code>.</td>
-<td>Set by <code>delonix serve …</code> / <code>delonix mcp</code> (<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>) to the running CLI. Setting it by hand is legitimate only when you start a server binary directly and want it to call a specific CLI. <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> also read a variable of this name to choose the binary they inspect (see <a href="build-and-test.html">Clone, build and test</a>).</td>
+<td>Set by <code>delonix serve …</code> / <code>delonix mcp</code> (<code>cmd/<wbr>serve.<wbr>rs:exec_server</code>) to the running CLI. Setting it by hand is legitimate only when you start a server binary directly and want it to call a specific CLI, <strong>or when the engine build you are testing is not named <code>delonix</code></strong>: the holder comes from <code>cli_bin</code> in that case, so without this variable it is the INSTALLED <code>delonix</code>, a different build. <code>delonix-sdn</code> warns with both paths when it substitutes (<code>infra.<wbr>rs:engine_exe_from</code>). <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/cli-tree.sh" target="_blank" rel="noopener"><code>scripts/cli-tree.sh</code></a> and <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/docs_cli_gate.py" target="_blank" rel="noopener"><code>scripts/<wbr>docs_cli_gate.<wbr>py</code></a> also read a variable of this name to choose the binary they inspect (see <a href="build-and-test.html">Clone, build and test</a>).</td>
 </tr>
 <tr>
 <td><code>DELONIX_DISPATCH_VERSION</code></td>
@@ -1315,7 +1336,7 @@ normal command behave like an internal pass.</p>
 </tr>
 <tr>
 <td><code>DELONIX_INTERNAL</code></td>
-<td>set on children by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a> (<code>start_control</code> and the other holder spawns), <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-vm/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-vm/<wbr>src/<wbr>lib.<wbr>rs:launch_vmm</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>runtime_svc/<wbr>lifecycle.<wbr>rs</code></a>, <code>spdy.rs</code>, <code>streaming.rs</code></td>
+<td>set on children by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/infra.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>infra.<wbr>rs</code></a> (<code>start_control</code> and the other holder spawns), <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-cloud-hypervisor/<wbr>src/<wbr>lib.<wbr>rs:launch_vmm</code></a>, <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-cri/<wbr>src/<wbr>runtime_svc/<wbr>lifecycle.<wbr>rs</code></a>, <code>spdy.rs</code>, <code>streaming.rs</code></td>
 <td>Marks a machine-to-machine invocation.</td>
 <td>Set to <code>1</code>.</td>
 <td><strong>No reader in the current code</strong>: the comment in <code>runtime_svc/<wbr>lifecycle.<wbr>rs:delonix</code> says it "bypasses the grouped-commands barrier", but nothing reads the variable any more. It is still written, and it appears in the environ of network processes (see the tests of <code>infra.<wbr>rs:env_names_this_root</code>).</td>
@@ -1599,7 +1620,7 @@ variable when the program runs.</p>
 </tr>
 <tr>
 <td><code>DELONIX_PROXMOX_TEST_AGENT_VMID</code></td>
-<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:o_ip_vem_do_agente_de_um_convidado_a_serio</code></a></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-proxmox/tests/live.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-proxmox/<wbr>tests/<wbr>live.<wbr>rs:the_ip_comes_from_the_agent_of_a_real_guest</code></a></td>
 <td>An existing VM, with the QEMU guest agent running, whose IP the test reads.</td>
 <td>A VM id.</td>
 <td>Skipped when unset, even with the URL set.</td>

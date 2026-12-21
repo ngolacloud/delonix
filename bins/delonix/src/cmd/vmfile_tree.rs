@@ -56,7 +56,11 @@ const PLACEHOLDER_UUID: &str = "00000000-0000-4000-8000-0000000d1e00";
 ///   the layer;
 /// - `/proc` of that pid namespace, the host's `/sys` (a sysfs of its own needs
 ///   a network namespace, and the build keeps the host's for its downloads),
-///   and a tmpfs on `/run`, which is one at boot too;
+///   and a tmpfs on `/run`, which is one at boot too, with the `/run/lock`
+///   (mode 1777) a booted system has: `/var/lock` is a link to it, and a
+///   package that ships a directory under `/var/lock` cannot be unpacked
+///   through a dangling link (carbonio-message-dispatcher-ce, measured
+///   2026-12-19);
 /// - the host's `resolv.conf` swapped in and the image's put back after, as
 ///   libguestfs does.
 /// - with a 4th argument `off`, a network namespace of its own with nothing
@@ -89,6 +93,7 @@ in_chroot() {
     mount -t proc proc "$T/proc" || exit 90
     mount --rbind /sys "$T/sys" || exit 90
     mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$T/run" || exit 90
+    mkdir -m 1777 "$T/run/lock" || exit 90
     saved=
     if [ -e "$T/etc/resolv.conf" ] || [ -L "$T/etc/resolv.conf" ]; then
       mv -f "$T/etc/resolv.conf" "$T/etc/.delonix-resolv.conf" || exit 90; saved=1
@@ -155,7 +160,7 @@ fi
 /// attributes, but not the root directory's own mode, and an unprivileged
 /// namespace cannot `mknod`: both are written with `debugfs` into the finished
 /// filesystem, and any error it reports fails the build.
-const DISK_SH: &str = r#"
+pub(super) const DISK_SH: &str = r#"
 set -eu
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
 T="$1"; O="$2"; SIZE="$3"; U="$4"; L="$5"; NODES="$6"
@@ -199,11 +204,49 @@ dd if="$part" of="$raw" bs=1M seek=$(( first * 512 )) oflag=seek_bytes conv=notr
 rm -f "$part"
 "#;
 
+/// What grub wrote inside the root filesystem of the raw firmware disk `$1`
+/// (root partition at sector `$3`), copied out into `$2` as an upper: the
+/// layer a pull applies with the boot area (ADR-0126 D2). `/boot/grub` (or
+/// `/boot/grub2`) whole, `/etc/default/grub`, `/etc/fstab` with the ESP's line,
+/// and the `/boot/efi` mount point. `debugfs` keeps each file's owner, mode
+/// and times; the directories above them get the image's own, read with
+/// `stat`. debugfs reports a failure on stderr and exits 0, so any line there
+/// but its banner fails the build.
+const BOOT_FILES_SH: &str = r#"
+set -eu
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; export PATH
+R="$1"; U="$2"; FIRST="$3"
+# debugfs reads the root partition in place (e2fsprogs' `?offset=`): no copy
+# of a partition the size of the disk.
+P="$R?offset=$(( FIRST * 512 ))"; E="$U.err"
+rm -rf "$U"; mkdir -p "$U/boot" "$U/etc/default"
+dfs() { debugfs -R "$1" "$P" 2>"$E" >"$E.out" || { cat "$E" >&2; exit 1; }
+        if grep -v '^debugfs [0-9]' "$E" | grep -q .; then cat "$E" >&2; exit 1; fi; }
+have() { debugfs -R "stat /$1" "$P" 2>/dev/null | grep -q '^Inode:'; }
+meta() {
+  dfs "stat /$1"
+  mode=$(sed -n 's/.*Mode: *\([0-7]*\).*/\1/p' "$E.out" | head -n1)
+  uid=$(sed -n 's/^User: *\([0-9]*\).*/\1/p' "$E.out" | head -n1)
+  gid=$(sed -n 's/^User: *[0-9]* *Group: *\([0-9]*\).*/\1/p' "$E.out" | head -n1)
+  [ -n "$mode" ] && [ -n "$uid" ] && [ -n "$gid" ] || { echo "cannot read /$1 in the disk" >&2; exit 1; }
+  chown "$uid:$gid" "$U/$1"; chmod "$mode" "$U/$1"
+}
+found=
+for g in boot/grub boot/grub2; do
+  if have "$g"; then dfs "rdump /$g $U/boot"; found=1; fi
+done
+[ -n "$found" ] || { echo "BOOT firmware: the disk has no /boot/grub" >&2; exit 1; }
+for f in etc/default/grub etc/fstab; do dfs "dump -p /$f $U/$f"; done
+if have boot/efi; then mkdir -p "$U/boot/efi"; meta boot/efi; fi
+for d in etc/default etc boot; do meta "$d"; done
+rm -f "$E" "$E.out"
+"#;
+
 /// What [`build_stage`] needs from the build.
 pub(super) struct TreeStage<'a> {
     pub(super) vf: &'a VmFile,
     pub(super) stage: &'a Stage,
-    pub(super) bootstrap: &'a Bootstrap,
+    pub(super) start: TreeStart<'a>,
     /// The recipe's last stage: it gets the tail ([`super::vmfile::final_stage_tail`]).
     pub(super) last: bool,
     /// Run after the stage's own lines, one cached layer each
@@ -223,6 +266,161 @@ pub(super) struct TreeStage<'a> {
     /// `vm image build --layered` (ADR-0126 D1): where the last stage's
     /// layers and v2 config are written, beside the disk.
     pub(super) layered: Option<&'a Path>,
+}
+
+/// Where a tree stage's tree starts.
+pub(super) enum TreeStart<'a> {
+    /// `FROM scratch` + `BOOTSTRAP`: the floor, from the distro's archive.
+    Bootstrap(&'a Bootstrap),
+    /// `FROM <a layered image>` under `--layered` (ADR-0126, the owner's
+    /// decision of 2026-12-18): the base's own layers, so the image this
+    /// builds publishes them under the digests the base has.
+    Base(&'a LayeredBase),
+}
+
+/// A layered image of the store a `--layered` build starts from: its layers
+/// as published (`<name>.layers/`), and what its config says about the disk.
+#[derive(Debug)]
+pub(super) struct LayeredBase {
+    pub(super) name: String,
+    pub(super) release: &'static bootstrap::Release,
+    pub(super) dir: PathBuf,
+    pub(super) layers: Vec<PackedLayer>,
+    pub(super) facts: super::vmimage_layered::BaseFacts,
+}
+
+impl TreeStage<'_> {
+    /// The last stage boots through grub: a `BOOT firmware` recipe, or a
+    /// base that does.
+    fn firmware(&self) -> bool {
+        self.last
+            && match &self.start {
+                TreeStart::Bootstrap(_) => super::vmfile::scratch_firmware(self.vf),
+                TreeStart::Base(b) => b.facts.firmware,
+            }
+    }
+
+    fn direct(&self) -> bool {
+        match &self.start {
+            TreeStart::Bootstrap(_) => self.vf.boot.as_ref().is_some_and(|b| b.direct),
+            TreeStart::Base(b) => b.facts.direct,
+        }
+    }
+
+    fn cmdline(&self) -> Option<&str> {
+        self.vf
+            .boot
+            .as_ref()
+            .and_then(|b| b.cmdline.as_deref())
+            .or(match &self.start {
+                TreeStart::Bootstrap(_) => None,
+                TreeStart::Base(b) => b.facts.cmdline.as_deref(),
+            })
+    }
+
+    /// The `SIZE` of the stage, or the base's.
+    fn size(&self) -> &str {
+        match (&self.stage.size, &self.start) {
+            (Some(s), _) => s,
+            (None, TreeStart::Base(b)) => &b.facts.size,
+            (None, TreeStart::Bootstrap(_)) => {
+                unreachable!("parse refuses FROM scratch without SIZE")
+            }
+        }
+    }
+
+    /// The filesystem UUID the tree's files name, which the finish replaces
+    /// with the new disk's: a placeholder for a bootstrapped tree, the base's
+    /// own for one built on a base.
+    fn tree_uuid(&self) -> &str {
+        match &self.start {
+            TreeStart::Bootstrap(_) => PLACEHOLDER_UUID,
+            TreeStart::Base(b) => &b.facts.fs_uuid,
+        }
+    }
+
+    fn base(&self) -> Option<&LayeredBase> {
+        match &self.start {
+            TreeStart::Base(b) => Some(b),
+            TreeStart::Bootstrap(_) => None,
+        }
+    }
+}
+
+/// The layered image whose disk is `qcow2`, when it has its layers in the
+/// store; `None` when it is a single disk. A base this engine cannot build on
+/// (a direct boot, a release it does not know, layers not whole) is refused.
+pub(super) fn layered_base(qcow2: &Path) -> Result<Option<LayeredBase>> {
+    let dir = qcow2.with_extension("layers");
+    let Ok(config) = std::fs::read(dir.join(super::vmimage::LAYERS_CONFIG)) else {
+        return Ok(None);
+    };
+    let meta: super::vmimage::VmImage =
+        serde_json::from_slice(&std::fs::read(qcow2.with_extension("json"))?)?;
+    let name = meta.name.clone();
+    let refuse = |why: String| {
+        Error::Invalid(super::po::tf(
+            "--layered cannot build on {name}: {why}",
+            &[("name", &name), ("why", &why)],
+        ))
+    };
+    let facts = super::vmimage_layered::base_facts(&config)?;
+    let index = std::fs::read(dir.join(super::vmimage::LAYERS_INDEX))?;
+    let layers: Vec<PackedLayer> =
+        serde_json::from_slice(&index).map_err(|e| refuse(e.to_string()))?;
+    let ids: Vec<&str> = layers.iter().map(|l| l.diff_id.as_str()).collect();
+    if ids
+        != facts
+            .diff_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    {
+        return Err(refuse(
+            "its layers and its config name different diff_ids".into(),
+        ));
+    }
+    for l in &layers {
+        let f = dir.join(layer_file(l));
+        if std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0) != l.size {
+            return Err(refuse(format!("the layer {} is not whole", l.digest)));
+        }
+    }
+    if facts.direct {
+        return Err(refuse(
+            "it boots directly, and a derived image is built on a base that boots from its disk"
+                .into(),
+        ));
+    }
+    // Two records name the same release: a `FROM scratch` Vmfile writes the
+    // table's own `ubuntu/24.04` in `distro`, and the golden recipe, which
+    // `vm-image.yml` publishes, writes `ubuntu` there and `24.04` beside it.
+    // Read only the first, the published bases were refused (measured
+    // 2026-12-19, the GLPI on `delonix-vm-base:ubuntu-24.04`).
+    let distro = match (meta.distro.as_deref(), meta.ubuntu_release.as_deref()) {
+        (Some(d), Some(r)) if !d.contains('/') => format!("{d}/{r}"),
+        (d, _) => d.unwrap_or_default().to_string(),
+    };
+    let release = bootstrap::RELEASES
+        .iter()
+        .find(|r| r.distro == distro)
+        .ok_or_else(|| {
+            refuse(format!(
+                "its release ({distro}) is not one this engine bootstraps"
+            ))
+        })?;
+    Ok(Some(LayeredBase {
+        name,
+        release,
+        dir,
+        layers,
+        facts,
+    }))
+}
+
+/// `<hex>.tar.gz`: the name of a layer's blob in a `.layers` directory.
+fn layer_file(p: &PackedLayer) -> String {
+    format!("{}.tar.gz", p.digest.trim_start_matches("sha256:"))
 }
 
 /// Builds a scratch stage into `t.disk`, and returns what the last stage
@@ -247,7 +445,7 @@ pub(super) fn build_stage(
         images: &images,
         use_cache: t.use_cache && runtime::is_rootless(),
         ids: Vec::new(),
-        logs: t.work_dir.join(format!("{}-tree-logs", t.label)),
+        logs: logs_dir(t.work_dir, t.label),
     };
     std::fs::create_dir_all(&run.logs)?;
     let result = run.stage(t, prog);
@@ -260,8 +458,25 @@ pub(super) fn build_stage(
     // The logs stay when a step failed: the error names the one to read.
     if result.is_ok() {
         let _ = std::fs::remove_dir_all(&run.logs);
+        if let Some(parent) = run.logs.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
     result
+}
+
+/// Where a stage's step logs go: beside the build's work directory, not in
+/// it. That directory is removed on every exit, a failed one included, so a
+/// log kept inside it was gone by the time the error naming it was read (a
+/// carbonio build, 2026-12-19).
+fn logs_dir(work_dir: &Path, label: &str) -> PathBuf {
+    let name = work_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "delonix-vmfile".to_string());
+    work_dir
+        .with_file_name(format!("{name}-logs"))
+        .join(format!("{label}-tree-logs"))
 }
 
 /// One stage's build: the directories it made, for the cleanup, and whether
@@ -279,80 +494,24 @@ impl Run<'_> {
         t: &TreeStage<'_>,
         prog: &mut super::output::Progress,
     ) -> Result<Option<slim::Footprint>> {
-        let b = t.bootstrap;
-        let family = b.release.family;
-        // The builder is pulled first: a pull draws its own lines, and they
-        // must not run under a step's live line.
-        let builder_img =
-            super::util::resolve_or_pull_platform(self.images, b.release.container, None)?;
-        let prep = bootstrap::builder_prep_script(family);
-        let builder_chain = hash_link(
-            &hash_link(&hash_link(&builder_img.id, layers::CACHE_FORMAT), FORMAT),
-            &format!("BUILDER:{prep}"),
-        );
-        let script = bootstrap::bootstrap_tree_script(b, t.stage.slim.as_ref(), PLACEHOLDER_UUID);
-        let mut chain = hash_link(&builder_chain, &format!("BOOTSTRAP:{script}"));
-        let mut tree = Layers::default();
-        let boot_label = format!("BOOTSTRAP {}", b.release.reference);
-        if !self.stack_cached(&mut tree, &chain, &boot_label, prog) {
-            // The builder is made only when the bootstrap has to run: a hit
-            // needs neither its packages nor its layer.
-            let mut builder = Layers::of_image(self.images, &builder_img)?;
-            layers::add_owners(
-                self.images,
-                &builder_img,
-                &mut builder,
-                self.use_cache,
-                &mut self.ids,
-            );
-            let prep_label = super::po::tf(
-                "preparing the builder ({image})",
-                &[("image", b.release.container)],
-            );
-            if !self.stack_cached(&mut builder, &builder_chain, &prep_label, prog) {
-                prog.step(&prep_label, "📦");
-                let log = self.log("builder");
-                self.layer(&mut builder, Some(&builder_chain), |run, step| {
-                    run.sh(
-                        &[&step.dir],
-                        &chroot_cmd(),
-                        &[&path(&step.merged()), prep, PATH_IN_BUILDER],
-                        &log,
-                    )
-                })?;
-                prog.ok();
-            }
-            prog.step(&boot_label, "🌱");
-            let log = self.log("bootstrap");
-            self.layer(&mut tree, Some(&chain), |run, step| {
-                let view = layers::prepare_new(run.images, &builder, &mut run.ids)?;
-                let in_builder = format!(
-                    "{CHROOT_SH}\nB=\"$1\"; T=\"$2\"\n\
-                     mkdir -p \"$B/mnt/delonix-target\" && mount --bind \"$T\" \"$B/mnt/delonix-target\" || exit 90\n\
-                     in_chroot \"$B\" \"$3\" \"$4\""
-                );
-                run.sh(
-                    &[&view.dir, &step.dir],
-                    &in_builder,
-                    &[&path(&view.merged()), &path(&step.merged()), &script, PATH_IN_BUILDER],
-                    &log,
-                )
-            })?;
-            prog.ok();
-        }
+        let (family, mut chain, mut tree) = match &t.start {
+            TreeStart::Bootstrap(b) => self.bootstrap(t, b, prog)?,
+            TreeStart::Base(base) => self.on_base(base, prog)?,
+        };
 
         // One layer per line of the recipe, keyed by what it runs and by the
         // bytes it copies. A password is never part of a key: the line runs
         // every time, and so does every line after it.
         let groups =
             super::vmfile::stage_op_groups(t.stage, t.context, t.built, t.work_dir, t.label)?;
-        let firmware = t.last && super::vmfile::scratch_firmware(t.vf);
+        let firmware = t.firmware();
         // grub's packages are a layer of the tree like any other line, so the
         // appliance that writes grub to the disk needs no network (P3). They go
         // after the recipe's own lines (its `REMOVE` included) and before the
         // operations handed in: the golden recipe writes the image's package
         // inventory, and grub belongs in it (measured: 215 listed of 229).
-        let grub = firmware.then(|| super::vmfile::OpGroup {
+        // A base that boots through grub brought its packages with it.
+        let grub = (firmware && t.base().is_none()).then(|| super::vmfile::OpGroup {
             label: super::po::t("BOOT firmware: grub's packages").to_string(),
             ops: vec![super::vmfile_kernel::bootloader_packages_op()],
         });
@@ -442,7 +601,14 @@ impl Run<'_> {
 
         // The tail: never cached, it is cheap and per build.
         let mut tail = Vec::new();
-        let measure = t.last && super::vmfile::final_stage_tail(t.vf, &mut tail);
+        // grub goes on the disk whenever the image boots through it: a
+        // `FROM scratch` + `BOOT firmware` recipe, or one on a firmware base.
+        let measure = t.last
+            && super::vmfile::final_stage_tail_with(
+                t.vf,
+                t.firmware().then(|| t.cmdline()),
+                &mut tail,
+            );
         // SELinux needs the relabel, and grub a disk: both are the appliance's.
         let appliance = firmware || matches!(family, Family::Dnf(_));
         let uuid = super::vmfile::new_fs_uuid()?;
@@ -459,11 +625,7 @@ impl Run<'_> {
         // runs it on the disk afterwards): the layers are published, and they
         // must say what the disk says (no build's machine-id or host keys).
         // Grub alone stays the appliance's: it writes a disk, not files.
-        let bootloader = firmware.then(|| {
-            super::vmfile_kernel::bootloader_op(
-                t.vf.boot.as_ref().and_then(|b| b.cmdline.as_deref()),
-            )
-        });
+        let bootloader = firmware.then(|| super::vmfile_kernel::bootloader_op(t.cmdline()));
         let in_tree: Vec<&CustomizeOp> = if !appliance {
             tail.iter().collect()
         } else if t.layered.is_some() {
@@ -483,7 +645,7 @@ impl Run<'_> {
                 &[
                     &path(&step.merged()),
                     &uuid,
-                    PLACEHOLDER_UUID,
+                    t.tree_uuid(),
                     if apt { "1" } else { "0" },
                     &if dracut { path(&cpio) } else { String::new() },
                 ],
@@ -492,11 +654,7 @@ impl Run<'_> {
         })?;
         prog.ok();
 
-        let size = t
-            .stage
-            .size
-            .as_deref()
-            .expect("parse refuses FROM scratch without SIZE");
+        let size = t.size();
         if let Some(out) = t.layered {
             prog.step(super::po::t("packing the layers (--layered)"), "📦");
             let config = LayeredConfig {
@@ -505,17 +663,17 @@ impl Run<'_> {
                 root_mode: mode_of(tree.top().unwrap_or(Path::new("/")))?,
                 boot: if firmware {
                     "firmware"
-                } else if t.vf.boot.as_ref().is_some_and(|b| b.direct) {
+                } else if t.direct() {
                     "direct"
                 } else {
                     "plain"
                 },
-                cmdline: t.vf.boot.as_ref().and_then(|b| b.cmdline.as_deref()),
+                cmdline: t.cmdline(),
                 family: if apt { "apt" } else { "dnf" },
                 device_nodes: apt,
                 relabel: matches!(family, Family::Dnf(_)),
             };
-            export_layers(&tree, out, &config)?;
+            export_layers(&tree, out, &config, t.base())?;
             prog.ok();
         }
 
@@ -569,10 +727,162 @@ impl Run<'_> {
             super::vmimage::run_tool("virt-customize", &argv)?;
             prog.ok();
         }
+        // grub is on the disk now: what it wrote before the root partition
+        // goes out as the boot area, and what it wrote in the root filesystem
+        // as one more layer (ADR-0126 D2, decided 2026-12-18).
+        if let (Some(out), true) = (t.layered, firmware) {
+            prog.step(super::po::t("packing the boot area (--layered)"), "📦");
+            self.export_boot(t, out)?;
+            prog.ok();
+        }
         if !measure {
             return Ok(None);
         }
         super::vmfile::measure_and_check(t.disk, t.vf.budget, t.file_kernel).map(Some)
+    }
+
+    /// The floor, from the distro's archive (`BOOTSTRAP`), cached.
+    fn bootstrap(
+        &mut self,
+        t: &TreeStage<'_>,
+        b: &Bootstrap,
+        prog: &mut super::output::Progress,
+    ) -> Result<(Family, String, Layers)> {
+        let family = b.release.family;
+        // The builder is pulled first: a pull draws its own lines, and they
+        // must not run under a step's live line.
+        let builder_img =
+            super::util::resolve_or_pull_platform(self.images, b.release.container, None)?;
+        let prep = bootstrap::builder_prep_script(family);
+        let builder_chain = hash_link(
+            &hash_link(&hash_link(&builder_img.id, layers::CACHE_FORMAT), FORMAT),
+            &format!("BUILDER:{prep}"),
+        );
+        let script = bootstrap::bootstrap_tree_script(b, t.stage.slim.as_ref(), PLACEHOLDER_UUID);
+        let chain = hash_link(&builder_chain, &format!("BOOTSTRAP:{script}"));
+        let mut tree = Layers::default();
+        let boot_label = format!("BOOTSTRAP {}", b.release.reference);
+        if !self.stack_cached(&mut tree, &chain, &boot_label, prog) {
+            // The builder is made only when the bootstrap has to run: a hit
+            // needs neither its packages nor its layer.
+            let mut builder = Layers::of_image(self.images, &builder_img)?;
+            layers::add_owners(
+                self.images,
+                &builder_img,
+                &mut builder,
+                self.use_cache,
+                &mut self.ids,
+            );
+            let prep_label = super::po::tf(
+                "preparing the builder ({image})",
+                &[("image", b.release.container)],
+            );
+            if !self.stack_cached(&mut builder, &builder_chain, &prep_label, prog) {
+                prog.step(&prep_label, "📦");
+                let log = self.log("builder");
+                self.layer(&mut builder, Some(&builder_chain), |run, step| {
+                    run.sh(
+                        &[&step.dir],
+                        &chroot_cmd(),
+                        &[&path(&step.merged()), prep, PATH_IN_BUILDER],
+                        &log,
+                    )
+                })?;
+                prog.ok();
+            }
+            prog.step(&boot_label, "🌱");
+            let log = self.log("bootstrap");
+            self.layer(&mut tree, Some(&chain), |run, step| {
+                let view = layers::prepare_new(run.images, &builder, &mut run.ids)?;
+                let in_builder = format!(
+                    "{CHROOT_SH}\nB=\"$1\"; T=\"$2\"\n\
+                     mkdir -p \"$B/mnt/delonix-target\" && mount --bind \"$T\" \"$B/mnt/delonix-target\" || exit 90\n\
+                     in_chroot \"$B\" \"$3\" \"$4\""
+                );
+                run.sh(
+                    &[&view.dir, &step.dir],
+                    &in_builder,
+                    &[&path(&view.merged()), &path(&step.merged()), &script, PATH_IN_BUILDER],
+                    &log,
+                )
+            })?;
+            prog.ok();
+        }
+
+        Ok((family, chain, tree))
+    }
+
+    /// The base's layers, applied once into a cache entry keyed by their
+    /// `diff_id`s: the tree the stage's lines run on. At export they are the
+    /// base's own blobs, not this entry packed again.
+    fn on_base(
+        &mut self,
+        base: &LayeredBase,
+        prog: &mut super::output::Progress,
+    ) -> Result<(Family, String, Layers)> {
+        let chain = hash_link(
+            &hash_link(&hash_link(layers::CACHE_FORMAT, FORMAT), "BASE"),
+            &base.facts.diff_ids.join("\n"),
+        );
+        let mut tree = Layers::default();
+        let label = super::po::tf(
+            "FROM {name}: its {n} layers",
+            &[("name", &base.name), ("n", &base.layers.len().to_string())],
+        );
+        if !self.stack_cached(&mut tree, &chain, &label, prog) {
+            prog.step(&label, "🧱");
+            let pairs: Vec<(PathBuf, String)> = base
+                .layers
+                .iter()
+                .map(|l| (base.dir.join(layer_file(l)), l.diff_id.clone()))
+                .collect();
+            self.layer(&mut tree, Some(&chain), |_, step| {
+                apply_layers(&step.upper(), &pairs)
+            })?;
+            prog.ok();
+        }
+        Ok((base.release.family, chain, tree))
+    }
+
+    /// The boot area and grub's layer of a layered `BOOT firmware` build, out
+    /// of its finished disk into `out`, beside the layers.
+    fn export_boot(&mut self, t: &TreeStage<'_>, out: &Path) -> Result<()> {
+        let dir = t.work_dir.join(format!("{}-boot", t.label));
+        std::fs::create_dir_all(&dir)?;
+        let raw = dir.join("disk.raw");
+        let done = (|| -> Result<()> {
+            super::vmimage::run_tool(
+                "qemu-img",
+                &["convert", "-O", "raw", &path(t.disk), &path(&raw)],
+            )?;
+            let area =
+                super::vmimage_bootarea::export(&raw, &out.join(super::vmimage_bootarea::FILE))?;
+            let upper = dir.join("upper");
+            let log = self.log("boot-files");
+            self.sh(
+                &[],
+                BOOT_FILES_SH,
+                &[
+                    &path(&raw),
+                    &path(&upper),
+                    &super::vmimage_bootarea::END_SECTOR.to_string(),
+                ],
+                &log,
+            )?;
+            let _ = std::fs::remove_file(&raw);
+            let tmp = out.join(".packing.tar.gz");
+            let packed = layers::pack_upper(&upper, &tmp)?;
+            std::fs::rename(
+                &tmp,
+                out.join(format!(
+                    "{}.tar.gz",
+                    packed.digest.trim_start_matches("sha256:")
+                )),
+            )?;
+            append_boot(out, &packed, &area)
+        })();
+        layers::remove_dir(&dir);
+        done
     }
 
     /// Stacks the cache entry of `key` when there is one, with its line of
@@ -773,8 +1083,25 @@ impl LayeredConfig<'_> {
 /// ([`layers::entry_layer`]); its blob is linked here, not copied. A layer
 /// with no entry (the per-build finish, a step after a password) is packed
 /// here, now, because its directory goes with the build.
-fn export_layers(tree: &Layers, out: &Path, config: &LayeredConfig<'_>) -> Result<()> {
-    export_layers_with(tree, out, config, layers::entry_layer, layers::pack_upper)
+///
+/// On a base (`FROM <layered image>`), the bottom of the tree is the base's
+/// layers applied into one entry: what goes out for it is the base's own
+/// blobs, linked from its `.layers` directory with the digests the base was
+/// published under, so the registry and every store hold them once.
+fn export_layers(
+    tree: &Layers,
+    out: &Path,
+    config: &LayeredConfig<'_>,
+    base: Option<&LayeredBase>,
+) -> Result<()> {
+    export_layers_with(
+        tree,
+        out,
+        config,
+        base,
+        layers::entry_layer,
+        layers::pack_upper,
+    )
 }
 
 type PackedLayer = delonix_oci::upper_layer::PackedLayer;
@@ -786,13 +1113,23 @@ fn export_layers_with(
     tree: &Layers,
     out: &Path,
     config: &LayeredConfig<'_>,
+    base: Option<&LayeredBase>,
     entry_layer: impl Fn(&Path) -> Result<(PathBuf, PackedLayer)>,
     pack_upper: impl Fn(&Path, &Path) -> Result<PackedLayer>,
 ) -> Result<()> {
     std::fs::create_dir_all(out)?;
-    let name = |p: &PackedLayer| format!("{}.tar.gz", p.digest.trim_start_matches("sha256:"));
+    let name = layer_file;
     let mut packed = Vec::new();
-    for dir in tree.dirs().iter().rev() {
+    if let Some(b) = base {
+        for l in &b.layers {
+            let dst = out.join(name(l));
+            if !dst.exists() && std::fs::hard_link(b.dir.join(name(l)), &dst).is_err() {
+                std::fs::copy(b.dir.join(name(l)), &dst)?;
+            }
+            packed.push(l.clone());
+        }
+    }
+    for dir in tree.dirs().iter().rev().skip(usize::from(base.is_some())) {
         let p = if layers::is_entry_diff(dir) {
             let (blob, p) = entry_layer(dir)?;
             let dst = out.join(name(&p));
@@ -852,6 +1189,10 @@ pub(super) struct PulledTree<'a> {
     pub(super) device_nodes: bool,
     /// The rpm family's SELinux relabel.
     pub(super) relabel: bool,
+    /// `BOOT firmware`'s boot area, written into the disk instead of running
+    /// grub ([`super::vmimage_bootarea`]). Without one (an image published
+    /// before it existed), the appliance writes grub as the build does.
+    pub(super) boot_area: Option<&'a Path>,
 }
 
 pub(super) fn pulled_tree_to_disk(
@@ -886,6 +1227,9 @@ pub(super) fn pulled_tree_to_disk(
         let tail = lines[lines.len().saturating_sub(30)..].join("\n");
         Error::Invalid(format!("{e}\n{tail}"))
     })?;
+    if let Some(area) = p.boot_area {
+        super::vmimage_bootarea::write(area, &out.join("disk.raw"))?;
+    }
     super::vmimage::run_tool(
         "qemu-img",
         &[
@@ -898,14 +1242,15 @@ pub(super) fn pulled_tree_to_disk(
     )?;
     let _ = std::fs::remove_dir_all(&out);
     prog.ok();
-    if !(p.firmware || p.relabel) {
+    let grub = p.firmware && p.boot_area.is_none();
+    if !(grub || p.relabel) {
         return Ok(());
     }
     // As the build's appliance: grub, then `/etc/machine-id` back the way the
     // tree has it (virt-customize writes one first), and the relabel
     // [`super::vmimage::customize_args`] adds last. Never the network.
     let mut tail: Vec<CustomizeOp> = Vec::new();
-    if p.firmware {
+    if grub {
         tail.push(super::vmfile_kernel::bootloader_op(p.cmdline));
     }
     let mut flat = Layers::default();
@@ -923,6 +1268,31 @@ pub(super) fn pulled_tree_to_disk(
     );
     super::vmimage::run_tool("virt-customize", &argv)?;
     prog.ok();
+    Ok(())
+}
+
+/// Puts grub's layer on top of the exported ones and names the boot area in
+/// the v2 config ([`export_layers`] wrote both before the disk existed).
+fn append_boot(
+    out: &Path,
+    packed: &PackedLayer,
+    area: &super::vmimage_bootarea::BootArea,
+) -> Result<()> {
+    let inv = |e: serde_json::Error| Error::Invalid(e.to_string());
+    let index_path = out.join(super::vmimage::LAYERS_INDEX);
+    let config_path = out.join(super::vmimage::LAYERS_CONFIG);
+    let mut index: Vec<PackedLayer> =
+        serde_json::from_slice(&std::fs::read(&index_path)?).map_err(inv)?;
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&config_path)?).map_err(inv)?;
+    index.push(packed.clone());
+    config["rootfs"]["diff_ids"]
+        .as_array_mut()
+        .ok_or_else(|| Error::Invalid("the v2 config has no rootfs.diff_ids".into()))?
+        .push(serde_json::Value::String(packed.diff_id.clone()));
+    config["delonix"]["boot_area"] = serde_json::to_value(area).map_err(inv)?;
+    std::fs::write(&config_path, serde_json::to_vec(&config).map_err(inv)?)?;
+    std::fs::write(&index_path, serde_json::to_vec_pretty(&index).map_err(inv)?)?;
     Ok(())
 }
 
@@ -1121,6 +1491,60 @@ fn dracut_devnodes_cpio() -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// The build's `/run` has the `/run/lock` a booted system has, made right
+    /// after the tmpfs that would hide it and before the command runs: the
+    /// image's `/var/lock` points at it, and carbonio-message-dispatcher-ce,
+    /// which ships `/var/lock/carbonio/…`, failed to unpack through the
+    /// dangling link (2026-12-19).
+    #[test]
+    fn the_build_chroot_has_a_run_lock_like_a_booted_system() {
+        let lines: Vec<&str> = CHROOT_SH.lines().map(str::trim).collect();
+        let at = |needle: &str| {
+            lines
+                .iter()
+                .position(|l| l.starts_with(needle))
+                .unwrap_or_else(|| panic!("CHROOT_SH has no line starting {needle:?}"))
+        };
+        let run = at("mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs \"$T/run\"");
+        let lock = at("mkdir -m 1777 \"$T/run/lock\" || exit 90");
+        let cmd = at("env -i PATH=\"$P\"");
+        assert_eq!(
+            lock,
+            run + 1,
+            "/run/lock is made right after /run is mounted"
+        );
+        assert!(lock < cmd, "/run/lock exists before the command runs");
+    }
+
+    /// A failed step's log outlives the build's work directory, which goes
+    /// on every exit; on success the stage's logs and their empty parent go.
+    #[test]
+    fn a_failed_steps_log_outlives_the_work_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("delonix-vmfile-42");
+        let logs = logs_dir(&work, "stage-1");
+        assert_eq!(
+            logs,
+            tmp.path()
+                .join("delonix-vmfile-42-logs")
+                .join("stage-1-tree-logs")
+        );
+        assert!(
+            !logs.starts_with(&work),
+            "{} is inside {}",
+            logs.display(),
+            work.display()
+        );
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("step-6.log"), "dpkg: error").unwrap();
+        std::fs::remove_dir_all(&work).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(logs.join("step-6.log")).unwrap(),
+            "dpkg: error"
+        );
+    }
+
     /// The config names the same device nodes the disk gets: a pull that
     /// wrote others would make a different disk from the same layers.
     #[test]
@@ -1224,7 +1648,7 @@ mod tests {
             let p = delonix_oci::upper_layer::pack_upper(d, &blob)?;
             Ok((blob, p))
         };
-        export_layers_with(&tree, &out, &c, entry_layer, pack).unwrap();
+        export_layers_with(&tree, &out, &c, None, entry_layer, pack).unwrap();
         assert_eq!(packs.get(), 1, "only the step's own upper is packed here");
         let index: Vec<delonix_oci::upper_layer::PackedLayer> = serde_json::from_slice(
             &std::fs::read(out.join(super::super::vmimage::LAYERS_INDEX)).unwrap(),
@@ -1257,6 +1681,184 @@ mod tests {
         )
         .unwrap();
         assert_eq!(cfg["rootfs"]["diff_ids"][0], index[0].diff_id.as_str());
+    }
+
+    /// A base's `.layers` directory as a pull or a `--layered` build leaves
+    /// it: one packed layer, its index and its v2 config, and the image's
+    /// record beside the disk.
+    fn base_in_store(dir: &Path, boot: &str, distro: Option<&str>) -> PathBuf {
+        let upper = dir.join("upper");
+        std::fs::create_dir_all(upper.join("etc")).unwrap();
+        std::fs::write(upper.join("etc/os-release"), b"ID=ubuntu").unwrap();
+        let layers = dir.join("base.layers");
+        std::fs::create_dir_all(&layers).unwrap();
+        let tmp = layers.join(".p.tar.gz");
+        let p = delonix_oci::upper_layer::pack_upper(&upper, &tmp).unwrap();
+        std::fs::rename(&tmp, layers.join(layer_file(&p))).unwrap();
+        std::fs::write(
+            layers.join(super::super::vmimage::LAYERS_INDEX),
+            serde_json::to_vec(&[&p]).unwrap(),
+        )
+        .unwrap();
+        let config = LayeredConfig {
+            size: "10G",
+            fs_uuid: "0f0e0d0c-0b0a-4900-8000-000000000001",
+            root_mode: 0o755,
+            boot,
+            cmdline: Some("quiet"),
+            family: "apt",
+            device_nodes: true,
+            relabel: false,
+        }
+        .json(std::slice::from_ref(&p.diff_id));
+        std::fs::write(
+            layers.join(super::super::vmimage::LAYERS_CONFIG),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        let qcow2 = dir.join("base.qcow2");
+        std::fs::write(&qcow2, b"disk").unwrap();
+        let mut meta = serde_json::json!({
+            "name": "delonix-vm-base:ubuntu-24.04",
+            "tag": "t",
+            "digest": "d",
+            "size": 4,
+            "created_unix": 0,
+        });
+        if let Some(d) = distro {
+            meta["distro"] = serde_json::json!(d);
+        }
+        std::fs::write(dir.join("base.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+        qcow2
+    }
+
+    /// What a derived image takes from its base: the layers as published,
+    /// the release its distro names, and its disk's facts. A single disk is
+    /// no layered base; a base that boots directly, one of a release this
+    /// engine does not know, and one whose layers are not whole are refused.
+    #[test]
+    fn a_layered_base_is_read_from_the_store_and_refused_when_unfit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let qcow2 = base_in_store(tmp.path(), "firmware", Some("ubuntu/24.04"));
+        let b = layered_base(&qcow2).unwrap().unwrap();
+        assert_eq!(b.name, "delonix-vm-base:ubuntu-24.04");
+        assert_eq!(b.release.reference, "ubuntu:24.04");
+        assert_eq!(b.layers.len(), 1);
+        assert!(b.facts.firmware && !b.facts.direct);
+        assert_eq!(b.facts.size, "10G");
+        assert_eq!(b.facts.cmdline.as_deref(), Some("quiet"));
+
+        let single = tempfile::tempdir().unwrap();
+        let disk = single.path().join("only.qcow2");
+        std::fs::write(&disk, b"disk").unwrap();
+        assert!(layered_base(&disk).unwrap().is_none(), "a single disk");
+
+        let direct = tempfile::tempdir().unwrap();
+        let e = layered_base(&base_in_store(
+            direct.path(),
+            "direct",
+            Some("ubuntu/24.04"),
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("boots directly"), "{e}");
+
+        let unknown = tempfile::tempdir().unwrap();
+        let e = layered_base(&base_in_store(
+            unknown.path(),
+            "firmware",
+            Some("arch/rolling"),
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("arch/rolling"), "{e}");
+
+        // The golden recipe's record: `ubuntu`, and the release beside it.
+        // Without the release it names none, and is refused.
+        let golden = tempfile::tempdir().unwrap();
+        let q = base_in_store(golden.path(), "firmware", Some("ubuntu"));
+        let meta = q.with_extension("json");
+        let mut m: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+        let e = layered_base(&q).unwrap_err().to_string();
+        assert!(e.contains("(ubuntu)"), "{e}");
+        m["ubuntu_release"] = serde_json::json!("24.04");
+        std::fs::write(&meta, serde_json::to_vec(&m).unwrap()).unwrap();
+        let b = layered_base(&q).unwrap().unwrap();
+        assert_eq!(b.release.reference, "ubuntu:24.04");
+
+        let cut = tempfile::tempdir().unwrap();
+        let q = base_in_store(cut.path(), "firmware", Some("ubuntu/24.04"));
+        let blob = std::fs::read_dir(q.with_extension("layers"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.to_string_lossy().ends_with(".tar.gz"))
+            .unwrap();
+        std::fs::write(&blob, b"short").unwrap();
+        let e = layered_base(&q).unwrap_err().to_string();
+        assert!(e.contains("not whole"), "{e}");
+    }
+
+    /// On a base, the bottom of the tree goes out as the base's own blobs,
+    /// under the digests it was published with, and is not packed again: the
+    /// image publishes the base's layers and then its own.
+    #[test]
+    fn a_derived_image_exports_the_bases_layers_as_they_are_then_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let qcow2 = base_in_store(tmp.path(), "firmware", Some("ubuntu/24.04"));
+        let base = layered_base(&qcow2).unwrap().unwrap();
+        // The base applied into a cache entry, and a step of the derived
+        // recipe on top.
+        let entry = tmp.path().join("cache").join("base");
+        let applied = entry.join("diff");
+        std::fs::create_dir_all(applied.join("etc")).unwrap();
+        std::fs::write(applied.join("etc/os-release"), b"ID=ubuntu").unwrap();
+        std::fs::write(entry.join("committed"), b"").unwrap();
+        let top = tmp.path().join("step").join("upper");
+        std::fs::create_dir_all(top.join("srv")).unwrap();
+        std::fs::write(top.join("srv/app"), b"glpi").unwrap();
+        let mut tree = Layers::default();
+        tree.push(applied);
+        tree.push(top);
+        let out = tmp.path().join("out");
+        let c = LayeredConfig {
+            size: "20G",
+            fs_uuid: "u",
+            root_mode: 0o755,
+            boot: "firmware",
+            cmdline: None,
+            family: "apt",
+            device_nodes: true,
+            relabel: false,
+        };
+        let entry_layer = |_: &Path| -> Result<(PathBuf, PackedLayer)> {
+            panic!("the base's entry is not packed again")
+        };
+        let pack = |u: &Path, o: &Path| -> Result<PackedLayer> {
+            delonix_oci::upper_layer::pack_upper(u, o).map_err(Into::into)
+        };
+        export_layers_with(&tree, &out, &c, Some(&base), entry_layer, pack).unwrap();
+        let index: Vec<PackedLayer> = serde_json::from_slice(
+            &std::fs::read(out.join(super::super::vmimage::LAYERS_INDEX)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(index.len(), 2);
+        assert_eq!(index[0], base.layers[0], "the base's layer, as published");
+        assert_eq!(
+            std::fs::read(out.join(layer_file(&index[0]))).unwrap(),
+            std::fs::read(base.dir.join(layer_file(&base.layers[0]))).unwrap()
+        );
+        assert_ne!(index[1].digest, index[0].digest);
+        let cfg: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(out.join(super::super::vmimage::LAYERS_CONFIG)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            cfg["rootfs"]["diff_ids"][0],
+            base.facts.diff_ids[0].as_str()
+        );
+        assert_eq!(cfg["rootfs"]["diff_ids"][1], index[1].diff_id.as_str());
     }
 
     /// The machine-id goes back the way the tree left it: the highest layer

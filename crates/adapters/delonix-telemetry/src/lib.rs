@@ -5,6 +5,8 @@
 //! must not carry a runtime or an exporter: every crate that needed a `Container`
 //! type was compiling an OTLP client with it.
 
+#![forbid(unsafe_code)]
+
 pub mod metrics;
 pub mod telemetry;
 pub mod workload;

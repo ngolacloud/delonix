@@ -617,6 +617,25 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 <p><strong>它对你的要求。</strong> 一个新的 provider，要以一个端口的实现的形式进入。一个新 crate
 要在同一个提交里同时进入 <code>LAYERS</code> 表和它所在那个层的目录，并且只能沿着允许的方向去依赖。
 见<a href="architecture.html#layers-and-the-allowed-direction">架构</a>。</p>
+<h3 id="interoperable-and-portable">可互操作与可移植<a class="hanchor" href="#interoperable-and-portable" aria-label="#">#</a></h3>
+<p><strong>一般而言。</strong> 为一个引擎描述的负载可以由另一个引擎运行，为这个生态构建的工具也能驱动
+本引擎，因为双方说的是一份谁都不拥有的规范。可移植性是同一个承诺在时间和硬件上的延伸：
+今天构建出来的制品，在另一台主机、另一个内核、另一个虚拟机监控程序上依然能跑。</p>
+<p><strong>在 Delonix 中。</strong> 引擎实现的是它没有编写的规范，并且用<strong>上游</strong>的测试套件而不是自家的
+套件来衡量自己的符合性：cri-tools 的 <code>critest</code> v1.36.0 产出了
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/cri-conformance.md" target="_blank" rel="noopener">CRI 符合性</a>里的那些数字，可用 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/critest.sh" target="_blank" rel="noopener"><code>scripts/critest.sh</code></a> 复现。镜像是
+OCI（<a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-oci" target="_blank" rel="noopener"><code>crates/adapters/delonix-oci</code></a>）；节点契约生成 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/api/openapi.yaml" target="_blank" rel="noopener"><code>docs/api/openapi.yaml</code></a>，而绝不是反过来
+（<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/contract_gate.py" target="_blank" rel="noopener"><code>scripts/contract_gate.py</code></a>）；<code>kind: Pod</code> 和 <code>kind: Volume</code> 会翻译成 Kubernetes 对象
+（ADR-0123，<strong>已接受</strong>）。底层基质的可移植性正是 <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers" target="_blank" rel="noopener"><code>crates/providers/</code></a> 的用处 —— 共十一个，
+从 <code>delonix-provider-libvirt</code>、<code>delonix-provider-cloud-hypervisor</code> 到 macOS 上的
+<code>delonix-provider-vz</code>（<a href="https://github.com/ngolacloud/delonix/blob/main/docs/macos.md" target="_blank" rel="noopener">macos.md</a>）—— 都通过同一组端口抵达。而这个说法靠的是
+一道门禁、不是靠善意：<a href="https://github.com/ngolacloud/delonix/blob/main/docs/compatibility.md" target="_blank" rel="noopener">compatibility.md</a> 是由
+<code>scripts/gen_compatibility.py --check</code> 从 <code>tests/interop/results/*.jsonl</code> <strong>生成</strong>的，手工改动、
+过期的矩阵，以及任何在没有工具版本和树内存在的证据制品的情况下声称“兼容”的单元格，都会让它
+失败。另见 <a href="https://github.com/ngolacloud/delonix/blob/main/docs/network-compatibility.md" target="_blank" rel="noopener">network-compatibility.md</a>。</p>
+<p><strong>它对你的要求。</strong> 永远不要手写一条兼容性声明 —— 记录下那次运行，让矩阵由它生成。当你改动
+一条由外部规范定义的路径时，去读那份规范，而不是我们对它的实现。还有，凡是没有测量过的地方，
+就让 <code>not verified</code> 留在那里：那是一句真话，换成一句声称则不是。</p>
 <h3 id="disposable-and-idempotent">可弃与幂等<a class="hanchor" href="#disposable-and-idempotent" aria-label="#">#</a></h3>
 <p><strong>一般而言。</strong> 任何进程都能被快速、安全地停止再启动，重复一次操作不会让情况变得更糟。
 正是这一点，让一个调度器能够在没有人介入的情况下，移动、重启或替换工作负载。</p>
@@ -656,6 +675,21 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 <p><strong>它对你的要求。</strong> 在新增一个长生命周期的进程之前，先检查一个 systemd unit、一个
 定时器、socket 激活，或者一个按工作负载的 supervisor 能否解决问题。如果都不行，
 先写 ADR。见<a href="cloud-native-primer.html#410-daemonless-in-one-paragraph">云原生入门</a>。</p>
+<h3 id="performance-and-operational-efficiency">性能与运维效率<a class="hanchor" href="#performance-and-operational-efficiency" aria-label="#">#</a></h3>
+<p><strong>一般而言。</strong> 引擎自身的开销，与负载所要求的开销是两回事：一条命令要花多久、什么都没发生时
+一个节点在消耗什么、以及主机还剩下多少留给运维人员真正要跑的工作。</p>
+<p><strong>在 Delonix 中。</strong> 有三件事在支撑它。<strong>无守护进程</strong>（见上）让空闲开销是零进程、零常驻内存 ——
+两条命令之间没有什么要付的。那些数字是<strong>测量出来的，不是声称出来的</strong>：
+<a href="https://github.com/ngolacloud/delonix/blob/main/docs/measured-comparison.md" target="_blank" rel="noopener">measured-comparison.md</a> 在同一天、同一台机器上，把每一行都在
+Docker、Podman 和 Delonix 上跑过，并且保留了 Delonix 表现<strong>更差</strong>的那些行。而且回归不会悄悄
+混进来：<code>scripts/bench.sh --json --runs 10</code> 喂给 <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/bench_gate.py" target="_blank" rel="noopener"><code>scripts/bench_gate.py</code></a>，后者把中位数与
+<a class="src" href="https://github.com/ngolacloud/delonix/blob/main/scripts/bench_baseline.json" target="_blank" rel="noopener"><code>scripts/bench_baseline.json</code></a> 里那台机器的条目作比较，并且是为了把真正的回归与基准测试自身的
+噪声区分开而写的 —— 它既读中位数也读离散度，并且在主机负载高过阈值时<strong>拒绝裁定</strong>，而不是把一次
+慢的运行报成回归。</p>
+<p><strong>它对你的要求。</strong> 如果你改动了热路径上的东西，就跑一次基准，并且先读离散度、再读中位数。
+不要为了把红色的门禁变绿而去挪阈值：一道会被自身噪声触发的门禁，一周之内就会被静音，那比
+从来没有过它更糟。还有，如果你是以抬高引擎自身的开销去换取别的东西，就在 ADR 里讲明 ——
+这笔交换是一个决定，不是一个细节。</p>
 <h2 id="the-twelve-factor-lens-from-the-provider-side">十二要素这面透镜，从供应商的角度看<a class="hanchor" href="#the-twelve-factor-lens-from-the-provider-side" aria-label="#">#</a></h2>
 <p>十二要素应用（<a href="https://12factor.net/">12factor.net</a>）是写给应用开发者看的。而一个引擎
 站在另一侧：它必须<em>提供</em>让一个工作负载能够遵循每一条要素的机制。有些要素根本不归引擎管，
@@ -766,9 +800,11 @@ adapters、providers、interfaces 和 binaries，目录本身就是这个层（<
 <li><a href="#observable-through-open-standards">通过开放标准实现可观测</a></li>
 <li><a href="#immutable-artefacts">不可变制品</a></li>
 <li><a href="#loosely-coupled-ports-and-adapters">松耦合：端口与适配器</a></li>
+<li><a href="#interoperable-and-portable">可互操作与可移植</a></li>
 <li><a href="#disposable-and-idempotent">可弃与幂等</a></li>
 <li><a href="#secure-by-default-rootless-first-least-privilege">默认安全：无根优先、最小权限</a></li>
 <li><a href="#daemonless">无守护进程</a></li>
+<li><a href="#performance-and-operational-efficiency">性能与运维效率</a></li>
 </ul>
 </li>
 <li><a href="#the-twelve-factor-lens-from-the-provider-side">十二要素这面透镜，从供应商的角度看</a></li>

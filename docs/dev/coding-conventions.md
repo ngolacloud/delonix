@@ -37,7 +37,7 @@ what each crate holds in [Crates](crates.md), the Rust idioms in
 | **`[workspace.lints]`** | The root `Cargo.toml` declares exactly one workspace lint: `[workspace.lints.clippy] undocumented_unsafe_blocks = "deny"`. Every member manifest has `[lints] workspace = true`. | **Enforced (gate)**: clippy. **Decided**: ADR-0040 ("`[workspace.lints]` (`undocumented_unsafe_blocks = deny`)"), Accepted. |
 | **cargo-deny** | RUSTSEC advisories and yanked crates, permissive licences only (no GPL/AGPL), crates.io as the only registry, no git sources. The `[bans]` section of `deny.toml` (duplicate versions and wildcards, set to warn) is **not** evaluated in CI. | **Enforced (gate)**: CI job `deny` runs `check advisories licenses sources` with `deny.toml`. **Convention (observed)**: every ignored advisory in `deny.toml` carries a comment with its reason — no gate checks that the comment exists. |
 | **`scripts/lang_ratchet.py`** | Portuguese in identifiers, comments and user-facing strings (LANG-01, see [§2](#2-language-of-the-code)). | **Enforced (gate)**: CI job `lang`, baseline in `scripts/lang_baseline.json`. |
-| **`scripts/arch_fitness.py`** | Layer direction, crate directory = layer, versions only in the root, consumer names, and the debt ratchets listed in [Architecture](architecture.md#layers-and-the-allowed-direction) (see [§4](#4-structure-where-code-goes) and [§5](#5-internal-api-and-boundaries)). | **Enforced (gate)**: CI job `arch`, baseline in `scripts/arch_baseline.json`. |
+| **`scripts/arch_fitness.py`** | Layer direction, crate directory = layer, versions only in the root, consumer names, `#![forbid(unsafe_code)]` in every crate with no `unsafe` ([§7](#7-unsafe-syscalls-and-processes)), and the debt ratchets listed in [Architecture](architecture.md#layers-and-the-allowed-direction) (see [§4](#4-structure-where-code-goes) and [§5](#5-internal-api-and-boundaries)). | **Enforced (gate)**: CI job `arch`, baseline in `scripts/arch_baseline.json`. |
 | **`scripts/contract_gate.py`** | The node contract under `proto/delonix/node/v1` (see [§5.4](#54-the-node-contract)). | **Enforced (gate)**: CI job `contract`. |
 
 Keep one mechanic in mind for **ratchets** (`lang_ratchet.py` and the `arch_fitness.py`
@@ -576,6 +576,13 @@ doesn't support.
   The comment has to state the invariant that makes the call sound. "same" is acceptable only
   directly after an identical, justified call (as in `delonix-linux/src/lib.rs` right after the
   first `_exit(126)`).
+- **A crate with no `unsafe` forbids it at its root:** `#![forbid(unsafe_code)]` in its `lib.rs` /
+  `main.rs`. `forbid` is the one level a module cannot lower with an `allow`, so the first
+  `unsafe` block can only enter through a reviewed edit of the root. A crate that needs `unsafe`
+  does not declare it; a crate that loses its last `unsafe` block must add it. **Enforced
+  (gate)**: `scripts/arch_fitness.py` `missing_unsafe_forbid()` (CI job `arch`); it reads the
+  code under `src/`, so "unsafe" in a comment or a string does not exempt a crate, and an
+  `unsafe` block under `tests/` does not either.
 - **No raw `clone()`/`fork()` in a multi-threaded process** (the tokio servers, the Docker API
   shim). `clone` doesn't run `pthread_atfork` handlers, so the child can deadlock on the malloc lock.
   Re-execute a typed spec instead, handed over through a `0600`/`O_EXCL` file rather than argv.

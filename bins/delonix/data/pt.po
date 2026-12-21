@@ -1313,9 +1313,6 @@ msgstr "conflist hex inválida"
 msgid "invalid vni: {vni}"
 msgstr "vni inválido: {vni}"
 
-msgid "the default ingress bridge cannot be removed"
-msgstr "a bridge default do ingress não se remove"
-
 msgid "empty allowlist or no valid CIDRs"
 msgstr "allowlist vazia ou sem CIDRs válidos"
 
@@ -2107,9 +2104,6 @@ msgstr "Aplica os documentos kind: Secret de um manifesto (declarativo — cria 
 msgid "Initialize a project with the cluster manifests (kind/vm/ssh) — files ALREADY FILLED IN (images included), ready to use without editing anything."
 msgstr "Inicializa um projecto com os manifestos de cluster (kind/vm/ssh) — ficheiros JÁ PREENCHIDOS (imagens incluídas), prontos a usar sem editar nada."
 
-msgid "Project directory (default: the current one)."
-msgstr "Directório do projecto (default: o actual)."
-
 msgid "Project name (default: the directory name)."
 msgstr "Nome do projecto (default: o nome do directório)."
 
@@ -2316,6 +2310,15 @@ msgstr "Portas a tentar, separadas por vírgulas."
 
 msgid "Per-port connect timeout."
 msgstr "Tempo-limite de ligação, por porta."
+
+msgid "(internal) HTTP GET a URL and print the status line and the body. NOT for manual use — `telemetry probe` launches it inside the collector's netns, the only place the destination's own name resolves."
+msgstr "(interno) Faz um GET HTTP a um URL e imprime a linha de estado e o corpo. NÃO é para uso manual — o `telemetry probe` lança-o dentro do netns do colector, o único lugar onde o nome do próprio destino é resolvido."
+
+msgid "The URL to GET."
+msgstr "O URL a que fazer GET."
+
+msgid "Request timeout."
+msgstr "Tempo-limite do pedido."
 
 msgid "(internal) The embedded L7 reverse-proxy that serves the `kind: HTTPRoute`. NOT for manual use — `stack apply` launches it inside the holder's netns (see `cmd::httproute`/`cmd::ingress_proxy`)."
 msgstr "(interno) O reverse-proxy L7 embutido que serve os `kind: HTTPRoute`. NÃO é para uso manual — o `stack apply` lança-o dentro do netns do holder (ver `cmd::httproute`/`cmd::ingress_proxy`)."
@@ -3100,9 +3103,6 @@ msgstr "httproute: AVISO — mudança de listeners ({prev} → {now}) NÃO tem e
 msgid "httproute: proxy #{pid} reloaded (SIGHUP)"
 msgstr "httproute: proxy #{pid} recarregado (SIGHUP)"
 
-msgid "ingress holder is down"
-msgstr "ingress holder em baixo"
-
 msgid "the proxy crashed right at startup (port taken?) — see {log}"
 msgstr "o proxy caiu logo ao arrancar (porta ocupada?) — ver {log}"
 
@@ -3174,9 +3174,6 @@ msgstr "kubeconfig sem users"
 
 msgid "export the kubeconfig"
 msgstr "exportar o kubeconfig"
-
-msgid "unknown"
-msgstr "desconhecida"
 
 msgid "synced from {src}"
 msgstr "sincronizada de {src}"
@@ -4585,9 +4582,6 @@ msgstr "não há VMfile em {path} — corre `delonix vm init` para criar um"
 msgid "FROM {name}: no such local VM image, and it is not a URL nor a known cloud image (ubuntu:/debian:/rocky:) — see `delonix vm image ls`"
 msgstr "FROM {name}: não há imagem VM local com esse nome, e não é um URL nem uma cloud image conhecida (ubuntu:/debian:/rocky:) — ver `delonix vm image ls`"
 
-msgid "downloading {url}..."
-msgstr "a descarregar {url}..."
-
 msgid "checksum verified against <url>.sha256"
 msgstr "checksum verificado contra o <url>.sha256"
 
@@ -4951,9 +4945,6 @@ msgstr "a imagem VM '{tag}' já existe — passa --force para a substituir"
 msgid "`import` is only for VM images — use `delonix image --vm import` (for a container image tarball, use `delonix image load`)"
 msgstr "`import` é só para imagens VM — usa `delonix image --vm import` (para um tarball de imagem de container, usa `delonix image load`)"
 
-msgid "yes"
-msgstr "sim"
-
 msgid "no (appliance — configure it on first boot)"
 msgstr "não (appliance — configura-o no primeiro arranque)"
 
@@ -5131,9 +5122,6 @@ msgstr ""
 
 # help do grupo `container` — 27 subcomandos que ficavam em EN sob `--l18n=pt`
 # (o grupo do dia a dia, e o maior bloco dos 97 medidos)
-
-msgid "Containers: run/ps/stop/rm/exec/logs/update/describe."
-msgstr "Containers: run/ps/stop/rm/exec/logs/update/describe."
 
 msgid "Initialize a project with a Delonixfile + manifest — files ALREADY FILLED IN (images included), ready to use without editing anything."
 msgstr "Inicia um projecto com um Delonixfile + manifesto — ficheiros JÁ PREENCHIDOS (imagens incluídas), prontos a usar sem editar nada."
@@ -5884,9 +5872,6 @@ msgstr "as portas publicadas de um container"
 msgid "freeze a container's processes (cgroup v2 freezer)"
 msgstr "congela os processos de um container (freezer do cgroup v2)"
 
-msgid "resume a frozen container"
-msgstr "retoma um container congelado"
-
 msgid "snapshot a container's rootfs into a new image"
 msgstr "fotografa o rootfs de um container numa nova imagem"
 
@@ -6549,30 +6534,6 @@ msgstr ""
 msgid "provisioned"
 msgstr "provisionado"
 
-msgid "SSH into a VM by NAME (its IP comes from the record) or straight to an address. With a trailing command, runs it and returns instead of opening a shell."
-msgstr "Entra por SSH numa VM pelo NOME (o IP vem do registo) ou directamente num endereço. Com um comando no fim, corre-o e volta em vez de abrir uma shell."
-
-msgid "VM name (`vm ls`) or an IP/hostname to go to directly."
-msgstr "Nome da VM (`vm ls`) ou um IP/hostname para onde ir directamente."
-
-msgid "Login user. Default: `delonix` on cloud-init images, `root` on appliances (which have no `delonix` account)."
-msgstr "Utilizador de login. Por omissão: `delonix` nas imagens cloud-init, `root` nas appliances (que não têm conta `delonix`)."
-
-msgid "Private key to authenticate with (`ssh -i`)."
-msgstr "Chave privada com que autenticar (`ssh -i`)."
-
-msgid "Command to run instead of an interactive shell."
-msgstr "Comando a correr em vez de uma shell interactiva."
-
-msgid ""
-"SSH into a VM by NAME (its IP comes from the record) or straight to an address. With a trailing command, runs it and returns instead of opening a shell.\n"
-"\n"
-"`delonix vm ssh dev` · `delonix vm ssh dev -- systemctl status` · `delonix vm ssh 192.168.122.50 -l root`"
-msgstr ""
-"Entra por SSH numa VM pelo NOME (o IP vem do registo) ou directamente num endereço. Com um comando no fim, corre-o e volta em vez de abrir uma shell.\n"
-"\n"
-"`delonix vm ssh dev` · `delonix vm ssh dev -- systemctl status` · `delonix vm ssh 192.168.122.50 -l root`"
-
 # --- `delonix man` / o --help como manual (v0.48.0) ---
 
 msgid "Manual pages in roff, generated from this binary — one per command."
@@ -6654,9 +6615,6 @@ msgid "ALSO destroy the storage this volume was provisioned with on a remote NAS
 msgstr "Destrói TAMBÉM o armazenamento com que este volume foi provisionado numa NAS remota (`spec.provision`). Irreversível, e noutra máquina. Recusado para um volume que só monta uma partilha feita por outrem."
 
 # --- Provisionamento na NAS (kind: Volume, spec.provision — ADR-0009) ---
-msgid "provisioned"
-msgstr "provisionado"
-
 msgid "quota {size}"
 msgstr "quota {size}"
 
@@ -7382,9 +7340,6 @@ msgstr "uma snapshot em JSON, para um script ou um datasource JSON do Grafana"
 
 msgid "bash, into the user's own completion directory"
 msgstr "bash, para o directório de completions do próprio utilizador"
-
-msgid "zsh, into a directory already on your fpath"
-msgstr "zsh, para um directório que já esteja no teu fpath"
 
 msgid "fish"
 msgstr "fish"
@@ -8891,11 +8846,6 @@ msgid "From the SAME generated schema, so it cannot drift from the code."
 msgstr "A partir do MESMO schema gerado, por isso não pode divergir do código."
 
 msgid ""
-"`delonix explain Container` · `delonix explain Container.ports` · `delonix explain Pod.containers.image`"
-msgstr ""
-"`delonix explain Container` · `delonix explain Container.ports` · `delonix explain Pod.containers.image`"
-
-msgid ""
 "Field reference for a Kind, `kubectl explain` style."
 "\n"
 "\n"
@@ -9867,9 +9817,6 @@ msgstr "  nota: este temporizador pára quando saíres da sessão — `sudo logi
 msgid "would write {path}\n  {what}\n  volumes: {vols}\n  keeping the newest {keep}"
 msgstr "escreveria {path}\n  {what}\n  volumes: {vols}\n  guardando os {keep} mais recentes"
 
-msgid "(none)"
-msgstr "(nenhum)"
-
 msgid "{path}\n  {kind} {name}, taken {when} on {host}"
 msgstr "{path}\n  {kind} {name}, tirado a {when} em {host}"
 
@@ -10074,6 +10021,15 @@ msgstr "Vm '{name}': tem `disk` E `build` — uma VM arranca de UM disco. Fica c
 
 msgid "Vm '{name}': needs `disk` (an existing image) or `build` (produce one from a VMfile)"
 msgstr "Vm '{name}': precisa de `disk` (uma imagem existente) ou de `build` (produzir uma a partir de um VMfile)"
+
+msgid "Vm '{name}': needs `disk` (an image that exists), `build` (produce one from a VMfile) or `pull` (fetch one from a registry)"
+msgstr "Vm '{name}': precisa de `disk` (uma imagem que existe), de `build` (produzir uma a partir de um VMfile) ou de `pull` (puxar uma de um registo)"
+
+msgid "Vm '{name}': {fields} are set together — a VM boots ONE disk. Keep exactly one: `disk` names an image, `build` produces it, `pull` fetches it"
+msgstr "Vm '{name}': {fields} estão definidos ao mesmo tempo — uma VM arranca de UM disco. Fica com exactamente um: o `disk` nomeia uma imagem, o `build` produz uma, o `pull` puxa uma"
+
+msgid "Vm '{name}': the disk source resolved to {source} with nothing declared for it"
+msgstr "Vm '{name}': a fonte do disco resolveu para {source} sem nada declarado para ela"
 
 msgid "Vm '{name}': no VMfile at {path}"
 msgstr "Vm '{name}': não há VMfile em {path}"
@@ -11216,9 +11172,6 @@ msgstr "converge um manifesto — cria, actualiza a quente, e recusa uma recria�
 msgid "see it first, change nothing"
 msgstr "vê primeiro, não muda nada"
 
-msgid "also remove what this stack owns and the file no longer declares"
-msgstr "remove também o que esta stack possui e o ficheiro já não declara"
-
 msgid "what an apply would change"
 msgstr "o que um apply mudaria"
 
@@ -11403,9 +11356,6 @@ msgstr "o que uma shell precisa para completar esta CLI"
 
 msgid "what an editor needs to colour a VMfile"
 msgstr "o que um editor precisa para colorir um VMfile"
-
-msgid "bash, into the user's own completion directory"
-msgstr "bash, para o directório de completions do próprio utilizador"
 
 msgid "zsh, into a directory already on your fpath"
 msgstr "zsh, para um directório já no teu fpath"
@@ -12741,9 +12691,6 @@ msgstr "Confirma que o caminho na mensagem é legível por este utilizador."
 
 
 # dicionário: entradas do volume (ADR-0043)
-msgid "invalid volume name"
-msgstr "nome de volume inválido"
-
 msgid "A volume name may only use letters, digits, dot, dash and underscore, and cannot start with a dot."
 msgstr "O nome de um volume só pode ter letras, dígitos, ponto, hífen e sublinhado, e não pode começar por ponto."
 
@@ -14050,9 +13997,6 @@ msgstr "O nome pedido é `bridge` (a rede default implícita) ou um nome de driv
 msgid "Pick a different name."
 msgstr "Escolhe um nome diferente."
 
-msgid "invalid network name"
-msgstr "nome de rede inválido"
-
 msgid "A network name may only use letters, digits, dash and underscore."
 msgstr "Um nome de rede só pode usar letras, dígitos, traço e underscore."
 
@@ -14220,9 +14164,6 @@ msgstr "Uma lista de backends de `lbset` tem um peso inválido, um backend sem p
 
 msgid "Write backends as ip:port[#weight], comma-separated, with at least one entry."
 msgstr "Escreve os backends como ip:port[#weight], separados por vírgula, com pelo menos uma entrada."
-
-msgid "invalid port"
-msgstr "porta inválida"
 
 msgid "A port string given to the ingress dataplane (publish/unpublish) is not 1..65535."
 msgstr "Uma string de porta dada ao dataplane de ingress (publish/unpublish) não está entre 1..65535."
@@ -14751,12 +14692,6 @@ msgstr "Versão major do Rocky Linux (`8`, `9`, `10`) — só usada com `--distr
 
 msgid "Fedora release AND build, as shown on Fedora's download page (e.g. `42-1.1`) — only used with `--distro fedora`. The build number is not derivable from the release, and Fedora's redirector offers no listing to look it up, so it is asked for rather than guessed"
 msgstr "Release E build do Fedora, como aparece na página de downloads do Fedora (ex.: `42-1.1`) — só usado com `--distro fedora`. O número de build não se deduz da release e o redirector do Fedora não dá listagem para o consultar, por isso pede-se em vez de se adivinhar"
-
-msgid "Kubernetes version (e.g. `1.31`) — omit for `DEFAULT_K8S_VERSION` (1.37, the latest stable on pkgs.k8s.io). 1.34/1.35/1.36 remain available by passing them here"
-msgstr "Versão do Kubernetes (ex.: `1.31`) — omita para usar `DEFAULT_K8S_VERSION` (1.37, o estável mais recente do pkgs.k8s.io). 1.34/1.35/1.36 continuam disponíveis passando-as aqui"
-
-msgid "Join an existing pod's shared netns (Podman `run --pod`): the container gets the pod's IP and ports and reaches its peers on `127.0.0.1`. The pod (declared with `kind: Pod`) defines the network, so do NOT combine with `--net <network>`"
-msgstr "Junta-se ao netns partilhado de um pod existente (`run --pod` do Podman): o container recebe o IP e as portas do pod e alcança os seus pares em `127.0.0.1`. O pod (declarado com `kind: Pod`) define a rede, por isso NÃO combinar com `--net <network>`"
 
 msgid "How to render: `markdown` (the canonical, published form) or `pretty` (a compact terminal grid with glyphs)"
 msgstr "Como apresentar: `markdown` (a forma canónica, publicada) ou `pretty` (uma grelha compacta de terminal com glifos)"
@@ -15555,6 +15490,9 @@ msgid "Roll back by hand with the token the message names (`POST /cluster/sdn/ro
 msgstr "Reverte à mão com o token que a mensagem nomeia (`POST /cluster/sdn/rollback` com `lock-token` e `release-lock=1`) e repete a alteração."
 
 # NetworkPolicy scope: vm (ADR-0052)
+msgid "{kind} '{name}' (scope vm) → there is no VM '{target}'; this manifest declares '{other}' — write `target: {other}`"
+msgstr "{kind} '{name}' (scope vm) → não há nenhuma VM '{target}'; este manifesto declara '{other}' — escreva `target: {other}`"
+
 msgid "{kind} '{name}' (scope vm) → target '{target}' is not a declared or existing VirtualMachine"
 msgstr "{kind} '{name}' (scope vm) → o alvo '{target}' não é uma VirtualMachine declarada nem existente"
 
@@ -16884,17 +16822,6 @@ msgstr ""
 
 msgid "List the tags available in a remote OCI repository"
 msgstr "Lista as tags disponíveis num repositório OCI remoto"
-
-msgid ""
-"List the tags available in a remote OCI repository."
-"\n"
-"\n"
-"With no argument, the OFFICIAL Delonix golden image repo (discover which k8s versions are published before `pull`/`--k8s-version`)."
-msgstr ""
-"Lista as tags disponíveis num repositório OCI remoto."
-"\n"
-"\n"
-"Sem argumento, o repositório OFICIAL da imagem dourada Delonix (descobre que versões de k8s estão publicadas antes do `pull`/`--k8s-version`)."
 
 msgid "Build a VM image"
 msgstr "Constrói uma imagem VM"
@@ -18516,7 +18443,7 @@ msgstr "segue a consola série ao vivo"
 # Dívida de tradução pré-existente em develop (ARG_HELP_PENDING=0 mas estes arg
 # help nunca foram traduzidos) — resolvida aqui para manter o gate verde.
 msgid "Join an existing pod's shared netns (Podman `run --pod`): the container gets the pod's IP and ports and reaches its peers on `127.0.0.1`. The pod (declared with `kind: Pod`) defines the network, so do NOT combine with `--net <network>`"
-msgstr "Junta-se à netns partilhada de um pod existente (Podman `run --pod`): o container recebe o IP e as portas do pod e alcança os seus pares em `127.0.0.1`. O pod (declarado com `kind: Pod`) define a rede, por isso NÃO combinar com `--net <rede>`"
+msgstr "Junta-se à netns partilhada de um pod existente (Podman `run --pod`): o container recebe o IP e as portas do pod e alcança os seus pares em `127.0.0.1`. O pod (declarado com `kind: Pod`) define a rede, por isso NÃO combinar com `--net <network>`"
 
 msgid "Kubernetes version (e.g. `1.31`) — omit for `DEFAULT_K8S_VERSION` (1.37, the latest stable on pkgs.k8s.io). 1.34/1.35/1.36 remain available by passing them here"
 msgstr "Versão do Kubernetes (ex. `1.31`) — omite para `DEFAULT_K8S_VERSION` (1.37, a última estável em pkgs.k8s.io). 1.34/1.35/1.36 continuam disponíveis passando-as aqui"
@@ -20748,6 +20675,12 @@ msgstr "a imagem '{name}' arranca directamente, mas o seu {what} {path} não pod
 msgid "--firmware: image '{name}' was built with `BOOT direct --purge-bootloader`, so it carries no bootloader for a firmware to hand control to — drop --firmware to boot its own kernel {kver}, or rebuild the image without --purge-bootloader"
 msgstr "--firmware: a imagem '{name}' foi construída com `BOOT direct --purge-bootloader`, por isso não leva bootloader nenhum a quem um firmware passe o controlo — tira o --firmware para arrancar o kernel dela, o {kver}, ou reconstrói a imagem sem --purge-bootloader"
 
+msgid "`contract:` {why}"
+msgstr "`contract:` {why}"
+
+msgid "image '{name}' boots only through BIOS (io.delonix.vmimage.firmware: bios) and Cloud Hypervisor boots only through UEFI, so it would never boot there — choose libvirt (--backend libvirt, or `provider: { type: libvirt }` in a manifest), or name no backend and it lands on libvirt"
+msgstr "a imagem '{name}' só arranca por BIOS (io.delonix.vmimage.firmware: bios) e o Cloud Hypervisor só arranca por UEFI, por isso nunca arrancaria lá — escolhe o libvirt (--backend libvirt, ou `provider: { type: libvirt }` num manifesto), ou não nomeies backend nenhum e ela vai para o libvirt"
+
 msgid "image '{name}': its {what} {path} is not the one the build recorded (sha256 {got}, expected {want}) — refusing to boot it"
 msgstr "imagem '{name}': o seu {what} {path} não é o que a build registou (sha256 {got}, esperado {want}) — recuso arrancá-lo"
 
@@ -21645,9 +21578,6 @@ msgstr "o {name} chegou a {max} da {declared} que lhe foi dada, em {window}: a p
 msgid "{name} runs with no memory ceiling and its peak over {window} is {max}: the evidence supports one"
 msgstr "o {name} corre sem tecto de memória e o seu pico em {window} é {max}: a prova sustenta um"
 
-msgid "not running"
-msgstr "não está a correr"
-
 msgid "Start it and wait until it serves, idempotently"
 msgstr "Arranca-o e espera até servir, de forma idempotente"
 
@@ -22518,8 +22448,8 @@ msgstr "a empacotar as camadas (--layered)"
 msgid "--layered exports the layers of a FROM scratch last stage, and this recipe's last stage starts from a disk"
 msgstr "--layered exporta as camadas de uma última etapa FROM scratch, e a última etapa desta receita parte de um disco"
 
-msgid "`--layered` is for VMfile builds"
-msgstr "`--layered` é para builds de VMfile"
+msgid "`--layered` is for VMfile builds and the golden recipe with `--from-scratch`"
+msgstr "`--layered` é para builds de VMfile e para a receita golden com `--from-scratch`"
 
 msgid "`--layered` needs a destination: the official repositories publish the single-disk format until `vm image pull` reads layers (ADR-0126 D4)"
 msgstr "`--layered` precisa de um destino: os repositórios oficiais publicam o formato de disco único até o `vm image pull` ler camadas (ADR-0126 D4)"
@@ -22530,8 +22460,8 @@ msgstr "{name} não tem camadas exportadas: constrói-a com `vm image build --la
 msgid "{name}: the layer {digest} is not whole ({len} of {size} bytes) — build it again with `--layered`"
 msgstr "{name}: a camada {digest} não está inteira ({len} de {size} bytes) — constrói-a outra vez com `--layered`"
 
-msgid "Also write the root filesystem's layers and a v2 config beside the disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last stage is `FROM scratch`."
-msgstr "Escrever também as camadas do sistema de ficheiros raiz e um config v2 ao lado do disco, para o `vm image push --layered` (ADR-0126) — uma VMfile cuja última etapa é `FROM scratch`."
+msgid "Also write the root filesystem's layers and a v2 config beside the disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last stage is `FROM scratch` or a layered image, or the golden recipe with `--from-scratch`."
+msgstr "Escrever também as camadas do sistema de ficheiros raiz e um config v2 ao lado do disco, para o `vm image push --layered` (ADR-0126) — uma VMfile cuja última etapa é `FROM scratch` ou uma imagem em camadas, ou a receita golden com `--from-scratch`."
 
 msgid "Send the layers `vm image build --layered` exported, and the v2 config, instead of the disk (ADR-0126): a layer the registry already holds is not sent. Needs a destination."
 msgstr "Enviar as camadas que o `vm image build --layered` exportou, e o config v2, em vez do disco (ADR-0126): uma camada que o registo já tem não é enviada. Precisa de um destino."
@@ -22550,3 +22480,556 @@ msgstr "{name} já é {digest}: nada a montar"
 
 msgid "applying {n} layers"
 msgstr "a aplicar {n} camadas"
+
+msgid "packing the boot area (--layered)"
+msgstr "a empacotar a área de arranque (--layered)"
+
+msgid "the boot area is laid out as {got}, and this engine lays a disk out as {want}"
+msgstr "a área de arranque está disposta como {got}, e este motor dispõe um disco como {want}"
+
+msgid "the boot area is {got} bytes, and the layout it names is {want}"
+msgstr "a área de arranque tem {got} bytes, e a disposição que indica tem {want}"
+
+msgid "--layered cannot build on {name}: {why}"
+msgstr "--layered não consegue construir sobre {name}: {why}"
+
+msgid "FROM {name}: its {n} layers"
+msgstr "FROM {name}: as suas {n} camadas"
+
+msgid "--layered builds on the layers of its base, and FROM {from} has none in this store: pull its layered tag (`vm image pull`), or build it with `--layered`"
+msgstr "--layered constrói sobre as camadas da sua base, e FROM {from} não tem nenhuma neste store: puxe a tag em camadas (`vm image pull`), ou construa-a com `--layered`"
+
+msgid "spec.from names no source (use stack, workloads, cluster, vms or engine: true) — a Telemetry that collects nothing would start cleanly and report nothing wrong"
+msgstr "spec.from não nomeia origem nenhuma (use stack, workloads, cluster, vms ou engine: true) — uma Telemetry que não recolhe nada arrancava limpa e não dava sinal de nada"
+
+msgid "spec.to is empty: there is nowhere to send to"
+msgstr "spec.to está vazio: não há para onde enviar"
+
+msgid "spec.to[{at}] names no destination — write one '<kind>: <endpoint>' ({kinds})"
+msgstr "spec.to[{at}] não nomeia destino — escreva um '<tipo>: <ponto final>' ({kinds})"
+
+msgid "spec.to[{at}] names {n} destinations at once ({names}) — one entry per destination"
+msgstr "spec.to[{at}] nomeia {n} destinos ao mesmo tempo ({names}) — uma entrada por destino"
+
+msgid "spec.to[{at}]: '{key}' is not a destination this engine reaches ({kinds})"
+msgstr "spec.to[{at}]: '{key}' não é um destino que este motor alcance ({kinds})"
+
+msgid "spec.to[{at}]: '{key}' has no endpoint"
+msgstr "spec.to[{at}]: '{key}' não tem ponto final"
+
+msgid "spec.to names '{key}' twice — one entry per destination, with its own signals"
+msgstr "spec.to nomeia '{key}' duas vezes — uma entrada por destino, com os seus próprios sinais"
+
+msgid "spec.to[{at}]: '{key}' has signals: [] — remove the key to get the default, or name the signals"
+msgstr "spec.to[{at}]: '{key}' tem signals: [] — tire a chave para ficar com o valor por omissão, ou nomeie os sinais"
+
+msgid "spec.to[{at}]: '{key}' cannot receive {signal} — {why}"
+msgstr "spec.to[{at}]: '{key}' não pode receber {signal} — {why}"
+
+msgid "a Telemetry is read from a manifest, never stored — `delonix manifest validate -f <file>` checks it"
+msgstr "uma Telemetry lê-se de um manifesto, nunca fica guardada — o `delonix manifest validate -f <ficheiro>` verifica-a"
+
+msgid "spec.to[{at}]: '{key}' needs a port — the '{exporter}' exporter answers `address {host}: missing port in address` and refuses to start, whatever the scheme (measured on contrib 0.161.0)"
+msgstr "spec.to[{at}]: '{key}' precisa de porta — o exportador '{exporter}' responde `address {host}: missing port in address` e recusa-se a arrancar, seja qual for o esquema (medido no contrib 0.161.0)"
+
+msgid "spec.to[{at}]: '{key}' takes no secretRef — the '{exporter}' exporter answers `has invalid keys: headers` and authenticates through a block of its own, which this slice does not render"
+msgstr "spec.to[{at}]: '{key}' não leva secretRef — o exportador '{exporter}' responde `has invalid keys: headers` e autentica-se por um bloco próprio, que esta fatia não escreve"
+
+msgid "spec.to[{at}]: '{key}' needs a secretRef — the '{exporter}' exporter answers `requires a non-empty \"token\"` and refuses to start without one"
+msgstr "spec.to[{at}]: '{key}' precisa de secretRef — o exportador '{exporter}' responde `requires a non-empty \"token\"` e recusa-se a arrancar sem uma"
+
+msgid "spec.from.cluster '{cluster}' is not collected yet — a cluster's own metrics need a scrape inside it, which this slice does not render (ADR-0124 D3)"
+msgstr "o spec.from.cluster '{cluster}' ainda não é recolhido — as métricas próprias de um cluster precisam de uma recolha lá dentro, que esta fatia não escreve (ADR-0124 D3)"
+
+msgid "spec.from.vms is not collected yet — a VM is reached through the node_exporter its image ships and OTLP from inside the guest, which this slice does not render (ADR-0124 D3)"
+msgstr "o spec.from.vms ainda não é recolhido — uma VM alcança-se pelo node_exporter que a imagem traz e por OTLP de dentro do hóspede, que esta fatia não escreve (ADR-0124 D3)"
+
+msgid "spec.from.engine needs the engine's /metrics over TCP, and the API is on '{addr}' — serve it with `delonix serve api --addr <host:port>` (or $DELONIX_API_ADDR), because Prometheus cannot scrape a unix socket"
+msgstr "o spec.from.engine precisa do /metrics do motor por TCP, e a API está em '{addr}' — sirva-a com `delonix serve api --addr <máquina:porta>` (ou $DELONIX_API_ADDR), porque o Prometheus não recolhe de um socket unix"
+
+msgid "{file}: no kind: Telemetry document{named}"
+msgstr "{file}: nenhum documento kind: Telemetry{named}"
+
+msgid "Telemetry: what a `kind: Telemetry` document renders to (ADR-0124)"
+msgstr "Telemetria: o que um documento `kind: Telemetry` rende (ADR-0124)"
+
+msgid ""
+"Telemetry: what a `kind: Telemetry` document renders to (ADR-0124).\n"
+"\n"
+"The document says what is collected and where it goes; the engine renders it into the configuration of one OpenTelemetry Collector per node and never reimplements a telemetry stack. `telemetry config` prints that configuration, so the abstraction hides nothing."
+msgstr ""
+"Telemetria: o que um documento `kind: Telemetry` rende (ADR-0124).\n"
+"\n"
+"O documento diz o que se recolhe e para onde vai; o motor rende-o na configuração de um OpenTelemetry Collector por nó e nunca reimplementa uma pilha de telemetria. O `telemetry config` imprime essa configuração, por isso a abstracção não esconde nada."
+
+msgid "Print the collector configuration a `kind: Telemetry` document renders to"
+msgstr "Imprimir a configuração do collector que um documento `kind: Telemetry` rende"
+
+msgid ""
+"Print the collector configuration a `kind: Telemetry` document renders to.\n"
+"\n"
+"The point of the command is that the abstraction hides nothing: what it prints is byte for byte what the collector will be given. Every refusal the document earns is reported here, before anything runs."
+msgstr ""
+"Imprimir a configuração do collector que um documento `kind: Telemetry` rende.\n"
+"\n"
+"O objectivo do comando é que a abstracção não esconda nada: o que ele imprime é, byte a byte, o que o collector vai receber. Cada recusa que o documento merece é relatada aqui, antes de alguma coisa arrancar."
+
+msgid "The manifest to read"
+msgstr "O manifesto a ler"
+
+msgid "Which document, when the file holds more than one Telemetry"
+msgstr "Qual documento, quando o ficheiro tem mais do que uma Telemetry"
+
+msgid "see the collector configuration a kind: Telemetry document renders to"
+msgstr "ver a configuração do collector que um documento kind: Telemetry rende"
+
+msgid "pick one document when the file holds several"
+msgstr "escolher um documento quando o ficheiro tem vários"
+
+msgid "print it: what you read is byte for byte what the collector is given"
+msgstr "imprimi-la: o que se lê é, byte a byte, o que o collector recebe"
+
+msgid "keep it, and let the collector itself check it"
+msgstr "guardá-la, e deixar o próprio collector verificá-la"
+
+msgid "{file} holds {n} Telemetry documents ({names}) and one collector runs per node — choose with --name"
+msgstr "o {file} tem {n} documentos Telemetry ({names}) e corre um colector por nó — escolha com --name"
+
+msgid "Render the document and put the collector to work on it"
+msgstr "Render o documento e põe o colector a trabalhar nele"
+
+msgid ""
+"Render the document and put the collector to work on it.\n"
+"\n"
+"Idempotent: run it again after changing the document and the collector picks up the new configuration; run it again unchanged and nothing restarts."
+msgstr ""
+"Render o documento e põe o colector a trabalhar nele.\n"
+"\n"
+"Idempotente: corra outra vez depois de mudar o documento e o colector passa a servir a configuração nova; corra outra vez sem mudar nada e não reinicia nada."
+
+msgid "Whether the collector is serving, from which document, and whether the configuration on disk still matches it"
+msgstr "Se o colector está a servir, de que documento, e se a configuração no disco ainda é a dele"
+
+msgid "Stop the collector. The rendered configuration stays on disk"
+msgstr "Parar o colector. A configuração rendida fica no disco"
+
+msgid "Machine-readable output"
+msgstr "Saída legível por máquina"
+
+msgid "render the document and put the collector to work on it"
+msgstr "render o documento e pôr o colector a trabalhar nele"
+
+msgid "change the document and run it again: the collector picks up the new configuration"
+msgstr "mudar o documento e correr outra vez: o colector passa a servir a configuração nova"
+
+msgid "serving? and is the file on disk still what the document renders?"
+msgstr "está a servir? e o ficheiro no disco ainda é o que o documento rende?"
+
+msgid "the same for a script"
+msgstr "o mesmo para um script"
+
+msgid "stop the collector; the rendered configuration stays on disk"
+msgstr "parar o colector; a configuração rendida fica no disco"
+
+msgid ""
+"Send a canary through the running collector and read it back out of the "
+"destination"
+msgstr ""
+"Manda um canário pelo colector a correr e vai buscá-lo de volta ao destino"
+
+msgid ""
+"Send a canary through the running collector and read it back out of the "
+"destination.\n"
+"\n"
+"One record per signal the document carries, each marked with a unique "
+"`delonix.canary` attribute; then the collector's counters are read until they "
+"move, and the destination is asked for the canary from inside the collector's "
+"netns. A control id that was never sent is looked for in the same answer, so a "
+"hit means something."
+msgstr ""
+"Manda um canário pelo colector a correr e vai buscá-lo de volta ao destino.\n"
+"\n"
+"Um registo por cada sinal que o documento leva, cada um marcado com um "
+"atributo `delonix.canary` único; depois lêem-se os contadores do colector até "
+"mexerem, e pergunta-se pelo canário ao destino de dentro do netns do colector. "
+"Um id de controlo que nunca foi enviado é procurado na MESMA resposta, para "
+"que um acerto queira dizer alguma coisa."
+
+msgid "Write the `kind: Telemetry` document a one-liner means, and serve it"
+msgstr "Escreve o documento `kind: Telemetry` que uma linha só quer dizer, e serve-o"
+
+msgid ""
+"Write the `kind: Telemetry` document a one-liner means, and serve it.\n"
+"\n"
+"The shortcut of D1, for the case that fits on one line: name the stack and the "
+"destinations and the engine writes the document for you. What it wrote is left "
+"where `status` names it, so it can be read, adjusted and kept in git — a "
+"shortcut that leaves nothing to inherit would be a shortcut out of the catalog."
+msgstr ""
+"Escreve o documento `kind: Telemetry` que uma linha só quer dizer, e serve-o.\n"
+"\n"
+"O atalho do D1, para o caso que cabe numa linha: nomeia-se o stack e os "
+"destinos e o motor escreve o documento. O que ele escreveu fica onde o `status` "
+"o nomeia, para poder ser lido, ajustado e guardado no git — um atalho que não "
+"deixa nada para herdar seria um atalho para fora do catálogo."
+
+msgid "The `kind: Stack` whose workloads are collected"
+msgstr "O `kind: Stack` cujas cargas são recolhidas"
+
+msgid "Collect the engine itself as well"
+msgstr "Recolher também o próprio motor"
+
+msgid "A destination, as `<kind>=<endpoint>`. Repeat for more than one"
+msgstr "Um destino, na forma `<tipo>=<endereço>`. Repetir para mais do que um"
+
+msgid "The document's name. Default: the stack it collects"
+msgstr "O nome do documento. Omissão: o stack que recolhe"
+
+msgid "Print the document and change nothing"
+msgstr "Imprime o documento e não muda nada"
+
+msgid "The local telemetry environment: the destinations themselves (ADR-0124 D7)"
+msgstr "O ambiente de telemetria local: os próprios destinos (ADR-0124 D7)"
+
+msgid ""
+"The local telemetry environment: the destinations themselves (ADR-0124 D7).\n"
+"\n"
+"`up` puts Loki and Prometheus on a node that had nothing, waits until each one "
+"answers, and hands the collector a document naming them — so a `telemetry probe` "
+"that follows is asking a destination that exists."
+msgstr ""
+"O ambiente de telemetria local: os próprios destinos (ADR-0124 D7).\n"
+"\n"
+"O `up` põe de pé o Loki e o Prometheus num nó que não tinha nada, espera que cada "
+"um responda, e dá ao colector um documento que os nomeia — por isso um `telemetry "
+"probe` a seguir pergunta a um destino que existe."
+
+msgid "Start the destinations and point the collector at them"
+msgstr "Põe de pé os destinos e aponta-lhes o colector"
+
+msgid "Stop the destinations. What they stored stays on disk"
+msgstr "Pára os destinos. O que guardaram fica no disco"
+
+msgid "Whether each destination is running and answering"
+msgstr "Se cada destino está de pé e a responder"
+
+msgid ""
+"The `kind: Stack` whose workloads are collected. Default: the telemetry stack "
+"itself, so the environment watches itself"
+msgstr ""
+"O `kind: Stack` cujas cargas são recolhidas. Omissão: o próprio stack da "
+"telemetria, para o ambiente se vigiar a si mesmo"
+
+msgid ""
+"An optional component to bring up as well. Only `graylog`, which the owner "
+"kept out of the default stack because it costs ~2.5 GiB"
+msgstr ""
+"Um componente opcional para pôr de pé também. Só `graylog`, que o dono "
+"deixou fora da pilha omissa por custar ~2,5 GiB"
+
+msgid "The document's name"
+msgstr "O nome do documento"
+
+msgid "Stop the collector too"
+msgstr "Parar também o colector"
+
+msgid "the whole local environment, on a node that had nothing"
+msgstr "o ambiente local inteiro, num nó que não tinha nada"
+
+msgid "is each destination running and answering?"
+msgstr "cada destino está de pé e a responder?"
+
+msgid "Loki, Prometheus and Grafana, each waited for, with the collector pointed at them"
+msgstr "Loki, Prometheus e Grafana, cada um esperado, com o colector apontado a eles"
+
+msgid "collect your own stack as well as the environment itself"
+msgstr "recolher o seu próprio stack além do próprio ambiente"
+
+msgid "prove the canary reaches a destination that now exists"
+msgstr "provar que o canário chega a um destino que agora existe"
+
+msgid "stop the destinations; what they stored stays on disk"
+msgstr "parar os destinos; o que guardaram fica no disco"
+
+msgid "stop the collector with them"
+msgstr "parar o colector com eles"
+
+msgid "running, and answering, per destination"
+msgstr "de pé, e a responder, por destino"
+
+msgid "the same answer for a script"
+msgstr "a mesma resposta para um guião"
+
+msgid "telemetry send: --from or --engine, and at least one --to"
+msgstr "telemetry send: --from ou --engine, e pelo menos um --to"
+
+msgid ""
+"telemetry send: '{name}' is not a document name — lowercase letters, digits "
+"and '-', up to 63 characters, not starting or ending with '-'"
+msgstr ""
+"telemetry send: '{name}' não é nome de documento — letras minúsculas, dígitos "
+"e '-', até 63 caracteres, sem começar nem acabar em '-'"
+
+msgid "expected <kind>=<endpoint>, one of {kinds}"
+msgstr "esperava <tipo>=<endereço>, um de {kinds}"
+
+msgid "no destination kind before the '=' — one of {kinds}"
+msgstr "nenhum tipo de destino antes do '=' — um de {kinds}"
+
+msgid "no endpoint after the '='"
+msgstr "nenhum endereço depois do '='"
+
+msgid "kind: Telemetry is not in the Kind table"
+msgstr "o kind: Telemetry não está na tabela dos Kinds"
+
+msgid "wrote {path}"
+msgstr "escrito em {path}"
+
+msgid "one line: collect a stack and send it to two destinations"
+msgstr "numa linha: recolher um stack e mandá-lo para dois destinos"
+
+msgid "see the document it would write, and write nothing"
+msgstr "ver o documento que escreveria, e não escrever nada"
+
+msgid "the engine's own metrics, with no stack at all"
+msgstr "as métricas do próprio motor, sem stack nenhum"
+
+msgid "How long to wait for the counters to move, in seconds"
+msgstr "Quanto tempo esperar que os contadores mexam, em segundos"
+
+msgid "send a canary and say what each destination did with it"
+msgstr "mandar um canário e dizer o que cada destino lhe fez"
+
+msgid "wait longer, for an exporter that batches slowly"
+msgstr "esperar mais, para um exportador que agrupa devagar"
+
+msgid "no official appliance repository is configured"
+msgstr "não há nenhum repositório oficial de appliances configurado"
+
+msgid "name a product with --image, or list them with `delonix appliance ls`"
+msgstr "nomeie um produto com --image, ou liste-os com `delonix appliance ls`"
+
+msgid "no appliance called '{product}' — this repository publishes: {have}\n\nsee them with:\n  delonix appliance ls"
+msgstr "não há nenhuma appliance chamada '{product}' — este repositório publica: {have}\n\nveja-as com:\n  delonix appliance ls"
+
+msgid "'{product}' is not published at that version — the published tag is {have}"
+msgstr "'{product}' não está publicado nessa versão — a etiqueta publicada é {have}"
+
+msgid "'{product}' has more than one tag ({tags}), and this verb resolves by the one tag a product has — name the version you want"
+msgstr "'{product}' tem mais do que uma etiqueta ({tags}), e este verbo resolve pela etiqueta única de cada produto — nomeie a versão que quer"
+
+msgid "'{reference}' carries no io.delonix.appliance.product, so it is not an appliance — `delonix vm create` boots any other image"
+msgstr "'{reference}' não traz io.delonix.appliance.product, por isso não é uma appliance — o `delonix vm create` arranca qualquer outra imagem"
+
+msgid "'{reference}' has no layers: it is not a VM image"
+msgstr "'{reference}' não tem camadas: não é uma imagem de VM"
+
+msgid "VM '{name}' is a {was}, not a {product} — give this one another --name, or remove it with `delonix vm rm {name}`"
+msgstr "a VM '{name}' é um {was}, não um {product} — dê outro --name a esta, ou remova-a com `delonix vm rm {name}`"
+
+msgid "VM '{name}' exists and is not an appliance — give this one another --name, or remove it with `delonix vm rm {name}`"
+msgstr "a VM '{name}' já existe e não é uma appliance — dê outro --name a esta, ou remova-a com `delonix vm rm {name}`"
+
+msgid "VM '{name}' is kept, with its login: run the same command again to go on waiting for it"
+msgstr "a VM '{name}' fica, com o login dela: repita o mesmo comando para continuar à espera"
+
+msgid "VM '{name}' was created from another build of {product} ({was}) and keeps its own disk: this run does not upgrade it"
+msgstr "a VM '{name}' foi criada de outra compilação do {product} ({was}) e mantém o seu próprio disco: esta passagem não a actualiza"
+
+msgid "download  {size}"
+msgstr "descarga  {size}"
+
+msgid "download  nothing: this digest is already in the store"
+msgstr "descarga  nada: este digest já está no armazém"
+
+msgid "store     {free} free"
+msgstr "armazém   {free} livres"
+
+msgid "memory    {avail} available"
+msgstr "memória   {avail} disponíveis"
+
+msgid "refused:"
+msgstr "recusado:"
+
+msgid "{size} pulled"
+msgstr "{size} puxados"
+
+msgid "already in the store"
+msgstr "já está no armazém"
+
+msgid "the registry could not be reached: this is the build the store already held"
+msgstr "não foi possível chegar ao registo: esta é a compilação que o armazém já tinha"
+
+msgid "note: the guest answered, but the product itself was not checked — this image declares no ready check"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — esta imagem não declara nenhuma verificação de prontidão"
+
+msgid "{user}  (secret {secret})  delonix vm ls --credentials --reveal"
+msgstr "{user}  (segredo {secret})  delonix vm ls --credentials --reveal"
+
+msgid "{user}  (this engine handed this VM no password: it holds none for it)"
+msgstr "{user}  (este motor não entregou palavra-passe nenhuma a esta VM: não guarda nenhuma para ela)"
+
+msgid "--admin-password-file {path}: {err}"
+msgstr "--admin-password-file {path}: {err}"
+
+msgid "--admin-password-file {path}: the password has {n} characters, and the images that take one refuse fewer than 12 on their first boot"
+msgstr "--admin-password-file {path}: a palavra-passe tem {n} caracteres, e as imagens que aceitam uma recusam menos de 12 no primeiro arranque"
+
+msgid "--admin-password-file {path}: the password is longer than 256 characters"
+msgstr "--admin-password-file {path}: a palavra-passe tem mais de 256 caracteres"
+
+msgid "--admin-password-file {path}: the password has a control character"
+msgstr "--admin-password-file {path}: a palavra-passe tem um carácter de controlo"
+
+msgid "--admin-password-file {path}: the file has more than one line, and a password is one"
+msgstr "--admin-password-file {path}: o ficheiro tem mais de uma linha, e uma palavra-passe é uma só"
+
+msgid "--admin-password-file: this image does not read an admin password from a file (its login is not `password=file:`), so there is nowhere to hand one in"
+msgstr "--admin-password-file: esta imagem não lê a palavra-passe de administração de um ficheiro (o login dela não é `password=file:`), por isso não há onde a entregar"
+
+msgid "the VM name '{vm}' is too long to keep its login in a secret named '{secret}' (at most 64 characters) — give a shorter --name"
+msgstr "o nome da VM '{vm}' é longo demais para guardar o login num segredo chamado '{secret}' (no máximo 64 caracteres) — dá um --name mais curto"
+
+msgid "a secret named '{secret}' already exists and was not made by `delonix appliance` for this VM — give this VM another --name, or remove it with `delonix secret rm {secret}`"
+msgstr "já existe um segredo chamado '{secret}' e não foi o `delonix appliance` que o fez para esta VM — dá outro --name a esta VM, ou remove-o com `delonix secret rm {secret}`"
+
+msgid "--admin-password-file: VM '{name}' already exists and keeps the login its first boot set — to change it, change it in the product"
+msgstr "--admin-password-file: a VM '{name}' já existe e mantém o login que o primeiro arranque definiu — para o mudar, muda-o no produto"
+
+msgid "Hand the image this admin password, read from a file and never from the command line, instead of one made for the VM. Only for an image that reads one (its login is `password=file:`)"
+msgstr "Entrega à imagem esta palavra-passe de administração, lida de um ficheiro e nunca da linha de comandos, em vez de uma feita para a VM. Só para uma imagem que a lê (o login dela é `password=file:`)"
+
+msgid "{user}  (made on the VM, in {path})  {command}"
+msgstr "{user}  (feita na VM, em {path})  {command}"
+
+msgid "A catalogued appliance, up and ready to use, in one command (ADR-0144)"
+msgstr "Uma appliance do catálogo, de pé e pronta a usar, num só comando (ADR-0144)"
+
+msgid "A catalogued appliance, up and ready to use, in one command (ADR-0144).\n\n`delonix appliance --image glpi` resolves the product, preflights the host, pulls by digest, boots it through `vm create` and prints the URL and the login. It holds no table of products: everything it knows about one is read from that image's own manifest (ADR-0145), so a new appliance needs a registry push and no new release of this binary. `appliance ls` lists what is published. NOT stable: see `docs/cli-stability.md`."
+msgstr "Uma appliance do catálogo, de pé e pronta a usar, num só comando (ADR-0144).\n\nO `delonix appliance --image glpi` resolve o produto, sonda o hospedeiro antes de descarregar, puxa pelo digest, arranca-o pelo `vm create` e imprime o URL e as credenciais. Não guarda nenhuma tabela de produtos: tudo o que sabe de um deles lê-o do manifesto dessa imagem (ADR-0145), por isso uma appliance nova chega por um push ao registo e sem lançamento novo deste binário. O `appliance ls` lista o que está publicado. NÃO é estável: ver `docs/cli-stability.md`."
+
+msgid "One row per product of the official repository, read from the manifests"
+msgstr "Uma linha por produto do repositório oficial, lida dos manifestos"
+
+msgid "The product: `glpi`, `glpi:11.0.9`, `glpi@sha256:…`, or a full reference of your own. `delonix appliance ls` lists them"
+msgstr "O produto: `glpi`, `glpi:11.0.9`, `glpi@sha256:…`, ou uma referência completa sua. O `delonix appliance ls` lista-os"
+
+msgid "Name of the VM (default: the product's own name)"
+msgstr "Nome da VM (por omissão: o nome do próprio produto)"
+
+msgid "Print the digest, the preflight's numbers and the `vm create` this amounts to. Pulls nothing and creates nothing"
+msgstr "Imprime o digest, os números da sondagem e o `vm create` a que isto equivale. Não puxa nada nem cria nada"
+
+msgid "Publish nothing: the summary then gives the guest's own address"
+msgstr "Não publica nada: o resumo passa a dar o endereço do próprio convidado"
+
+msgid "Publish exactly these instead of the UI port, `vm create --publish`'s own spelling (repeatable)"
+msgstr "Publica exactamente estes em vez da porta da interface, na grafia do próprio `vm create --publish` (repetível)"
+
+msgid "Refuse an image not signed by this key, as `vm image pull --verify` does (A5)"
+msgstr "Recusa uma imagem não assinada por esta chave, como o `vm image pull --verify` faz (A5)"
+
+msgid "vCPUs (default: the image's own)"
+msgstr "vCPUs (por omissão: os da própria imagem)"
+
+msgid "Memory (default: the image's own)"
+msgstr "Memória (por omissão: a da própria imagem)"
+
+msgid "Disk size, whole GiB (default: the image's own)"
+msgstr "Tamanho do disco, em GiB inteiros (por omissão: o da própria imagem)"
+
+msgid "`cloud-hypervisor`|`libvirt` (default: what the image's firmware can boot on)"
+msgstr "`cloud-hypervisor`|`libvirt` (por omissão: aquele em que o firmware da imagem consegue arrancar)"
+
+msgid "Ingress network for the tap"
+msgstr "Rede de entrada para o tap"
+
+msgid "Isolation namespace"
+msgstr "Espaço de nomes de isolamento"
+
+msgid "Static IP (libvirt nat mode)"
+msgstr "IP fixo (libvirt em modo nat)"
+
+msgid "Authorized public SSH key, repeatable"
+msgstr "Chave SSH pública autorizada, repetível"
+
+msgid "Seconds to wait for the guest to answer (default 300)"
+msgstr "Segundos a esperar que o convidado responda (por omissão 300)"
+
+msgid "Throwaway VM: destroy it as soon as it is stopped"
+msgstr "VM descartável: destruí-la assim que for parada"
+
+msgid "a product, up and ready to use, in one word"
+msgstr "um produto, de pé e pronto a usar, numa palavra"
+
+msgid "under a name of your own"
+msgstr "com um nome seu"
+
+msgid "one version, or one build"
+msgstr "uma versão, ou uma compilação"
+
+msgid "what it would do, without pulling or creating anything"
+msgstr "o que faria, sem puxar nem criar nada"
+
+msgid "reach it from another machine instead of this one's loopback"
+msgstr "chegar-lhe de outra máquina em vez do loopback desta"
+
+msgid "what is published: product, version, size, and whether it is already here"
+msgstr "o que está publicado: produto, versão, tamanho, e se já cá está"
+
+msgid "a repository of your own"
+msgstr "um repositório seu"
+
+msgid "Read a repository of your own instead of the official one"
+msgstr "Lê um repositório seu em vez do oficial"
+
+msgid "note: the guest answered, but the product itself was not checked — --no-wait-ready was given"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — foi dado --no-wait-ready"
+
+msgid "note: the guest answered, but the product itself was not checked — this image's check is a tcp connect, which a published port answers whether or not the guest listens"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — a verificação desta imagem é uma ligação tcp, a que uma porta do host publicada responde quer o convidado escute quer não"
+
+msgid "note: the guest answered, but the product itself was not checked — this run published no host port for the port its check names"
+msgstr "nota: o convidado respondeu, mas o produto em si não foi verificado — esta execução não publicou nenhuma porta do host para a porta que a verificação nomeia"
+
+msgid "ready in {time}"
+msgstr "pronto em {time}"
+
+msgid "vm '{vm}' is running, but {url} never answered within the ready timeout — `delonix vm console {vm}` to watch the first boot"
+msgstr "vm '{vm}' está a correr, mas {url} nunca respondeu dentro do tempo limite de prontidão — `delonix vm console {vm}` para ver o primeiro arranque"
+
+msgid "vm '{vm}' is running and {url} answered, but not steadily enough to call ready — the product is still starting; `delonix vm console {vm}` to watch it"
+msgstr "vm '{vm}' está a correr e {url} respondeu, mas não de forma suficientemente estável para lhe chamar pronto — o produto ainda está a arrancar; `delonix vm console {vm}` para o ver"
+
+msgid "waiting for {port} on '{vm}'..."
+msgstr "à espera de {port} em '{vm}'..."
+
+msgid "Seconds to wait for the PRODUCT's own `ready` check, after the guest answers. Default: the image's measured `ready-timeout`, or 900"
+msgstr "Segundos a esperar pela verificação `ready` do PRÓPRIO produto, depois de o convidado responder. Por omissão: o `ready-timeout` medido da imagem, ou 900"
+
+msgid "Return as soon as the guest answers, without waiting for the product's own check. The summary then says the product was not checked"
+msgstr "Volta assim que o convidado responder, sem esperar pela verificação do próprio produto. O resumo diz então que o produto não foi verificado"
+
+msgid "With `--dry-run`: print the `kind: VirtualMachine` this run is equal to, for `stack apply -f`, instead of the `vm create` line"
+msgstr "Com `--dry-run`: imprime o `kind: VirtualMachine` a que esta corrida equivale, para o `stack apply -f`, em vez da linha do `vm create`"
+
+msgid "-o yaml: this run has no equal document, because of"
+msgstr "-o yaml: esta corrida não tem documento equivalente, por causa de"
+
+msgid "a key file is a path on this machine, and a manifest is applied on others"
+msgstr "um ficheiro de chave é um caminho nesta máquina, e um manifesto aplica-se noutras"
+
+msgid "a manifest never holds a password, nor hands one to the guest"
+msgstr "um manifesto nunca guarda uma palavra-passe, nem entrega nenhuma ao convidado"
+
+msgid "`kind: VirtualMachine` has no disk size: the VM takes the image's own"
+msgstr "o `kind: VirtualMachine` não tem tamanho de disco: a VM fica com o da própria imagem"
+
+msgid "a VM declared in a manifest is kept, not destroyed when it stops"
+msgstr "uma VM declarada num manifesto mantém-se, não é destruída quando pára"
+
+msgid "the admin password is not in this document: `delonix appliance` makes one and hands it in, and a VM made from the document makes its own on its first boot, kept inside the guest"
+msgstr "a palavra-passe de administração não está neste documento: o `delonix appliance` faz uma e entrega-a, e uma VM feita a partir do documento faz a sua no primeiro arranque, guardada dentro do convidado"
+
+msgid "the registry did not answer: `disk:` names the image in this node's store, and another node does not have it"
+msgstr "o registo não respondeu: o `disk:` nomeia a imagem na store deste nó, e outro nó não a tem"

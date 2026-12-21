@@ -30,7 +30,7 @@ pub(crate) const VM_IMAGE_KERNEL_MEDIA_TYPE: &str = "application/vnd.delonix.vmi
 pub(crate) const VM_IMAGE_INITRD_MEDIA_TYPE: &str = "application/vnd.delonix.vmimage.v1.initrd";
 /// The layered format (ADR-0126 D1): the artifact type, and its config's media
 /// type. The layers themselves are ordinary OCI layers.
-pub(crate) const VM_IMAGE_V2_ARTIFACT_TYPE: &str = "application/vnd.delonix.vmimage.v2";
+pub(crate) const VM_IMAGE_V2_ARTIFACT_TYPE: &str = delonix_oci::registry::VM_IMAGE_V2_ARTIFACT_TYPE;
 pub(crate) const VM_IMAGE_V2_CONFIG_MEDIA_TYPE: &str =
     "application/vnd.delonix.vmimage.v2.config+json";
 /// In [`VmImageStore::layers_dir`]: the layers, bottom first.
@@ -125,6 +125,52 @@ pub struct VmImage {
     /// boots through firmware and the bootloader inside the disk, as always.
     #[serde(default)]
     pub boot: Option<ImageBoot>,
+    /// The firmware the disk boots through (ADR-0145 D1,
+    /// `io.delonix.vmimage.firmware`). `None` means *unknown*, as with
+    /// `cloud_init`, and keeps the behaviour every image had before the key:
+    /// it is also what a disk that boots through both is left as, since
+    /// either backend can then boot it. `Some(Bios)` is a disk with no EFI
+    /// partition (OPNsense, measured 2026-12-08 and 2026-12-19): Cloud
+    /// Hypervisor boots only through UEFI, so `vm create` puts it on libvirt
+    /// and refuses `cloud-hypervisor` by name ([`super::vm`]'s
+    /// `backend_for_image_firmware`), instead of a VM that shows `Running`
+    /// while its firmware loops on `No bootable option`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware: Option<ImageFirmware>,
+    /// The run contract of an appliance (ADR-0145 D2): from the recipe's
+    /// `contract:` on a build, from the `io.delonix.appliance.*` annotations
+    /// on a pull. `None` is an image that is not an appliance, which is every
+    /// image built or pulled before the contract existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) appliance: Option<super::appliance_contract::Contract>,
+}
+
+/// What an image's disk boots through (ADR-0145 D1). The manifest value is
+/// the lower-case name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFirmware {
+    Bios,
+    Uefi,
+}
+
+impl ImageFirmware {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImageFirmware::Bios => "bios",
+            ImageFirmware::Uefi => "uefi",
+        }
+    }
+
+    /// Only the two exact strings: a wrong reading here decides which
+    /// hypervisor boots the disk.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "bios" => Some(ImageFirmware::Bios),
+            "uefi" => Some(ImageFirmware::Uefi),
+            _ => None,
+        }
+    }
 }
 
 /// What a direct-boot image records about the kernel it carries.
@@ -939,7 +985,8 @@ pub struct BuildArgs {
     pub no_cache: bool,
     /// Also write the root filesystem's layers and a v2 config beside the
     /// disk, for `vm image push --layered` (ADR-0126) — a VMfile whose last
-    /// stage is `FROM scratch`.
+    /// stage is `FROM scratch` or a layered image, or the golden recipe with
+    /// `--from-scratch`.
     #[arg(long)]
     pub layered: bool,
     /// Give the guest network access during `RUN` — VMfile builds only.
@@ -1120,9 +1167,12 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                     super::output::info(&chosen_build_file_note(chosen, &context));
                 }
             }
-            if layered && vmfile.is_none() {
+            // The golden recipe has layers only on the tree path
+            // (`--from-scratch`, ADR-0113 P3): the official bases are
+            // published that way (ADR-0126 D-P3 c).
+            if layered && vmfile.is_none() && !(spec_path.is_none() && from_scratch) {
                 return Err(Error::Invalid(
-                    super::po::t("`--layered` is for VMfile builds").to_string(),
+                    super::po::t("`--layered` is for VMfile builds and the golden recipe with `--from-scratch`").to_string(),
                 ));
             }
             if let Some(path) = spec_path {
@@ -1189,6 +1239,7 @@ pub fn run(action: VmImageCmd) -> Result<()> {
                 offline,
                 no_k8s,
                 from_scratch,
+                layered,
                 delonix_bin,
                 root_password,
                 node_exporter,
@@ -1300,6 +1351,7 @@ fn build_spec(
             .expect("checked above");
         let compress = p.compress && !no_compress;
         let net = p.network || network;
+        let contract = p.contract;
         eprintln!(
             "{}",
             super::po::tf(
@@ -1352,11 +1404,19 @@ fn build_spec(
                     g.offline,
                     g.no_k8s,
                     false,
+                    false,
                     None,
                     g.root_password,
                     g.node_exporter,
                 )?
             }
+        }
+        // ADR-0145 D2: the recipe's contract goes on the record, so `vm image
+        // push` writes it and `vm image describe` shows it.
+        if let Some(c) = contract {
+            let mut img = store.get(&tag)?;
+            img.appliance = Some(c);
+            store.save(&img)?;
         }
     }
     Ok(())
@@ -1661,6 +1721,15 @@ fn describe_one(store: &VmImageStore, img: &VmImage) {
     d.field_opt("Default vCPUs", img.default_vcpus.map(|v| v.to_string()));
     d.field_opt("Default memory", img.default_memory.clone());
     d.field_opt("Default backend", img.default_backend.clone());
+    d.field_opt("Firmware", img.firmware.map(|f| f.as_str().to_string()));
+    // The run contract, key by key, in the manifest's own spelling (ADR-0145
+    // D2): what `vm image push` writes and `delonix appliance` reads.
+    if let Some(c) = &img.appliance {
+        d.section("Appliance");
+        for (k, v) in c.entries() {
+            d.item(format!("{k}: {v}"));
+        }
+    }
     let qcow2 = store.qcow2_path(&img.name);
     d.field("Path", qcow2.to_string_lossy());
     // The `size` above is the build/pull one; this is what IS on disk now. If
@@ -2095,11 +2164,15 @@ pub(crate) fn image_of_disk(disk: &str) -> Option<VmImage> {
 /// the registry cannot be reached. The caller still has the distro's own cloud
 /// image, and turning an unreachable ghcr (private package, no token, a plane)
 /// into a failed build would take away the path that works today.
+/// `Ok(None)`: there is no official base to use (the registry cannot be
+/// reached, or has no such tag), and the build falls through to the distro's
+/// cloud image. A layered base that cannot be assembled here is an error, not
+/// a reason to build on something else.
 pub(crate) fn official_distro_base(
     store: &VmImageStore,
     distro: &str,
     release: &str,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>> {
     let tag = format!("{distro}-{release}");
     let local = format!("delonix-vm-base:{tag}");
     let path = store.qcow2_path(&local);
@@ -2111,16 +2184,46 @@ pub(crate) fn official_distro_base(
                 &[("d", distro), ("r", release), ("local", &local)],
             )
         );
-        return Some(path);
+        return Ok(Some(path));
     }
-    let source = format!("ghcr.io/ngolacloud/delonix-vm-base:{tag}");
+    official_base_from(
+        store,
+        &format!("ghcr.io/ngolacloud/delonix-vm-base:{tag}"),
+        &local,
+        distro,
+        release,
+    )
+}
+
+/// The official base pulled from `source` as `local`, by the format its
+/// manifest names (ADR-0126 D4): a layered base is assembled as `vm image
+/// pull` assembles it, and keeps its layers for a `--layered` build on it.
+fn official_base_from(
+    store: &VmImageStore,
+    source: &str,
+    local: &str,
+    distro: &str,
+    release: &str,
+) -> Result<Option<PathBuf>> {
+    let path = store.qcow2_path(local);
     eprintln!(
         "{}",
         super::po::tf(
             "FROM {d}:{r}: pulling the official delonix base {src}",
-            &[("d", distro), ("r", release), ("src", &source)],
+            &[("d", distro), ("r", release), ("src", source)],
         )
     );
+    let Ok(session) = delonix_oci::registry::open_artifact(&state_root(), source) else {
+        return Ok(None);
+    };
+    if session.config.media_type == VM_IMAGE_V2_CONFIG_MEDIA_TYPE {
+        super::vmimage_layered::pull(store, session, source, local, None)?;
+        return Ok(Some(path));
+    }
+    // The disk the manifest just read names, not whatever the tag names a
+    // moment later.
+    let pinned = session.pinned.clone();
+    drop(session);
     // The same per-layer block as `vm image pull` (see `cmd_pull`).
     let renderer = super::output::PullRenderer::new();
     let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
@@ -2128,7 +2231,7 @@ pub(crate) fn official_distro_base(
     // image in memory, and resumable if this process dies mid-download.
     let pulled = match delonix_oci::registry::pull_oci_artifact_to_file(
         &state_root(),
-        &source,
+        &pinned,
         &path,
         Some(&on_event),
     ) {
@@ -2138,13 +2241,13 @@ pub(crate) fn official_distro_base(
         }
         Err(_) => {
             renderer.abort();
-            return None;
+            return Ok(None);
         }
     };
     let annotations = pulled.annotations;
     let img = VmImage {
-        name: local.clone(),
-        tag: source.clone(),
+        name: local.to_string(),
+        tag: source.to_string(),
         digest: pulled.digest,
         size: pulled.size,
         ubuntu_release: None,
@@ -2163,13 +2266,17 @@ pub(crate) fn official_distro_base(
         built_by: None,
         base_sha256: None,
         boot: None,
+        firmware: None,
+        appliance: None,
     };
     // Same metadata path a plain `vm pull` takes, so the base lands in the
     // store indistinguishable from one pulled by hand — including showing up
     // in `vm image ls` with its distro and kernel.
     let img = apply_pulled_annotations(img, &annotations);
-    store.save(&img).ok()?;
-    Some(path)
+    if store.save(&img).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(path))
 }
 
 pub(crate) fn download_base(
@@ -2227,7 +2334,11 @@ pub(crate) fn official_tag_for(img: &VmImage, local_name: &str) -> String {
 /// bottom first, and the v2 config's bytes. Each file is checked against the
 /// size its index records, so a layer cut short is refused here and not
 /// published under a manifest that names it.
-fn read_layers(store: &VmImageStore, name: &str) -> Result<(Vec<PathBuf>, Vec<u8>)> {
+/// The exported layers of `name`, bottom first, the boot area its config
+/// names (`BOOT firmware`), and the config.
+type ExportedLayers = (Vec<PathBuf>, Option<PathBuf>, Vec<u8>);
+
+fn read_layers(store: &VmImageStore, name: &str) -> Result<ExportedLayers> {
     let dir = store.layers_dir(name);
     let missing = || {
         Error::Invalid(super::po::tf(
@@ -2256,7 +2367,95 @@ fn read_layers(store: &VmImageStore, name: &str) -> Result<(Vec<PathBuf>, Vec<u8
         }
         files.push(f);
     }
-    Ok((files, config))
+    let named: Option<super::vmimage_bootarea::BootArea> =
+        serde_json::from_slice::<serde_json::Value>(&config)
+            .ok()
+            .and_then(|c| c.get("delonix")?.get("boot_area").cloned())
+            // `null` is no boot area, as the pull reads it.
+            .filter(|a| !a.is_null())
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+    let area = match named {
+        None => None,
+        Some(a) => {
+            let f = dir.join(super::vmimage_bootarea::FILE);
+            let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+            if len != a.size {
+                return Err(Error::Invalid(super::po::tf(
+                    "{name}: the layer {digest} is not whole ({len} of {size} bytes) — build it again with `--layered`",
+                    &[
+                        ("name", name),
+                        ("digest", &a.digest),
+                        ("len", &len.to_string()),
+                        ("size", &a.size.to_string()),
+                    ],
+                )));
+            }
+            Some(f)
+        }
+    };
+    Ok((files, area, config))
+}
+
+/// The repository on `target`'s registry that a layered push mounts the base's
+/// layers from (ADR-0126, the owner's decision of 2026-12-18: the appliances
+/// start from the published base and share its layers). The candidates are
+/// the store's other layered images that came from a registry, by the
+/// reference they were pulled from: the one on the same host, in another
+/// repository, that shares the most layers with this image. A registry keeps a
+/// blob once whatever repository names it, but a push to a new repository
+/// sends every byte again unless it asks to mount the blob from one that holds
+/// it; the GLPI on its base sent 290 MB of base layers this way.
+fn layered_mount_source(store: &VmImageStore, name: &str, target: &str) -> Option<String> {
+    let digests = |n: &str| -> Vec<String> {
+        std::fs::read(store.layers_dir(n).join(LAYERS_INDEX))
+            .ok()
+            .and_then(|b| {
+                serde_json::from_slice::<Vec<delonix_oci::upper_layer::PackedLayer>>(&b).ok()
+            })
+            .map(|l| l.into_iter().map(|p| p.digest).collect())
+            .unwrap_or_default()
+    };
+    let own = digests(name);
+    let candidates: Vec<(String, Vec<String>)> = store
+        .list()
+        .ok()?
+        .into_iter()
+        .filter(|i| i.name != name)
+        .map(|i| {
+            let d = digests(&i.name);
+            (i.tag, d)
+        })
+        .collect();
+    pick_mount_source(&own, target, &candidates)
+}
+
+/// [`layered_mount_source`]'s choice, apart from the store: the repository of
+/// the candidate reference on `target`'s host, not `target`'s own repository,
+/// whose layers share the most with `own`. `None` when none shares one.
+fn pick_mount_source(
+    own: &[String],
+    target: &str,
+    candidates: &[(String, Vec<String>)],
+) -> Option<String> {
+    let (host, repo, _) = delonix_oci::registry::parse_reference(target);
+    candidates
+        .iter()
+        // A local name carries no host of its own: `parse_reference` would
+        // put it on the default registry, and a push there could mount from
+        // a repository this image never came from.
+        .filter(|(tag, _)| {
+            tag.split_once('/')
+                .is_some_and(|(h, _)| h.contains(['.', ':']) || h == "localhost")
+        })
+        .filter_map(|(tag, layers)| {
+            let (h, r, _) = delonix_oci::registry::parse_reference(tag);
+            let shared = layers.iter().filter(|d| own.contains(d)).count();
+            (h == host && r != repo && shared > 0).then_some((shared, r))
+        })
+        .max_by_key(|(shared, _)| *shared)
+        .map(|(_, r)| r)
 }
 
 pub(crate) fn cmd_push(
@@ -2330,8 +2529,9 @@ pub(crate) fn cmd_push(
     };
     let pushed = match (&layers, &boot_files) {
         // The layered format: the root filesystem's layers, bottom first, then
-        // the kernel and initrd of a direct-boot image, under the v2 config.
-        (Some((files, config)), boot) => {
+        // the kernel and initrd of a direct-boot image or the boot area of a
+        // firmware one, under the v2 config.
+        (Some((files, area, config)), boot) => {
             let mut all: Vec<(&str, &Path)> = files
                 .iter()
                 .map(|f| (delonix_oci::upper_layer::LAYER_MEDIA_TYPE, f.as_path()))
@@ -2342,6 +2542,9 @@ pub(crate) fn cmd_push(
                     all.push((VM_IMAGE_INITRD_MEDIA_TYPE, i.as_path()));
                 }
             }
+            if let Some(a) = area {
+                all.push((super::vmimage_bootarea::MEDIA_TYPE, a.as_path()));
+            }
             delonix_oci::registry::push_oci_artifact_files_with_config(
                 &state_root(),
                 target,
@@ -2351,6 +2554,7 @@ pub(crate) fn cmd_push(
                 &all,
                 &annotations_of(&img),
                 progress,
+                layered_mount_source(store, name, target).as_deref(),
             )
         }
         // One manifest: the qcow2 first (what a single-layer puller reads),
@@ -2526,6 +2730,8 @@ pub(crate) fn cmd_import(store: &VmImageStore, args: ImportArgs) -> Result<()> {
         built_by: None,
         base_sha256: None,
         boot: None,
+        firmware: None,
+        appliance: None,
     };
     store.save(&img)?;
     println!("{tag}");
@@ -2570,6 +2776,9 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
     if let Some(v) = img.cloud_init {
         put("cloud-init", v.to_string());
     }
+    if let Some(f) = img.firmware {
+        put("firmware", f.as_str().into());
+    }
     if let Some(b) = &img.boot {
         put("boot.kernel-version", b.kernel_version.clone());
         put("boot.kernel-sha256", b.kernel_sha256.clone());
@@ -2580,6 +2789,9 @@ pub(crate) fn annotations_of(img: &VmImage) -> std::collections::BTreeMap<String
         if b.bootloader_purged {
             put("boot.bootloader-purged", "true".into());
         }
+    }
+    if let Some(c) = &img.appliance {
+        c.to_annotations(&mut a);
     }
     a
 }
@@ -2619,6 +2831,10 @@ pub(crate) fn apply_pulled_annotations(
         Some("false") => Some(false),
         _ => img.cloud_init,
     };
+    img.firmware = get("firmware")
+        .and_then(ImageFirmware::parse)
+        .or(img.firmware);
+    img.appliance = super::appliance_contract::Contract::from_annotations(a).or(img.appliance);
     img
 }
 
@@ -2732,8 +2948,25 @@ impl VmImage {
             built_by: None,
             base_sha256: None,
             boot: None,
+            firmware: None,
+            appliance: None,
         }
     }
+}
+
+/// The store name a `pull` of `source` lands under, when the caller names
+/// none: the reference's last path segment, tag and all
+/// (`ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` →
+/// `delonix-vm-appliances:glpi-11.0.9`).
+///
+/// ONE function, because two callers have to agree on it: [`cmd_pull`] creates
+/// the image under this name, and a `kind: VirtualMachine` with `pull:`
+/// (ADR-0144 A4) has to say which disk it WILL boot before anything is pulled
+/// — a plan never pulls. Two copies of this rule would make the plan name one
+/// disk and the apply create another, and the plan would report a change on
+/// every run.
+pub(crate) fn local_name_for(source: &str) -> String {
+    source.rsplit('/').next().unwrap_or(source).to_string()
 }
 
 pub(crate) fn cmd_pull(
@@ -2750,13 +2983,24 @@ pub(crate) fn cmd_pull(
     // line it replaces carried the whole source reference, wrapped on an
     // ordinary terminal, and stacked a new row on every repaint. Draws only
     // on a tty, throttled by the renderer (see `output::PullRenderer`).
-    let name = name.unwrap_or_else(|| source.rsplit('/').next().unwrap_or(source).to_string());
+    let name = name.unwrap_or_else(|| local_name_for(source));
     // The manifest decides the format (ADR-0126 D4): a v2 config is a layered
     // image, assembled here; anything else is the single disk. Everything
     // after this reads the manifest read now, pinned by its digest.
     let session = delonix_oci::registry::open_artifact(&state_root(), source)?;
     if session.config.media_type == VM_IMAGE_V2_CONFIG_MEDIA_TYPE {
-        return super::vmimage_layered::pull(store, session, source, &name, verify);
+        let digest = session.manifest_digest.clone();
+        match super::vmimage_layered::pull(store, session, source, &name, verify)? {
+            super::vmimage_layered::Pulled::Assembled => println!("{name}"),
+            super::vmimage_layered::Pulled::Already => println!(
+                "{}",
+                super::po::tf(
+                    "{name} is already {digest}: nothing to assemble",
+                    &[("name", &name), ("digest", &digest)],
+                )
+            ),
+        }
+        return Ok(());
     }
     let pinned = session.pinned.clone();
     drop(session);
@@ -2959,7 +3203,7 @@ pub(crate) fn cmd_ls_remote(source: &str) -> Result<()> {
     // A tag whose manifest cannot be read still gets its row, with `-` in the
     // columns: a listing that hides a tag because one HTTP call failed would be
     // worse than one that admits it does not know.
-    let mut t = output::Table::new(&["TAG", "DISTRO", "TYPE", "SIZE"]).right_align(3);
+    let mut t = output::Table::new(&["TAG", "PRODUCT", "DISTRO", "TYPE", "SIZE"]).right_align(4);
     for tag in tags.iter_mut() {
         let tag = std::mem::take(tag);
         match delonix_oci::registry::describe_remote_artifact(&root, source, &tag) {
@@ -2975,16 +3219,28 @@ pub(crate) fn cmd_ls_remote(source: &str) -> Result<()> {
                     (None, Some(r)) => r.to_string(),
                     (None, None) => "-".to_string(),
                 };
+                // The appliance's own name and version (ADR-0145 D2), read
+                // through the same check a pull applies: a tag whose contract
+                // does not parse is not shown as a product.
+                let product = super::appliance_contract::Contract::from_annotations(&a.annotations)
+                    .map(|c| match c.version {
+                        Some(v) => format!("{} {v}", c.product),
+                        None => c.product,
+                    })
+                    .unwrap_or_else(|| "-".into());
                 t.row(vec![
                     tag,
+                    product,
                     distro,
                     image_type_label(get("cloud-init")),
                     fmt_size(a.size),
                 ]);
             }
-            Err(_) => t.row(vec![tag, "-".into(), "-".into(), "-".into()]),
+            Err(_) => t.row(vec![tag, "-".into(), "-".into(), "-".into(), "-".into()]),
         }
     }
+    // PRODUCT says nothing in a repository of bases or golden nodes.
+    let t = t.drop_uninformative();
     t.print();
     Ok(())
 }
@@ -3175,6 +3431,7 @@ pub(crate) fn cmd_build(
     offline: bool,
     no_k8s: bool,
     from_scratch: bool,
+    layered: bool,
     delonix_bin: Option<PathBuf>,
     root_password: Option<String>,
     node_exporter: Option<String>,
@@ -3296,7 +3553,8 @@ pub(crate) fn cmd_build(
         // the floor is built on its own first, to be read; the build with the
         // recipe below then stacks the same layers from the cache.
         if offline && !no_k8s {
-            let floor = build_scratch_floor(store, distro, release, &work_dir, Vec::new(), false)?;
+            let floor =
+                build_scratch_floor(store, distro, release, &work_dir, Vec::new(), false, None)?;
             std::fs::rename(&floor, &work_qcow2)?;
         }
         None
@@ -3694,6 +3952,7 @@ pub(crate) fn cmd_build(
             &work_dir,
             golden_groups(ops),
             offline,
+            layered.then(|| store.layers_dir(tag)).as_deref(),
         )?;
         std::fs::rename(&floor, &work_qcow2)?;
     } else {
@@ -3843,6 +4102,12 @@ platform cannot learn a VM's address and a backup is not quiesced",
     let size = data.len() as u64;
     refuse_replacing_in_use(&state_root(), &store.qcow2_path(tag), tag)?;
     install_image_file(&final_qcow2, &store.qcow2_path(tag))?;
+    // A golden built without `--layered` under a tag that had layers: they
+    // describe the previous disk, and a `vm image push --layered` would
+    // publish them as this one.
+    if !layered {
+        let _ = std::fs::remove_dir_all(store.layers_dir(tag));
+    }
     let _ = std::fs::remove_dir_all(&work_dir);
 
     let img = VmImage {
@@ -3888,6 +4153,8 @@ platform cannot learn a VM's address and a backup is not quiesced",
         built_by: Some(format!("delonix {}", env!("CARGO_PKG_VERSION"))),
         base_sha256,
         boot: None,
+        firmware: None,
+        appliance: None,
     };
     store.save(&img)?;
     println!("{tag}");
@@ -4320,6 +4587,7 @@ fn build_scratch_floor(
     work_dir: &Path,
     recipe: Vec<super::vmfile::OpGroup>,
     offline: bool,
+    layers_to: Option<&Path>,
 ) -> Result<PathBuf> {
     let vf = super::vmfile::parse(&scratch_floor_vmfile(distro, release))?;
     let tag = format!(
@@ -4333,12 +4601,27 @@ fn build_scratch_floor(
         &vf,
         work_dir,
         &tag,
-        super::vmfile::BuildOpts::new(false, true),
+        super::vmfile::BuildOpts {
+            layered: layers_to.is_some(),
+            ..super::vmfile::BuildOpts::new(false, true)
+        },
         &recipe,
         offline,
     )?;
     let floor = work_dir.join("floor.qcow2");
     let moved = std::fs::rename(store.qcow2_path(&tag), &floor);
+    // `--layered` (ADR-0126 D-P3 c): the floor's layers are the golden's, and
+    // go where the golden's tag keeps them. The recipe's tail runs in the
+    // tree, so the disk after this point differs from them only by its
+    // compression.
+    if let Some(to) = layers_to {
+        let from = store.layers_dir(&tag);
+        let _ = std::fs::remove_dir_all(to);
+        if std::fs::rename(&from, to).is_err() {
+            super::vmfile::copy_dir_flat(&from, to)?;
+            let _ = std::fs::remove_dir_all(&from);
+        }
+    }
     for p in [
         store.qcow2_path(&tag),
         store.kernel_path(&tag),
@@ -7668,6 +7951,29 @@ pub(crate) fn run_tool(bin: &str, args: &[&str]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The store name a `pull` derives, in the three shapes a reference comes
+    /// in. Written down because a second caller now depends on it: a
+    /// `kind: VirtualMachine` with `pull:` names this disk in its plan before
+    /// anything is fetched (ADR-0144 A4).
+    ///
+    /// A digest-pinned reference keeps the digest IN the name — this is what
+    /// `vm image pull` has always done with it, not something this slice
+    /// chose, and it is why a document that pins one reads
+    /// `delonix-vm-appliances@sha256:…` in `vm image ls`.
+    #[test]
+    fn the_store_name_a_pull_derives_from_a_reference() {
+        let n = super::local_name_for;
+        assert_eq!(
+            n("ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9"),
+            "delonix-vm-appliances:glpi-11.0.9"
+        );
+        assert_eq!(
+            n("ghcr.io/ngolacloud/delonix-vm-appliances@sha256:cb5ceec9a229"),
+            "delonix-vm-appliances@sha256:cb5ceec9a229"
+        );
+        // No path at all: the reference IS the name.
+        assert_eq!(n("glpi:11.0.9"), "glpi:11.0.9");
+    }
 
     /// Splits the unit into `(section, key, value)`, so a directive's SECTION
     /// can be asserted and not only its presence.
@@ -8067,6 +8373,53 @@ mod tests {
 
     /// A layered pull refuses the same way, before anything is downloaded,
     /// and says it is the assembly that needs the tools (ADR-0126 D2).
+    /// The owner's decision of 2026-12-18 (ADR-0126): an appliance pushed to
+    /// its own repository mounts its base's layers from the repository the
+    /// base was pulled from, on the same registry, and from nowhere else.
+    #[test]
+    fn a_layered_push_mounts_the_base_from_the_repository_it_was_pulled_from() {
+        let d = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let own = d(&["b1", "b2", "a1"]);
+        let c = |tag: &str, l: &[&str]| (tag.to_string(), d(l));
+        let target = "ghcr.io/acme/glpi:11";
+        let pick = |cands: &[(String, Vec<String>)]| pick_mount_source(&own, target, cands);
+        assert_eq!(
+            pick(&[c(
+                "ghcr.io/acme/delonix-vm-base:ubuntu-24.04",
+                &["b1", "b2"]
+            )]),
+            Some("acme/delonix-vm-base".to_string())
+        );
+        // The most shared layers wins.
+        assert_eq!(
+            pick(&[
+                c("ghcr.io/o/one:1", &["b1"]),
+                c("ghcr.io/o/two:1", &["b1", "b2"]),
+                c("ghcr.io/o/three:1", &["b2"]),
+            ]),
+            Some("o/two".to_string())
+        );
+        // Another registry, the target's own repository, no shared layer, or a
+        // name built here (no registry of its own): no mount.
+        for none in [
+            c("quay.io/o/base:1", &["b1", "b2"]),
+            c("ghcr.io/acme/glpi:10", &["b1", "b2"]),
+            c("ghcr.io/o/other:1", &["x"]),
+            c("delonix-vm-base:ubuntu-24.04", &["b1", "b2"]),
+            c("library/base:1", &["b1", "b2"]),
+        ] {
+            assert_eq!(pick(std::slice::from_ref(&none)), None, "{}", none.0);
+        }
+        assert_eq!(
+            pick_mount_source(
+                &own,
+                "127.0.0.1:5099/glpi:share",
+                &[c("127.0.0.1:5099/delonix-vm-base:u", &["b1"])]
+            ),
+            Some("delonix-vm-base".to_string())
+        );
+    }
+
     #[test]
     fn a_layered_pull_without_libguestfs_is_refused_with_69() {
         let e = missing_tools_error_for(&["virt-customize"], Family::Debian, Needs::Pull);
@@ -10317,6 +10670,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             false,
             false, // no_k8s = false — Rocky doesn't support the k8s path yet
             false, // from_scratch
+            false, // layered
             None,
             None, // no password: the default path, and what the image publishes
             None, // node_exporter: no agent, which is the default
@@ -10939,6 +11293,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
                 offline,
                 true,  // no_k8s
                 false, // from_scratch
+                false, // layered
                 None,
                 None, // root_password
                 None, // node_exporter
@@ -10987,6 +11342,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             false,
             false, // no_k8s = false
             false, // from_scratch
+            false, // layered
             Some(missing.clone()),
             None, // root_password
             None, // node_exporter
@@ -11032,6 +11388,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             false,
             false, // no_k8s = false
             false, // from_scratch
+            false, // layered
             None,
             None, // root_password
             None, // node_exporter
@@ -11522,6 +11879,78 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
     }
 
     #[test]
+    fn the_firmware_key_round_trips_and_only_its_two_exact_values_count() {
+        // ADR-0145 D1: the published OPNsense manifest says
+        // `io.delonix.vmimage.firmware: bios`, and `vm create` decides the
+        // hypervisor from it, so a pull must land it and a wrong spelling
+        // must not.
+        let mut orig = bare_img();
+        orig.firmware = Some(ImageFirmware::Bios);
+        let a = annotations_of(&orig);
+        assert_eq!(
+            a.get("io.delonix.vmimage.firmware").map(String::as_str),
+            Some("bios")
+        );
+        let back = apply_pulled_annotations(bare_img(), &a);
+        assert_eq!(back.firmware, Some(ImageFirmware::Bios));
+
+        let mut uefi = bare_img();
+        uefi.firmware = Some(ImageFirmware::Uefi);
+        let back = apply_pulled_annotations(bare_img(), &annotations_of(&uefi));
+        assert_eq!(back.firmware, Some(ImageFirmware::Uefi));
+
+        for bad in ["BIOS", "legacy", "efi", ""] {
+            let mut a = std::collections::BTreeMap::new();
+            a.insert("io.delonix.vmimage.firmware".to_string(), bad.to_string());
+            assert_eq!(
+                apply_pulled_annotations(bare_img(), &a).firmware,
+                None,
+                "{bad:?} is not a firmware this engine knows"
+            );
+        }
+    }
+
+    #[test]
+    fn metadata_written_before_the_firmware_key_still_loads_as_unknown() {
+        // Every `.json` in a store today has no `firmware`, and writing one
+        // back must not invent the key either.
+        let img = bare_img();
+        let json = serde_json::to_string(&img).unwrap();
+        assert!(!json.contains("firmware"), "{json}");
+        let loaded: VmImage = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.firmware, None);
+    }
+
+    #[test]
+    fn the_appliance_contract_travels_with_the_image_record() {
+        // ADR-0145 D2: what the record holds is what push writes, and what a
+        // pull reads back is what describe shows.
+        let mut orig = bare_img();
+        orig.appliance = Some(super::super::appliance_contract::Contract {
+            product: "glpi".into(),
+            version: Some("11.0.9".into()),
+            ports: Some("web=80/tcp".into()),
+            ready: Some("http:web:/".into()),
+            ..Default::default()
+        });
+        let a = annotations_of(&orig);
+        assert_eq!(a["io.delonix.appliance.product"], "glpi");
+        assert_eq!(a["io.delonix.appliance.ready"], "http:web:/");
+        let back = apply_pulled_annotations(bare_img(), &a);
+        assert_eq!(back.appliance, orig.appliance);
+
+        // Absent stays absent, on the manifest and in the record, and a
+        // record written before the field still loads.
+        assert!(!annotations_of(&bare_img())
+            .keys()
+            .any(|k| k.starts_with("io.delonix.appliance.")));
+        let json = serde_json::to_string(&bare_img()).unwrap();
+        assert!(!json.contains("appliance\""), "{json}");
+        let loaded: VmImage = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.appliance, None);
+    }
+
+    #[test]
     fn annotations_only_carry_what_is_known() {
         // An absent annotation and one saying "unknown" are different claims;
         // only the first is honest for a field nobody filled in.
@@ -11609,6 +12038,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             false,
             false,
             false, // from_scratch
+            false, // layered
             None,
             None, // root_password
             None, // node_exporter
@@ -11984,5 +12414,36 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
             }
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
         }
+    }
+
+    /// `push --layered` sends the boot area the config names, and refuses one
+    /// that is not whole: the registry would serve a blob the pull refuses.
+    #[test]
+    fn the_push_carries_the_boot_area_the_config_names() {
+        let (store, _g) = tmp_store();
+        let dir = store.layers_dir("fw");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(LAYERS_INDEX), b"[]").unwrap();
+        let config = |area: serde_json::Value| {
+            serde_json::to_vec(&serde_json::json!({"delonix": {"boot_area": area}})).unwrap()
+        };
+        std::fs::write(dir.join(LAYERS_CONFIG), config(serde_json::Value::Null)).unwrap();
+        let (_, area, _) = read_layers(&store, "fw").unwrap();
+        assert!(area.is_none());
+        let named = serde_json::json!({
+            "digest": format!("sha256:{}", "e".repeat(64)),
+            "size": 5,
+            "mbr_bytes": 440,
+            "first_sector": 2048,
+            "end_sector": 135168,
+        });
+        std::fs::write(dir.join(LAYERS_CONFIG), config(named)).unwrap();
+        let file = dir.join(super::super::vmimage_bootarea::FILE);
+        std::fs::write(&file, b"1234").unwrap();
+        let e = read_layers(&store, "fw").unwrap_err().to_string();
+        assert!(e.contains("4 of 5"), "{e}");
+        std::fs::write(&file, b"12345").unwrap();
+        let (_, area, _) = read_layers(&store, "fw").unwrap();
+        assert_eq!(area.as_deref(), Some(file.as_path()));
     }
 }

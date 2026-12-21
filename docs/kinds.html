@@ -470,7 +470,8 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="commands/stack.html">delonix stack</a>
 <a href="commands/compose.html">delonix compose</a>
 <a href="commands/gitops.html">delonix gitops</a>
-<a href="commands/pipeline.html">delonix pipeline</a></details>
+<a href="commands/pipeline.html">delonix pipeline</a>
+<a href="commands/telemetry.html">delonix telemetry</a></details>
 <details><summary><span class='lang-pt'>Recursos</span><span class='lang-en'>Resources</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/get.html">delonix get</a>
 <a href="commands/describe.html">delonix describe</a>
 <a href="commands/delete.html">delonix delete</a></details>
@@ -495,6 +496,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <a href="commands/man.html">delonix man</a></details>
 <details><summary><span class='lang-pt'>System</span><span class='lang-en'>System</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/info.html">delonix info</a>
 <a href="commands/events.html">delonix events</a></details>
+<details><summary><span class='lang-pt'>Lifecycle</span><span class='lang-en'>Lifecycle</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/appliance.html">delonix appliance</a></details>
 <details><summary><span class='lang-pt'>Advanced</span><span class='lang-en'>Advanced</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/node-ca.html">delonix node-ca</a>
 <a href="commands/node-enroll.html">delonix node-enroll</a>
 <a href="commands/node-api-client.html">delonix node-api</a></details></details>
@@ -1698,8 +1700,10 @@ spec:
 <pre data-file="examples/compute/virtualmachine.yaml" data-validated="schema"><code># ============================================================================
 # kind: VirtualMachine — a declarative VM (libvirt / Cloud Hypervisor / Proxmox)
 #
-# `disk` (a base image from the VM store, or a qcow2/raw path) is required
-#     unless the image is BUILT from a VMfile (`spec.build`). Everything
+# `disk` (a base image from the VM store, or a qcow2/raw path) is ONE of the
+#     three ways to say where the disk comes from, and exactly one is declared:
+#     `disk` names an image that exists, `build` produces it from a VMfile, and
+#     `pull` fetches it from an OCI registry (ADR-0144 A4). Everything
 #     hypervisor-neutral may be written flat at the top of `spec` OR grouped
 #     (resources/network/boot/cloudInit); what only ONE hypervisor understands
 #     goes under `provider: { type, spec }`. Base image: `delonix vm image ls`.
@@ -1985,7 +1989,28 @@ spec:
   vcpus: 2
   memory: 2G
 
-# ── 11. 9p volumes from a NAS — storage for a VM without writing cloud-init or XML
+# ── 11. the disk is PULLED from a registry (spec.pull) — mutually exclusive with `disk`/`build`
+---
+apiVersion: compute.delonix.io/v1beta1
+kind: VirtualMachine
+metadata:
+  name: itsm
+spec:
+  # The reference, as `kind: Image`&#x27;s `pull:` takes it. The image lands in the
+  # store under the reference&#x27;s last segment — here `delonix-vm-appliances:glpi-11.0.9`
+  # — and THAT is the disk this VM boots; `stack plan` names it before anything
+  # is fetched. An apply whose image is already in the store pulls nothing.
+  # A tag that moved in the registry is not re-fetched: pin `…@sha256:…` when
+  # the exact build matters — the digest then stays in the store name, so
+  # `vm image ls` reads `delonix-vm-appliances@sha256:…`.
+  pull: ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9
+  vcpus: 2
+  memory: 4G
+  # The appliance serves on 80; publish it on the host as `delonix appliance` does.
+  ports:
+    - &quot;8080:80&quot;                       # 127.0.0.1:8080 → guest :80
+
+# ── 12. 9p volumes from a NAS — storage for a VM without writing cloud-init or XML
 ---
 apiVersion: compute.delonix.io/v1beta1
 kind: VirtualMachine
@@ -2000,7 +2025,7 @@ spec:
     - name: dados-nas        # the NAS kind: Volume declared at the top
       mountPath: /mnt/dados  # where the VM mounts it
       readOnly: false</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 62</span><span class='lang-en'><code>spec</code> fields — 62</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 63</span><span class='lang-en'><code>spec</code> fields — 63</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>allowMacSpoofing</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>Opt THIS VM&#x27;s primary NIC out of the MAC anti-spoofing: the libvirt nwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the engine network&#x27;s MAC pin, whose source-address check stays (ADR-0121). The guest may then send frames with any source MAC — what a hypervisor-in-a-VM needs for its own guests, and what a hostile guest needs to impersonate a neighbour. Off by default; granted only by the node policy (`allowSourceCheckOptOut`); refused where there is no filter.</td></tr>
 <tr><td><code>allow_mac_spoofing</code></td><td>boolean</td><td><span class="req-no">—</span></td><td><code>false</code></td><td>Opt THIS VM&#x27;s primary NIC out of the MAC anti-spoofing: the libvirt nwfilter (`netMode: nat|bridge`, ADR-0055), or on cloud-hypervisor the engine network&#x27;s MAC pin, whose source-address check stays (ADR-0121). The guest may then send frames with any source MAC — what a hypervisor-in-a-VM needs for its own guests, and what a hostile guest needs to impersonate a neighbour. Off by default; granted only by the node policy (`allowSourceCheckOptOut`); refused where there is no filter.</td></tr>
 <tr><td><code>allowedSources</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>Source prefixes this VM may send from beyond its own address — the addresses a nested hypervisor&#x27;s guests use (`vm create --allow-source`, ADR-0121). Canonical `a.b.c.d/len`, each inside one the node policy grants (`allowedSourcePrefixes`); cloud-hypervisor only, refused on any other backend. Empty = none.</td></tr>
@@ -2046,6 +2071,7 @@ spec:
 <tr><td><code>network</code></td><td>string | object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>ports</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td>—</td><td>Guest ports published on the host (`vm create --publish`, ADR-0130): `[hostIp:]hostPort:guestPort[/tcp|udp]`, the host IP `127.0.0.1` when omitted. A host port another VM, a container or a host process holds is refused before the VM is created. Empty = none.</td></tr>
 <tr><td><code>provider</code></td><td>object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
+<tr><td><code>pull</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>Pull the base disk from an OCI registry, instead of naming one already in the store or building it — the third answer to &quot;where does this disk come from&quot; (ADR-0144 A4), and the same shape `kind: Image` has: the reference, as a string. Without it, booting a published appliance from a manifest took two commands and a hand-copied name between them — `delonix vm image pull` and then a document saying `disk: &lt;whatever that pull happened to call it&gt;`. The image lands in the store under the reference&#x27;s last segment, derived in ONE place so that the plan names the disk the apply will create: `ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` boots `delonix-vm-appliances:glpi-11.0.9`. The pull is skipped when that name is already in the store: a 2 GiB download on every `apply` of an unchanged document is not convergence. A tag that MOVED in the registry is therefore not re-fetched — pin a digest (`…@sha256:…`) when that matters, which is what `delonix appliance` records on the VM for exactly this reason.</td></tr>
 <tr><td><code>requiredCapabilities</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Capabilities the backend must support on this host, by catalog name (`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider ls` lists them; CLI `--require`). An unknown name is refused as invalid; a backend that lacks one is refused before anything is created, and auto-detection only picks a backend that has them all (ADR-0050 D6).</td></tr>
 <tr><td><code>required_capabilities</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Capabilities the backend must support on this host, by catalog name (`vm.snapshot.memory`, `vm.namespace-isolation`, … — `delonix provider ls` lists them; CLI `--require`). An unknown name is refused as invalid; a backend that lacks one is refused before anything is created, and auto-detection only picks a backend that has them all (ADR-0050 D6).</td></tr>
 <tr><td><code>resources</code></td><td>object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
@@ -5132,6 +5158,39 @@ spec:
 <tr><td><code>set</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Helm `--set KEY=VALUE` pairs. A `--set` on the command line is appended after these, so it wins.</td></tr>
 <tr><td><code>target</code></td><td>Target</td><td><span class="req-no">—</span></td><td>—</td><td>`compose` (this node), `cluster` (a Kubernetes cluster, the default) or `vm`. Every other field is a cluster target&#x27;s.</td></tr>
 <tr><td><code>values</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Helm values files, resolved against the MANIFEST&#x27;s directory — this is what makes `-e staging` and `-e production` different deploys.</td></tr></table></details>
+<h2 id='telemetry'>Telemetry</h2>
+<p class='lang-pt'>DE ONDE e PARA ONDE, num documento só (ADR-0124): <code>spec.from</code> diz o que se recolhe — um stack, cargas por etiqueta, um cluster, VMs ou o próprio motor (<code>engine: true</code>) — e <code>spec.to</code> diz para onde vai, cada destino nomeado pelo seu <strong>tipo</strong>. O motor não reimplementa uma pilha de telemetria: renderiza isto para a configuração de UM OpenTelemetry Collector por nó. Cada destino recebe por omissão os sinais que sabe receber, e os que <strong>não</strong> sabe são recusados aqui em vez de configurados para o silêncio — o <code>prometheus</code> leva métricas (o exporter <code>prometheus_remote_write</code> não carrega mais nada), o <code>loki</code> leva logs (o ponto final nativo é <code>POST /otlp/v1/logs</code>, medido no Loki 3.3.2) e o <code>graylog</code> leva logs, porque o input OpenTelemetry do Graylog só conhece <code>ExportLogsServiceRequest</code> e só existe de 6.2.0 para cima (a imagem fixada é a 7.2). Um envio que tem sucesso contra um destino que não guarda nada é indistinguível de um que chegou: é por isso que a recusa é no documento.</p><p class='lang-en'>FROM where and TO where, in one document (ADR-0124): <code>spec.from</code> says what is collected — a stack, workloads by label, a cluster, VMs or the engine itself (<code>engine: true</code>) — and <code>spec.to</code> says where it goes, each destination named by its <strong>kind</strong>. The engine does not reimplement a telemetry stack: it renders this into the configuration of ONE OpenTelemetry Collector per node. Each destination receives by default the signals it can receive, and the ones it <strong>cannot</strong> are refused here rather than configured into a silence — <code>prometheus</code> takes metrics (the <code>prometheus_remote_write</code> exporter carries nothing else), <code>loki</code> takes logs (its native endpoint is <code>POST /otlp/v1/logs</code>, measured on Loki 3.3.2) and <code>graylog</code> takes logs, because Graylog's OpenTelemetry input knows only <code>ExportLogsServiceRequest</code> and exists only from 6.2.0 on (the pinned image is 7.2). A send that succeeds against a destination that stores nothing is indistinguishable from one that arrived: that is why the refusal lives in the document.</p>
+<pre data-file="examples/telemetry/telemetry.yaml" data-validated="schema"><code># ADR-0124 D1: one document says FROM and TO. Rendered into the configuration of
+# one OpenTelemetry Collector per node (D2) — this engine does not reimplement
+# a telemetry stack, it configures one.
+apiVersion: core.delonix.io/v1beta1
+kind: Telemetry
+metadata:
+  name: observabilidade
+spec:
+  from:
+    # Every workload of this stack, plus the engine&#x27;s own `serve api /metrics`.
+    stack: gdg-arvore
+    engine: true
+  to:
+    # Metrics by default: the `prometheus_remote_write` exporter carries nothing
+    # else (logs and traces are both `Undefined` in contrib 0.161.0).
+    - prometheus: http://prometheus:9090
+    # Logs by default, and logs ONLY: Loki&#x27;s native OTLP endpoint is
+    # `POST /otlp/v1/logs`, measured on Loki 3.3.2.
+    - loki: http://loki:3100
+    # Graylog&#x27;s OpenTelemetry input: gRPC on 4317, logs only, and it needs
+    # Graylog &gt;= 6.2 (it arrived in 6.2.0; the pinned image is 7.2).
+    - graylog: graylog:4317
+      secretRef:
+        name: graylog-otlp
+        key: bearerToken
+    # Anything that speaks OTLP — Tempo, Jaeger, a vendor — takes all three.
+    - otlp: https://otlp.example.com:4317
+      signals: [logs, metrics, traces]</code></pre>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 2</span><span class='lang-en'><code>spec</code> fields — 2</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<tr><td><code>from</code></td><td>Source</td><td><span class="req-no">—</span></td><td><code>{&quot;cluster&quot;: null, &quot;engine&quot;: false, &quot;stack&quot;: null, &quot;vms&quot;: null, &quot;workloads&quot;: null}</code></td><td>What is collected.</td></tr>
+<tr><td><code>to</code></td><td>array&lt;Destination&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>Where it is sent.</td></tr></table></details>
 <nav class="prevnext" aria-label="Páginas / Pages"><a class="pn-prev" href="estrutura.html"><span class="pn-dir"><span class="lang-pt">Anterior</span><span class="lang-en">Previous</span></span><span class="pn-lab"><span class="lang-pt">Estrutura de recursos</span><span class="lang-en">Resource structure</span></span></a><a class="pn-next" href="glossario.html"><span class="pn-dir"><span class="lang-pt">Seguinte</span><span class="lang-en">Next</span></span><span class="pn-lab"><span class="lang-pt">Glossário</span><span class="lang-en">Glossary</span></span></a></nav>
 <footer><span class='lang-pt'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Referência gerada do <code>--help</code> real do binário por <code>docs/gen.py</code>.</span><span class='lang-en'>Delonix Engine · Apache-2.0 · <a href="https://github.com/ngolacloud/delonix">ngolacloud/delonix</a> · Reference generated from the real <code>--help</code> of the binary by <code>docs/gen.py</code>.</span></footer>
 </main>

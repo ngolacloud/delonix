@@ -566,6 +566,72 @@ networkDefaults:
   them and the step cache entries in `build-cache/` are internal state (read
   with `pipeline status -o json`, never from disk) — their shape may change
   while F4 (the release record) is built.
+* **`appliance`** (`ls`, and the verb itself, ADR-0144 D1–D5) — new group, NOT
+  stable until the wait for `ready` has been measured on both backends. It resolves a product to
+  the one tag its repository publishes (ADR-0147 D1), preflights the host,
+  pulls BY DIGEST and boots it through `vm create`. What IS a contract: the
+  grammar (`--image <product>[:<version>|@sha256:…]`), that an explicit flag
+  always beats the image's own default, that only the first declared port is
+  published and only on `127.0.0.1` (A3), that the VM it creates is a plain VM
+  managed by `vm ls`/`vm stop`/`vm rm`, and the `delonix.io/appliance`
+  annotation (`<product>@<digest>`) a re-run is judged by. What is NOT: the
+  summary's wording and layout, the name the pulled image is registered under
+  in the store, and the host port a privileged guest port lands on when the
+  first candidate is taken. The product's own `ready` check IS waited for
+  (ADR-0144 D2.5): what is a contract there is that a run which prints no note
+  waited for the product itself, that a timeout is DX-8503 and exit 124 with
+  the VM left running, and that a check this host cannot prove is reported as
+  such and never as a success. What is NOT: the number of answers the run
+  requires, the gap between them and the 900 s default budget — all three are
+  measurements (ADR-0145 C0), and a better measurement is allowed to move
+  them.
+* **`telemetry`** (`config`, `send`, `up`, `status`, `probe`, `down`, `stack`, ADR-0124 D2) — new group,
+  NOT stable. It renders a `kind: Telemetry` document into the configuration of
+  one OpenTelemetry Collector (`config`), writes it under
+  `$DELONIX_ROOT/telemetry/` and runs the collector on it as the container
+  `otel` (`up`, idempotent), says whether it is serving and whether the file
+  still matches the document (`status`), and stops it (`down`). `status` also
+  reports, per destination, what the collector has sent, failed, queued and has
+  in flight, read from the collector's own metrics page, which `up` publishes on
+  `127.0.0.1:8888` — that port, the file, the `source.json` beside it and the
+  container's name are internal state, read with `telemetry status -o json` and
+  never from disk or from the port directly. `probe` sends a canary with a
+  unique `delonix.canary` attribute through the running collector — one record
+  per signal the document carries, posted to the OTLP/HTTP port `up` publishes
+  on `127.0.0.1:4318` — and then READS THE CANARY BACK out of the destination,
+  from inside the collector's netns, reporting one of four outcomes per
+  destination: read back, not read back, could not ask, or no read-back measured
+  for that destination kind yet. A control id that was never sent is looked for
+  in the same answer. Only `loki` and `prometheus` have a measured read-back
+  query; the other seven destination kinds say so by name rather than guess a
+  URL, so expect that list to grow. `send` writes the `kind: Telemetry` document a one-liner means
+  (`--from <stack>`, `--engine`, `--to <kind>=<endpoint>`) under
+  `$DELONIX_ROOT/telemetry/documents/<name>.yaml` and then does what `up` does;
+  `--dry-run` prints the document and changes nothing. The document it writes is
+  the whole contract: the directory it lands in is internal state like the rest,
+  read with `telemetry status`, but what is IN the file is the published
+  `kind: Telemetry` shape and nothing else — a shortcut that emitted its own
+  dialect would be a second surface to break. The rendered collector file's shape
+  may still change. `stack up|down|status` (ADR-0124 D7) runs the DESTINATIONS
+  themselves on a node that had none: it creates the network
+  `delonix-telemetry`, starts `loki` and `prometheus` from pinned digests, waits
+  until each answers its own readiness path, and then does what `send` does. The
+  container names are part of the contract and not an implementation detail —
+  the engine's DNS derives `loki.delonix.internal` from them, which is how the
+  document can name the destinations — so a container of that name which is not
+  the stack's stops `up` by name rather than being replaced. Everything under
+  `$DELONIX_ROOT/telemetry/stack/` is internal state, read with
+  `telemetry stack status`; `down` leaves it in place, because what was
+  collected is the reason the stack existed. Grafana comes up with them, LAST
+  and by default (D7), with the Prometheus and Loki data sources provisioned at
+  the fixed uids `delonix-prometheus` and `delonix-loki` — fixed because a
+  dashboard refers to a data source by uid, so generated ones would make every
+  dashboard unportable between two `stack up`s. Those uids and the data source
+  names are therefore part of this contract; the provisioning file's path under
+  `$DELONIX_ROOT` is not. `--with graylog` (D7) adds three more — graylog,
+  opensearch and mongo — and is an OPT-IN for the reason the decision gives: it
+  reserves about 2.5 GiB that the default stack does not. Without the flag,
+  `stack up` starts exactly the three services named here.
 * **`oci-runtime`** (`create`/`start`/`state`/`kill`/`delete`, ADR-0080) — the
   `runc`-compatible CLI: the engine's own init behind the runc contract,
   so it can take the place of `runc`/`crun`. New and EXPERIMENTAL surface — the

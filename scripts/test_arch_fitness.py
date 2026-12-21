@@ -498,5 +498,95 @@ class ReportResolution(unittest.TestCase):
         self.assertNotIn("| 100% |", self.r.render())
 
 
+class UnsafeForbid(unittest.TestCase):
+    """`missing_unsafe_forbid` (2026-12-19). A crate with no `unsafe` declares
+    `#![forbid(unsafe_code)]` at every root, so the first block cannot enter
+    without an edit to that root. The rule reads code, not prose."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def crate(self, name, files, kinds=(("lib", "src/lib.rs"),)):
+        """A fake `cargo metadata` package: `files` maps a path under the crate to
+        its text, `kinds` lists (target kind, root path) pairs."""
+        d = self.tmp / name
+        for rel, text in files.items():
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_text(text, encoding="utf-8")
+        return {
+            "manifest_path": str(d / "Cargo.toml"),
+            "targets": [{"kind": [k], "src_path": str(d / p)} for k, p in kinds],
+        }
+
+    def check(self, **pkgs):
+        return g.missing_unsafe_forbid(pkgs, root=self.tmp)
+
+    def test_a_crate_with_no_unsafe_and_no_forbid_fails_at_its_root(self):
+        bad = self.check(a=self.crate("a", {"src/lib.rs": "//! A.\n\npub fn f() {}\n"}))
+        self.assertEqual(len(bad), 1)
+        self.assertTrue(bad[0].startswith("a/src/lib.rs: a has no `unsafe`"), bad[0])
+
+    def test_the_forbid_at_the_root_passes(self):
+        lib = "//! A.\n\n#![forbid(unsafe_code)]\n\npub fn f() {}\n"
+        self.assertEqual(self.check(a=self.crate("a", {"src/lib.rs": lib})), [])
+
+    def test_a_crate_with_unsafe_in_any_module_is_not_asked(self):
+        """`forbid` would not compile there; the clippy SAFETY lint covers it."""
+        files = {
+            "src/lib.rs": "mod sys;\n",
+            "src/sys.rs": "// SAFETY: getpid has no preconditions.\n"
+                          "pub fn p() -> i32 { unsafe { libc::getpid() } }\n",
+        }
+        self.assertEqual(self.check(a=self.crate("a", files)), [])
+
+    def test_the_word_in_a_comment_or_a_string_does_not_exempt_a_crate(self):
+        """Measured: `delonix-scanner`, `delonix-model` and `delonix-compute` say
+        "unsafe" only in prose, and all three must still forbid it."""
+        lib = ("//! Flags unsafe deserialization.\n\n"
+               "/* unsafe { } */\n"
+               'pub const M: &str = "unsafe live-mount path";\n')
+        bad = self.check(a=self.crate("a", {"src/lib.rs": lib}))
+        self.assertEqual(len(bad), 1)
+        self.assertTrue(bad[0].startswith("a/src/lib.rs:"), bad[0])
+
+    def test_a_forbid_written_in_a_comment_does_not_count(self):
+        lib = "//! A.\n\n// #![forbid(unsafe_code)]\npub fn f() {}\n"
+        self.assertEqual(len(self.check(a=self.crate("a", {"src/lib.rs": lib}))), 1)
+
+    def test_an_allow_or_a_deny_is_not_a_forbid(self):
+        """Only `forbid` cannot be lowered by an `allow` further down."""
+        for attr in ("#![deny(unsafe_code)]", "#![allow(unsafe_code)]"):
+            lib = f"//! A.\n\n{attr}\npub fn f() {{}}\n"
+            self.assertEqual(len(self.check(a=self.crate("a", {"src/lib.rs": lib}))), 1, attr)
+
+    def test_every_product_root_is_checked_and_test_targets_are_not(self):
+        """A lib and a bin of the same package are two crates: each needs the line.
+        A `tests/` target is a crate of its own, outside the product."""
+        files = {
+            "src/lib.rs": "#![forbid(unsafe_code)]\npub fn f() {}\n",
+            "src/main.rs": "fn main() {}\n",
+            "tests/t.rs": "fn t() {}\n",
+        }
+        kinds = (("lib", "src/lib.rs"), ("bin", "src/main.rs"), ("test", "tests/t.rs"))
+        bad = self.check(a=self.crate("a", files, kinds))
+        self.assertEqual(len(bad), 1)
+        self.assertTrue(bad[0].startswith("a/src/main.rs:"), bad[0])
+
+    def test_unsafe_only_in_an_integration_test_does_not_exempt_the_crate(self):
+        """Measured: `delonix-node-api-bin` has an `unsafe` block in `tests/` and none
+        in `src/`, so its `main.rs` still forbids it."""
+        files = {
+            "src/main.rs": "fn main() {}\n",
+            "tests/t.rs": "fn t() { unsafe { libc::getpid(); } }\n",
+        }
+        bad = self.check(a=self.crate("a", files, (("bin", "src/main.rs"),)))
+        self.assertEqual(len(bad), 1)
+        self.assertTrue(bad[0].startswith("a/src/main.rs:"), bad[0])
+
+
 if __name__ == "__main__":
     unittest.main()

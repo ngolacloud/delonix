@@ -1013,9 +1013,26 @@ impl DelonixMcp {
         &self,
         Parameters(TaskIdParams { task_id }): Parameters<TaskIdParams>,
     ) -> Result<String, ErrorData> {
+        let args = json!({ "task_id": task_id });
         match self.tasks.get(&task_id) {
-            Some(info) => Ok(pretty(info)),
-            None => Err(typed_err("NOT_FOUND", format!("no such task: {task_id}"))),
+            Some(info) => {
+                self.log(
+                    "task.get",
+                    "ok",
+                    &args,
+                    LogDetail::default().task(task_id.clone()),
+                );
+                Ok(pretty(info))
+            }
+            None => {
+                self.log(
+                    "task.get",
+                    "error",
+                    &args,
+                    LogDetail::default().task(task_id.clone()),
+                );
+                Err(typed_err("NOT_FOUND", format!("no such task: {task_id}")))
+            }
         }
     }
 
@@ -1031,9 +1048,26 @@ impl DelonixMcp {
         &self,
         Parameters(TaskIdParams { task_id }): Parameters<TaskIdParams>,
     ) -> Result<String, ErrorData> {
+        let args = json!({ "task_id": task_id });
         match self.tasks.cancel(&task_id) {
-            Some(info) => Ok(pretty(info)),
-            None => Err(typed_err("NOT_FOUND", format!("no such task: {task_id}"))),
+            Some(info) => {
+                self.log(
+                    "task.cancel",
+                    "ok",
+                    &args,
+                    LogDetail::default().task(task_id.clone()),
+                );
+                Ok(pretty(info))
+            }
+            None => {
+                self.log(
+                    "task.cancel",
+                    "error",
+                    &args,
+                    LogDetail::default().task(task_id.clone()),
+                );
+                Err(typed_err("NOT_FOUND", format!("no such task: {task_id}")))
+            }
         }
     }
 
@@ -2522,14 +2556,154 @@ mod tests {
         }
     }
 
+    /// The line itself, not only its presence in the source: what a reader of
+    /// `mcp/audit.log` gets for the two task tools, on a hit and on a miss.
+    ///
+    /// `task.cancel` is the one that matters — `risk.rs` classes it
+    /// `SAFE_WRITE`, so before this it was a MUTATION with no record.
+    #[tokio::test]
+    async fn the_task_tools_record_a_hit_and_a_miss() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = server_at(dir.path().to_path_buf());
+
+        // Built twice rather than cloned: `TaskIdParams` is the protocol's
+        // shape, not a test fixture, and does not derive `Clone`.
+        server
+            .task_get(Parameters(TaskIdParams {
+                task_id: "task-that-never-existed".into(),
+            }))
+            .expect_err("no such task");
+        server
+            .task_cancel(Parameters(TaskIdParams {
+                task_id: "task-that-never-existed".into(),
+            }))
+            .expect_err("no such task");
+
+        let id = server
+            .tasks
+            .spawn("container.restart", "SAFE_WRITE", || Ok(json!({})));
+        server
+            .task_get(Parameters(TaskIdParams {
+                task_id: id.clone(),
+            }))
+            .expect("the task exists");
+        server
+            .task_cancel(Parameters(TaskIdParams {
+                task_id: id.clone(),
+            }))
+            .expect("the task exists");
+
+        // `tail` answers newest first, so the order is read backwards.
+        let events = server.audit.tail(10);
+        let seen: Vec<(String, String)> = events
+            .iter()
+            .rev()
+            .map(|e| {
+                (
+                    e["tool"].as_str().unwrap_or_default().to_string(),
+                    e["result"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("task.get".to_string(), "error".to_string()),
+                ("task.cancel".to_string(), "error".to_string()),
+                ("task.get".to_string(), "ok".to_string()),
+                ("task.cancel".to_string(), "ok".to_string()),
+            ],
+            "one line per call, in order, a miss said as `error`"
+        );
+        // The mutation's line carries its risk and the task it was about —
+        // without the task_id the record cannot say WHICH task was cancelled.
+        let cancel_ok = events.first().expect("the newest line");
+        assert_eq!(cancel_ok["risk"], "SAFE_WRITE");
+        assert_eq!(cancel_ok["task_id"], id);
+        assert_eq!(cancel_ok["policy_decision"], "allowed");
+        // The arguments are recorded as a digest, never as values
+        // (ADR-0025 §8, "with secrets redacted before logging").
+        let hash = cancel_ok["arguments_hash"]
+            .as_str()
+            .expect("the line carries an arguments hash");
+        assert!(hash.starts_with("sha256:"), "{hash}");
+        assert!(
+            !hash.contains(&id),
+            "a hash of the arguments, not the arguments: {hash}"
+        );
+    }
+
+    /// The source of truth for "every tool call writes a line" is the SOURCE,
+    /// not a number in a comment.
+    ///
+    /// ADR-0025 §8 promises one JSON line per tool call. The way that promise
+    /// was broken twice is the same both times: a tool is added, `self.log`
+    /// is forgotten, and nothing counts. A per-tool test cannot close it —
+    /// the tool that nobody writes a test for is exactly the tool that gets
+    /// forgotten — so this reads the declarations out of the file and demands
+    /// that each name also appear as a logged name somewhere.
+    ///
+    /// The scan stops at the test module: this test's own text talks about
+    /// `#[tool(` and about logging, and must not be mistaken for a
+    /// declaration or a call site.
+    #[test]
+    fn every_declared_tool_writes_an_audit_line() {
+        let whole = include_str!("lib.rs");
+        let src = whole
+            .split_once("#[cfg(test)]")
+            .map(|(before, _)| before)
+            .expect("lib.rs has a test module");
+
+        /// The first string literal after each occurrence of `needle`.
+        fn names_after(src: &str, needle: &str) -> Vec<String> {
+            let mut out = Vec::new();
+            for piece in src.split(needle).skip(1) {
+                let Some(open) = piece.find('"') else {
+                    continue;
+                };
+                let rest = &piece[open + 1..];
+                let Some(close) = rest.find('"') else {
+                    continue;
+                };
+                out.push(rest[..close].to_string());
+            }
+            out
+        }
+
+        let declared = names_after(src, "#[tool(");
+        let logged: std::collections::BTreeSet<String> =
+            names_after(src, "self.log(").into_iter().collect();
+
+        // Fail closed: a parse that found nothing would make the check below
+        // pass without checking anything. 18 tools when this was written.
+        assert!(
+            declared.len() >= 18,
+            "the scan found only {} tool declarations — it is broken, not the code",
+            declared.len()
+        );
+        let unaudited: Vec<&String> = declared.iter().filter(|t| !logged.contains(*t)).collect();
+        assert!(
+            unaudited.is_empty(),
+            "ADR-0025 §8: one JSON line per tool call. These declare a tool and never \
+             call `self.log` with its name: {unaudited:?} (of {} declared, {} logged)",
+            declared.len(),
+            logged.len()
+        );
+    }
+
     #[test]
     fn audit_query_logs_its_own_call() {
-        // BUG regression guard: `audit.query` was the one tool, out of all
-        // fourteen, that never called `self.log(...)` — including tools with
-        // zero parameters (`runtime.info`, `metrics.query`, `network.inspect`)
-        // that would have had just as little reason to skip it. ADR-0025 §8
-        // promises "one JSON line per tool call", with no exception named for
-        // this one.
+        // BUG regression guard: `audit.query` once never called
+        // `self.log(...)` — including tools with zero parameters
+        // (`runtime.info`, `metrics.query`, `network.inspect`) that would have
+        // had just as little reason to skip it. ADR-0025 §8 promises "one JSON
+        // line per tool call", with no exception named for this one.
+        //
+        // It was NOT the only one, and this comment used to say it was: on
+        // 2026-12-18 `task.get` and `task.cancel` were measured unaudited too.
+        // Counting the exceptions by hand in a comment is what let that stand,
+        // so the count now lives in
+        // `every_declared_tool_writes_an_audit_line`, derived from the source.
         let dir = tempfile::tempdir().unwrap();
         let server = server_at(dir.path().to_path_buf());
         assert_eq!(server.audit.tail(10).len(), 0, "starts with an empty log");

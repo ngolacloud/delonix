@@ -227,7 +227,7 @@ derive 宏）。
 | `network::wire_network` | 发布端口、记录网络/IP、命名空间隔离、限速——都在启动之前 | `crates/contexts/delonix-compute/src/app/network.rs:wire_network` |
 | `launch::start` | 受监督或直接启动，以及从未真正发生的启动的清理 | `crates/contexts/delonix-compute/src/domain/launch.rs:start` |
 | `launch::WorkloadRuntime` | 把 `Launch` 变成一个进程的端口 | `crates/contexts/delonix-compute/src/domain/launch.rs:WorkloadRuntime` |
-| `ports::NetworkProvider` | attach/publish/firewall/限速的端口 | `crates/contexts/delonix-compute/src/app/ports.rs:NetworkProvider` |
+| `ports::WorkloadNetwork` | attach/publish/firewall/限速的端口 | `crates/contexts/delonix-compute/src/app/ports.rs:WorkloadNetwork` |
 | `ports::VmNetwork` | 无 root 网络上 VM tap 的端口 | `crates/contexts/delonix-compute/src/app/ports.rs:VmNetwork` |
 | `vm::VmEngine` | 建立在注入端口之上的虚拟机用例；从不打开 store、从不运行命令、从不点名某个后端 | `crates/contexts/delonix-compute/src/app/vm.rs:VmEngine` |
 | `vm::valid_vm_name` | 在引擎边界处校验名字（由 `delonix-vm` 重新导出） | `crates/contexts/delonix-compute/src/app/vm.rs:valid_vm_name` |
@@ -1170,7 +1170,7 @@ crate 文档写明：新的本地客户端应该接到 ADR-0040/0041 的节点�
 | 项目 | 是什么 | 位置 |
 |---|---|---|
 | `serve_blocking` | 运行服务端 | `crates/interfaces/delonix-mgmt/src/lib.rs:serve_blocking` |
-| `dashstats::collect` | `delonix dashboard` 和 `/metrics` 共用的摘要 | `crates/interfaces/delonix-mgmt/src/dashstats.rs:collect` |
+| `dashstats::collect_with_timeout` | `delonix dashboard` 和 `/metrics` 共用的摘要 | `crates/interfaces/delonix-mgmt/src/dashstats.rs:collect_with_timeout` |
 
 **与……对话。** 直接调用 `delonix-state`（`Store`、`SecretStore`）、
 `delonix-model`、`delonix-node`（`peer_cred`、`dispatch`）、

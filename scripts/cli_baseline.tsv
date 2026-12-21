@@ -1,6 +1,7 @@
 =	api-resources
 ~	app deploy
 ~	app get
+=	appliance ls
 ~	app ls
 ~	apply
 ~	app new
@@ -324,6 +325,15 @@
 ~	system thermal
 ~	system virt
 ~	tag
+~	telemetry config
+~	telemetry down
+~	telemetry probe
+~	telemetry send
+~	telemetry stack down
+~	telemetry stack status
+~	telemetry stack up
+~	telemetry status
+~	telemetry up
 ~	top
 ~	unpause
 ~	untag

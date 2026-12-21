@@ -90,6 +90,26 @@ pub(crate) struct VmSpec {
     /// nothing kept them in step.
     #[serde(default)]
     build: Option<VmBuildSpec>,
+    /// Pull the base disk from an OCI registry, instead of naming one already
+    /// in the store or building it — the third answer to "where does this disk
+    /// come from" (ADR-0144 A4), and the same shape `kind: Image` has:
+    /// the reference, as a string.
+    ///
+    /// Without it, booting a published appliance from a manifest took two
+    /// commands and a hand-copied name between them — `delonix vm image pull`
+    /// and then a document saying `disk: <whatever that pull happened to call
+    /// it>`. The image lands in the store under the reference's last segment,
+    /// derived in ONE place so that the plan names the disk the apply will
+    /// create: `ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9` boots
+    /// `delonix-vm-appliances:glpi-11.0.9`.
+    ///
+    /// The pull is skipped when that name is already in the store: a 2 GiB
+    /// download on every `apply` of an unchanged document is not convergence.
+    /// A tag that MOVED in the registry is therefore not re-fetched — pin a
+    /// digest (`…@sha256:…`) when that matters, which is what
+    /// `delonix appliance` records on the VM for exactly this reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pull: Option<String>,
     /// vCPUs. **Optional so that "omitted" and "1" are different things**: an
     /// image built from a `VMfile` records its own `VCPUS`/`MEMORY`, and those
     /// only apply where the manifest said nothing. `default_value_t` had to go
@@ -335,6 +355,7 @@ pub(crate) const VM_SPEC_FIELDS: &[&str] = &[
     "firmware",
     "cmdline",
     "seed",
+    "pull",
     "hostname",
     "sshKeys",
     "ssh_keys",
@@ -1093,7 +1114,7 @@ fn default_vcpus() -> u32 {
 fn default_memory() -> String {
     "1G".to_string()
 }
-fn default_network() -> String {
+pub(crate) fn default_network() -> String {
     // The default ingress network (bridge delonix0/10.200, always present) — NOT
     // "bridge", which `resolve_net` would treat as a PRIVATE network to create
     // first (`vm create dev` failed with "ingress network 'bridge'" — the default
@@ -2063,17 +2084,21 @@ fn declared_uncompared(doc: &ManifestDoc) -> super::conditions::Declared {
     super::conditions::Declared::of(&doc.spec, &filled, RECONCILED_VM_FIELDS, &[], &[])
 }
 
-/// Every VM's [`super::conditions::CREATED_SPEC`], by name.
+/// Every VM's [`super::conditions::CREATED_SPEC`], by reference ([`vm_ref`]),
+/// across every namespace.
 pub(crate) fn created_specs(
 ) -> Result<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
-    Ok(st
-        .list()?
+    created_specs_in(&state_root())
+}
+
+fn created_specs_in(
+    base: &std::path::Path,
+) -> Result<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
+    Ok(delonix_vm::records(base)?
         .into_iter()
         .filter_map(|vm| {
             let raw = vm.annotations.get(super::conditions::CREATED_SPEC)?;
-            Some((vm.name.clone(), super::reconcile::decode_last_applied(raw)?))
+            Some((vm_ref(&vm), super::reconcile::decode_last_applied(raw)?))
         })
         .collect())
 }
@@ -2095,9 +2120,16 @@ fn desired_vm_fields(
     name: &str,
     spec: &VmSpec,
 ) -> std::collections::BTreeMap<String, String> {
-    let reference = match &spec.build {
-        Some(b) => b.tag.clone().unwrap_or_else(|| format!("{name}:latest")),
-        None => spec.disk.clone(),
+    // The disk this document WILL boot, named without pulling or building
+    // anything. A `pull:` is named through the same `local_name_for` the pull
+    // itself uses, so the plan and the apply cannot disagree about which image
+    // the VM ends up on. A spec with more than one source is refused by
+    // `resolve_vm_disk` at apply; the plan keeps naming one rather than
+    // reporting nothing, which is what it did for `disk`+`build` already.
+    let reference = match (&spec.build, &spec.pull) {
+        (Some(b), _) => b.tag.clone().unwrap_or_else(|| format!("{name}:latest")),
+        (None, Some(reference)) => super::vmimage::local_name_for(reference),
+        (None, None) => spec.disk.clone(),
     };
     let (disk, meta) = resolve_image_ref(store, &reference);
     let (vcpus, memory, backend) = resolve_vm_defaults(
@@ -2106,6 +2138,13 @@ fn desired_vm_fields(
         spec.backend.clone(),
         meta.as_ref(),
     );
+    // The same firmware rule apply follows. A refusal is apply's to report;
+    // the plan keeps the backend it was given.
+    let standing = delonix_vm::standing_backend_choice(&super::util::state_root())
+        .ok()
+        .flatten();
+    let backend = backend_for_image_firmware(backend.clone(), standing.as_deref(), meta.as_ref())
+        .unwrap_or(backend);
     let mut f = std::collections::BTreeMap::new();
     f.insert("disk".into(), disk);
     f.insert("vcpus".into(), vcpus.to_string());
@@ -2164,7 +2203,7 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     }
     Ok(super::reconcile::Desired {
         kind: k::VM.into(),
-        name: doc.metadata.name.clone(),
+        name: manifest::plan_name(doc),
         fields,
         converges: true,
         ownable: true,
@@ -2258,11 +2297,14 @@ fn hand_added_devices(vm: &delonix_compute::Vm) -> Option<String> {
 /// happens to be off — paying a `virsh` round-trip per VM to learn something the
 /// plan does not use would make planning slow for nothing.
 pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
-    let base = state_root();
+    actual_in(&state_root())
+}
+
+fn actual_in(base: &std::path::Path) -> Result<Vec<super::reconcile::Actual>> {
     // An unreadable store is an ERROR, not an empty machine: an empty list plans
     // `Create` for every declared VM, and a second VM of the same name on a
     // provider that still has the first.
-    Ok(delonix_vm::list(&base)?
+    Ok(delonix_vm::list(base)?
         .into_iter()
         .map(|vm| {
             let mut f = std::collections::BTreeMap::new();
@@ -2288,7 +2330,7 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
             }
             super::reconcile::Actual {
                 kind: k::VM.into(),
-                name: vm.name.clone(),
+                name: vm_ref(&vm),
                 fields: f,
                 owner: vm.labels.get(super::reconcile::STACK_LABEL).cloned(),
                 last_applied: vm
@@ -2384,7 +2426,7 @@ pub(crate) fn facts(
 ) -> Result<std::collections::BTreeMap<(String, String), super::reconcile::Facts>> {
     Ok(delonix_vm::list(&state_root())?
         .iter()
-        .map(|vm| ((k::VM.to_string(), vm.name.clone()), facts_of_vm(vm)))
+        .map(|vm| ((k::VM.to_string(), vm_ref(vm)), facts_of_vm(vm)))
         .collect())
 }
 
@@ -2821,19 +2863,20 @@ fn ephemeral_policy(rm: bool, rm_after: Option<&str>) -> Result<Option<u64>> {
 }
 
 fn mark_ephemeral(name: &str, grace: u64) -> Result<()> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
-    st.update(name, |vm| {
-        vm.annotations
-            .insert(EPHEMERAL_ANNOTATION.into(), grace.to_string());
-        true
-    })?;
-    Ok(())
+    annotate(name, |a| {
+        a.insert(EPHEMERAL_ANNOTATION.into(), grace.to_string());
+    })
 }
 
 /// The throwaway grace of a VM, if it is one.
 fn ephemeral_grace(vm: &delonix_compute::Vm) -> Option<u64> {
     vm.annotations.get(EPHEMERAL_ANNOTATION)?.parse().ok()
+}
+
+/// The transient unit that removes a throwaway VM later. A unit name takes no
+/// `/`, and a VM name takes no `:`, so `prod/web` and `prod-web` stay two units.
+fn removal_unit(name: &str) -> String {
+    format!("delonix-vm-rm-{}", name.replace('/', ":"))
 }
 
 /// What happens to a throwaway VM once it is stopped: destroyed right away, or
@@ -2852,7 +2895,7 @@ fn after_stopped(base: &std::path::Path, name: &str) {
         let _ = cmd_destroy(base, &[name.to_string()], true, false);
         return;
     }
-    let unit = format!("delonix-vm-rm-{name}");
+    let unit = removal_unit(name);
     // Already armed: leave it alone. Scheduling again (every `vm ls` reaps)
     // failed with «unit already loaded» and, once the unit had failed, re-armed
     // the deadline so the destroy never arrived.
@@ -2919,7 +2962,7 @@ fn after_stopped(base: &std::path::Path, name: &str) {
 /// VM re-created under the same name. Best effort: no user systemd, or no
 /// timer, is the ordinary case and not worth a message.
 fn cancel_scheduled_removal(name: &str) {
-    let unit = format!("delonix-vm-rm-{name}");
+    let unit = removal_unit(name);
     for verb in [
         ["stop", &format!("{unit}.timer")],
         ["reset-failed", &format!("{unit}.service")],
@@ -2942,7 +2985,7 @@ fn reap_ephemeral(base: &std::path::Path) {
         if ephemeral_grace(&vm).is_some()
             && !matches!(vm.status, delonix_model::records::Status::Running)
         {
-            after_stopped(base, &vm.name);
+            after_stopped(base, &vm_ref(&vm));
         }
     }
 }
@@ -3105,11 +3148,7 @@ fn cmd_prune(base: &std::path::Path, stopped: bool, force: bool) -> Result<()> {
         ));
     }
     if stopped {
-        let doomed: Vec<String> = delonix_vm::list(base)?
-            .into_iter()
-            .filter(|vm| !matches!(vm.status, delonix_model::records::Status::Running))
-            .map(|vm| vm.name)
-            .collect();
+        let doomed = super::prune::stopped_vms(&delonix_vm::list(base)?);
         if !doomed.is_empty() {
             lines.push(super::prune::listed(
                 &super::prune::by_count(
@@ -3172,8 +3211,18 @@ pub(crate) fn stamp(
     created: Option<&std::collections::BTreeMap<String, String>>,
     protected: bool,
 ) -> Result<()> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
+    stamp_in(&state_root(), name, stack, fields, created, protected)
+}
+
+fn stamp_in(
+    base: &std::path::Path,
+    name: &str,
+    stack: &str,
+    fields: &std::collections::BTreeMap<String, String>,
+    created: Option<&std::collections::BTreeMap<String, String>>,
+    protected: bool,
+) -> Result<()> {
+    let (st, record) = record_store(base, name)?;
     let created = created.map(super::reconcile::encode_last_applied);
     // The document's own labels go on with the stamp: the one step every
     // applied VM passes through, created or adopted.
@@ -3183,7 +3232,7 @@ pub(crate) fn stamp(
             .get(super::reconcile::LABELS_FIELD)
             .map(String::as_str),
     );
-    st.update(name, |vm| {
+    st.update(record, |vm| {
         set_labels(&mut vm.labels, &own);
         vm.labels
             .insert(super::reconcile::STACK_LABEL.into(), stack.to_string());
@@ -3228,8 +3277,7 @@ fn set_labels(
 /// here is a bug in the plan's classification, and is refused instead of
 /// half-applied.
 pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Result<()> {
-    let st: delonix_state::JsonStore<delonix_compute::Vm> =
-        delonix_state::JsonStore::open(state_root().join("vms"))?;
+    let (st, record) = record_store(&state_root(), name)?;
     let mut grow_vcpus: Option<u32> = None;
     let mut grow_memory: Option<String> = None;
     for d in diffs {
@@ -3243,7 +3291,7 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
             "memory" if d.hot => grow_memory = d.to.clone(),
             "labels" => {
                 let delta = super::reconcile::labels_delta(d.from.as_deref(), d.to.as_deref());
-                st.update(name, |vm| {
+                st.update(record, |vm| {
                     set_labels(&mut vm.labels, &delta);
                     true
                 })?;
@@ -3442,23 +3490,84 @@ fn refuse_cloud_init_on_appliance(asked: &[(bool, &str)]) -> Result<()> {
     )))
 }
 
-/// The disk a `kind: VirtualMachine` boots from, BUILDING it first when the manifest says to.
+/// Where a `kind: VirtualMachine` gets its base disk. Three answers since
+/// ADR-0144 A4, and exactly one per document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiskSource {
+    /// `disk:` — an image already in the store, or a path.
+    Named,
+    /// `build:` — produced from a VMfile.
+    Built,
+    /// `pull:` — fetched from an OCI registry.
+    Pulled,
+}
+
+/// Which of the three a spec declares, or the names of the ones it declared
+/// when that is not exactly one (empty when it declared none).
 ///
-/// Fail-closed on both sides of the exclusivity, and the two errors say
-/// different things because the mistakes are different: neither field is a
-/// manifest with nothing to boot, and both is a manifest whose two answers
-/// cannot be reconciled — silently letting `disk` win would make the `build:`
-/// block look honoured while it was ignored, which is the failure mode this
-/// repo keeps removing.
+/// **Pure**, and separate from [`resolve_vm_disk`] because the arithmetic is
+/// the part that can be wrong in eight ways and the pulling is the part that
+/// needs a registry. The refusal names the fields that ARE set rather than a
+/// pair guessed in advance: with two sources there was one possible collision,
+/// with three there are four, and a message naming the wrong two reads as a
+/// bug in the engine.
+fn disk_source(
+    disk_declared: bool,
+    has_build: bool,
+    has_pull: bool,
+) -> std::result::Result<DiskSource, Vec<&'static str>> {
+    let set: Vec<&'static str> = [
+        (disk_declared, "disk"),
+        (has_build, "build"),
+        (has_pull, "pull"),
+    ]
+    .into_iter()
+    .filter_map(|(on, field)| on.then_some(field))
+    .collect();
+    match (set.len(), set.first()) {
+        (1, Some(&"disk")) => Ok(DiskSource::Named),
+        (1, Some(&"build")) => Ok(DiskSource::Built),
+        (1, Some(&"pull")) => Ok(DiskSource::Pulled),
+        _ => Err(set),
+    }
+}
+
+/// The refusal for a spec that does not name exactly one disk source, from the
+/// fields it DID set. One function, so the plan and the apply refuse the same
+/// document with the same words.
+fn no_single_disk_source(name: &str, set: &[&str]) -> Error {
+    if set.is_empty() {
+        return Error::Invalid(super::po::tf(
+            "Vm '{name}': needs `disk` (an image that exists), `build` (produce one from a \
+             VMfile) or `pull` (fetch one from a registry)",
+            &[("name", name)],
+        ));
+    }
+    Error::Invalid(super::po::tf(
+        "Vm '{name}': {fields} are set together — a VM boots ONE disk. Keep exactly one: \
+         `disk` names an image, `build` produces it, `pull` fetches it",
+        &[("name", name), ("fields", &set.join(" and "))],
+    ))
+}
+
+/// The disk a `kind: VirtualMachine` boots from, BUILDING or PULLING it first
+/// when the manifest says to.
+///
+/// Fail-closed on every side of the exclusivity, and the two refusals say
+/// different things because the mistakes are different: no source at all is a
+/// manifest with nothing to boot, and more than one is a manifest whose
+/// answers cannot be reconciled — silently letting `disk` win would make the
+/// `build:` block look honoured while it was ignored, which is the failure
+/// mode this repo keeps removing.
 ///
 /// `manifest_dir` and not the process's working directory: a manifest has to
 /// mean the same thing from wherever it is applied.
 ///
 /// Returns the disk AND the image's metadata when the reference names one of
-/// ours (see [`resolve_image_ref`]) — the `build:` branch resolves the tag it
-/// just produced through the same lookup, so the two branches hand `apply` the
-/// same two things and a built image's `VCPUS`/`MEMORY`/`HYPERVISOR` apply
-/// exactly like a named one's.
+/// ours (see [`resolve_image_ref`]) — the `build:` and `pull:` branches both
+/// resolve what they just produced through the same lookup, so every branch
+/// hands `apply` the same two things and a built or pulled image's
+/// `VCPUS`/`MEMORY`/`HYPERVISOR` apply exactly like a named one's.
 fn resolve_vm_disk(
     store: &super::vmimage::VmImageStore,
     name: &str,
@@ -3466,18 +3575,31 @@ fn resolve_vm_disk(
     manifest_dir: &std::path::Path,
 ) -> Result<(String, Option<super::vmimage::VmImage>)> {
     let declared = !spec.disk.trim().is_empty();
-    match (&spec.build, declared) {
-        (Some(_), true) => Err(Error::Invalid(super::po::tf(
-            "Vm '{name}': `disk` and `build` are both set — a VM boots ONE disk. Keep `build` to \
-             produce it, or `disk` to name one that already exists",
-            &[("name", name)],
-        ))),
-        (None, false) => Err(Error::Invalid(super::po::tf(
-            "Vm '{name}': needs `disk` (an existing image) or `build` (produce one from a VMfile)",
-            &[("name", name)],
-        ))),
-        (None, true) => Ok(resolve_image_ref(store, &spec.disk)),
-        (Some(b), false) => {
+    let source = disk_source(declared, spec.build.is_some(), spec.pull.is_some())
+        .map_err(|set| no_single_disk_source(name, &set))?;
+    match (source, &spec.build, &spec.pull) {
+        (DiskSource::Named, _, _) => Ok(resolve_image_ref(store, &spec.disk)),
+        // A pull writes the image under the name `local_name_for` derives, and
+        // `desired_vm_fields` names that same disk in the plan WITHOUT pulling
+        // — one rule, one place.
+        (DiskSource::Pulled, _, Some(reference)) => {
+            let local = super::vmimage::local_name_for(reference);
+            // Already in the store: nothing to fetch. `apply` runs on every
+            // reconcile, and re-downloading gigabytes for an unchanged
+            // document is not convergence. The qcow2 and not the record: a
+            // pull that wrote its metadata and lost the blob leaves a name
+            // that resolves and a VM that cannot boot (the case
+            // `resolve_or_pull_vm_image` already handles for the golden).
+            if !store.qcow2_path(&local).exists() {
+                output::announced(
+                    &super::po::tf("pulling {reference}…", &[("reference", reference)]),
+                    "⬇️",
+                    || super::vmimage::cmd_pull(store, reference, Some(local.clone()), None),
+                )?;
+            }
+            Ok(resolve_image_ref(store, &local))
+        }
+        (DiskSource::Built, Some(b), _) => {
             let context = manifest_dir.join(&b.context);
             let file = match &b.file {
                 Some(f) => context.join(f),
@@ -3510,6 +3632,13 @@ fn resolve_vm_disk(
             // not boot what it had produced.
             Ok(resolve_image_ref(store, &tag))
         }
+        // `disk_source` returned a source whose field is `None`, which it can
+        // only do if the two stopped agreeing. Nothing is pulled or built on a
+        // guess.
+        (source, _, _) => Err(Error::Invalid(super::po::tf(
+            "Vm '{name}': the disk source resolved to {source} with nothing declared for it",
+            &[("name", name), ("source", &format!("{source:?}"))],
+        ))),
     }
 }
 
@@ -3524,12 +3653,53 @@ fn resolve_vm_disk(
 /// the node no longer forbids the same name in two namespaces. Matching a
 /// record by name therefore has to match its namespace too; this is what the
 /// callers compare against.
-fn vm_ns(vm: &delonix_compute::Vm) -> &str {
+pub(crate) fn vm_ns(vm: &delonix_compute::Vm) -> &str {
     if vm.namespace.is_empty() {
         "default"
     } else {
         &vm.namespace
     }
+}
+
+/// The reference every engine call takes for THIS VM: `<ns>/<name>`, or the
+/// bare name in `default`. A record from `delonix_vm::list` comes from any
+/// namespace, and its bare `name` handed back names the VM of `default`.
+pub(crate) fn vm_ref(vm: &delonix_compute::Vm) -> String {
+    delonix_compute::vm::scoped_vm_name(vm_ns(vm), &vm.name)
+}
+
+/// The record a reference (`<ns>/<name>`, bare in `default`) names, as stored.
+pub(crate) fn recorded(reference: &str) -> Option<delonix_compute::Vm> {
+    delonix_vm::records(&state_root())
+        .ok()?
+        .into_iter()
+        .find(|vm| vm_ref(vm) == reference)
+}
+
+/// Changes the annotations of the VM a reference names, in ITS namespace's
+/// store.
+pub(crate) fn annotate(
+    reference: &str,
+    f: impl FnOnce(&mut std::collections::BTreeMap<String, String>),
+) -> Result<()> {
+    let (st, record) = record_store(&state_root(), reference)?;
+    st.update(record, |vm| {
+        f(&mut vm.annotations);
+        true
+    })?;
+    Ok(())
+}
+
+/// The store that holds the VM a reference names, and the key it has there.
+/// Opening `vms/` by hand reaches only the VMs of `default`: a `prod/web`
+/// lives in `vms/prod/`, and its bare name in `vms/` is another machine.
+fn record_store<'a>(
+    base: &std::path::Path,
+    reference: &'a str,
+) -> Result<(delonix_state::JsonStore<delonix_compute::Vm>, &'a str)> {
+    let (ns, name) = manifest::split_plan_name(reference);
+    let root = delonix_compute::vm::vms_root(base, ns);
+    Ok((delonix_state::JsonStore::open(root)?, name))
 }
 
 /// What a `kind: VirtualMachine` hands the guest from the host, as the node
@@ -3648,8 +3818,8 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
         let published_ports = super::vm_publish::resolve(
             &base,
             super::vm_publish::Asked::Manifest(name),
+            ns,
             &spec.ports,
-            &[],
         )?;
         let (disk, image_meta) = resolve_vm_disk(&images, name, &spec, base_dir)?;
         // The image's own `VCPUS`/`MEMORY`/`HYPERVISOR`, applied only where the
@@ -3661,6 +3831,11 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             spec.backend.clone(),
             image_meta.as_ref(),
         );
+        let backend = backend_for_image_firmware(
+            backend,
+            delonix_vm::standing_backend_choice(&base)?.as_deref(),
+            image_meta.as_ref(),
+        )?;
         // The image's own kernel (BOOT direct), through the same function as
         // the CLI `vm create`.
         let (boot_kernel, boot_initrd, boot_cmdline) = image_boot_defaults(
@@ -3766,7 +3941,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             // here. See `VmConfig::serial_capture`.
             serial_capture: false,
             // Governed by a `scope: vm` policy of this manifest: born closed.
-            policy_hold: super::firewall::guest_policy_targets(docs, "vm").contains(name.as_str()),
+            policy_hold: super::firewall::governs_vm(docs, doc),
             name: name.clone(),
             // `disk` and not `spec.disk`: this is the one `resolve_vm_disk`
             // resolved — the on-disk path of one of our images, or the tag
@@ -3863,7 +4038,10 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
         refuse_inert_vm_isolation(cfg.namespace.as_deref(), cfg.backend.as_deref())?;
         let vm = delonix_vm::create(&base, &cfg)?;
         announce_source_grants(&base, &vm);
-        println!("{}", super::po::tf("vm/{name}: ensured", &[("name", name)]));
+        println!(
+            "{}",
+            super::po::tf("vm/{name}: ensured", &[("name", &vm_ref(&vm))])
+        );
         super::vm_publish::warn_not_forwarded(&vm);
         // The document's own labels, for the path that does not stamp (`vm
         // apply` outside a stack). Additive — removal is the plan's.
@@ -3878,6 +4056,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             // ones that were added by hand and are being kept.
             vm.annotations
                 .insert(DECLARED_DEVICES_ANNOTATION.into(), declared.clone());
+            super::appliance::carry(&doc.metadata.annotations, &mut vm.annotations);
             true
         })?;
     }
@@ -3904,6 +4083,43 @@ fn resolve_vm_defaults(
         .unwrap_or_else(default_memory);
     let backend = backend.or_else(|| image_meta.and_then(|m| m.default_backend.clone()));
     (vcpus, memory, backend)
+}
+
+/// The backend an image's firmware allows (ADR-0145 D1), applied after
+/// [`resolve_vm_defaults`]: `backend` is what the caller or the image's
+/// `default-backend` already chose, `standing` the operator's
+/// `DELONIX_VM_BACKEND` / node default / `vm default-backend`.
+///
+/// A `bios` disk cannot boot on Cloud Hypervisor, which boots only through
+/// UEFI. Measured 2026-12-19 on the published OPNsense: `vm create --backend
+/// cloud-hypervisor` exited 0 with a VM in `Running` whose firmware looped on
+/// `BdsDxe: No bootable option or device was found`. So a named
+/// `cloud-hypervisor`, by the caller or standing, is refused by name before
+/// anything is created; with no name at all the image lands on libvirt, whose
+/// SeaBIOS booted the same disk the first time. Any other name is left alone.
+///
+/// `uefi`, and an image without the key, change nothing: either backend boots
+/// a disk that carries both, and no published image is UEFI-only (the case
+/// libvirt would need `--firmware` for is not measured).
+fn backend_for_image_firmware(
+    backend: Option<String>,
+    standing: Option<&str>,
+    image: Option<&super::vmimage::VmImage>,
+) -> Result<Option<String>> {
+    let Some(img) = image.filter(|i| i.firmware == Some(super::vmimage::ImageFirmware::Bios))
+    else {
+        return Ok(backend);
+    };
+    let named = backend.as_deref().or(standing);
+    let canonical = named.map(|b| delonix_vm::valid_backend_name(b).unwrap_or(b));
+    match canonical {
+        Some("cloud-hypervisor") => Err(Error::Invalid(super::po::tf(
+            "image '{name}' boots only through BIOS (io.delonix.vmimage.firmware: bios) and Cloud Hypervisor boots only through UEFI, so it would never boot there — choose libvirt (--backend libvirt, or `provider: { type: libvirt }` in a manifest), or name no backend and it lands on libvirt",
+            &[("name", &img.name)],
+        ))),
+        Some(_) => Ok(backend),
+        None => Ok(Some("libvirt".to_string())),
+    }
 }
 
 /// The boot a VM gets from its image (ADR-0103, `BOOT direct`): when the
@@ -4076,8 +4292,8 @@ pub fn run(action: VmCmd) -> Result<()> {
             let published_ports = super::vm_publish::resolve(
                 &base,
                 super::vm_publish::Asked::Flag(&name),
+                namespace.as_deref().unwrap_or("default"),
                 &publish,
-                &[],
             )?;
             // No --disk: the single golden VM image (same resolution as
             // `cluster kubeadm` — 0 or several images give a clear error, never
@@ -4164,6 +4380,11 @@ pub fn run(action: VmCmd) -> Result<()> {
             };
             let (vcpus, memory, backend) =
                 resolve_vm_defaults(vcpus, memory, backend, image_meta.as_ref());
+            let backend = backend_for_image_firmware(
+                backend,
+                delonix_vm::standing_backend_choice(&super::util::state_root())?.as_deref(),
+                image_meta.as_ref(),
+            )?;
             let (kernel, initrd, cmdline) = image_boot_defaults(
                 (kernel, initrd, cmdline),
                 firmware.as_deref(),
@@ -4260,7 +4481,11 @@ pub fn run(action: VmCmd) -> Result<()> {
             // idempotent/auto-heal, so a re-create over a live VM must never have
             // its seed cleaned up underneath it — only a directory this call
             // brought into being is ours to remove. See `seed_to_clean` below.
-            let vmdir = state_root().join("vms").join(&name);
+            let vmdir = delonix_compute::vm::vms_root(
+                &state_root(),
+                namespace.as_deref().unwrap_or("default"),
+            )
+            .join(&name);
             let vmdir_existed = vmdir.exists();
             // Only a caller-supplied `--user-data` is packaged here now: it IS a
             // local file, so it is a seed by nature. `--hostname`/`--ssh-key`
@@ -4406,8 +4631,11 @@ pub fn run(action: VmCmd) -> Result<()> {
             // point is that the VMM process exists. Whether the guest booted is
             // what `--wait` goes and finds out, and it is the only thing
             // entitled to say "is up".
+            // Every later question is about THIS VM: by its full reference, or
+            // a VM made with `--namespace` is looked for in `default`.
+            let at = vm_ref(&vm);
             if let Some(grace) = ephemeral {
-                mark_ephemeral(&vm.name, grace)?;
+                mark_ephemeral(&at, grace)?;
                 eprintln!(
                     "{}",
                     if grace == 0 {
@@ -4439,19 +4667,15 @@ pub fn run(action: VmCmd) -> Result<()> {
             // Dynamic boot: --console attaches to the serial console (watch the
             // boot live); --wait shows a spinner until the VM gets an IP.
             if console {
-                return cmd_console(&base, &vm.name, None);
+                return cmd_console(&base, &at, None);
             }
             if wait {
-                wait_for_boot(
-                    &base,
-                    &vm.name,
-                    std::time::Duration::from_secs(boot_timeout),
-                )?;
+                wait_for_boot(&base, &at, std::time::Duration::from_secs(boot_timeout))?;
             }
-            let fresh = delonix_vm::status(&base, &vm.name).ok();
+            let fresh = delonix_vm::status(&base, &at).ok();
             let ip = fresh.as_ref().and_then(|v| v.ip.clone());
             let ssh_user = fresh.as_ref().map(|v| default_ssh_user(v));
-            print_vm_next_steps(&vm.name, ip.as_deref(), injected_key, ssh_user, ephemeral);
+            print_vm_next_steps(&at, ip.as_deref(), injected_key, ssh_user, ephemeral);
             Ok(())
         }
         VmCmd::Image { action } => super::vmimage::run(action),
@@ -4782,7 +5006,7 @@ pub fn run(action: VmCmd) -> Result<()> {
             if wait {
                 wait_for_boot(
                     &base,
-                    &vm.name,
+                    &vm_ref(&vm),
                     std::time::Duration::from_secs(boot_timeout),
                 )?;
             }
@@ -7154,6 +7378,16 @@ fn describe_one(
     d.sub("Overlay", &vm.overlay);
     // REAL on-disk size of the overlay (what the VM wrote on top of the base).
     d.sub_opt("Overlay size", file_size(&vm.overlay).map(output::fmt_size));
+    // WHERE the base came from, for a VM `delonix appliance` booted: the
+    // product and the exact build, as the record kept it (ADR-0144 D1). The
+    // base path above names the store entry, which a re-pull can rewrite; the
+    // digest is the immutable name of the build this VM actually booted.
+    d.sub_opt(
+        "Appliance",
+        vm.annotations
+            .get(super::appliance::ANNOTATION)
+            .map(String::as_str),
+    );
 
     d.section(k::NETWORK);
     d.sub(k::NETWORK, describe_network(vm));
@@ -7230,7 +7464,7 @@ fn describe_one(
 // ---------------------------------------------------------------------------
 
 /// Resolve a `--ssh-key` entry: literal, or `@path` to read from a file.
-fn resolve_ssh_key(spec: &str) -> Result<String> {
+pub(crate) fn resolve_ssh_key(spec: &str) -> Result<String> {
     match spec.strip_prefix('@') {
         Some(path) => std::fs::read_to_string(path)
             .map(|s| s.trim().to_string())
@@ -7366,6 +7600,67 @@ mod tests {
         assert_eq!(super::vm_ns(&mk("prod")), "prod");
         // Two `web` in different namespaces are distinct records (different ns).
         assert_ne!(super::vm_ns(&mk("prod")), super::vm_ns(&mk("staging")));
+    }
+
+    /// Two VMs called `web`, one per namespace, are two resources of a plan
+    /// (ADR-0086 D7). The plan used to know both as `web`: it compared the
+    /// document of one with the record of the other, and the ownership stamp
+    /// for `prod/web` was written on the `web` of `default`.
+    #[test]
+    fn a_stack_tells_a_vm_from_its_homonym_in_another_namespace() {
+        let tmp = tempfile::tempdir().unwrap();
+        for ns in ["default", "prod"] {
+            let vm: delonix_compute::Vm = serde_json::from_value(serde_json::json!({
+                "name": "web", "namespace": ns, "disk": format!("/{ns}"), "overlay": "/o",
+                "vcpus": 1, "memory": "64M", "network": "", "tap": "", "mac": "",
+                "api_socket": "", "status": "Stopped", "created_unix": 0,
+                "backend": "cloud-hypervisor"
+            }))
+            .unwrap();
+            let reference = super::vm_ref(&vm);
+            let (st, key) = super::record_store(tmp.path(), &reference).unwrap();
+            assert_eq!(key, "web");
+            st.save(key, &vm).unwrap();
+        }
+        let doc = crate::cmd::manifest::load_str(
+            "apiVersion: delonix.io/v1\nkind: VirtualMachine\nmetadata: { name: web, namespace: prod }\nspec: { disk: /prod }\n",
+            "t",
+        )
+        .unwrap();
+        let reference = crate::cmd::manifest::plan_name(&doc[0]);
+        assert_eq!(reference, "prod/web");
+
+        let created = [("command".to_string(), "x".to_string())].into();
+        super::stamp_in(
+            tmp.path(),
+            &reference,
+            "s",
+            &Default::default(),
+            Some(&created),
+            false,
+        )
+        .unwrap();
+
+        let mut seen: Vec<_> = super::actual_in(tmp.path())
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.name, a.fields["disk"].clone(), a.owner))
+            .collect();
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "prod/web".to_string(),
+                    "/prod".to_string(),
+                    Some("s".to_string())
+                ),
+                ("web".to_string(), "/default".to_string(), None),
+            ],
+            "the stack that applied `prod/web` owns that VM, and only that one"
+        );
+        let specs = super::created_specs_in(tmp.path()).unwrap();
+        assert_eq!(specs.keys().collect::<Vec<_>>(), ["prod/web"]);
     }
 
     #[test]
@@ -7689,10 +7984,78 @@ mod tests {
         assert!(delonix_vm::valid_backend_name("$(id)").is_err());
     }
 
-    /// Exactly one of `disk`/`build`, and the two refusals say different
-    /// things because the mistakes are different: neither is a manifest with
-    /// nothing to boot, both is a manifest with two answers that do not
-    /// reconcile. Letting `disk` win in silence would make the `build:` block
+    /// Exactly one of `disk`/`build`/`pull` (ADR-0144 A4). All eight
+    /// combinations, so no pair is privileged: with two sources there was one
+    /// way to collide, with three there are four, and a refusal that named a
+    /// pair chosen in advance would name the wrong fields three times out of
+    /// four.
+    #[test]
+    fn exactly_one_disk_source_of_the_three() {
+        use super::DiskSource::{Built, Named, Pulled};
+        assert_eq!(super::disk_source(true, false, false), Ok(Named));
+        assert_eq!(super::disk_source(false, true, false), Ok(Built));
+        assert_eq!(super::disk_source(false, false, true), Ok(Pulled));
+        assert_eq!(super::disk_source(false, false, false), Err(vec![]));
+        assert_eq!(
+            super::disk_source(true, true, false),
+            Err(vec!["disk", "build"])
+        );
+        assert_eq!(
+            super::disk_source(true, false, true),
+            Err(vec!["disk", "pull"])
+        );
+        assert_eq!(
+            super::disk_source(false, true, true),
+            Err(vec!["build", "pull"])
+        );
+        assert_eq!(
+            super::disk_source(true, true, true),
+            Err(vec!["disk", "build", "pull"])
+        );
+    }
+
+    /// The refusal names the fields the document DID set, and not the others.
+    /// Checked by POSITION — the subject of the sentence, before the dash —
+    /// because every field name also appears after it, in the line that
+    /// explains what each one does: a `contains("build")` over the whole
+    /// message passes on a document that never mentioned `build`.
+    #[test]
+    fn the_refusal_names_only_the_sources_that_are_set() {
+        let e = super::no_single_disk_source("v", &["disk", "pull"]).to_string();
+        let subject = e.split('—').next().expect("the message has a dash");
+        assert!(subject.contains("disk") && subject.contains("pull"), "{e}");
+        assert!(
+            !subject.contains("build"),
+            "names a source the document does not set: {e}"
+        );
+        // None set is a different mistake and says a different thing: there is
+        // nothing to boot, rather than two answers that do not reconcile.
+        let none = super::no_single_disk_source("v", &[]).to_string();
+        assert!(none.contains("needs"), "{none}");
+        assert!(!none.contains("together"), "{none}");
+    }
+
+    /// The plan names the disk a `pull:` WILL create, deriving it through the
+    /// same `local_name_for` the pull itself uses — without pulling, which a
+    /// plan must never do. Two copies of that rule would make the plan name
+    /// one disk and the apply create another, so every plan would report a
+    /// change that no apply could settle.
+    #[test]
+    fn the_plan_names_the_disk_a_pull_will_create_without_pulling() {
+        let (_tmp, store) = test_store();
+        let spec: super::VmSpec =
+            serde_yaml::from_str("pull: ghcr.io/ngolacloud/delonix-vm-appliances:glpi-11.0.9\n")
+                .unwrap();
+        let f = super::desired_vm_fields(&store, "itsm", &spec);
+        assert_eq!(f["disk"], "delonix-vm-appliances:glpi-11.0.9");
+        // Nothing was fetched: the store this ran against is still empty.
+        assert!(store.list().unwrap_or_default().is_empty());
+    }
+
+    /// The same rule THROUGH `resolve_vm_disk` itself, and not only through
+    /// the pure `disk_source` above: the refusals come out of the real
+    /// function, and a `disk:` the store does not know still passes through as
+    /// a path. Letting `disk` win in silence would make the `build:` block
     /// look honoured while it was ignored.
     #[test]
     fn a_kind_vm_needs_exactly_one_of_disk_or_build() {
@@ -7701,8 +8064,12 @@ mod tests {
         let (_tmp, store) = test_store();
 
         let e = super::resolve_vm_disk(&store, "v", &spec("disk: img\nbuild: {tag: x}"), dir)
-            .unwrap_err();
-        assert!(e.to_string().contains("both"), "{e}");
+            .unwrap_err()
+            .to_string();
+        // The subject names BOTH fields that are set — `contains("both")` used
+        // to pass on a message that named only one of them.
+        let subject = e.split('—').next().expect("the message has a dash");
+        assert!(subject.contains("disk") && subject.contains("build"), "{e}");
 
         let e = super::resolve_vm_disk(&store, "v", &spec("vcpus: 1"), dir).unwrap_err();
         assert!(e.to_string().contains("needs"), "{e}");
@@ -7938,12 +8305,12 @@ mod tests {
     }
 
     use super::{
-        allowed_sources_describe, antispoof_describe, created_spec_of, fmt_vm_gpu, fmt_vm_status,
-        fmt_vm_uptime, looks_like_address, manifest, manifest_passthrough, normalize_vm_spec,
-        parse_disk_add, parse_ip_gateways, parse_proc_net_binds, ports_delta, ports_field,
-        resolve_vm_defaults, unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of,
-        ManifestDoc, VmSpec, EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, RECONCILED_VM_FIELDS,
-        VM_SPEC_FIELDS, VM_VIDEO_MODELS,
+        allowed_sources_describe, antispoof_describe, backend_for_image_firmware, created_spec_of,
+        fmt_vm_gpu, fmt_vm_status, fmt_vm_uptime, looks_like_address, manifest,
+        manifest_passthrough, normalize_vm_spec, parse_disk_add, parse_ip_gateways,
+        parse_proc_net_binds, ports_delta, ports_field, resolve_vm_defaults,
+        unconverged_fields_condition, vm_cluster_member, vm_role, vm_spec_of, ManifestDoc, VmSpec,
+        EXTRA_DISK_BUSES, EXTRA_NIC_KINDS, RECONCILED_VM_FIELDS, VM_SPEC_FIELDS, VM_VIDEO_MODELS,
     };
     use delonix_model::records::Status;
 
@@ -8112,6 +8479,73 @@ mod tests {
             super::image_boot_defaults(none, Some("/fw"), Some(&kept), &store).unwrap(),
             (None, None, None)
         );
+    }
+
+    fn bios_image() -> super::super::vmimage::VmImage {
+        let mut img = image_with_defaults(None, None, None);
+        img.name = "opnsense-26.1.2".into();
+        img.firmware = Some(super::super::vmimage::ImageFirmware::Bios);
+        img
+    }
+
+    #[test]
+    fn a_bios_image_with_no_backend_named_lands_on_libvirt() {
+        // ADR-0145 D1. Auto-detection picks Cloud Hypervisor on this host, and
+        // a BIOS disk loops in its UEFI firmware there (measured 2026-12-19).
+        let img = bios_image();
+        assert_eq!(
+            backend_for_image_firmware(None, None, Some(&img)).unwrap(),
+            Some("libvirt".to_string())
+        );
+    }
+
+    #[test]
+    fn a_bios_image_on_a_named_cloud_hypervisor_is_refused_by_name() {
+        let img = bios_image();
+        // By the caller (`--backend`, `backend:` in a manifest), under any of
+        // its spellings, and by the operator's standing choice.
+        for (backend, standing) in [
+            (Some("cloud-hypervisor"), None),
+            (Some("ch"), None),
+            (None, Some("cloud-hypervisor")),
+        ] {
+            let e = backend_for_image_firmware(backend.map(str::to_string), standing, Some(&img))
+                .expect_err("must refuse")
+                .to_string();
+            assert!(e.contains("'opnsense-26.1.2'"), "{e}");
+            assert!(e.contains("firmware: bios"), "{e}");
+            assert!(e.contains("--backend libvirt"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_bios_image_leaves_any_other_named_backend_alone() {
+        let img = bios_image();
+        assert_eq!(
+            backend_for_image_firmware(Some("libvirt".into()), None, Some(&img)).unwrap(),
+            Some("libvirt".to_string())
+        );
+        // A standing choice that is not Cloud Hypervisor still decides later,
+        // in the engine: nothing is forced over it.
+        assert_eq!(
+            backend_for_image_firmware(None, Some("proxmox"), Some(&img)).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn uefi_and_unknown_firmware_change_nothing() {
+        let mut img = image_with_defaults(None, None, None);
+        for fw in [None, Some(super::super::vmimage::ImageFirmware::Uefi)] {
+            img.firmware = fw;
+            for backend in [None, Some("cloud-hypervisor".to_string())] {
+                assert_eq!(
+                    backend_for_image_firmware(backend.clone(), None, Some(&img)).unwrap(),
+                    backend
+                );
+            }
+        }
+        assert_eq!(backend_for_image_firmware(None, None, None).unwrap(), None);
     }
 
     #[test]

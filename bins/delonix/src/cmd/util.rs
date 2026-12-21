@@ -54,6 +54,17 @@ pub(crate) fn gc_applies_to(root: &std::path::Path, default: &std::path::Path) -
     canon(root) == canon(default)
 }
 
+/// The HTTP client builder for an address this engine published itself:
+/// `127.0.0.1`, or a container on one of its own networks.
+///
+/// `reqwest` reads `HTTP_PROXY`/`HTTPS_PROXY` from the environment and sends
+/// loopback through them too, unless `NO_PROXY` says otherwise. A proxy cannot
+/// reach this host's loopback, so behind one a healthy product read as "never
+/// answered", and a request with a login on it went to the proxy.
+pub(crate) fn local_http() -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder().no_proxy()
+}
+
 /// Resolve a local image; if missing, pull it from the registry.
 pub(crate) fn resolve_or_pull(images: &ImageStore, reference: &str) -> Result<Image> {
     resolve_or_pull_with_creds(images, reference, None)
@@ -544,6 +555,52 @@ pub(crate) fn assert_reads_as_a_noun(e: &Error) {
 
 #[cfg(test)]
 mod tests {
+    /// The proxy comes from the environment, so the question is asked in a
+    /// child process: this same test, with a proxy set where nothing listens.
+    /// The plain client is the control — it must FAIL there, or the
+    /// environment never reached the client and the test proves nothing.
+    #[test]
+    fn a_local_probe_does_not_go_through_the_proxy() {
+        use std::io::{Read, Write};
+        const URL: &str = "LOCAL_HTTP_TEST_URL";
+        let get = |b: reqwest::blocking::ClientBuilder, url: &str| {
+            b.timeout(std::time::Duration::from_secs(5))
+                .build()
+                .unwrap()
+                .get(url)
+                .send()
+                .map(|r| r.status().as_u16())
+        };
+        if let Ok(url) = std::env::var(URL) {
+            assert!(get(reqwest::blocking::Client::builder(), &url).is_err());
+            assert_eq!(get(super::local_http(), &url).unwrap(), 204);
+            return;
+        }
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut c in server.incoming().flatten() {
+                let _ = c.read(&mut [0u8; 1024]);
+                let _ = c.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let out = std::process::Command::new(delonix_node::own_exe().unwrap())
+            .args([
+                "--exact",
+                "cmd::util::tests::a_local_probe_does_not_go_through_the_proxy",
+            ])
+            .env(URL, &url)
+            .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .env("http_proxy", "http://127.0.0.1:9")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+    }
+
     /// #1072: the startup GC runs on the default root and on nothing else.
     #[test]
     fn the_startup_gc_runs_only_on_the_default_root() {
