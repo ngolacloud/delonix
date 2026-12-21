@@ -3640,7 +3640,7 @@ fn resolve_vm_disk(
 /// the node no longer forbids the same name in two namespaces. Matching a
 /// record by name therefore has to match its namespace too; this is what the
 /// callers compare against.
-fn vm_ns(vm: &delonix_compute::Vm) -> &str {
+pub(crate) fn vm_ns(vm: &delonix_compute::Vm) -> &str {
     if vm.namespace.is_empty() {
         "default"
     } else {
@@ -3764,8 +3764,8 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
         let published_ports = super::vm_publish::resolve(
             &base,
             super::vm_publish::Asked::Manifest(name),
+            ns,
             &spec.ports,
-            &[],
         )?;
         let (disk, image_meta) = resolve_vm_disk(&images, name, &spec, base_dir)?;
         // The image's own `VCPUS`/`MEMORY`/`HYPERVISOR`, applied only where the
@@ -4235,8 +4235,8 @@ pub fn run(action: VmCmd) -> Result<()> {
             let published_ports = super::vm_publish::resolve(
                 &base,
                 super::vm_publish::Asked::Flag(&name),
+                namespace.as_deref().unwrap_or("default"),
                 &publish,
-                &[],
             )?;
             // No --disk: the single golden VM image (same resolution as
             // `cluster kubeadm` — 0 or several images give a clear error, never

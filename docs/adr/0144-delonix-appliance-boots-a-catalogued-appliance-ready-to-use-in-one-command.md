@@ -263,8 +263,8 @@ Two defects that only the live run showed, both fixed here:
   that name refused it as another product. The document carries the mark and `stack apply` records
   it.
 
-Applying the same document twice is still refused while the VM holds its own port, as P6a
-recorded.
+Applying the same document twice was still refused at this point, as P6a recorded. That was fixed
+the same day: a port the VM itself forwards is no longer a conflict (ADR-0130 D3).
 
 ## Measured 2026-12-20 (P6a)
 
