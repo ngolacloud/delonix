@@ -304,6 +304,73 @@ def inventory_counts() -> dict[str, dict[str, int]]:
     return out
 
 
+# The classes of `scripts/cli_baseline.tsv`, as the inventory's CLI table names
+# them. The class is the first field of that file: what the CLI restructuring
+# does to the leaf, not how it is proved.
+CLI_DESTINATIONS = ("=", "~", "→", "!")
+
+
+def cli_figures() -> dict[str, int]:
+    """What section 1 of the inventory publishes about the CLI, from its sources."""
+    leaves: dict[str, str] = {}
+    for line in _read(CLI_BASELINE).splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            cls, _, leaf = line.strip().partition("\t")
+            leaves[leaf.strip()] = cls.strip()
+    out = {"all": len(leaves), "invoked under assertion": len(set(leaves) & cli_executed())}
+    for cls in CLI_DESTINATIONS:
+        out[f"class {cls}"] = sum(1 for c in leaves.values() if c == cls)
+    return out
+
+
+def inventory_prose() -> list[str]:
+    """The numbers of the inventory that live OUTSIDE its counts table.
+
+    The counts table was checked and the prose around it was not, so the prose
+    drifted alone. Measured 2026-12-20: the title of section 1 said 300 leaves,
+    the paragraph under it 273, and the checked table 401 — one document, three
+    answers. Two rules close it:
+
+      * the CLI's current figures are a block of their own (`folhas:cli`),
+        compared row by row with the files they come from;
+      * a numbered section title carries no number, because a title is the one
+        place where a count cannot say which day it was measured.
+    """
+    failures = []
+    text = _read(INVENTORY)
+    try:
+        block = text.split("<!-- folhas:cli:begin", 1)[1].split("<!-- folhas:cli:end", 1)[0]
+    except IndexError:
+        return [
+            "docs/testing/folhas-inventario.md has no folhas:cli block — the "
+            "CLI's figures would be prose again, which nothing checks"
+        ]
+    said: dict[str, int] = {}
+    for line in block.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not line.startswith("|") or len(cells) != 2 or not re.search(r"\d", cells[1]):
+            continue
+        # `class `=` (keeps its spelling)` is the row of `class =`.
+        name = re.sub(r"\s*\(.*\)$", "", cells[0].replace("`", ""))
+        said[name] = int(re.sub(r"[^0-9]", "", cells[1]))
+    for name, measured in cli_figures().items():
+        if name not in said:
+            failures.append(f"cli: the folhas:cli table has no `{name}` row")
+        elif said[name] != measured:
+            failures.append(
+                f"cli: the folhas:cli table says {said[name]} for `{name}`, "
+                f"the sources say {measured}"
+            )
+    for title in re.findall(r"(?m)^## \d+\. (.*)$", text):
+        if re.search(r"\d", title):
+            failures.append(
+                f"the section title {title!r} in docs/testing/folhas-inventario.md "
+                f"carries a number — a title cannot say when it was measured, and "
+                f"no check reads it"
+            )
+    return failures
+
+
 def read_table() -> tuple[dict[tuple[str, str], tuple[str, str]], list[str]]:
     """`(surface, leaf) -> (class, evidence)`, plus the malformed lines."""
     rows: dict[tuple[str, str], tuple[str, str]] = {}
@@ -464,6 +531,7 @@ def evaluate() -> tuple[dict[str, dict], list[str]]:
                         f"for '{key}', its own column adds up to {column}"
                     )
 
+    failures.extend(inventory_prose())
     return per_surface, failures
 
 

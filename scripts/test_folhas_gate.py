@@ -72,6 +72,21 @@ INVENTORY_OK = """\
 """
 
 
+# What the fixture's own cli_baseline.tsv and trace say, as section 1 prints it.
+CLI_OK = """
+<!-- folhas:cli:begin -->
+| CLI leaves | n |
+|---|---:|
+| all | **2** |
+| class `=` (keeps its spelling) | 1 |
+| class `~` (changes spelling) | 1 |
+| class `→` (moves elsewhere) | 0 |
+| class `!` (removed) | 0 |
+| invoked under assertion | **1** |
+<!-- folhas:cli:end -->
+"""
+
+
 # Two RPCs in two services, both registered, one of them answering `unserved`.
 # Small on purpose: what the check reads is the registration line and the
 # handler body, so the fixture carries those two shapes and nothing else.
@@ -105,7 +120,8 @@ impl ImageService for Svc {
 
 
 def write(root: Path, *, table: str, trace: str = "container run\n", baseline=None,
-          inventory: str = INVENTORY_OK, node: bool = False):
+          inventory: str = INVENTORY_OK, node: bool = False,
+          cli_block: bool = True):
     if node:
         (root / "proto").mkdir(exist_ok=True)
         (root / "proto" / "node.proto").write_text(NODE_PROTO, encoding="utf-8")
@@ -113,6 +129,8 @@ def write(root: Path, *, table: str, trace: str = "container run\n", baseline=No
     (root / "cli_baseline.tsv").write_text("=\tcontainer run\n~\tvm pause\n", encoding="utf-8")
     (root / "cli_exec_trace.tsv").write_text("# provenance\n" + trace, encoding="utf-8")
     (root / "folhas.tsv").write_text(table, encoding="utf-8")
+    if "folhas:cli" not in inventory and cli_block:
+        inventory += CLI_OK
     (root / "folhas-inventario.md").write_text(inventory, encoding="utf-8")
     if baseline is not None:
         (root / "folhas_baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
@@ -147,11 +165,11 @@ INVENTORY_NODE = """\
 
 class FolhasGate(unittest.TestCase):
     def check(self, *, table, trace="container run\n", baseline=BASE_OK,
-              inventory=INVENTORY_OK, node=False):
+              inventory=INVENTORY_OK, node=False, cli_block=True):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             write(root, table=table, trace=trace, baseline=baseline,
-                  inventory=inventory, node=node)
+                  inventory=inventory, node=node, cli_block=cli_block)
             mod = load(root, node=node)
             per_surface, failures = mod.evaluate()
             return per_surface, failures
@@ -294,6 +312,48 @@ class FolhasGate(unittest.TestCase):
             [f for f in failures if f.startswith("total:") or "`total` row" in f],
             f"a correct total row must raise nothing, got {failures}",
         )
+
+    def test_each_figure_of_the_cli_table_is_compared_with_its_source(self):
+        """One row drifted at a time, and ONLY that row named: a check that
+        compared the block as a whole would pass a test that drifts them all."""
+        rows = {
+            "all": ("| all | **2** |", "| all | **3** |"),
+            "class =": ("| class `=` (keeps its spelling) | 1 |",
+                        "| class `=` (keeps its spelling) | 7 |"),
+            "class ~": ("| class `~` (changes spelling) | 1 |",
+                        "| class `~` (changes spelling) | 7 |"),
+            "class →": ("| class `→` (moves elsewhere) | 0 |",
+                        "| class `→` (moves elsewhere) | 7 |"),
+            "class !": ("| class `!` (removed) | 0 |", "| class `!` (removed) | 7 |"),
+            "invoked under assertion": ("| invoked under assertion | **1** |",
+                                        "| invoked under assertion | **2** |"),
+        }
+        for name, (good, bad) in rows.items():
+            self.assertIn(good, CLI_OK)
+            _, failures = self.check(
+                table=GOOD, inventory=INVENTORY_OK + CLI_OK.replace(good, bad))
+            self.assertEqual(len(failures), 1, failures)
+            self.assertIn(f"for `{name}`", failures[0])
+            _, failures = self.check(
+                table=GOOD, inventory=INVENTORY_OK + CLI_OK.replace(good + "\n", ""))
+            self.assertEqual(
+                failures, [f"cli: the folhas:cli table has no `{name}` row"])
+
+    def test_a_missing_cli_block_fails_instead_of_covering_nothing(self):
+        _, failures = self.check(table=GOOD, cli_block=False)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("no folhas:cli block", failures[0])
+
+    def test_a_numbered_section_title_may_not_carry_a_count(self):
+        """The title of section 1 said 300 leaves where the table said 401."""
+        titled = INVENTORY_OK + "\n## 1. CLI — 300 leaves\n"
+        _, failures = self.check(table=GOOD, inventory=titled)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("'CLI — 300 leaves'", failures[0])
+        # Its own ordinal is not a count, and neither is a dated note's title.
+        fine = INVENTORY_OK + "\n## 1. CLI\n\n### Update of 2026-10-22\n"
+        _, failures = self.check(table=GOOD, inventory=fine)
+        self.assertEqual(failures, [])
 
     def test_a_missing_counts_block_fails_instead_of_covering_nothing(self):
         _, failures = self.check(table=GOOD, inventory="# no markers here\n")
