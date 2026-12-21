@@ -22824,6 +22824,9 @@ msgstr "'{reference}' não tem camadas: não é uma imagem de VM"
 msgid "VM '{name}' is a {was}, not a {product} — give this one another --name, or remove it with `delonix vm rm {name}`"
 msgstr "a VM '{name}' é um {was}, não um {product} — dê outro --name a esta, ou remova-a com `delonix vm rm {name}`"
 
+msgid "VM '{name}' exists and is not an appliance — give this one another --name, or remove it with `delonix vm rm {name}`"
+msgstr "a VM '{name}' já existe e não é uma appliance — dê outro --name a esta, ou remova-a com `delonix vm rm {name}`"
+
 msgid "VM '{name}' was created from another build of {product} ({was}) and keeps its own disk: this run does not upgrade it"
 msgstr "a VM '{name}' foi criada de outra compilação do {product} ({was}) e mantém o seu próprio disco: esta passagem não a actualiza"
 
