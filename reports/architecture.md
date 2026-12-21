@@ -90,7 +90,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 246,500 |
+| delonix-bin ⚠️ >20k | 246,600 |
 | delonix-machine | 3,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -116,7 +116,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-security | 4,000 | 4 | ✓ |
 | delonix-cli | 27,600 | 24 |  |
 | delonix-docker-api | 3,800 | 1 |  |
-| delonix-engine | 3,500 | 5 |  |
+| delonix-engine | 3,600 | 5 |  |
 | delonix-l7proxy | 2,200 | 1 |  |
 | delonix-linux | 1,400 | 1 |  |
 | delonix-sdn | 500 | 1 |  |

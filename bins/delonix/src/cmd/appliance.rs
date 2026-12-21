@@ -1642,8 +1642,9 @@ fn wait_for_ready(
     // generated for itself, and this check asks "does the product answer",
     // never "is this certificate trusted" — the same decision the OPNsense,
     // Proxmox and TrueNAS providers already make, and the connection is to
-    // 127.0.0.1 through a forwarder this run created.
-    let client = reqwest::blocking::Client::builder()
+    // 127.0.0.1 through a forwarder this run created. `local_http` keeps it off
+    // the environment's proxy, which cannot reach that address.
+    let client = super::util::local_http()
         .danger_accept_invalid_certs(true)
         .timeout(std::time::Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
