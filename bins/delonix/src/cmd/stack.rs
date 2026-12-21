@@ -1657,7 +1657,7 @@ fn ls(file: Option<PathBuf>) -> Result<()> {
                     .and_then(|c| c.ip.as_deref()),
                 k::VM => vms
                     .iter()
-                    .find(|v| &v.name == name)
+                    .find(|v| super::vm::vm_ref(v) == manifest::plan_name(doc))
                     .and_then(|v| v.ip.as_deref()),
                 _ => None,
             };
@@ -1907,7 +1907,7 @@ fn presence(
         },
         // `status` (and not the raw record) so the state comes reconciled with the
         // backend — a VM that died externally shows as Stopped, not Running.
-        k::VM => match delonix_vm::status(&root, name) {
+        k::VM => match delonix_vm::status(&root, &manifest::plan_name(doc)) {
             Ok(vm) => ("yes".into(), vm.status.to_string()),
             Err(_) => ("no".into(), "-".into()),
         },

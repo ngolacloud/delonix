@@ -127,6 +127,10 @@ catalog); no `Provider` Kind is added. OpenStack stays *Proposed*: no backend, n
 
 1. DONE: D6 for VMs and system containers is built — a guest a `scope: vm` or `scope: systemcontainer` policy governs is created with the provider's own firewall in force, closed both ways, before the guest has a CPU, and a backend that cannot do that (`VmBackend::holds_at_boot`) REFUSES by name (DX-1501) instead of creating the guest open. Only Proxmox holds at boot today; the two local backends refuse, and the refusal says where the scope serves. The release reads the directions the manifest declared, so an undeclared one returns to the guest's own default, and the annotation is written LAST. The holder-respawn test for a held pod and the `net ingress|egress <pod>` reads landed in #713 (stage `policy-hold-pod-respawn` of the `policy_hold` chaos scenario).
 2. RESOLVED, and the premise was wrong for two of the four — measured 2026-10-06, not reasoned:
+   > **Superseded for VMs by ADR-0086 D7** (a VM name is unique within its namespace). The record
+   > lives in `vms/<namespace>/`, two namespaces may each hold a `web`, and since 2026-12-21 the
+   > plan names a VM `<namespace>/<name>` outside `default` on both sides. What follows about VMs
+   > is the record of the earlier decision; what it says about Pods still holds.
    - **Container, Service and a share Volume ARE scoped** (`manifest::scoped_plan_name`:
      `<namespace>/<name>` outside `default`). Two tenants may each own a `db`, and the plan keeps
      them as two resources.
