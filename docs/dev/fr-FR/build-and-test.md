@@ -338,6 +338,7 @@ des cgroups, du holder réseau ou du démarrage des VM fonctionne — cela exige
 | Job CI | Ce qu'il vérifie |
 |---|---|
 | `fmt` | rustfmt |
+| `host-client` | host client (${{ matrix.os }}) |
 | `lang` | lang ratchet |
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |

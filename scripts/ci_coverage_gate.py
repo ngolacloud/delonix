@@ -65,6 +65,9 @@ JOBS: dict[str, str] = {
     "clippy": "make lint",
     "test": "make test",
     "deny": "make deny",
+    # Compiles and tests the host client on macOS and Windows runners; `make lint`
+    # and `make test` cover only the one of them they are run on.
+    "host-client": "none: no single host is both macOS and Windows",
     # `docs_cli_gate.py` runs in `make gates`; the rest of this job needs the
     # release binary on PATH, so the job as a whole is not reproducible without
     # a release build, which is deliberately not what `make gates` promises.

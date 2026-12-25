@@ -25,6 +25,7 @@ members = [
     "crates/providers/delonix-provider-btrfs",
     "crates/providers/delonix-provider-ceph",
     "crates/providers/delonix-provider-vz",
+    "crates/providers/delonix-provider-wsl",
     "crates/interfaces/delonix-mcp",
     "crates/foundation/delonix-model",
     "crates/contexts/delonix-stack",
@@ -83,6 +84,7 @@ delonix-provider-zfs = { path = "crates/providers/delonix-provider-zfs" }
 delonix-provider-btrfs = { path = "crates/providers/delonix-provider-btrfs" }
 delonix-provider-ceph = { path = "crates/providers/delonix-provider-ceph" }
 delonix-provider-vz = { path = "crates/providers/delonix-provider-vz" }
+delonix-provider-wsl = { path = "crates/providers/delonix-provider-wsl" }
 delonix-mcp = { path = "crates/interfaces/delonix-mcp" }
 delonix-model = { path = "crates/foundation/delonix-model" }
 delonix-stack = { path = "crates/contexts/delonix-stack" }

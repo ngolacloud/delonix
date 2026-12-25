@@ -2,7 +2,7 @@
 
 Engine for **daemonless, rootless-first, kernel-native containers and microVMs, in Rust**.
 **Public** repository (`ngolacloud/delonix`, Apache-2.0) — see
-[README.rst](README.rst) for the architecture of the 43 crates.
+[README.rst](README.rst) for the architecture of the 44 crates.
 
 > **First contact:** a session reads [`.ai/INVARIANTS.md`](.ai/INVARIANTS.md) —
 > the minimal invariants before editing, with pointers. **This file is the
@@ -107,7 +107,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [Volume reads in the node API, and ADR-0059's F6 deferred (ADR-0042 step E, slice E3, 2026-10-03)](#volume-reads-in-the-node-api-and-adr-0059s-f6-deferred-adr-0042-step-e-slice-e3-2026-10-03)
 - [Storage pools: ADR-0067's P0 (`kind: StoragePool`, driver `dir`, 2026-10-03)](#storage-pools-adr-0067s-p0-kind-storagepool-driver-dir-2026-10-03)
 - [Golden rule: the engine compiles and answers on its own](#golden-rule-the-engine-compiles-and-answers-on-its-own)
-- [Architecture (43 crates in the `crates/` workspace)](#architecture-43-crates-in-the-crates-workspace)
+- [Architecture (44 crates in the `crates/` workspace)](#architecture-44-crates-in-the-crates-workspace)
 - [History](#history)
 - [VMfile, `vm build` and `--network` (v0.44.0/v0.45.0)](#vmfile-vm-build-and---network-v0440v0450)
 - [cgroup delegation: `cpu` fatal, `cpuset`/`io` optional (v0.44.0)](#cgroup-delegation-cpu-fatal-cpusetio-optional-v0440)
@@ -6716,8 +6716,9 @@ count again**.
   LAUNCHER (`delonix machine`), not a port: no engine primitive (namespaces, cgroups v2, nftables,
   `pivot_root`) exists outside the Linux kernel, so porting would be a SECOND engine, not a `#[cfg]`.
   The guest is the same `delonix-vm-base` image already published, zero change on the Linux side. It
-  runs over the WSL2 already installed (shell-out to `wsl.exe`, no new hypervisor), and it is
-  **greenlit and not built**.
+  runs over the WSL2 already installed (shell-out to `wsl.exe`, no new hypervisor). **Built
+  2026-12-25 (ADR-0148) in `delonix-provider-wsl` and `bins/delonix-machine/src/wsl.rs`, and not yet
+  run on a real Windows**: until it is, it is not «supported».
   **macOS (phase 2) IS built, and that is the half of this entry that went stale**: the sentence it
   carried until 2026-12-03 — «macOS needs a real binding to the Virtualization.framework — blocked
   until there is a real Mac for the GO/NO-GO spike» — stopped being true the day that spike ran, and
@@ -8977,7 +8978,7 @@ before any commit:
    SDN. Deciding WHEN and FOR WHOM to publish ports in a multi-tenant fleet is not the
    engine's job.
 
-## Architecture (43 crates in the `crates/` workspace)
+## Architecture (44 crates in the `crates/` workspace)
 
 | Crate | Responsibility |
 |---|---|
@@ -8997,6 +8998,7 @@ before any commit:
 | `delonix-vm` | the VMs' composition root until P5 (ADR-0044 P4b.4): seeds the compute registry with the local backends, assembles the `VmEngine` per call (`JsonStore`, local disk and seed, network) and keeps the public functions as wrappers. Since P4b.4c it has no backend: the two local ones are provider crates |
 | `delonix-provider-cloud-hypervisor` | Cloud Hypervisor `VmBackend` backend (one microVM per process, via the api-socket), with its ADR-0050 declaration, the host probe and the offline snapshots. Left `delonix-vm` in P4b.4c; it reaches the node network through `delonix_compute::vm_registry::network()`, and the composition root seeds it with `registration()` |
 | `delonix-provider-vz` | Apple Virtualization.framework as a guest provider (ADR-0036 phase 2), **macOS-only**. Unlike every other VM backend it is driven IN-PROCESS through `objc2`, because on macOS the hypervisor is a framework and not a VMM binary to shell out to — with two consequences it is built around: the calling process must carry the `com.apple.security.virtualization` entitlement (an ad-hoc signature suffices; measured), and the guest's lifetime is the process's lifetime, so the caller is a dedicated supervisor. Carries NO dependency on `delonix-model`: it speaks its own failure vocabulary and the composition root classifies it |
+| `delonix-provider-wsl` | WSL2 as a guest provider for a Windows host (ADR-0148). Shells out to `wsl.exe`, as the Linux backends do with `virsh`: Windows already owns the hypervisor, the kernel and the forwarding to `localhost`. No dependency on `delonix-model`, for the same reason as `delonix-provider-vz`. **Compiled and tested against a stand-in, never yet run on a real Windows** |
 | `delonix-provider-libvirt` | libvirt/KVM `VmBackend` backend (QEMU via `virsh`), with its ADR-0050 declaration, the host probe, the hot backup and the domain without a registry. Left `delonix-vm` in P4b.4b; it depends only on the foundation and the contexts, and the composition root seeds it with `registration()` |
 | `delonix-provider-proxmox` | remote `VmBackend` backend against the API of ONE Proxmox VE node (ADR-0008). Outside `delonix-vm` because an HTTP client does not go into an engine crate; registered by the `-bin`, which is who knows the target |
 | `delonix-provider-truenas` | provision dataset/quota/share on a NAS via the API (ADR-0009) — same reason for a separate crate |

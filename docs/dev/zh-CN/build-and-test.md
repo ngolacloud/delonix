@@ -297,6 +297,7 @@ cargo test -p <crate> -- --ignored <test-name>
 | CI 作业 | 检查内容 |
 |---|---|
 | `fmt` | rustfmt |
+| `host-client` | host client (${{ matrix.os }}) |
 | `lang` | lang ratchet |
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |

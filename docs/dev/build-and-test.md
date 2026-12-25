@@ -346,6 +346,7 @@ cgroups, the network holder or VM boot works — that needs a live run (see
 | CI job | What it checks |
 |---|---|
 | `fmt` | rustfmt |
+| `host-client` | host client (${{ matrix.os }}) |
 | `lang` | lang ratchet |
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |

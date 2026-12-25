@@ -40,31 +40,38 @@ pub const IMAGE_NAME: &str = "debian-13-genericcloud-arm64-20261123-2671.raw";
 pub const IMAGE_URL: &str = "https://cloud.debian.org/images/cloud/trixie/20261123-2671/debian-13-genericcloud-arm64-20261123-2671.raw";
 pub const IMAGE_SHA512: &str = "27983b34f06534021024990ff1b13af9d1d1c98426b0428513360e83b55183da4b4f8e6ded868eff394ef440171932b789a1f01925c60b05bd6fc45488c94c70";
 
-/// The lowest kernel the engine's container path works on.
+/// Install Debian's 16 KiB kernel and make it the next one to boot.
 ///
-/// Measured, not read: the overlay mount uses overlayfs's incremental
-/// `lowerdir+` (ADR-0037), added in 6.5. On 6.1 the kernel logs
-/// `overlayfs: unrecognized mount option "lowerdir+=…"` and the engine reports
-/// `failed to prepare the rootfs: EINVAL` — a message that names neither the
-/// kernel nor the option, which is why this is checked by version up front.
-pub const MIN_GUEST_KERNEL: (u32, u32) = (6, 5);
+/// By name and not by order: GRUB's default is the highest version, which says
+/// nothing about page size.
+pub const KERNEL_16K_INSTALL: &str = r#"
+set -e -o pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get install -y -q linux-image-arm64-16k 2>&1 | tail -n 4
+v=$(ls /boot/vmlinuz-*-16k | sort -V | tail -n 1); v=${v#/boot/vmlinuz-}
+u=$(findmnt -no UUID /)
+echo "GRUB_DEFAULT='gnulinux-advanced-$u>gnulinux-$v-advanced-$u'" > /etc/default/grub.d/98-delonix-kernel.cfg
+update-grub 2>&1 | tail -n 2
+grep -q "gnulinux-$v-advanced-$u" /boot/grub/grub.cfg
+sync
+"#;
 
-/// Parse the `major.minor` out of a `uname -r`.
+/// Once running on the 16 KiB kernel, remove every other one.
 ///
-/// Returns `None` when the string is not a kernel version at all, which is
-/// treated as "could not tell" rather than "too old": refusing a guest because
-/// its `uname` was unreadable would be a verdict from a failed measurement.
-pub fn kernel_version(uname_r: &str) -> Option<(u32, u32)> {
-    let mut it = uname_r.trim().split(['.', '-']);
-    let major = it.next()?.parse().ok()?;
-    let minor = it.next()?.parse().ok()?;
-    Some((major, minor))
-}
-
-/// Whether this kernel can run the engine's containers.
-pub fn kernel_supported(uname_r: &str) -> Option<bool> {
-    kernel_version(uname_r).map(|v| v >= MIN_GUEST_KERNEL)
-}
+/// The name written above holds a version, so it stops matching at the first
+/// kernel update, and GRUB would then be free to pick a 4 KiB kernel again. With
+/// only 16 KiB kernels installed, any choice is right and no name is needed.
+pub const KERNEL_4K_REMOVE: &str = r#"
+set -e -o pipefail
+case $(uname -r) in *-16k) ;; *) echo "still running $(uname -r)"; exit 1;; esac
+export DEBIAN_FRONTEND=noninteractive
+old=$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 'linux-image-*' | awk '/^ii/ && $2 !~ /-16k$/ {print $2}')
+[ -z "$old" ] || apt-get purge -y -q $old 2>&1 | tail -n 4
+rm -f /etc/default/grub.d/98-delonix-kernel.cfg
+update-grub 2>&1 | tail -n 2
+if ls /boot/vmlinuz-* | grep -v -e '-16k$'; then echo 'a 4 KiB kernel is still there'; exit 1; fi
+sync
+"#;
 
 /// Where base images are cached, shared by every machine on this host so a
 /// second `init` costs no download.
@@ -390,6 +397,8 @@ mod tests {
             seeded: false,
             engine: String::new(),
             mounts: Vec::new(),
+            amd64: Default::default(),
+            docker_api: false,
         }
     }
 
@@ -403,23 +412,6 @@ mod tests {
     }
 
     #[test]
-    fn the_kernel_floor_is_the_one_the_overlay_mount_needs() {
-        assert_eq!(
-            MIN_GUEST_KERNEL,
-            (6, 5),
-            "ADR-0037: lowerdir+ landed in 6.5"
-        );
-        // The measured failing case, and the pinned image's kernel.
-        assert_eq!(kernel_supported("6.1.0-56-cloud-arm64"), Some(false));
-        assert_eq!(kernel_supported("6.12.48+deb13-arm64"), Some(true));
-        assert_eq!(kernel_supported("6.5.0"), Some(true));
-        assert_eq!(kernel_supported("7.0.0"), Some(true));
-        // Unreadable is "could not tell", never "too old".
-        assert_eq!(kernel_supported("linux"), None);
-        assert_eq!(kernel_supported(""), None);
-    }
-
-    #[test]
     fn the_pinned_image_is_a_dated_snapshot_and_not_latest() {
         // `latest` moves, so a digest embedded in the source could only ever
         // match by luck. The URL has to name the snapshot the digest belongs to.
@@ -430,6 +422,15 @@ mod tests {
         );
         assert_eq!(IMAGE_SHA512.len(), 128, "a SHA-512 is 128 hex digits");
         assert!(IMAGE_SHA512.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn the_kernel_scripts_are_valid_bash() {
+        // They only ever run in a guest, where a typo costs a whole boot to see.
+        for script in [KERNEL_16K_INSTALL, KERNEL_4K_REMOVE] {
+            let ok = Command::new("bash").args(["-n", "-c", script]).status();
+            assert!(ok.expect("bash").success(), "{script}");
+        }
     }
 
     #[test]
