@@ -46,7 +46,7 @@ final class NoteServiceTest extends TestCase
         $publisher = new class($this->published) implements NotePublisher
         {
             /** @param list<Note> $seen */
-            public function __construct(private array &$seen) {} // @phpstan-ignore property.onlyWritten
+            public function __construct(private array &$seen) {}
 
             public function noteCreated(Note $note): void
             {
