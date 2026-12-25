@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Note, NotePublisher } from "@/lib/notes/notes";
 import { ROUTING_KEY, decode, encode, noteCreated } from "@/lib/server/messaging/events";
-import {
-  CompositePublisher,
-  RabbitPublisher,
-  type Sink,
-} from "@/lib/server/messaging/publisher";
+import { CompositePublisher, RabbitPublisher, type Sink } from "@/lib/server/messaging/publisher";
 import { RabbitConsumer, type Incoming } from "@/lib/server/messaging/consumer";
 
 function aNote(id = "n1"): Note {

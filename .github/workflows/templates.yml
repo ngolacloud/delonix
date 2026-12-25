@@ -138,3 +138,38 @@ jobs:
       - name: ...and run the check its own README tells the user to run
         working-directory: ${{ runner.temp }}/p
         run: make check
+
+  # The same gate for the Node templates, whose `check` is a pnpm script. Without
+  # it nestjs failed its own lint, tests and format on the first commit and
+  # nextjs its format, all from new releases of ESLint, Nest and Prettier.
+  check-node:
+    name: ${{ matrix.template }}'s own `pnpm check`
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [nestjs, nextjs, node]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/protoc
+      - name: Install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release -p delonix-bin
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+      - name: Generate the project
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          ./target/release/delonix init "$RUNNER_TEMP/p" --name demo-app -t ${{ matrix.template }}
+      - name: ...and run the check its own README tells the user to run
+        working-directory: ${{ runner.temp }}/p
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm check

@@ -29,9 +29,13 @@ class AmqpSink implements Sink {
 
   publish(routingKey: string, body: Buffer): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      this.channel.publish(EXCHANGE, routingKey, body, { persistent: true }, (error) =>
-        error === null ? resolve() : reject(error),
-      );
+      this.channel.publish(EXCHANGE, routingKey, body, { persistent: true }, (error: unknown) => {
+        if (error === null) {
+          resolve();
+        } else {
+          reject(error instanceof Error ? error : new Error("the broker did not confirm", { cause: error }));
+        }
+      });
     });
   }
 

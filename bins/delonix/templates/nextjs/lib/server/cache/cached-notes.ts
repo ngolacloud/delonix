@@ -8,12 +8,7 @@
 // a slow path, never a failure path — Cache swallows backend errors, and a
 // decode error here falls through to the store too.
 import "server-only";
-import type {
-  CreateNoteInput,
-  Note,
-  NotePage,
-  NotesApi,
-} from "@/lib/notes/notes";
+import type { CreateNoteInput, Note, NotePage, NotesApi } from "@/lib/notes/notes";
 import type { Cache } from "./cache";
 
 const KEY_PREFIX = "note:v1:";
