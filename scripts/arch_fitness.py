@@ -634,7 +634,7 @@ CLI_DESTINATION = {
     # profiler that justified it (env-gated, a no-op by default).
     "warmpool": "delonix-warm", "prespawn": "delonix-warm",
     # local surfaces
-    "dockerapi": "delonix-docker-api", "mcp": "delonix-mcp",
+    "dockerapi": "delonix-docker-api", "dockerio": "delonix-docker-api", "mcp": "delonix-mcp",
     # tests
     "fuzz_smoke": "tests",
 }

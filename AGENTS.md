@@ -1349,11 +1349,11 @@ a flat list, one module per group under `bins/delonix/src/cmd/`:
   enough for `docker version/ps/images/info` **and**, since v0.26.0, the full life cycle of
   a container via `DOCKER_HOST=unix://<socket>`: `POST /containers/create|start|stop|kill|wait|
   restart|rename`, `DELETE /containers/{id}`, `GET /containers/{id}/json`, all delegating to the SAME
-  `cmd_run`/`cmd_stop`/`cmd_kill`/etc. of the CLI (zero duplication). Deliberate simplification:
-  `create` starts up immediately (no dormant "created" state) — `start` on an already-running one returns
-  the idempotent **304** that real docker also returns, which keeps the `create`→`start` pair that
-  `docker compose up` uses working. **`exec`/interactive attach (HTTP hijacking) is out of
-  scope**. `HostConfig.RestartPolicy` **is served** (2026-09-17): it was refused because the
+  `cmd_run`/`cmd_stop`/`cmd_kill`/etc. of the CLI (zero duplication). `create` starts nothing
+  (`no_start`) and `start` does; until 2026-12-25 `create` started it too, so a short command ran twice.
+  **`attach`, `resize` and the live stdio of `exec`** are in `cmd/dockerio.rs`: a session in this
+  server's memory runs `container start` in the foreground on pipes or a pty, and a container with a
+  restart policy gets none (its parent is the supervisor), only its log. `HostConfig.RestartPolicy` **is served** (2026-09-17): it was refused because the
   supervisor does a raw `fork()` that assumes a single-threaded caller, and the startup ran in the
   multi-threaded server itself; since the `__apirun` re-exec the startup runs in a new process, and
   the argument no longer holds. The value passes through the CLI's `parse_restart_policy`, so a
@@ -1368,12 +1368,8 @@ a flat list, one module per group under `bins/delonix/src/cmd/`:
   container's pipe to the log file) only closed the inherited stdio (fds 0/1/2); in long-lived cases
   like this server, it ALSO inherited the sockets of other live HTTP connections and held them
   open forever — fixed by closing everything but the source fd right after the fork
-  (`libc::close_range`). **Documented limitation, non-blocking**: the convenience subcommand
-  `docker run` (create+start in a single command) does not return control to the terminal reliably
-  against this server (the separate `create`+`start`+`inspect`+`kill`+`wait`+`restart`+`rename`+`stop`+`rm`
-  — the path `docker compose` uses — were all validated correct and instant);
-  the cause appears to be internal behaviour of the Go CLI itself, not reproduced with the separate
-  commands.
+  (`libc::close_range`). **`docker run` hanging** was put down to the Go CLI; it was `POST /wait`:
+  the CLI waits for its HEADERS before it calls `start`, and they were sent with the code, at the end.
 
 ### Reorganization of the CLI root (v0.30.0, BREAKING, clean cut with no aliases)
 

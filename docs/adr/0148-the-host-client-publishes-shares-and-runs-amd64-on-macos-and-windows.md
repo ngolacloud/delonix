@@ -71,7 +71,8 @@ Two defects older than this work were found and fixed:
 - **Software that assumes 4 KiB pages** may fail in the guest. Only the images named here were run.
 - **Windows.** It compiles, passes clippy for x86-64 and ARM64 and is tested against a fake
   `wsl.exe`. The Docker API is not served there: it needs a named pipe.
-- **`docker run` in the foreground.** The engine's Docker API has no `attach`.
+- **`docker run` in the foreground.** The engine's Docker API had no `attach` when this was
+  accepted. It has one since, in the engine and not in this client.
 - **UDP ports, starting at login and Intel Macs.**
 
 ## Consequences

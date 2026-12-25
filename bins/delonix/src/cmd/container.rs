@@ -4928,6 +4928,14 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
         c.ports = ports.clone();
         c.network = custom_net_name(&net);
         c.expose = opts_copy.expose;
+        // What `launch::start` puts on the record of a `run`. It is not reached
+        // from here, so `create --restart always` recorded no policy and the
+        // container was never restarted; the health check was lost the same way.
+        c.health = opts_copy.health.clone();
+        c.no_healthcheck = opts_copy.no_healthcheck;
+        if delonix_compute::launch::policy_supervised(&opts_copy.restart) {
+            c.restart_policy = Some(opts_copy.restart.clone());
+        }
         store.save(&c)?;
         unstarted.armed = false;
         delonix_node::events::emit(
@@ -5833,11 +5841,14 @@ struct ContainerLsRow {
 /// `cmd_run`'s initial launch emits `"create"`, never `"start"`, so there is no
 /// off-by-one to subtract. Two things emit `"start"`: `cmd_start` (a `container
 /// start`/`restart` on an EXISTING container), once per invocation, and the
-/// restart-policy supervisor, once for each restart it actually made.
+/// restart-policy supervisor, once for each restart it actually made. The first
+/// start of a container made by `create` says so ([`FIRST_START`]) and is not a
+/// restart.
 fn restart_counts(root: &std::path::Path) -> std::collections::HashMap<String, u32> {
     let mut counts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
     for e in delonix_node::events::read(root) {
-        if e.kind == "container" && e.action == "start" {
+        if e.kind == "container" && e.action == "start" && e.detail.as_deref() != Some(FIRST_START)
+        {
             *counts.entry(e.id).or_insert(0) += 1;
         }
     }
@@ -6856,9 +6867,65 @@ pub(crate) fn already_running(store: &Store, id: &str) -> Result<bool> {
     ))
 }
 
+/// The detail of the `start` event of a container that had never run.
+const FIRST_START: &str = "first start";
+
+/// How a caller wants a start wired, when it is not the plain detached one.
+///
+/// Internal: the Docker API sets it on the `container start` it re-executes
+/// (`cmd::dockerio`). An environment variable, like `DELONIX_REEXEC_ID`, because
+/// it has to reach the second pass of a start on a custom network, which is
+/// another process. The container never sees it: `apply_env` starts from nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct StartIo {
+    /// In the foreground, on this process's stdio, exiting with the container's
+    /// own code.
+    pub attached: bool,
+    pub tty: bool,
+    pub stdin: bool,
+    /// Remove the container once it exits.
+    pub rm: bool,
+}
+
+impl StartIo {
+    pub(crate) const ENV: &'static str = "DELONIX_START_IO";
+
+    pub(crate) fn to_env(self) -> String {
+        [
+            (self.attached, "attached"),
+            (self.tty, "tty"),
+            (self.stdin, "stdin"),
+            (self.rm, "rm"),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| *name)
+        .collect::<Vec<_>>()
+        .join(",")
+    }
+
+    fn parse(s: &str) -> Self {
+        let has = |name: &str| s.split(',').any(|p| p == name);
+        StartIo {
+            attached: has("attached"),
+            tty: has("tty"),
+            stdin: has("stdin"),
+            rm: has("rm"),
+        }
+    }
+
+    fn from_env() -> Self {
+        std::env::var(Self::ENV)
+            .map(|s| Self::parse(&s))
+            .unwrap_or_default()
+    }
+}
+
 fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
+    let io = StartIo::from_env();
     let mut c = find(store, id)?;
     reconcile_with_diagnostics(store, &mut c);
+    let first = (c.status == Status::Created).then_some(FIRST_START);
     if matches!(
         c.status,
         delonix_model::records::Status::Running | delonix_model::records::Status::Paused
@@ -7149,9 +7216,10 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         uplink_ip,
         rootfs,
         mounts: c.mounts.clone(),
-        detach: true,
-        tty: false, // start/restart is detached under a supervisor — no tty to pump
-        stdin_open: false,
+        // Detached under a supervisor, unless the caller is the operator's end.
+        detach: !io.attached,
+        tty: io.attached && io.tty,
+        stdin_open: io.attached && io.stdin,
         second_pass: reexec,
         net_none: c.net_mode.as_deref() == Some("none"),
         custom_net: c.network.clone(),
@@ -7165,8 +7233,11 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         // `start` brings back a container whose record exists: an `rm -f` while
         // it starts must not see it recreated (see `publish_incarnation`).
         replaces_record: true,
-        auto_remove: false,
+        auto_remove: io.rm,
     };
+    if io.attached {
+        return start_attached(images, store, &mut c, &launch, first);
+    }
     let policy = c.restart_policy.clone().unwrap_or_default();
     if should_supervise(&policy, true, true) {
         delonix_node::events::emit(
@@ -7175,7 +7246,7 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
             "start",
             &c.id,
             &c.name,
-            None,
+            first,
         );
         return with_host_workload(images, store, |w| {
             delonix_compute::launch::WorkloadRuntime::supervise(w, &mut c, &launch, &policy)
@@ -7190,9 +7261,43 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         "start",
         &c.id,
         &c.name,
-        None,
+        first,
     );
     println!("{}", c.id);
+    Ok(())
+}
+
+/// A start in the foreground ([`StartIo::attached`]): returns once the container
+/// has exited, and makes this process exit with its code.
+///
+/// The `die` event is what tells the caller that the container RAN: a start that
+/// was refused exits non-zero too, and leaves none. It is written before `--rm`
+/// removes the record, because `wait` then has nowhere else to read the code.
+fn start_attached(
+    images: &ImageStore,
+    store: &Store,
+    c: &mut Container,
+    launch: &delonix_compute::launch::Launch,
+    first: Option<&str>,
+) -> Result<()> {
+    let root = super::util::state_root();
+    delonix_node::events::emit(&root, "container", "start", &c.id, &c.name, first);
+    let status = with_host_workload(images, store, |w| {
+        delonix_compute::launch::WorkloadRuntime::create(w, c, launch)
+    })?;
+    delonix_node::events::emit(
+        &root,
+        "container",
+        "die",
+        &c.id,
+        &c.name,
+        Some(&format!("exit={}", status.exit_code())),
+    );
+    if launch.auto_remove {
+        let c = find(store, &c.id)?;
+        destroy_container(images, store, &c, c.pid, true)?;
+    }
+    propagate_exit_status(&status);
     Ok(())
 }
 
@@ -7243,6 +7348,9 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
         context: "current_exe",
         message: e.to_string(),
     })?;
+    let root = super::util::state_root();
+    let attached = StartIo::from_env().attached;
+    let before = attached.then(|| super::dockerio::exits(&root, id));
     let status = std::process::Command::new(&prefix[0])
         .args(&prefix[1..])
         .arg(&exe)
@@ -7253,6 +7361,13 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
             context: "re-exec nsenter",
             message: e.to_string(),
         })?;
+    // In the foreground a failure can be the container's own code: it ran.
+    if before.is_some_and(|n| super::dockerio::exits(&root, id) > n) {
+        if let Some(code) = status.code().filter(|c| *c != 0) {
+            propagate_exit_status(&Status::Failed(code));
+        }
+        return Ok(());
+    }
     if !status.success() {
         // Only tear down a netns we OWN. For a pod member the netns is the pod's
         // and is shared with its peers — detaching it here would take their
@@ -7478,8 +7593,14 @@ pub(crate) fn cmd_kill(store: &Store, id: &str, signal: &str) -> Result<()> {
 /// waitpid status). Extracted from `cmd_wait` so `cmd::dockerapi`'s `POST
 /// /containers/{id}/wait` can reuse the exact same polling logic and get the
 /// code back as a value instead of parsing it off stdout.
-pub(crate) fn wait_for_exit(store: &Store, id: &str) -> Result<i32> {
+///
+/// `gone` is asked between two looks: once true, the wait ends with an error.
+pub(crate) fn wait_for_exit(store: &Store, id: &str, gone: &dyn Fn() -> bool) -> Result<i32> {
     let mut seen: Option<String> = None;
+    // Short at first, so a container that ends at once is not answered half a
+    // second later; a long wait settles at the old interval.
+    let mut pause = std::time::Duration::from_millis(20);
+    let mut unknown_since: Option<std::time::Instant> = None;
     loop {
         // A `run -d --rm` container's supervisor removes the record right after
         // recording the exit, so the next poll found nothing and `wait`
@@ -7506,7 +7627,16 @@ pub(crate) fn wait_for_exit(store: &Store, id: &str) -> Result<i32> {
             // returning 137 for a clean `exit 43` is a lie in the one place an
             // orchestrator trusts absolutely. `on-failure`/CI cannot tell
             // success from failure from OOM if we invent the number.
+            //
+            // Not at the first look, though: a process that has a parent is gone
+            // a moment before that parent writes its code down, and a wait that
+            // looked in between answered «not captured» for an ordinary exit.
             if exit_code_unknown(&c) {
+                let since = *unknown_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() < std::time::Duration::from_secs(2) {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
                 return Err(Error::Invalid(super::po::tf(
                     "exit code of '{name}' was not captured: this engine is not the process's \
                      parent when detached, so only THAT it died is known. To get the real code, \
@@ -7518,12 +7648,16 @@ pub(crate) fn wait_for_exit(store: &Store, id: &str) -> Result<i32> {
             }
             return Ok(c.status.exit_code());
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        if gone() {
+            return Err(Error::Timeout("the caller stopped waiting".into()));
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(500));
     }
 }
 
 /// The exit code the LAST `die` event recorded for container `id`. PURE.
-fn exit_from_events(events: &[delonix_node::events::Event], id: &str) -> Option<i32> {
+pub(crate) fn exit_from_events(events: &[delonix_node::events::Event], id: &str) -> Option<i32> {
     events
         .iter()
         .rev()
@@ -7532,7 +7666,7 @@ fn exit_from_events(events: &[delonix_node::events::Event], id: &str) -> Option<
 }
 
 pub(crate) fn cmd_wait(store: &Store, id: &str) -> Result<()> {
-    let code = wait_for_exit(store, id)?;
+    let code = wait_for_exit(store, id, &|| false)?;
     println!("{code}");
     Ok(())
 }

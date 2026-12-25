@@ -1,8 +1,9 @@
 //! `delonix docker-api` — a slice of the Docker Engine API
 //! (`/_ping`, `/version`, `/info`, `/containers/json`, `/images/json`, plus
 //! the mutations below), enough for `docker version`/`docker ps`/`docker
-//! images`/`docker info`/`docker run`/`docker compose up` pointed at this
-//! socket via `DOCKER_HOST=unix://<path>` to work.
+//! images`/`docker info`/`docker run` pointed at this socket via
+//! `DOCKER_HOST=unix://<path>` to work. `docker compose up` needs the network
+//! routes too, which are not served (measured with compose 5.8.1).
 //!
 //! **Verified against a REAL `docker` CLI** (27.3.1, downloaded for exactly
 //! this), not just the published spec: captured the exact wire protocol —
@@ -13,11 +14,9 @@
 //!
 //! **Mutations (v0.26.0)**: `POST /containers/create`, `/start`, `/stop`,
 //! `/kill`, `/wait`, `/restart`, `/rename`, `DELETE /containers/{id}`, `GET
-//! /containers/{id}/json` — the set `docker run`/`docker compose up|down|ps`
-//! actually need. `exec` (the interactive/streamed kind, needing HTTP
-//! connection hijacking) is explicitly OUT of scope for this pass — plain
-//! container lifecycle doesn't need it; see `docs/COMPARACAO-DOCKER-PODMAN.md`
-//! for the follow-up. Docker's own network model (bridge/user-defined
+//! /containers/{id}/json` — the set `docker run` actually needs. The live stdio
+//! of a foreground `docker run`, of `docker attach` and of `exec -it` is in
+//! [`super::dockerio`]. Docker's own network model (bridge/user-defined
 //! networks, `NetworkingConfig`) is NOT translated — a created container
 //! always gets delonix's own default (`--net host`) regardless of what the
 //! request's `HostConfig.NetworkMode`/`NetworkingConfig` say, documented, not
@@ -57,7 +56,8 @@ use delonix_oci::registry::pull_image_with_creds_full;
 use delonix_oci::ImageStore;
 use delonix_state::Store;
 
-use super::container::RunOpts;
+use super::container::{RunOpts, StartIo};
+use super::dockerio::{self, IoSpec, Session, WaitFor, Want};
 use super::util::state_root;
 
 /// The response body type every handler ends up producing: either a single
@@ -76,9 +76,9 @@ fn buffered(bytes: Vec<u8>) -> RespBody {
 const API_VERSION: &str = "1.43";
 const MIN_API_VERSION: &str = "1.24";
 
-struct AppState {
+pub(super) struct AppState {
     images: ImageStore,
-    store: Store,
+    pub(super) store: Store,
 }
 
 /// Starts a container by RE-EXECUTING this binary, instead of calling the engine
@@ -154,11 +154,12 @@ static REEXEC_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// the caller can still recognise engine messages — `handle_start` keys the
 /// idempotent 304 off "already running", and losing that text would turn a
 /// no-op into a 500.
-fn cli_verb_via_reexec(args: &[&str]) -> Result<()> {
+fn cli_verb_via_reexec(args: &[&str], io: StartIo) -> Result<()> {
     let exe = delonix_node::own_exe().map_err(Error::Io)?;
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("container")
         .args(args)
+        .env(StartIo::ENV, io.to_env())
         .env("DELONIX_ROOT", state_root());
     let out = run_claimed(cmd)?;
     if out.status.success() {
@@ -183,7 +184,7 @@ fn cli_verb_via_reexec(args: &[&str]) -> Result<()> {
 /// Only the LAST line of stderr is the error: the lines before it are the
 /// child's own tracing, with ANSI colour, which used to reach the client inside
 /// the message.
-fn child_error(code: Option<i32>, stderr: &str, fallback: String) -> Error {
+pub(super) fn child_error(code: Option<i32>, stderr: &str, fallback: String) -> Error {
     use super::exitcode as x;
     let msg = last_error_line(stderr).unwrap_or(fallback);
     // The template can sit behind a `<id>: ` the multi-id printer adds.
@@ -234,10 +235,6 @@ fn last_error_line(stderr: &str) -> Option<String> {
         None => line.strip_prefix("error ").unwrap_or(line),
     };
     Some(line.to_string())
-}
-
-fn start_via_reexec(id: &str) -> Result<()> {
-    cli_verb_via_reexec(&["start", id])
 }
 
 /// The `__apirun <spec.json>` half: runs in a FRESH, single-threaded process, so
@@ -317,7 +314,12 @@ fn spawn_zombie_reaper() {
             std::thread::sleep(std::time::Duration::from_millis(200));
             continue;
         }
-        if claimed_pid(pid) {
+        // Held across the check AND the reap: `spawn_claimed` holds it from the
+        // spawn to the claim, so a child that dies at once is never seen here
+        // before it is claimed.
+        let claimed = claimed_pids();
+        if claimed.contains(&pid) {
+            drop(claimed);
             // Somebody is going to wait on this one; taking it would steal
             // their exit status. Back off briefly — once the owner reaps it,
             // the next peek moves on.
@@ -334,11 +336,33 @@ fn spawn_zombie_reaper() {
 /// not consume them. See `spawn_zombie_reaper`.
 static CLAIMED_PIDS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
 
-fn claimed_pid(pid: i32) -> bool {
-    CLAIMED_PIDS
-        .lock()
-        .map(|v| v.contains(&pid))
-        .unwrap_or(false)
+fn claimed_pids() -> std::sync::MutexGuard<'static, Vec<i32>> {
+    // A `Vec` of pids is whole after any panic, so a poisoned lock is still good.
+    CLAIMED_PIDS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keeps the reaper away from one child while it lives.
+pub(super) struct Claim(Option<i32>);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut v = claimed_pids();
+        if let Some(i) = self.0.and_then(|pid| v.iter().position(|p| *p == pid)) {
+            v.swap_remove(i);
+        }
+    }
+}
+
+/// Spawns a child that is claimed before the reaper can see it.
+pub(super) fn spawn_claimed<C>(
+    spawn: impl FnOnce() -> std::io::Result<C>,
+    pid: impl FnOnce(&C) -> Option<u32>,
+) -> std::io::Result<(C, Claim)> {
+    let mut v = claimed_pids();
+    let child = spawn()?;
+    let pid = pid(&child).map(|p| p as i32);
+    v.extend(pid);
+    Ok((child, Claim(pid)))
 }
 
 /// What a claimed child reported: its exit status and its stderr text.
@@ -383,22 +407,14 @@ const STDERR_TAIL_CAP: u64 = 64 * 1024;
 /// exactly as before, so the `ECHILD` race that `WNOWAIT` fixed stays fixed.
 fn run_claimed(mut cmd: std::process::Command) -> Result<ClaimedOutput> {
     let mut capture = stderr_capture()?;
-    let mut child = cmd
-        // Not pipes: nothing a descendant inherits can delay the `wait` below.
-        .stdout(std::process::Stdio::null())
+    // Not pipes: nothing a descendant inherits can delay the `wait` below.
+    cmd.stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::from(
             capture.try_clone().map_err(Error::Io)?,
-        ))
-        .spawn()
-        .map_err(Error::Io)?;
-    let pid = child.id() as i32;
-    if let Ok(mut v) = CLAIMED_PIDS.lock() {
-        v.push(pid);
-    }
+        ));
+    let (mut child, claim) = spawn_claimed(|| cmd.spawn(), |c| Some(c.id())).map_err(Error::Io)?;
     let status = child.wait().map_err(Error::Io);
-    if let Ok(mut v) = CLAIMED_PIDS.lock() {
-        v.retain(|p| *p != pid);
-    }
+    drop(claim);
     Ok(ClaimedOutput {
         status: status?,
         stderr: read_tail(&mut capture),
@@ -585,7 +601,7 @@ fn url_decode(s: &str) -> String {
 /// Runs a blocking engine call (`fork`/`clone`/`waitpid`-based — never safe to
 /// run directly on a tokio worker thread, especially `wait`, which can block
 /// indefinitely) on the blocking thread pool.
-async fn run_blocking<F, T>(f: F) -> Result<T>
+pub(super) async fn run_blocking<F, T>(f: F) -> Result<T>
 where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
@@ -652,7 +668,7 @@ pub(crate) const API_MATRIX: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/containers/create",
-        "container run -d (creates AND starts)",
+        "container create — nothing runs until `start`",
     ),
     (
         "POST",
@@ -661,7 +677,24 @@ pub(crate) const API_MATRIX: &[(&str, &str, &str)] = &[
     ),
     ("POST", "/containers/{id}/stop", "container stop"),
     ("POST", "/containers/{id}/kill", "container kill"),
-    ("POST", "/containers/{id}/wait", "container wait"),
+    (
+        "POST",
+        "/containers/{id}/wait",
+        "container wait — `condition` not-running, next-exit or removed",
+    ),
+    (
+        "POST",
+        "/containers/{id}/attach",
+        "foreground `docker run`, `-i` and `-t` — hijacks the connection (101); a container \
+         with a restart policy, or started before this server, gives its new output and no \
+         stdin; `logs=1` is not replayed",
+    ),
+    (
+        "POST",
+        "/containers/{id}/resize",
+        "the terminal size of a container started with `-t`",
+    ),
+    ("POST", "/exec/{id}/resize", "the terminal size of an `exec -t`"),
     ("POST", "/containers/{id}/restart", "container restart"),
     ("POST", "/containers/{id}/rename", "container rename"),
     ("DELETE", "/containers/{id}", "container rm"),
@@ -713,12 +746,6 @@ pub(crate) const API_MATRIX: &[(&str, &str, &str)] = &[
 /// that route's own description — mixing the two granularities made the
 /// overlap check ambiguous, which is how this distinction got noticed.
 pub(crate) const API_UNIMPLEMENTED: &[(&str, &str, &str)] = &[
-    (
-        "POST",
-        "/containers/{id}/attach",
-        "same hijacking requirement, and this engine keeps no live stdin conduit \
-         to an already-started detached container",
-    ),
     (
         "GET",
         "/events",
@@ -804,6 +831,21 @@ pub(crate) const API_UPSTREAM_USED: &[(&str, &str, &str)] = &[
         "POST",
         "/containers/create",
         "kind, compose, testcontainers — `run`",
+    ),
+    (
+        "POST",
+        "/containers/{id}/attach",
+        "docker CLI 29.10.2 — every `run` without `-d`, before `start`",
+    ),
+    (
+        "POST",
+        "/containers/{id}/resize",
+        "docker CLI 29.10.2 — `run -t`, after `start` and on every window change",
+    ),
+    (
+        "POST",
+        "/exec/{id}/resize",
+        "docker CLI 29.10.2 — `exec -t`",
     ),
     ("POST", "/containers/{id}/start", "compose, testcontainers"),
     ("POST", "/containers/{id}/stop", "compose"),
@@ -986,11 +1028,11 @@ async fn handle(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
 
-    // `POST /exec/{id}/start` must grab the connection-upgrade future from the
-    // LIVE request, before `into_body()` consumes it — the whole route is a
-    // hijack (101 → raw stdcopy stream). Handled here for that reason; its three
-    // sibling routes (`containers/{id}/exec`, `exec/{id}/json`) are ordinary
-    // buffered arms below.
+    // `POST /exec/{id}/start` and `/containers/{id}/attach` must grab the
+    // connection-upgrade future from the LIVE request, before `into_body()`
+    // consumes it — the whole route is a hijack (101 → raw stdcopy stream).
+    // Handled here for that reason; their sibling routes (`containers/{id}/exec`,
+    // `exec/{id}/json`, the two `resize`) are ordinary buffered arms below.
     if method == "POST" {
         let segs: Vec<&str> = path
             .trim_matches('/')
@@ -1007,6 +1049,14 @@ async fn handle(
                 .map(|c| c.to_bytes())
                 .unwrap_or_default();
             return Ok(exec_start_response(&execid, &body, upgrade));
+        }
+        if let ["containers", id, "attach"] = segs.as_slice() {
+            let upgrade = hyper::upgrade::on(&mut req);
+            return Ok(handle_attach(&state, id, &params, upgrade));
+        }
+        // A stream too: its headers go out before there is an answer.
+        if let ["containers", id, "wait"] = segs.as_slice() {
+            return Ok(handle_wait(&state, id, &params));
         }
     }
 
@@ -1055,18 +1105,18 @@ async fn handle(
         ("GET" | "HEAD", "/_ping") => (StatusCode::OK, b"OK".to_vec()),
         ("GET", "/version") => (StatusCode::OK, version_json()),
         ("GET", "/info") => (StatusCode::OK, info_json(&state)),
-        ("GET", "/containers/json") => (
-            StatusCode::OK,
-            containers_json(
-                &state,
-                query_flag(&params, "all"),
-                &params
-                    .get("filters")
-                    .and_then(|f| serde_json::from_str::<serde_json::Value>(f).ok())
-                    .unwrap_or(serde_json::Value::Null),
-            )
-            .unwrap_or_else(|_| b"[]".to_vec()),
-        ),
+        ("GET", "/containers/json") => {
+            let filters = params.get("filters").filter(|f| !f.is_empty());
+            match filters.map_or(Ok(serde_json::Value::Null), |f| serde_json::from_str(f)) {
+                Ok(filters) => (
+                    StatusCode::OK,
+                    containers_json(&state, query_flag(&params, "all"), &filters)
+                        .unwrap_or_else(|_| b"[]".to_vec()),
+                ),
+                // It used to list everything, as if there were no filter.
+                Err(e) => err_response(&Error::Invalid(format!("filters: {e}"))),
+            }
+        }
         ("GET", "/images/json") => (
             StatusCode::OK,
             images_json(&state).unwrap_or_else(|_| b"[]".to_vec()),
@@ -1082,7 +1132,8 @@ async fn handle(
                 ("POST", ["containers", id, "start"]) => handle_start(&state, id).await,
                 ("POST", ["containers", id, "stop"]) => handle_stop(&state, id, &params).await,
                 ("POST", ["containers", id, "kill"]) => handle_kill(&state, id, &params).await,
-                ("POST", ["containers", id, "wait"]) => handle_wait(&state, id).await,
+                ("POST", ["containers", id, "resize"]) => handle_resize(&state, id, &params),
+                ("POST", ["exec", execid, "resize"]) => handle_exec_resize(execid, &params),
                 ("POST", ["containers", id, "restart"]) => {
                     handle_restart(&state, id, &params).await
                 }
@@ -1245,7 +1296,7 @@ async fn handle_images_create(
 /// One Docker stdcopy frame: the 8-byte header (`stream` id in byte 0, bytes
 /// 1-3 zero, a big-endian `u32` length in bytes 4-7) followed by the payload.
 /// `stream` is 1 for stdout, 2 for stderr — the demux a non-TTY client does.
-fn docker_stream_frame(stream: u8, payload: &[u8]) -> Vec<u8> {
+pub(super) fn docker_stream_frame(stream: u8, payload: &[u8]) -> Vec<u8> {
     let mut f = Vec::with_capacity(8 + payload.len());
     f.push(stream);
     f.extend_from_slice(&[0, 0, 0]);
@@ -1280,15 +1331,49 @@ async fn handle_logs(
     if !want_stdout && !want_stderr {
         want_stdout = true;
     }
-    let follow = query_flag(params, "follow");
-    let timestamps = query_flag(params, "timestamps");
-    let tail = params
-        .get("tail")
-        .filter(|t| t.as_str() != "all")
-        .and_then(|t| t.parse::<usize>().ok());
-    let since = params.get("since").and_then(|s| s.parse::<u64>().ok());
-    let log_path = c
-        .log_path
+    let raw = IoSpec::of(&c).tty;
+    let req = LogRequest {
+        want_stdout,
+        want_stderr,
+        follow: query_flag(params, "follow"),
+        timestamps: query_flag(params, "timestamps"),
+        tail: params
+            .get("tail")
+            .filter(|t| t.as_str() != "all")
+            .and_then(|t| t.parse::<usize>().ok()),
+        since: params.get("since").and_then(|s| s.parse::<u64>().ok()),
+        raw,
+    };
+    let state = Arc::clone(state);
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::result::Result<Frame<Bytes>, Infallible>>(64);
+    tokio::task::spawn_blocking(move || {
+        copy_log(
+            &state.store,
+            &c,
+            &log_file(&state, &c),
+            &req,
+            |bytes| {
+                tx.blocking_send(Ok(Frame::data(Bytes::from(bytes))))
+                    .is_ok()
+            },
+            || tx.is_closed(),
+        )
+    });
+
+    streamed(
+        if raw {
+            "application/vnd.docker.raw-stream"
+        } else {
+            "application/vnd.docker.multiplexed-stream"
+        },
+        rx,
+    )
+}
+
+/// Where the container's output is kept.
+fn log_file(state: &AppState, c: &Container) -> std::path::PathBuf {
+    c.log_path
         .clone()
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -1298,132 +1383,357 @@ async fn handle_logs(
                 .join("containers")
                 .join(&c.id)
                 .join("log")
-        });
+        })
+}
+
+/// What a client wants of a container's log.
+struct LogRequest {
+    want_stdout: bool,
+    want_stderr: bool,
+    follow: bool,
+    timestamps: bool,
+    tail: Option<usize>,
+    since: Option<u64>,
+    /// The container has a terminal: one stream, sent without framing, which is
+    /// how a client that read `Config.Tty` reads it.
+    raw: bool,
+}
+
+/// Whether container `id` has ever exited, by the event log.
+fn has_started(id: &str) -> bool {
+    dockerio::exits(&state_root(), id) > 0
+}
+
+/// Copies `c`'s log to `send`, until its end or, with `follow`, until the
+/// container stops. Ends early when `send` says the client is gone. Blocking.
+fn copy_log(
+    store: &Store,
+    c: &Container,
+    log_path: &std::path::Path,
+    req: &LogRequest,
+    send: impl Fn(Vec<u8>) -> bool,
+    closed: impl Fn() -> bool,
+) {
+    use std::io::{Read, Seek};
     let log_cri = c.log_cri;
-    let state = Arc::clone(state);
-    let cid = c.id.clone();
+    let frame = |stream: u8, bytes: &[u8]| {
+        if req.raw {
+            bytes.to_vec()
+        } else {
+            docker_stream_frame(stream, bytes)
+        }
+    };
+    let frame_line = |stream: &str, ts: &str, body: &str| -> Option<Vec<u8>> {
+        let sid = if stream == "stderr" { 2u8 } else { 1u8 };
+        if (sid == 1 && !req.want_stdout) || (sid == 2 && !req.want_stderr) {
+            return None;
+        }
+        let mut payload = String::new();
+        if req.timestamps {
+            payload.push_str(ts);
+            payload.push(' ');
+        }
+        payload.push_str(body);
+        payload.push('\n');
+        Some(frame(sid, payload.as_bytes()))
+    };
 
-    let (tx, rx) = tokio::sync::mpsc::channel::<std::result::Result<Frame<Bytes>, Infallible>>(64);
-    tokio::task::spawn_blocking(move || {
-        use std::io::{Read, Seek};
-        let send = |bytes: Vec<u8>| {
-            tx.blocking_send(Ok(Frame::data(Bytes::from(bytes))))
-                .is_ok()
-        };
-        let frame_line = |stream: &str, ts: &str, body: &str| -> Option<Vec<u8>> {
-            let sid = if stream == "stderr" { 2u8 } else { 1u8 };
-            if (sid == 1 && !want_stdout) || (sid == 2 && !want_stderr) {
-                return None;
-            }
-            let mut payload = String::new();
-            if timestamps {
-                payload.push_str(ts);
-                payload.push(' ');
-            }
-            payload.push_str(body);
-            payload.push('\n');
-            Some(docker_stream_frame(sid, payload.as_bytes()))
-        };
-
-        // --- backlog ---
-        let mut buf = Vec::new();
-        let _ = std::fs::File::open(&log_path).and_then(|mut f| f.read_to_end(&mut buf));
-        if log_cri {
-            let text = String::from_utf8_lossy(&buf);
-            let since_prefix = since.map(super::container::unix_secs_to_rfc3339_prefix);
-            let mut rows: Vec<(String, String, String)> = Vec::new();
-            for line in text.lines() {
-                if let Some((ts, stream, body)) = super::container::parse_cri_log_line_full(line) {
-                    if let Some(thr) = &since_prefix {
-                        if ts < thr.as_str() {
-                            continue;
-                        }
-                    }
-                    rows.push((stream.to_string(), ts.to_string(), body.to_string()));
-                }
-            }
-            if let Some(n) = tail {
-                let start = rows.len().saturating_sub(n);
-                rows.drain(..start);
-            }
-            for (stream, ts, body) in &rows {
-                if let Some(fr) = frame_line(stream, ts, body) {
-                    if !send(fr) {
-                        return;
+    // --- backlog ---
+    let mut buf = Vec::new();
+    let _ = std::fs::File::open(log_path).and_then(|mut f| f.read_to_end(&mut buf));
+    if log_cri {
+        let text = String::from_utf8_lossy(&buf);
+        let since_prefix = req.since.map(super::container::unix_secs_to_rfc3339_prefix);
+        let mut rows: Vec<(String, String, String)> = Vec::new();
+        for line in text.lines() {
+            if let Some((ts, stream, body)) = super::container::parse_cri_log_line_full(line) {
+                if let Some(thr) = &since_prefix {
+                    if ts < thr.as_str() {
+                        continue;
                     }
                 }
+                rows.push((stream.to_string(), ts.to_string(), body.to_string()));
             }
-        } else if want_stdout && !buf.is_empty() && !send(docker_stream_frame(1, &buf)) {
-            return;
         }
+        if let Some(n) = req.tail {
+            let start = rows.len().saturating_sub(n);
+            rows.drain(..start);
+        }
+        for (stream, ts, body) in &rows {
+            if let Some(fr) = frame_line(stream, ts, body) {
+                if !send(fr) {
+                    return;
+                }
+            }
+        }
+    } else if req.want_stdout && !buf.is_empty() && !send(frame(1, &buf)) {
+        return;
+    }
 
-        if !follow {
-            return;
+    if !req.follow {
+        return;
+    }
+    // --- req.follow: frame appended bytes until the container stops and the
+    // file stops growing (reopens on shrink, i.e. a log rotation). ---
+    let mut pos = buf.len() as u64;
+    let mut pending = String::new();
+    let mut quiet = 0;
+    let mut ran = c.status != Status::Created;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let len = std::fs::metadata(log_path).map(|m| m.len()).unwrap_or(0);
+        if len < pos {
+            pos = 0;
         }
-        // --- follow: frame appended bytes until the container stops and the
-        // file stops growing (reopens on shrink, i.e. a log rotation). ---
-        let mut pos = buf.len() as u64;
-        let mut pending = String::new();
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            let len = std::fs::metadata(&log_path).map(|m| m.len()).unwrap_or(0);
-            if len < pos {
-                pos = 0;
+        if len > pos {
+            let Ok(mut f) = std::fs::File::open(log_path) else {
+                break;
+            };
+            if f.seek(std::io::SeekFrom::Start(pos)).is_err() {
+                break;
             }
-            if len > pos {
-                let Ok(mut f) = std::fs::File::open(&log_path) else {
-                    break;
-                };
-                if f.seek(std::io::SeekFrom::Start(pos)).is_err() {
-                    break;
-                }
-                let mut chunk = Vec::new();
-                if f.read_to_end(&mut chunk).is_err() {
-                    break;
-                }
-                pos += chunk.len() as u64;
-                if log_cri {
-                    pending.push_str(&String::from_utf8_lossy(&chunk));
-                    while let Some(nl) = pending.find('\n') {
-                        let line: String = pending.drain(..=nl).collect();
-                        let line = line.trim_end_matches('\n');
-                        if let Some((ts, stream, body)) =
-                            super::container::parse_cri_log_line_full(line)
-                        {
-                            if let Some(fr) = frame_line(stream, ts, body) {
-                                if !send(fr) {
-                                    return;
-                                }
+            let mut chunk = Vec::new();
+            if f.read_to_end(&mut chunk).is_err() {
+                break;
+            }
+            pos += chunk.len() as u64;
+            if log_cri {
+                pending.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(nl) = pending.find('\n') {
+                    let line: String = pending.drain(..=nl).collect();
+                    let line = line.trim_end_matches('\n');
+                    if let Some((ts, stream, body)) =
+                        super::container::parse_cri_log_line_full(line)
+                    {
+                        if let Some(fr) = frame_line(stream, ts, body) {
+                            if !send(fr) {
+                                return;
                             }
                         }
                     }
-                } else if want_stdout && !send(docker_stream_frame(1, &chunk)) {
-                    return;
                 }
-            } else {
-                let running = super::util::find(&state.store, &cid)
-                    .map(|mut cc| {
-                        let _ = delonix_linux::reconcile_status(&mut cc);
-                        matches!(cc.status, Status::Running)
-                    })
-                    .unwrap_or(false);
-                if !running {
+            } else if req.want_stdout && !send(frame(1, &chunk)) {
+                return;
+            }
+        } else {
+            let running = super::util::find(store, &c.id)
+                .map(|mut cc| {
+                    let _ = delonix_linux::reconcile_status(&mut cc);
+                    matches!(cc.status, Status::Running)
+                })
+                .unwrap_or(false);
+            if running {
+                ran = true;
+                quiet = 0;
+            } else if !ran && has_started(&c.id) {
+                ran = true;
+            } else if ran {
+                // The process that writes the log ends a moment after the
+                // container does, so one quiet look is not the end.
+                quiet += 1;
+                if quiet > 1 {
                     break;
                 }
+            } else if closed() {
+                return;
             }
         }
-    });
+    }
+}
 
-    let body = StreamBody::new(ReceiverStream::new(rx)).boxed();
+/// A 200 whose body is written as it happens.
+fn streamed(
+    content_type: &str,
+    rx: tokio::sync::mpsc::Receiver<std::result::Result<Frame<Bytes>, Infallible>>,
+) -> Response<RespBody> {
     Response::builder()
         .status(StatusCode::OK)
-        .header("Content-Type", "application/vnd.docker.multiplexed-stream")
+        .header("Content-Type", content_type)
         .header("Api-Version", API_VERSION)
         .header("Docker-Experimental", "false")
         .header("OSType", "linux")
         .header("Server", format!("delonix/{}", env!("CARGO_PKG_VERSION")))
-        .body(body)
+        .body(StreamBody::new(ReceiverStream::new(rx)).boxed())
         .unwrap_or_else(|_| Response::new(buffered(Vec::new())))
+}
+
+/// The 101 that turns the connection into a stream both ways.
+fn hijacked(tty: bool) -> Response<RespBody> {
+    Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header(
+            "Content-Type",
+            if tty {
+                "application/vnd.docker.raw-stream"
+            } else {
+                "application/vnd.docker.multiplexed-stream"
+            },
+        )
+        .header(hyper::header::CONNECTION, "Upgrade")
+        .header(hyper::header::UPGRADE, "tcp")
+        .body(buffered(Vec::new()))
+        .unwrap_or_else(|_| Response::new(buffered(Vec::new())))
+}
+
+/// `POST /containers/{id}/attach`. On a container whose stdio this server holds,
+/// or is about to hold, it joins the [`Session`]; `docker run` attaches before
+/// `start`, so the session is made here. On any other running container there is
+/// only the log to follow: its new output, and no stdin.
+fn handle_attach(
+    state: &Arc<AppState>,
+    id: &str,
+    params: &std::collections::HashMap<String, String>,
+    upgrade: hyper::upgrade::OnUpgrade,
+) -> Response<RespBody> {
+    let mut c = match super::util::find(&state.store, id) {
+        Ok(c) => c,
+        Err(e) => return json_error(StatusCode::NOT_FOUND, &e.to_string()),
+    };
+    let _ = delonix_linux::reconcile_status(&mut c);
+    let io = IoSpec::of(&c);
+    let want = Want {
+        stdin: query_flag(params, "stdin"),
+        stdout: query_flag(params, "stdout"),
+        stderr: query_flag(params, "stderr"),
+    };
+    let live = matches!(c.status, Status::Running | Status::Paused);
+    let session = match Session::get(&c.id) {
+        None if !live && c.restart_policy.is_none() => Some(Session::get_or_new(&c.id, io)),
+        s => s,
+    };
+    if let Some(s) = session {
+        dockerio::attach(&s, upgrade, want);
+        return hijacked(io.tty);
+    }
+    if want.stdin && io.stdin && live {
+        return json_error(
+            StatusCode::CONFLICT,
+            "this container's stdin cannot be attached to: it was started under a supervisor \
+             (a restart policy) or before this server; its output can (`--no-stdin`)",
+        );
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        let Ok(upgraded) = upgrade.await else { return };
+        let mut sock = TokioIo::new(upgraded);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+        tokio::task::spawn_blocking(move || {
+            let req = LogRequest {
+                want_stdout: want.stdout,
+                want_stderr: want.stderr,
+                follow: true,
+                timestamps: false,
+                tail: Some(0),
+                since: None,
+                raw: io.tty,
+            };
+            copy_log(
+                &state.store,
+                &c,
+                &log_file(&state, &c),
+                &req,
+                |bytes| tx.blocking_send(bytes).is_ok(),
+                || tx.is_closed(),
+            )
+        });
+        while let Some(chunk) = rx.recv().await {
+            if sock.write_all(&chunk).await.is_err() || sock.flush().await.is_err() {
+                break;
+            }
+        }
+        let _ = sock.shutdown().await;
+    });
+    hijacked(io.tty)
+}
+
+/// `h` and `w` of a `resize`.
+fn wanted_size(params: &std::collections::HashMap<String, String>) -> Option<(u16, u16)> {
+    let n = |k: &str| params.get(k).and_then(|v| v.parse::<u16>().ok());
+    Some((n("h")?, n("w")?))
+}
+
+fn no_size() -> (StatusCode, Vec<u8>) {
+    err_response(&Error::Invalid(
+        "resize requires the numeric `h` and `w` query parameters".into(),
+    ))
+}
+
+/// `POST /containers/{id}/resize?h=&w=`.
+fn handle_resize(
+    state: &Arc<AppState>,
+    id: &str,
+    params: &std::collections::HashMap<String, String>,
+) -> (StatusCode, Vec<u8>) {
+    let c = match super::util::find(&state.store, id) {
+        Ok(c) => c,
+        Err(e) => return err_response(&e),
+    };
+    let Some((rows, cols)) = wanted_size(params) else {
+        return no_size();
+    };
+    match Session::get(&c.id) {
+        Some(s) => {
+            s.pty.resize(rows, cols);
+            (StatusCode::OK, Vec::new())
+        }
+        None => err_response(&Error::Conflict(format!(
+            "{} has no terminal held by this server",
+            c.name
+        ))),
+    }
+}
+
+/// `POST /exec/{id}/resize?h=&w=`.
+fn handle_exec_resize(
+    execid: &str,
+    params: &std::collections::HashMap<String, String>,
+) -> (StatusCode, Vec<u8>) {
+    let Some((rows, cols)) = wanted_size(params) else {
+        return no_size();
+    };
+    match EXEC_REGISTRY.lock().unwrap().get(execid) {
+        Some(r) => {
+            r.pty.resize(rows, cols);
+            (StatusCode::OK, Vec::new())
+        }
+        None => err_response(&Error::NotFound(format!("exec: {execid}"))),
+    }
+}
+
+/// `POST /containers/{id}/wait`. The headers go out at once and the code when
+/// there is one: `docker run` waits for the headers BEFORE it calls `start`, so
+/// an answer sent whole at the end would hold it for ever.
+fn handle_wait(
+    state: &Arc<AppState>,
+    id: &str,
+    params: &std::collections::HashMap<String, String>,
+) -> Response<RespBody> {
+    let c = match super::util::find(&state.store, id) {
+        Ok(c) => c,
+        Err(e) => {
+            let (status, body) = err_response(&e);
+            return api_json_response(status, body);
+        }
+    };
+    let cond = params.get("condition").map(String::as_str);
+    let Some(cond) = WaitFor::parse(cond) else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            &format!("invalid condition: {:?}", cond.unwrap_or_default()),
+        );
+    };
+    let state = state.clone();
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::result::Result<Frame<Bytes>, Infallible>>(1);
+    tokio::task::spawn_blocking(move || {
+        let answer = match dockerio::wait(&state.store, &c, cond, &|| tx.is_closed()) {
+            Ok(code) => json!({ "StatusCode": code }),
+            // The status line is gone; the protocol has a field for this.
+            Err(e) => json!({ "StatusCode": 125, "Error": { "Message": e.to_string() } }),
+        };
+        let _ = tx.blocking_send(Ok(Frame::data(Bytes::from(answer.to_string() + "\n"))));
+    });
+    streamed("application/json", rx)
 }
 
 /// In-memory exec records: `POST /containers/{id}/exec` creates one,
@@ -1440,6 +1750,8 @@ struct ExecRecord {
     cmd: Vec<String>,
     tty: bool,
     attach_stdin: bool,
+    /// Its terminal when `tty`, sized by `/exec/{id}/resize`.
+    pty: Arc<dockerio::Pty>,
     running: bool,
     exit_code: Option<i32>,
 }
@@ -1474,6 +1786,10 @@ fn handle_exec_create(state: &Arc<AppState>, id: &str, body: &[u8]) -> (StatusCo
         .get("AttachStdin")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let pty = Arc::new(dockerio::Pty::default());
+    if let Some((rows, cols)) = dockerio::console_size(&cfg["ConsoleSize"]) {
+        pty.resize(rows, cols);
+    }
     let execid = delonix_node::host::generate_id();
     EXEC_REGISTRY.lock().unwrap().insert(
         execid.clone(),
@@ -1482,6 +1798,7 @@ fn handle_exec_create(state: &Arc<AppState>, id: &str, body: &[u8]) -> (StatusCo
             cmd,
             tty,
             attach_stdin,
+            pty,
             running: false,
             exit_code: None,
         },
@@ -1571,6 +1888,10 @@ fn exec_start_response(
     if let Some(t) = cfg.get("Tty").and_then(|v| v.as_bool()) {
         rec.tty = t;
     }
+    if let Some((rows, cols)) = dockerio::console_size(&cfg["ConsoleSize"]) {
+        rec.pty.resize(rows, cols);
+    }
+    let tty = rec.tty;
     let execid = execid.to_string();
     set_exec_running(&execid, true);
     if detach {
@@ -1590,13 +1911,7 @@ fn exec_start_response(
             Err(_) => finish_exec(&execid, -1),
         }
     });
-    Response::builder()
-        .status(StatusCode::SWITCHING_PROTOCOLS)
-        .header("Content-Type", "application/vnd.docker.multiplexed-stream")
-        .header(hyper::header::CONNECTION, "Upgrade")
-        .header(hyper::header::UPGRADE, "tcp")
-        .body(buffered(Vec::new()))
-        .unwrap_or_else(|_| Response::new(buffered(Vec::new())))
+    hijacked(tty)
 }
 
 /// Runs a detached exec with no attached streams; returns its exit code.
@@ -1605,11 +1920,10 @@ async fn run_exec_detached(rec: &ExecRecord) -> i32 {
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    cmd.status()
-        .await
-        .ok()
-        .and_then(|s| s.code())
-        .unwrap_or(126)
+    let Ok((mut child, _claim)) = spawn_claimed(|| cmd.spawn(), |c| c.id()) else {
+        return 126;
+    };
+    child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1)
 }
 
 /// Bridges the hijacked socket to a re-exec'd `container exec`: socket→stdin
@@ -1622,11 +1936,8 @@ async fn bridge_exec(upgraded: hyper::upgrade::Upgraded, rec: &ExecRecord, execi
     let (mut sock_rd, sock_wr) = tokio::io::split(io);
     let sock_wr = std::sync::Arc::new(tokio::sync::Mutex::new(sock_wr));
 
-    let mut cmd = exec_command(rec);
-    cmd.stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = match cmd.spawn() {
+    let pty = rec.tty.then_some(&*rec.pty);
+    let mut child = match dockerio::spawn_wired(exec_command(rec), pty, rec.attach_stdin) {
         Ok(c) => c,
         Err(_) => {
             finish_exec(execid, 126);
@@ -1646,7 +1957,8 @@ async fn bridge_exec(upgraded: hyper::upgrade::Upgraded, rec: &ExecRecord, execi
                     match sock_rd.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            if cin.write_all(&buf[..n]).await.is_err() {
+                            if cin.write_all(&buf[..n]).await.is_err() || cin.flush().await.is_err()
+                            {
                                 break;
                             }
                         }
@@ -1677,7 +1989,8 @@ async fn bridge_exec(upgraded: hyper::upgrade::Upgraded, rec: &ExecRecord, execi
         })
     });
 
-    let code = child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
+    let status = child.child.wait().await;
+    let code = status.ok().and_then(|s| s.code()).unwrap_or(-1);
     let _ = out_task.await;
     if let Some(t) = err_task {
         let _ = t.await;
@@ -1685,6 +1998,7 @@ async fn bridge_exec(upgraded: hyper::upgrade::Upgraded, rec: &ExecRecord, execi
     if let Some(t) = stdin_task {
         t.abort();
     }
+    rec.pty.close();
     // Code before close: the client reads `/exec/{id}/json` as soon as it sees EOF.
     finish_exec(execid, code);
     let mut w = sock_wr.lock().await;
@@ -1756,7 +2070,9 @@ fn handle_image_inspect(state: &Arc<AppState>, name: &str) -> (StatusCode, Vec<u
         "RepoDigests": [],
         "Parent": "",
         "Comment": "",
-        "Created": img.created_unix,
+        // A date here, a number in `/images/json`; compose refuses the image
+        // when this is a number.
+        "Created": unix_to_rfc3339(img.created_unix),
         "Size": size,
         "VirtualSize": size,
         "Architecture": arch,
@@ -1883,12 +2199,10 @@ fn json_error(status: StatusCode, message: &str) -> Response<RespBody> {
 
 /// `POST /containers/create[?name=<name>]` — maps Docker's `ContainerConfig`
 /// JSON to `RunOpts` and delegates to the SAME `cmd_run` the CLI's `container
-/// run -d` uses (zero duplication of the create/spawn logic). Deliberately
-/// simplified vs. real Docker semantics: `cmd_run` creates AND starts
-/// immediately (this engine has no separate dormant "created" state wired up
-/// end-to-end) — `handle_start` below treats "already running" as the
-/// idempotent 304 real Docker itself returns for that case, so the standard
-/// create-then-start sequence (`docker compose up`'s own flow) still works.
+/// create` uses (zero duplication of the create logic). Nothing runs until
+/// `start`: this route used to start the container too, and the client's own
+/// `start` then ran a short command a SECOND time (measured: `docker run -d
+/// alpine sh -c 'echo ran'` logged `ran` twice).
 async fn handle_create(
     state: &Arc<AppState>,
     params: &std::collections::HashMap<String, String>,
@@ -1952,28 +2266,57 @@ async fn handle_create(
 }
 
 async fn handle_start(state: &Arc<AppState>, id: &str) -> (StatusCode, Vec<u8>) {
-    let id = id.to_string();
     // The CLI verb answers 0 for a container that is already running (as
     // `docker start` does), so the re-exec below can no longer tell the two
     // apart: asked here first, from the same check `cmd_start` refuses on.
-    let probe = (state.clone(), id.clone());
+    let probe = (state.clone(), id.to_string());
     let running = run_blocking(move || super::container::already_running(&probe.0.store, &probe.1))
         .await
         .unwrap_or(false);
     if running {
         return (StatusCode::NOT_MODIFIED, Vec::new());
     }
-    // Same reason as create: `cmd_start` reaches `spawn()`→`clone()`, which is
-    // only safe single-threaded. Here the CLI verb takes just an id, so a plain
-    // re-exec of the public command does it — no spec file needed.
-    match run_blocking(move || start_via_reexec(&id)).await {
+    let c = match super::util::find(&state.store, id) {
+        Ok(c) => c,
+        Err(e) => return err_response(&e),
+    };
+    let io = IoSpec::of(&c);
+    let session = if io.wants_session(&c) {
+        Some(Session::get_or_new(&c.id, io))
+    } else {
+        // `docker start -a` of a container made with `-d` has attached by now.
+        Session::get(&c.id).filter(|s| s.has_listeners())
+    };
+    let id = c.id;
+    let started = match session {
+        Some(s) => dockerio::start(s, state.clone(), id.clone()).await,
+        // Same reason as create: `cmd_start` reaches `spawn()`→`clone()`, which is
+        // only safe single-threaded. Here the CLI verb takes just an id, so a plain
+        // re-exec of the public command does it — no spec file needed.
+        None => {
+            let id = id.clone();
+            run_blocking(move || cli_verb_via_reexec(&["start", &id], io.start_io(false))).await
+        }
+    };
+    match started {
         Ok(()) => (StatusCode::NO_CONTENT, Vec::new()),
         // Docker's own real semantics: starting an already-running container
         // is a no-op success (304), not an error.
         Err(e) if e.to_string().contains("already running") => {
             (StatusCode::NOT_MODIFIED, Vec::new())
         }
-        Err(e) => err_response(&e),
+        Err(e) => {
+            // A `--rm` container goes even when it could not start, as in Docker;
+            // nobody else would remove it.
+            if io.rm {
+                let state = state.clone();
+                let _ = run_blocking(move || {
+                    super::container::cmd_rm(&state.images, &state.store, &id, true)
+                })
+                .await;
+            }
+            err_response(&e)
+        }
     }
 }
 
@@ -2008,15 +2351,6 @@ async fn handle_kill(
     }
 }
 
-async fn handle_wait(state: &Arc<AppState>, id: &str) -> (StatusCode, Vec<u8>) {
-    let state = state.clone();
-    let id = id.to_string();
-    match run_blocking(move || super::container::wait_for_exit(&state.store, &id)).await {
-        Ok(code) => ok_json(json!({ "StatusCode": code })),
-        Err(e) => err_response(&e),
-    }
-}
-
 async fn handle_restart(
     _state: &Arc<AppState>,
     id: &str,
@@ -2025,8 +2359,13 @@ async fn handle_restart(
     let timeout: u64 = params.get("t").and_then(|v| v.parse().ok()).unwrap_or(10);
     let id = id.to_string();
     // Restart starts the container again, so it reaches `clone()` too — re-exec.
-    match run_blocking(move || cli_verb_via_reexec(&["restart", "-t", &timeout.to_string(), &id]))
-        .await
+    match run_blocking(move || {
+        cli_verb_via_reexec(
+            &["restart", "-t", &timeout.to_string(), &id],
+            StartIo::default(),
+        )
+    })
+    .await
     {
         Ok(()) => (StatusCode::NO_CONTENT, Vec::new()),
         Err(e) => err_response(&e),
@@ -2150,6 +2489,7 @@ fn handle_inspect(state: &Arc<AppState>, id: &str) -> (StatusCode, Vec<u8>) {
 
 /// The inspect body of one container, from its record.
 fn inspect_json(c: &Container) -> serde_json::Value {
+    let io = IoSpec::of(c);
     json!({
         "Id": c.id,
         "Name": format!("/{}", c.name),
@@ -2165,10 +2505,12 @@ fn inspect_json(c: &Container) -> serde_json::Value {
             "Cmd": c.command,
             "Env": c.env,
             "Labels": c.labels,
-            // No container here has a TTY: `container run` has no `-t`, and the
-            // create route does not map `Tty`. docker-py reads this key before
-            // every `logs()` and raised `KeyError: 'Tty'` without it.
-            "Tty": false,
+            // docker-py reads this key before every `logs()` and raised
+            // `KeyError: 'Tty'` without it; the CLI reads the three before it
+            // attaches.
+            "Tty": io.tty,
+            "OpenStdin": io.stdin,
+            "StdinOnce": io.stdin_once,
         },
         "Image": c.image,
         // `HostConfig` — clients read `NetworkMode`, `Binds`, `Privileged` and
@@ -2177,6 +2519,7 @@ fn inspect_json(c: &Container) -> serde_json::Value {
         "HostConfig": {
             "NetworkMode": c.network.clone().unwrap_or_else(|| "default".to_string()),
             "Privileged": c.privileged,
+            "AutoRemove": io.rm,
             "CapAdd": c.cap_add,
             "CapDrop": c.cap_drop,
             "Binds": c.mounts.iter().map(|m| {
@@ -2398,6 +2741,8 @@ fn docker_config_to_run_opts(name: String, cfg: &serde_json::Value) -> Result<Ru
         // «exit code was not captured» for every container created over this API
         // (measured: `exit 7` → `Exited (unknown)`).
         no_supervisor: false,
+        no_start: true,
+        annotations: IoSpec::from_config(cfg).annotation().into_iter().collect(),
         // CRI log format (one timestamped, stream-tagged line per write) so the
         // `GET …/logs` route frames stdout and stderr on SEPARATE Docker streams
         // — a client that asks for only stderr gets only stderr. A mixed log
@@ -2442,10 +2787,7 @@ fn docker_config_to_run_opts(name: String, cfg: &serde_json::Value) -> Result<Ru
 /// the «deliberately NOT mapped» list already aged once.
 ///
 /// `Image`/`Cmd`/`Entrypoint`/`Env`/`Labels` and the `HostConfig` fields the
-/// translator reads are left out by construction. `Tty`/`OpenStdin`/`AttachStd*`
-/// too: they are the interactive flow, which this surface refuses by design and
-/// already says so in the 404 and in `--matrix` — repeating it on every `create`
-/// of a `compose up` would be noise.
+/// translator reads are left out by construction.
 fn unconsumed_config_warnings(cfg: &serde_json::Value) -> Vec<String> {
     /// Consumed by `docker_config_to_run_opts`, or irrelevant by design.
     const CONSUMED_TOP_LEVEL: &[&str] = &[
@@ -2457,7 +2799,7 @@ fn unconsumed_config_warnings(cfg: &serde_json::Value) -> Vec<String> {
         "User",
         "WorkingDir",
         "HostConfig",
-        // Interactive: out of declared scope, not a silent discard.
+        // Read by `IoSpec::from_config`.
         "Tty",
         "OpenStdin",
         "StdinOnce",
@@ -2487,23 +2829,31 @@ fn unconsumed_config_warnings(cfg: &serde_json::Value) -> Vec<String> {
         // Docker's network model has no equivalent here, and `--matrix` says so;
         // warning on every create would be noise about a published decision.
         "NetworkMode",
+        // Read by `IoSpec::from_config`.
+        "AutoRemove",
+        "ConsoleSize",
     ];
 
     let mut out = Vec::new();
+    fn is_empty(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Null => true,
+            serde_json::Value::Array(a) => a.is_empty(),
+            // `LogConfig` comes as `{"Type":"","Config":{}}`.
+            serde_json::Value::Object(o) => o.values().all(is_empty),
+            serde_json::Value::String(s) => s.is_empty(),
+            serde_json::Value::Bool(b) => !*b,
+            serde_json::Value::Number(n) => n.as_f64() == Some(0.0),
+        }
+    }
     let mut name_it = |field: &str, value: &serde_json::Value| {
         // A field that is present but EMPTY is not a request — clients serialize
         // the whole struct, with `[]`/`{}`/`0`/`false` in everything they did not
         // use. Warning on those would make `Warnings` come out full on every
         // `create` and stop being read, which is the opposite of the goal.
-        let empty = match value {
-            serde_json::Value::Null => true,
-            serde_json::Value::Array(a) => a.is_empty(),
-            serde_json::Value::Object(o) => o.is_empty(),
-            serde_json::Value::String(s) => s.is_empty(),
-            serde_json::Value::Bool(b) => !*b,
-            serde_json::Value::Number(n) => n.as_f64() == Some(0.0),
-        };
-        if !empty {
+        // The CLI's «not set» for the swappiness is -1.
+        let unset = field == "HostConfig.MemorySwappiness" && value.as_i64() == Some(-1);
+        if !unset && !is_empty(value) {
             out.push(format!(
                 "delonix: '{field}' is not supported by this engine's Docker API and was \
                  ignored (see `delonix serve docker-api --matrix`)"
@@ -2511,6 +2861,13 @@ fn unconsumed_config_warnings(cfg: &serde_json::Value) -> Vec<String> {
         }
     };
 
+    // Consumed, except together with a restart policy: the container's parent is
+    // then its supervisor, and nobody holds a terminal or a stdin for it.
+    let policy = cfg["HostConfig"]["RestartPolicy"]["Name"].as_str();
+    if !matches!(policy, None | Some("" | "no")) {
+        name_it("Tty with a restart policy", &cfg["Tty"]);
+        name_it("OpenStdin with a restart policy", &cfg["OpenStdin"]);
+    }
     if let Some(o) = cfg.as_object() {
         for (k, v) in o {
             if !CONSUMED_TOP_LEVEL.contains(&k.as_str()) {
@@ -2860,10 +3217,22 @@ fn filters_match(
         None => labels.contains_key(spec),
     };
     for (key, raw) in obj {
-        let vals: Vec<&str> = raw
-            .as_array()
-            .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
-            .unwrap_or_default();
+        // Two spellings of the same thing: `["a"]`, and the `{"a": true}` that the
+        // Go client sends (the `docker` CLI and compose). Only the first was read,
+        // and the second counted as «no filter»: `docker compose down` asked for
+        // its project's containers, got every container, and removed them all
+        // (measured, compose 2026-12-25).
+        let vals: Vec<&str> = match raw {
+            serde_json::Value::Array(a) => a.iter().filter_map(|v| v.as_str()).collect(),
+            serde_json::Value::Object(o) => o
+                .iter()
+                .filter(|(_, on)| on.as_bool() == Some(true))
+                .map(|(v, _)| v.as_str())
+                .collect(),
+            // Not a filter this reads. Whoever asked may remove what comes back,
+            // so the answer is nothing, never everything.
+            _ => return false,
+        };
         if vals.is_empty() {
             continue;
         }
@@ -2999,6 +3368,23 @@ mod matrix_tests {
             "deadbeef",
             &j(r#"{"label":["absent"]}"#)
         ));
+        // The Go client's spelling is a filter too, and an unreadable one never
+        // means «everything».
+        for (f, hit) in [
+            (r#"{"label":{"session=abc":true}}"#, true),
+            (r#"{"label":{"session=zzz":true}}"#, false),
+            (
+                r#"{"label":{"org.testcontainers":true,"session=zzz":true}}"#,
+                false,
+            ),
+            (r#"{"label":"session=abc"}"#, false),
+        ] {
+            assert_eq!(
+                super::filters_match(&labels, "running", "web", "deadbeef", &j(f)),
+                hit,
+                "{f}"
+            );
+        }
         // Multiple labels are ANDed.
         assert!(super::filters_match(
             &labels,
@@ -3088,6 +3474,7 @@ mod matrix_tests {
             cmd: vec!["sh".into(), "-c".into(), "exit 7".into()],
             tty: false,
             attach_stdin: true,
+            pty: Default::default(),
             running: false,
             exit_code: None,
         };
@@ -3115,6 +3502,7 @@ mod matrix_tests {
                 cmd: vec!["echo".into(), "hi".into()],
                 tty: false,
                 attach_stdin: false,
+                pty: Default::default(),
                 running: true,
                 exit_code: None,
             },
@@ -3800,10 +4188,11 @@ mod containers_json_tests {
         assert!(!query_flag(&q(""), "all"));
     }
 
-    /// **G-027**: the create answers with the id while the workload is still
-    /// running, and must never wait for it to end.
+    /// **G-027**: the create answers with the id and must never wait for the
+    /// workload to end. It does not start it either (`no_start`), or the client's
+    /// own `start` would run a short command twice.
     ///
-    /// What makes that true is the run being DETACHED. `handle_create` hands the
+    /// The first half also rests on the run being DETACHED. `handle_create` hands the
     /// mapped `RunOpts` to `spawn_run_via_reexec`, which waits for the `__apirun`
     /// child; that child returns early only because `cmd_run` detaches. Flip
     /// `detach` and the child stays for the container's whole life, so the HTTP
@@ -3819,6 +4208,7 @@ mod containers_json_tests {
     fn the_create_maps_to_a_detached_run_so_the_id_comes_back_first() {
         let cfg = json!({"Image": "alpine:latest", "Cmd": ["sleep", "300"]});
         let opts = docker_config_to_run_opts("probe".into(), &cfg).expect("maps to run opts");
+        assert!(opts.no_start, "the client's `start` would run it again");
         assert!(
             opts.detach,
             "a foreground run holds the HTTP answer until the container ends (G-027)"
@@ -3827,6 +4217,31 @@ mod containers_json_tests {
             !opts.no_supervisor,
             "without a supervisor nobody reaps the container, so `POST /wait` has no code"
         );
+    }
+
+    /// What `docker run` 29.10.2 sends when the operator asked for nothing. A
+    /// warning here is printed on every single `docker run`.
+    #[test]
+    fn a_plain_docker_run_raises_no_warning() {
+        let plain = json!({
+            "Image": "alpine", "AttachStdout": true, "AttachStderr": true,
+            "HostConfig": {
+                "LogConfig": {"Type": "", "Config": {}}, "MemorySwappiness": -1,
+                "AutoRemove": true, "ConsoleSize": [31, 97],
+                "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0},
+            },
+        });
+        assert_eq!(unconsumed_config_warnings(&plain), Vec::<String>::new());
+        let asked = json!({
+            "Tty": true,
+            "HostConfig": {
+                "LogConfig": {"Type": "syslog", "Config": {}}, "MemorySwappiness": 10,
+                "RestartPolicy": {"Name": "always"},
+            },
+        });
+        let w = unconsumed_config_warnings(&asked);
+        assert_eq!(w.len(), 3, "{w:?}");
+        assert!(w.iter().any(|w| w.contains("Tty with a restart policy")));
     }
 
     /// docker-py sends Python's `True`/`False`. The daemon reads them as

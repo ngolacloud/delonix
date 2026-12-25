@@ -933,7 +933,7 @@ fn run_init(
     }
     container::cmd_run(images, store, opts)?;
     let id = store.load(cname)?.id;
-    match container::wait_for_exit(store, &id)? {
+    match container::wait_for_exit(store, &id, &|| false)? {
         0 => container::cmd_rm(images, store, cname, true),
         n => Err(Error::Runtime {
             context: "pod",

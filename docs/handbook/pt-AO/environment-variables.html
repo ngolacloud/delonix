@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossário</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Referência</p>
-<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/environment-variables.html">Ler a página em inglês</a></span></div><h1 id="environment-variables-delonix_">Variáveis de ambiente (<code>DELONIX_*</code>)</h1>
+<h1 id="environment-variables-delonix_">Variáveis de ambiente (<code>DELONIX_*</code>)</h1>
 <p><strong>Antes de leres:</strong> <a href="build-and-test.html#isolating-the-engines-state">Isolar o estado do motor</a> em Clonar, construir e testar.</p>
 <p>Esta página lista todos os nomes <code>DELONIX_*</code> que aparecem no código do motor, com o sítio onde são
 lidos, o que mudam e se alguma vez os deves definir. É uma referência: lê a secção que corresponde
@@ -1202,6 +1202,13 @@ normal comportar-se como uma passagem interna.</p>
 <td>O endereço SDN que a primeira passagem atribuiu, para a segunda passagem o registar.</td>
 <td>Definida por <code>cmd/<wbr>container.<wbr>rs:reexec_env</code>.</td>
 <td></td>
+</tr>
+<tr>
+<td><code>DELONIX_START_IO</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:StartIo</code></a></td>
+<td>Como o <code>container start</code> é ligado quando não é o arranque destacado normal: em primeiro plano, com terminal, com stdin, a remover o container no fim.</td>
+<td>Um subconjunto de <code>attached</code>, <code>tty</code>, <code>stdin</code>, <code>rm</code>, separado por vírgulas.</td>
+<td>Definida pelo <code>serve docker-api</code> nos arranques que re-executa.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PIN_SYNC</code></td>

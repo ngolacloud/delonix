@@ -1199,7 +1199,8 @@ fn run_job(doc: &ManifestDoc, deadline: Option<Instant>) -> Result<(Option<i32>,
             let mut c = super::util::find(&store, &id)?;
             super::container::reconcile_with_diagnostics(&store, &mut c);
             if c.status.is_terminal() {
-                return super::container::wait_for_exit(&store, &id).map(|code| (Some(code), id));
+                return super::container::wait_for_exit(&store, &id, &|| false)
+                    .map(|code| (Some(code), id));
             }
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 return Ok((None, id));

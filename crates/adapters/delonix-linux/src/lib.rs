@@ -9364,14 +9364,7 @@ fn wait_foreground_tty(
     master: i32,
     output_via_shim: bool,
 ) -> Result<Status> {
-    // SAFETY: `ws` is a zeroed `winsize` (all-integer C struct) that `TIOCGWINSZ`
-    // fills from the operator's stdin; `master` is the pty master just received.
-    unsafe {
-        let mut ws: libc::winsize = std::mem::zeroed();
-        if libc::ioctl(0, libc::TIOCGWINSZ, &mut ws) == 0 {
-            libc::ioctl(master, libc::TIOCSWINSZ, &ws);
-        }
-    }
+    let follow = FollowWinsize::start(master);
     let saved = set_raw_mode();
     // `master` is an `i32` (Copy): each pump thread gets its own copy of the fd
     // number, both referring to the one master the parent closes once below.
@@ -9383,6 +9376,7 @@ fn wait_foreground_tty(
     }
     std::thread::spawn(move || pump_fd(0, master)); // operator stdin -> pty
     let r = wait_foreground(store, container, pid);
+    drop(follow);
     restore_mode(saved);
     // SAFETY: the received master, closed exactly once after the process exited.
     // The pump threads read/write it until their syscall returns the EOF the
@@ -10763,6 +10757,12 @@ fn record_exit(
     c.pid = None;
     // The mark belongs to the incarnation that just ended.
     c.mount_pending = false;
+    // A reader that saw the process gone before this write recorded that it did
+    // not know why. Now it is known, and `wait` must not go on saying otherwise.
+    if c.crash_reason.as_deref() == Some("process_gone") {
+        c.crash_reason = None;
+        c.crashed_at = None;
+    }
     // Not over a requested stop: the operator's `stop` is the cause there,
     // whatever the counter did meanwhile.
     if oom && !stopped {
@@ -10837,6 +10837,7 @@ fn setup_console(console_sock: (i32, i32)) {
         unsafe { libc::close(sc) };
         return;
     };
+    copy_winsize(0, s);
     // Delivers the master to the parent (which pumps it to the log) and drops it here.
     send_fd(sc, m);
     // SAFETY: master and socket are no longer needed inside the container.
@@ -10984,6 +10985,80 @@ fn write_all_fd(fd: i32, bytes: &[u8]) {
             return;
         }
         off += w as usize;
+    }
+}
+
+/// Gives terminal `to` the window size of terminal `from`. Nothing happens when
+/// `from` is not a terminal.
+///
+/// The side that CREATES a pty calls this before the command runs. The size used
+/// to be set only by the parent, once it had received the master: by then the
+/// command could already have read its terminal's size, and it read 0 by 0
+/// (measured: `run -t alpine stty size`).
+///
+/// Only two `ioctl`s on integers and a local, so it is safe after a `fork` and
+/// inside a signal handler.
+fn copy_winsize(from: i32, to: i32) {
+    // SAFETY: `ws` is a zeroed `winsize` (all-integer C struct) that `TIOCGWINSZ`
+    // fills and `TIOCSWINSZ` reads; a descriptor that is not a terminal, or not
+    // open, makes the call fail and nothing else.
+    unsafe {
+        let mut ws: libc::winsize = std::mem::zeroed();
+        if libc::ioctl(from, libc::TIOCGWINSZ, &mut ws) == 0 {
+            libc::ioctl(to, libc::TIOCSWINSZ, &ws);
+        }
+    }
+}
+
+/// The pty master that follows the operator's terminal, `-1` for none.
+static WINCH_MASTER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+extern "C" fn forward_winsize(_: libc::c_int) {
+    // SAFETY: `__errno_location` is this thread's errno; the interrupted code must
+    // not see it changed by a failed `ioctl` here.
+    unsafe {
+        let errno = *libc::__errno_location();
+        let master = WINCH_MASTER.load(std::sync::atomic::Ordering::Acquire);
+        if master >= 0 {
+            copy_winsize(0, master);
+        }
+        *libc::__errno_location() = errno;
+    }
+}
+
+/// While it lives, the container's pty has the size of the operator's terminal:
+/// now, and after every resize (`SIGWINCH`). Without the second half a window
+/// made larger left `vim` and `less` drawing in the old size.
+struct FollowWinsize;
+
+impl FollowWinsize {
+    fn start(master: i32) -> Self {
+        WINCH_MASTER.store(master, std::sync::atomic::Ordering::Release);
+        Self::handle(forward_winsize as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        // After the handler is in place, so a resize in between is not lost.
+        copy_winsize(0, master);
+        FollowWinsize
+    }
+
+    fn handle(action: libc::sighandler_t) {
+        // SAFETY: `sigaction` is a C struct for which all-zero is valid, and the
+        // handler has the ABI it expects. `SA_RESTART` because the caller is in a
+        // `waitpid` that must not come back with `EINTR`.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = action;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(libc::SIGWINCH, &sa, std::ptr::null_mut());
+        }
+    }
+}
+
+impl Drop for FollowWinsize {
+    /// Before the master is closed: its number may be reused by another file.
+    fn drop(&mut self) {
+        Self::handle(libc::SIG_DFL);
+        WINCH_MASTER.store(-1, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -11496,6 +11571,7 @@ pub fn exec_with(
                         // grandchild's copy is closed once and never used.
                         unsafe { libc::close(sp) }; // the grandchild only uses its own side
                         if let Some((m, s, _path)) = open_pty_in_container() {
+                            copy_winsize(0, s);
                             send_fd(sc, m);
                             // SAFETY: `m`, `s` were just returned by `open_pty_in_container`
                             // and `sc` is the grandchild's socketpair end; each is closed once
@@ -11765,20 +11841,13 @@ pub fn exec_with(
                 // master is a separate fd.
                 unsafe { libc::close(sp) };
                 if let Some(m) = master {
-                    // adjusts the pty to the client terminal's size.
-                    // SAFETY: `ws` is a zeroed `winsize` (all-integer C struct) that
-                    // `TIOCGWINSZ` fills; `m` is the master just received.
-                    unsafe {
-                        let mut ws: libc::winsize = std::mem::zeroed();
-                        if libc::ioctl(0, libc::TIOCGWINSZ, &mut ws) == 0 {
-                            libc::ioctl(m, libc::TIOCSWINSZ, &ws);
-                        }
-                    }
+                    let follow = FollowWinsize::start(m);
                     // the parent talks to the master: stdin→master and master→stdout, in raw mode.
                     let saved = set_raw_mode();
                     std::thread::spawn(move || pump_fd(m, 1)); // master -> stdout
                     std::thread::spawn(move || pump_fd(0, m)); // stdin -> master
                     let status = waitpid(child, None).map_err(syserr("waitpid"));
+                    drop(follow);
                     restore_mode(saved);
                     // SAFETY: `m` is the received master, closed once after both pump threads'
                     // child has exited.
@@ -14387,6 +14456,22 @@ mod record_exit_tests {
         c.pid_starttime = Some(starttime);
         c.status = Status::Running;
         c
+    }
+
+    /// A reader that looked between the death and this write recorded «the process
+    /// is gone, cause unknown». The cause is known now, a signal included.
+    #[test]
+    fn a_readers_guess_gives_way_to_the_exit_that_was_waited_on() {
+        for (status, code) in [(Status::Failed(7), 7), (Status::Crashed, 137)] {
+            let mut c = running(100, 5);
+            c.pid = None;
+            c.status = Status::Crashed;
+            c.crash_reason = Some("process_gone".into());
+            c.crashed_at = Some(1);
+            assert!(record_exit(&mut c, 100, Some(5), &status, false));
+            assert_eq!(c.status.exit_code(), code);
+            assert_eq!((c.crash_reason, c.crashed_at), (None, None));
+        }
     }
 
     /// **The end of one incarnation is never written over the next one.**
