@@ -173,3 +173,29 @@ jobs:
         run: |
           pnpm install --no-frozen-lockfile
           pnpm check
+
+  # And for Laravel, whose `check` is a composer script: a new PHPStan had turned
+  # one of its ignore comments into an error, and nothing here ran it.
+  check-laravel:
+    name: laravel's own `composer check`
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/protoc
+      - name: Install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release -p delonix-bin
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: "8.4"
+          extensions: pdo_sqlite, pcntl
+          coverage: none
+          tools: composer:v2
+      - name: Generate the project
+        run: ./target/release/delonix init "$RUNNER_TEMP/p" --name demo-app -t laravel
+      - name: ...and run the check its own README tells the user to run
+        working-directory: ${{ runner.temp }}/p
+        run: |
+          composer update --no-interaction --no-progress --prefer-dist
+          composer check
