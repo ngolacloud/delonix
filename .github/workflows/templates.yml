@@ -175,7 +175,8 @@ jobs:
           pnpm check
 
   # And for Laravel, whose `check` is a composer script: a new PHPStan had turned
-  # one of its ignore comments into an error, and nothing here ran it.
+  # one of its ignore comments into an error, and a test asked the Redis of the
+  # generated .env. Nothing here ran it.
   check-laravel:
     name: laravel's own `composer check`
     runs-on: ubuntu-latest

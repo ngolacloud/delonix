@@ -29,6 +29,8 @@
         <env name="DB_CONNECTION" value="sqlite" force="true"/>
         <env name="DB_DATABASE" value=":memory:" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <!-- The generated .env says redis, at a host only compose.yaml has. -->
+        <env name="CACHE_STORE" value="array" force="true"/>
         <env name="LOG_STREAM" value="php://memory" force="true"/>
         <env name="OTEL_EXPORTER_OTLP_ENDPOINT" value="" force="true"/>
         <env name="WEBHOOK_INBOUND_SECRET" value="" force="true"/>
