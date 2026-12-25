@@ -506,7 +506,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <nav class="breadcrumb" aria-label="Trilho / Breadcrumb"><a href="index.html"><span class="lang-pt">Documentação</span><span class="lang-en">Docs</span></a><span class="sep">/</span><span><span class="lang-pt">Conceitos</span><span class="lang-en">Concepts</span></span><span class="sep">/</span><span class="cur"><span class="lang-pt">Arquitectura</span><span class="lang-en">Architecture</span></span></nav>
 <div class='lang-pt'>
 <h1>Arquitectura</h1>
-<p class="tagline">Um comando, 43 membros do workspace em sete camadas (ADR-0040) — e nenhum processo residente.</p>
+<p class="tagline">Um comando, 44 membros do workspace em sete camadas (ADR-0040) — e nenhum processo residente.</p>
 
 <h2>Visão geral</h2>
 <p>O directório de cada crate é a sua camada, e o <code>scripts/arch_fitness.py</code> falha
@@ -531,6 +531,7 @@ a CLI <code>delonix</code> é a única porta: container · image · build · vm 
 <div class="box"><b>delonix-provider-opnsense</b>GatewayProvider contra a API REST do OPNsense (ADR-0051)</div>
 <div class="box"><b>delonix-provider-powerdns</b>cliente da API de um servidor PowerDNS (ADR-0064) — limpa os registos de gateway do nó</div>
 <div class="box"><b>delonix-provider-vz</b>Virtualization.framework da Apple, só em macOS (ADR-0036) — o guest Linux do <code>delonix-machine</code></div>
+<div class="box"><b>delonix-provider-wsl</b>WSL2 através do <code>wsl.exe</code>, só em Windows (ADR-0148) — o guest Linux do <code>delonix-machine</code></div>
 </div>
 <div class="row">
 <div class="box"><b>delonix-provider-btrfs · -zfs · -lvm</b>drivers de pool de armazenamento (subvolume btrfs · dataset zfs · LV thin lvm, ADR-0067)</div>
@@ -572,7 +573,7 @@ modelo do segredo</div>
 <div class="box mut"><b>delonix-spiffe</b>fundação: a identidade SPIFFE do nó como material rustls (ADR-0102)</div>
 </div>
 </div>
-<p>De cima para baixo: binários · montagem · interfaces · providers e adaptadores · contextos · fundação — os 43 membros do workspace (36 bibliotecas e 7 binários) em sete camadas (ADR-0040). O detalhe completo, com as dependências reais, está no <a href="c4.html">modelo C4</a>, e a contagem medida da árvore em <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>.</p>
+<p>De cima para baixo: binários · montagem · interfaces · providers e adaptadores · contextos · fundação — os 44 membros do workspace (37 bibliotecas e 7 binários) em sete camadas (ADR-0040). O detalhe completo, com as dependências reais, está no <a href="c4.html">modelo C4</a>, e a contagem medida da árvore em <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>.</p>
 
 <h2>Providers</h2>
 <p>O engine fala com o mundo por <strong>portas</strong> (traits): o mesmo <code>VmBackend</code>,
@@ -734,7 +735,7 @@ projecto.</p>
 </div>
 </div><div class='lang-en'>
 <h1>Architecture</h1>
-<p class="tagline">One command, 43 workspace members in seven layers (ADR-0040) — and no resident process.</p>
+<p class="tagline">One command, 44 workspace members in seven layers (ADR-0040) — and no resident process.</p>
 
 <h2>Overview</h2>
 <p>A crate's directory is its layer, and <code>scripts/arch_fitness.py</code> fails when the two
@@ -759,6 +760,7 @@ the <code>delonix</code> CLI is the one door: container · image · build · vm 
 <div class="box"><b>delonix-provider-opnsense</b>GatewayProvider against OPNsense's REST API (ADR-0051)</div>
 <div class="box"><b>delonix-provider-powerdns</b>client of one PowerDNS server's API (ADR-0064) — reaps the node's gateway records</div>
 <div class="box"><b>delonix-provider-vz</b>Apple's Virtualization.framework, macOS only (ADR-0036) — the Linux guest of <code>delonix-machine</code></div>
+<div class="box"><b>delonix-provider-wsl</b>WSL2 through <code>wsl.exe</code>, Windows only (ADR-0148) — the Linux guest of <code>delonix-machine</code></div>
 </div>
 <div class="row">
 <div class="box"><b>delonix-provider-btrfs · -zfs · -lvm</b>storage pool drivers (btrfs subvolume · zfs dataset · lvm thin LV, ADR-0067)</div>
@@ -800,7 +802,7 @@ secret model</div>
 <div class="box mut"><b>delonix-spiffe</b>foundation: the node's SPIFFE identity as rustls material (ADR-0102)</div>
 </div>
 </div>
-<p>Top to bottom: binaries · assembly · interfaces · providers and adapters · contexts · foundation — the 43 workspace members (36 libraries and 7 binaries) in seven layers (ADR-0040). The full detail, with the real dependencies, is in the <a href="c4.html">C4 model</a>, and the tree's measured count in <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>.</p>
+<p>Top to bottom: binaries · assembly · interfaces · providers and adapters · contexts · foundation — the 44 workspace members (37 libraries and 7 binaries) in seven layers (ADR-0040). The full detail, with the real dependencies, is in the <a href="c4.html">C4 model</a>, and the tree's measured count in <a href="https://github.com/ngolacloud/delonix/blob/main/reports/architecture.md"><code>reports/architecture.md</code></a>.</p>
 
 <h2>Providers</h2>
 <p>The engine talks to the world through <strong>ports</strong> (traits): the same <code>VmBackend</code>,
