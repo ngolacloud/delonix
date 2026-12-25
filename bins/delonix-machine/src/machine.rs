@@ -402,6 +402,9 @@ pub fn parse_size(s: &str) -> Result<u64> {
 mod tests {
     use super::*;
 
+    // The `--mount` tests are for Unix hosts: a Windows one refuses the option
+    // before parsing it (WSL mounts the drives), and `/Users` is not absolute there.
+    #[cfg(unix)]
     #[test]
     fn a_mount_is_read_only_unless_it_says_otherwise() {
         let (h, g, w) = parse_mount("/Users/me/code:/srv/code").unwrap();
@@ -420,6 +423,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_mount_that_cannot_be_rebuilt_later_is_refused_now() {
         // A relative path is refused rather than resolved: the value is persisted
@@ -485,6 +489,7 @@ mod tests {
         assert!(!repair_tags(&mut mounts), "a second pass changes nothing");
     }
 
+    #[cfg(unix)]
     #[test]
     fn two_mounts_on_one_guest_path_are_refused_by_name() {
         let err = mounts_from_args(&["/one:/srv/x".to_string(), "/two:/srv/x".to_string()])
@@ -511,6 +516,7 @@ mod tests {
         assert!(!cfg.seeded);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_host_directory_is_named_by_the_deepest_share_that_covers_it() {
         let cfg = |mounts: &[&str]| {

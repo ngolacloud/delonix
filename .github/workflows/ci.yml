@@ -72,7 +72,7 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install --no-self-update
       - run: cargo clippy --locked -p delonix-machine -p delonix-provider-vz -p delonix-provider-wsl --all-targets -- -D warnings
-      - run: cargo test --locked -p delonix-machine -p delonix-provider-vz -p delonix-provider-wsl
+      - run: cargo test --locked --no-fail-fast -p delonix-machine -p delonix-provider-vz -p delonix-provider-wsl
 
   # ---- Language: this code is written in English (ratchet, see LANG-01) ----
   lang:
