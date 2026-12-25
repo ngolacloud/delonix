@@ -18,7 +18,10 @@ pub const DEFAULT_NAME: &str = "default";
 /// does. The default is the same `~/.local/share/delonix` a rootless Linux
 /// install uses — one layout, two platforms.
 pub fn state_root() -> Result<PathBuf> {
-    resolve_state_root(std::env::var_os("DELONIX_ROOT"), std::env::var_os("HOME"))
+    // Windows has no HOME of its own; a shell that sets one (Git Bash) must not
+    // move the state away from where PowerShell looks for it.
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    resolve_state_root(std::env::var_os("DELONIX_ROOT"), std::env::var_os(home))
 }
 
 /// The decision behind [`state_root`], over values instead of the environment.
@@ -106,6 +109,16 @@ impl Paths {
         self.dir.join("vmm.pid")
     }
     /// What the supervisor itself printed — distinct from the guest's console.
+    /// What the supervisor has published on this host, for `machine ports`.
+    pub fn ports(&self) -> PathBuf {
+        self.dir.join("ports.json")
+    }
+
+    /// The engine's Docker API, when `Config::docker_api` asks for it.
+    pub fn docker_sock(&self) -> PathBuf {
+        self.dir.join("docker.sock")
+    }
+
     pub fn vmm_log(&self) -> PathBuf {
         self.dir.join("vmm.log")
     }
@@ -140,6 +153,29 @@ pub struct Mount {
     pub writable: bool,
 }
 
+/// The longest virtiofs tag Virtualization.framework accepts, in bytes.
+const TAG_MAX: usize = 36;
+
+/// Replace every recorded tag the framework would refuse. True if one changed.
+///
+/// A record written before tags were bounded can hold one, and that machine
+/// cannot boot; `mount rm` needs it booted, so nothing else could repair it.
+/// The guest's unit follows, because `start` rewrites it from the record.
+pub fn repair_tags(mounts: &mut [Mount]) -> bool {
+    let mut changed = false;
+    for i in 0..mounts.len() {
+        if mounts[i].tag.len() > TAG_MAX {
+            let taken: Vec<String> = mounts.iter().map(|m| m.tag.clone()).collect();
+            mounts[i].tag = tag_for(&mounts[i].guest, &taken);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// What a tag keeps of a path: 36 bytes less `dlx-` and a suffix like `-999`.
+const TAG_PATH_MAX: usize = 28;
+
 /// A tag for a guest path: readable, stable, and unique against what is there.
 ///
 /// Readable matters because it is what the operator sees in `findmnt` inside the
@@ -152,7 +188,13 @@ pub fn tag_for(guest: &Path, taken: &[String]) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let base = format!("dlx-{}", flat.trim_matches('-'));
+    // Virtualization.framework refuses a tag over 36 bytes, and it does so at
+    // BOOT: measured, one long path left the machine unable to start. The end of
+    // the path is what tells two apart, so that is what is kept, with room for
+    // the suffix below.
+    let flat = flat.trim_matches('-');
+    let flat = flat[flat.len().saturating_sub(TAG_PATH_MAX)..].trim_matches('-');
+    let base = format!("dlx-{flat}");
     let base = if base == "dlx-" {
         "dlx-root".to_string()
     } else {
@@ -265,6 +307,44 @@ pub struct Config {
     /// ADR-0111, which is an empty list — the same shape as declaring none.
     #[serde(default)]
     pub mounts: Vec<Mount>,
+    /// How the guest runs amd64 binaries. Absent in older records, which is
+    /// `Off`: turning it on installs something in the guest, and that is not
+    /// for an upgrade of the client to decide.
+    #[serde(default)]
+    pub amd64: Amd64,
+    /// Serve the engine's Docker API on a socket of this host.
+    #[serde(default)]
+    pub docker_api: bool,
+}
+
+/// How an arm64 guest runs amd64 images (ADR-0148).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Amd64 {
+    /// QEMU user-mode emulation, installed in the guest.
+    Qemu,
+    /// amd64 images do not run.
+    #[default]
+    Off,
+}
+
+impl Config {
+    /// The guest's name for a host directory, when a share covers it.
+    ///
+    /// The DEEPEST share wins, because that is the one mounted on top.
+    pub fn guest_dir(&self, host: &Path) -> Option<PathBuf> {
+        self.mounts
+            .iter()
+            .filter_map(|m| Some((m, host.strip_prefix(&m.host).ok()?)))
+            .max_by_key(|(m, _)| m.host.components().count())
+            .map(|(m, rest)| {
+                if rest.as_os_str().is_empty() {
+                    m.guest.clone()
+                } else {
+                    m.guest.join(rest)
+                }
+            })
+    }
 }
 
 impl Config {
@@ -322,6 +402,9 @@ pub fn parse_size(s: &str) -> Result<u64> {
 mod tests {
     use super::*;
 
+    // The `--mount` tests are for Unix hosts: a Windows one refuses the option
+    // before parsing it (WSL mounts the drives), and `/Users` is not absolute there.
+    #[cfg(unix)]
     #[test]
     fn a_mount_is_read_only_unless_it_says_otherwise() {
         let (h, g, w) = parse_mount("/Users/me/code:/srv/code").unwrap();
@@ -340,6 +423,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_mount_that_cannot_be_rebuilt_later_is_refused_now() {
         // A relative path is refused rather than resolved: the value is persisted
@@ -371,6 +455,42 @@ mod tests {
     }
 
     #[test]
+    fn a_long_path_still_gives_a_tag_the_framework_accepts() {
+        let long = Path::new("/private/tmp/work/one/of/those/really/long/paths/share");
+        let one = tag_for(long, &[]);
+        assert!(one.len() <= 36 && one.ends_with("-paths-share"), "{one}");
+        // Two that share their ending stay two devices.
+        let other = Path::new("/elsewhere/work/one/of/those/really/long/paths/share");
+        let two = tag_for(other, std::slice::from_ref(&one));
+        assert!(two.len() <= 36 && two != one, "{two}");
+        // Cut between characters, whatever the path is written in.
+        assert!(tag_for(Path::new("/Users/josé/Área de trabalho/projecção"), &[]).len() <= 36);
+    }
+
+    #[test]
+    fn a_recorded_tag_too_long_to_boot_is_replaced_and_a_good_one_is_kept() {
+        let mount = |tag: &str, guest: &str| Mount {
+            tag: tag.into(),
+            host: "/h".into(),
+            guest: guest.into(),
+            writable: true,
+        };
+        let long = "/private/tmp/work/one/of/those/really/long/paths/share";
+        let mut mounts = vec![
+            mount("dlx-srv-code", "/srv/code"),
+            mount(
+                "dlx-private-tmp-work-one-of-those-really-long-paths-share",
+                long,
+            ),
+        ];
+        assert!(repair_tags(&mut mounts));
+        assert_eq!(mounts[0].tag, "dlx-srv-code");
+        assert!(mounts[1].tag.len() <= TAG_MAX, "{}", mounts[1].tag);
+        assert!(!repair_tags(&mut mounts), "a second pass changes nothing");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn two_mounts_on_one_guest_path_are_refused_by_name() {
         let err = mounts_from_args(&["/one:/srv/x".to_string(), "/two:/srv/x".to_string()])
             .unwrap_err()
@@ -394,6 +514,27 @@ mod tests {
         let cfg: Config = serde_json::from_str(old).expect("an old record must still load");
         assert!(cfg.mounts.is_empty());
         assert!(!cfg.seeded);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_host_directory_is_named_by_the_deepest_share_that_covers_it() {
+        let cfg = |mounts: &[&str]| {
+            let mounts: Vec<String> = mounts.iter().map(|s| s.to_string()).collect();
+            let old = r#"{"name":"d","cpus":2,"memory_bytes":1,"disk_bytes":1,
+                "mac":"m","guest_user":"u","image":"i"}"#;
+            let mut c: Config = serde_json::from_str(old).unwrap();
+            assert_eq!((c.amd64, c.docker_api), (Amd64::Off, false));
+            c.mounts = mounts_from_args(&mounts).unwrap();
+            c
+        };
+        let c = cfg(&["/Users/a:/Users/a:rw", "/Users/a/src:/src"]);
+        let at = |p: &str| c.guest_dir(Path::new(p));
+        assert_eq!(at("/Users/a/x"), Some("/Users/a/x".into()));
+        assert_eq!(at("/Users/a/src/y"), Some("/src/y".into()));
+        assert_eq!(at("/Users/a/src"), Some("/src".into()));
+        // A sibling that merely starts with the same letters is not covered.
+        assert_eq!(at("/Users/ab"), None);
     }
 
     #[test]

@@ -22,7 +22,7 @@ The consequence, stated plainly so nothing surprises you later:
 | Hardware | Apple Silicon (measured on M4). Intel Macs are untested — see "Not yet measured" |
 | Xcode | **not** required; the Command Line Tools SDK carries Virtualization.framework |
 | Disk | ~3 GiB for the cached base image, plus whatever you give the guest |
-| Guest kernel | 6.5+ (the pinned image is Debian 13 / 6.12 — see below) |
+| Guest kernel | 6.5+, with 16 KiB pages (Debian 13 / 6.12 — see below) |
 
 Check the host before anything else. It changes nothing:
 
@@ -40,8 +40,8 @@ delonix machine init
 ```
 
 That one command fetches and verifies the pinned base image, creates the guest's
-disk and key, boots it, and installs the engine inside it at the version this
-client is. It prints what it is waiting for while it waits. Then:
+disk and key, boots it, moves it to a kernel with 16 KiB pages (one restart), and
+installs the engine inside it at the version this client is. It prints what it is waiting for while it waits. Then:
 
 ```bash
 delonix container run --rm alpine echo hello
@@ -76,6 +76,34 @@ machine's record** — the record is the only thing that says what is still
 exiting. Run `--force` if you do not want to wait.
 
 More than one guest is fine; `--name` selects it and `default` is implied.
+
+## Ports, directories, amd64 and Docker clients
+
+**Ports.** What a container publishes with `-p` answers on this Mac's `localhost`, ports
+under 1024 included, and stops answering when the container goes. It is always loopback
+only. `delonix machine ports` lists what is published and what could not be, and why.
+TCP only.
+
+**Directories.** Share one with `machine mount add HOST:GUEST[:rw]`, or your whole home at
+creation with `machine init --share-home`. Shared at the same path, `-v` and relative paths
+mean the same here as in the guest. `--share-home` is writable, so any container in the
+guest can be given any file you can write.
+
+**amd64 images** run through QEMU, which the guest installs on its first start:
+
+```bash
+delonix container run --rm --platform linux/amd64 amd64/alpine uname -m
+```
+
+Rosetta is not used: it is reported not to run on a kernel with 16 KiB pages (ADR-0148).
+`--amd64 off` leaves QEMU out.
+
+**Docker clients.** `machine init --docker-api`, or `machine set --docker-api true` and a
+restart, serves the engine's Docker API on a socket; `machine status` prints the
+`DOCKER_HOST` to export. `docker run -d`, `ps`, `logs`, `exec` and `rm` were measured.
+`docker run` in the foreground fails: the engine's API has no `attach`.
+
+`delonix machine set` also changes `--cpus` and `--memory`. It applies on the next start.
 
 ## The entitlement, and why signing matters
 
@@ -137,6 +165,12 @@ process fail into a log file.
   that names neither the kernel nor the option. `machine init` refuses a
   guest below 6.5 by name, and `machine start` warns about one that already
   exists.
+- **The guest's kernel** is Debian's `linux-image-arm64-16k`, and the only one left
+  installed. The image's own uses 4 KiB pages, and on an M5 Pro such guests stopped
+  answering: one logged corrupted kernel memory and hard lockups while macOS was
+  compressing the VM's memory. A guest created by an older client keeps its old kernel;
+  `machine rm` and `machine init` replace it, and **delete its containers, images and
+  volumes**. The evidence, and what it does not prove, is in ADR-0148.
 - **The engine inside** is the published `delonix-aarch64-linux` build, installed
   by the release's own `install.sh`, which verifies its own signatures. The
   guest's engine is pinned to the client's version: a client talking to a
@@ -223,9 +257,9 @@ Named rather than implied, because an untested claim is worth nothing:
   real hardware and not in CI.
 - **Intel Macs.** Only Apple Silicon was exercised. The framework exists on
   x86_64 macOS 11+, but that host needs an x86_64 guest and that was not tried.
-- **Windows.** ADR-0036 Phase 1 (WSL2) is greenlit and not built.
-- **Networking parity.** A container in the guest is reached through the guest,
-  by `ssh`/`exec` and published ports. There is no host↔guest dataplane giving a
+- **Windows.** Built and never run on a real one: see `docs/windows.md`.
+- **Networking parity.** A container in the guest is reached through published
+  ports on `localhost`. There is no host↔guest dataplane giving a
   container a routable address on the Mac's own LAN.
 - **Nested virtualisation.** `delonix vm …` inside the guest is not supported:
   the guest has no `/dev/kvm`.

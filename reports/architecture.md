@@ -12,11 +12,11 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | foundation | 3 | 8,900 |
 | context | 6 | 35,100 |
 | adapter | 11 | 108,600 |
-| provider | 11 | 57,300 |
+| provider | 12 | 57,600 |
 | interface | 4 | 43,700 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 253,900 |
-| **total** | **43** | **508,800** |
+| bin | 7 | 255,600 |
+| **total** | **44** | **510,800** |
 
 ## Lines per crate
 
@@ -70,6 +70,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-provider-btrfs | 1,000 |
 | delonix-provider-zfs | 1,000 |
 | delonix-provider-vz | 500 |
+| delonix-provider-wsl | 300 |
 
 ### interface
 
@@ -91,7 +92,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-bin ⚠️ >20k | 247,000 |
-| delonix-machine | 3,500 |
+| delonix-machine | 5,100 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
 | delonix-storage-helper | 600 |
@@ -211,6 +212,7 @@ graph LR
   delonix_provider_proxmox[delonix-provider-proxmox]
   delonix_provider_truenas[delonix-provider-truenas]
   delonix_provider_vz[delonix-provider-vz]
+  delonix_provider_wsl[delonix-provider-wsl]
   delonix_provider_zfs[delonix-provider-zfs]
   delonix_scanner[delonix-scanner]
   delonix_sdn[delonix-sdn]
@@ -291,6 +293,7 @@ graph LR
   delonix_linux --> delonix_state
   delonix_machine --> delonix_model
   delonix_machine --> delonix_provider_vz
+  delonix_machine --> delonix_provider_wsl
   delonix_mcp --> delonix_compute
   delonix_mcp --> delonix_host
   delonix_mcp --> delonix_mgmt
@@ -433,6 +436,7 @@ graph LR
   class delonix_provider_proxmox provider;
   class delonix_provider_truenas provider;
   class delonix_provider_vz provider;
+  class delonix_provider_wsl provider;
   class delonix_provider_zfs provider;
   class delonix_scanner adapter;
   class delonix_sdn adapter;

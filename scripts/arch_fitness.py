@@ -137,6 +137,7 @@ LAYERS = {
     "delonix-provider-btrfs": PROVIDER,  # ADR-0067 P2: the btrfs storage pool driver
     "delonix-provider-ceph": PROVIDER,  # ADR-0081: the ceph-rbd/cephfs drivers and the RGW port
     "delonix-provider-vz": PROVIDER,  # ADR-0036 Phase 2: Apple Virtualization.framework, macOS-only
+    "delonix-provider-wsl": PROVIDER,  # ADR-0148: WSL2 through `wsl.exe`, for a Windows host
     "delonix-provider-truenas": PROVIDER,  # → delonix-provider-truenas (P4)
     "delonix-provider-opnsense": PROVIDER,  # ADR-0051: GatewayProvider, same P4 shape as delonix-provider-proxmox
     "delonix-provider-powerdns": PROVIDER,  # ADR-0064 D6: the engine's own PowerDNS credential, record cleanup
@@ -312,7 +313,7 @@ RAW_CURRENT_EXE_ALLOWED = {
         "no delonix dependency"
     ),
     "crates/adapters/delonix-vm/src/lib.rs": "a test re-running its own test binary",
-    "bins/delonix-machine/src/main.rs": (
+    "bins/delonix-machine/src/vz.rs": (
         "the macOS machine binary checks its own code-signing entitlement; there is "
         "no `(deleted)` marker on that kernel"
     ),

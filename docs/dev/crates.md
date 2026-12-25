@@ -68,6 +68,7 @@ Two conventions you will meet everywhere:
 | `delonix-provider-proxmox` | Providers | `crates/providers/delonix-provider-proxmox` | — | `delonix-compute`, `delonix-model`, `delonix-networking` | `delonix-bin`, `delonix-node-api-bin` |
 | `delonix-provider-truenas` | Providers | `crates/providers/delonix-provider-truenas` | — | `delonix-model` | `delonix-bin` |
 | `delonix-provider-vz` | Providers | `crates/providers/delonix-provider-vz` | — | — | `delonix-machine` |
+| `delonix-provider-wsl` | Providers | `crates/providers/delonix-provider-wsl` | — | — | `delonix-machine` |
 | `delonix-provider-zfs` | Providers | `crates/providers/delonix-provider-zfs` | — | `delonix-storage` | `delonix-bin`, `delonix-storage-helper` |
 | `delonix-cri` | Interfaces | `crates/interfaces/delonix-cri` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node`, `delonix-security`, `delonix-telemetry` | `delonix-cri-bin` |
 | `delonix-mcp` | Interfaces | `crates/interfaces/delonix-mcp` | — | `delonix-compute`, `delonix-host`, `delonix-mgmt`, `delonix-model`, `delonix-node` | `delonix-mcp-bin` |
@@ -76,7 +77,7 @@ Two conventions you will meet everywhere:
 | `delonix-engine` | Assembly | `crates/assembly/delonix-engine` | — | `delonix-compute`, `delonix-linux`, `delonix-model`, `delonix-oci`, `delonix-scanner`, `delonix-sdn`, `delonix-state`, `delonix-telemetry`, `delonix-vm`, `delonix-volume` | `delonix-bin`, `delonix-cri-bin`, `delonix-mcp-bin`, `delonix-mgmt-bin`, `delonix-node-api-bin` |
 | `delonix-bin` | Binaries | `bins/delonix` | `delonix` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-mgmt`, `delonix-model`, `delonix-net-rules`, `delonix-networking`, `delonix-node`, `delonix-node-api`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-btrfs`, `delonix-provider-ceph`, `delonix-provider-lvm`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-provider-zfs`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-telemetry`, `delonix-vm`, `delonix-volume`, `delonix-warm` | — |
 | `delonix-cri-bin` | Binaries | `bins/delonix-cri-bin` | `delonix-cri` | `delonix-compute`, `delonix-cri`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-model`, `delonix-oci`, `delonix-scanner`, `delonix-sdn`, `delonix-telemetry`, `delonix-warm` | — |
-| `delonix-machine` | Binaries | `bins/delonix-machine` | `delonix-machine` | `delonix-model`, `delonix-provider-vz` | — |
+| `delonix-machine` | Binaries | `bins/delonix-machine` | `delonix-machine` | `delonix-model`, `delonix-provider-vz`, `delonix-provider-wsl` | — |
 | `delonix-mcp-bin` | Binaries | `bins/delonix-mcp-bin` | `delonix-mcp` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-mcp`, `delonix-model`, `delonix-node`, `delonix-telemetry` | — |
 | `delonix-mgmt-bin` | Binaries | `bins/delonix-mgmt-bin` | `delonix-mgmt` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-mgmt`, `delonix-model`, `delonix-node`, `delonix-telemetry` | — |
 | `delonix-node-api-bin` | Binaries | `bins/delonix-node-api-bin` | `delonix-node-api` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-model`, `delonix-node`, `delonix-node-api`, `delonix-oci`, `delonix-provider-ceph`, `delonix-provider-opnsense`, `delonix-provider-proxmox`, `delonix-scanner`, `delonix-sdn`, `delonix-state`, `delonix-telemetry`, `delonix-volume` | — |
@@ -1377,6 +1378,33 @@ composition root (`delonix-machine`) classifies it. The framework binding is in
 - The guest's lifetime is the process's lifetime: `boot_blocking` does not return
   while the guest runs, so the caller is a dedicated supervisor process.
 
+### `delonix-provider-wsl`
+
+**Purpose.** WSL2 as a guest provider (ADR-0148), for a **Windows** host. It drives
+`wsl.exe` and builds nothing of its own: Windows already ships the hypervisor, the
+kernel and the forwarding of the guest's ports to `localhost`. It compiles on every
+target, so its tests run everywhere.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `Wsl` | import, run, hold, stop and delete a distribution | `crates/providers/delonix-provider-wsl/src/lib.rs:Wsl` |
+| `guest_path` | `C:\\src` as the guest sees it, `/mnt/c/src` | `crates/providers/delonix-provider-wsl/src/lib.rs:guest_path` |
+| `Error` | the crate's own failure vocabulary | `crates/providers/delonix-provider-wsl/src/lib.rs:Error` |
+
+**Talks to.** No engine crate, like `delonix-provider-vz`.
+
+**Notable external dependencies.** `thiserror`.
+
+**Tests.** Inline, over argument lists and captured output. The life cycle against a
+stand-in for `wsl.exe` is in `bins/delonix-machine/src/wsl.rs`.
+
+**Start reading at.** `crates/providers/delonix-provider-wsl/src/lib.rs`.
+
+**Gotchas.** WSL stops a distribution when no `wsl.exe` is attached to it, whatever
+runs inside: `Wsl::hold` is what keeps a detached container alive.
+
 ### `delonix-provider-opnsense`
 
 **Purpose.** A `GatewayProvider` (ADR-0051) backed by an OPNsense appliance's own
@@ -2034,9 +2062,9 @@ hands the storage context).
 
 **Start reading at.** `bins/delonix-storage-helper/src/main.rs`.
 
-### `delonix-machine` (binary `delonix-machine`, installed as `delonix` on macOS)
+### `delonix-machine` (binary `delonix-machine`, installed as `delonix` on macOS and Windows)
 
-**Purpose.** The `delonix` client on **macOS** (crate doc, ADR-0036 phase 2). The
+**Purpose.** The `delonix` client on **macOS** and **Windows** (ADR-0036, ADR-0148). The
 engine is a Linux-kernel engine, so nothing is ported: this thin client boots a real
 Linux guest on the host's own hypervisor (through
 [`delonix-provider-vz`](#delonix-provider-vz)) and forwards engine commands into it,
@@ -2046,12 +2074,15 @@ the `delonix machine` verbs (`init`, `start`, `stop`, `rm`, `ls`, `status`, `ssh
 all — it depends on `delonix-linux`, `delonix-sdn`, `nix`, `caps`, `seccompiler` and
 `rtnetlink` — so the host side has to be its own composition root.
 
-**Key modules.** `machine.rs` (where a machine's state lives, under the engine's
+**Key modules.** One module per hypervisor, each with `dispatch` and `forward`:
+`vz.rs` (macOS: the supervisor, and the verbs) and `wsl.rs` (Windows). `linux.rs` is
+what any guest needs. For macOS only: `publish.rs` (the guest's listening ports on
+the host's loopback, and the Docker API socket), `machine.rs` (where a machine's state lives, under the engine's
 own state root), `provision.rs` (the base image, disk, seed and key, built once at
 `init` with tools macOS ships), `guest.rs` (finding the guest's leased address and
 running commands in it).
 
-**Talks to.** `delonix-provider-vz` and `delonix-model`.
+**Talks to.** `delonix-provider-vz`, `delonix-provider-wsl` and `delonix-model`.
 
 **Notable external dependencies.** `clap`, `serde`, `serde_json`.
 

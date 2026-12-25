@@ -67,7 +67,7 @@ pub fn arp_for(text: &str, mac: &str) -> Option<String> {
 }
 
 /// What the lease file offers for this machine: an address matched by MAC, and
-/// one matched by the hostname it asked for.
+/// every one matched by the hostname it asked for.
 ///
 /// The two are returned SEPARATELY because they are not equally trustworthy. A
 /// type-1 `hw_address` record is a real hardware match and settles the
@@ -77,11 +77,14 @@ pub fn arp_for(text: &str, mac: &str) -> Option<String> {
 /// else. Measured: a fresh guest was announced at the previous guest's `.2`
 /// before ARP corrected it to `.3`.
 ///
-/// Within each kind the last record wins, since later records are newer.
-pub fn lease_candidates(text: &str, mac: &str, name: &str) -> (Option<String>, Option<String>) {
+/// ALL the hostname matches, because their order does not say which is current.
+/// Taking only the last one was measured on macOS 26.5, where the newest record
+/// comes first: a re-created machine was asked for at its predecessor's address,
+/// and a guest up in 2.5 s took 40 s to be found.
+pub fn lease_candidates(text: &str, mac: &str, name: &str) -> (Option<String>, Vec<String>) {
     let want = canon_mac(mac);
     let mut by_mac = None;
-    let mut by_name = None;
+    let mut by_name = Vec::new();
     let mut ip: Option<String> = None;
     let mut mac_hit = false;
     let mut name_hit = false;
@@ -96,7 +99,7 @@ pub fn lease_candidates(text: &str, mac: &str, name: &str) -> (Option<String>, O
                 if mac_hit {
                     by_mac = Some(a);
                 } else if name_hit {
-                    by_name = Some(a);
+                    by_name.push(a);
                 }
             }
         } else if let Some(v) = l.strip_prefix("ip_address=") {
@@ -162,13 +165,13 @@ pub fn address(cfg: &Config) -> Result<Option<String>> {
         return Ok(Some(ip));
     }
     // A hostname match is a guess until this host confirms the MAC behind it.
-    if let Some(cand) = by_name {
-        provoke_arp(&cand);
-        if let Some(ip) = arp_for(&arp_table(), &cfg.mac) {
-            return Ok(Some(ip));
+    // All at once, so a stale record costs no wait of its own.
+    std::thread::scope(|s| {
+        for cand in &by_name {
+            s.spawn(|| provoke_arp(cand));
         }
-    }
-    Ok(None)
+    });
+    Ok(arp_for(&arp_table(), &cfg.mac))
 }
 
 /// The `ssh` arguments shared by every way into the guest.
@@ -180,21 +183,7 @@ pub fn address(cfg: &Config) -> Result<Option<String>> {
 /// the known-hosts file is **per machine** so re-creating a guest never has to
 /// touch the operator's own `~/.ssh/known_hosts`.
 pub fn ssh_args(paths: &Paths, cfg: &Config, ip: &str) -> Vec<String> {
-    let known = paths.dir.join("known_hosts");
-    let mut v: Vec<String> = vec![
-        "-i".into(),
-        paths.key().to_string_lossy().into_owned(),
-        "-o".into(),
-        "IdentitiesOnly=yes".into(),
-        "-o".into(),
-        "StrictHostKeyChecking=accept-new".into(),
-        "-o".into(),
-        format!("UserKnownHostsFile={}", known.to_string_lossy()),
-        "-o".into(),
-        "ConnectTimeout=5".into(),
-        "-o".into(),
-        "LogLevel=ERROR".into(),
-    ];
+    let mut v = ssh_base_args(paths);
     // Reuse ONE connection across commands. Measured on this host against a
     // real guest: a fresh connection per command costs 125 ms, a reused one
     // 6 ms — so the handshake is 119 of the 125, and `delonix container ls`
@@ -215,6 +204,26 @@ pub fn ssh_args(paths: &Paths, cfg: &Config, ip: &str) -> Vec<String> {
     }
     v.push(format!("{}@{}", cfg.guest_user, ip));
     v
+}
+
+/// How every connection authenticates and verifies the guest, with no opinion on
+/// whether it is shared. The supervisor's own connection (`publish`) starts here.
+pub fn ssh_base_args(paths: &Paths) -> Vec<String> {
+    let known = paths.dir.join("known_hosts");
+    vec![
+        "-i".into(),
+        paths.key().to_string_lossy().into_owned(),
+        "-o".into(),
+        "IdentitiesOnly=yes".into(),
+        "-o".into(),
+        "StrictHostKeyChecking=accept-new".into(),
+        "-o".into(),
+        format!("UserKnownHostsFile={}", known.to_string_lossy()),
+        "-o".into(),
+        "ConnectTimeout=5".into(),
+        "-o".into(),
+        "LogLevel=ERROR".into(),
+    ]
 }
 
 /// How long the shared connection outlives the last command that used it.
@@ -251,6 +260,8 @@ pub fn drop_control_socket(paths: &Paths) {
     if let Some(sock) = control_path(paths) {
         let _ = std::fs::remove_file(sock);
     }
+    let _ = std::fs::remove_file(paths.docker_sock());
+    let _ = std::fs::remove_file(paths.ports());
 }
 
 /// Quote one argument for a remote POSIX shell.
@@ -293,15 +304,36 @@ pub fn remote_command(argv: &[impl AsRef<str>]) -> String {
 /// The code is the GUEST command's, passed through unchanged — that is what
 /// makes `delonix container run … ; echo $?` mean the same on macOS as on Linux,
 /// including the engine's own classed exit codes.
-pub fn run_in_guest(paths: &Paths, cfg: &Config, ip: &str, argv: &[String]) -> Result<i32> {
+///
+/// `dir` is the directory in the GUEST to run in, when the caller's own is shared
+/// with it: that is what makes `-v ./src:/src` and `-f delonix.yaml` mean the
+/// directory the operator is standing in.
+pub fn run_in_guest(
+    paths: &Paths,
+    cfg: &Config,
+    ip: &str,
+    argv: &[String],
+    dir: Option<&std::path::Path>,
+) -> Result<i32> {
+    use std::io::IsTerminal;
     let mut cmd = Command::new("ssh");
+    // A terminal in the guest only when BOTH ends are one here. With it, `run
+    // -it` works and Ctrl-C reaches the command instead of only killing ssh;
+    // forced on a pipe it would rewrite line endings and merge stderr in.
+    if !argv.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        cmd.arg("-t");
+    }
     cmd.args(ssh_args(paths, cfg, ip));
     if !argv.is_empty() {
         // `--` so a guest argument that starts with `-` is never read as an ssh
         // option, and ONE already-quoted word so the remote shell cannot
         // re-split what the caller meant as separate arguments.
         cmd.arg("--");
-        cmd.arg(remote_command(argv));
+        let run = remote_command(argv);
+        cmd.arg(match dir {
+            Some(d) => format!("cd {} && {run}", shell_quote(&d.to_string_lossy())),
+            None => run,
+        });
     }
     let status = cmd
         .stdin(Stdio::inherit())
@@ -746,10 +778,8 @@ mod tests {
         );
         // ...and the hostname fallback is what still finds it there.
         assert_eq!(
-            lease_candidates(DUID_SAMPLE, "7e:a7:30:8f:e1:77", "default")
-                .1
-                .as_deref(),
-            Some("192.168.64.2"),
+            lease_candidates(DUID_SAMPLE, "7e:a7:30:8f:e1:77", "default").1,
+            ["192.168.64.2"],
             "the hostname is the only handle on a DUID-keyed lease"
         );
     }
@@ -777,11 +807,16 @@ mod tests {
         let t = "{\n\tname=default\n\tip_address=192.168.64.2\n\thw_address=ff,0:2:dead\n}\n";
         let (by_mac, by_name) = lease_candidates(t, "7e:a7:30:8f:e1:77", "default");
         assert_eq!(by_mac, None, "nothing here is a hardware match");
-        assert_eq!(
-            by_name.as_deref(),
-            Some("192.168.64.2"),
-            "and the name is a candidate"
-        );
+        assert_eq!(by_name, ["192.168.64.2"], "and the name is a candidate");
+    }
+
+    #[test]
+    fn a_re_created_machine_is_looked_for_at_every_address_its_name_had() {
+        // The order macOS 26.5 wrote: the live guest first, the deleted one last.
+        let t = "{\n\tname=default\n\tip_address=192.168.64.31\n\thw_address=ff,0:2:a\n}\n\
+                 {\n\tname=default\n\tip_address=192.168.64.30\n\thw_address=ff,0:2:b\n}\n";
+        let (_, by_name) = lease_candidates(t, "7e:a7:30:8f:e1:77", "default");
+        assert_eq!(by_name, ["192.168.64.31", "192.168.64.30"]);
     }
 
     #[test]
@@ -891,6 +926,8 @@ mod tests {
             seeded: true,
             engine: "/home/delonix/.local/bin/delonix".into(),
             mounts: Vec::new(),
+            amd64: Default::default(),
+            docker_api: false,
         };
         let a = ssh_args(&paths, &cfg, "192.168.64.7");
         // The identity is pinned and only ours is offered, so a loaded agent
@@ -967,6 +1004,8 @@ mod tests {
             seeded: true,
             engine: "/home/delonix/.local/bin/delonix".into(),
             mounts: Vec::new(),
+            amd64: Default::default(),
+            docker_api: false,
         }
     }
 

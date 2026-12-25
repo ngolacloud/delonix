@@ -236,7 +236,7 @@ ifeq ($(UNAME_S),Darwin)
   # Neither the CRI nor the node contract is built here, and they are the only
   # reason protoc is required.
   BUILD_PREREQS :=
-  CHECK_SCOPE := -p delonix-machine -p delonix-provider-vz
+  CHECK_SCOPE := -p delonix-machine -p delonix-provider-vz -p delonix-provider-wsl
 endif
 
 build: $(BUILD_PREREQS) ## Build this tree's binaries (PROFILE=release; on macOS, the host client)
