@@ -26,12 +26,14 @@ describe("events", () => {
     expect(decode(encode(event))).toEqual({ type: "note.created", data: note() });
   });
 
-  it.each([Buffer.from("not json"), Buffer.from("123"), Buffer.from('{"no":"type"}'), Buffer.from('{"type":5}')])(
-    "rejects a poison body %p",
-    (body) => {
-      expect(() => decode(body)).toThrow();
-    },
-  );
+  it.each([
+    Buffer.from("not json"),
+    Buffer.from("123"),
+    Buffer.from('{"no":"type"}'),
+    Buffer.from('{"type":5}'),
+  ])("rejects a poison body %p", (body) => {
+    expect(() => decode(body)).toThrow();
+  });
 });
 
 // ---- CompositePublisher ----

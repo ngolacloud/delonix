@@ -28,8 +28,7 @@ import { RabbitPublisher } from "./rabbit-publisher";
     {
       provide: NotePublisher,
       inject: [AppConfig, AppLogger],
-      useFactory: (config: AppConfig, logger: AppLogger): NotePublisher =>
-        buildPublisher(config, logger),
+      useFactory: (config: AppConfig, logger: AppLogger): NotePublisher => buildPublisher(config, logger),
     },
   ],
   exports: [NotePublisher],

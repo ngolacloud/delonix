@@ -6,7 +6,6 @@ import {
   HttpException,
   HttpStatus,
   NotFoundException,
-  PayloadTooLargeException,
   type RawBodyRequest,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
@@ -61,12 +60,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return { status: 404, code: "not_found", message: "note not found" };
     }
     // The body parser's errors. Too large: its own error (`type`), passed
-    // through by Nest. Not JSON: the Express adapter turns the SyntaxError into
+    // through by Nest, or an HttpException with its status, depending on the
+    // Nest version. Not JSON: the Express adapter turns the SyntaxError into
     // a BadRequestException, so the kept raw bytes decide whether that is what
     // happened.
     if (
       (exception as { type?: unknown } | null)?.type === "entity.too.large" ||
-      exception instanceof PayloadTooLargeException
+      (exception instanceof HttpException && exception.getStatus() === 413)
     ) {
       return { status: 413, code: "body_too_large", message: "request body too large" };
     }

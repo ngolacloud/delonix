@@ -1,4 +1,4 @@
-import { AppConfig, loadConfig } from "../config/app-config";
+import { type AppConfig, loadConfig } from "../config/app-config";
 import { AppLogger } from "../logging/app-logger";
 import { InMemoryNoteRepository } from "../notes/in-memory-note.repository";
 import { type Note, NoteNotFoundError } from "../notes/note";
@@ -97,7 +97,13 @@ describe("CachedNotesService", () => {
 
   function build(cache: Cache): { service: CachedNotesService; repository: InMemoryNoteRepository } {
     const repository = new InMemoryNoteRepository();
-    const service = new CachedNotesService(repository, new NoopNotePublisher(), cache, config, silentLogger());
+    const service = new CachedNotesService(
+      repository,
+      new NoopNotePublisher(),
+      cache,
+      config,
+      silentLogger(),
+    );
     return { service, repository };
   }
 
