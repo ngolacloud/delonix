@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">参考</p>
-<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/environment-variables.html">阅读英文页面</a></span></div><h1 id="environment-variables-delonix_">环境变量（<code>DELONIX_*</code>）</h1>
+<h1 id="environment-variables-delonix_">环境变量（<code>DELONIX_*</code>）</h1>
 <p><strong>阅读前须知：</strong> 《克隆、构建与测试》里的<a href="build-and-test.html#isolating-the-engines-state">隔离引擎的状态</a>。</p>
 <p>这一页列出了引擎代码里出现的每一个 <code>DELONIX_*</code> 名字，说明它在哪里被读取、它改变了什么，以及你要不要设置它。它是一份参考资料：只读跟你现在在做的事情相关的那一节，不用读整页。读完之后，你就能隔离一次运行、打开你需要的诊断，并且在设置某个会降低安全边界的变量之前先认出它来。</p>
 <h2 id="how-to-read-this-page">如何阅读这一页<a class="hanchor" href="#how-to-read-this-page" aria-label="#">#</a></h2>
@@ -1162,6 +1162,13 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td>第一次执行时接入的 SDN 地址，供第二次执行记录下来。</td>
 <td>由 <code>cmd/<wbr>container.<wbr>rs:reexec_env</code> 设置。</td>
 <td></td>
+</tr>
+<tr>
+<td><code>DELONIX_START_IO</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:StartIo</code></a></td>
+<td>当 <code>container start</code> 不是普通的后台启动时如何接线：前台运行、带终端、带 stdin、结束时删除容器。</td>
+<td><code>attached</code>、<code>tty</code>、<code>stdin</code>、<code>rm</code> 的子集，用逗号分隔。</td>
+<td>由 <code>serve docker-api</code> 在它重新执行的启动上设置。</td>
 </tr>
 <tr>
 <td><code>DELONIX_PIN_SYNC</code></td>

@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Référence</p>
-<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/environment-variables.html">Lire la page en anglais</a></span></div><h1 id="environment-variables-delonix_">Variables d’environnement (<code>DELONIX_*</code>)</h1>
+<h1 id="environment-variables-delonix_">Variables d’environnement (<code>DELONIX_*</code>)</h1>
 <p><strong>Avant de lire :</strong> <a href="build-and-test.html#isolating-the-engines-state">Isoler l'état du moteur</a> dans Cloner, construire et tester.</p>
 <p>Cette page recense chaque nom <code>DELONIX_*</code> qui apparaît dans le code du moteur, avec l’endroit où il est lu,
 ce qu’il change, et s’il vous arrivera un jour de le définir. C’est une référence : lisez la section qui
@@ -1201,6 +1201,13 @@ qu’une commande normale se comporte comme une passe interne.</p>
 <td>L’adresse SDN que la première passe a attachée, pour que la seconde passe l’enregistre.</td>
 <td>Définie par <code>cmd/<wbr>container.<wbr>rs:reexec_env</code>.</td>
 <td></td>
+</tr>
+<tr>
+<td><code>DELONIX_START_IO</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:StartIo</code></a></td>
+<td>Comment <code>container start</code> est raccordé quand ce n’est pas le démarrage détaché ordinaire : au premier plan, avec un terminal, avec stdin, en supprimant le container à la fin.</td>
+<td>Un sous-ensemble de <code>attached</code>, <code>tty</code>, <code>stdin</code>, <code>rm</code>, séparé par des virgules.</td>
+<td>Définie par <code>serve docker-api</code> sur les démarrages qu’il ré-exécute.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PIN_SYNC</code></td>

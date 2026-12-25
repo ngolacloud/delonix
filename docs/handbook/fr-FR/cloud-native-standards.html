@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Référence</p>
-<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/cloud-native-standards.html">Lire la page en anglais</a></span></div><h1 id="cloud-native-standards-layer-by-layer">Standards cloud native, couche par couche</h1>
+<h1 id="cloud-native-standards-layer-by-layer">Standards cloud native, couche par couche</h1>
 <p><strong>Avant de lire :</strong> <a href="cloud-native-primer.html">Introduction au cloud native</a> (comment le moteur utilise chaque mécanisme) et <a href="architecture.html">Architecture</a> (les crates nommés ci-dessous). C'est une page de référence : lisez la section du standard qui vous concerne.</p>
 <p>Un moteur de containers et de microVMs n'est pas une spécification unique. C'est un empilement de
 couches, et la plupart des couches ont un standard ouvert : certains viennent de l'<strong>OCI</strong> (Open
@@ -675,9 +675,8 @@ routes qu'un outil donné appelle, avec les formes JSON et les codes de statut d
 <p><strong>Statut de conformité / lacunes.</strong></p>
 <ul>
 <li>Le commentaire de module dit qu'il a été vérifié contre une vraie CLI <code>docker</code> 27.3.1 (sans date).</li>
-<li>Refusés aujourd'hui, avec les raisons dans <code>API_UNIMPLEMENTED</code> : <code>exec</code> et <code>attach</code> (nécessitent le
-  détournement HTTP), <code>logs</code>, <code>events</code>, <code>build</code>, networks, <code>images/create</code> (le pull que la plupart des
-  outils appellent en premier), <code>images/{name}/json</code>, <code>stats</code>, volumes. Lisez la table plutôt que de vous
+<li>Refusés aujourd'hui, avec les raisons dans <code>API_UNIMPLEMENTED</code> : <code>events</code>, <code>build</code>,
+  networks, volumes. Lisez la table plutôt que de vous
   fier à cette liste ; la table est le contrat.</li>
 <li>Le modèle de réseau de Docker (<code>NetworkingConfig</code>) n'est pas traduit.</li>
 </ul>

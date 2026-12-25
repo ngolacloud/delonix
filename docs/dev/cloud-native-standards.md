@@ -473,9 +473,7 @@ given tool calls, with Docker's JSON shapes and status codes.
 **Conformance status / gaps.**
 
 - The module comment says it was checked against a real `docker` CLI 27.3.1 (undated).
-- Refused today, with reasons in `API_UNIMPLEMENTED`: `exec` and `attach` (need HTTP hijacking),
-  `logs`, `events`, `build`, networks, `images/create` (the pull most tools call first),
-  `images/{name}/json`, `stats`, volumes. Read the table rather than trusting this list; the
+- Refused today, with reasons in `API_UNIMPLEMENTED`: `events`, `build`, networks, volumes. Read the table rather than trusting this list; the
   table is the contract.
 - Docker's network model (`NetworkingConfig`) is not translated.
 

@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">参考</p>
-<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/cloud-native-standards.html">阅读英文页面</a></span></div><h1 id="cloud-native-standards-layer-by-layer">云原生标准，逐层展开</h1>
+<h1 id="cloud-native-standards-layer-by-layer">云原生标准，逐层展开</h1>
 <p><strong>阅读前须知：</strong> <a href="cloud-native-primer.html">云原生入门</a>（引擎如何使用每一种机制）和<a href="architecture.html">架构</a>（下面点名的那些 crate）。这是一页参考资料：只读你会碰到的那一节标准。</p>
 <p>一个容器与微虚拟机引擎并不是单单一份规范。它是一叠层，而大多数层都有一个开放标准：有的来自
 <strong>OCI</strong>（Open Container Initiative，开放容器倡议）、有的来自 Kubernetes SIG 和 <strong>CNCF</strong>
@@ -681,9 +681,7 @@ API 兼容。</p>
 <p><strong>合规状态／缺口。</strong></p>
 <ul>
 <li>模块注释说它曾对照一个真实的 <code>docker</code> CLI 27.3.1 检查过（没有日期）。</li>
-<li>今天被拒绝的路由，<code>API_UNIMPLEMENTED</code> 里附有原因：<code>exec</code> 和 <code>attach</code>（需要 HTTP
-  hijacking）、<code>logs</code>、<code>events</code>、<code>build</code>、网络相关、<code>images/create</code>（大多数工具
-  最先调用的那个拉取接口）、<code>images/{name}/json</code>、<code>stats</code>、卷相关。要看清楚请读
+<li>今天被拒绝的路由，<code>API_UNIMPLEMENTED</code> 里附有原因：<code>events</code>、<code>build</code>、网络相关、卷相关。要看清楚请读
   那张表，而不要相信这份清单；那张表才是契约。</li>
 <li>Docker 的网络模型（<code>NetworkingConfig</code>）没有被转译。</li>
 </ul>

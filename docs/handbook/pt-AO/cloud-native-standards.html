@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossário</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Referência</p>
-<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/cloud-native-standards.html">Ler a página em inglês</a></span></div><h1 id="cloud-native-standards-layer-by-layer">Padrões cloud native, camada a camada</h1>
+<h1 id="cloud-native-standards-layer-by-layer">Padrões cloud native, camada a camada</h1>
 <p><strong>Antes de leres:</strong> <a href="cloud-native-primer.html">Introdução ao cloud native</a> (como o motor usa cada mecanismo) e <a href="architecture.html">Arquitectura</a> (os crates nomeados abaixo). Esta é uma página de referência: lê a secção do padrão que te toca.</p>
 <p>Um motor de containers e microVMs não é uma especificação. É uma pilha de camadas, e a maior parte
 das camadas tem um padrão aberto: uns da <strong>OCI</strong> (Open Container Initiative), outros dos SIGs do
@@ -678,9 +678,8 @@ interoperabilidade.</p>
 <p><strong>Estado de conformidade / lacunas.</strong></p>
 <ul>
 <li>O comentário do módulo diz que foi verificado contra uma CLI <code>docker</code> 27.3.1 real (sem data).</li>
-<li>Recusadas hoje, com as razões em <code>API_UNIMPLEMENTED</code>: <code>exec</code> e <code>attach</code> (precisam de HTTP
-  hijacking), <code>logs</code>, <code>events</code>, <code>build</code>, redes, <code>images/create</code> (o pull que a maioria das ferramentas
-  chama primeiro), <code>images/{name}/json</code>, <code>stats</code>, volumes. Lê a tabela em vez de confiar nesta
+<li>Recusadas hoje, com as razões em <code>API_UNIMPLEMENTED</code>: <code>events</code>, <code>build</code>, redes,
+  volumes. Lê a tabela em vez de confiar nesta
   lista; a tabela é o contrato.</li>
 <li>O modelo de rede do Docker (<code>NetworkingConfig</code>) não é traduzido.</li>
 </ul>

@@ -1321,6 +1321,13 @@ normal command behave like an internal pass.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>DELONIX_START_IO</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:StartIo</code></a></td>
+<td>How <code>container start</code> is wired when it is not the plain detached start: in the foreground, with a terminal, with stdin, removing the container at the end.</td>
+<td>A comma-separated subset of <code>attached</code>, <code>tty</code>, <code>stdin</code>, <code>rm</code>.</td>
+<td>Set by <code>serve docker-api</code> on the starts it re-executes.</td>
+</tr>
+<tr>
 <td><code>DELONIX_PIN_SYNC</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-sdn/src/pin_userns.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-sdn/<wbr>src/<wbr>pin_userns.<wbr>rs</code></a> (<code>SYNC_ENV</code>)</td>
 <td>File descriptors of the handshake pipes between the caller and the network pin while user-namespace maps are written.</td>

@@ -111,6 +111,22 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **`docker run` works in the foreground against `serve docker-api`**, with `-i`, `-t` and
+  `--rm`, and so do `docker attach` and `docker start -a`. `POST /containers/{id}/attach` was
+  refused, and `POST /containers/{id}/wait` sent its headers only at the end, while the client
+  waits for them before it starts the container. `exec -t` now has a real terminal.
+- **The terminal inside a container has the operator's size from its first instruction, and
+  follows a resize.** `run -t` and `exec -t` set it after the command had started, so
+  `stty size` could read `0 0`, and a later resize was never passed on. The API gains
+  `/containers/{id}/resize` and `/exec/{id}/resize`.
+- **`POST /containers/create` no longer starts the container.** The client's own `start` then
+  ran a command that had already ended a second time: `docker run -d alpine sh -c 'echo ran'`
+  logged `ran` twice.
+- **A container list filter in the Go client's form is applied.** `{"label":{"k=v":true}}` was
+  read as no filter, so `docker compose down` got every container on the machine and removed them
+  all. A filter that cannot be read now matches nothing.
+- **`create --restart` and a health check given to `create` reach the record**; both were lost.
+
 - **A built VM image no longer carries the build host's resolver configuration or
   `virt-customize`'s log.**
   - `/etc/.resolv.conf.systemd-resolved.bak`: when the floor installs systemd-resolved, its

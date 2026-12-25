@@ -100,8 +100,9 @@ Rosetta is not used: it is reported not to run on a kernel with 16 KiB pages (AD
 
 **Docker clients.** `machine init --docker-api`, or `machine set --docker-api true` and a
 restart, serves the engine's Docker API on a socket; `machine status` prints the
-`DOCKER_HOST` to export. `docker run -d`, `ps`, `logs`, `exec` and `rm` were measured.
-`docker run` in the foreground fails: the engine's API has no `attach`.
+`DOCKER_HOST` to export. `docker run` (with `-d`, `-i`, `-t` and `--rm`), `attach`, `ps`,
+`logs`, `exec` and `rm` were measured. `docker run` in the foreground needs an engine newer than
+v0.2.1 in the guest. `docker compose up` (5.8.1) fails: the API does not serve networks yet.
 
 `delonix machine set` also changes `--cpus` and `--memory`. It applies on the next start.
 

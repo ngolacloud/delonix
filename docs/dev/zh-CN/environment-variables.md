@@ -1,4 +1,4 @@
-<!-- translated-from: environment-variables.md sha256:35cfc324cc068d37dc0f9f8b9458cc39db09a021d1d22f253b8e640f81122e87 -->
+<!-- translated-from: environment-variables.md sha256:1550b9b297c0356aa0b0b9381c62bdd9b27bbda2a7016082b7ae722a0b369670 -->
 # 环境变量（`DELONIX_*`）
 
 **阅读前须知：** 《克隆、构建与测试》里的[隔离引擎的状态](build-and-test.md#isolating-the-engines-state)。
@@ -231,6 +231,7 @@ TrueNAS 的配置器（`kind: Volume` 加上 `spec.provision.truenas`）从清�
 | `DELONIX_DISPATCH_VERSION` | `crates/adapters/delonix-host/src/dispatch.rs:check_version`（在 `delonix-cri`、`delonix-mgmt`、`delonix-mcp` 里） | 服务端必须匹配的版本；来自另一个 release 的服务端会拒绝启动。 | 由 `cmd/serve.rs:exec_server` 设置为 CLI 的版本。 | 直接启动的服务端（比如由一个 systemd unit 启动的）没有这个期望，也不会被检查。 |
 | `DELONIX_REEXEC_ID` | `bins/delonix/src/cmd/container.rs`（`cmd_run`、`reexec_env`） | 标记 `container run/start --net <custom>` 或 `--pod` 的第二次执行——它会在 holder 的 namespace 里被重新执行——并带上容器 id。 | 由 `cmd/container.rs:reexec_env` 设置。 | 它的存在会跳过第一次执行已经做过的检查（端口归属）。 |
 | `DELONIX_REEXEC_IP` | `bins/delonix/src/cmd/container.rs` | 第一次执行时接入的 SDN 地址，供第二次执行记录下来。 | 由 `cmd/container.rs:reexec_env` 设置。 | |
+| `DELONIX_START_IO` | `bins/delonix/src/cmd/container.rs:StartIo` | 当 `container start` 不是普通的后台启动时如何接线：前台运行、带终端、带 stdin、结束时删除容器。 | `attached`、`tty`、`stdin`、`rm` 的子集，用逗号分隔。 | 由 `serve docker-api` 在它重新执行的启动上设置。 |
 | `DELONIX_PIN_SYNC` | `crates/adapters/delonix-sdn/src/pin_userns.rs`（`SYNC_ENV`） | 在写 user namespace 映射期间，调用方和网络 pin 之间握手管道的文件描述符。 | `<read-fd>,<write-fd>`。 | 只有当 pin 必须创建新的 namespace 时才会被设置；一个接手（adopt）的 pin 永远拿不到它。 |
 | `DELONIX_DELEGATE_ATTEMPTED` | `bins/delonix/src/cmd/kindmode.rs:reexec_under_delegated_scope` | 守卫 `cluster create` 在一个委派 scope 下唯一一次自动 re-exec，好让一台依然缺少 `cpu` 的宿主机显示真正的错误，而不是陷入循环。 | 在重新执行的进程上设为 `1`。 | 要禁用这次 re-exec，用 `DELONIX_NO_AUTO_DELEGATE`。 |
 | `DELONIX_INTERNAL` | 由 `crates/adapters/delonix-sdn/src/infra.rs`（`start_control` 和其他 holder 的 spawn）、`crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs:launch_vmm`、`crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs`、`spdy.rs`、`streaming.rs` 设置在子进程上 | 标记一次机器对机器的调用。 | 设为 `1`。 | **在当前代码里没有读取者**：`runtime_svc/lifecycle.rs:delonix` 里的注释说它会「绕过分组命令的屏障（bypasses the grouped-commands barrier）」，但已经没有任何东西再读这个变量了。它依然被写入，也出现在网络进程的 environ 里（见 `infra.rs:env_names_this_root` 的测试）。 |

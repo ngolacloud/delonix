@@ -27,6 +27,7 @@ pub mod diff;
 pub mod distroless;
 pub mod dns_cleanup;
 pub mod dockerapi;
+mod dockerio;
 pub mod drift;
 pub mod engine_vms;
 pub mod environment;
