@@ -2502,6 +2502,146 @@ fn refuse_forwards_without_passt(cfg: &VmConfig, has_passt: bool) -> delonix_mod
     .into())
 }
 
+/// What opening a 9p source with QEMU's identity answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShareAccess {
+    Open,
+    Denied,
+    /// Not measured (no such directory, the identity could not be taken…). Never
+    /// a reason to refuse: the guard only speaks about what it saw.
+    Unknown,
+}
+
+/// The `uid:gid` the system libvirt runs QEMU as, from `virsh capabilities`: the
+/// DAC `baselabel`, which already reflects `user`/`group` in `qemu.conf` and the
+/// distribution's default. `None` when it is absent or not numeric. **Pure**.
+fn qemu_dac_identity(capabilities: &str) -> Option<(u32, u32)> {
+    let dac = capabilities
+        .split("<secmodel>")
+        .skip(1)
+        .filter_map(|m| m.split("</secmodel>").next())
+        .find(|m| m.contains("<model>dac</model>"))?;
+    let label = dac
+        .split_once("<baselabel type='kvm'>")
+        .or_else(|| dac.split_once("<baselabel type='qemu'>"))?
+        .1
+        .split('<')
+        .next()?;
+    let (uid, gid) = label.trim().split_once(':')?;
+    let id = |t: &str| t.trim_start_matches('+').parse::<u32>().ok();
+    Some((id(uid)?, id(gid)?))
+}
+
+/// The groups `uid` belongs to, `gid` included — what libvirt gives the QEMU
+/// process. Just `gid` when the uid has no account.
+fn groups_of(uid: u32, gid: u32) -> Vec<libc::gid_t> {
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: an all-zero `passwd` is a valid out-parameter for `getpwuid_r`.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: every pointer is valid for the call and `buf.len()` is its real size.
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut found) };
+    if rc != 0 || found.is_null() {
+        return vec![gid];
+    }
+    let mut groups: Vec<libc::gid_t> = vec![0; 256];
+    let mut n = groups.len() as libc::c_int;
+    // SAFETY: `pw_name` points into `buf`, still alive; `n` is the capacity of `groups`.
+    let rc = unsafe { libc::getgrouplist(pw.pw_name, gid, groups.as_mut_ptr(), &mut n) };
+    if rc < 0 {
+        return vec![gid];
+    }
+    groups.truncate(n.max(0) as usize);
+    groups
+}
+
+/// Opens `dir` the way QEMU's 9p `local` backend does (`O_DIRECTORY|O_RDONLY`),
+/// as `identity` — or as this process when `None`.
+///
+/// An attempt and not arithmetic over `st_mode`: supplementary groups, ACLs, a
+/// closed parent directory and an NFS server's own rules all decide this, and
+/// the mode bits show none of them. Guessing would refuse VMs that boot.
+fn share_access(dir: &str, identity: Option<(u32, u32)>) -> ShareAccess {
+    use std::os::unix::process::CommandExt;
+    let Ok(path) = std::ffi::CString::new(dir) else {
+        return ShareAccess::Unknown;
+    };
+    // Async-signal-safe: it also runs between `fork` and `exec` below.
+    let attempt = move || {
+        // SAFETY: `path` is a valid NUL-terminated string.
+        let fd = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_DIRECTORY | libc::O_RDONLY | libc::O_CLOEXEC,
+            )
+        };
+        if fd >= 0 {
+            // SAFETY: `fd` was just opened here and nothing else owns it.
+            unsafe { libc::close(fd) };
+            return 0;
+        }
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::EACCES) => 1,
+            _ => 2,
+        }
+    };
+    let verdict = match identity {
+        None => attempt(),
+        Some((uid, gid)) => {
+            let groups = groups_of(uid, gid);
+            // The child answers with its exit code and never reaches `exec`; the
+            // program name is only what `Command` requires.
+            let mut child = Command::new("true");
+            // SAFETY: only async-signal-safe calls, over memory allocated before the fork.
+            unsafe {
+                child.pre_exec(move || {
+                    let became = libc::setgroups(groups.len() as _, groups.as_ptr()) == 0
+                        && libc::setgid(gid) == 0
+                        && libc::setuid(uid) == 0;
+                    libc::_exit(if became { attempt() } else { 2 })
+                });
+            }
+            child.status().ok().and_then(|s| s.code()).unwrap_or(2)
+        }
+    };
+    match verdict {
+        0 => ShareAccess::Open,
+        1 => ShareAccess::Denied,
+        _ => ShareAccess::Unknown,
+    }
+}
+
+/// #1602: a shared volume whose `owner`/`mode` keep QEMU out is refused by name
+/// before anything is defined. The domain could never start, and QEMU would say
+/// so in a message about an `fsdev`. `access` is the caller's probe.
+fn refuse_unreachable_shares(
+    cfg: &VmConfig,
+    access: impl Fn(&str) -> ShareAccess,
+    qemu: (u32, u32),
+) -> delonix_model::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    for v in &cfg.volumes {
+        if access(&v.source) != ShareAccess::Denied {
+            continue;
+        }
+        let has = std::fs::metadata(&v.source)
+            .map(|m| format!(" ({}:{} mode {:04o})", m.uid(), m.gid(), m.mode() & 0o7777))
+            .unwrap_or_default();
+        let (uid, gid) = qemu;
+        return Err(Error::Command {
+            context: "vm",
+            message: format!(
+                "VM '{}': the shared volume '{}'{has} cannot be opened by QEMU, which runs as \
+                 {uid}:{gid} on this host, so the VM would not start — change the volume's \
+                 `owner`/`mode`, or grant that user access (`setfacl -m u:{uid}:rwx {}`)",
+                cfg.name, v.source, v.source
+            ),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// A bridged VM cannot publish ports: its relay (see [`port_forward`])
 /// connects to the guest's address, and the engine never learns a bridged
 /// guest's address — `domiflist` names no libvirt network for a host bridge, so
@@ -3722,6 +3862,21 @@ impl VmBackend for LibvirtBackend {
         refuse_bridged_forwards(cfg)?;
         let mac = mac_for(&scoped_vm_name(&vm_namespace_of(cfg), &cfg.name));
         let uri = libvirt_uri_for(cfg.net_mode.as_deref());
+        // #1602. Rootless, QEMU is this very user on both connections (the session
+        // daemon, or `rootless_dac_seclabel` on the system one). As root it is
+        // whatever libvirt says; with no answer there is nothing to measure.
+        if !cfg.volumes.is_empty() {
+            if is_rootless() {
+                // SAFETY: `getuid` and `getgid` take no arguments and have no preconditions.
+                let me = unsafe { (libc::getuid(), libc::getgid()) };
+                refuse_unreachable_shares(cfg, |dir| share_access(dir, None), me)?;
+            } else if let Some(qemu) = capture("virsh", &["-c", uri, "capabilities"])
+                .as_deref()
+                .and_then(qemu_dac_identity)
+            {
+                refuse_unreachable_shares(cfg, |dir| share_access(dir, Some(qemu)), qemu)?;
+            }
+        }
         // overlay as an absolute path (libvirtd may run in another cwd).
         let overlay_abs = std::fs::canonicalize(overlay)
             .map(|p| p.to_string_lossy().into_owned())
@@ -5951,6 +6106,83 @@ mod tests {
         assert_eq!(super::cpu_quota_micros(1), Some(200_000));
         assert_eq!(super::cpu_quota_micros(8), Some(900_000));
     }
+    /// #1602 — QEMU's identity comes from libvirt's DAC label, not from a guess.
+    #[test]
+    fn qemu_identity_is_the_dac_baselabel() {
+        let caps = "<capabilities><host>\n<secmodel>\n<model>apparmor</model>\n<doi>0</doi>\n\
+                    </secmodel>\n<secmodel>\n<model>dac</model>\n<doi>0</doi>\n\
+                    <baselabel type='kvm'>+64055:+109</baselabel>\n\
+                    <baselabel type='qemu'>+1:+2</baselabel>\n</secmodel>\n</host></capabilities>";
+        assert_eq!(super::qemu_dac_identity(caps), Some((64055, 109)));
+        assert_eq!(
+            super::qemu_dac_identity("<secmodel><model>apparmor</model></secmodel>"),
+            None
+        );
+        assert_eq!(super::qemu_dac_identity(""), None);
+    }
+
+    /// #1602 — only a measured denial refuses, and the message names both sides.
+    #[test]
+    fn a_share_qemu_cannot_open_is_refused_by_name() {
+        use super::ShareAccess::{Denied, Open, Unknown};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let source = dir.path().to_string_lossy().into_owned();
+        let mut cfg = test_vm_cfg("1G");
+        cfg.volumes = vec![VmVolume {
+            tag: "dados".into(),
+            source: source.clone(),
+            mount_path: "/mnt/dados".into(),
+            read_only: true,
+        }];
+        let qemu = (64055, 109);
+        assert!(super::refuse_unreachable_shares(&cfg, |_| Open, qemu).is_ok());
+        assert!(super::refuse_unreachable_shares(&cfg, |_| Unknown, qemu).is_ok());
+        let e = super::refuse_unreachable_shares(&cfg, |_| Denied, qemu)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(&source) && e.contains("64055:109"), "{e}");
+        assert!(e.contains("mode 0700"), "{e}");
+    }
+
+    /// #1602 — the probe itself. As root it takes another identity for real, which
+    /// is the reported case (`owner: 1000:1000`, `mode: "0770"`); without root that
+    /// identity cannot be taken, and the answer must be `Unknown`, not a refusal.
+    #[test]
+    fn the_share_probe_opens_with_the_given_identity() {
+        use super::{share_access, ShareAccess};
+        use std::os::unix::fs::{chown, PermissionsExt};
+        let base = tempfile::tempdir().unwrap();
+        let mode = |p: &std::path::Path, m| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        mode(base.path(), 0o755);
+        let data = base.path().join("_data");
+        std::fs::create_dir(&data).unwrap();
+        let path = data.to_str().unwrap();
+        assert_eq!(share_access(path, None), ShareAccess::Open);
+        assert_eq!(share_access("/no/such/dir", None), ShareAccess::Unknown);
+
+        // SAFETY: `geteuid` takes no arguments and has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(share_access(path, Some((0, 0))), ShareAccess::Unknown);
+            mode(&data, 0o000);
+            assert_eq!(share_access(path, None), ShareAccess::Denied);
+            mode(&data, 0o755);
+            return;
+        }
+        chown(&data, Some(1000), Some(1000)).unwrap();
+        mode(&data, 0o770);
+        assert_eq!(share_access(path, Some((64055, 109))), ShareAccess::Denied);
+        assert_eq!(share_access(path, Some((1000, 1000))), ShareAccess::Open);
+        assert_eq!(share_access(path, Some((64055, 1000))), ShareAccess::Open);
+        // A closed PARENT keeps QEMU out too, whatever the volume's own mode.
+        mode(&data, 0o777);
+        mode(base.path(), 0o700);
+        assert_eq!(share_access(path, Some((64055, 109))), ShareAccess::Denied);
+    }
+
     /// #1608 — on `qemu:///system` the CPU ceiling is stripped when (and only
     /// when) the host's slice has no `cpu` controller, so libvirt no longer
     /// refuses the whole domain. The probe that reads `machine.slice` is host
