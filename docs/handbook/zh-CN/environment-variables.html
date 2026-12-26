@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>术语表</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">参考</p>
-<h1 id="environment-variables-delonix_">环境变量（<code>DELONIX_*</code>）</h1>
+<div class="notice" role="note"><span>英文页面在翻译之后已有改动，本译文可能已经过时。 <a href="../en/environment-variables.html">阅读英文页面</a></span></div><h1 id="environment-variables-delonix_">环境变量（<code>DELONIX_*</code>）</h1>
 <p><strong>阅读前须知：</strong> 《克隆、构建与测试》里的<a href="build-and-test.html#isolating-the-engines-state">隔离引擎的状态</a>。</p>
 <p>这一页列出了引擎代码里出现的每一个 <code>DELONIX_*</code> 名字，说明它在哪里被读取、它改变了什么，以及你要不要设置它。它是一份参考资料：只读跟你现在在做的事情相关的那一节，不用读整页。读完之后，你就能隔离一次运行、打开你需要的诊断，并且在设置某个会降低安全边界的变量之前先认出它来。</p>
 <h2 id="how-to-read-this-page">如何阅读这一页<a class="hanchor" href="#how-to-read-this-page" aria-label="#">#</a></h2>
@@ -800,6 +800,13 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td></td>
 </tr>
 <tr>
+<td><code>DELONIX_VM_FREE_PAGE_REPORTING</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs:reports_free_pages</code></a></td>
+<td>libvirt 或 Cloud Hypervisor 的客户机是否在运行期间把已释放的内存页归还给宿主机。</td>
+<td><code>off</code> → 否；其他任何值 → 是。</td>
+<td>在创建或启动 VM 时生效。使用直通设备或 hugepages 时从不启用。需要客户机内核带有 <code>PAGE_REPORTING</code>。</td>
+</tr>
+<tr>
 <td><code>DELONIX_VM_MEM_OVERHEAD_PCT</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>硬性上限允许超出 guest 内存的余量。</td>
@@ -855,6 +862,13 @@ mkdir -p &quot;$DELONIX_ROOT&quot; &quot;$DELONIX_NET_RUNTIME_DIR&quot;
 <td>一个工作负载在没有声明任何限制时，可以拿走引擎预算的份额。</td>
 <td>百分比，接受范围 1–100；默认 <code>25</code>。超出范围 → 25。</td>
 <td>内存默认值至少是 64 MiB；CPU 默认值被限制在 0.25 到 1.0 核之间。</td>
+</tr>
+<tr>
+<td><code>DELONIX_DEFAULT_CPUS</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-linux/<wbr>src/<wbr>lib.<wbr>rs:default_cpus</code></a></td>
+<td>本节点上，未声明 CPU 上限的工作负载所得到的上限。</td>
+<td><code>elastic</code> → 引擎预算内的全部核，争用时按权重分配；其他任何值 → 按 <code>DELONIX_DEFAULT_PCT</code> 的规则。</td>
+<td>等同于给每个工作负载写 <code>--cpus elastic</code>。内存没有弹性形式：正在使用的内存无法收回。</td>
 </tr>
 <tr>
 <td><code>DELONIX_SWAP_MAX</code></td>

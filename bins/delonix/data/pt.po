@@ -5632,8 +5632,8 @@ msgstr "Nome do container (por omissão: `dlx-<id>`)"
 msgid "Container sysctl (`net.core.somaxconn=1024`). Repeatable"
 msgstr "Sysctl do container (`net.core.somaxconn=1024`). Repetível"
 
-msgid "CPU quota (number of cores, e.g. `0.5`, `2`). Default: the lesser of 1.0 and a quarter of the engine's budget"
-msgstr "Quota de CPU (número de cores, ex.: `0.5`, `2`). Por omissão: o menor entre 1.0 e um quarto do orçamento do motor"
+msgid "CPU quota (number of cores, e.g. `0.5`, `2`), or `elastic`: use every core the engine may use while they are free, and fall back to a share by weight under contention. Default: the lesser of 1.0 and a quarter of the engine's budget"
+msgstr "Quota de CPU (número de cores, ex.: `0.5`, `2`), ou `elastic`: usa todos os cores que o motor pode usar enquanto estiverem livres, e recua para uma parte por peso sob contenção. Por omissão: o menor entre 1.0 e um quarto do orçamento do motor"
 
 msgid "CPUs the container is pinned to (`cpuset.cpus`, e.g. `0-3`, `0,2`)"
 msgstr "CPUs a que o container fica preso (`cpuset.cpus`, ex.: `0-3`, `0,2`)"
@@ -5734,8 +5734,8 @@ msgstr "Rede: `private` (por omissão, em rootless) — a netns do próprio cont
 msgid "Cluster control-planes (default 1). More than 1 is HA: delonix provisions an HAProxy container as the stable endpoint (VIP) in front of them, with stacked etcd — no manual load balancer needed"
 msgstr "Control-planes do cluster (por omissão 1). Mais de 1 é HA: o delonix provisiona um container HAProxy como endpoint estável (VIP) à frente deles, com etcd empilhado — sem balanceador de carga manual"
 
-msgid "New CPU quota hot (number of cores, e.g. `0.5`, `2`)"
-msgstr "Nova quota de CPU a quente (número de cores, ex.: `0.5`, `2`)"
+msgid "New CPU quota hot (number of cores, e.g. `0.5`, `2`), or `elastic`"
+msgstr "Nova quota de CPU a quente (número de cores, ex.: `0.5`, `2`), ou `elastic`"
 
 msgid "New memory limit hot (`64M`, `2G`, `max`)"
 msgstr "Novo limite de memória a quente (`64M`, `2G`, `max`)"

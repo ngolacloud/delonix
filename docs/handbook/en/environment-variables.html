@@ -914,6 +914,13 @@ already exists until it is booted again.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>DELONIX_VM_FREE_PAGE_REPORTING</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs:reports_free_pages</code></a></td>
+<td>Whether a libvirt or Cloud Hypervisor guest hands the pages it freed back to the host while it runs.</td>
+<td><code>off</code> → no; anything else → yes.</td>
+<td>Applied when the VM is created or booted. Never with a passed-through device or hugepages. Needs a guest kernel with <code>PAGE_REPORTING</code>.</td>
+</tr>
+<tr>
 <td><code>DELONIX_VM_MEM_OVERHEAD_PCT</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>Margin above guest memory allowed by the hard limit.</td>
@@ -970,6 +977,13 @@ already exists until it is booted again.</p>
 <td>Share of the engine's budget one workload may take when it declares no limits.</td>
 <td>Percent, accepted range 1–100; default <code>25</code>. Out of range → 25.</td>
 <td>Memory default is at least 64 MiB; CPU default is clamped between 0.25 and 1.0 cores.</td>
+</tr>
+<tr>
+<td><code>DELONIX_DEFAULT_CPUS</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-linux/<wbr>src/<wbr>lib.<wbr>rs:default_cpus</code></a></td>
+<td>CPU ceiling of a workload that declares none, on this node.</td>
+<td><code>elastic</code> → every core of the engine's budget, shared by weight under contention; anything else → the rule of <code>DELONIX_DEFAULT_PCT</code>.</td>
+<td>The same as writing <code>--cpus elastic</code> on each of them. Memory has no elastic form: memory in use cannot be taken back.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SWAP_MAX</code></td>
