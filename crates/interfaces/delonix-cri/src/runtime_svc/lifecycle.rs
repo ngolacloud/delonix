@@ -600,6 +600,12 @@ struct ContainerRec {
     /// five separate gaps rather than one missing feature.
     #[serde(default)]
     volumes: Vec<String>,
+    /// `--device` specs, from `ContainerConfig.devices` and `CDI_devices`: how a
+    /// device plugin hands a pod its GPU. Like the mounts above, both fields were
+    /// received and read by nobody, so the pod ran without the card it had been
+    /// scheduled for and nothing said so.
+    #[serde(default)]
+    devices: Vec<String>,
     /// Path to a `localhostProfile` on the node. Stored as the PATH here (the
     /// CRI server reads it at start, on the host, where it resolves) and passed
     /// to the engine, which reads the content before entering the container.
@@ -1804,13 +1810,17 @@ pub fn create_container(
     // crate (it lives in the `-bin`), so a pod whose image sat outside
     // `allowedRegistries` was admitted here while the CLI refused the same run.
     // `cap_add` is the pod's REQUESTED additions (judged against baseline, if
-    // set); the host-namespace/seccomp/host-path checks need sandbox context this
+    // set) and `devices` the nodes it was given: the engine judges both again at
+    // start, and saying it here puts the refusal on the pod instead of in a crash
+    // loop. The host-namespace/seccomp/host-path checks need sandbox context this
     // create call does not carry and stay with the kubelet's Pod Security. An
     // unreadable policy fails the create CLOSED (ADR-0026, "fail-closed").
+    let devices = cri_device_specs(&cfg.devices, &cfg.cdi_devices)?;
     {
         use delonix_security::admission::{ContainerHardening, Request};
         let hardening = ContainerHardening {
             cap_add: &cap_add,
+            devices: &devices,
             ..Default::default()
         };
         let req = Request::container(&image, privileged, false).with_hardening(hardening);
@@ -1828,6 +1838,12 @@ pub fn create_container(
                 "refused by this node's runtime policy: {detail}"
             )));
         }
+    }
+    // Asked once the policy has admitted the request, so a refused one learns
+    // nothing about which nodes this host has.
+    for d in &devices {
+        rt.device_check(d)
+            .map_err(|e| Status::invalid_argument(format!("device {d}: {e}")))?;
     }
     // Node capability ceiling (`DELONIX_CRI_CAP_CEILING`) — enforced HERE, at
     // create, like the rest of the security context (AppArmor profile, the
@@ -2024,6 +2040,7 @@ pub fn create_container(
         seccomp_profile_path,
         mounts: cfg.mounts.iter().map(CriMount::from_cri).collect(),
         volumes,
+        devices,
         supplemental_groups: sc
             .map(|s| s.supplemental_groups.clone())
             .unwrap_or_default(),
@@ -2340,6 +2357,7 @@ fn start_run_opts(
             .collect();
     }
     o.volumes = rec.volumes.clone();
+    o.devices = rec.devices.clone();
     o.read_only = rec.readonly_rootfs;
     o.group_add = rec
         .supplemental_groups
@@ -3758,6 +3776,56 @@ fn cri_mount_specs(mounts: &[Mount]) -> Result<Vec<String>, Status> {
     Ok(out)
 }
 
+/// Translates the CRI's two device lists into the engine's `--device` specs.
+///
+/// What the engine cannot honour is REFUSED, never dropped: a pod that asked for
+/// a device and runs without it fails later, for a reason that looks like the
+/// workload's own.
+///
+/// The permissions are part of that. The engine binds the node whole, so it can
+/// give `rw` and cannot give less; a read-only request is refused rather than
+/// widened. An empty value is the CRI client's «default».
+///
+/// The third way a device can arrive, a `cdi.k8s.io/…` ANNOTATION, is not read:
+/// the kubelet has sent the `CDI_devices` field since 1.28.
+fn cri_device_specs(devices: &[Device], cdi: &[CdiDevice]) -> Result<Vec<String>, Status> {
+    let mut out = Vec::with_capacity(devices.len() + cdi.len());
+    for d in devices {
+        // An empty container path means «the same as on the host».
+        let cont = if d.container_path.is_empty() {
+            &d.host_path
+        } else {
+            &d.container_path
+        };
+        for (what, p) in [("host_path", &d.host_path), ("container_path", cont)] {
+            if !p.starts_with('/') || p.contains(':') {
+                return Err(Status::invalid_argument(format!(
+                    "device {what} {p:?} must be an absolute path without ':'"
+                )));
+            }
+        }
+        let (r, w) = (d.permissions.contains('r'), d.permissions.contains('w'));
+        if !(d.permissions.is_empty() || r && w) {
+            return Err(Status::invalid_argument(format!(
+                "device {}: permissions {:?} cannot be enforced; this runtime gives a device \
+                 read-write or not at all",
+                d.host_path, d.permissions
+            )));
+        }
+        out.push(format!("{}:{cont}", d.host_path));
+    }
+    for d in cdi {
+        if d.name.is_empty() || d.name.starts_with('/') {
+            return Err(Status::invalid_argument(format!(
+                "CDI device {:?}: expected vendor.com/class=name",
+                d.name
+            )));
+        }
+        out.push(d.name.clone());
+    }
+    Ok(out)
+}
+
 /// Translates the CRI's `PortMapping` list into `-p` specs, REFUSING any mapping
 /// this node cannot publish.
 ///
@@ -4701,6 +4769,96 @@ mod tests {
             }),
             sandbox_config: None,
         }
+    }
+
+    fn req_with_devices(devices: &[(&str, &str, &str)], cdi: &[&str]) -> CreateContainerRequest {
+        let mut req = req_with_caps(&[], false);
+        let cfg = req.config.as_mut().unwrap();
+        cfg.devices = devices
+            .iter()
+            .map(|(host, cont, perms)| Device {
+                host_path: host.to_string(),
+                container_path: cont.to_string(),
+                permissions: perms.to_string(),
+            })
+            .collect();
+        cfg.cdi_devices = cdi
+            .iter()
+            .map(|n| CdiDevice {
+                name: n.to_string(),
+            })
+            .collect();
+        req
+    }
+
+    /// The defect: the devices of a pod were received and read by nobody. Asserted
+    /// on the run the engine is asked for, which is where they went missing.
+    #[test]
+    fn the_devices_of_a_pod_reach_the_run() {
+        let t = tmp_base_with_sandbox();
+        let id = create_container(
+            t.path(),
+            RT,
+            req_with_devices(
+                &[("/dev/null", "/dev/card", "rw"), ("/dev/zero", "", "")],
+                &[],
+            ),
+            crate::CapCeiling::unlimited(),
+        )
+        .expect("a char device is something the engine can give")
+        .into_inner()
+        .container_id;
+        let rec: ContainerRec = read_rec(&ct_dir(t.path()), &id).unwrap();
+        let o = start_run_opts(
+            &rec,
+            None,
+            crate::CapCeiling::unlimited(),
+            &id,
+            Vec::new(),
+            RT,
+        );
+        assert_eq!(o.devices, ["/dev/null:/dev/card", "/dev/zero:/dev/zero"]);
+    }
+
+    /// What cannot be honoured fails the CREATE, naming the device, and leaves no
+    /// container behind.
+    #[test]
+    fn a_device_the_engine_cannot_give_fails_the_create() {
+        type Case<'a> = (&'a [(&'a str, &'a str, &'a str)], &'a [&'a str], &'a str);
+        let cases: [Case; 5] = [
+            (&[("/dev/no-such-gpu", "", "rw")], &[], "/dev/no-such-gpu"),
+            (&[("/dev/null", "", "r")], &[], "cannot be enforced"),
+            (&[("/dev/null", "/dev/a:b", "rw")], &[], "container_path"),
+            (&[], &["example.invalid/gpu=0"], "example.invalid/gpu=0"),
+            (&[], &["/dev/null"], "vendor.com/class=name"),
+        ];
+        for (devices, cdi, why) in cases {
+            let t = tmp_base_with_sandbox();
+            let e = create_container(
+                t.path(),
+                RT,
+                req_with_devices(devices, cdi),
+                crate::CapCeiling::unlimited(),
+            )
+            .expect_err(why);
+            assert_eq!(e.code(), tonic::Code::InvalidArgument, "{why}");
+            assert!(e.message().contains(why), "{why}: {}", e.message());
+            assert_eq!(
+                std::fs::read_dir(ct_dir(t.path())).map_or(0, |d| d.count()),
+                0,
+                "{why}"
+            );
+        }
+    }
+
+    /// CDI names pass through untouched: the engine resolves them at start, with
+    /// the mounts and environment their spec carries.
+    #[test]
+    fn a_cdi_name_becomes_the_device_spec_as_it_is() {
+        let cdi = [CdiDevice {
+            name: "nvidia.com/gpu=0".into(),
+        }];
+        assert_eq!(cri_device_specs(&[], &cdi).unwrap(), ["nvidia.com/gpu=0"]);
     }
 
     fn tmp_base() -> tempfile::TempDir {

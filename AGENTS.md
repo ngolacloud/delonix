@@ -10953,6 +10953,10 @@ corpus rather than over one example:
   name). Before that the finding is `DLX-FIN-007`, which is `Class::Load` and gates nothing.
 - **A reset splits the window.** Rates are computed only inside a segment with no counter reset,
   and the claim is the longest clean segment; `DLX-FIN-009` says so.
+- **Except `DLX-FIN-006`, whose window is the quiet stretch the ledger ENDS with**
+  (`WorkloadWindow::idle_stretch`, 2026-12-26). The longest stretch sizes a ceiling; it cannot say
+  whether a workload is idle NOW, and since F5c that verdict stops things. Unmeasured is never
+  quiet: a GPU that cannot be read keeps its workload awake.
 
 Two traps that only the building found, both now fixtures:
 

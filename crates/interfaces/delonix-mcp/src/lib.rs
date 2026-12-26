@@ -852,7 +852,9 @@ impl DelonixMcp {
                        reads the ledger and the live knob values; applies NOTHING. A finding never \
                        claims a window longer than its evidence, and one with class LOAD gates \
                        nothing. An empty `plan` on an unmetered node means no evidence, not \
-                       nothing to do: check finops.usage's `metering`. Read-only.",
+                       nothing to do: check finops.usage's `metering`. `kept_awake` names what \
+                       looks idle and is left alone, with the reason: a stale ledger, an \
+                       accelerator at work or unreadable, a connected client. Read-only.",
         annotations(read_only_hint = true)
     )]
     fn finops_recommend(&self) -> String {

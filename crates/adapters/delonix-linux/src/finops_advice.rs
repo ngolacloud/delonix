@@ -49,6 +49,11 @@ pub const UNDER_ALLOC_RATIO: f64 = 0.9;
 /// Sustained consumption below one hundredth of a core is idle, not small.
 pub const IDLE_CORES: f64 = 0.01;
 
+/// The newest sample may be this old before an idle verdict stops being about
+/// now. Without it, a meter that died yesterday leaves a ledger that says
+/// «idle» for good, and an automatic pass would believe it.
+pub const MAX_LEDGER_AGE_SECONDS: u64 = 900;
+
 /// What a recommended ceiling adds to the evidence. A ceiling set AT the
 /// observed peak is a ceiling that the next peak breaks.
 pub const HEADROOM: f64 = 1.3;
@@ -68,8 +73,91 @@ pub struct WorkloadWindow {
     /// Running right now. A stopped workload with no samples is not a gap in
     /// the metering; a running one is.
     pub running: bool,
+    /// It holds a GPU or another accelerator, so CPU time alone cannot say it
+    /// is idle.
+    pub accelerator: bool,
     /// The ledger, oldest first.
     pub samples: Vec<Sample>,
+}
+
+/// The quiet stretch a ledger ENDS with.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IdleStretch {
+    pub seconds: u64,
+    pub intervals: usize,
+    /// The busiest interval inside it, in cores.
+    pub cores_max: f64,
+}
+
+impl IdleStretch {
+    /// Long enough to act on: the same bar every other verdict has to clear.
+    pub fn earns_a_verdict(&self) -> bool {
+        self.seconds >= MIN_WINDOW_SECONDS && self.intervals >= MIN_INTERVALS
+    }
+}
+
+impl WorkloadWindow {
+    /// How long this workload has been idle, counted back from its newest
+    /// sample and never across a restart.
+    ///
+    /// Not [`derive`]'s window, which is the LONGEST clean stretch: right for
+    /// sizing a ceiling, wrong for «is it idle now». A workload woken a minute
+    /// ago still has the idle hour that put it to sleep as its longest stretch,
+    /// and would be stopped again at the next pass.
+    pub fn idle_stretch(&self) -> IdleStretch {
+        self.quiet_stretch(self.accelerator)
+    }
+
+    /// The same, judging the CPU alone when `accelerator` is `false`.
+    fn quiet_stretch(&self, accelerator: bool) -> IdleStretch {
+        // An accelerator that was not read is not quiet.
+        let quiet = |s: &Sample| !accelerator || s.accelerator_busy == Some(false);
+        let mut out = IdleStretch::default();
+        let segs = segments(&self.samples);
+        let Some(last) = segs.last() else {
+            return out;
+        };
+        for pair in last.windows(2).rev() {
+            let dt = pair[1].at_unix.saturating_sub(pair[0].at_unix);
+            if dt == 0 {
+                continue;
+            }
+            let Some(rate) = pair[1].core_seconds_since(&pair[0]).map(|c| c / dt as f64) else {
+                break;
+            };
+            if rate > IDLE_CORES || !quiet(&pair[0]) || !quiet(&pair[1]) {
+                break;
+            }
+            out.seconds += dt;
+            out.intervals += 1;
+            out.cores_max = out.cores_max.max(rate);
+        }
+        out
+    }
+
+    /// Quiet on the CPU for long enough, and kept from being called idle by its
+    /// accelerator alone. For saying so to the operator.
+    pub fn only_the_accelerator_keeps_it_awake(&self) -> bool {
+        self.accelerator
+            && self.quiet_stretch(false).earns_a_verdict()
+            && !self.idle_stretch().earns_a_verdict()
+    }
+
+    /// The most recent evidence shows work, on the CPU or on the accelerator.
+    pub fn working_now(&self) -> bool {
+        latest_rate(&self.samples).is_some_and(|cores| cores > IDLE_CORES)
+            || self
+                .samples
+                .last()
+                .is_some_and(|s| s.accelerator_busy == Some(true))
+    }
+
+    /// The newest sample is too old to say anything about `now`.
+    pub fn is_stale(&self, now_unix: u64) -> bool {
+        self.samples
+            .last()
+            .is_some_and(|s| now_unix.saturating_sub(s.at_unix) > MAX_LEDGER_AGE_SECONDS)
+    }
 }
 
 /// What the samples add up to, computed once and shared by every rule.
@@ -321,7 +409,8 @@ pub fn advise_one(w: &WorkloadWindow) -> Vec<Advice> {
         return sorted(out);
     };
 
-    if p95_cores <= IDLE_CORES && max_cores <= IDLE_CORES {
+    let idle = w.idle_stretch();
+    if idle.earns_a_verdict() {
         out.push(Advice {
             id: "DLX-FIN-006",
             subject: "cpu",
@@ -331,8 +420,8 @@ pub fn advise_one(w: &WorkloadWindow) -> Vec<Advice> {
                 "{name} used at most {max} of a core over {window}: it is idle, not small",
                 &[
                     name(),
-                    ("max", cores(max_cores)),
-                    ("window", window_label(d.window_seconds)),
+                    ("max", cores(idle.cores_max)),
+                    ("window", window_label(idle.seconds)),
                 ],
             ),
             // It IS built now (F5a/F5b/F5c), so the action names the verb
@@ -554,6 +643,7 @@ pub fn collect(
             declared_cpus: c.cpus.trim().parse::<f64>().ok().filter(|v| *v > 0.0),
             declared_memory: crate::try_mem_bytes(c.memory_max.trim()).filter(|v| *v > 0),
             running: c.pid.is_some(),
+            accelerator: !crate::accelerator::held_by(c).is_empty(),
             samples: crate::finops::read(state_root, &c.id),
         })
         .collect()
@@ -573,6 +663,7 @@ mod tests {
             memory_bytes: Some(mem),
             io_read_bytes: None,
             io_write_bytes: None,
+            accelerator_busy: None,
         }
     }
 
