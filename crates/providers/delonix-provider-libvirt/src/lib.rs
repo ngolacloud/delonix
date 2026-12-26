@@ -1518,6 +1518,57 @@ fn strip_cgroup_tuning(xml: &str) -> String {
     out.replace("  <cputune>\n  </cputune>\n", "")
 }
 
+/// The domain XML without ONLY the `<cputune>` CPU ceiling
+/// (`<global_period>`/`<global_quota>`, and the pre-fix per-thread
+/// `<period>`/`<quota>`). Unlike [`strip_cgroup_tuning`] it keeps the
+/// `<memtune>` memory hard limit — that uses its own `memory` controller, which
+/// can be present when `cpu` is not — and keeps `<vcpupin>` affinity (applied
+/// through `sched_setaffinity`, no cgroup required). For #1608, where the `cpu`
+/// controller is absent but the rest is still enforceable. Pure.
+fn strip_cpu_quota(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    for line in xml.split_inclusive('\n') {
+        let t = line.trim();
+        if t.starts_with("<period>")
+            || t.starts_with("<quota>")
+            || t.starts_with("<global_period>")
+            || t.starts_with("<global_quota>")
+        {
+            continue;
+        }
+        out.push_str(line);
+    }
+    // A `<cputune>` left with nothing inside is not valid to define.
+    out.replace("  <cputune>\n  </cputune>\n", "")
+}
+
+/// Whether a `cgroup.controllers`/`cgroup.subtree_control` list grants `cpu`.
+fn controllers_list_has_cpu(text: &str) -> bool {
+    text.split_whitespace().any(|c| c == "cpu")
+}
+
+/// Whether `qemu:///system`'s cgroup slice (`machine.slice`) can hand the `cpu`
+/// controller to a domain this host defines.
+///
+/// #1608: libvirt applies `<global_quota>` through the `cpu` cgroup controller
+/// and REFUSES the whole domain («cgroup cpu is required for scheduler tuning»)
+/// when the slice does not hand it down. Reads `machine.slice`'s own
+/// `cgroup.controllers`; when it does not exist yet, the parent's
+/// `cgroup.subtree_control` (the set `machine.slice` WILL inherit); finally the
+/// cgroup2 root. When nothing is readable (cgroup v1, masked) it assumes present
+/// and lets the ceiling stand — this probe only ever REMOVES a ceiling libvirt
+/// would reject, it never invents a new refusal.
+fn machine_slice_has_cpu() -> bool {
+    let read = |p: &str| std::fs::read_to_string(p).ok();
+    match read("/sys/fs/cgroup/machine.slice/cgroup.controllers")
+        .or_else(|| read("/sys/fs/cgroup/cgroup.subtree_control"))
+        .or_else(|| read("/sys/fs/cgroup/cgroup.controllers"))
+    {
+        Some(t) => controllers_list_has_cpu(&t),
+        None => true,
+    }
+}
+
 /// Generates the libvirt (KVM) domain XML. **Pure function** — tested without a daemon.
 ///
 /// Covers: vCPUs (+ pinning via `<cputune>`), memory (+ hugepages via
@@ -3663,6 +3714,24 @@ impl VmBackend for LibvirtBackend {
                 );
                 xml = bare;
             }
+        } else if !machine_slice_has_cpu() {
+            // #1608: on `qemu:///system` libvirt applies `<global_quota>` through
+            // the `cpu` cgroup controller and REFUSES the whole domain («cgroup
+            // cpu is required for scheduler tuning») when the slice it places the
+            // domain in (`machine.slice`) does not hand it down. The session
+            // branch above infers "no controller" from the URI; this PROBES the
+            // controller, the case that inference misses (a rootless engine on a
+            // reachable-IP net mode, or a system host with no `cpu` delegation).
+            // Strip ONLY the CPU ceiling — the `<memtune>` memory limit has its
+            // own controller — so the VM still starts instead of being refused.
+            let bare = strip_cpu_quota(&xml);
+            if bare != xml {
+                tracing::warn!(
+                    vm = %cfg.name,
+                    "host cgroup has no usable `cpu` controller — this VM runs without its CPU ceiling (set DELONIX_VM_CPU_QUOTA_CORES=off to silence this, or delegate `cpu` to the libvirt slice to enforce it)"
+                );
+                xml = bare;
+            }
         }
         // On `qemu:///system` the QEMU process runs as the `libvirt-qemu` user,
         // which cannot read the overlay under a 0700 `$HOME`: see
@@ -5745,6 +5814,57 @@ mod tests {
         // quota = (vcpus + 1) cores
         assert_eq!(super::cpu_quota_micros(1), Some(200_000));
         assert_eq!(super::cpu_quota_micros(8), Some(900_000));
+    }
+    /// #1608 — on `qemu:///system` the CPU ceiling is stripped when (and only
+    /// when) the host's slice has no `cpu` controller, so libvirt no longer
+    /// refuses the whole domain. The probe that reads `machine.slice` is host
+    /// state; its decision core and the strip it drives are the pure parts, and
+    /// these are what this pins.
+    #[test]
+    fn cpu_ceiling_is_dropped_only_when_the_cpu_controller_is_absent() {
+        // The probe's decision, on the exact controller lists #1608 measured:
+        // a delegated slice grants `cpu`, a bare one does not.
+        assert!(super::controllers_list_has_cpu("cpu memory pids"));
+        assert!(super::controllers_list_has_cpu("memory cpu pids"));
+        assert!(!super::controllers_list_has_cpu("memory pids"));
+        assert!(!super::controllers_list_has_cpu(""));
+
+        // The strip it drives: the CPU ceiling goes, the memory hard limit and
+        // the CPU pinning stay, and a `<cputune>` left empty is removed (libvirt
+        // refuses to define an empty one).
+        let with = "  <memtune>\n    <hard_limit unit='KiB'>2048</hard_limit>\n  </memtune>\n  \
+                    <cputune>\n    <global_period>100000</global_period>\n    \
+                    <global_quota>300000</global_quota>\n    \
+                    <vcpupin vcpu='0' cpuset='0-3'/>\n  </cputune>\n";
+        let bare = super::strip_cpu_quota(with);
+        assert!(!bare.contains("global_quota"), "quota must be gone: {bare}");
+        assert!(
+            !bare.contains("global_period"),
+            "period must be gone: {bare}"
+        );
+        assert!(
+            bare.contains("<hard_limit unit='KiB'>2048</hard_limit>"),
+            "memory hard limit must stay (its own controller): {bare}"
+        );
+        assert!(
+            bare.contains("<vcpupin vcpu='0' cpuset='0-3'/>"),
+            "CPU pinning must stay (sched_setaffinity, no cgroup): {bare}"
+        );
+
+        // Quota-only `<cputune>` → the whole block is removed.
+        let only = "  <cputune>\n    <global_period>100000</global_period>\n    \
+                    <global_quota>300000</global_quota>\n  </cputune>\n";
+        assert_eq!(
+            super::strip_cpu_quota(only),
+            "",
+            "empty <cputune> must be dropped"
+        );
+
+        // Also removes the pre-fix per-thread spelling a domain from an older
+        // delonix still carries.
+        let old =
+            "  <cputune>\n    <period>100000</period>\n    <quota>50000</quota>\n  </cputune>\n";
+        assert_eq!(super::strip_cpu_quota(old), "");
     }
     /// REGRESSION: the per-disk I/O ceiling for VMs — the last resource a guest
     /// could exhaust on the host after CPU and memory were capped.
