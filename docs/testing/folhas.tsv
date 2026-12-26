@@ -219,6 +219,7 @@ cli	oci-runtime kill	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-
 cli	oci-runtime start	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
 cli	oci-runtime state	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
 cli	plan	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	pod activate	B	driven live in a disposable rootless systemd host (2026-12-26): two ports hit at once on a sleeping two-port pod answered 200 in 2.1s and 2.2s; the same with the network holder killed, 2.3s; short of memory it put an idle 300 MB pod to sleep and answered, and with nobody idle it exited 1 at the deadline; uninstall and rm gave the ports back. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
 cli	pod attach	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	pod cp	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	pod create	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)

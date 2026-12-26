@@ -451,7 +451,7 @@ def code_only(text: str) -> str:
 # not appear here. A cmd module missing from this map fails `cli_destination_map`.
 CLI_DESTINATION = {
     # delonix-compute
-    "container": "delonix-compute", "pod": "delonix-compute", "workload": "delonix-compute",
+    "container": "delonix-compute", "pod": "delonix-compute", "hibernate": "delonix-compute", "workload": "delonix-compute",
     "vm": "delonix-compute", "vmspec": "delonix-compute", "system_container": "delonix-compute",
     "oci_runtime": "delonix-compute", "application": "delonix-compute", "job": "delonix-compute",
     # `appliance` (ADR-0144) produces a plain VM and holds no table of products: the

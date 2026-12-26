@@ -1209,7 +1209,7 @@ fn dir_size(p: &std::path::Path) -> u64 {
     delonix_volume::measure(p).bytes
 }
 
-fn human(b: u64) -> String {
+pub(crate) fn human(b: u64) -> String {
     const U: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     if b < 1024 {
         return format!("{b} B");
@@ -1605,9 +1605,12 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
     // knob plan: squeezing a cgroup that is about to disappear is work for
     // nothing, and it would leave a claim file behind on a workload the next
     // pass can no longer see.
-    let hibernations = finops_reclaim::plan_hibernation(&candidates);
-    let sleeping: std::collections::BTreeSet<&str> =
-        hibernations.iter().map(|h| h.id.as_str()).collect();
+    let hibernations =
+        finops_reclaim::plan_hibernation(&candidates, &finops_reclaim::armed_pods(&running));
+    let sleeping: std::collections::BTreeSet<&str> = hibernations
+        .iter()
+        .flat_map(|h| h.members.iter().map(|(id, _)| id.as_str()))
+        .collect();
     let knob_candidates: Vec<finops_reclaim::Candidate> = candidates
         .iter()
         .filter(|c| !sleeping.contains(c.workload.id.as_str()))
@@ -1653,29 +1656,12 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
             slept.push((h, false));
             continue;
         }
-        // Through the engine's own stop, with the workload's OWN grace period:
-        // a hibernation is not a reason to kill a workload sooner than its
-        // operator said it may take to shut down. `stop_container` and not
-        // `cmd_stop` because this command may be printing a JSON document.
-        let grace = running
-            .iter()
-            .find(|c| c.id == h.id)
-            .and_then(|c| c.stop_timeout)
-            .unwrap_or(10);
-        match super::container::stop_container(&store, &h.id, grace) {
-            Ok(_) => {
-                // The stop is an event, and the activation is another
-                // (ADR-0129 F5c): two kinds of line in the same log, so an
-                // operator reading it afterwards can see a workload sleep and
-                // wake instead of inferring it from a gap.
-                delonix_node::events::emit(
-                    &root,
-                    "finops",
-                    "hibernate",
-                    &h.id,
-                    &h.name,
-                    Some(&h.reason),
-                );
+        // One at a time against a socket that is waking something right now.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let stopped = super::hibernate::NodeLock::acquire(deadline)
+            .and_then(|lock| super::hibernate::sleep(&lock, &store, h));
+        match stopped {
+            Ok(()) => {
                 slept.push((h, true));
             }
             Err(e) => {
@@ -1722,7 +1708,9 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
             // that cannot kill anything, and a stop is a different kind of act.
             // An agent reading `actions` must not find a stop among them.
             "hibernations": slept.iter().map(|(h, ok)| serde_json::json!({
-                "action": "hibernate", "id": h.id, "name": h.name,
+                "action": "hibernate", "kind": if h.is_pod { "pod" } else { "container" },
+                "id": h.id, "name": h.name,
+                "members": h.members.iter().map(|(id, _)| id).collect::<Vec<_>>(),
                 "public": h.public, "gives_back_bytes": h.gives_back,
                 "reason": h.reason, "applied": ok,
             })).collect::<Vec<_>>(),
@@ -1772,6 +1760,9 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
                     }
                     finops_reclaim::KeptAwake::ConnectionsUnread => {
                         super::po::t("idle over the window, but its connections cannot be read")
+                    }
+                    finops_reclaim::KeptAwake::PodMember => {
+                        super::po::t("idle over the window, but another member of its pod is not")
                     }
                 }
             } else if c.idle_over_the_window {
@@ -1841,7 +1832,14 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
             super::po::tf(
                 "{name}: stop it, {amount} back, woken by {public}",
                 &[
-                    ("name", &h.name),
+                    (
+                        "name",
+                        &if h.is_pod {
+                            format!("pod/{}", h.name)
+                        } else {
+                            h.name.clone()
+                        }
+                    ),
                     ("amount", &human(h.gives_back)),
                     ("public", &h.public)
                 ]
