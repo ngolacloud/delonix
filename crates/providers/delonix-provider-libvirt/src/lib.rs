@@ -1569,6 +1569,58 @@ fn machine_slice_has_cpu() -> bool {
     }
 }
 
+/// Whether libvirt refused to start a domain because IT has no `cpu` cgroup
+/// controller («cgroup cpu is required for scheduler tuning»). **Pure**.
+///
+/// Matched on the two words the sentence is about and not on the sentence: it is
+/// written by the daemon, in the daemon's own locale, which `LC_ALL=C` on our
+/// `virsh` does not change.
+fn refused_for_lack_of_cpu_controller(stderr: &str) -> bool {
+    let words: Vec<String> = stderr
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    ["cgroup", "cpu"]
+        .iter()
+        .all(|w| words.iter().any(|have| have == w))
+}
+
+/// Takes the CPU ceiling out of a domain that is already defined, keeping
+/// everything else about it. `false` when it had none: nothing was changed.
+///
+/// Edits libvirt's own copy (`dumpxml`), which carries the domain's UUID: ours
+/// has none, and defining it again under a name in use is refused.
+fn redefine_without_cpu_quota(uri: &str, name: &str, vmdir: &Path) -> Result<bool> {
+    let Some(current) = capture(
+        "virsh",
+        &[
+            "-c",
+            uri,
+            "dumpxml",
+            "--inactive",
+            "--security-info",
+            "--",
+            name,
+        ],
+    ) else {
+        return Ok(false);
+    };
+    let bare = strip_cpu_quota(&current);
+    if bare == current {
+        return Ok(false);
+    }
+    let file = vmdir.join(format!("{name}.no-cpu-ceiling.xml"));
+    // 0600: `--security-info` includes the VNC password, when there is one.
+    let done = delonix_host::write_atomic_mode(&file, bare.as_bytes(), Some(0o600))
+        .map_err(|e| Error::Command {
+            context: "vm",
+            message: format!("{}: {e}", file.display()),
+        })
+        .and_then(|()| run_quiet("virsh", &["-c", uri, "define", &file.to_string_lossy()]));
+    let _ = std::fs::remove_file(&file);
+    done.map(|()| true)
+}
+
 /// Generates the libvirt (KVM) domain XML. **Pure function** — tested without a daemon.
 ///
 /// Covers: vCPUs (+ pinning via `<cputune>`), memory (+ hugepages via
@@ -3806,15 +3858,49 @@ impl VmBackend for LibvirtBackend {
             }
         }
         on(CreateStage::Start);
-        let out = stable_cmd("virsh")
-            .args(["-c", uri, "start", "--", &cfg.name])
-            .output()
-            .map_err(|e| {
-                delonix_model::Error::from(Error::Command {
-                    context: "libvirt",
-                    message: format!("virsh start: {e}"),
+        let start = || {
+            stable_cmd("virsh")
+                .args(["-c", uri, "start", "--", &cfg.name])
+                .output()
+                .map_err(|e| {
+                    delonix_model::Error::from(Error::Command {
+                        context: "libvirt",
+                        message: format!("virsh start: {e}"),
+                    })
                 })
-            })?;
+        };
+        let mut out = start()?;
+        // #1608, the half `machine_slice_has_cpu` cannot see: the kernel hands the
+        // controller down and libvirt does not use it (`cgroup_controllers` in
+        // `qemu.conf`, readable only by root). Its refusal is the one reliable
+        // answer, so it is taken once: same domain, no CPU ceiling.
+        if !out.status.success()
+            && refused_for_lack_of_cpu_controller(&String::from_utf8_lossy(&out.stderr))
+        {
+            match redefine_without_cpu_quota(uri, &cfg.name, vmdir) {
+                Ok(true) => {
+                    let again = start()?;
+                    if again.status.success() {
+                        tracing::warn!(
+                            vm = %cfg.name,
+                            "libvirt has no usable `cpu` cgroup controller — this VM runs without its CPU ceiling (set DELONIX_VM_CPU_QUOTA_CORES=off to silence this, or add `cpu` to `cgroup_controllers` in /etc/libvirt/qemu.conf to enforce it)"
+                        );
+                        // The rendered copy is what a later redefinition reads.
+                        delonix_host::write_atomic_mode(
+                            &xml_path,
+                            strip_cpu_quota(&xml).as_bytes(),
+                            None,
+                        )?;
+                    }
+                    out = again;
+                }
+                Ok(false) => {}
+                Err(e) => tracing::warn!(
+                    vm = %cfg.name, error = %e,
+                    "could not redefine the domain without its CPU ceiling"
+                ),
+            }
+        }
         // 'start' fails if it is already running — we tolerate that (auto-heal).
         if !out.status.success() && !self.is_running_uri(uri, &cfg.name) {
             port_forward::stop(vmdir, &cfg.name);
@@ -5866,6 +5952,27 @@ mod tests {
             "  <cputune>\n    <period>100000</period>\n    <quota>50000</quota>\n  </cputune>\n";
         assert_eq!(super::strip_cpu_quota(old), "");
     }
+
+    /// #1608 — only libvirt's refusal over the `cpu` controller drops the ceiling;
+    /// any other failure to start keeps it, and is reported as it came.
+    #[test]
+    fn only_the_cpu_controller_refusal_drops_the_ceiling() {
+        let refused = super::refused_for_lack_of_cpu_controller;
+        // Verbatim from libvirt 11.3 with `cpu` out of `cgroup_controllers`.
+        assert!(refused(
+            "error: Failed to start domain 'a2'\nerror: unsupported configuration: \
+             cgroup cpu is required for scheduler tuning\n"
+        ));
+        for other in [
+            "error: Failed to start domain 'a'\nerror: Cannot access storage file '/x'",
+            "error: cgroup cpuset controller is not mounted",
+            "error: unsupported configuration: CPU mode 'host-passthrough' is not supported",
+            "",
+        ] {
+            assert!(!refused(other), "{other}");
+        }
+    }
+
     /// REGRESSION: the per-disk I/O ceiling for VMs — the last resource a guest
     /// could exhaust on the host after CPU and memory were capped.
     /// Opt-in on purpose: turning on disk throttling for VMs that already exist
