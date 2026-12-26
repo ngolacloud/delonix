@@ -1460,6 +1460,7 @@ fn vm_usage_row(reads: &dyn EngineReads, vm: &delonix_compute::Vm) -> serde_json
         "namespace": vm.namespace,
         "backend": vm.backend,
         "status": format!("{:?}", vm.status),
+        "suspended": vm.is_suspended(),
         "configured": { "vcpus": vm.vcpus, "memory": vm.memory },
     });
     if vm.pid.is_none() && vm.status == delonix_model::records::Status::Running {

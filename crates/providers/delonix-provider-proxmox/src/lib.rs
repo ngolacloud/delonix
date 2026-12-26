@@ -7763,6 +7763,7 @@ pub fn network_capability_report(configured: bool) -> delonix_compute::capabilit
             | C::VmRestart
             | C::VmPause
             | C::VmResume
+            | C::VmSuspend
             | C::VmResumeSameIdentity
             | C::VmClone
             | C::VmTemplate
@@ -7918,6 +7919,7 @@ pub fn capability_report(configured: bool) -> delonix_compute::capability::Provi
             C::VmResume => S::Supported {
                 evidence: "live:crates/providers/delonix-provider-proxmox/tests/live.rs::power_operations_round_trip_through_the_node",
             },
+            C::VmSuspend => S::NotImplemented,
             C::VmResumeSameIdentity => S::Supported {
                 evidence: "live:crates/providers/delonix-provider-proxmox/tests/live.rs::create_start_and_destroy_against_a_real_node",
             },

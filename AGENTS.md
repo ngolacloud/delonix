@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (134 sections)
+## Index (135 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -144,6 +144,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [`finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)](#finops-on-the-mcp-what-the-agent-is-told-and-what-it-is-not-allowed-to-do-adr-0129-f4-2026-12-13)
 - [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
 - [A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)](#a-ledger-beats-a-probe-for-anything-that-is-absent-most-of-the-time-adr-0129-f5b-2026-12-14)
+- [A suspended VM is stopped and not finished (ADR-0151, 2026-12-26)](#a-suspended-vm-is-stopped-and-not-finished-adr-0151-2026-12-26)
 - [A pod sleeps whole, and three things only a live run showed (ADR-0150, 2026-12-26)](#a-pod-sleeps-whole-and-three-things-only-a-live-run-showed-adr-0150-2026-12-26)
 - [When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)](#when-a-promise-stops-being-true-every-copy-of-it-is-a-defect-adr-0129-f5c-2026-12-14)
 - [The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)](#the-mcp-withholds-a-records-values-and-a-record-keeps-more-than-one-copy-adr-0128-2026-12-13)
@@ -11133,6 +11134,21 @@ nothing re-derives the swap at start.
   information: a dash means this workload will NOT be stopped when it goes idle. Both ports also
   appear in `container port`, as a second line for the same container port — both are true, and
   they are true at different times.
+
+## A suspended VM is stopped and not finished (ADR-0151, 2026-12-26)
+
+`vm suspend` is libvirt's managed save; `vm start` continues it through `VmBackend::wake`, never
+`boot`. The record says `Stopped` plus `suspended_unix`, and libvirt is asked which of the two it is.
+
+- **`Stopped` is not enough to touch a VM.** Its disk belongs to a guest that is coming back. A new
+  verb that changes, copies or removes a stopped VM's disk calls `refuse_suspended` first, and a sweep
+  filters on `is_suspended`.
+- **`vm stop` on a suspended VM must stay a no-op.** The boot unit's `ExecStop` runs it on every host
+  shutdown, and a real stop undefines the domain with `--managed-save`.
+- **A wake keeps the boot's `dhcp_lease_floor`.** The guest does not ask for its lease again, so a
+  new floor would reject its own address.
+- **A capability is a `match` in eight crates.** `grep -rl VmResumeSameIdentity crates` before the
+  first build, or each one fails in turn.
 
 ## A pod sleeps whole, and three things only a live run showed (ADR-0150, 2026-12-26)
 

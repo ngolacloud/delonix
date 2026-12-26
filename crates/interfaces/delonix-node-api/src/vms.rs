@@ -272,7 +272,12 @@ pub fn message(vms: &dyn VmPort, vm: &delonix_compute::Vm) -> VirtualMachine {
             r#type: "Ready".into(),
             status: ConditionStatus::False as i32,
             reason: format!("{phase:?}"),
-            message: format!("the guest is not running ({})", vm.status),
+            message: if vm.is_suspended() {
+                "the guest is suspended: its memory is on disk and the next start continues it"
+                    .into()
+            } else {
+                format!("the guest is not running ({})", vm.status)
+            },
             last_transition_time: None,
         },
     }];

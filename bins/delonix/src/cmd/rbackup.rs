@@ -536,6 +536,7 @@ fn vm_record_for_this_node(
     rec.tap = String::new();
     rec.ip = None;
     rec.started_unix = None;
+    rec.suspended_unix = None;
     rec.status = delonix_model::records::Status::Stopped;
     Ok(rec)
 }
@@ -894,6 +895,11 @@ fn write_vm_archive(
             &[("name", &vm.name), ("path", &vm.overlay)],
         )));
     }
+
+    delonix_compute::vm::refuse_suspended(
+        vm,
+        "a copy of its disk would miss what its memory holds",
+    )?;
 
     // A running guest has writes in flight, so copying its disk from under it
     // captures a torn filesystem. Rather than refuse — a VM that has to be
@@ -1987,6 +1993,12 @@ fn restore_vm(unpacked: &Path, meta: &Meta, root: &Path) -> Result<()> {
                 &[("name", &rec.name)],
             )));
         }
+        // By what the hypervisor holds now, not by the record: its saved memory
+        // would be continued on top of the disk this puts in place.
+        delonix_compute::vm::refuse_suspended(
+            &delonix_vm::status(root, &super::vm::vm_ref(&live))?,
+            "its saved memory belongs to the disk it has now",
+        )?;
     }
     if let Some(base) = &meta.vm_base_disk {
         if !Path::new(base).is_file() {

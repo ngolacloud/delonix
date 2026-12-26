@@ -2449,6 +2449,18 @@ msgstr "Suspende os vCPUs de uma VM a correr — a memória do convidado fica in
 msgid "Suspend a running VM's vCPUs — guest memory stays intact, unlike `stop`.\n\nThe same notion as `container pause` (cgroup freezer), not `vm snapshot` (which persists a checkpoint to disk and survives a reboot of the host; this does not — the VMM process keeps the memory in RAM). Resume with `unpause`. Refuses a VM that is not currently running."
 msgstr "Suspende os vCPUs de uma VM a correr — a memória do convidado fica intacta, ao contrário do `stop`.\n\nA mesma noção do `container pause` (freezer do cgroup), não do `vm snapshot` (que persiste um checkpoint em disco e sobrevive a um reboot do host; isto não — o processo VMM mantém a memória em RAM). Retoma-se com `unpause`. Recusa uma VM que não esteja a correr no momento."
 
+msgid "Save a running VM's memory to disk and give its RAM and CPU back to the host"
+msgstr "Guarda em disco a memória de uma VM a correr e devolve ao host a RAM e o CPU dela"
+
+msgid "Save a running VM's memory to disk and give its RAM and CPU back to the host.\n\n`vm start` continues the guest from the same instant: its programs are still running. Unlike `pause` it holds no memory meanwhile, and unlike `stop` nothing is lost. Until then its disk, size and devices cannot change. `vm stop` leaves it suspended; `vm restart` discards the saved memory and boots. The memory is written unencrypted where libvirt keeps its state, readable by its administrator only.\n\nlibvirt backend. A VM with a passed-through device (`--device`), or whose guest has a shared host directory (`--volume`) mounted, cannot be suspended."
+msgstr "Guarda em disco a memória de uma VM a correr e devolve ao host a RAM e o CPU dela.\n\nO `vm start` continua o convidado a partir do mesmo instante: os programas dele ainda estão a correr. Ao contrário do `pause`, entretanto não ocupa memória, e ao contrário do `stop` nada se perde. Até lá, o disco, o tamanho e os dispositivos não podem mudar. O `vm stop` deixa-a suspensa; o `vm restart` deita fora a memória guardada e arranca de novo. A memória é escrita sem cifra onde o libvirt guarda o seu estado, legível só pelo administrador dele.\n\nBackend libvirt. Uma VM com um dispositivo passado directamente (`--device`), ou cujo convidado tenha montado um directório partilhado do host (`--volume`), não pode ser suspensa."
+
+msgid "give the host back the RAM and CPU of a VM nobody is using, without losing what it was doing — `vm start` continues it"
+msgstr "devolver ao host a RAM e o CPU de uma VM que ninguém está a usar, sem perder o que ela estava a fazer — o `vm start` continua-a"
+
+msgid "VM '{name}' is suspended and holds no memory: nothing to stop. `delonix vm start {name}` continues it, `delonix vm restart {name}` discards its saved memory and boots."
+msgstr "a VM '{name}' está suspensa e não ocupa memória: nada a parar. O `delonix vm start {name}` continua-a, o `delonix vm restart {name}` deita fora a memória guardada e arranca de novo."
+
 msgid "Resume a VM suspended with `pause`. Refuses a VM that is not paused"
 msgstr "Retoma uma VM suspensa com `pause`. Recusa uma VM que não esteja pausada"
 
@@ -9246,8 +9258,8 @@ msgstr "Detalhe legível de uma ou mais VMs, ao estilo `kubectl describe`.\n\nPa
 msgid "Start an existing, stopped VM — idempotent (already running = no-op)."
 msgstr "Arranca uma VM existente e parada — idempotente (já a correr = sem efeito)."
 
-msgid "Start an existing, stopped VM — idempotent (already running = no-op).\n\nReboots with everything recorded at its last `create`/`start` — base disk/vcpus/memory/network/backend AND the boot shape (custom kernel/seed/volumes/static IP/VNC/TPM/CPU topology/extra disks and NICs/advanced libvirt knobs) — reusing the same overlay, so disk state is preserved. A VM created before the engine persisted that shape has none recorded; re-run its original `vm create` (idempotent) once to stamp it."
-msgstr "Arranca uma VM existente e parada — idempotente (já a correr = sem efeito).\n\nReinicia com tudo o que ficou gravado no último `create`/`start` — disco base/vcpus/memória/rede/backend E a forma de arranque (kernel/seed/volumes/IP estático/VNC/TPM/topologia de CPU/discos e placas de rede extra/opções avançadas do libvirt) — reaproveitando o mesmo overlay, pelo que o estado do disco se preserva. Uma VM criada antes de o motor passar a guardar essa forma não a tem gravada; corre uma vez o `vm create` original (idempotente) para a carimbar."
+msgid "Start an existing, stopped VM — idempotent (already running = no-op).\n\nA suspended VM continues from its saved memory instead of booting.\n\nReboots with everything recorded at its last `create`/`start` — base disk/vcpus/memory/network/backend AND the boot shape (custom kernel/seed/volumes/static IP/VNC/TPM/CPU topology/extra disks and NICs/advanced libvirt knobs) — reusing the same overlay, so disk state is preserved. A VM created before the engine persisted that shape has none recorded; re-run its original `vm create` (idempotent) once to stamp it."
+msgstr "Arranca uma VM existente e parada — idempotente (já a correr = sem efeito).\n\nUma VM suspensa continua a partir da memória guardada em vez de arrancar de novo.\n\nReinicia com tudo o que ficou gravado no último `create`/`start` — disco base/vcpus/memória/rede/backend E a forma de arranque (kernel/seed/volumes/IP estático/VNC/TPM/topologia de CPU/discos e placas de rede extra/opções avançadas do libvirt) — reaproveitando o mesmo overlay, pelo que o estado do disco se preserva. Uma VM criada antes de o motor passar a guardar essa forma não a tem gravada; corre uma vez o `vm create` original (idempotente) para a carimbar."
 
 msgid "Take a named snapshot of a VM."
 msgstr "Tira um snapshot com nome de uma VM."
@@ -15720,6 +15732,16 @@ msgstr "O arquivo de container seria enviado para um storage do nó, e esse stor
 msgid "Free space on the storage, or use a storage with room."
 msgstr "Liberta espaço no storage, ou usa um storage com espaço."
 
+# DX-5509 — vm suspend (ADR-0151)
+msgid "the VM is suspended"
+msgstr "a VM está suspensa"
+
+msgid "The VM's memory is saved on disk and its guest continues from there at the next start. Until then its disk, devices and size have to stay as that guest left them, so a change, a copy of the disk or a snapshot is refused."
+msgstr "A memória da VM está guardada em disco e o convidado continua a partir daí no próximo arranque. Até lá, o disco, os dispositivos e o tamanho têm de ficar como esse convidado os deixou, por isso uma alteração, uma cópia do disco ou um snapshot é recusado."
+
+msgid "Run `delonix vm start <name>` to continue the guest, then shut it down and try again. `delonix vm restart <name>` discards the saved memory and boots."
+msgstr "Corre `delonix vm start <name>` para continuar o convidado, depois desliga-o e tenta outra vez. O `delonix vm restart <name>` deita fora a memória guardada e arranca de novo."
+
 # DX-1538 / DX-5507 — vm move --node (vm.migration.cold/live, ADR-0053)
 msgid "invalid node to move the VM to"
 msgstr "nó inválido para onde mover a VM"
@@ -18872,8 +18894,8 @@ msgstr "restore: o volume '{v}' está em uso por container(s) a correr {users} q
 msgid "volume '{name}' names {path} as its data, which is not its own data directory — not restoring into it"
 msgstr "o volume '{name}' indica {path} como os seus dados, que não é o seu próprio diretório de dados — não é restaurado para lá"
 
-msgid "warning: NOT archived — the disk(s) of running VM(s), which a copy now would tear: {disks}. Stop the VM first, or use `delonix backup create vm`"
-msgstr "aviso: NÃO arquivado(s) — o(s) disco(s) de VM(s) a correr, que uma cópia agora deixaria inconsistentes: {disks}. Pára a VM primeiro, ou usa `delonix backup create vm`"
+msgid "warning: NOT archived — the disk(s) of running or suspended VM(s), which a copy now would tear: {disks}. Stop the VM first, or use `delonix backup create vm`"
+msgstr "aviso: NÃO arquivado(s) — o(s) disco(s) de VM(s) a correr ou suspensas, que uma cópia agora deixaria inconsistentes: {disks}. Pára a VM primeiro, ou usa `delonix backup create vm`"
 
 msgid "the node secret '{name}' (list it in spec.safety.secrets to allow it)"
 msgstr "o secret do nó '{name}' (lista-o em spec.safety.secrets para o permitir)"

@@ -36,7 +36,7 @@ use serde::Serialize;
 
 /// Version of the catalog itself (not of the engine). See the module docs for
 /// what bumps which part.
-pub const CATALOG_VERSION: &str = "1.4.0";
+pub const CATALOG_VERSION: &str = "1.5.0";
 
 /// Which port a capability belongs to — the words the node contract's
 /// `ProviderInfo.kind` uses. `Gateway` (catalog 1.1.0, ADR-0059 D2) is a
@@ -155,6 +155,9 @@ pub enum Capability {
     /// Suspend the vCPUs with guest memory intact.
     VmPause,
     VmResume,
+    /// Save the guest's memory to disk, give its RAM and CPU back to the host, and
+    /// continue it from there at the next start (ADR-0151).
+    VmSuspend,
     /// Bring a STOPPED VM back with the same identity and disks (no second VM).
     VmResumeSameIdentity,
     VmClone,
@@ -405,6 +408,7 @@ impl Capability {
         Self::VmRestart,
         Self::VmPause,
         Self::VmResume,
+        Self::VmSuspend,
         Self::VmResumeSameIdentity,
         Self::VmClone,
         Self::VmTemplate,
@@ -559,6 +563,7 @@ impl Capability {
             Self::VmRestart => "vm.restart",
             Self::VmPause => "vm.pause",
             Self::VmResume => "vm.resume",
+            Self::VmSuspend => "vm.suspend",
             Self::VmResumeSameIdentity => "vm.resume-same-identity",
             Self::VmClone => "vm.clone",
             Self::VmTemplate => "vm.template",
@@ -714,6 +719,7 @@ impl Capability {
             | VmRestart
             | VmPause
             | VmResume
+            | VmSuspend
             | VmResumeSameIdentity
             | VmClone
             | VmTemplate
@@ -850,6 +856,7 @@ impl Capability {
             | VmRestart
             | VmPause
             | VmResume
+            | VmSuspend
             | VmResumeSameIdentity
             | VmClone
             | VmTemplate

@@ -622,7 +622,11 @@ fn vm_row(
         id: v.name.clone(),
         kind: k::VM.into(),
         name: v.name.clone(),
-        status: v.status.to_string(),
+        status: if v.is_suspended() {
+            "suspended".to_string()
+        } else {
+            v.status.to_string()
+        },
         up: up_secs
             .map(super::output::fmt_duration_secs)
             .unwrap_or_else(|| "-".to_string()),

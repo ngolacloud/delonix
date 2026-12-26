@@ -370,6 +370,7 @@ pub fn cloud_hypervisor_report(host: &CloudHypervisorHost) -> ProviderReport {
             // stopped VM (`VmResizeCold`, supported); libvirt and Proxmox leave
             // this `not-implemented` for the same reason.
             C::VmHotplugCpuRemove => S::NotImplemented,
+            C::VmSuspend => S::NotImplemented,
             // Memory add is proven live end to end (the guest's `MemTotal`
             // rises after `vm update --memory`): the virtio-mem region declared
             // at create (ADR-0068 D3) is grown by `vm.resize` and the guest's
