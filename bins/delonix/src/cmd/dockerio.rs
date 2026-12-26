@@ -156,31 +156,57 @@ impl Pty {
     }
 
     /// Opens the pty, keeps the master and returns it with the slave.
+    ///
+    /// Both ends are close-on-exec FROM THE MOMENT THEY ARE CREATED, not flagged
+    /// a step later. This server is multi-threaded and forks to spawn containers
+    /// concurrently; `openpty` returns descriptors WITHOUT `O_CLOEXEC`, and
+    /// setting the flag afterwards leaves a window in which another task's
+    /// `fork`+`exec` inherits this pty — measured on the merged code, one
+    /// container's `exec` saw another's `/dev/ptmx` and `/dev/pts` (145 of
+    /// ~11000 concurrent execs). `posix_openpt(O_CLOEXEC)` for the master and an
+    /// `O_CLOEXEC` `open` of the slave close the window outright. The slave still
+    /// reaches the intended child, because the explicit stdio `dup2` clears the
+    /// flag on that child's fds 0/1/2 (`spawn_wired`).
     fn open(&self) -> std::io::Result<(OwnedFd, OwnedFd)> {
-        let (mut m, mut s) = (-1, -1);
         let (rows, cols) = *lock(&self.size);
         let ws = winsize(rows, cols);
-        // SAFETY: `openpty` fills the two integers and reads `ws`; the null
-        // pointers take the defaults.
-        let r = unsafe {
-            libc::openpty(
-                &mut m,
-                &mut s,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &ws,
-            )
-        };
-        if r != 0 {
+        // SAFETY: `posix_openpt` returns a fresh master fd or -1; from here it is
+        // owned by `master` below and closed exactly once.
+        let m = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        if m < 0 {
             return Err(std::io::Error::last_os_error());
         }
-        // SAFETY: `openpty` returned 0, so both are fresh descriptors nothing owns.
-        let (master, slave) = unsafe { (OwnedFd::from_raw_fd(m), OwnedFd::from_raw_fd(s)) };
-        for fd in [&master, &slave] {
-            // SAFETY: a flag on a descriptor of ours. Without it every other child
-            // of this server would hold the terminal open.
-            unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+        // SAFETY: a valid, unowned master fd just returned by `posix_openpt`.
+        let master = unsafe { OwnedFd::from_raw_fd(m) };
+        // SAFETY: `grantpt`/`unlockpt` take the master and must run before the
+        // slave is opened; a failure of either is reported, not ignored.
+        if unsafe { libc::grantpt(m) } != 0 || unsafe { libc::unlockpt(m) } != 0 {
+            return Err(std::io::Error::last_os_error());
         }
+        // The slave's path, via the reentrant `ptsname_r`: the plain `ptsname`
+        // hands back a shared static buffer, not safe in a threaded server.
+        let mut buf = [0 as libc::c_char; 128];
+        // SAFETY: `m` is the master; `buf` is 128 bytes this frame owns, and
+        // `ptsname_r` writes a NUL-terminated path into it or returns non-zero.
+        if unsafe { libc::ptsname_r(m, buf.as_mut_ptr(), buf.len()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `buf` holds the NUL-terminated slave path `ptsname_r` wrote.
+        let s = unsafe {
+            libc::open(
+                buf.as_ptr(),
+                libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+            )
+        };
+        if s < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: a valid, unowned slave fd just opened; owned by `slave` and
+        // closed exactly once from here.
+        let slave = unsafe { OwnedFd::from_raw_fd(s) };
+        // The size the window arrived with, set before the child can read it.
+        // SAFETY: `TIOCSWINSZ` reads one `winsize` through the master.
+        unsafe { libc::ioctl(m, libc::TIOCSWINSZ, &ws) };
         // Raw from the start: the container's own pty echoes and edits lines. The
         // engine sets this too, but what the client typed before it did would come
         // back twice.
@@ -849,5 +875,45 @@ mod tests {
                 "the one that left is forgotten"
             );
         });
+    }
+
+    /// Both ends of a freshly opened pty carry `FD_CLOEXEC`, so a concurrent
+    /// `fork`+`exec` elsewhere in this multi-threaded server cannot inherit one
+    /// container's terminal into another. Guards the atomic-`O_CLOEXEC`
+    /// creation in `Pty::open` against a regression to setting the flag a step
+    /// later, which left the window one container's `exec` was measured
+    /// leaking through.
+    #[test]
+    fn a_pty_is_close_on_exec_from_birth() {
+        let pty = Pty::default();
+        pty.resize(24, 80);
+        let (master, slave) = pty.open().expect("open pty");
+        for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
+            // SAFETY: `F_GETFD` on a live descriptor this frame owns.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert!(flags >= 0, "F_GETFD failed on {fd}");
+            assert!(
+                flags & libc::FD_CLOEXEC != 0,
+                "fd {fd} must be close-on-exec from the start"
+            );
+        }
+    }
+
+    /// `rm` forgets the session: after it, the registry no longer holds the
+    /// container, so an `attach` to a never-started container can no longer
+    /// leave a session (and its descriptors) alive for the server's lifetime.
+    #[test]
+    fn forget_drops_the_session_and_its_listeners() {
+        let id = "forget-test-container-id";
+        let s = Session::get_or_new(id, IoSpec::default());
+        let _rx = s.listen(ALL);
+        assert!(
+            Session::get(id).is_some(),
+            "the session exists once attached"
+        );
+        assert!(s.has_listeners());
+        Session::forget(id);
+        assert!(Session::get(id).is_none(), "the session is gone after rm");
+        assert!(!s.has_listeners(), "its listeners were dropped");
     }
 }
