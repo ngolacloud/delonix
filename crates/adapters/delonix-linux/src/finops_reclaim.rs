@@ -86,6 +86,166 @@ pub struct Candidate {
     /// (ADR-0129 F5b), or `None` — and `None` is the answer that matters: it
     /// means nothing would start this workload again, so nothing may stop it.
     pub activation_public: Option<String>,
+    /// Clients connected to it right now ([`inbound_connections`]). `None` =
+    /// could not be read, or not looked at because it never opted in; neither
+    /// lets the pass stop it.
+    pub inbound_connections: Option<usize>,
+    /// Why a workload that looks idle is not being treated as one. `None` =
+    /// nothing to explain.
+    pub kept_awake_by: Option<KeptAwake>,
+}
+
+/// What stands between a workload that looks idle and being treated as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptAwake {
+    /// Its newest sample is too old: the meter is probably not running.
+    StaleLedger,
+    /// Quiet on the CPU, but its accelerator is working or cannot be read.
+    Accelerator,
+    /// Idle over the window, with a client connected right now.
+    ClientConnected,
+    /// Idle over the window, and its connections cannot be read.
+    ConnectionsUnread,
+}
+
+impl KeptAwake {
+    /// The stable word a JSON reader gets.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StaleLedger => "stale-ledger",
+            Self::Accelerator => "accelerator",
+            Self::ClientConnected => "client-connected",
+            Self::ConnectionsUnread => "connections-unread",
+        }
+    }
+}
+
+/// Every running container as the reclaim pass sees it.
+///
+/// The CLI's `--reclaim` and the engine's `finops_recommend` both call this.
+/// Each used to assemble its own list, and two copies of the rule that decides
+/// what gets STOPPED is one copy too many.
+pub fn candidates(
+    state_root: &std::path::Path,
+    running: &[delonix_compute::Container],
+    windows: &[crate::finops_advice::WorkloadWindow],
+    now_unix: u64,
+) -> Vec<Candidate> {
+    // A ZERO window: the regulator samples for a second because it ranks
+    // workloads by CPU share. Reclaim ranks nothing; it needs the live knob
+    // values, and its verdict comes from the ledger.
+    crate::regulate::sample(running, std::time::Duration::ZERO)
+        .into_iter()
+        .map(|mut w| {
+            w.original_weight = crate::regulate::recorded_original(state_root, &w.id);
+            w.memory_regulated = crate::regulate::memory_is_regulated(state_root, &w.id);
+            let container = running.iter().find(|c| c.id == w.id);
+            let window = windows.iter().find(|x| x.id == w.id);
+            // THE opt-in, read from the record and from nowhere else (F5b).
+            let activation = container.and_then(|c| c.activation_public.clone());
+            judge(w, window, activation, now_unix, || {
+                let c = container?;
+                let pid = c.pid?;
+                crate::safe_to_signal(pid, c.pid_starttime)
+                    .then(|| inbound_connections(pid))
+                    .flatten()
+            })
+        })
+        .collect()
+}
+
+/// One workload's verdict. `inbound` is only called for a workload the pass
+/// could stop: every other one would have its connections read for nothing.
+fn judge(
+    workload: Workload,
+    window: Option<&crate::finops_advice::WorkloadWindow>,
+    activation_public: Option<String>,
+    now_unix: u64,
+    inbound: impl FnOnce() -> Option<usize>,
+) -> Candidate {
+    let earned = window.is_some_and(|x| x.idle_stretch().earns_a_verdict());
+    let stale = window.is_some_and(|x| x.is_stale(now_unix));
+    let idle = earned && !stale;
+    let stoppable = idle && activation_public.is_some();
+    let inbound_connections = if stoppable { inbound() } else { None };
+    let kept_awake_by = if stale {
+        Some(KeptAwake::StaleLedger)
+    } else if window.is_some_and(|x| x.only_the_accelerator_keeps_it_awake()) {
+        Some(KeptAwake::Accelerator)
+    } else if stoppable {
+        match inbound_connections {
+            Some(0) => None,
+            Some(_) => Some(KeptAwake::ClientConnected),
+            None => Some(KeptAwake::ConnectionsUnread),
+        }
+    } else {
+        None
+    };
+    Candidate {
+        idle_over_the_window: idle,
+        working_now: window.is_some_and(|x| x.working_now()),
+        declared_memory: window.and_then(|x| x.declared_memory),
+        activation_public,
+        inbound_connections,
+        kept_awake_by,
+        workload,
+    }
+}
+
+/// How many clients are connected to a process's network namespace right now, or
+/// `None` when that cannot be read.
+///
+/// A websocket or a database session can sit for hours without using CPU, and
+/// stopping its server cuts it. Connections the workload itself OPENED are not
+/// counted: a server with a pool to its database would otherwise never sleep.
+pub fn inbound_connections(pid: i32) -> Option<usize> {
+    let v4 = std::fs::read_to_string(format!("/proc/{pid}/net/tcp")).ok()?;
+    // Absent on a kernel without IPv6, where there is nothing to miss.
+    let v6 = std::fs::read_to_string(format!("/proc/{pid}/net/tcp6")).unwrap_or_default();
+    Some(count_inbound(&v4, &v6))
+}
+
+/// Established connections whose LOCAL port has a listener. Both tables are read
+/// together because a dual-stack listener lives in `tcp6` alone.
+///
+/// A loopback peer is not a client: it is the workload talking to itself, or its
+/// own health probe.
+fn count_inbound(v4: &str, v6: &str) -> usize {
+    const ESTABLISHED: &str = "01";
+    const LISTEN: &str = "0A";
+    let rows: Vec<(&str, &str, &str)> = [v4, v6]
+        .iter()
+        .flat_map(|t| t.lines().skip(1))
+        .filter_map(|l| {
+            let mut f = l.split_whitespace().skip(1);
+            let (_, port) = f.next()?.split_once(':')?;
+            let (peer, _) = f.next()?.split_once(':')?;
+            Some((port, peer, f.next()?))
+        })
+        .collect();
+    let listening: std::collections::BTreeSet<&str> = rows
+        .iter()
+        .filter(|(_, _, st)| *st == LISTEN)
+        .map(|(port, _, _)| *port)
+        .collect();
+    rows.iter()
+        .filter(|(port, peer, st)| {
+            *st == ESTABLISHED && listening.contains(port) && !is_loopback(peer)
+        })
+        .count()
+}
+
+/// `/proc/net/tcp` prints each 32-bit word of an address in host order, which on
+/// the little-endian machines this engine runs on puts the first octet last.
+fn is_loopback(peer: &str) -> bool {
+    const V6: &str = "00000000000000000000000001000000";
+    const V4_MAPPED: &str = "0000000000000000FFFF0000";
+    peer == V6
+        || peer
+            .strip_prefix(V4_MAPPED)
+            .unwrap_or(peer)
+            .strip_suffix("7F")
+            .is_some_and(|a| a.len() == 6)
 }
 
 /// One workload the pass would STOP, because it opted in and has been idle.
@@ -131,6 +291,12 @@ pub fn plan_hibernation(candidates: &[Candidate]) -> Vec<Hibernation> {
             // of ledger to go to sleep, one interval of work to be left alone.
             // Stopping is the heavier act, so it never gets the weaker test.
             if c.working_now || !c.idle_over_the_window {
+                return None;
+            }
+            // And one test the squeeze does not need, because a squeeze cuts
+            // nobody off: no client may be connected. Unreadable counts as
+            // connected.
+            if c.inbound_connections != Some(0) {
                 return None;
             }
             Some(Hibernation {
@@ -472,6 +638,8 @@ mod tests {
             working_now: false,
             declared_memory: declared,
             activation_public: None,
+            inbound_connections: Some(0),
+            kept_awake_by: None,
         }
     }
 
@@ -608,6 +776,8 @@ mod tests {
             working_now: false,
             declared_memory: None,
             activation_public: None,
+            inbound_connections: Some(0),
+            kept_awake_by: None,
         };
         assert!(plan(&root, &[unproven]).is_empty());
     }
@@ -631,6 +801,8 @@ mod tests {
             working_now: true,
             declared_memory: None,
             activation_public: None,
+            inbound_connections: Some(0),
+            kept_awake_by: None,
         };
         let actions = plan(&root, &[awake]);
         assert_eq!(actions.len(), 2);
@@ -657,6 +829,8 @@ mod tests {
             working_now: true,
             declared_memory: None,
             activation_public: None,
+            inbound_connections: Some(0),
+            kept_awake_by: None,
         };
         assert!(plan(&root, &[awake]).is_empty());
     }
@@ -831,6 +1005,8 @@ mod tests {
             working_now: working,
             declared_memory: None,
             activation_public: Some("127.0.0.1:19890".to_string()),
+            inbound_connections: Some(0),
+            kept_awake_by: None,
         };
         assert!(
             plan_hibernation(&[armed(false, false)]).is_empty(),
@@ -856,5 +1032,121 @@ mod tests {
             ..idle(w, Some(4 * 1024 * 1024 * 1024))
         };
         assert_eq!(plan_hibernation(&[c])[0].gives_back, 17 * 1024 * 1024);
+    }
+
+    /// An idle server with somebody on the line is not stopped, and neither is
+    /// one whose connections could not be read.
+    #[test]
+    fn a_connected_client_keeps_an_idle_workload_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = fake(tmp.path(), "api", 100, 0);
+        let with = |n| Candidate {
+            activation_public: Some("127.0.0.1:19890".to_string()),
+            inbound_connections: n,
+            ..idle(w.clone(), None)
+        };
+        assert!(plan_hibernation(&[with(Some(1))]).is_empty());
+        assert!(plan_hibernation(&[with(None)]).is_empty());
+        assert_eq!(plan_hibernation(&[with(Some(0))]).len(), 1);
+    }
+
+    /// The columns are `sl local remote st …`, addresses in host byte order.
+    #[test]
+    fn only_a_client_from_outside_counts_as_connected() {
+        const HEAD: &str = "  sl  local_address rem_address   st tx_queue\n";
+        // Listening on :8080 (1F90); a client from 10.0.2.2; the workload's own
+        // probe over loopback; its pool to a database on :5432 (1538); a client
+        // that already left (TIME_WAIT).
+        let v4 = format!(
+            "{HEAD}\
+             0: 00000000:1F90 00000000:0000 0A 0:0\n\
+             1: 6402000A:1F90 0202000A:C001 01 0:0\n\
+             2: 0100007F:1F90 0100007F:C002 01 0:0\n\
+             3: 6402000A:C003 0302000A:1538 01 0:0\n\
+             4: 6402000A:1F90 0202000A:C004 06 0:0\n"
+        );
+        assert_eq!(count_inbound(&v4, ""), 1);
+        // A dual-stack listener is in tcp6 only, and its v4 clients come mapped.
+        let v6 = format!(
+            "{HEAD}\
+             0: 00000000000000000000000000000000:0050 00000000000000000000000000000000:0000 0A 0:0\n\
+             1: 0000000000000000FFFF00006402000A:0050 0000000000000000FFFF00000202000A:C001 01 0:0\n\
+             2: 0000000000000000FFFF00000100007F:0050 0000000000000000FFFF00000100007F:C002 01 0:0\n\
+             3: 00000000000000000000000001000000:0050 00000000000000000000000001000000:C003 01 0:0\n"
+        );
+        assert_eq!(count_inbound(HEAD, &v6), 1);
+        assert_eq!(count_inbound("", ""), 0);
+    }
+
+    /// Against the kernel's own table, not a transcript of it.
+    #[test]
+    fn a_process_with_no_client_reads_as_zero_and_a_gone_one_as_unread() {
+        assert!(inbound_connections(std::process::id() as i32).is_some());
+        assert_eq!(inbound_connections(i32::MAX), None);
+    }
+
+    /// From the ledger to the stop, one thing changed at a time: each line is a
+    /// reason that must be enough on its own to leave the workload running.
+    #[test]
+    fn an_opted_in_idle_workload_is_stopped_only_when_nothing_objects() {
+        use crate::finops::Sample;
+        const NOW: u64 = 1_700_003_600;
+        let tmp = tempfile::tempdir().unwrap();
+        let w = fake(tmp.path(), "api", 100, 0);
+        let window = |accelerator: bool, busy: Option<bool>| crate::finops_advice::WorkloadWindow {
+            id: w.id.clone(),
+            name: w.name.clone(),
+            declared_cpus: None,
+            declared_memory: None,
+            running: true,
+            accelerator,
+            samples: (0..=60)
+                .map(|i| Sample {
+                    at_unix: NOW - 3600 + i * 60,
+                    process_started_at_unix: Some(1),
+                    cpu_usage_usec: Some(0),
+                    memory_bytes: Some(1),
+                    io_read_bytes: None,
+                    io_write_bytes: None,
+                    accelerator_busy: busy,
+                })
+                .collect(),
+        };
+        let verdict = |win: &crate::finops_advice::WorkloadWindow, now, clients| {
+            let c = judge(
+                w.clone(),
+                Some(win),
+                Some("127.0.0.1:1".into()),
+                now,
+                || clients,
+            );
+            (
+                plan_hibernation(std::slice::from_ref(&c)).len(),
+                c.kept_awake_by,
+            )
+        };
+        let cpu = window(false, None);
+        assert_eq!(verdict(&cpu, NOW, Some(0)), (1, None));
+        assert_eq!(
+            verdict(&cpu, NOW, Some(2)),
+            (0, Some(KeptAwake::ClientConnected))
+        );
+        assert_eq!(
+            verdict(&cpu, NOW, None),
+            (0, Some(KeptAwake::ConnectionsUnread))
+        );
+        // The same quiet hour, read a day later by a pass whose meter died.
+        assert_eq!(
+            verdict(&cpu, NOW + 86_400, Some(0)),
+            (0, Some(KeptAwake::StaleLedger))
+        );
+        for busy in [Some(true), None] {
+            assert_eq!(
+                verdict(&window(true, busy), NOW, Some(0)),
+                (0, Some(KeptAwake::Accelerator)),
+                "{busy:?}"
+            );
+        }
+        assert_eq!(verdict(&window(true, Some(false)), NOW, Some(0)), (1, None));
     }
 }

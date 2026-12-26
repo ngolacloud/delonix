@@ -70,6 +70,12 @@ pub struct Sample {
     /// Cumulative bytes written to disk (`io.stat`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub io_write_bytes: Option<u64>,
+    /// Was an accelerator this workload holds (a GPU) working at this instant?
+    /// A level, like memory. Absent when it holds none, and when the one it
+    /// holds could not be read; [`crate::accelerator`] says why those two must
+    /// never be written as `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accelerator_busy: Option<bool>,
 }
 
 impl Sample {
@@ -148,7 +154,14 @@ fn usage_dir(state_root: &Path) -> PathBuf {
 /// engine that disagreed with itself about the same cgroup would be worse than
 /// one that measured nothing, since whoever read the two would have no way to
 /// tell which was lying.
-pub fn observe(container: &Container, at_unix: u64) -> Sample {
+///
+/// `accelerators` is read ONCE per pass by the caller, not once per container:
+/// it is a subprocess, and it answers for the whole node.
+pub fn observe(
+    container: &Container,
+    at_unix: u64,
+    accelerators: &crate::accelerator::Reading,
+) -> Sample {
     let usage = crate::container_usage(container);
     Sample {
         at_unix,
@@ -159,6 +172,7 @@ pub fn observe(container: &Container, at_unix: u64) -> Sample {
         memory_bytes: usage.mem_bytes,
         io_read_bytes: usage.io_read_bytes,
         io_write_bytes: usage.io_write_bytes,
+        accelerator_busy: accelerators.busy(&crate::accelerator::held_by(container)),
     }
 }
 
@@ -387,6 +401,7 @@ mod tests {
                 memory_bytes: Some(1024),
                 io_read_bytes: None,
                 io_write_bytes: None,
+                accelerator_busy: None,
             },
             DEFAULT_MAX_SAMPLES,
         )
@@ -413,6 +428,7 @@ mod tests {
             memory_bytes: Some(mem),
             io_read_bytes: Some(0),
             io_write_bytes: Some(0),
+            accelerator_busy: None,
         }
     }
 
@@ -436,6 +452,7 @@ mod tests {
             memory_bytes: None,
             io_read_bytes: None,
             io_write_bytes: None,
+            accelerator_busy: None,
         };
         append(dir.path(), "abc", &s, DEFAULT_MAX_SAMPLES).unwrap();
         let line = std::fs::read_to_string(ledger_path(dir.path(), "abc")).unwrap();

@@ -247,39 +247,10 @@ impl Engine {
         let findings = finops_advice::advise(&windows);
 
         let running: Vec<_> = all.iter().filter(|c| c.pid.is_some()).cloned().collect();
-        // A ZERO window: reclaim needs the live knob values and `memory.current`,
-        // not a CPU share — its idle verdict comes from the ledger, which no
-        // one-second window could see.
-        let mut workloads = regulate::sample(&running, std::time::Duration::ZERO);
-        for w in &mut workloads {
-            w.original_weight = regulate::recorded_original(root, &w.id);
-            w.memory_regulated = regulate::memory_is_regulated(root, &w.id);
-        }
-        let candidates: Vec<finops_reclaim::Candidate> = workloads
-            .iter()
-            .map(|w| {
-                let window = windows.iter().find(|x| x.id == w.id);
-                finops_reclaim::Candidate {
-                    workload: w.clone(),
-                    idle_over_the_window: window
-                        .map(|x| {
-                            finops_advice::advise_one(x)
-                                .iter()
-                                .any(|a| a.id == "DLX-FIN-006")
-                        })
-                        .unwrap_or(false),
-                    working_now: window
-                        .and_then(|x| finops_advice::latest_rate(&x.samples))
-                        .map(|cores| cores > finops_advice::IDLE_CORES)
-                        .unwrap_or(false),
-                    declared_memory: window.and_then(|x| x.declared_memory),
-                    activation_public: running
-                        .iter()
-                        .find(|c| c.id == w.id)
-                        .and_then(|c| c.activation_public.clone()),
-                }
-            })
-            .collect();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(u64::MAX, |d| d.as_secs());
+        let candidates = finops_reclaim::candidates(root, &running, &windows, now);
 
         // The same two-step the CLI does, and for the same reason: what is going
         // to be STOPPED is taken out of the knob plan, so `recommend` cannot
@@ -318,6 +289,11 @@ impl Engine {
                     "to": to, "reason": reason,
                 }),
             }).collect::<Vec<_>>(),
+            // What looks idle and is left alone, with the reason. Without it an
+            // empty `hibernations` reads as «nothing here is idle».
+            "kept_awake": candidates.iter().filter_map(|c| c.kept_awake_by.map(|why| json!({
+                "id": c.workload.id, "name": c.workload.name, "reason": why.as_str(),
+            }))).collect::<Vec<_>>(),
             // Its own key, never an entry in `plan`: those all turn a soft knob
             // that cannot kill anything, and a stop is a different kind of act.
             // An agent that reads only `plan` must not find a stop in it.

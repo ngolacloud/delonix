@@ -138,6 +138,9 @@ pub trait RuntimeOps: Send + Sync {
     fn oom_killed_reason(&self) -> &'static str;
     /// Validate an OCI seccomp profile JSON, fail-closed; the error text on reject.
     fn seccomp_validate(&self, json: &str) -> Result<(), String>;
+    /// Whether the engine would really hand this device (`/dev/x[:/dev/y]` or a
+    /// CDI name) to a container; the reason on reject.
+    fn device_check(&self, spec: &str) -> Result<(), String>;
     /// Apply a kube resource update to a container's live cgroup. `Ok(true)` when it
     /// reached a live cgroup (applied or deferred), `Ok(false)` when it did not
     /// (the container looked alive but its cgroup is gone — `NotEnforced`).
@@ -829,6 +832,9 @@ pub(crate) mod test_ops {
         }
         fn seccomp_validate(&self, json: &str) -> Result<(), String> {
             delonix_linux::seccomp_profile::parse(json).map(|_| ())
+        }
+        fn device_check(&self, spec: &str) -> Result<(), String> {
+            delonix_linux::check_device(spec)
         }
         fn update_kube_resources(
             &self,

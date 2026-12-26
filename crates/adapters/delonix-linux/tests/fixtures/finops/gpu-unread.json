@@ -1,0 +1,25 @@
+{
+  "input": {
+    "declared_cpus": 2.0,
+    "declared_memory": 1073741824,
+    "first_at": 1700000000,
+    "last_at": 1700003600,
+    "running": true,
+    "samples": 61
+  },
+  "name": "gpu-unread",
+  "truth": {
+    "derived": {
+      "cores_max": 0.0,
+      "cores_p95": 0.0,
+      "earns_a_verdict": true,
+      "intervals": 60,
+      "memory_max": 629145600,
+      "memory_p95": 629145600,
+      "resets": 0,
+      "window": "1.0h",
+      "window_seconds": 3600
+    },
+    "findings": []
+  }
+}
