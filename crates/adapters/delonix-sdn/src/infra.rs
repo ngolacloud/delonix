@@ -3063,7 +3063,7 @@ fn start_slirp(holder_pid: i32) -> Result<()> {
     // Only the ready fd goes with it: this slirp lives for the whole life of
     // the infra, and whoever happens to be the invocation that starts it must
     // not have its descriptors held open that long (see `spawn_holding_only`).
-    let spawned = crate::spawn_holding_only(Command::new("slirp4netns").args(&args), wr);
+    let spawned = crate::spawn_holding_only(&mut crate::slirp_command(&args), wr);
     // SAFETY: the parent closes its write copy; only the slirp keeps it open.
     unsafe { libc::close(wr) };
     match spawned {
