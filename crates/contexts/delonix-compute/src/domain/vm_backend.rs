@@ -271,6 +271,23 @@ pub struct VmConfig {
     pub libvirt_xml: Option<String>,
 }
 
+impl VmConfig {
+    /// May the guest hand its free pages back to the host while it runs
+    /// (virtio-balloon *free page reporting*)? PURE; `setting` is the value of
+    /// `DELONIX_VM_FREE_PAGE_REPORTING`, where only `off` opts out.
+    ///
+    /// Not with two shapes of guest, whatever the setting says:
+    ///
+    /// * a passed-through device: VFIO pins the guest's RAM for DMA, and a page
+    ///   dropped behind it leaves the device writing to memory the guest no longer
+    ///   sees;
+    /// * hugepages: they come from a pool reserved for exactly this, so giving them
+    ///   back frees nothing for anybody else and costs the guest the fault.
+    pub fn reports_free_pages(&self, setting: Option<&str>) -> bool {
+        setting != Some("off") && self.devices.is_empty() && !self.hugepages
+    }
+}
+
 /// Whether `VmConfig.network` names a network the operator asked for, as
 /// opposed to one of the values that mean "the default network": `""`,
 /// `"ingress"` (what `vm create` puts there when `--network` is absent),

@@ -469,10 +469,7 @@ pub(crate) fn desired_container_fields(
             .clone()
             .unwrap_or_else(runtime::default_memory_max),
     );
-    f.insert(
-        "cpus".into(),
-        spec.cpus.clone().unwrap_or_else(runtime::default_cpus),
-    );
+    f.insert("cpus".into(), runtime::resolve_cpus(spec.cpus.as_deref()));
     f.insert("privileged".into(), spec.privileged.to_string());
     f.insert("restartPolicy".into(), spec.restart.clone());
     f.insert("network".into(), spec.network.clone());
@@ -516,10 +513,7 @@ fn desired_fields_from_run_opts(o: &RunOpts) -> std::collections::BTreeMap<Strin
         "memory".into(),
         o.memory.clone().unwrap_or_else(runtime::default_memory_max),
     );
-    f.insert(
-        "cpus".into(),
-        o.cpus.clone().unwrap_or_else(runtime::default_cpus),
-    );
+    f.insert("cpus".into(), runtime::resolve_cpus(o.cpus.as_deref()));
     f.insert("privileged".into(), o.privileged.to_string());
     f.insert("restartPolicy".into(), o.restart.clone());
     f.insert("network".into(), o.net.clone());
@@ -1395,8 +1389,10 @@ pub struct RunArgs {
     /// Seconds `stop` waits before `SIGKILL` (Docker/Podman `--stop-timeout`). An explicit `stop -t` overrides it.
     #[arg(long = "stop-timeout")]
     stop_timeout: Option<u64>,
-    /// CPU quota (number of cores, e.g. `0.5`, `2`). Default: the lesser of
-    /// 1.0 and a quarter of the engine's budget.
+    /// CPU quota (number of cores, e.g. `0.5`, `2`), or `elastic`: use every
+    /// core the engine may use while they are free, and fall back to a share by
+    /// weight under contention. Default: the lesser of 1.0 and a quarter of the
+    /// engine's budget.
     #[arg(short = 'c', long)]
     cpus: Option<String>,
     /// Relative CPU weight (`cpu.weight`, 1–10000) under contention.
@@ -2263,7 +2259,7 @@ pub enum ContainerCmd {
         /// New memory limit hot (`64M`, `2G`, `max`).
         #[arg(short = 'm', long)]
         memory: Option<String>,
-        /// New CPU quota hot (number of cores, e.g. `0.5`, `2`).
+        /// New CPU quota hot (number of cores, e.g. `0.5`, `2`), or `elastic`.
         #[arg(short = 'c', long)]
         cpus: Option<String>,
     },
@@ -9779,7 +9775,9 @@ pub(crate) fn cmd_network_disconnect(store: &Store, id: &str, network: &str) -> 
 /// ALREADY applied in fact in the kernel — a record written only at the end would
 /// lie about the real state. So there's no transactionality nor rollback; it
 /// fails fast and whatever went through stays (same semantics as `stack apply`).
-fn cmd_update(store: &Store, id: &str, o: UpdateOpts) -> Result<()> {
+fn cmd_update(store: &Store, id: &str, mut o: UpdateOpts) -> Result<()> {
+    // Before anything is written, so the record keeps a number and never the word.
+    o.cpus = o.cpus.map(|v| runtime::resolve_cpus(Some(&v)));
     // Checked BEFORE `is_empty`: someone who passed `--net-burst` alone did pass
     // a flag, and «pass at least one change» would be answering a question they
     // did not ask. Same sentence `run` gives for the same mistake.

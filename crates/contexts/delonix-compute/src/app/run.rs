@@ -13,6 +13,7 @@
 
 use crate::pod::parse_add_host;
 use crate::ports::{DeviceResolver, RunHost, WorkloadImages, WorkloadVolumes};
+use crate::run_opts::ELASTIC_CPUS;
 use crate::{Container, KubeCgroupParent, Mount};
 use crate::{Notice, RunOpts};
 use delonix_model::{Error, Result};
@@ -57,6 +58,8 @@ pub struct ResolvedRun {
     pub default_memory: String,
     /// This node's CPU ceiling for a container started without `--cpus`.
     pub default_cpus: String,
+    /// This node's ceiling for a container started with `--cpus elastic`.
+    pub elastic_cpus: String,
     /// The masked paths applied when none are given and the container is not privileged.
     pub default_masked_paths: Vec<String>,
     /// The read-only paths applied when none are given and the container is not privileged.
@@ -256,6 +259,7 @@ where
             user_fallback_to_root,
             default_memory: host.default_memory(),
             default_cpus: host.default_cpus(),
+            elastic_cpus: host.elastic_cpus(),
             default_masked_paths: host.default_masked_paths(),
             default_readonly_paths: host.default_readonly_paths(),
             rootless: host.rootless(),
@@ -534,7 +538,13 @@ pub fn build_record(o: &RunOpts, r: ResolvedRun) -> Result<Container> {
     // ---- resources (cgroup v2) ----
     // Always resolved, never left to `Container::new`'s `"1.0"`: that literal is the
     // fallback for DESERIALISING an old record, not a policy for a new container.
-    c.cpus = cpus.unwrap_or(r.default_cpus);
+    // `elastic` becomes this node's number HERE, once, so the record never holds a
+    // word its readers would have to know.
+    c.cpus = match cpus {
+        None => r.default_cpus,
+        Some(v) if v == ELASTIC_CPUS => r.elastic_cpus,
+        Some(v) => v,
+    };
     c.memory_low = o.memory_reservation.clone();
     c.memory_swap = o.memory_swap.clone();
     c.pids_max = o.pids_limit.clone();
@@ -723,6 +733,7 @@ mod tests {
             image_command: vec!["/bin/sh".into()],
             default_memory: "512M".into(),
             default_cpus: "0.85".into(),
+            elastic_cpus: "6.80".into(),
             default_masked_paths: vec!["/proc/kcore".into()],
             default_readonly_paths: vec!["/proc/sys".into()],
             ..Default::default()
@@ -746,6 +757,15 @@ mod tests {
             o.restart = restart.into();
             let c = build_record(&o, resolved()).unwrap();
             assert_eq!(c.restart_policy.as_deref(), expect, "restart={restart:?}");
+        }
+    }
+
+    #[test]
+    fn elastic_reaches_the_record_as_the_nodes_number() {
+        for (asked, recorded) in [("elastic", "6.80"), ("0.5", "0.5")] {
+            let mut o = opts();
+            o.cpus = Some(asked.into());
+            assert_eq!(build_record(&o, resolved()).unwrap().cpus, recorded);
         }
     }
 
@@ -993,6 +1013,9 @@ mod tests {
         }
         fn default_cpus(&self) -> String {
             "1.0".into()
+        }
+        fn elastic_cpus(&self) -> String {
+            "6.80".into()
         }
         fn default_masked_paths(&self) -> Vec<String> {
             Vec::new()

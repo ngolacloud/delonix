@@ -5,6 +5,10 @@
 
 use crate::HealthConfig;
 
+/// The value of `cpus` that asks for every core the engine may use while they are
+/// free. The node turns it into a number before anything is recorded.
+pub const ELASTIC_CPUS: &str = "elastic";
+
 /// Arguments for `container run` (CLI and manifest), grouped — the list passed
 /// the `too_many_arguments` threshold long ago.
 ///
@@ -123,6 +127,7 @@ pub struct RunOpts {
     /// Docker `--stop-timeout`: grace before `SIGKILL`, seconds.
     #[serde(default)]
     pub stop_timeout: Option<u64>,
+    /// A number of cores, or [`ELASTIC_CPUS`].
     #[serde(default)]
     pub cpus: Option<String>,
     #[serde(default)]

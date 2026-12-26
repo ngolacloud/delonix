@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (133 sections)
+## Index (134 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -145,6 +145,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
 - [A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)](#a-ledger-beats-a-probe-for-anything-that-is-absent-most-of-the-time-adr-0129-f5b-2026-12-14)
 - [When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)](#when-a-promise-stops-being-true-every-copy-of-it-is-a-defect-adr-0129-f5c-2026-12-14)
+- [An elastic ceiling is the slice, and the yielding is the weight (2026-12-26)](#an-elastic-ceiling-is-the-slice-and-the-yielding-is-the-weight-2026-12-26)
 - [The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)](#the-mcp-withholds-a-records-values-and-a-record-keeps-more-than-one-copy-adr-0128-2026-12-13)
 
 <!-- agents-toc:end -->
@@ -11166,6 +11167,26 @@ of idleness — where one was stopped and the other only squeezed.
   samples over 3720 s exactly as `--sample` writes them. A forged INPUT is a measurement; a forged
   output is a lie. Give the same input to the workload that should be acted on and to the one that
   should not, and the difference you are claiming is the only thing left.
+## An elastic ceiling is the slice, and the yielding is the weight (2026-12-26)
+
+`--cpus elastic` and `DELONIX_DEFAULT_CPUS=elastic` write the slice's own size as the container's
+`cpu.max` (`elastic_cpus`). Three things are easy to get wrong here:
+
+- **No daemon watches for idle cores.** `cpu.weight` already gives them away and takes them back at
+  every scheduling decision. What blocked a workload on an idle host was the undeclared ceiling of one
+  core, not the lack of a balancer.
+- **The house rule is still the default.** `default_cpus` may only tighten unless the node's owner
+  writes the exact word `elastic`; a typo keeps the ceiling. The tests pin both halves.
+- **The record keeps a number, never the word.** `build_record`, `cmd_update` and the two
+  `desired_fields` go through the same resolution, or every plan would read as drifted.
+
+There is no elastic `memory.max`: a core comes back at the next tick, memory in use does not.
+
+For VMs the memory half is *free page reporting* (`VmConfig::reports_free_pages`), which is not the
+balloon ADR-0068 rejected: that one RESIZES the guest, this one only returns pages the guest already
+freed. It is refused with VFIO (pinned RAM) and with hugepages (a reserved pool). A domain has one
+balloon, so a libvirt overlay that brings its own wins.
+
 ## The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)
 
 ADR-0025 hardened the MCP server's tool *inputs* — typed, schema-validated, and `audit::hash_args`

@@ -24,6 +24,10 @@ impl delonix_compute::ports::RunHost for HostRuntime<'_> {
         crate::default_cpus()
     }
 
+    fn elastic_cpus(&self) -> String {
+        crate::elastic_cpus()
+    }
+
     fn default_masked_paths(&self) -> Vec<String> {
         crate::DEFAULT_MASKED_PATHS
             .iter()

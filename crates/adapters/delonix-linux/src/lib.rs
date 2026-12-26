@@ -6347,6 +6347,8 @@ fn workload_pct_from(raw: Option<&str>) -> u64 {
 /// `default_cpus` rather than deleted — see there for why.
 const LEGACY_DEFAULT_CPUS: f64 = 1.0;
 
+pub use delonix_compute::run_opts::ELASTIC_CPUS;
+
 /// Floor for the derived CPU default, in cores. On a 1-vCPU node a quarter of
 /// 85% is 0.21 cores, tight enough that an image's own entrypoint can time out
 /// before it serves anything; below this the ceiling stops being protection and
@@ -6387,12 +6389,53 @@ pub fn default_memory_max() -> String {
 /// it is the historical `1.0` (half the box) that was always too loose. The
 /// absolute default was never wrong in one direction; it was wrong in BOTH,
 /// depending on the machine, which is what a fraction fixes.
+///
+/// A node whose owner prefers throughput over that rule says so with
+/// `DELONIX_DEFAULT_CPUS=elastic`; then an undeclared workload gets
+/// [`elastic_cpus`]. It is the owner's switch, never something this derives.
 pub fn default_cpus() -> String {
+    default_cpus_from(std::env::var("DELONIX_DEFAULT_CPUS").ok().as_deref())
+}
+
+/// PURE but for the host's size. Only the exact word `elastic` changes the
+/// answer: a typo keeps the house rule instead of silently lifting a ceiling.
+fn default_cpus_from(policy: Option<&str>) -> String {
+    if policy == Some(ELASTIC_CPUS) {
+        return elastic_cpus();
+    }
     let budget_centicores = host_ncpu() * host_reserve_pct();
     let share = (budget_centicores * default_workload_pct() / 100) as f64 / 100.0;
     // `clamp` panics if max < min; both bounds are the constants above, so the
     // order is fixed at compile time and cannot invert at runtime.
     format!("{:.2}", share.clamp(MIN_DEFAULT_CPUS, LEGACY_DEFAULT_CPUS))
+}
+
+/// The ceiling `--cpus elastic` asks for, in cores: the engine's whole slice.
+///
+/// It lets a workload use every core the others leave idle. What makes it yield
+/// is not this number but `cpu.weight`: when the slice is contended the kernel
+/// divides it by weight, so an elastic workload falls back to its share without
+/// anybody moving a ceiling, and takes the cores back when they are free. The
+/// slice's own `cpu.max` keeps the host's headroom.
+///
+/// CPU only. A core is given back at the next scheduling decision; memory in use
+/// is not, so there is no elastic `memory.max`.
+///
+/// The record stores the resulting NUMBER, like the derived default does, so
+/// every reader of `cpus` keeps working.
+pub fn elastic_cpus() -> String {
+    build_cpus()
+}
+
+/// The ceiling a request of `asked` ends up with on this node: the derived
+/// default when nothing was asked, the slice for `elastic`, the value verbatim
+/// otherwise (validated where it is applied).
+pub fn resolve_cpus(asked: Option<&str>) -> String {
+    match asked {
+        None => default_cpus(),
+        Some(ELASTIC_CPUS) => elastic_cpus(),
+        Some(v) => v.to_string(),
+    }
 }
 
 /// The CPU ceiling for a BUILD's work container, in cores: the engine's whole
@@ -15260,9 +15303,30 @@ mod tests {
         assert!(build >= workload, "{build} < {workload}");
     }
 
+    /// `elastic` is the slice, whichever door it came through, and always a
+    /// number the cgroup writer accepts. Nothing else opens it.
+    #[test]
+    fn only_the_word_elastic_lifts_the_ceiling_to_the_slice() {
+        let slice = super::build_cpus();
+        assert_eq!(super::resolve_cpus(Some("elastic")), slice);
+        assert_eq!(super::default_cpus_from(Some("elastic")), slice);
+        assert!(super::try_cpu_max_value(&slice).is_some());
+
+        let house = super::default_cpus_from(None);
+        for typo in ["Elastic", "elastic ", "max", "8", ""] {
+            assert_eq!(super::default_cpus_from(Some(typo)), house, "{typo:?}");
+        }
+        assert_eq!(super::resolve_cpus(Some("0.5")), "0.5");
+        // A misspelt request is not elastic either: it stays as written, and the
+        // spawn refuses it.
+        assert!(super::try_cpu_max_value(&super::resolve_cpus(Some("Elastic"))).is_none());
+    }
+
     #[test]
     fn cpu_default_never_loosens_the_historical_value() {
-        let cores: f64 = super::default_cpus().parse().expect("parseable cpus");
+        let cores: f64 = super::default_cpus_from(None)
+            .parse()
+            .expect("parseable cpus");
         assert!(
             cores <= super::LEGACY_DEFAULT_CPUS,
             "default_cpus() = {cores} — loosened above the historical {}",

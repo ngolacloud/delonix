@@ -81,6 +81,23 @@ release commit, which is why this section carries none of them yet.
   binary in the VM. The container is removed when the stage ends. The VM's own
   lines are refused inside it, and it cannot be the last stage.
 
+- **`--cpus elastic`: a container can use the cores nobody else is using.** It
+  raises the container's ceiling to the engine's whole budget
+  (`DELONIX_RESERVE_PCT`, 85% of the host); under contention the kernel divides
+  the cores by `cpu.weight`, so it falls back to a share on its own. It works in
+  `container run`, `container update` and as `cpu: elastic` in a manifest or a
+  compose file. `DELONIX_DEFAULT_CPUS=elastic` makes it the node's answer for
+  every workload that declares no CPU. **The default does not change**: without
+  either, an undeclared workload still gets the lesser of one core and a quarter
+  of the budget.
+
+- **A VM hands the RAM it freed back to the host while it runs**, on Cloud
+  Hypervisor and libvirt, through virtio *free page reporting*. Nothing is taken
+  from the guest and its size does not change. It is on for VMs created or booted
+  from now on; `DELONIX_VM_FREE_PAGE_REPORTING=off` turns it off, and a VM with a
+  passed-through device or hugepages never gets it. Admission still counts the
+  RAM a VM declares, not what it uses.
+
 ### Changed
 
 - **`vm image build --from-scratch` runs the golden recipe on the tree path
