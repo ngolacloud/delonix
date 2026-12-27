@@ -121,6 +121,7 @@ pub mod storage_backend;
 pub mod store;
 pub mod transcode;
 pub mod versioning;
+mod vm_lock;
 pub mod vm_ops;
 pub mod vms;
 pub mod volume_ops;

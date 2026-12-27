@@ -1146,7 +1146,7 @@ impl VirtualMachineService for NodeApi {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
         blocking("virtual machine pause", move || {
-            crate::vm_ops::pause_in(&*vms, &req)
+            crate::vm_ops::pause_in(&node::state_root(), &*vms, &req)
         })
         .await?
         .map(Response::new)
@@ -1159,7 +1159,7 @@ impl VirtualMachineService for NodeApi {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
         blocking("virtual machine resume", move || {
-            crate::vm_ops::resume_in(&*vms, &req)
+            crate::vm_ops::resume_in(&node::state_root(), &*vms, &req)
         })
         .await?
         .map(Response::new)
