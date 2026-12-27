@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossaire</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Référence</p>
-<h1 id="environment-variables-delonix_">Variables d’environnement (<code>DELONIX_*</code>)</h1>
+<div class="notice" role="note"><span>Cette traduction peut être en retard sur la page anglaise, modifiée depuis la traduction. <a href="../en/environment-variables.html">Lire la page en anglais</a></span></div><h1 id="environment-variables-delonix_">Variables d’environnement (<code>DELONIX_*</code>)</h1>
 <p><strong>Avant de lire :</strong> <a href="build-and-test.html#isolating-the-engines-state">Isoler l'état du moteur</a> dans Cloner, construire et tester.</p>
 <p>Cette page recense chaque nom <code>DELONIX_*</code> qui apparaît dans le code du moteur, avec l’endroit où il est lu,
 ce qu’il change, et s’il vous arrivera un jour de le définir. C’est une référence : lisez la section qui
@@ -831,6 +831,13 @@ existe déjà tant qu’il n’est pas redémarré.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>DELONIX_VM_FREE_PAGE_REPORTING</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs:reports_free_pages</code></a></td>
+<td>Si un invité libvirt ou Cloud Hypervisor rend à l’hôte, pendant son exécution, les pages qu’il a libérées.</td>
+<td><code>off</code> → non ; toute autre valeur → oui.</td>
+<td>Appliqué à la création ou au démarrage de la VM. Jamais avec un périphérique en passthrough ni avec des hugepages. Nécessite un noyau invité avec <code>PAGE_REPORTING</code>.</td>
+</tr>
+<tr>
 <td><code>DELONIX_VM_MEM_OVERHEAD_PCT</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>Marge au-dessus de la mémoire de l’invité autorisée par la limite stricte.</td>
@@ -887,6 +894,13 @@ existe déjà tant qu’il n’est pas redémarré.</p>
 <td>Part du budget du moteur qu’un workload peut prendre lorsqu’il ne déclare aucune limite.</td>
 <td>Pourcentage, plage acceptée 1–100 ; défaut <code>25</code>. Hors plage → 25.</td>
 <td>La mémoire par défaut est d’au moins 64 MiB ; le CPU par défaut est borné entre 0,25 et 1,0 cœur.</td>
+</tr>
+<tr>
+<td><code>DELONIX_DEFAULT_CPUS</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-linux/<wbr>src/<wbr>lib.<wbr>rs:default_cpus</code></a></td>
+<td>Plafond de CPU, sur ce nœud, d’un workload qui n’en déclare aucun.</td>
+<td><code>elastic</code> → tous les cœurs du budget du moteur, partagés selon le poids en cas de contention ; toute autre valeur → la règle de <code>DELONIX_DEFAULT_PCT</code>.</td>
+<td>Équivaut à écrire <code>--cpus elastic</code> sur chacun. La mémoire n’a pas de forme élastique : celle qui est utilisée ne peut pas être reprise.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SWAP_MAX</code></td>

@@ -1670,6 +1670,26 @@ fn iotune_xml_from(bps: Option<u64>, iops: Option<u64>) -> String {
     s
 }
 
+/// The `<memballoon>` that lets the guest hand free pages back to the host, or `""`
+/// to leave the plain balloon libvirt adds on its own. PURE.
+///
+/// The device is not new, only the attribute is (libvirt 6.9, QEMU 5.1). Nothing is
+/// taken from the guest: ADR-0068 measured that resizing one through the balloon does
+/// not work here, and this does not resize it.
+///
+/// A domain holds ONE balloon and libvirt refuses a second, so a raw overlay that
+/// brings its own wins.
+fn memballoon_xml(cfg: &VmConfig, setting: Option<&str>) -> &'static str {
+    let overlay_has_one = cfg
+        .libvirt_xml_overlay
+        .iter()
+        .any(|f| f.contains("<memballoon"));
+    if overlay_has_one || !cfg.reports_free_pages(setting) {
+        return "";
+    }
+    "    <memballoon model='virtio' freePageReporting='on'/>\n"
+}
+
 /// The `<memtune><hard_limit>` for a guest of `guest_kib`, in KiB — the host-side
 /// ceiling on the whole QEMU process. `None` disables the element
 /// (`DELONIX_VM_MEM_HARD_LIMIT=off`).
@@ -2319,6 +2339,12 @@ pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
     // domain's shape, which someone who did not ask for hotplug never gets.
     let headroom = max_vcpus.is_some() || max_kib.is_some();
     s.push_str(&spare_pcie_ports_xml(cfg, machine, headroom));
+    s.push_str(memballoon_xml(
+        cfg,
+        std::env::var("DELONIX_VM_FREE_PAGE_REPORTING")
+            .ok()
+            .as_deref(),
+    ));
     // Raw XML fragments (escape hatch) injected verbatim before </devices> — the
     // long tail of libvirt device knobs with no typed field. UNVALIDATED: trusted
     // manifests only (a fragment can name arbitrary host paths/devices).
@@ -5968,6 +5994,30 @@ mod tests {
             assert!(!libvirt_domstate_is_alive(dead), "{dead:?} is not alive");
         }
     }
+    /// A domain has at most one balloon: ours, the overlay's, or libvirt's own.
+    #[test]
+    fn the_domain_reports_free_pages_unless_it_must_not() {
+        let base = VmConfig {
+            name: "v".into(),
+            vcpus: 1,
+            memory: "1G".into(),
+            ..Default::default()
+        };
+        let xml = |c: &VmConfig| super::libvirt_domain_xml(c, "/x.qcow2", "52:54:00:aa:bb:cc");
+        assert_eq!(xml(&base).matches("freePageReporting='on'").count(), 1);
+        assert_eq!(super::memballoon_xml(&base, Some("off")), "");
+
+        let mut c = base.clone();
+        c.hugepages = true;
+        assert!(!xml(&c).contains("<memballoon"));
+        let mut c = base.clone();
+        c.devices = vec!["0000:01:00.0".into()];
+        assert!(!xml(&c).contains("<memballoon"));
+        let mut c = base.clone();
+        c.libvirt_xml_overlay = vec!["<memballoon model='none'/>".into()];
+        assert_eq!(xml(&c).matches("<memballoon").count(), 1);
+    }
+
     /// REGRESSION (host protection): the XML has to carry a ceiling the HOST
     /// enforces, not just the allocation the guest sees.
     ///

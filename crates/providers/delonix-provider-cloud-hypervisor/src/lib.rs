@@ -686,6 +686,22 @@ fn memory_arg(cfg: &VmConfig) -> String {
     a
 }
 
+/// Builds the Cloud Hypervisor `--balloon` argument, or `None` when this guest
+/// must not have one ([`VmConfig::reports_free_pages`]). PURE.
+///
+/// `size=0`: nothing is ever taken from the guest. The device is there only for
+/// free page reporting, the guest telling the VMM which pages it no longer uses so
+/// that the host gets them back. ADR-0068 rejected the balloon as a way to RESIZE a
+/// guest; this does not resize it. A guest kernel without the driver simply reports
+/// nothing.
+///
+/// The VMM creates it after the disks and the NICs, so their PCI slots, and the
+/// interface names a guest derives from them, stay what they were.
+fn balloon_arg(cfg: &VmConfig, setting: Option<&str>) -> Option<String> {
+    cfg.reports_free_pages(setting)
+        .then(|| "size=0,free_page_reporting=on".to_string())
+}
+
 /// Builds the Cloud Hypervisor `--cpus` argument. `max=` is the hotplug
 /// ceiling declared by `cfg.vcpus_max` (ADR-0068 D3) — without it Cloud
 /// Hypervisor refuses any `vm.resize` above the boot count, measured
@@ -2212,7 +2228,12 @@ fn boot_ch(
     ch.push(cpus_arg(cfg)); // boot=N [+ affinity for NUMA/CPU pinning]
     ch.push("--memory".into());
     ch.push(memory_arg(cfg)); // size=XM [+ hugepages=on]
-                              // SR-IOV / VFIO: passes each PCI device pre-bound to vfio-pci.
+    let reporting = std::env::var("DELONIX_VM_FREE_PAGE_REPORTING").ok();
+    if let Some(balloon) = balloon_arg(cfg, reporting.as_deref()) {
+        ch.push("--balloon".into());
+        ch.push(balloon);
+    }
+    // SR-IOV / VFIO: passes each PCI device pre-bound to vfio-pci.
     for dev in &cfg.devices {
         ch.push("--device".into());
         ch.push(format!("path={dev}"));
@@ -3021,6 +3042,20 @@ Format specific information:
         assert_eq!(memory_arg(&c), "size=2048M");
         c.hugepages = true;
         assert_eq!(memory_arg(&c), "size=2048M,hugepages=on");
+    }
+    #[test]
+    fn the_balloon_only_reports_free_pages_and_never_with_pinned_ram() {
+        let mut c = hpc_cfg();
+        c.devices.clear();
+        let on = Some("size=0,free_page_reporting=on");
+        assert_eq!(balloon_arg(&c, None).as_deref(), on);
+        assert_eq!(balloon_arg(&c, Some("on")).as_deref(), on);
+        assert_eq!(balloon_arg(&c, Some("off")), None);
+        c.hugepages = true;
+        assert_eq!(balloon_arg(&c, None), None);
+        c.hugepages = false;
+        c.devices = vec!["/sys/bus/pci/devices/0000:01:00.0".into()];
+        assert_eq!(balloon_arg(&c, None), None);
     }
     #[test]
     fn cpus_arg_plain_and_affinity() {
