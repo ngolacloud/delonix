@@ -7299,7 +7299,7 @@ fi
 ########################################
 section "vm: the same snapshots on the cloud-hypervisor backend"
 ########################################
-# Aqui os snapshots são do disco (`qemu-img snapshot`) e SÓ com a VM parada: o
+# Aqui os snapshots são cópias do disco e SÓ com a VM parada: o
 # vmm a correr segura o qcow2 em exclusivo e o CH não tem API de snapshot de
 # disco ao vivo (a `vm.snapshot` dele guarda memória+dispositivos e NÃO o disco
 # — restaurá-la contra um disco que andou não é voltar atrás). O que este bloco
@@ -7393,9 +7393,15 @@ elif ch_usable; then
     check "CH: restore" ok "$BIN" vm snapshot restore "$CVM" s1
     check "CH: create repetido diz 5" 5 "$BIN" vm snapshot create "$CVM" s1
     check "CH: restore de inexistente diz 4" 4 "$BIN" vm snapshot restore "$CVM" naoexiste
+    # A recent Cloud Hypervisor does not open a disk with a snapshot inside, so
+    # none may be there — and one an older engine left has to come out by itself.
+    check "CH: a snapshot does not go inside the disk" ok bash -c \
+      "! qemu-img snapshot -l '$SROOT/vms/$CVM.qcow2' | grep -qw s1"
+    qemu-img snapshot -c old1 "$SROOT/vms/$CVM.qcow2"
     check "CH: vm start" ok "$BIN" vm start "$CVM"
-    # O snapshot vive no disco, por isso sobrevive por construção — e o `ls`
-    # tem de responder mesmo com o vmm a segurar o ficheiro (`qemu-img info -U`).
+    check "CH: the snapshot an older engine left inside is still listed" ok bash -c \
+      "'$BIN' vm snapshot ls '$CVM' | grep -qx old1 && ! qemu-img info -U '$SROOT/vms/$CVM.qcow2' | grep -qw old1"
+    # The `ls` has to answer with the vmm holding the disk too.
     ch_live "CH: o ls responde com a VM a correr" ok bash -c \
       "'$BIN' vm snapshot ls '$CVM' | grep -qx s1"
     ch_live "CH: rm com a VM a correr RECUSA" fail "$BIN" vm snapshot rm "$CVM" s1
@@ -7427,8 +7433,7 @@ elif ch_usable; then
       sleep 0.2
     done
     check "CH: rm with the VM stopped" ok "$BIN" vm snapshot rm "$CVM" s1
-    check "CH: e saiu do disco" ok bash -c \
-      "! qemu-img snapshot -l '$SROOT/vms/$CVM.qcow2' 2>/dev/null | grep -qw s1"
+    check "CH: and its file is gone" ok test ! -e "$SROOT/vms/$CVM/snapshots/s1.qcow2"
     "$BIN" delete vm "$CVM" -f >/dev/null 2>&1
     # D6 (docs/discovery/65_PLANO_MATURIDADE.md): a `--wait` that runs out of
     # time is an ERROR. The disk is empty, so the guest never answers; the

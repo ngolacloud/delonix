@@ -704,7 +704,7 @@ delonix vm image import disk.qcow2 -t opnsense:26.1 --appliance --default-vcpus 
 <tr>
 <td>cloud-hypervisor</td>
 <td>只有 <code>ls</code>（<code>qemu-img info -U</code>）；<code>create</code>/<code>restore</code>/<code>rm</code> 都<strong>被拒绝</strong>——运行中的 VMM 锁着磁盘，而且 CH 没有在线磁盘快照的 API</td>
-<td>全部四个，通过 <code>qemu-img snapshot</code></td>
+<td>全部四个；每个快照都是磁盘的一份副本，位于 <code>vms/<wbr>&lt;vm&gt;/<wbr>snapshots/<wbr></code></td>
 </tr>
 <tr>
 <td>proxmox</td>

@@ -357,7 +357,7 @@ delonix vm create dev --disk delonix-vm-base:ubuntu-24.04 \
 | 后端 | 运行中的虚拟机 | 已停止的虚拟机 |
 |---|---|---|
 | libvirt | `create` 是一次系统检查点（内存 + 磁盘） | 只有磁盘；这四个动词只在命令执行期间临时 define 这个 domain |
-| cloud-hypervisor | 只有 `ls`（`qemu-img info -U`）；`create`/`restore`/`rm` 都**被拒绝**——运行中的 VMM 锁着磁盘，而且 CH 没有在线磁盘快照的 API | 全部四个，通过 `qemu-img snapshot` |
+| cloud-hypervisor | 只有 `ls`（`qemu-img info -U`）；`create`/`restore`/`rm` 都**被拒绝**——运行中的 VMM 锁着磁盘，而且 CH 没有在线磁盘快照的 API | 全部四个；每个快照都是磁盘的一份副本，位于 `vms/<vm>/snapshots/` |
 | proxmox | `create`（带虚拟机状态）、`ls`、`restore` | 一样；`rm` 未实现（fail closed） |
 
 libvirt 的快照能挺过 `vm stop`/`vm start`：`undefine --snapshots-metadata` 只会移除 libvirt

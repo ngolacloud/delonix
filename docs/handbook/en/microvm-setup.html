@@ -768,7 +768,7 @@ answered … computed from the MAC, not observed". Use <code>vm console</code> t
 <tr>
 <td>cloud-hypervisor</td>
 <td><code>ls</code> only (<code>qemu-img info -U</code>); <code>create</code>/<code>restore</code>/<code>rm</code> <strong>refused</strong> — the running VMM locks the disk and CH has no live disk-snapshot API</td>
-<td>all four, via <code>qemu-img snapshot</code></td>
+<td>all four; each snapshot is a copy of the disk in <code>vms/<wbr>&lt;vm&gt;/<wbr>snapshots/<wbr></code></td>
 </tr>
 <tr>
 <td>proxmox</td>

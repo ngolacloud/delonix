@@ -874,6 +874,24 @@ fn omitted_vm_disks(vm: &delonix_compute::Vm) -> Vec<String> {
         .collect()
 }
 
+/// The snapshots of `vm` kept as files beside its disk (cloud-hypervisor), which
+/// an archive does not carry either.
+fn omitted_vm_snapshots(vm: &delonix_compute::Vm) -> Vec<String> {
+    let dir = Path::new(&vm.overlay)
+        .with_file_name(&vm.name)
+        .join("snapshots");
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().into_string().ok()?;
+            Some(name.strip_suffix(".qcow2")?.to_string())
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 /// Packs one VM's record and its overlay disk.
 ///
 /// The overlay travels and the BASE does not. A VM's overlay is its state; the
@@ -947,6 +965,17 @@ fn write_vm_archive(
     };
     append_bytes(&mut b, "backup.json", &to_json(&meta)?)?;
     append_bytes(&mut b, "config/vm.json", &to_json(vm)?)?;
+    let snapshots = omitted_vm_snapshots(vm);
+    if !snapshots.is_empty() {
+        eprintln!(
+            "{}",
+            po::tf(
+                "warning: the archive of VM '{name}' carries its disk as it is now — NOT its \
+                 snapshots {snapshots}",
+                &[("name", &vm.name), ("snapshots", &snapshots.join(", "))],
+            )
+        );
+    }
     if !meta.vm_omitted_disks.is_empty() {
         eprintln!(
             "{}",
@@ -2236,6 +2265,20 @@ mod tests {
         vm.boot.extra_disks.push(disk("/isos/install.iso", "cdrom"));
         vm.boot.extra_disks.push(disk("/srv/data.qcow2", "disk"));
         assert_eq!(omitted_vm_disks(&vm), vec!["/srv/data.qcow2".to_string()]);
+    }
+    #[test]
+    fn a_vm_archive_names_the_snapshots_it_leaves_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vm = archived_vm("web", "");
+        vm.overlay = tmp.path().join("web.qcow2").to_string_lossy().into_owned();
+        assert!(omitted_vm_snapshots(&vm).is_empty());
+        let dir = tmp.path().join("web/snapshots");
+        std::fs::create_dir_all(&dir).unwrap();
+        // An interrupted copy and a libvirt description are not snapshots kept here.
+        for f in ["b.qcow2", "a.qcow2", "c.qcow2.partial", "d.xml"] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        assert_eq!(omitted_vm_snapshots(&vm), ["a", "b"]);
     }
     /// H14: an archive in progress is invisible to retention, and only a
     /// committed one carries the final name.
