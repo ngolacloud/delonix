@@ -36,8 +36,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::guest;
 use crate::machine::{Config, Paths};
+use crate::{guest, linux};
 
 /// Ports of the guest itself, never of a workload: its ssh, its resolver, LLMNR.
 const GUEST_OWN: [u16; 3] = [22, 53, 5355];
@@ -350,7 +350,7 @@ fn relay(tcp: TcpStream, sock: &Path) -> std::io::Result<()> {
 }
 
 /// The shell that starts the API unit once and prints its socket. The unit needs
-/// what [`guest::engine_argv`] gives a forwarded command, for the same reasons.
+/// what [`linux::engine_argv`] gives a forwarded command, for the same reasons.
 fn docker_api_script(engine: &str) -> String {
     format!(
         "u=delonix-docker-api; s=$XDG_RUNTIME_DIR/$u.sock; \
@@ -359,7 +359,7 @@ fn docker_api_script(engine: &str) -> String {
            --property=Delegate=yes {engine} serve docker-api --addr unix://$s; }}; \
          i=0; while [ ! -S $s ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; \
          [ -S $s ] && echo $s",
-        path = guest::ENGINE_PATH
+        path = linux::ENGINE_PATH
     )
 }
 
@@ -405,7 +405,7 @@ mod tests {
     fn the_docker_api_unit_can_reach_nft_and_set_limits() {
         let s = docker_api_script("/bin/dlx");
         assert!(
-            s.contains(&format!("--setenv=PATH={}", guest::ENGINE_PATH)),
+            s.contains(&format!("--setenv=PATH={}", linux::ENGINE_PATH)),
             "{s}"
         );
         assert!(s.contains("--property=Delegate=yes /bin/dlx serve"), "{s}");

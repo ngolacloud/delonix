@@ -1065,7 +1065,7 @@ fn cmd_console(name: &str, follow: bool) -> Result<i32> {
 /// Run `delonix <argv>` in the guest.
 pub fn forward(name: &str, argv: &[String]) -> Result<i32> {
     let (_root, paths, cfg) = resolve(name)?;
-    let full = guest::engine_argv(&engine_command(&cfg), argv);
+    let full = linux::engine_argv(&engine_command(&cfg), argv);
     let _ = paths;
     // Only an engine command follows the operator's directory; `machine ssh`
     // keeps landing in the guest's home, like any ssh.
