@@ -24,7 +24,7 @@ use delonix_node_api::proto::v1::{
     DeleteVirtualMachineRequest, GetVirtualMachineRequest, ListSnapshotsRequest,
     ListVirtualMachinesRequest, PauseVirtualMachineRequest, RestoreSnapshotRequest,
     ResumeVirtualMachineRequest, StartVirtualMachineRequest, StopVirtualMachineRequest,
-    VirtualMachineSpec,
+    UpdateVirtualMachineRequest, VirtualMachineSpec,
 };
 
 /// A SHORT socket path, same reasoning as `grpc_list_providers.rs`'s.
@@ -142,6 +142,29 @@ async fn virtual_machine_service_answers_over_grpc_without_touching_any_state() 
         .await
         .expect_err("no such virtual machine");
     assert_eq!(stop.code(), tonic::Code::NotFound);
+
+    // Update: the mask is judged first, then the VM is looked for.
+    let update = |paths: &[&str]| UpdateVirtualMachineRequest {
+        name: NOWHERE.into(),
+        spec: Some(VirtualMachineSpec {
+            vcpus: 2,
+            ..Default::default()
+        }),
+        update_mask: Some(pbjson_types::FieldMask {
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+        }),
+        ..Default::default()
+    };
+    let no_mask = vms
+        .update_virtual_machine(update(&[]))
+        .await
+        .expect_err("an empty mask");
+    assert_eq!(no_mask.code(), tonic::Code::InvalidArgument);
+    let gone = vms
+        .update_virtual_machine(update(&["spec.vcpus"]))
+        .await
+        .expect_err("no such virtual machine");
+    assert_eq!(gone.code(), tonic::Code::NotFound);
 
     // Pause/resume: synchronous (answer `VirtualMachine`, not `Operation`) —
     // still NotFound for a name that does not exist, never a default value.
@@ -261,6 +284,14 @@ async fn virtual_machine_service_routes_resolve_over_rest() {
     assert_eq!(status, 400, "a create with no spec.image: {v}");
     assert_eq!(v["grpc_status"], 3, "{v}");
 
+    let (status, v) = call(
+        "PATCH",
+        format!("/v1/namespaces/default/virtualmachines/{NOWHERE}"),
+        r#"{"spec":{"vcpus":2}}"#,
+    )
+    .await;
+    assert_eq!(status, 400, "an update with no mask: {v}");
+
     for (method, path, body) in [
         (
             "POST",
@@ -286,6 +317,12 @@ async fn virtual_machine_service_routes_resolve_over_rest() {
             "DELETE",
             format!("/v1/namespaces/default/virtualmachines/{NOWHERE}"),
             "",
+        ),
+        // The mask as the published OpenAPI writes it: one string.
+        (
+            "PATCH",
+            format!("/v1/namespaces/default/virtualmachines/{NOWHERE}"),
+            r#"{"spec":{"vcpus":2,"memory_bytes":"1073741824"},"update_mask":"spec.vcpus,spec.memoryBytes","allow_restart":true}"#,
         ),
         (
             "GET",

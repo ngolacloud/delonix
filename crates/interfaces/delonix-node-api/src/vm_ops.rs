@@ -41,6 +41,7 @@ use crate::proto::v1::{
     ResumeVirtualMachineRequest, Snapshot, StartVirtualMachineRequest, StopVirtualMachineRequest,
     VirtualMachine, VirtualMachineSpec,
 };
+use crate::vm_lock::{turn, Request, Turn};
 use delonix_compute::vm_backend::VmConfig;
 
 /// `wait_until_reachable`'s budget. The contract has no per-request timeout
@@ -53,7 +54,7 @@ fn namespace_of(namespace: &str) -> Option<String> {
     (!namespace.is_empty() && namespace != "default").then(|| namespace.to_string())
 }
 
-fn target_href(namespace: &str, name: &str) -> String {
+pub(crate) fn target_href(namespace: &str, name: &str) -> String {
     let ns = if namespace.is_empty() {
         "default"
     } else {
@@ -455,6 +456,20 @@ pub fn create_in(
     }
     // A cordoned node refuses a NEW create (ADR-0101 §3), after the idempotent replay.
     crate::node_meta::ensure_schedulable(root).map_err(|e| status_of(&e))?;
+    let lock = match turn(
+        root,
+        &req.namespace,
+        &req.name,
+        &Request {
+            verb: "create",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: &fp,
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     if vms.exists(&req.name) {
         return Err(Status::already_exists(format!(
             "virtual machine '{}' already exists",
@@ -477,16 +492,19 @@ pub fn create_in(
     let outcome = vms
         .create(&cfg)
         .and_then(|()| {
+            stamp_metadata(store, &name, &labels, &annotations).inspect_err(|_| {
+                let _ = vms.destroy(&name, true, true);
+            })
+        })
+        .and_then(|()| {
+            // The record is complete. The wait only watches, and holding the
+            // lock through it would refuse a stop of a guest that will not boot.
+            drop(lock);
             if wait {
                 wait_until_reachable(vms, net, &name)
             } else {
                 Ok(())
             }
-        })
-        .and_then(|()| {
-            stamp_metadata(store, &name, &labels, &annotations).inspect_err(|_| {
-                let _ = vms.destroy(&name, true, true);
-            })
         });
     let outcome = outcome.map(|()| target_href(&req.namespace, &req.name));
     Ok(operations::message(&operations::finish(
@@ -530,6 +548,20 @@ pub fn delete_with_fn(
     if req.name.is_empty() || !vms.exists(&req.name) {
         return Err(missing());
     }
+    let _lock = match turn(
+        root,
+        &req.namespace,
+        &req.name,
+        &Request {
+            verb: "delete",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let vm = vms.status(&req.name).map_err(|e| status_of(&e))?;
     let wanted = if req.namespace.is_empty() {
         "default"
@@ -606,6 +638,20 @@ fn verb_in(
         return Ok(operations::message(&found));
     }
     missing_vm(vms, name, namespace)?;
+    let _lock = match turn(
+        root,
+        namespace,
+        name,
+        &Request {
+            verb,
+            target: &target,
+            request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let rec = match operations::begin(root, verb, &target, request_id, "")? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
@@ -656,20 +702,24 @@ pub fn stop_in(
 /// answers `VirtualMachine`, not an `Operation` — there is nothing to poll),
 /// unlike every other mutation in this module.
 pub fn pause_in(
+    root: &Path,
     vms: &dyn crate::vms::VmPort,
     req: &PauseVirtualMachineRequest,
 ) -> Result<VirtualMachine, Status> {
     missing_vm(vms, &req.name, &req.namespace)?;
+    let _lock = crate::vm_lock::acquire(root, &req.namespace, &req.name)?;
     vms.pause(&req.name).map_err(|e| status_of(&e))?;
     let vm = vms.status(&req.name).map_err(|e| status_of(&e))?;
     Ok(crate::vms::message(vms, &vm))
 }
 
 pub fn resume_in(
+    root: &Path,
     vms: &dyn crate::vms::VmPort,
     req: &ResumeVirtualMachineRequest,
 ) -> Result<VirtualMachine, Status> {
     missing_vm(vms, &req.name, &req.namespace)?;
+    let _lock = crate::vm_lock::acquire(root, &req.namespace, &req.name)?;
     vms.unpause(&req.name).map_err(|e| status_of(&e))?;
     let vm = vms.status(&req.name).map_err(|e| status_of(&e))?;
     Ok(crate::vms::message(vms, &vm))
@@ -719,6 +769,20 @@ pub fn create_snapshot_in(
         return Ok(operations::message(&found));
     }
     missing_vm(vms, &req.virtual_machine, &req.namespace)?;
+    let _lock = match turn(
+        root,
+        &req.namespace,
+        &req.virtual_machine,
+        &Request {
+            verb: "create",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let rec = match operations::begin(root, "create", &target, &req.request_id, "")? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
@@ -742,6 +806,20 @@ pub fn restore_snapshot_in(
         return Ok(operations::message(&found));
     }
     missing_vm(vms, &req.virtual_machine, &req.namespace)?;
+    let _lock = match turn(
+        root,
+        &req.namespace,
+        &req.virtual_machine,
+        &Request {
+            verb: "restore",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let rec = match operations::begin(root, "restore", &target, &req.request_id, "")? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
@@ -765,6 +843,20 @@ pub fn delete_snapshot_in(
         return Ok(operations::message(&found));
     }
     missing_vm(vms, &req.virtual_machine, &req.namespace)?;
+    let _lock = match turn(
+        root,
+        &req.namespace,
+        &req.virtual_machine,
+        &Request {
+            verb: "delete",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let rec = match operations::begin(root, "delete", &target, &req.request_id, "")? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
@@ -1324,6 +1416,7 @@ mod tests {
         // This fake does not implement `pause`/`unpause` (the default is
         // "unsupported") — asserts the refusal is surfaced, not swallowed.
         let err = pause_in(
+            dir.path(),
             &crate::vms::LocalVmReads(dir.path().to_path_buf()),
             &PauseVirtualMachineRequest {
                 name: "web-9".into(),
