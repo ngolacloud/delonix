@@ -21420,7 +21420,7 @@ msgid ""
 "\n"
 "And it STOPS an idle workload that carries an activation endpoint, which gives back its whole resident set; one without an endpoint is never stopped, since nothing would start it again.\n"
 "\n"
-"Slow in, fast out: a squeeze needs an hour of ledger, a release needs one interval of work. Shows the plan; `--apply` carries it out."
+"Slow in, fast out: a squeeze needs an hour of ledger, a release needs one interval of work. Idle means the hour that ENDS now, on the CPU and on any GPU the workload holds; a GPU that cannot be read counts as busy. A workload is never stopped while a client is connected to it. Shows the plan; `--apply` carries it out."
 msgstr ""
 "Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a dar-lha assim que ela trabalhar (ADR-0129 D4).\n"
 "\n"
@@ -21428,7 +21428,7 @@ msgstr ""
 "\n"
 "E PARA uma carga ociosa que carregue um ponto de activação, o que devolve o conjunto residente inteiro; uma sem esse ponto nunca é parada, porque não havia nada para a voltar a arrancar.\n"
 "\n"
-"Devagar a entrar, depressa a sair: apertar exige uma hora de registo, devolver exige um intervalo de trabalho. Mostra o plano; o `--apply` leva-o a cabo."
+"Devagar a entrar, depressa a sair: apertar exige uma hora de registo, devolver exige um intervalo de trabalho. Ociosa quer dizer a hora que ACABA agora, no CPU e em qualquer GPU que a carga tenha; uma GPU que não se consegue ler conta como ocupada. Uma carga nunca é parada com um cliente ligado a ela. Mostra o plano; o `--apply` leva-o a cabo."
 
 msgid "Carry the reclaim plan out instead of only showing it"
 msgstr "Levar a cabo o plano de devolução em vez de apenas o mostrar"
@@ -21452,6 +21452,27 @@ msgstr "ocioso durante a janela"
 
 msgid "no verdict yet"
 msgstr "ainda sem veredicto"
+
+msgid "no verdict: its newest sample is too old, is the meter running?"
+msgstr "sem veredicto: a amostra mais recente é demasiado antiga, o medidor está a correr?"
+
+msgid "idle on the CPU, but its accelerator is working or cannot be read"
+msgstr "ocioso no CPU, mas o acelerador está a trabalhar ou não se consegue ler"
+
+msgid "idle over the window, but a client is connected"
+msgstr "ocioso durante a janela, mas há um cliente ligado"
+
+msgid "idle over the window, but its connections cannot be read"
+msgstr "ocioso durante a janela, mas não se conseguem ler as ligações"
+
+msgid "a timer that reclaims idle workloads needs both flags: --install-timer --reclaim --apply (without them the timer only meters)"
+msgstr "um timer que devolve cargas ociosas precisa das duas opções: --install-timer --reclaim --apply (sem elas o timer só mede)"
+
+msgid "an idle workload is now squeezed on its own, and one with an activation endpoint is stopped until its next connection"
+msgstr "uma carga ociosa passa a ser apertada sozinha, e uma com ponto de activação é parada até à próxima ligação"
+
+msgid "do it after every sample, so idle workloads hibernate on their own"
+msgstr "fazê-lo depois de cada amostra, para as cargas ociosas hibernarem sozinhas"
 
 # ---- system finops: o contador de uso (ADR-0129) ---------------------------
 msgid "no workloads on this node to meter"
@@ -21519,8 +21540,8 @@ msgstr "Segundos entre passagens quando fica em laço"
 msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit"
 msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai"
 
-msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit.\n\nA timer and not a daemon, for the reason `system regulate` gives: this engine is daemonless by design. What the timer fixes is that a meter nobody starts meters nothing."
-msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai.\n\nUm timer e não um daemon, pela razão que o `system regulate` dá: este motor é sem daemon por desenho. O que o timer resolve é que um medidor que ninguém arranca não mede nada."
+msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit.\n\nA timer and not a daemon, for the reason `system regulate` gives: this engine is daemonless by design. What the timer fixes is that a meter nobody starts meters nothing.\n\nIt only meters. With `--reclaim --apply` the same timer also carries the reclaim plan out after each sample, so idle workloads hibernate without anybody asking. Installing it again without those two flags keeps the meter and turns that off."
+msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai.\n\nUm timer e não um daemon, pela razão que o `system regulate` dá: este motor é sem daemon por desenho. O que o timer resolve é que um medidor que ninguém arranca não mede nada.\n\nSó mede. Com `--reclaim --apply`, o mesmo timer também leva a cabo o plano de devolução depois de cada amostra, e as cargas ociosas hibernam sem ninguém pedir. Voltar a instalá-lo sem essas duas opções mantém o medidor e desliga isso."
 
 msgid "what the ledger already holds, writing nothing"
 msgstr "o que o livro já tem, sem escrever nada"

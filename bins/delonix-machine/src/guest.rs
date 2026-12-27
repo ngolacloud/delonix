@@ -221,6 +221,14 @@ pub fn ssh_base_args(paths: &Paths) -> Vec<String> {
         format!("UserKnownHostsFile={}", known.to_string_lossy()),
         "-o".into(),
         "ConnectTimeout=5".into(),
+        // A guest whose power was cut never closes its connections. Without
+        // these ssh waits on TCP for as long as the operator lets it: a command
+        // that was running, `machine start` included, never returned, and the
+        // supervisor's forwards went on accepting connections.
+        "-o".into(),
+        "ServerAliveInterval=5".into(),
+        "-o".into(),
+        "ServerAliveCountMax=3".into(),
         "-o".into(),
         "LogLevel=ERROR".into(),
     ]
@@ -249,7 +257,12 @@ fn control_path(paths: &Paths) -> Option<PathBuf> {
     (p.as_os_str().len() <= SUN_PATH_MAX).then_some(p)
 }
 
-/// Drop the shared connection's socket.
+/// End the machine's ssh connections and drop their sockets.
+///
+/// Ended, not only unlinked: the process behind a socket survives its file, and
+/// once the file is gone nothing can ask it to exit any more. Measured on a
+/// guest stopped with `--force` while a command ran in it: the command and its
+/// master were both still there a minute later, after `machine rm`.
 ///
 /// A control socket OUTLIVES the guest it points at, and `ControlMaster=auto`
 /// reuses whatever it finds — so after a `stop` and a `start` ssh would hand
@@ -257,11 +270,35 @@ fn control_path(paths: &Paths) -> Option<PathBuf> {
 /// the same distinction this engine already paid for in
 /// `wait_for_control_sock`: a socket FILE is not a listening process.
 pub fn drop_control_socket(paths: &Paths) {
-    if let Some(sock) = control_path(paths) {
-        let _ = std::fs::remove_file(sock);
+    // The commands' connection, and the supervisor's own, which `--force`
+    // orphans while it still holds the published ports.
+    for sock in control_path(paths)
+        .into_iter()
+        .chain([crate::publish::control(paths)])
+    {
+        end_connection(Command::new("ssh"), &sock);
     }
     let _ = std::fs::remove_file(paths.docker_sock());
     let _ = std::fs::remove_file(paths.ports());
+}
+
+/// Ask the master listening on `sock` to exit, then remove the socket.
+///
+/// The answer is not checked: a master that is already gone refuses, and that is
+/// the state being asked for.
+fn end_connection(mut ssh: Command, sock: &std::path::Path) {
+    if !sock.exists() {
+        return;
+    }
+    let _ = ssh
+        .arg("-S")
+        .arg(sock)
+        .args(["-O", "exit", "guest"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = std::fs::remove_file(sock);
 }
 
 /// Quote one argument for a remote POSIX shell.
@@ -971,6 +1008,77 @@ mod tests {
             }
         }
         assert_eq!(a.last().unwrap(), "delonix@192.168.64.7", "{a:?}");
+    }
+
+    #[test]
+    fn a_guest_that_vanishes_cannot_hold_a_command_open() {
+        let paths = Paths {
+            dir: std::path::PathBuf::from("/tmp/m"),
+        };
+        // Both ways in: the commands' connection and the supervisor's.
+        for a in [
+            ssh_args(&paths, &sample_cfg(), "192.168.64.7"),
+            ssh_base_args(&paths),
+        ] {
+            for want in ["ServerAliveInterval=5", "ServerAliveCountMax=3"] {
+                let i = a.iter().position(|s| s == want);
+                let i = i.unwrap_or_else(|| panic!("{want} missing in {a:?}"));
+                assert_eq!(a[i - 1], "-o", "{want} has no -o of its own");
+            }
+        }
+    }
+
+    /// The order is the point: once the file is gone the master cannot be asked.
+    #[test]
+    fn a_connection_is_told_to_exit_while_its_socket_still_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (sock, said) = (tmp.path().join("ssh.sock"), tmp.path().join("said"));
+        std::fs::write(&sock, "").unwrap();
+
+        // Stands in for ssh: records its arguments and whether the socket was
+        // there. Run through `sh -c`, so no freshly written file is executed.
+        let mut ssh = Command::new("sh");
+        ssh.args([
+            "-c",
+            r#"[ -e "$2" ] && echo "present $1 $3 $4 $5" > "$SAID""#,
+            "ssh",
+        ])
+        .env("SAID", &said);
+        end_connection(ssh, &sock);
+
+        assert_eq!(
+            std::fs::read_to_string(&said).unwrap().trim(),
+            "present -S -O exit guest"
+        );
+        assert!(!sock.exists());
+    }
+
+    #[test]
+    fn a_machine_with_no_connection_open_asks_ssh_for_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let said = tmp.path().join("said");
+        let mut ssh = Command::new("sh");
+        ssh.args(["-c", r#"echo ran > "$SAID""#]).env("SAID", &said);
+        end_connection(ssh, &tmp.path().join("ssh.sock"));
+        assert!(!said.exists());
+    }
+
+    /// Stopping ends BOTH connections: the real ssh is asked, finds nobody
+    /// behind either file, and neither file is left for the next `start`.
+    #[test]
+    fn stopping_leaves_no_control_socket_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            dir: tmp.path().to_path_buf(),
+        };
+        let socks = [tmp.path().join("ssh.sock"), crate::publish::control(&paths)];
+        for s in &socks {
+            std::fs::write(s, "").unwrap();
+        }
+        drop_control_socket(&paths);
+        for s in &socks {
+            assert!(!s.exists(), "{} survived", s.display());
+        }
     }
 
     /// A control socket path is bounded by `sun_path`. Over the bound,

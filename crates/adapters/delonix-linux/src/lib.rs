@@ -12,6 +12,7 @@ use std::ffi::CString;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::time::Duration;
 
+pub mod accelerator;
 pub mod capabilities;
 pub mod cdi;
 mod error;
@@ -2531,6 +2532,84 @@ fn is_forbidden_device(host: &str) -> bool {
         host.trim_end_matches('/'),
         "/dev/mem" | "/dev/kmem" | "/dev/port"
     )
+}
+
+/// Would the engine really hand this device over? `spec` is a `--device` value:
+/// `/dev/host[:/dev/cont]`, or a CDI name (`vendor.com/class=name`).
+///
+/// [`bind_devices`] runs after the clone, too late to refuse anything: a node it
+/// cannot give is skipped and the container starts without it. That is why a
+/// caller that has to answer «yes» or «no» BEFORE the container exists asks
+/// here. The CRI is one: a kubelet that is told nothing believes its pod has the
+/// GPU it was scheduled for.
+pub fn check_device(spec: &str) -> std::result::Result<(), String> {
+    if !spec.starts_with('/') {
+        if !cdi::is_cdi_qualified(spec) {
+            return Err("not a path and not a CDI name (vendor.com/class=name)".into());
+        }
+        return cdi::resolve_cdi_device(spec, &mut cdi::CdiEdits::default())
+            .map_err(|e| e.to_string());
+    }
+    let (host, cont) = spec.split_once(':').unwrap_or((spec, spec));
+    if !mount_target_safe(cont) {
+        return Err(format!(
+            "invalid container path '{cont}' (must be absolute, no '..')"
+        ));
+    }
+    // `canonicalize`, so that `/dev/x/../mem` or a link to it is judged by what
+    // it is and not by how it is spelled.
+    let real = std::fs::canonicalize(host).map_err(|e| format!("{host}: {e}"))?;
+    if is_forbidden_device(host) || is_forbidden_device(&real.to_string_lossy()) {
+        return Err(format!(
+            "{host}: raw memory/port access would compromise the host"
+        ));
+    }
+    use std::os::unix::fs::FileTypeExt as _;
+    let kind = std::fs::metadata(&real)
+        .map_err(|e| format!("{host}: {e}"))?
+        .file_type();
+    if kind.is_block_device() {
+        return Err(format!("{host}: block device (char devices only)"));
+    }
+    if !kind.is_char_device() {
+        return Err(format!("{host}: not a device node"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod check_device_tests {
+    use super::check_device;
+
+    #[test]
+    fn a_char_device_is_accepted_and_what_the_engine_would_skip_is_refused() {
+        assert_eq!(check_device("/dev/null"), Ok(()));
+        assert_eq!(check_device("/dev/null:/dev/other"), Ok(()));
+        for (spec, why) in [
+            ("/dev/delonix-no-such-node", "No such file"),
+            ("/dev", "not a device node"),
+            ("/dev/null:/dev/../etc/passwd", "invalid container path"),
+            ("null", "not a CDI name"),
+        ] {
+            let e = check_device(spec).expect_err(spec);
+            assert!(e.contains(why), "{spec}: {e}");
+        }
+    }
+
+    /// `/dev/mem` through a link is still `/dev/mem`. Where the node does not
+    /// exist (a container, some kernels) the refusal is for that instead.
+    #[test]
+    fn a_link_to_a_forbidden_node_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let link = tmp.path().join("innocent");
+        std::os::unix::fs::symlink("/dev/mem", &link).unwrap();
+        assert!(check_device(link.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_cdi_name_no_spec_declares_is_refused() {
+        assert!(check_device("example.invalid/gpu=0").is_err());
+    }
 }
 
 /// Mounts the container's overlay when `rootfs` is an overlay `merged/` prepared

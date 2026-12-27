@@ -173,7 +173,10 @@ pub enum SystemCmd {
         /// never stopped, since nothing would start it again.
         ///
         /// Slow in, fast out: a squeeze needs an hour of ledger, a release
-        /// needs one interval of work. Shows the plan; `--apply` carries it
+        /// needs one interval of work. Idle means the hour that ENDS now, on
+        /// the CPU and on any GPU the workload holds; a GPU that cannot be read
+        /// counts as busy. A workload is never stopped while a client is
+        /// connected to it. Shows the plan; `--apply` carries it
         /// out.
         #[arg(long)]
         reclaim: bool,
@@ -192,6 +195,11 @@ pub enum SystemCmd {
         /// A timer and not a daemon, for the reason `system regulate` gives:
         /// this engine is daemonless by design. What the timer fixes is that a
         /// meter nobody starts meters nothing.
+        ///
+        /// It only meters. With `--reclaim --apply` the same timer also carries
+        /// the reclaim plan out after each sample, so idle workloads hibernate
+        /// without anybody asking. Installing it again without those two flags
+        /// keeps the meter and turns that off.
         #[arg(long = "install-timer")]
         install_timer: bool,
         /// Remove the timer this command installed, and exit.
@@ -506,7 +514,7 @@ pub fn run(action: SystemCmd) -> Result<()> {
             output,
         } => {
             if install_timer || uninstall_timer {
-                cmd_finops_timer(install_timer, interval)
+                cmd_finops_timer(install_timer, reclaim, apply, interval)
             } else if reclaim {
                 cmd_finops_reclaim(apply, output)
             } else {
@@ -1238,7 +1246,7 @@ struct TimerUnit<'a> {
     service_description: &'a str,
     timer_description: &'a str,
     /// Everything after the executable on `ExecStart`.
-    exec_args: String,
+    exec_args: Vec<String>,
     /// Why a fire missed while the machine was off is not caught up on. A
     /// sentence per unit, because the reason differs: contention from last week
     /// is not contention, while a missed SAMPLE costs resolution and not
@@ -1362,6 +1370,12 @@ fn service_unit_text(unit: &TimerUnit<'_>, exe: &str) -> String {
         exec_args,
         ..
     } = unit;
+    // One `ExecStart` per command: a oneshot runs them in order and stops at the
+    // first that fails.
+    let exec: String = exec_args
+        .iter()
+        .map(|args| format!("ExecStart={exe} {args}\n"))
+        .collect();
     format!(
         "# Written by `{written_by}`.\n\
          # Revert: {revert}\n\
@@ -1370,7 +1384,7 @@ fn service_unit_text(unit: &TimerUnit<'_>, exe: &str) -> String {
          \n\
          [Service]\n\
          Type=oneshot\n\
-         ExecStart={exe} {exec_args}\n"
+         {exec}"
     )
 }
 
@@ -1399,29 +1413,62 @@ fn timer_unit_text(unit: &TimerUnit<'_>, interval: u64) -> String {
     )
 }
 
-fn cmd_finops_timer(install: bool, interval: u64) -> Result<()> {
-    install_timer_unit(
-        &TimerUnit {
-            stem: "finops",
-            written_by: "delonix system finops --install-timer",
-            revert: "delonix system finops --uninstall-timer",
-            service_description: "Delonix usage meter (one sample)",
-            timer_description: "Delonix usage meter",
-            exec_args: "system finops --sample --once".to_string(),
-            // Deliberately different from the regulator's: a sample missed while
-            // the machine was off is not worth catching up on either, but for
-            // the opposite reason — the counters are cumulative, so the next
-            // sample still accounts for everything that happened. Nothing is
-            // lost but resolution.
-            persistent_rationale:
-                "# A sample missed while the machine was off needs no catching up:\n\
-                 # the counters are cumulative, so the next pass still accounts\n\
-                 # for the whole gap — only the resolution inside it is lost.",
-            context: "finops timer",
-        },
-        install,
-        interval,
-    )
+/// The unit `--install-timer` writes: the meter alone, or the meter followed by
+/// a reclaim pass.
+///
+/// ONE timer and not two. The reclaim pass is only as good as the sample it
+/// reads, and two timers would leave the order of the two to chance. It also
+/// means re-installing without `--reclaim` is how hibernation is switched off
+/// and the meter kept.
+fn finops_unit(reclaim: bool) -> TimerUnit<'static> {
+    let sample = "system finops --sample --once".to_string();
+    // Deliberately different from the regulator's: a sample missed while the
+    // machine was off is not worth catching up on either, but for the opposite
+    // reason — the counters are cumulative, so the next sample still accounts
+    // for everything that happened. Nothing is lost but resolution.
+    let persistent_rationale =
+        "# A sample missed while the machine was off needs no catching up:\n\
+         # the counters are cumulative, so the next pass still accounts\n\
+         # for the whole gap — only the resolution inside it is lost.";
+    let meter = TimerUnit {
+        stem: "finops",
+        written_by: "delonix system finops --install-timer",
+        revert: "delonix system finops --uninstall-timer",
+        service_description: "Delonix usage meter (one sample)",
+        timer_description: "Delonix usage meter",
+        exec_args: vec![sample.clone()],
+        persistent_rationale,
+        context: "finops timer",
+    };
+    if !reclaim {
+        return meter;
+    }
+    TimerUnit {
+        written_by: "delonix system finops --install-timer --reclaim --apply",
+        service_description: "Delonix usage meter and idle reclaim (one pass)",
+        timer_description: "Delonix usage meter and idle reclaim",
+        exec_args: vec![sample, "system finops --reclaim --apply".to_string()],
+        ..meter
+    }
+}
+
+fn cmd_finops_timer(install: bool, reclaim: bool, apply: bool, interval: u64) -> Result<()> {
+    // A timer that stops workloads is asked for in full, with the same word that
+    // lets a hand-typed pass do it. Half of the request is refused rather than
+    // read as either of the two things it could mean.
+    if install && reclaim != apply {
+        return Err(delonix_model::Error::Invalid(super::po::t(
+            "a timer that reclaims idle workloads needs both flags: --install-timer --reclaim --apply (without them the timer only meters)",
+        ).into()));
+    }
+    install_timer_unit(&finops_unit(reclaim), install, interval)?;
+    if install && reclaim {
+        println!(
+            "{}",
+            super::po::t("an idle workload is now squeezed on its own, and one with an activation endpoint is stopped until its next connection")
+        );
+    }
+    Ok(())
 }
 
 /// `system finops [--sample] [--once]`.
@@ -1464,8 +1511,12 @@ fn cmd_finops(
         let now = delonix_node::now_unix();
         let mut sampled = 0usize;
         if sample {
-            for c in all.iter().filter(|c| c.pid.is_some()) {
-                let s = delonix_linux::finops::observe(c, now);
+            let running = || all.iter().filter(|c| c.pid.is_some());
+            let held: Vec<_> = running().map(delonix_linux::accelerator::held_by).collect();
+            let accelerators =
+                delonix_linux::accelerator::Reading::take(held.iter().map(Vec::as_slice));
+            for c in running() {
+                let s = delonix_linux::finops::observe(c, now, &accelerators);
                 delonix_linux::finops::append(&root, &c.id, &s, max_samples)?;
                 sampled += 1;
             }
@@ -1546,50 +1597,9 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
     let live: Vec<String> = running.iter().map(|c| c.id.clone()).collect();
     let swept = finops_reclaim::forget_gone(&root, &live);
 
-    // A ZERO window on purpose. The regulator samples for a second because it
-    // ranks workloads by `cpu_share_pct`; reclaim does not rank anything — it
-    // needs the live knob values and `memory.current`, and its idle verdict
-    // comes from an hour of ledger, which no one-second window could ever see.
-    let mut workloads = regulate::sample(&running, std::time::Duration::ZERO);
-    for w in &mut workloads {
-        w.original_weight = regulate::recorded_original(&root, &w.id);
-        w.memory_regulated = regulate::memory_is_regulated(&root, &w.id);
-    }
-
     let windows = finops_advice::collect(&root, &running);
-    let candidates: Vec<finops_reclaim::Candidate> = workloads
-        .iter()
-        .map(|w| {
-            let window = windows.iter().find(|x| x.id == w.id);
-            finops_reclaim::Candidate {
-                workload: w.clone(),
-                // Slow in: the squeeze is earned by `DLX-FIN-006`, which only
-                // fires once `earns_a_verdict` is true — an hour of ledger and
-                // ten intervals of it.
-                idle_over_the_window: window
-                    .map(|x| {
-                        finops_advice::advise_one(x)
-                            .iter()
-                            .any(|a| a.id == "DLX-FIN-006")
-                    })
-                    .unwrap_or(false),
-                // Fast out: one clean interval of work is enough, and it is
-                // read from the newest pair of samples alone.
-                working_now: window
-                    .and_then(|x| finops_advice::latest_rate(&x.samples))
-                    .map(|cores| cores > finops_advice::IDLE_CORES)
-                    .unwrap_or(false),
-                declared_memory: window.and_then(|x| x.declared_memory),
-                // THE opt-in, read from the record and from nowhere else
-                // (ADR-0129 F5b): a workload with no activation endpoint has
-                // nothing to start it again, so nothing may stop it.
-                activation_public: running
-                    .iter()
-                    .find(|c| c.id == w.id)
-                    .and_then(|c| c.activation_public.clone()),
-            }
-        })
-        .collect();
+    let candidates =
+        finops_reclaim::candidates(&root, &running, &windows, delonix_node::now_unix());
 
     // Planned BEFORE the knobs, and whatever it claims is then taken OUT of the
     // knob plan: squeezing a cgroup that is about to disappear is work for
@@ -1607,7 +1617,11 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
     let actions = finops_reclaim::plan(&root, &knob_candidates);
     let mut done = Vec::new();
     for a in &actions {
-        let Some(w) = workloads.iter().find(|w| w.id == a.id()) else {
+        let Some(w) = candidates
+            .iter()
+            .map(|c| &c.workload)
+            .find(|w| w.id == a.id())
+        else {
             continue;
         };
         if apply {
@@ -1687,6 +1701,8 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
                 "idle_over_the_window": c.idle_over_the_window,
                 "working_now": c.working_now,
                 "activation_public": c.activation_public,
+                "inbound_connections": c.inbound_connections,
+                "kept_awake_by": c.kept_awake_by.map(finops_reclaim::KeptAwake::as_str),
                 "finops_holds_cpu": finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::CpuWeight),
                 "finops_holds_memory": finops_reclaim::holds(&root, &c.workload.id, regulate::Knob::MemoryHigh),
                 "regulator_holds_cpu": c.workload.original_weight.is_some(),
@@ -1743,6 +1759,21 @@ fn cmd_finops_reclaim(apply: bool, output: super::output::OutputFormat) -> Resul
             human(c.workload.memory_current),
             if c.working_now {
                 super::po::t("working")
+            } else if let Some(why) = c.kept_awake_by {
+                match why {
+                    finops_reclaim::KeptAwake::StaleLedger => super::po::t(
+                        "no verdict: its newest sample is too old, is the meter running?",
+                    ),
+                    finops_reclaim::KeptAwake::Accelerator => super::po::t(
+                        "idle on the CPU, but its accelerator is working or cannot be read",
+                    ),
+                    finops_reclaim::KeptAwake::ClientConnected => {
+                        super::po::t("idle over the window, but a client is connected")
+                    }
+                    finops_reclaim::KeptAwake::ConnectionsUnread => {
+                        super::po::t("idle over the window, but its connections cannot be read")
+                    }
+                }
             } else if c.idle_over_the_window {
                 super::po::t("idle over the window")
             } else {
@@ -1933,7 +1964,7 @@ fn cmd_regulate_timer(install: bool, interval: u64, floor: u64) -> Result<()> {
             revert: "delonix system regulate --uninstall-timer",
             service_description: "Delonix resource regulator (one decision)",
             timer_description: "Delonix resource regulator",
-            exec_args: format!("system regulate --apply --once --floor {floor}"),
+            exec_args: vec![format!("system regulate --apply --once --floor {floor}")],
             persistent_rationale:
                 "# A decision missed while the machine was off is not worth catching\n\
                  # up on: pressure from last week is not pressure.",
@@ -4152,7 +4183,7 @@ mod timer_unit_text_tests {
             revert: "delonix system regulate --uninstall-timer",
             service_description: "Delonix resource regulator (one decision)",
             timer_description: "Delonix resource regulator",
-            exec_args: format!("system regulate --apply --once --floor {floor}"),
+            exec_args: vec![format!("system regulate --apply --once --floor {floor}")],
             persistent_rationale:
                 "# A decision missed while the machine was off is not worth catching\n\
                  # up on: pressure from last week is not pressure.",
@@ -4190,6 +4221,40 @@ mod timer_unit_text_tests {
              [Install]\n\
              WantedBy=timers.target\n"
         );
+    }
+
+    fn execs(unit: &TimerUnit<'_>) -> Vec<String> {
+        service_unit_text(unit, "delonix")
+            .lines()
+            .filter_map(|l| l.strip_prefix("ExecStart=delonix ").map(str::to_string))
+            .collect()
+    }
+
+    /// Hibernation is opt-in: the plain timer meters, and nothing in it may ever
+    /// stop a workload.
+    #[test]
+    fn the_finops_timer_only_meters_unless_it_is_asked_to_reclaim() {
+        assert_eq!(
+            execs(&finops_unit(false)),
+            ["system finops --sample --once"]
+        );
+        // In this order: the pass reads the sample taken a moment before.
+        assert_eq!(
+            execs(&finops_unit(true)),
+            [
+                "system finops --sample --once",
+                "system finops --reclaim --apply"
+            ]
+        );
+        // The same unit files, so one install replaces the other.
+        assert_eq!(finops_unit(true).stem, finops_unit(false).stem);
+    }
+
+    #[test]
+    fn half_a_request_for_a_reclaiming_timer_is_refused() {
+        for (reclaim, apply) in [(true, false), (false, true)] {
+            assert!(cmd_finops_timer(true, reclaim, apply, 60).is_err());
+        }
     }
 
     /// `--apply` is the regulator's LICENCE TO WRITE, and `--once` is what

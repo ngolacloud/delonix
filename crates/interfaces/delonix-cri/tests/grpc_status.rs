@@ -96,6 +96,9 @@ impl delonix_cri::RuntimeOps for TestRuntime {
     fn seccomp_validate(&self, json: &str) -> Result<(), String> {
         delonix_linux::seccomp_profile::parse(json).map(|_| ())
     }
+    fn device_check(&self, spec: &str) -> Result<(), String> {
+        delonix_linux::check_device(spec)
+    }
     fn update_kube_resources(
         &self,
         c: &delonix_compute::Container,
