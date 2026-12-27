@@ -4694,6 +4694,14 @@ impl VmBackend for LibvirtBackend {
         Ok(())
     }
 
+    /// The header of the overlay [`VmBackend::resize_disk`] grows, readable
+    /// while QEMU holds the file.
+    fn boot_disk_bytes(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<u64> {
+        Ok(delonix_compute::vm::qcow2_virtual_size_of(
+            &vmdir.join(format!("{}.qcow2", vm.name)),
+        )?)
+    }
+
     /// `vm resize --disk-size` (`vm.disk.resize`): grows the overlay
     /// `boot`/`start` always build at `vmdir/<name>.qcow2` — this backend
     /// keeps no OTHER record of where the disk is; the domain XML just
