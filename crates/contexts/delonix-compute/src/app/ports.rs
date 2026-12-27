@@ -89,6 +89,8 @@ pub trait RunHost {
     fn read_file(&self, path: &str) -> std::io::Result<String>;
     fn default_memory(&self) -> String;
     fn default_cpus(&self) -> String;
+    /// What `--cpus elastic` means here, in cores.
+    fn elastic_cpus(&self) -> String;
     fn default_masked_paths(&self) -> Vec<String>;
     fn default_readonly_paths(&self) -> Vec<String>;
     fn rootless(&self) -> bool;

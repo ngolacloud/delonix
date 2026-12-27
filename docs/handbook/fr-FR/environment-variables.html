@@ -831,6 +831,13 @@ existe déjà tant qu’il n’est pas redémarré.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>DELONIX_VM_FREE_PAGE_REPORTING</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-compute/src/domain/vm_backend.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-compute/<wbr>src/<wbr>domain/<wbr>vm_backend.<wbr>rs:reports_free_pages</code></a></td>
+<td>Si un invité libvirt ou Cloud Hypervisor rend à l’hôte, pendant son exécution, les pages qu’il a libérées.</td>
+<td><code>off</code> → non ; toute autre valeur → oui.</td>
+<td>Appliqué à la création ou au démarrage de la VM. Jamais avec un périphérique en passthrough ni avec des hugepages. Nécessite un noyau invité avec <code>PAGE_REPORTING</code>.</td>
+</tr>
+<tr>
 <td><code>DELONIX_VM_MEM_OVERHEAD_PCT</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-libvirt/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-libvirt/<wbr>src/<wbr>lib.<wbr>rs:mem_hard_limit_kib</code></a></td>
 <td>Marge au-dessus de la mémoire de l’invité autorisée par la limite stricte.</td>
@@ -887,6 +894,13 @@ existe déjà tant qu’il n’est pas redémarré.</p>
 <td>Part du budget du moteur qu’un workload peut prendre lorsqu’il ne déclare aucune limite.</td>
 <td>Pourcentage, plage acceptée 1–100 ; défaut <code>25</code>. Hors plage → 25.</td>
 <td>La mémoire par défaut est d’au moins 64 MiB ; le CPU par défaut est borné entre 0,25 et 1,0 cœur.</td>
+</tr>
+<tr>
+<td><code>DELONIX_DEFAULT_CPUS</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-linux/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-linux/<wbr>src/<wbr>lib.<wbr>rs:default_cpus</code></a></td>
+<td>Plafond de CPU, sur ce nœud, d’un workload qui n’en déclare aucun.</td>
+<td><code>elastic</code> → tous les cœurs du budget du moteur, partagés selon le poids en cas de contention ; toute autre valeur → la règle de <code>DELONIX_DEFAULT_PCT</code>.</td>
+<td>Équivaut à écrire <code>--cpus elastic</code> sur chacun. La mémoire n’a pas de forme élastique : celle qui est utilisée ne peut pas être reprise.</td>
 </tr>
 <tr>
 <td><code>DELONIX_SWAP_MAX</code></td>
@@ -1201,6 +1215,13 @@ qu’une commande normale se comporte comme une passe interne.</p>
 <td>L’adresse SDN que la première passe a attachée, pour que la seconde passe l’enregistre.</td>
 <td>Définie par <code>cmd/<wbr>container.<wbr>rs:reexec_env</code>.</td>
 <td></td>
+</tr>
+<tr>
+<td><code>DELONIX_START_IO</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:StartIo</code></a></td>
+<td>Comment <code>container start</code> est raccordé quand ce n’est pas le démarrage détaché ordinaire : au premier plan, avec un terminal, avec stdin, en supprimant le container à la fin.</td>
+<td>Un sous-ensemble de <code>attached</code>, <code>tty</code>, <code>stdin</code>, <code>rm</code>, séparé par des virgules.</td>
+<td>Définie par <code>serve docker-api</code> sur les démarrages qu’il ré-exécute.</td>
 </tr>
 <tr>
 <td><code>DELONIX_PIN_SYNC</code></td>

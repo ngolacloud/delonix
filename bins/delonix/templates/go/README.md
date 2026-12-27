@@ -10,7 +10,7 @@ readiness state that follows the process lifecycle, and bounded shutdown.
 |---|---|
 | Language / toolchain | Go __TEMPLATE_VERSION__ (`go.mod`, `Dockerfile.prod`) |
 | HTTP | standard library `net/http` (method + pattern `ServeMux`) |
-| Telemetry | OpenTelemetry Go SDK 1.46 (traces, metrics), `otelhttp` 0.71 |
+| Telemetry | OpenTelemetry Go SDK 1.47 (traces, metrics), `otelhttp` 0.71 |
 | Storage | in memory (`internal/memstore`) — replace for real use |
 | Contract | `api/openapi.yaml` (OpenAPI 3.1) |
 

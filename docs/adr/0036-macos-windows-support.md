@@ -5,7 +5,8 @@
   GO and implemented** as of 2026-11-30: its GO/NO-GO spike was run on real
   Apple Silicon hardware, the binding was chosen and proven, and the launcher
   ships in `crates/providers/delonix-provider-vz` + `bins/delonix-machine`.
-  **Phase 1 (Windows/WSL2) remains greenlit and not built.** The launcher
+  **Phase 1 (Windows/WSL2) is built as of 2026-12-25 (ADR-0148) and has never
+  run on a real Windows.** The launcher
   reaches `main` by RELEASE and is never ported there (2026-12-01). See the
   three "Decision update" sections at the end; the 2026-11-30 one corrects two
   claims in the body of this ADR.
@@ -370,3 +371,10 @@ interpreter discovery, `#1108`): that one repaired something **broken** on the
 published line — `make gates` died at `tomllib` on `main` — which is what a
 `fix/` branch to `main` is for. This is **absent**, not broken, because the
 feature is absent. Absence on the published line is what a release closes.
+
+## Addendum (2026-12-25) — phase 1 is built, and not proven
+
+ADR-0148 builds the Windows half in `crates/providers/delonix-provider-wsl` and
+`bins/delonix-machine/src/wsl.rs`. It compiles for x86-64 and ARM64 and is tested against a
+fake `wsl.exe`. The bar this ADR set still stands: a compiled binary that never ran is not
+«supported», and phase 1 closes when someone runs it on a real Windows.

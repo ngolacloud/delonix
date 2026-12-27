@@ -90,7 +90,7 @@ One question each. Nothing here is built before the answer is written into the A
 | 0004, 0077 | a rootless CRIU spike; the measured per-syscall cost of user notification |
 | 0039, 0069 #7 | a live OpenStack |
 | 0142 | the operator's answers to the questionnaire |
-| 0036 phase 1 | a Windows runner with WSL2, and macOS in CI |
+| 0036 phase 1, 0148 | a run on a real Windows with WSL2, and macOS in CI |
 | 0013 | root on a host with a spare network card |
 | 0049, 0068 | a Proxmox node with a guest agent, for the live cases |
 | 0063 | a lab with room for a NetBox stack |

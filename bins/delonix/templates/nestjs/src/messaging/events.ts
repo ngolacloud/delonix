@@ -31,7 +31,7 @@ export function decode(body: Buffer): { type: string; data?: unknown } {
   try {
     parsed = JSON.parse(body.toString());
   } catch (error) {
-    throw new Error(`not JSON: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`not JSON: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("not a valid event envelope");

@@ -299,41 +299,34 @@ fn runtime_dir() -> PathBuf {
     }
     // SAFETY: geteuid() has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    // NOT `uid != 0`. That was the same mistake `is_rootless` made: uid 0
-    // inside a NESTED user namespace is not the host's root, and this branch
-    // then resolved `/run/delonix-net` — a directory it cannot create — so
-    // every socket operation failed with a bare `Permission denied`. Found by
-    // running the whole engine under `unshare --user --map-root-user`, which is
-    // a legitimate rootless environment, not an exotic one.
-    if !delonix_node::in_initial_userns() || uid != 0 {
-        // NOT `$XDG_RUNTIME_DIR`/`/run/user/<uid>`, despite being the more
-        // conventional choice for this kind of ephemeral state (systemd-
-        // logind guarantees it's short) — BUG FOUND live trying exactly
-        // that: `setup_infra_netns()` (below) does `mount -t tmpfs none
-        // /run` INSIDE the holder's own (already `--make-rslave`) mount
-        // namespace, to give containers a private `/run/netns`. Anything
-        // created under `/run` by the PARENT before that remount becomes
-        // INVISIBLE to the holder afterwards — confirmed live: `control.sock`
-        // (bound by `holder_main`, i.e. AFTER the remount) got ENOENT on a
-        // directory that demonstrably existed on the host's real `/run`.
-        // `slirp.sock` (bound by `slirp4netns`, spawned by the PARENT, never
-        // enters this remounted view) would have been fine under `/run` —
-        // but splitting the two sockets across different directories for a
-        // reason future maintainers can't see by reading THIS file isn't
-        // worth it. `/tmp` is a separate mount, untouched by that remount,
-        // always short, and always writable; scoped by uid so two users
-        // sharing a host never collide (the control socket is ALSO
-        // protected by SO_PEERCRED + 0600 — this is defense in depth only).
-        return std::env::temp_dir().join(format!("delonix-net-{uid}{}", root_suffix()));
-    }
-    // Real root — the INITIAL namespace's root — never reaches this module's
-    // holder at all (see `infra.rs`'s
-    // top doc comment + `delonix-runtime/AGENTS.md`'s net gotcha: a real-root
-    // process already has host `CAP_NET_ADMIN` and uses the OTHER mechanism,
-    // `Net::` in `lib.rs` — no rootless holder, no netns re-exec, no `/run`
-    // remount). Kept for symmetry/future reuse of this function, not because
-    // `control_sock_path`/`slirp_sock_path` exercise it today.
-    PathBuf::from(format!("/run/delonix-net{}", root_suffix()))
+    runtime_dir_for(uid)
+}
+
+/// Resolves the runtime dir for a given euid, split out from [`runtime_dir`] so
+/// the real-root case (uid 0) is testable from a non-root test process — a test
+/// cannot change the live `geteuid()` [`runtime_dir`] reads, so the `/run` bug
+/// below went unnoticed by a suite that never runs as uid 0.
+///
+/// EVERY uid resolves under `/tmp`, never `/run`: rootless, uid 0 mapped into a
+/// user namespace, and the INITIAL namespace's real root alike.
+///
+/// #1598: real root used to get `/run/delonix-net` here, on the theory that it
+/// "never reaches this module's holder". It does — a `--net <custom>` container,
+/// a Pod or a VM run as real root all call `ensure_up()` with no root gate, and
+/// the holder then does `mount -t tmpfs none /run` (`setup_infra_netns`) inside
+/// its own mount namespace BEFORE it binds `control.sock`. So the parent's
+/// `/run/delonix-net` is invisible to the holder and the bind fails with a bare
+/// `ENOENT`, breaking every such run as real root — the only escape being
+/// `DELONIX_NET_RUNTIME_DIR`.
+///
+/// `/tmp` is a separate mount the remount never touches, always short (AF_UNIX
+/// `sun_path` ≤ 108 bytes) and always writable; `$XDG_RUNTIME_DIR`/`/run/user/
+/// <uid>` is NOT used for the very same remount reason. uid-scoping stops two
+/// users on one host from colliding (the control socket is ALSO `SO_PEERCRED` +
+/// `0600` — defense in depth); `root_suffix()` scopes it to a non-default
+/// `DELONIX_ROOT`.
+fn runtime_dir_for(uid: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("delonix-net-{uid}{}", root_suffix()))
 }
 
 /// The `(env var, value)` pair that PINS `runtime_dir` for a child that will run
@@ -341,8 +334,9 @@ fn runtime_dir() -> PathBuf {
 /// `--net <custom>` re-exec passes (`nsenter -U … ip netns exec`, see
 /// `cmd::container::reexec_into_netns`). Inside the holder's userns `geteuid()` is
 /// **0**, so a child left to compute `runtime_dir` on its own resolves
-/// `/run/delonix-net` — a directory that does not exist — and every socket
-/// operation there fails with a bare `ENOENT`.
+/// `/tmp/delonix-net-0` (uid 0 in its OWN userns), not the parent's
+/// `/tmp/delonix-net-<uid>` — and every socket operation there fails with a bare
+/// `ENOENT`.
 ///
 /// **Reported live (v0.34.1 regression):** `container run/start --net <custom> -p
 /// <port>` failed with ``slirp api-socket … No such file or directory`` because the
@@ -3069,7 +3063,7 @@ fn start_slirp(holder_pid: i32) -> Result<()> {
     // Only the ready fd goes with it: this slirp lives for the whole life of
     // the infra, and whoever happens to be the invocation that starts it must
     // not have its descriptors held open that long (see `spawn_holding_only`).
-    let spawned = crate::spawn_holding_only(Command::new("slirp4netns").args(&args), wr);
+    let spawned = crate::spawn_holding_only(&mut crate::slirp_command(&args), wr);
     // SAFETY: the parent closes its write copy; only the slirp keeps it open.
     unsafe { libc::close(wr) };
     match spawned {
@@ -15379,6 +15373,33 @@ Inter-|   Receive                                                |  Transmit
             runtime_dir(),
             std::env::temp_dir().join(format!("delonix-net-{uid}"))
         );
+    }
+
+    /// #1598 — EVERY euid resolves under `/tmp`, never `/run`, including the
+    /// INITIAL namespace's real root (uid 0). It used to get `/run/delonix-net`,
+    /// which the holder hides behind its own `mount -t tmpfs none /run`, so every
+    /// `--net <custom>` container, Pod and VM failed as real root. This pins the
+    /// uid-0 case the suite otherwise cannot reach: `runtime_dir()` reads the live
+    /// `geteuid()`, and the test process is not root — hence `runtime_dir_for`.
+    #[test]
+    fn runtime_dir_is_under_tmp_for_every_uid_including_real_root() {
+        let mut env = crate::testenv::lock();
+        // Default root → `root_suffix()` is empty; isolate from an ambient one.
+        env.unset("DELONIX_ROOT");
+        let tmp = std::env::temp_dir();
+        for uid in [0u32, 1000, 65534] {
+            let dir = runtime_dir_for(uid);
+            assert_eq!(
+                dir,
+                tmp.join(format!("delonix-net-{uid}")),
+                "uid {uid} must resolve to the uid-scoped /tmp path"
+            );
+            assert!(
+                !dir.starts_with("/run"),
+                "uid {uid} must NOT resolve under /run (the holder remounts it): {}",
+                dir.display()
+            );
+        }
     }
 
     /// R4 — `ensure_runtime_dir` must not ADOPT a predictable path an attacker can

@@ -326,6 +326,17 @@ pub struct ExtraNet {
     pub idx: u32,
 }
 
+/// One published port of a pod member while an activation socket holds it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ActivatedPort {
+    /// The endpoint the socket holds, `addr:port`: the one clients use.
+    pub public: String,
+    /// The publish spec as it was, so disarming puts back exactly that.
+    pub before: String,
+    /// The private publish spec that took its place in [`Container::ports`].
+    pub now: String,
+}
+
 /// On-disk schema version of a persisted [`Container`] record — the gate against
 /// a silent DOWNGRADE. A build refuses to LOAD a record stamped NEWER than this
 /// (see `delonix-state`'s `Store`), the same fail-closed rule the backup archive
@@ -427,6 +438,17 @@ pub struct Container {
     /// revert that keeps the two in step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activation_public: Option<String>,
+    /// The ports of this pod member that activation sockets hold, one entry each
+    /// (ADR-0150 D2). Empty on everything that is not a member of an armed pod, and
+    /// on a member that publishes nothing: any member carrying one opts the whole
+    /// POD in, because a pod sleeps and wakes as one unit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pod_activation: Vec<ActivatedPort>,
+    /// What it held when the reclaim pass put it to sleep, in bytes: `Some` means
+    /// ASLEEP, stopped by the engine and expected back, as opposed to stopped by
+    /// somebody (ADR-0150 D3). Cleared by its next start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hibernated_bytes: Option<u64>,
     /// Environment variables (`KEY=value`) — image `ENV` + `-e`/stack `env`.
     #[serde(default)]
     pub env: Vec<String>,
@@ -1001,6 +1023,8 @@ impl Container {
             pod: None,
             ports: Vec::new(),
             activation_public: None,
+            pod_activation: Vec::new(),
+            hibernated_bytes: None,
             env: Vec::new(),
             env_explicit: Vec::new(),
             secrets: Vec::new(),
@@ -1444,6 +1468,13 @@ pub struct Vm {
     /// change waiting): the next boot keeps the ports it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_published_ports: Option<Vec<String>>,
+    /// When the guest's memory was saved to disk (`vm suspend`, ADR-0151).
+    /// `None` = not suspended. The status is `Stopped` meanwhile, because the VM
+    /// holds neither CPU nor memory; what this adds is that its disk belongs to a
+    /// guest which has not finished with it, so nothing may change, copy or
+    /// remove it as if the machine had been shut down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_unix: Option<u64>,
 }
 
 /// Default backend for VMs persisted before multi-backend support.
@@ -1452,6 +1483,11 @@ fn default_vm_backend() -> String {
 }
 
 impl Vm {
+    /// Its memory is on disk, waiting for the next start (`vm suspend`).
+    pub fn is_suspended(&self) -> bool {
+        self.suspended_unix.is_some()
+    }
+
     /// Every host port this record holds (ADR-0130 D3): the ones the VM was
     /// booted with and the ones its next boot will publish. A port removed
     /// while the VM runs is still forwarded until it stops; a port added is
@@ -1528,6 +1564,7 @@ impl Vm {
             memory_max_mib: None,
             // A VM is born runnable; only `vm template` ever sets this.
             template: false,
+            suspended_unix: None,
             // Only `vm update --publish-add/--publish-rm` on a running VM sets it.
             pending_published_ports: None,
         }

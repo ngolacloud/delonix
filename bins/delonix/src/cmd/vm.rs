@@ -1494,6 +1494,8 @@ pub enum VmCmd {
     },
     /// Start an existing, stopped VM — idempotent (already running = no-op).
     ///
+    /// A suspended VM continues from its saved memory instead of booting.
+    ///
     /// Reboots with everything recorded at its last `create`/`start` — base
     /// disk/vcpus/memory/network/backend AND the boot shape (custom
     /// kernel/seed/volumes/static IP/VNC/TPM/CPU topology/extra disks and
@@ -1594,6 +1596,21 @@ pub enum VmCmd {
     },
     /// Resume a VM suspended with `pause`. Refuses a VM that is not paused.
     Unpause {
+        #[arg(add = ArgValueCandidates::new(super::complete::vms))]
+        name: String,
+    },
+    /// Save a running VM's memory to disk and give its RAM and CPU back to the host.
+    ///
+    /// `vm start` continues the guest from the same instant: its programs are
+    /// still running. Unlike `pause` it holds no memory meanwhile, and unlike
+    /// `stop` nothing is lost. Until then its disk, size and devices cannot
+    /// change. `vm stop` leaves it suspended; `vm restart` discards the saved
+    /// memory and boots. The memory is written unencrypted where libvirt keeps
+    /// its state, readable by its administrator only.
+    ///
+    /// libvirt backend. A VM with a passed-through device (`--device`), or whose
+    /// guest has a shared host directory (`--volume`) mounted, cannot be suspended.
+    Suspend {
         #[arg(add = ArgValueCandidates::new(super::complete::vms))]
         name: String,
     },
@@ -2888,6 +2905,10 @@ fn after_stopped(base: &std::path::Path, name: &str) {
     let Ok(vm) = delonix_vm::status(base, name) else {
         return;
     };
+    // Stopped, and not finished: a throwaway VM goes when its guest does.
+    if vm.is_suspended() {
+        return;
+    }
     let Some(grace) = ephemeral_grace(&vm) else {
         return;
     };
@@ -4789,12 +4810,15 @@ pub fn run(action: VmCmd) -> Result<()> {
                     // its memory and its domain. `docker ps` lists a paused
                     // container, and so does `container ls` here; hiding one made a
                     // `vm pause` look like the VM had vanished.
+                    // A suspended VM is expected back, so it is listed for the same
+                    // reason, though it holds no memory.
                     .filter(|vm| {
-                        all || matches!(
-                            vm.status,
-                            delonix_model::records::Status::Running
-                                | delonix_model::records::Status::Paused
-                        )
+                        all || vm.is_suspended()
+                            || matches!(
+                                vm.status,
+                                delonix_model::records::Status::Running
+                                    | delonix_model::records::Status::Paused
+                            )
                     })
                     .collect()
             };
@@ -4864,8 +4888,8 @@ pub fn run(action: VmCmd) -> Result<()> {
                     fmt_vm_image(&vm.disk),
                     vm.backend.clone(),
                     vm.vcpus.to_string(),
-                    vm.memory,
-                    fmt_vm_status(&vm.status),
+                    vm.memory.clone(),
+                    vm_status_word(&vm),
                     vm.ip.clone().unwrap_or_else(|| "<none>".into()),
                     super::svc::cell(&svc_index.rows(&vm.name, &vm.namespace, vm.ip.as_deref())),
                     output::fmt_age(vm.created_unix),
@@ -4942,10 +4966,9 @@ pub fn run(action: VmCmd) -> Result<()> {
                 names
                     .into_iter()
                     .filter(|n| {
-                        !matches!(
-                            delonix_vm::status(&base, n).map(|v| v.status),
-                            Ok(delonix_model::records::Status::Running)
-                        )
+                        !delonix_vm::status(&base, n).is_ok_and(|v| {
+                            v.is_suspended() || v.status == delonix_model::records::Status::Running
+                        })
                     })
                     .collect()
             } else {
@@ -4959,6 +4982,15 @@ pub fn run(action: VmCmd) -> Result<()> {
         VmCmd::Stop { name } => {
             delonix_vm::stop(&base, &name)?;
             println!("{name}");
+            if delonix_vm::status(&base, &name).is_ok_and(|v| v.is_suspended()) {
+                eprintln!(
+                    "{}",
+                    super::po::tf(
+                        "VM '{name}' is suspended and holds no memory: nothing to stop. `delonix vm start {name}` continues it, `delonix vm restart {name}` discards its saved memory and boots.",
+                        &[("name", &name)],
+                    )
+                );
+            }
             after_stopped(&base, &name);
             Ok(())
         }
@@ -5055,6 +5087,11 @@ pub fn run(action: VmCmd) -> Result<()> {
         }
         VmCmd::Unpause { name } => {
             delonix_vm::unpause(&base, &name)?;
+            println!("{name}");
+            Ok(())
+        }
+        VmCmd::Suspend { name } => {
+            delonix_vm::suspend(&base, &name)?;
             println!("{name}");
             Ok(())
         }
@@ -5578,7 +5615,7 @@ fn ls_row(vm: &delonix_compute::Vm) -> VmLsRow {
         name: vm.name.clone(),
         vcpus: vm.vcpus,
         memory: vm.memory.clone(),
-        status: fmt_vm_status(&vm.status),
+        status: vm_status_word(vm),
         ip: vm.ip.clone(),
         started_unix: vm.started_unix,
         role: vm_role(&vm.name).to_string(),
@@ -5626,6 +5663,14 @@ fn fmt_vm_image(disk: &str) -> String {
         .unwrap_or_else(|| disk.to_string())
 }
 
+/// What a listing says the VM is. Pure.
+fn vm_status_word(vm: &delonix_compute::Vm) -> String {
+    if vm.is_suspended() {
+        return "Suspended".to_string();
+    }
+    fmt_vm_status(&vm.status)
+}
+
 fn fmt_vm_status(status: &delonix_model::records::Status) -> String {
     use delonix_model::records::Status as S;
     match status {
@@ -5650,7 +5695,7 @@ pub(crate) fn workload_rows() -> Result<Vec<super::workload::WorkloadRow>> {
         rows.push(super::workload::WorkloadRow {
             kind: "vm",
             name: vm.name.clone(),
-            status: fmt_vm_status(&vm.status),
+            status: vm_status_word(&vm),
             info: format!("{} vCPU, {}", vm.vcpus, vm.memory),
             namespace: vm.namespace.clone(),
         });
@@ -6377,6 +6422,7 @@ fn cmd_migrate(
     // Only the boot overlay travels. A VM with data disks besides it would
     // arrive without them — and with `--remove-source`, the source that still
     // had them would be gone. Refused before anything is stopped or copied.
+    delonix_compute::vm::refuse_suspended(&vm, "its disk is not at rest")?;
     if let Some(left) = disks_migrate_leaves_behind(&vm) {
         return Err(Error::Invalid(super::po::tf(
             "'{name}' has disks besides its boot disk ({disks}) and `vm migrate` carries only the \
@@ -7331,7 +7377,7 @@ fn describe_one(
 ) {
     let mut d = output::Describe::new();
     d.field("Name", &vm.name);
-    d.field("Status", fmt_vm_status(&vm.status));
+    d.field("Status", vm_status_word(vm));
     d.field("Backend", &vm.backend);
     d.field("Created", output::fmt_local(vm.created_unix));
     d.field("Age", output::fmt_age(vm.created_unix));

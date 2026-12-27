@@ -1908,6 +1908,7 @@ fn presence(
         // `status` (and not the raw record) so the state comes reconciled with the
         // backend — a VM that died externally shows as Stopped, not Running.
         k::VM => match delonix_vm::status(&root, &manifest::plan_name(doc)) {
+            Ok(vm) if vm.is_suspended() => ("yes".into(), "suspended".into()),
             Ok(vm) => ("yes".into(), vm.status.to_string()),
             Err(_) => ("no".into(), "-".into()),
         },

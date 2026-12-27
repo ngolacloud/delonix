@@ -2,7 +2,7 @@
 
 C4 model (Context → Containers → Components) and functional system design of the
 **Delonix Engine**: a **daemonless, rootless-first, kernel-native** container and
-microVM engine, written in Rust (43 crates, `crates/` workspace). This document is
+microVM engine, written in Rust (44 crates, `crates/` workspace). This document is
 canonical and kept in sync with the code — every structural claim carries a reference
 to the crate/file where it was confirmed. Where limits exist, they appear in the
 diagrams, not hidden away in footnotes.
@@ -146,7 +146,7 @@ before replying to the kubelet.
 
 ---
 
-## C4 — Level 3: Components (the 43 crates)
+## C4 — Level 3: Components (the 44 crates)
 
 Arrows = **real** dependencies: every normal (non-dev, non-build) dependency of one
 workspace crate on another, as `cargo metadata` reports them for the `Cargo.toml` files of
@@ -164,8 +164,8 @@ for n in sorted(pk):
 
 There are no cycles. `delonix-model` is the common root: 33 crates depend on it, and
 the only crates with no internal dependency at all are it, `delonix-net-rules`,
-`delonix-telemetry`, `delonix-warm`, `delonix-spiffe` and `delonix-provider-vz` —
-the last of those deliberately, so a provider cannot lose the distinction between
+`delonix-telemetry`, `delonix-warm`, `delonix-spiffe`, `delonix-provider-vz` and
+`delonix-provider-wsl` — the last two deliberately, so a provider cannot lose the distinction between
 its own failures by reaching for the shared error class (ADR-0043 D4).
 
 ```mermaid
@@ -200,11 +200,12 @@ graph TB
     MCPBIN["delonix-mcp-bin<br>the delonix-mcp executable, which `delonix mcp` execs"]
     NODEAPI["delonix-node-api<br>the delonix.node.v1 node contract SERVED: gRPC and HTTP/JSON<br>from the same .proto on a unix socket, own uid only;<br>NodeService, NetworkService, VolumeService reads, OperationService and openapi.json"]
     NODEAPIBIN["delonix-node-api-bin<br>the delonix-node-api executable, which `delonix serve node-api` execs"]
-    MACHINE["delonix-machine<br>the `delonix` client on macOS, installed under that name:<br>boots a Linux guest on the host hypervisor and forwards engine commands into it;<br>owns `machine ...`, passes everything else through with the guest exit code"]
+    MACHINE["delonix-machine<br>the `delonix` client on macOS and Windows, installed under that name:<br>runs a Linux guest on the host hypervisor and forwards engine commands into it;<br>owns `machine ...`, passes everything else through with the guest exit code"]
     BTRFS["delonix-provider-btrfs<br>btrfs pool driver (ADR-0067): a volume is a subvolume<br>made by the engine's own process; the qgroup quota only as root"]
     ZFS["delonix-provider-zfs<br>zfs pool driver (ADR-0067): a volume is a dataset<br>with refquota; reads are delegated, create and destroy go through the helper"]
     LVM["delonix-provider-lvm<br>lvm-thin pool driver (ADR-0067): a volume is a thin LV<br>with ext4, created and mounted by the helper"]
     VZ["delonix-provider-vz<br>Apple Virtualization.framework as a guest provider (ADR-0036):<br>macOS-only, driven in-process through objc2 because the hypervisor IS a framework;<br>the calling process must carry the com.apple.security.virtualization entitlement"]
+    WSL["delonix-provider-wsl<br>WSL2 as a guest provider (ADR-0148): drives wsl.exe,<br>which already owns the hypervisor, the kernel and the localhost forwarding;<br>used on a Windows host only"]
     CEPH["delonix-provider-ceph<br>native Ceph support (ADR-0081): four surfaces of one cluster<br>through the storage Run port (RADOS status, block RBD StoragePoolDriver,<br>CephFS per subvolume, RGW S3) — never linking librados"]
     STORHELPER["delonix-storage-helper<br>the PRIVILEGED pool helper (ADR-0067 D3): one process<br>per connection on delonix-storage-helper.socket, SO_PEERCRED + allowUsers;<br>also the administrator's create-pool/destroy-pool"]
     MCP["delonix-mcp<br>MCP server (ADR-0025) — LOCAL AI surface, no tenant<br>stdio-only; tools call Store/domain, never an arbitrary shell"]
@@ -294,6 +295,7 @@ graph TB
     %% delonix-machine (2)
     MACHINE --> MODEL
     MACHINE --> VZ
+    MACHINE --> WSL
 
     %% delonix-storage-helper (8)
     STORHELPER --> MODEL

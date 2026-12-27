@@ -1,0 +1,14 @@
+[package]
+name = "delonix-provider-wsl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Deliberately NOT `delonix-model`, for the reason `delonix-provider-vz` gives: a
+# provider speaks its own failure vocabulary and the composition root classifies
+# it (ADR-0043 D4).
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

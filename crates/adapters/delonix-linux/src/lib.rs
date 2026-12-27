@@ -12,6 +12,7 @@ use std::ffi::CString;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::time::Duration;
 
+pub mod accelerator;
 pub mod capabilities;
 pub mod cdi;
 mod error;
@@ -27,6 +28,7 @@ pub mod run_host;
 pub mod seccomp_profile;
 pub mod supervise;
 pub mod usage;
+pub mod wake;
 pub mod workload;
 pub mod workload_view;
 
@@ -2531,6 +2533,84 @@ fn is_forbidden_device(host: &str) -> bool {
         host.trim_end_matches('/'),
         "/dev/mem" | "/dev/kmem" | "/dev/port"
     )
+}
+
+/// Would the engine really hand this device over? `spec` is a `--device` value:
+/// `/dev/host[:/dev/cont]`, or a CDI name (`vendor.com/class=name`).
+///
+/// [`bind_devices`] runs after the clone, too late to refuse anything: a node it
+/// cannot give is skipped and the container starts without it. That is why a
+/// caller that has to answer «yes» or «no» BEFORE the container exists asks
+/// here. The CRI is one: a kubelet that is told nothing believes its pod has the
+/// GPU it was scheduled for.
+pub fn check_device(spec: &str) -> std::result::Result<(), String> {
+    if !spec.starts_with('/') {
+        if !cdi::is_cdi_qualified(spec) {
+            return Err("not a path and not a CDI name (vendor.com/class=name)".into());
+        }
+        return cdi::resolve_cdi_device(spec, &mut cdi::CdiEdits::default())
+            .map_err(|e| e.to_string());
+    }
+    let (host, cont) = spec.split_once(':').unwrap_or((spec, spec));
+    if !mount_target_safe(cont) {
+        return Err(format!(
+            "invalid container path '{cont}' (must be absolute, no '..')"
+        ));
+    }
+    // `canonicalize`, so that `/dev/x/../mem` or a link to it is judged by what
+    // it is and not by how it is spelled.
+    let real = std::fs::canonicalize(host).map_err(|e| format!("{host}: {e}"))?;
+    if is_forbidden_device(host) || is_forbidden_device(&real.to_string_lossy()) {
+        return Err(format!(
+            "{host}: raw memory/port access would compromise the host"
+        ));
+    }
+    use std::os::unix::fs::FileTypeExt as _;
+    let kind = std::fs::metadata(&real)
+        .map_err(|e| format!("{host}: {e}"))?
+        .file_type();
+    if kind.is_block_device() {
+        return Err(format!("{host}: block device (char devices only)"));
+    }
+    if !kind.is_char_device() {
+        return Err(format!("{host}: not a device node"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod check_device_tests {
+    use super::check_device;
+
+    #[test]
+    fn a_char_device_is_accepted_and_what_the_engine_would_skip_is_refused() {
+        assert_eq!(check_device("/dev/null"), Ok(()));
+        assert_eq!(check_device("/dev/null:/dev/other"), Ok(()));
+        for (spec, why) in [
+            ("/dev/delonix-no-such-node", "No such file"),
+            ("/dev", "not a device node"),
+            ("/dev/null:/dev/../etc/passwd", "invalid container path"),
+            ("null", "not a CDI name"),
+        ] {
+            let e = check_device(spec).expect_err(spec);
+            assert!(e.contains(why), "{spec}: {e}");
+        }
+    }
+
+    /// `/dev/mem` through a link is still `/dev/mem`. Where the node does not
+    /// exist (a container, some kernels) the refusal is for that instead.
+    #[test]
+    fn a_link_to_a_forbidden_node_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let link = tmp.path().join("innocent");
+        std::os::unix::fs::symlink("/dev/mem", &link).unwrap();
+        assert!(check_device(link.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_cdi_name_no_spec_declares_is_refused() {
+        assert!(check_device("example.invalid/gpu=0").is_err());
+    }
 }
 
 /// Mounts the container's overlay when `rootfs` is an overlay `merged/` prepared
@@ -6347,6 +6427,8 @@ fn workload_pct_from(raw: Option<&str>) -> u64 {
 /// `default_cpus` rather than deleted — see there for why.
 const LEGACY_DEFAULT_CPUS: f64 = 1.0;
 
+pub use delonix_compute::run_opts::ELASTIC_CPUS;
+
 /// Floor for the derived CPU default, in cores. On a 1-vCPU node a quarter of
 /// 85% is 0.21 cores, tight enough that an image's own entrypoint can time out
 /// before it serves anything; below this the ceiling stops being protection and
@@ -6387,12 +6469,53 @@ pub fn default_memory_max() -> String {
 /// it is the historical `1.0` (half the box) that was always too loose. The
 /// absolute default was never wrong in one direction; it was wrong in BOTH,
 /// depending on the machine, which is what a fraction fixes.
+///
+/// A node whose owner prefers throughput over that rule says so with
+/// `DELONIX_DEFAULT_CPUS=elastic`; then an undeclared workload gets
+/// [`elastic_cpus`]. It is the owner's switch, never something this derives.
 pub fn default_cpus() -> String {
+    default_cpus_from(std::env::var("DELONIX_DEFAULT_CPUS").ok().as_deref())
+}
+
+/// PURE but for the host's size. Only the exact word `elastic` changes the
+/// answer: a typo keeps the house rule instead of silently lifting a ceiling.
+fn default_cpus_from(policy: Option<&str>) -> String {
+    if policy == Some(ELASTIC_CPUS) {
+        return elastic_cpus();
+    }
     let budget_centicores = host_ncpu() * host_reserve_pct();
     let share = (budget_centicores * default_workload_pct() / 100) as f64 / 100.0;
     // `clamp` panics if max < min; both bounds are the constants above, so the
     // order is fixed at compile time and cannot invert at runtime.
     format!("{:.2}", share.clamp(MIN_DEFAULT_CPUS, LEGACY_DEFAULT_CPUS))
+}
+
+/// The ceiling `--cpus elastic` asks for, in cores: the engine's whole slice.
+///
+/// It lets a workload use every core the others leave idle. What makes it yield
+/// is not this number but `cpu.weight`: when the slice is contended the kernel
+/// divides it by weight, so an elastic workload falls back to its share without
+/// anybody moving a ceiling, and takes the cores back when they are free. The
+/// slice's own `cpu.max` keeps the host's headroom.
+///
+/// CPU only. A core is given back at the next scheduling decision; memory in use
+/// is not, so there is no elastic `memory.max`.
+///
+/// The record stores the resulting NUMBER, like the derived default does, so
+/// every reader of `cpus` keeps working.
+pub fn elastic_cpus() -> String {
+    build_cpus()
+}
+
+/// The ceiling a request of `asked` ends up with on this node: the derived
+/// default when nothing was asked, the slice for `elastic`, the value verbatim
+/// otherwise (validated where it is applied).
+pub fn resolve_cpus(asked: Option<&str>) -> String {
+    match asked {
+        None => default_cpus(),
+        Some(ELASTIC_CPUS) => elastic_cpus(),
+        Some(v) => v.to_string(),
+    }
 }
 
 /// The CPU ceiling for a BUILD's work container, in cores: the engine's whole
@@ -9364,14 +9487,7 @@ fn wait_foreground_tty(
     master: i32,
     output_via_shim: bool,
 ) -> Result<Status> {
-    // SAFETY: `ws` is a zeroed `winsize` (all-integer C struct) that `TIOCGWINSZ`
-    // fills from the operator's stdin; `master` is the pty master just received.
-    unsafe {
-        let mut ws: libc::winsize = std::mem::zeroed();
-        if libc::ioctl(0, libc::TIOCGWINSZ, &mut ws) == 0 {
-            libc::ioctl(master, libc::TIOCSWINSZ, &ws);
-        }
-    }
+    let follow = FollowWinsize::start(master);
     let saved = set_raw_mode();
     // `master` is an `i32` (Copy): each pump thread gets its own copy of the fd
     // number, both referring to the one master the parent closes once below.
@@ -9383,6 +9499,7 @@ fn wait_foreground_tty(
     }
     std::thread::spawn(move || pump_fd(0, master)); // operator stdin -> pty
     let r = wait_foreground(store, container, pid);
+    drop(follow);
     restore_mode(saved);
     // SAFETY: the received master, closed exactly once after the process exited.
     // The pump threads read/write it until their syscall returns the EOF the
@@ -10763,6 +10880,12 @@ fn record_exit(
     c.pid = None;
     // The mark belongs to the incarnation that just ended.
     c.mount_pending = false;
+    // A reader that saw the process gone before this write recorded that it did
+    // not know why. Now it is known, and `wait` must not go on saying otherwise.
+    if c.crash_reason.as_deref() == Some("process_gone") {
+        c.crash_reason = None;
+        c.crashed_at = None;
+    }
     // Not over a requested stop: the operator's `stop` is the cause there,
     // whatever the counter did meanwhile.
     if oom && !stopped {
@@ -10837,6 +10960,7 @@ fn setup_console(console_sock: (i32, i32)) {
         unsafe { libc::close(sc) };
         return;
     };
+    copy_winsize(0, s);
     // Delivers the master to the parent (which pumps it to the log) and drops it here.
     send_fd(sc, m);
     // SAFETY: master and socket are no longer needed inside the container.
@@ -10984,6 +11108,80 @@ fn write_all_fd(fd: i32, bytes: &[u8]) {
             return;
         }
         off += w as usize;
+    }
+}
+
+/// Gives terminal `to` the window size of terminal `from`. Nothing happens when
+/// `from` is not a terminal.
+///
+/// The side that CREATES a pty calls this before the command runs. The size used
+/// to be set only by the parent, once it had received the master: by then the
+/// command could already have read its terminal's size, and it read 0 by 0
+/// (measured: `run -t alpine stty size`).
+///
+/// Only two `ioctl`s on integers and a local, so it is safe after a `fork` and
+/// inside a signal handler.
+fn copy_winsize(from: i32, to: i32) {
+    // SAFETY: `ws` is a zeroed `winsize` (all-integer C struct) that `TIOCGWINSZ`
+    // fills and `TIOCSWINSZ` reads; a descriptor that is not a terminal, or not
+    // open, makes the call fail and nothing else.
+    unsafe {
+        let mut ws: libc::winsize = std::mem::zeroed();
+        if libc::ioctl(from, libc::TIOCGWINSZ, &mut ws) == 0 {
+            libc::ioctl(to, libc::TIOCSWINSZ, &ws);
+        }
+    }
+}
+
+/// The pty master that follows the operator's terminal, `-1` for none.
+static WINCH_MASTER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+extern "C" fn forward_winsize(_: libc::c_int) {
+    // SAFETY: `__errno_location` is this thread's errno; the interrupted code must
+    // not see it changed by a failed `ioctl` here.
+    unsafe {
+        let errno = *libc::__errno_location();
+        let master = WINCH_MASTER.load(std::sync::atomic::Ordering::Acquire);
+        if master >= 0 {
+            copy_winsize(0, master);
+        }
+        *libc::__errno_location() = errno;
+    }
+}
+
+/// While it lives, the container's pty has the size of the operator's terminal:
+/// now, and after every resize (`SIGWINCH`). Without the second half a window
+/// made larger left `vim` and `less` drawing in the old size.
+struct FollowWinsize;
+
+impl FollowWinsize {
+    fn start(master: i32) -> Self {
+        WINCH_MASTER.store(master, std::sync::atomic::Ordering::Release);
+        Self::handle(forward_winsize as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        // After the handler is in place, so a resize in between is not lost.
+        copy_winsize(0, master);
+        FollowWinsize
+    }
+
+    fn handle(action: libc::sighandler_t) {
+        // SAFETY: `sigaction` is a C struct for which all-zero is valid, and the
+        // handler has the ABI it expects. `SA_RESTART` because the caller is in a
+        // `waitpid` that must not come back with `EINTR`.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = action;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(libc::SIGWINCH, &sa, std::ptr::null_mut());
+        }
+    }
+}
+
+impl Drop for FollowWinsize {
+    /// Before the master is closed: its number may be reused by another file.
+    fn drop(&mut self) {
+        Self::handle(libc::SIG_DFL);
+        WINCH_MASTER.store(-1, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -11496,6 +11694,7 @@ pub fn exec_with(
                         // grandchild's copy is closed once and never used.
                         unsafe { libc::close(sp) }; // the grandchild only uses its own side
                         if let Some((m, s, _path)) = open_pty_in_container() {
+                            copy_winsize(0, s);
                             send_fd(sc, m);
                             // SAFETY: `m`, `s` were just returned by `open_pty_in_container`
                             // and `sc` is the grandchild's socketpair end; each is closed once
@@ -11765,20 +11964,13 @@ pub fn exec_with(
                 // master is a separate fd.
                 unsafe { libc::close(sp) };
                 if let Some(m) = master {
-                    // adjusts the pty to the client terminal's size.
-                    // SAFETY: `ws` is a zeroed `winsize` (all-integer C struct) that
-                    // `TIOCGWINSZ` fills; `m` is the master just received.
-                    unsafe {
-                        let mut ws: libc::winsize = std::mem::zeroed();
-                        if libc::ioctl(0, libc::TIOCGWINSZ, &mut ws) == 0 {
-                            libc::ioctl(m, libc::TIOCSWINSZ, &ws);
-                        }
-                    }
+                    let follow = FollowWinsize::start(m);
                     // the parent talks to the master: stdin→master and master→stdout, in raw mode.
                     let saved = set_raw_mode();
                     std::thread::spawn(move || pump_fd(m, 1)); // master -> stdout
                     std::thread::spawn(move || pump_fd(0, m)); // stdin -> master
                     let status = waitpid(child, None).map_err(syserr("waitpid"));
+                    drop(follow);
                     restore_mode(saved);
                     // SAFETY: `m` is the received master, closed once after both pump threads'
                     // child has exited.
@@ -14389,6 +14581,22 @@ mod record_exit_tests {
         c
     }
 
+    /// A reader that looked between the death and this write recorded «the process
+    /// is gone, cause unknown». The cause is known now, a signal included.
+    #[test]
+    fn a_readers_guess_gives_way_to_the_exit_that_was_waited_on() {
+        for (status, code) in [(Status::Failed(7), 7), (Status::Crashed, 137)] {
+            let mut c = running(100, 5);
+            c.pid = None;
+            c.status = Status::Crashed;
+            c.crash_reason = Some("process_gone".into());
+            c.crashed_at = Some(1);
+            assert!(record_exit(&mut c, 100, Some(5), &status, false));
+            assert_eq!(c.status.exit_code(), code);
+            assert_eq!((c.crash_reason, c.crashed_at), (None, None));
+        }
+    }
+
     /// **The end of one incarnation is never written over the next one.**
     ///
     /// The defect measured on 2026-09-17: `stop -t 0` + `start` of a pod member
@@ -15175,9 +15383,30 @@ mod tests {
         assert!(build >= workload, "{build} < {workload}");
     }
 
+    /// `elastic` is the slice, whichever door it came through, and always a
+    /// number the cgroup writer accepts. Nothing else opens it.
+    #[test]
+    fn only_the_word_elastic_lifts_the_ceiling_to_the_slice() {
+        let slice = super::build_cpus();
+        assert_eq!(super::resolve_cpus(Some("elastic")), slice);
+        assert_eq!(super::default_cpus_from(Some("elastic")), slice);
+        assert!(super::try_cpu_max_value(&slice).is_some());
+
+        let house = super::default_cpus_from(None);
+        for typo in ["Elastic", "elastic ", "max", "8", ""] {
+            assert_eq!(super::default_cpus_from(Some(typo)), house, "{typo:?}");
+        }
+        assert_eq!(super::resolve_cpus(Some("0.5")), "0.5");
+        // A misspelt request is not elastic either: it stays as written, and the
+        // spawn refuses it.
+        assert!(super::try_cpu_max_value(&super::resolve_cpus(Some("Elastic"))).is_none());
+    }
+
     #[test]
     fn cpu_default_never_loosens_the_historical_value() {
-        let cores: f64 = super::default_cpus().parse().expect("parseable cpus");
+        let cores: f64 = super::default_cpus_from(None)
+            .parse()
+            .expect("parseable cpus");
         assert!(
             cores <= super::LEGACY_DEFAULT_CPUS,
             "default_cpus() = {cores} — loosened above the historical {}",

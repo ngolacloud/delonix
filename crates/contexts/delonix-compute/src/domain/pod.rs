@@ -9,6 +9,9 @@ use crate::{Notice, RunOpts};
 use delonix_model::{Error, Result};
 use serde::{Deserialize, Serialize};
 
+/// Label that ties a container to its pod (membership, derived state).
+pub const POD_LABEL: &str = "delonix.io/pod";
+
 /// The member's position in `spec.containers`, recorded at create time on each
 /// member (the history of why is in the CLI's `pod` module).
 pub const POD_INDEX_LABEL: &str = "delonix.io/pod-index";

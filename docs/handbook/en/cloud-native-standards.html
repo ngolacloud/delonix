@@ -673,9 +673,7 @@ given tool calls, with Docker's JSON shapes and status codes.</p>
 <p><strong>Conformance status / gaps.</strong></p>
 <ul>
 <li>The module comment says it was checked against a real <code>docker</code> CLI 27.3.1 (undated).</li>
-<li>Refused today, with reasons in <code>API_UNIMPLEMENTED</code>: <code>exec</code> and <code>attach</code> (need HTTP hijacking),
-  <code>logs</code>, <code>events</code>, <code>build</code>, networks, <code>images/create</code> (the pull most tools call first),
-  <code>images/{name}/json</code>, <code>stats</code>, volumes. Read the table rather than trusting this list; the
+<li>Refused today, with reasons in <code>API_UNIMPLEMENTED</code>: <code>events</code>, <code>build</code>, networks, volumes. Read the table rather than trusting this list; the
   table is the contract.</li>
 <li>Docker's network model (<code>NetworkingConfig</code>) is not translated.</li>
 </ul>

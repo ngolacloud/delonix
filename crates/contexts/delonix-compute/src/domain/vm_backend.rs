@@ -271,6 +271,23 @@ pub struct VmConfig {
     pub libvirt_xml: Option<String>,
 }
 
+impl VmConfig {
+    /// May the guest hand its free pages back to the host while it runs
+    /// (virtio-balloon *free page reporting*)? PURE; `setting` is the value of
+    /// `DELONIX_VM_FREE_PAGE_REPORTING`, where only `off` opts out.
+    ///
+    /// Not with two shapes of guest, whatever the setting says:
+    ///
+    /// * a passed-through device: VFIO pins the guest's RAM for DMA, and a page
+    ///   dropped behind it leaves the device writing to memory the guest no longer
+    ///   sees;
+    /// * hugepages: they come from a pool reserved for exactly this, so giving them
+    ///   back frees nothing for anybody else and costs the guest the fault.
+    pub fn reports_free_pages(&self, setting: Option<&str>) -> bool {
+        setting != Some("off") && self.devices.is_empty() && !self.hugepages
+    }
+}
+
 /// Whether `VmConfig.network` names a network the operator asked for, as
 /// opposed to one of the values that mean "the default network": `""`,
 /// `"ingress"` (what `vm create` puts there when `--network` is absent),
@@ -691,6 +708,34 @@ pub trait VmBackend {
     /// Resumes a VM suspended with [`VmBackend::pause`]. Default: unsupported.
     fn unpause(&self, _vmdir: &Path, _vm: &Vm) -> delonix_model::Result<()> {
         Err(unsupported_pause(self.id(), "unpause"))
+    }
+
+    /// Saves a RUNNING VM's memory to disk and powers it off, so it holds neither
+    /// RAM nor CPU, and [`VmBackend::wake`] continues it from the same instant
+    /// (ADR-0151). On an error the guest is still running, or the message says it
+    /// is not. Default: refused by name, never a plain stop in its place.
+    fn suspend(&self, _vmdir: &Path, _vm: &Vm) -> delonix_model::Result<()> {
+        Err(Error::UnsupportedByBackend(format!(
+            "`vm suspend` is not supported on the '{}' backend yet — use the libvirt backend, or `vm stop`",
+            self.id()
+        ))
+        .into())
+    }
+    /// Whether the hypervisor holds saved memory for this VM. `None` = it cannot
+    /// say (unreachable, or it does not know the VM), and the record keeps what
+    /// it has.
+    fn holds_saved_memory(&self, _vm: &Vm) -> Option<bool> {
+        None
+    }
+    /// Continues a VM from its saved memory. Never boots it afresh: with no saved
+    /// memory to be found this is an error, and the caller decides.
+    fn wake(&self, _vmdir: &Path, vm: &Vm, _cfg: &VmConfig) -> delonix_model::Result<Boot> {
+        Err(Error::UnsupportedByBackend(format!(
+            "VM '{}' is suspended and the '{}' backend cannot continue it",
+            vm.name,
+            self.id()
+        ))
+        .into())
     }
 
     /// `vm resize`: gives a STOPPED VM `vcpus` and `memory_mib` for its next

@@ -81,7 +81,60 @@ release commit, which is why this section carries none of them yet.
   binary in the VM. The container is removed when the stage ends. The VM's own
   lines are refused inside it, and it cannot be the last stage.
 
+- **`--cpus elastic`: a container can use the cores nobody else is using.** It
+  raises the container's ceiling to the engine's whole budget
+  (`DELONIX_RESERVE_PCT`, 85% of the host); under contention the kernel divides
+  the cores by `cpu.weight`, so it falls back to a share on its own. It works in
+  `container run`, `container update` and as `cpu: elastic` in a manifest or a
+  compose file. `DELONIX_DEFAULT_CPUS=elastic` makes it the node's answer for
+  every workload that declares no CPU. **The default does not change**: without
+  either, an undeclared workload still gets the lesser of one core and a quarter
+  of the budget.
+
+- **A VM hands the RAM it freed back to the host while it runs**, on Cloud
+  Hypervisor and libvirt, through virtio *free page reporting*. Nothing is taken
+  from the guest and its size does not change. It is on for VMs created or booted
+  from now on; `DELONIX_VM_FREE_PAGE_REPORTING=off` turns it off, and a VM with a
+  passed-through device or hugepages never gets it. Admission still counts the
+  RAM a VM declares, not what it uses.
+
+- **`system finops --install-timer --reclaim --apply`: idle workloads can hibernate on their own.**
+  The timer that meters also carries the reclaim plan out after each sample. Opt-in: without the
+  two flags it only meters, and installing it again without them turns this off.
+
+- **`pod activate`: a whole pod sleeps when idle and wakes on any of its ports (ADR-0150).**
+  `--install-units` puts a socket in front of every tcp port the pod publishes. `system finops
+  --reclaim --apply` then stops the pod once every member is idle, and the first packet starts all
+  of them. `pod ls` says `Asleep`.
+
+- **A wake that finds its memory taken makes room instead of failing.** `container activate` and
+  `pod activate` first put other idle workloads that opted in to sleep, then wait up to `--timeout`,
+  then fail and say how much is missing. A workload that is working is never stopped for another.
+
+- **`vm suspend`: a VM gives its RAM and CPU back and continues where it was (ADR-0151, libvirt).**
+  The guest's memory goes to disk and `vm start` continues it, programs still running and with the
+  same address. `vm ls` says `Suspended`. Meanwhile `vm stop` leaves it alone, `vm restart` discards
+  the memory and boots, and whatever would change or copy the disk is refused (`DX-5509`).
+
 ### Changed
+
+- **`system finops` calls a workload idle only when it is idle now.** The verdict is the quiet hour
+  that ends with the newest sample, where it used to be the longest stretch in the ledger, so a
+  workload that has just woken is not put back to sleep. It also needs the workload's GPU to be
+  quiet (NVIDIA is read; any other accelerator cannot be, and counts as busy), and it never stops a
+  workload with a client connected or with samples older than 15 minutes.
+
+- **`container prune`, `pod prune` and `system prune` keep what an activation socket will start
+  again.** They removed a workload the engine itself had put to sleep.
+
+- **A pod starts again when the node's network holder is gone,** as after a reboot. It failed with
+  «ingress infra is down».
+
+- **Activation units no longer take the node's network down.** When the first start after a reboot
+  came from a socket, the holder it created was killed as soon as the proxy left. Units already
+  installed need `--uninstall-units` and `--install-units` once.
+
+- **`container rm` removes the activation units of what it removes.** They kept holding the port.
 
 - **`vm image build --from-scratch` runs the golden recipe on the tree path
   (ADR-0113, phase P3, first slice).** Each operation of the recipe is one
@@ -110,6 +163,29 @@ release commit, which is why this section carries none of them yet.
   `/dev/null` no longer ships in rpm images.
 
 ### Fixed
+
+- **A Kubernetes pod gets the devices it asked for.** `ContainerConfig.devices` and `CDI_devices`
+  were received by the CRI and read by nobody, so a pod scheduled for a GPU ran without it and
+  nothing said so. What the engine cannot give now fails the create with the reason: a missing node,
+  a block device (a `volumeMode: Block` volume), read-only permissions, or a CDI name no spec
+  declares. Under `workloadSecurity: baseline` raw device paths are refused, as they are for `run`:
+  use the device plugin's CDI strategy.
+
+- **`docker run` works in the foreground against `serve docker-api`**, with `-i`, `-t` and
+  `--rm`, and so do `docker attach` and `docker start -a`. `POST /containers/{id}/attach` was
+  refused, and `POST /containers/{id}/wait` sent its headers only at the end, while the client
+  waits for them before it starts the container. `exec -t` now has a real terminal.
+- **The terminal inside a container has the operator's size from its first instruction, and
+  follows a resize.** `run -t` and `exec -t` set it after the command had started, so
+  `stty size` could read `0 0`, and a later resize was never passed on. The API gains
+  `/containers/{id}/resize` and `/exec/{id}/resize`.
+- **`POST /containers/create` no longer starts the container.** The client's own `start` then
+  ran a command that had already ended a second time: `docker run -d alpine sh -c 'echo ran'`
+  logged `ran` twice.
+- **A container list filter in the Go client's form is applied.** `{"label":{"k=v":true}}` was
+  read as no filter, so `docker compose down` got every container on the machine and removed them
+  all. A filter that cannot be read now matches nothing.
+- **`create --restart` and a health check given to `create` reach the record**; both were lost.
 
 - **A built VM image no longer carries the build host's resolver configuration or
   `virt-customize`'s log.**

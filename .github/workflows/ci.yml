@@ -56,6 +56,24 @@ jobs:
         run: rustup toolchain install --no-self-update
       - run: cargo fmt --all --check
 
+  # ---- The host client on the two systems the engine itself cannot link on ----
+  # Compiles, lints and tests. It does NOT boot a guest on either: that is measured
+  # on real hardware (docs/macos.md, docs/windows.md), and a green job here must
+  # not be read as that.
+  host-client:
+    name: host client (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install the pinned toolchain
+        run: rustup toolchain install --no-self-update
+      - run: cargo clippy --locked -p delonix-machine -p delonix-provider-vz -p delonix-provider-wsl --all-targets -- -D warnings
+      - run: cargo test --locked --no-fail-fast -p delonix-machine -p delonix-provider-vz -p delonix-provider-wsl
+
   # ---- Language: this code is written in English (ratchet, see LANG-01) ----
   lang:
     name: lang ratchet

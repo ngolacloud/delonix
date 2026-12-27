@@ -535,6 +535,14 @@ crate that owns a change, the files to read first in it, and the traps it has al
 <td><code>delonix-machine</code></td>
 </tr>
 <tr>
+<td><code>delonix-provider-wsl</code></td>
+<td>Providers</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-wsl" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-wsl</code></a></td>
+<td>—</td>
+<td>—</td>
+<td><code>delonix-machine</code></td>
+</tr>
+<tr>
 <td><code>delonix-provider-zfs</code></td>
 <td>Providers</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-zfs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-zfs</code></a></td>
@@ -603,7 +611,7 @@ crate that owns a change, the files to read first in it, and the traps it has al
 <td>Binaries</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-machine" target="_blank" rel="noopener"><code>bins/delonix-machine</code></a></td>
 <td><code>delonix-machine</code></td>
-<td><code>delonix-model</code>, <code>delonix-provider-vz</code></td>
+<td><code>delonix-model</code>, <code>delonix-provider-vz</code>, <code>delonix-provider-wsl</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -2995,6 +3003,45 @@ composition root (<code>delonix-machine</code>) classifies it. The framework bin
 <li>The guest's lifetime is the process's lifetime: <code>boot_blocking</code> does not return
   while the guest runs, so the caller is a dedicated supervisor process.</li>
 </ul>
+<h3 id="delonix-provider-wsl"><code>delonix-provider-wsl</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-wsl" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-provider-wsl" aria-label="#">#</a></h3>
+<p><strong>Purpose.</strong> WSL2 as a guest provider (ADR-0148), for a <strong>Windows</strong> host. It drives
+<code>wsl.exe</code> and builds nothing of its own: Windows already ships the hypervisor, the
+kernel and the forwarding of the guest's ports to <code>localhost</code>. It compiles on every
+target, so its tests run everywhere.</p>
+<p><strong>Main public API</strong></p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What it is</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Wsl</code></td>
+<td>import, run, hold, stop and delete a distribution</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-wsl/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-wsl/<wbr>src/<wbr>lib.<wbr>rs:Wsl</code></a></td>
+</tr>
+<tr>
+<td><code>guest_path</code></td>
+<td><code>C:\\src</code> as the guest sees it, <code>/mnt/c/src</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-wsl/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-wsl/<wbr>src/<wbr>lib.<wbr>rs:guest_path</code></a></td>
+</tr>
+<tr>
+<td><code>Error</code></td>
+<td>the crate's own failure vocabulary</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-wsl/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>providers/<wbr>delonix-provider-wsl/<wbr>src/<wbr>lib.<wbr>rs:Error</code></a></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Talks to.</strong> No engine crate, like <code>delonix-provider-vz</code>.</p>
+<p><strong>Notable external dependencies.</strong> <code>thiserror</code>.</p>
+<p><strong>Tests.</strong> Inline, over argument lists and captured output. The life cycle against a
+stand-in for <code>wsl.exe</code> is in <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-machine/src/wsl.rs" target="_blank" rel="noopener"><code>bins/delonix-machine/src/wsl.rs</code></a>.</p>
+<p><strong>Start reading at.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/providers/delonix-provider-wsl/src/lib.rs" target="_blank" rel="noopener"><code>crates/providers/delonix-provider-wsl/src/lib.rs</code></a>.</p>
+<p><strong>Gotchas.</strong> WSL stops a distribution when no <code>wsl.exe</code> is attached to it, whatever
+runs inside: <code>Wsl::hold</code> is what keeps a detached container alive.</p>
 <h3 id="delonix-provider-opnsense"><code>delonix-provider-opnsense</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/providers/delonix-provider-opnsense" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-provider-opnsense" aria-label="#">#</a></h3>
 <p><strong>Purpose.</strong> A <code>GatewayProvider</code> (ADR-0051) backed by an OPNsense appliance's own
 REST API: firewall aliases and filter rules for node-egress and perimeter policy,
@@ -3837,8 +3884,8 @@ providers) and <code>delonix-model</code>.</p>
 hands the storage context).</p>
 <p><strong>Tests.</strong> <code>src/tests.rs</code>.</p>
 <p><strong>Start reading at.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-storage-helper/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-storage-helper/src/main.rs</code></a>.</p>
-<h3 id="delonix-machine-binary-delonix-machine-installed-as-delonix-on-macos"><code>delonix-machine</code> (binary <code>delonix-machine</code>, installed as <code>delonix</code> on macOS) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-machine" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-machine-binary-delonix-machine-installed-as-delonix-on-macos" aria-label="#">#</a></h3>
-<p><strong>Purpose.</strong> The <code>delonix</code> client on <strong>macOS</strong> (crate doc, ADR-0036 phase 2). The
+<h3 id="delonix-machine-binary-delonix-machine-installed-as-delonix-on-macos-and-windows"><code>delonix-machine</code> (binary <code>delonix-machine</code>, installed as <code>delonix</code> on macOS and Windows) <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-machine" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-machine-binary-delonix-machine-installed-as-delonix-on-macos-and-windows" aria-label="#">#</a></h3>
+<p><strong>Purpose.</strong> The <code>delonix</code> client on <strong>macOS</strong> and <strong>Windows</strong> (ADR-0036, ADR-0148). The
 engine is a Linux-kernel engine, so nothing is ported: this thin client boots a real
 Linux guest on the host's own hypervisor (through
 <a href="#delonix-provider-vz"><code>delonix-provider-vz</code></a>) and forwards engine commands into it,
@@ -3847,11 +3894,14 @@ the <code>delonix machine</code> verbs (<code>init</code>, <code>start</code>, <
 <code>console</code>, …). It is a separate binary because <a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a> cannot link on macOS at
 all — it depends on <code>delonix-linux</code>, <code>delonix-sdn</code>, <code>nix</code>, <code>caps</code>, <code>seccompiler</code> and
 <code>rtnetlink</code> — so the host side has to be its own composition root.</p>
-<p><strong>Key modules.</strong> <code>machine.rs</code> (where a machine's state lives, under the engine's
+<p><strong>Key modules.</strong> One module per hypervisor, each with <code>dispatch</code> and <code>forward</code>:
+<code>vz.rs</code> (macOS: the supervisor, and the verbs) and <code>wsl.rs</code> (Windows). <code>linux.rs</code> is
+what any guest needs. For macOS only: <code>publish.rs</code> (the guest's listening ports on
+the host's loopback, and the Docker API socket), <code>machine.rs</code> (where a machine's state lives, under the engine's
 own state root), <code>provision.rs</code> (the base image, disk, seed and key, built once at
 <code>init</code> with tools macOS ships), <code>guest.rs</code> (finding the guest's leased address and
 running commands in it).</p>
-<p><strong>Talks to.</strong> <code>delonix-provider-vz</code> and <code>delonix-model</code>.</p>
+<p><strong>Talks to.</strong> <code>delonix-provider-vz</code>, <code>delonix-provider-wsl</code> and <code>delonix-model</code>.</p>
 <p><strong>Notable external dependencies.</strong> <code>clap</code>, <code>serde</code>, <code>serde_json</code>.</p>
 <p><strong>Tests.</strong> Inline unit tests in <code>src/main.rs</code>.</p>
 <p><strong>Start reading at.</strong> <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-machine/src/main.rs" target="_blank" rel="noopener"><code>bins/delonix-machine/src/main.rs</code></a>, then <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/docs/macos.md" target="_blank" rel="noopener"><code>docs/macos.md</code></a>.</p>
@@ -3995,6 +4045,7 @@ holder by <code>HostNetwork::publish</code>.</p>
 <li><a href="#delonix-provider-cloud-hypervisor">delonix-provider-cloud-hypervisor</a></li>
 <li><a href="#delonix-provider-proxmox">delonix-provider-proxmox</a></li>
 <li><a href="#delonix-provider-vz">delonix-provider-vz</a></li>
+<li><a href="#delonix-provider-wsl">delonix-provider-wsl</a></li>
 <li><a href="#delonix-provider-opnsense">delonix-provider-opnsense</a></li>
 <li><a href="#delonix-provider-powerdns">delonix-provider-powerdns</a></li>
 <li><a href="#delonix-provider-truenas">delonix-provider-truenas</a></li>
@@ -4022,7 +4073,7 @@ holder by <code>HostNetwork::publish</code>.</p>
 <li><a href="#delonix-mcp-bin-binary-delonix-mcp">delonix-mcp-bin (binary delonix-mcp)</a></li>
 <li><a href="#delonix-cri-bin-binary-delonix-cri">delonix-cri-bin (binary delonix-cri)</a></li>
 <li><a href="#delonix-storage-helper-binary-delonix-storage-helper">delonix-storage-helper (binary delonix-storage-helper)</a></li>
-<li><a href="#delonix-machine-binary-delonix-machine-installed-as-delonix-on-macos">delonix-machine (binary delonix-machine, installed as delonix on macOS)</a></li>
+<li><a href="#delonix-machine-binary-delonix-machine-installed-as-delonix-on-macos-and-windows">delonix-machine (binary delonix-machine, installed as delonix on macOS and Windows)</a></li>
 </ul>
 </li>
 <li><a href="#how-a-request-crosses-the-crates">How a request crosses the crates</a><ul>

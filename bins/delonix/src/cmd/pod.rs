@@ -33,7 +33,7 @@ use super::output;
 use super::util::open_stores;
 
 /// Label that ties a container to its pod (membership, derived state).
-pub(crate) const POD_LABEL: &str = "delonix.io/pod";
+pub(crate) use delonix_compute::pod::POD_LABEL;
 
 /// The network the manifest DECLARED for the pod (`spec.network`), on every
 /// member. A member's own record says `--net host` (it joins the pod's netns), so
@@ -134,6 +134,38 @@ pub enum PodCmd {
     Start {
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(super::complete::pods))]
         pod: String,
+    },
+    /// Start a pod and wait until it serves, idempotently.
+    ///
+    /// The verb a systemd socket unit calls on the first packet, so an idle pod can
+    /// be STOPPED and its memory given back while its ports stay up (ADR-0150). It
+    /// answers 0 only once every member with a readinessProbe passes it.
+    ///
+    /// When the memory it held is taken, it first puts other idle workloads that
+    /// opted in to sleep, then waits up to `--timeout`, then fails and says how much
+    /// is missing. A workload that is working is never stopped for another one.
+    ///
+    /// `--install-units` puts one socket in front of EVERY tcp port the pod
+    /// publishes and moves the pod to private ones. That is the opt-in: `system
+    /// finops --reclaim --apply` stops the whole pod once every member is idle, and
+    /// a packet on any of the ports starts all of them. What a member kept in memory
+    /// is lost, as in any stop. Only those ports wake it: traffic that reaches the
+    /// pod by its address, a Service or an Ingress does not.
+    Activate {
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(super::complete::pods))]
+        pod: String,
+        /// Seconds to find memory for it and wait for its probes, before giving up LOUDLY.
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+        /// Write one socket + proxy pair per published port that call this verb on the first packet, and enable them.
+        #[arg(long = "install-units")]
+        install_units: bool,
+        /// Remove the units written by `--install-units` and publish the pod's own ports again.
+        #[arg(long = "uninstall-units", conflicts_with = "install_units")]
+        uninstall_units: bool,
+        /// Seconds the proxy stays after the last connection closes, before the socket re-arms alone.
+        #[arg(long = "exit-idle", default_value_t = 300)]
+        exit_idle: u64,
     },
     /// Stop then start every member of a pod — Podman `pod restart`.
     Restart {
@@ -301,6 +333,21 @@ pub fn run(action: PodCmd) -> Result<()> {
         }
         PodCmd::Stop { pod, time } => pod_stop(&pod, time),
         PodCmd::Start { pod } => pod_start(&pod),
+        PodCmd::Activate {
+            pod,
+            timeout,
+            install_units,
+            uninstall_units,
+            exit_idle,
+        } => {
+            if install_units {
+                super::hibernate::arm_pod(&pod, timeout, exit_idle)
+            } else if uninstall_units {
+                super::hibernate::disarm_pod(&pod)
+            } else {
+                super::hibernate::activate_pod(&pod, timeout)
+            }
+        }
         PodCmd::Restart { pod, time } => pod_restart(&pod, time),
         PodCmd::Rm { pod, force } => remove_pod(&pod, force),
         PodCmd::Logs {
@@ -933,7 +980,7 @@ fn run_init(
     }
     container::cmd_run(images, store, opts)?;
     let id = store.load(cname)?.id;
-    match container::wait_for_exit(store, &id)? {
+    match container::wait_for_exit(store, &id, &|| false)? {
         0 => container::cmd_rm(images, store, cname, true),
         n => Err(Error::Runtime {
             context: "pod",
@@ -1010,7 +1057,7 @@ fn pod_start(pod: &str) -> Result<()> {
 /// members and answers 0; so does `cluster start` here (#807), with the same
 /// [`container::already_running`] predicate. A member that should start and
 /// does not still fails the command, at that member.
-fn start_members(
+pub(crate) fn start_members(
     members: &[Container],
     mut is_up: impl FnMut(&Container) -> Result<bool>,
     mut start: impl FnMut(&Container) -> Result<()>,
@@ -1081,8 +1128,13 @@ fn pod_exists(pod: &str) -> Result<()> {
 fn pod_prune(force: bool) -> Result<()> {
     let (_images, store) = open_stores()?;
     let pods = pods_by_label(&store)?;
+    let waiting = super::hibernate::waiting_for_a_packet(&store.list()?);
     let mut doomed = Vec::new();
     for (pod, mut members) in pods {
+        // Asleep is not abandoned: its ports still answer.
+        if members.iter().any(|c| waiting.contains(&c.id)) {
+            continue;
+        }
         let running = members.iter_mut().any(|c| {
             let _ = delonix_linux::reconcile_status(c);
             matches!(c.status, Status::Running | Status::Paused)
@@ -1265,7 +1317,7 @@ fn pod_inspect(pods: &[String]) -> Result<()> {
 /// The containers that belong to a pod (by the `delonix.io/pod` label), in the order
 /// they were declared in `spec.containers` — see [`POD_INDEX_LABEL`] for why that has
 /// to be said out loud.
-fn members_of(store: &delonix_state::Store, pod: &str) -> Result<Vec<Container>> {
+pub(crate) fn members_of(store: &delonix_state::Store, pod: &str) -> Result<Vec<Container>> {
     let mut out: Vec<Container> = store
         .list()?
         .into_iter()
@@ -1614,6 +1666,10 @@ pub(crate) fn ls(format: output::OutputFormat, namespace: Option<&str>) -> Resul
         let ip = pod_ip(&members, &pod_netns_name(&pod));
         let status = if running == members.len() {
             "Running"
+        } else if running == 0 && members.iter().any(|c| c.hibernated_bytes.is_some()) {
+            // Stopped by the engine and one packet away from running: «Stopped» would
+            // send an operator to start what needs no starting.
+            "Asleep"
         } else if running == 0 {
             "Stopped"
         } else {
@@ -1677,6 +1733,13 @@ pub(crate) fn describe(names: &[String]) -> Result<()> {
         d.field("Namespace", &members[0].namespace);
         d.field("IP", pod_ip(&members, &pod_netns_name(name)));
         d.field("Netns", pod_netns_name(name));
+        let held: Vec<&str> = members
+            .iter()
+            .flat_map(|c| c.pod_activation.iter().map(|p| p.public.as_str()))
+            .collect();
+        if !held.is_empty() {
+            d.field("Activation", held.join(", "));
+        }
         d.print();
         let mut t = output::Table::new(&["CONTAINER", "IMAGE", "STATUS"]);
         let prefix = format!("{name}-");

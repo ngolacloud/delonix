@@ -107,6 +107,7 @@ pub fn capability_report(configured: bool) -> ProviderReport {
             | C::VmRestart
             | C::VmPause
             | C::VmResume
+            | C::VmSuspend
             | C::VmResumeSameIdentity
             | C::VmClone
             | C::VmTemplate

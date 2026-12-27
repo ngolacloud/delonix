@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-standards.md sha256:7ed3089354309e3e18b6bb1da50b38c1bdfe6db761e4eeb671ef369c1e8c29b0 -->
+<!-- translated-from: cloud-native-standards.md sha256:00f97e7cfb86c229ae2b582692fac046f6444b4830478ec210239de11f9d8938 -->
 # Standards cloud native, couche par couche
 
 **Avant de lire :** [Introduction au cloud native](cloud-native-primer.md) (comment le moteur utilise chaque mécanisme) et [Architecture](architecture.md) (les crates nommés ci-dessous). C'est une page de référence : lisez la section du standard qui vous concerne.
@@ -476,9 +476,8 @@ routes qu'un outil donné appelle, avec les formes JSON et les codes de statut d
 **Statut de conformité / lacunes.**
 
 - Le commentaire de module dit qu'il a été vérifié contre une vraie CLI `docker` 27.3.1 (sans date).
-- Refusés aujourd'hui, avec les raisons dans `API_UNIMPLEMENTED` : `exec` et `attach` (nécessitent le
-  détournement HTTP), `logs`, `events`, `build`, networks, `images/create` (le pull que la plupart des
-  outils appellent en premier), `images/{name}/json`, `stats`, volumes. Lisez la table plutôt que de vous
+- Refusés aujourd'hui, avec les raisons dans `API_UNIMPLEMENTED` : `events`, `build`,
+  networks, volumes. Lisez la table plutôt que de vous
   fier à cette liste ; la table est le contrat.
 - Le modèle de réseau de Docker (`NetworkingConfig`) n'est pas traduit.
 

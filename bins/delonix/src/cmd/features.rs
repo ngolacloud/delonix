@@ -142,14 +142,13 @@ pub(crate) const FEATURES: &[Feature] = &[
         name: "Docker Engine API",
         level: Level::Experimental,
         evidence: "`delonix compatibility docker` publishes served/refused/missing with the \
-                   version: 21 of the 28 published routes are served and 7 are refused \
-                   with a reason; of the 21 routes real tooling calls, 3 are refused — the \
+                   version: 24 of the 30 published routes are served and 6 are refused \
+                   with a reason; of the 24 routes real tooling calls, 3 are refused — the \
                    `/networks` family (list, create, inspect) kind reaches for and this engine \
-                   does not serve yet. `logs` and `exec` are now served (stdcopy framing and \
-                   the hijacked exec stream), so a container run can be followed end to end; \
+                   does not serve yet. `logs`, `exec` and `attach` are now served (stdcopy framing and \
+                   the hijacked streams), so `docker run` works in the foreground; \
                    what keeps this experimental is those network routes kind and Testcontainers \
-                   still call. The pull is served since M02, and `create` answers with the id \
-                   while the container runs (docker-py 7.2.0 drives \
+                   still call. The pull is served since M02 (docker-py 7.2.0 drives \
                    tests/compat/docker_api_smoke.py against a real workload)",
     },
     Feature {

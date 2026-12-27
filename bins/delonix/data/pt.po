@@ -2449,6 +2449,18 @@ msgstr "Suspende os vCPUs de uma VM a correr — a memória do convidado fica in
 msgid "Suspend a running VM's vCPUs — guest memory stays intact, unlike `stop`.\n\nThe same notion as `container pause` (cgroup freezer), not `vm snapshot` (which persists a checkpoint to disk and survives a reboot of the host; this does not — the VMM process keeps the memory in RAM). Resume with `unpause`. Refuses a VM that is not currently running."
 msgstr "Suspende os vCPUs de uma VM a correr — a memória do convidado fica intacta, ao contrário do `stop`.\n\nA mesma noção do `container pause` (freezer do cgroup), não do `vm snapshot` (que persiste um checkpoint em disco e sobrevive a um reboot do host; isto não — o processo VMM mantém a memória em RAM). Retoma-se com `unpause`. Recusa uma VM que não esteja a correr no momento."
 
+msgid "Save a running VM's memory to disk and give its RAM and CPU back to the host"
+msgstr "Guarda em disco a memória de uma VM a correr e devolve ao host a RAM e o CPU dela"
+
+msgid "Save a running VM's memory to disk and give its RAM and CPU back to the host.\n\n`vm start` continues the guest from the same instant: its programs are still running. Unlike `pause` it holds no memory meanwhile, and unlike `stop` nothing is lost. Until then its disk, size and devices cannot change. `vm stop` leaves it suspended; `vm restart` discards the saved memory and boots. The memory is written unencrypted where libvirt keeps its state, readable by its administrator only.\n\nlibvirt backend. A VM with a passed-through device (`--device`), or whose guest has a shared host directory (`--volume`) mounted, cannot be suspended."
+msgstr "Guarda em disco a memória de uma VM a correr e devolve ao host a RAM e o CPU dela.\n\nO `vm start` continua o convidado a partir do mesmo instante: os programas dele ainda estão a correr. Ao contrário do `pause`, entretanto não ocupa memória, e ao contrário do `stop` nada se perde. Até lá, o disco, o tamanho e os dispositivos não podem mudar. O `vm stop` deixa-a suspensa; o `vm restart` deita fora a memória guardada e arranca de novo. A memória é escrita sem cifra onde o libvirt guarda o seu estado, legível só pelo administrador dele.\n\nBackend libvirt. Uma VM com um dispositivo passado directamente (`--device`), ou cujo convidado tenha montado um directório partilhado do host (`--volume`), não pode ser suspensa."
+
+msgid "give the host back the RAM and CPU of a VM nobody is using, without losing what it was doing — `vm start` continues it"
+msgstr "devolver ao host a RAM e o CPU de uma VM que ninguém está a usar, sem perder o que ela estava a fazer — o `vm start` continua-a"
+
+msgid "VM '{name}' is suspended and holds no memory: nothing to stop. `delonix vm start {name}` continues it, `delonix vm restart {name}` discards its saved memory and boots."
+msgstr "a VM '{name}' está suspensa e não ocupa memória: nada a parar. O `delonix vm start {name}` continua-a, o `delonix vm restart {name}` deita fora a memória guardada e arranca de novo."
+
 msgid "Resume a VM suspended with `pause`. Refuses a VM that is not paused"
 msgstr "Retoma uma VM suspensa com `pause`. Recusa uma VM que não esteja pausada"
 
@@ -5632,8 +5644,8 @@ msgstr "Nome do container (por omissão: `dlx-<id>`)"
 msgid "Container sysctl (`net.core.somaxconn=1024`). Repeatable"
 msgstr "Sysctl do container (`net.core.somaxconn=1024`). Repetível"
 
-msgid "CPU quota (number of cores, e.g. `0.5`, `2`). Default: the lesser of 1.0 and a quarter of the engine's budget"
-msgstr "Quota de CPU (número de cores, ex.: `0.5`, `2`). Por omissão: o menor entre 1.0 e um quarto do orçamento do motor"
+msgid "CPU quota (number of cores, e.g. `0.5`, `2`), or `elastic`: use every core the engine may use while they are free, and fall back to a share by weight under contention. Default: the lesser of 1.0 and a quarter of the engine's budget"
+msgstr "Quota de CPU (número de cores, ex.: `0.5`, `2`), ou `elastic`: usa todos os cores que o motor pode usar enquanto estiverem livres, e recua para uma parte por peso sob contenção. Por omissão: o menor entre 1.0 e um quarto do orçamento do motor"
 
 msgid "CPUs the container is pinned to (`cpuset.cpus`, e.g. `0-3`, `0,2`)"
 msgstr "CPUs a que o container fica preso (`cpuset.cpus`, ex.: `0-3`, `0,2`)"
@@ -5734,8 +5746,8 @@ msgstr "Rede: `private` (por omissão, em rootless) — a netns do próprio cont
 msgid "Cluster control-planes (default 1). More than 1 is HA: delonix provisions an HAProxy container as the stable endpoint (VIP) in front of them, with stacked etcd — no manual load balancer needed"
 msgstr "Control-planes do cluster (por omissão 1). Mais de 1 é HA: o delonix provisiona um container HAProxy como endpoint estável (VIP) à frente deles, com etcd empilhado — sem balanceador de carga manual"
 
-msgid "New CPU quota hot (number of cores, e.g. `0.5`, `2`)"
-msgstr "Nova quota de CPU a quente (número de cores, ex.: `0.5`, `2`)"
+msgid "New CPU quota hot (number of cores, e.g. `0.5`, `2`), or `elastic`"
+msgstr "Nova quota de CPU a quente (número de cores, ex.: `0.5`, `2`), ou `elastic`"
 
 msgid "New memory limit hot (`64M`, `2G`, `max`)"
 msgstr "Novo limite de memória a quente (`64M`, `2G`, `max`)"
@@ -9246,8 +9258,8 @@ msgstr "Detalhe legível de uma ou mais VMs, ao estilo `kubectl describe`.\n\nPa
 msgid "Start an existing, stopped VM — idempotent (already running = no-op)."
 msgstr "Arranca uma VM existente e parada — idempotente (já a correr = sem efeito)."
 
-msgid "Start an existing, stopped VM — idempotent (already running = no-op).\n\nReboots with everything recorded at its last `create`/`start` — base disk/vcpus/memory/network/backend AND the boot shape (custom kernel/seed/volumes/static IP/VNC/TPM/CPU topology/extra disks and NICs/advanced libvirt knobs) — reusing the same overlay, so disk state is preserved. A VM created before the engine persisted that shape has none recorded; re-run its original `vm create` (idempotent) once to stamp it."
-msgstr "Arranca uma VM existente e parada — idempotente (já a correr = sem efeito).\n\nReinicia com tudo o que ficou gravado no último `create`/`start` — disco base/vcpus/memória/rede/backend E a forma de arranque (kernel/seed/volumes/IP estático/VNC/TPM/topologia de CPU/discos e placas de rede extra/opções avançadas do libvirt) — reaproveitando o mesmo overlay, pelo que o estado do disco se preserva. Uma VM criada antes de o motor passar a guardar essa forma não a tem gravada; corre uma vez o `vm create` original (idempotente) para a carimbar."
+msgid "Start an existing, stopped VM — idempotent (already running = no-op).\n\nA suspended VM continues from its saved memory instead of booting.\n\nReboots with everything recorded at its last `create`/`start` — base disk/vcpus/memory/network/backend AND the boot shape (custom kernel/seed/volumes/static IP/VNC/TPM/CPU topology/extra disks and NICs/advanced libvirt knobs) — reusing the same overlay, so disk state is preserved. A VM created before the engine persisted that shape has none recorded; re-run its original `vm create` (idempotent) once to stamp it."
+msgstr "Arranca uma VM existente e parada — idempotente (já a correr = sem efeito).\n\nUma VM suspensa continua a partir da memória guardada em vez de arrancar de novo.\n\nReinicia com tudo o que ficou gravado no último `create`/`start` — disco base/vcpus/memória/rede/backend E a forma de arranque (kernel/seed/volumes/IP estático/VNC/TPM/topologia de CPU/discos e placas de rede extra/opções avançadas do libvirt) — reaproveitando o mesmo overlay, pelo que o estado do disco se preserva. Uma VM criada antes de o motor passar a guardar essa forma não a tem gravada; corre uma vez o `vm create` original (idempotente) para a carimbar."
 
 msgid "Take a named snapshot of a VM."
 msgstr "Tira um snapshot com nome de uma VM."
@@ -15720,6 +15732,16 @@ msgstr "O arquivo de container seria enviado para um storage do nó, e esse stor
 msgid "Free space on the storage, or use a storage with room."
 msgstr "Liberta espaço no storage, ou usa um storage com espaço."
 
+# DX-5509 — vm suspend (ADR-0151)
+msgid "the VM is suspended"
+msgstr "a VM está suspensa"
+
+msgid "The VM's memory is saved on disk and its guest continues from there at the next start. Until then its disk, devices and size have to stay as that guest left them, so a change, a copy of the disk or a snapshot is refused."
+msgstr "A memória da VM está guardada em disco e o convidado continua a partir daí no próximo arranque. Até lá, o disco, os dispositivos e o tamanho têm de ficar como esse convidado os deixou, por isso uma alteração, uma cópia do disco ou um snapshot é recusado."
+
+msgid "Run `delonix vm start <name>` to continue the guest, then shut it down and try again. `delonix vm restart <name>` discards the saved memory and boots."
+msgstr "Corre `delonix vm start <name>` para continuar o convidado, depois desliga-o e tenta outra vez. O `delonix vm restart <name>` deita fora a memória guardada e arranca de novo."
+
 # DX-1538 / DX-5507 — vm move --node (vm.migration.cold/live, ADR-0053)
 msgid "invalid node to move the VM to"
 msgstr "nó inválido para onde mover a VM"
@@ -18872,8 +18894,8 @@ msgstr "restore: o volume '{v}' está em uso por container(s) a correr {users} q
 msgid "volume '{name}' names {path} as its data, which is not its own data directory — not restoring into it"
 msgstr "o volume '{name}' indica {path} como os seus dados, que não é o seu próprio diretório de dados — não é restaurado para lá"
 
-msgid "warning: NOT archived — the disk(s) of running VM(s), which a copy now would tear: {disks}. Stop the VM first, or use `delonix backup create vm`"
-msgstr "aviso: NÃO arquivado(s) — o(s) disco(s) de VM(s) a correr, que uma cópia agora deixaria inconsistentes: {disks}. Pára a VM primeiro, ou usa `delonix backup create vm`"
+msgid "warning: NOT archived — the disk(s) of running or suspended VM(s), which a copy now would tear: {disks}. Stop the VM first, or use `delonix backup create vm`"
+msgstr "aviso: NÃO arquivado(s) — o(s) disco(s) de VM(s) a correr ou suspensas, que uma cópia agora deixaria inconsistentes: {disks}. Pára a VM primeiro, ou usa `delonix backup create vm`"
 
 msgid "the node secret '{name}' (list it in spec.safety.secrets to allow it)"
 msgstr "o secret do nó '{name}' (lista-o em spec.safety.secrets para o permitir)"
@@ -21420,7 +21442,7 @@ msgid ""
 "\n"
 "And it STOPS an idle workload that carries an activation endpoint, which gives back its whole resident set; one without an endpoint is never stopped, since nothing would start it again.\n"
 "\n"
-"Slow in, fast out: a squeeze needs an hour of ledger, a release needs one interval of work. Shows the plan; `--apply` carries it out."
+"Slow in, fast out: a squeeze needs an hour of ledger, a release needs one interval of work. Idle means the hour that ENDS now, on the CPU and on any GPU the workload holds; a GPU that cannot be read counts as busy. A workload is never stopped while a client is connected to it. Shows the plan; `--apply` carries it out."
 msgstr ""
 "Devolve ao conjunto a quota de uma carga de trabalho ociosa, e volta a dar-lha assim que ela trabalhar (ADR-0129 D4).\n"
 "\n"
@@ -21428,7 +21450,7 @@ msgstr ""
 "\n"
 "E PARA uma carga ociosa que carregue um ponto de activação, o que devolve o conjunto residente inteiro; uma sem esse ponto nunca é parada, porque não havia nada para a voltar a arrancar.\n"
 "\n"
-"Devagar a entrar, depressa a sair: apertar exige uma hora de registo, devolver exige um intervalo de trabalho. Mostra o plano; o `--apply` leva-o a cabo."
+"Devagar a entrar, depressa a sair: apertar exige uma hora de registo, devolver exige um intervalo de trabalho. Ociosa quer dizer a hora que ACABA agora, no CPU e em qualquer GPU que a carga tenha; uma GPU que não se consegue ler conta como ocupada. Uma carga nunca é parada com um cliente ligado a ela. Mostra o plano; o `--apply` leva-o a cabo."
 
 msgid "Carry the reclaim plan out instead of only showing it"
 msgstr "Levar a cabo o plano de devolução em vez de apenas o mostrar"
@@ -21452,6 +21474,27 @@ msgstr "ocioso durante a janela"
 
 msgid "no verdict yet"
 msgstr "ainda sem veredicto"
+
+msgid "no verdict: its newest sample is too old, is the meter running?"
+msgstr "sem veredicto: a amostra mais recente é demasiado antiga, o medidor está a correr?"
+
+msgid "idle on the CPU, but its accelerator is working or cannot be read"
+msgstr "ocioso no CPU, mas o acelerador está a trabalhar ou não se consegue ler"
+
+msgid "idle over the window, but a client is connected"
+msgstr "ocioso durante a janela, mas há um cliente ligado"
+
+msgid "idle over the window, but its connections cannot be read"
+msgstr "ocioso durante a janela, mas não se conseguem ler as ligações"
+
+msgid "a timer that reclaims idle workloads needs both flags: --install-timer --reclaim --apply (without them the timer only meters)"
+msgstr "um timer que devolve cargas ociosas precisa das duas opções: --install-timer --reclaim --apply (sem elas o timer só mede)"
+
+msgid "an idle workload is now squeezed on its own, and one with an activation endpoint is stopped until its next connection"
+msgstr "uma carga ociosa passa a ser apertada sozinha, e uma com ponto de activação é parada até à próxima ligação"
+
+msgid "do it after every sample, so idle workloads hibernate on their own"
+msgstr "fazê-lo depois de cada amostra, para as cargas ociosas hibernarem sozinhas"
 
 # ---- system finops: o contador de uso (ADR-0129) ---------------------------
 msgid "no workloads on this node to meter"
@@ -21519,8 +21562,8 @@ msgstr "Segundos entre passagens quando fica em laço"
 msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit"
 msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai"
 
-msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit.\n\nA timer and not a daemon, for the reason `system regulate` gives: this engine is daemonless by design. What the timer fixes is that a meter nobody starts meters nothing."
-msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai.\n\nUm timer e não um daemon, pela razão que o `system regulate` dá: este motor é sem daemon por desenho. O que o timer resolve é que um medidor que ninguém arranca não mede nada."
+msgid "Install a systemd timer that takes one sample every `--interval` seconds, and exit.\n\nA timer and not a daemon, for the reason `system regulate` gives: this engine is daemonless by design. What the timer fixes is that a meter nobody starts meters nothing.\n\nIt only meters. With `--reclaim --apply` the same timer also carries the reclaim plan out after each sample, so idle workloads hibernate without anybody asking. Installing it again without those two flags keeps the meter and turns that off."
+msgstr "Instala um timer do systemd que tira uma amostra de `--interval` em `--interval` segundos, e sai.\n\nUm timer e não um daemon, pela razão que o `system regulate` dá: este motor é sem daemon por desenho. O que o timer resolve é que um medidor que ninguém arranca não mede nada.\n\nSó mede. Com `--reclaim --apply`, o mesmo timer também leva a cabo o plano de devolução depois de cada amostra, e as cargas ociosas hibernam sem ninguém pedir. Voltar a instalá-lo sem essas duas opções mantém o medidor e desliga isso."
 
 msgid "what the ledger already holds, writing nothing"
 msgstr "o que o livro já tem, sem escrever nada"
@@ -23033,3 +23076,72 @@ msgstr "a palavra-passe de administração não está neste documento: o `deloni
 
 msgid "the registry did not answer: `disk:` names the image in this node's store, and another node does not have it"
 msgstr "o registo não respondeu: o `disk:` nomeia a imagem na store deste nó, e outro nó não a tem"
+
+msgid "'{name}' is a member of pod '{pod}', which sleeps and wakes whole: use `delonix pod activate {pod} --install-units`"
+msgstr "o '{name}' é membro do pod '{pod}', que adormece e acorda inteiro: usa `delonix pod activate {pod} --install-units`"
+
+msgid "'{name}' needs {need} to wake and {free} is free: no idle workload that opted in to activation could make enough room, and one that is working is never stopped for another"
+msgstr "o '{name}' precisa de {need} para acordar e há {free} livres: nenhuma carga parada que aderiu à activação libertaria espaço suficiente, e uma que está a trabalhar nunca é parada por causa de outra"
+
+msgid "'{name}' publishes a port and has no readinessProbe, so activation cannot know when it serves"
+msgstr "o '{name}' publica uma porta e não tem readinessProbe, por isso a activação não sabe quando já serve"
+
+msgid "a client connected since it was judged idle: left running"
+msgstr "ligou-se um cliente depois de ter sido dado como parado: fica a correr"
+
+msgid "another command is putting a workload to sleep or waking one, and did not finish in time"
+msgstr "outro comando está a adormecer ou a acordar uma carga e não acabou a tempo"
+
+msgid "idle over the window, but another member of its pod is not"
+msgstr "parado durante a janela, mas outro membro do pod não está"
+
+msgid "pod '{name}' already has activation units: remove them first with `delonix pod activate {name} --uninstall-units`"
+msgstr "o pod '{name}' já tem unidades de activação: tira-as primeiro com `delonix pod activate {name} --uninstall-units`"
+
+msgid "pod '{name}' is paused: unpause or stop it first"
+msgstr "o pod '{name}' está em pausa: retoma-o ou pára-o primeiro"
+
+msgid "pod '{name}' publishes '{spec}': activation can only hold tcp ports"
+msgstr "o pod '{name}' publica '{spec}': a activação só consegue segurar portas tcp"
+
+msgid "pod '{name}' publishes no host port: nothing would wake it"
+msgstr "o pod '{name}' não publica nenhuma porta no host: nada o acordaria"
+
+msgid "pod/{name} is asleep: the first packet on any of them starts every member"
+msgstr "pod/{name} está a dormir: o primeiro pacote em qualquer delas arranca todos os membros"
+
+msgid "pod/{name} is stopped and nothing will wake it: `delonix pod start {name}`"
+msgstr "pod/{name} está parado e nada o vai acordar: `delonix pod start {name}`"
+
+msgid "pod/{name}: serving"
+msgstr "pod/{name}: a servir"
+
+msgid "putting {idle} to sleep to make room for {name}"
+msgstr "a adormecer {idle} para abrir espaço a {name}"
+
+msgid "{name} needs {need} to wake and {free} is free: waiting for memory"
+msgstr "{name} precisa de {need} para acordar e há {free} livres: à espera de memória"
+
+msgid "Start a pod and wait until it serves, idempotently"
+msgstr "Arranca um pod e espera até servir, de forma idempotente"
+
+msgid "Seconds to find memory for it and wait for its probes, before giving up LOUDLY"
+msgstr "Segundos para lhe encontrar memória e esperar pelas sondas, antes de desistir COM ERRO"
+
+msgid "Write one socket + proxy pair per published port that call this verb on the first packet, and enable them"
+msgstr "Escreve um par socket + proxy por porta publicada que chama este verbo no primeiro pacote, e activa-os"
+
+msgid "Remove the units written by `--install-units` and publish the pod's own ports again"
+msgstr "Remove as unidades escritas por `--install-units` e volta a publicar as portas do próprio pod"
+
+msgid "start it and wait until every member's readinessProbe passes"
+msgstr "arranca-o e espera até a readinessProbe de todos os membros passar"
+
+msgid "hold every port it publishes while it sleeps, and start it on the first packet"
+msgstr "segura todas as portas que publica enquanto dorme, e arranca-o no primeiro pacote"
+
+msgid "stop holding them: the pod publishes its own ports again"
+msgstr "deixa de as segurar: o pod volta a publicar as suas portas"
+
+msgid "Start a pod and wait until it serves, idempotently.\n\nThe verb a systemd socket unit calls on the first packet, so an idle pod can be STOPPED and its memory given back while its ports stay up (ADR-0150). It answers 0 only once every member with a readinessProbe passes it.\n\nWhen the memory it held is taken, it first puts other idle workloads that opted in to sleep, then waits up to `--timeout`, then fails and says how much is missing. A workload that is working is never stopped for another one.\n\n`--install-units` puts one socket in front of EVERY tcp port the pod publishes and moves the pod to private ones. That is the opt-in: `system finops --reclaim --apply` stops the whole pod once every member is idle, and a packet on any of the ports starts all of them. What a member kept in memory is lost, as in any stop. Only those ports wake it: traffic that reaches the pod by its address, a Service or an Ingress does not."
+msgstr "Arranca um pod e espera até servir, de forma idempotente.\n\nÉ o verbo que uma unidade socket do systemd chama no primeiro pacote, para que um pod parado possa ser DESLIGADO e devolver a memória enquanto as suas portas continuam de pé (ADR-0150). Só responde 0 quando todos os membros com readinessProbe passam nela.\n\nQuando a memória que tinha está ocupada, primeiro adormece outras cargas paradas que aderiram, depois espera até `--timeout`, e por fim falha e diz quanto falta. Uma carga que está a trabalhar nunca é parada por causa de outra.\n\n`--install-units` põe um socket à frente de CADA porta tcp que o pod publica e muda o pod para portas privadas. É essa a adesão: `system finops --reclaim --apply` pára o pod inteiro quando todos os membros estão parados, e um pacote em qualquer das portas arranca-os todos. O que um membro tinha em memória perde-se, como em qualquer paragem. Só essas portas o acordam: o tráfego que chega ao pod pelo seu endereço, por um Service ou por um Ingress não o faz."

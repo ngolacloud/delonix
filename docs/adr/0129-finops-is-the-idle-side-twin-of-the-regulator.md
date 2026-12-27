@@ -470,6 +470,39 @@ told the operator that «stopping it and starting it on demand is ADR-0129 F5 an
 is built. An advice that tells an operator a thing cannot be done, when it can, is worse than no
 advice, so it now names the verb.
 
+#### Amendment, 2026-12-26: what «idle» means, and who runs the pass
+
+F5c let an idle verdict STOP a workload, but the verdict was still the one written to size a
+ceiling. Three things were wrong with it for that use, all found by reading the rule against the
+cases it would meet and each now a fixture or a test:
+
+- **It judged the longest clean stretch, not the current one.** A workload woken a minute ago still
+  had the idle hour that put it to sleep as its longest stretch, and could be stopped again at the
+  next pass. The verdict is now the quiet stretch the ledger ENDS with, never across a restart,
+  under the same 3600 s and 10 intervals. `DLX-FIN-006` reports that same window, so the report and
+  the pass cannot disagree. A workload that worked and then went quiet is now called idle after its
+  hour, where before its busy stretch had to age out first.
+- **It read the CPU alone.** A GPU job runs on the card and leaves the CPU near zero. Each sample now
+  records whether an accelerator the workload holds was working; idle needs every sample of the
+  stretch to say it was not. Only NVIDIA is read (`nvidia-smi`, and only on a node where a running
+  container holds a card). An accelerator that cannot be read (AMD, Intel, an NPU, a card in MIG
+  mode) is unmeasured and never quiet, so such a workload is not reclaimed at all. The reading is per
+  card, so two containers sharing one keep each other awake.
+- **It did not look at who was connected.** A websocket costs no CPU. Before a stop, the pass counts
+  established inbound connections in the workload's own network namespace; one, or a table that cannot
+  be read, keeps it running. The squeeze does not ask, because it cuts nobody off.
+
+A ledger whose newest sample is older than 900 s earns no verdict either: a dead meter must not leave
+an «idle» behind for a later pass to act on. Whatever is kept awake says why, in the table and in
+`kept_awake_by`/`kept_awake`.
+
+**The timer stays a meter unless asked.** `--install-timer --reclaim --apply` writes the SAME unit
+with a second `ExecStart`, so the pass always reads the sample taken a moment before; installing it
+again without the two flags turns reclaiming off and keeps the meter. Nothing resident is added.
+
+Not measured: no GPU was available where this was built, so the NVIDIA path is covered by fixtures
+of the tool's output and not by a live card.
+
 ### D6 — The fleet, the market and the bill are out of scope, by name
 
 Bin-packing across nodes, deciding to power a node down, spot/on-demand arbitrage, commitment
@@ -534,6 +567,7 @@ share the verb.
 | F5a ✅ | the activator as a VERB — `container activate` starts and waits for readiness — plus the socket/service unit writers, sharing `install_timer_unit`'s systemd plumbing | **BUILT 2026-12-14.** Idempotent through `start_verb`; the wait fails loudly; the socket and proxy texts are pinned by tests, and so are the timer units they share a writer with |
 | F5b ✅ | the opt-in and the port swap: remember the public port, republish on a private one, and show BOTH to the operator | **BUILT 2026-12-14.** The round trip measured: the record keeps `activation_public`, the workload comes back on the private port, the socket still answers on the public one. `ACTIVATION` sits beside `PORTS` and vanishes where nothing has opted in; `container port` prints both. The private port is chosen against the ledger, because a bind probe gave two SLEEPING workloads the same one |
 | F5c ✅ | the reclaim pass stops an opted-in idle workload, and `finops.*` reports it | **BUILT 2026-12-14.** Proven on two IDENTICAL workloads given the same forged hour of idleness, differing only in the opt-in: one stopped, the other merely squeezed. `hibernate` and `activate` are two `kind: finops` events 13 s apart; the stop has its own key and its own type, so no agent reading `actions` finds one there; and `--output json` still parses from byte 0 with a stop applied |
+| F5d ✅ | the idle verdict judges NOW, the accelerator and the open connections; the reclaim pass can ride the meter's timer | **BUILT 2026-12-26.** Five new fixtures (`idle-after-work`, `just-woken`, `gpu-at-work`, `gpu-unread`, `gpu-quiet`); the unit text is pinned with and without the opt-in. The GPU reading is fixture-tested only |
 
 ## Alternatives considered
 

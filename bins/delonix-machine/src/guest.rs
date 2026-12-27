@@ -67,7 +67,7 @@ pub fn arp_for(text: &str, mac: &str) -> Option<String> {
 }
 
 /// What the lease file offers for this machine: an address matched by MAC, and
-/// one matched by the hostname it asked for.
+/// every one matched by the hostname it asked for.
 ///
 /// The two are returned SEPARATELY because they are not equally trustworthy. A
 /// type-1 `hw_address` record is a real hardware match and settles the
@@ -77,11 +77,14 @@ pub fn arp_for(text: &str, mac: &str) -> Option<String> {
 /// else. Measured: a fresh guest was announced at the previous guest's `.2`
 /// before ARP corrected it to `.3`.
 ///
-/// Within each kind the last record wins, since later records are newer.
-pub fn lease_candidates(text: &str, mac: &str, name: &str) -> (Option<String>, Option<String>) {
+/// ALL the hostname matches, because their order does not say which is current.
+/// Taking only the last one was measured on macOS 26.5, where the newest record
+/// comes first: a re-created machine was asked for at its predecessor's address,
+/// and a guest up in 2.5 s took 40 s to be found.
+pub fn lease_candidates(text: &str, mac: &str, name: &str) -> (Option<String>, Vec<String>) {
     let want = canon_mac(mac);
     let mut by_mac = None;
-    let mut by_name = None;
+    let mut by_name = Vec::new();
     let mut ip: Option<String> = None;
     let mut mac_hit = false;
     let mut name_hit = false;
@@ -96,7 +99,7 @@ pub fn lease_candidates(text: &str, mac: &str, name: &str) -> (Option<String>, O
                 if mac_hit {
                     by_mac = Some(a);
                 } else if name_hit {
-                    by_name = Some(a);
+                    by_name.push(a);
                 }
             }
         } else if let Some(v) = l.strip_prefix("ip_address=") {
@@ -162,13 +165,13 @@ pub fn address(cfg: &Config) -> Result<Option<String>> {
         return Ok(Some(ip));
     }
     // A hostname match is a guess until this host confirms the MAC behind it.
-    if let Some(cand) = by_name {
-        provoke_arp(&cand);
-        if let Some(ip) = arp_for(&arp_table(), &cfg.mac) {
-            return Ok(Some(ip));
+    // All at once, so a stale record costs no wait of its own.
+    std::thread::scope(|s| {
+        for cand in &by_name {
+            s.spawn(|| provoke_arp(cand));
         }
-    }
-    Ok(None)
+    });
+    Ok(arp_for(&arp_table(), &cfg.mac))
 }
 
 /// The `ssh` arguments shared by every way into the guest.
@@ -180,21 +183,7 @@ pub fn address(cfg: &Config) -> Result<Option<String>> {
 /// the known-hosts file is **per machine** so re-creating a guest never has to
 /// touch the operator's own `~/.ssh/known_hosts`.
 pub fn ssh_args(paths: &Paths, cfg: &Config, ip: &str) -> Vec<String> {
-    let known = paths.dir.join("known_hosts");
-    let mut v: Vec<String> = vec![
-        "-i".into(),
-        paths.key().to_string_lossy().into_owned(),
-        "-o".into(),
-        "IdentitiesOnly=yes".into(),
-        "-o".into(),
-        "StrictHostKeyChecking=accept-new".into(),
-        "-o".into(),
-        format!("UserKnownHostsFile={}", known.to_string_lossy()),
-        "-o".into(),
-        "ConnectTimeout=5".into(),
-        "-o".into(),
-        "LogLevel=ERROR".into(),
-    ];
+    let mut v = ssh_base_args(paths);
     // Reuse ONE connection across commands. Measured on this host against a
     // real guest: a fresh connection per command costs 125 ms, a reused one
     // 6 ms — so the handshake is 119 of the 125, and `delonix container ls`
@@ -215,6 +204,34 @@ pub fn ssh_args(paths: &Paths, cfg: &Config, ip: &str) -> Vec<String> {
     }
     v.push(format!("{}@{}", cfg.guest_user, ip));
     v
+}
+
+/// How every connection authenticates and verifies the guest, with no opinion on
+/// whether it is shared. The supervisor's own connection (`publish`) starts here.
+pub fn ssh_base_args(paths: &Paths) -> Vec<String> {
+    let known = paths.dir.join("known_hosts");
+    vec![
+        "-i".into(),
+        paths.key().to_string_lossy().into_owned(),
+        "-o".into(),
+        "IdentitiesOnly=yes".into(),
+        "-o".into(),
+        "StrictHostKeyChecking=accept-new".into(),
+        "-o".into(),
+        format!("UserKnownHostsFile={}", known.to_string_lossy()),
+        "-o".into(),
+        "ConnectTimeout=5".into(),
+        // A guest whose power was cut never closes its connections. Without
+        // these ssh waits on TCP for as long as the operator lets it: a command
+        // that was running, `machine start` included, never returned, and the
+        // supervisor's forwards went on accepting connections.
+        "-o".into(),
+        "ServerAliveInterval=5".into(),
+        "-o".into(),
+        "ServerAliveCountMax=3".into(),
+        "-o".into(),
+        "LogLevel=ERROR".into(),
+    ]
 }
 
 /// How long the shared connection outlives the last command that used it.
@@ -240,7 +257,12 @@ fn control_path(paths: &Paths) -> Option<PathBuf> {
     (p.as_os_str().len() <= SUN_PATH_MAX).then_some(p)
 }
 
-/// Drop the shared connection's socket.
+/// End the machine's ssh connections and drop their sockets.
+///
+/// Ended, not only unlinked: the process behind a socket survives its file, and
+/// once the file is gone nothing can ask it to exit any more. Measured on a
+/// guest stopped with `--force` while a command ran in it: the command and its
+/// master were both still there a minute later, after `machine rm`.
 ///
 /// A control socket OUTLIVES the guest it points at, and `ControlMaster=auto`
 /// reuses whatever it finds — so after a `stop` and a `start` ssh would hand
@@ -248,9 +270,35 @@ fn control_path(paths: &Paths) -> Option<PathBuf> {
 /// the same distinction this engine already paid for in
 /// `wait_for_control_sock`: a socket FILE is not a listening process.
 pub fn drop_control_socket(paths: &Paths) {
-    if let Some(sock) = control_path(paths) {
-        let _ = std::fs::remove_file(sock);
+    // The commands' connection, and the supervisor's own, which `--force`
+    // orphans while it still holds the published ports.
+    for sock in control_path(paths)
+        .into_iter()
+        .chain([crate::publish::control(paths)])
+    {
+        end_connection(Command::new("ssh"), &sock);
     }
+    let _ = std::fs::remove_file(paths.docker_sock());
+    let _ = std::fs::remove_file(paths.ports());
+}
+
+/// Ask the master listening on `sock` to exit, then remove the socket.
+///
+/// The answer is not checked: a master that is already gone refuses, and that is
+/// the state being asked for.
+fn end_connection(mut ssh: Command, sock: &std::path::Path) {
+    if !sock.exists() {
+        return;
+    }
+    let _ = ssh
+        .arg("-S")
+        .arg(sock)
+        .args(["-O", "exit", "guest"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = std::fs::remove_file(sock);
 }
 
 /// Quote one argument for a remote POSIX shell.
@@ -293,15 +341,36 @@ pub fn remote_command(argv: &[impl AsRef<str>]) -> String {
 /// The code is the GUEST command's, passed through unchanged — that is what
 /// makes `delonix container run … ; echo $?` mean the same on macOS as on Linux,
 /// including the engine's own classed exit codes.
-pub fn run_in_guest(paths: &Paths, cfg: &Config, ip: &str, argv: &[String]) -> Result<i32> {
+///
+/// `dir` is the directory in the GUEST to run in, when the caller's own is shared
+/// with it: that is what makes `-v ./src:/src` and `-f delonix.yaml` mean the
+/// directory the operator is standing in.
+pub fn run_in_guest(
+    paths: &Paths,
+    cfg: &Config,
+    ip: &str,
+    argv: &[String],
+    dir: Option<&std::path::Path>,
+) -> Result<i32> {
+    use std::io::IsTerminal;
     let mut cmd = Command::new("ssh");
+    // A terminal in the guest only when BOTH ends are one here. With it, `run
+    // -it` works and Ctrl-C reaches the command instead of only killing ssh;
+    // forced on a pipe it would rewrite line endings and merge stderr in.
+    if !argv.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        cmd.arg("-t");
+    }
     cmd.args(ssh_args(paths, cfg, ip));
     if !argv.is_empty() {
         // `--` so a guest argument that starts with `-` is never read as an ssh
         // option, and ONE already-quoted word so the remote shell cannot
         // re-split what the caller meant as separate arguments.
         cmd.arg("--");
-        cmd.arg(remote_command(argv));
+        let run = remote_command(argv);
+        cmd.arg(match dir {
+            Some(d) => format!("cd {} && {run}", shell_quote(&d.to_string_lossy())),
+            None => run,
+        });
     }
     let status = cmd
         .stdin(Stdio::inherit())
@@ -746,10 +815,8 @@ mod tests {
         );
         // ...and the hostname fallback is what still finds it there.
         assert_eq!(
-            lease_candidates(DUID_SAMPLE, "7e:a7:30:8f:e1:77", "default")
-                .1
-                .as_deref(),
-            Some("192.168.64.2"),
+            lease_candidates(DUID_SAMPLE, "7e:a7:30:8f:e1:77", "default").1,
+            ["192.168.64.2"],
             "the hostname is the only handle on a DUID-keyed lease"
         );
     }
@@ -777,11 +844,16 @@ mod tests {
         let t = "{\n\tname=default\n\tip_address=192.168.64.2\n\thw_address=ff,0:2:dead\n}\n";
         let (by_mac, by_name) = lease_candidates(t, "7e:a7:30:8f:e1:77", "default");
         assert_eq!(by_mac, None, "nothing here is a hardware match");
-        assert_eq!(
-            by_name.as_deref(),
-            Some("192.168.64.2"),
-            "and the name is a candidate"
-        );
+        assert_eq!(by_name, ["192.168.64.2"], "and the name is a candidate");
+    }
+
+    #[test]
+    fn a_re_created_machine_is_looked_for_at_every_address_its_name_had() {
+        // The order macOS 26.5 wrote: the live guest first, the deleted one last.
+        let t = "{\n\tname=default\n\tip_address=192.168.64.31\n\thw_address=ff,0:2:a\n}\n\
+                 {\n\tname=default\n\tip_address=192.168.64.30\n\thw_address=ff,0:2:b\n}\n";
+        let (_, by_name) = lease_candidates(t, "7e:a7:30:8f:e1:77", "default");
+        assert_eq!(by_name, ["192.168.64.31", "192.168.64.30"]);
     }
 
     #[test]
@@ -891,6 +963,8 @@ mod tests {
             seeded: true,
             engine: "/home/delonix/.local/bin/delonix".into(),
             mounts: Vec::new(),
+            amd64: Default::default(),
+            docker_api: false,
         };
         let a = ssh_args(&paths, &cfg, "192.168.64.7");
         // The identity is pinned and only ours is offered, so a loaded agent
@@ -936,6 +1010,77 @@ mod tests {
         assert_eq!(a.last().unwrap(), "delonix@192.168.64.7", "{a:?}");
     }
 
+    #[test]
+    fn a_guest_that_vanishes_cannot_hold_a_command_open() {
+        let paths = Paths {
+            dir: std::path::PathBuf::from("/tmp/m"),
+        };
+        // Both ways in: the commands' connection and the supervisor's.
+        for a in [
+            ssh_args(&paths, &sample_cfg(), "192.168.64.7"),
+            ssh_base_args(&paths),
+        ] {
+            for want in ["ServerAliveInterval=5", "ServerAliveCountMax=3"] {
+                let i = a.iter().position(|s| s == want);
+                let i = i.unwrap_or_else(|| panic!("{want} missing in {a:?}"));
+                assert_eq!(a[i - 1], "-o", "{want} has no -o of its own");
+            }
+        }
+    }
+
+    /// The order is the point: once the file is gone the master cannot be asked.
+    #[test]
+    fn a_connection_is_told_to_exit_while_its_socket_still_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (sock, said) = (tmp.path().join("ssh.sock"), tmp.path().join("said"));
+        std::fs::write(&sock, "").unwrap();
+
+        // Stands in for ssh: records its arguments and whether the socket was
+        // there. Run through `sh -c`, so no freshly written file is executed.
+        let mut ssh = Command::new("sh");
+        ssh.args([
+            "-c",
+            r#"[ -e "$2" ] && echo "present $1 $3 $4 $5" > "$SAID""#,
+            "ssh",
+        ])
+        .env("SAID", &said);
+        end_connection(ssh, &sock);
+
+        assert_eq!(
+            std::fs::read_to_string(&said).unwrap().trim(),
+            "present -S -O exit guest"
+        );
+        assert!(!sock.exists());
+    }
+
+    #[test]
+    fn a_machine_with_no_connection_open_asks_ssh_for_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let said = tmp.path().join("said");
+        let mut ssh = Command::new("sh");
+        ssh.args(["-c", r#"echo ran > "$SAID""#]).env("SAID", &said);
+        end_connection(ssh, &tmp.path().join("ssh.sock"));
+        assert!(!said.exists());
+    }
+
+    /// Stopping ends BOTH connections: the real ssh is asked, finds nobody
+    /// behind either file, and neither file is left for the next `start`.
+    #[test]
+    fn stopping_leaves_no_control_socket_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            dir: tmp.path().to_path_buf(),
+        };
+        let socks = [tmp.path().join("ssh.sock"), crate::publish::control(&paths)];
+        for s in &socks {
+            std::fs::write(s, "").unwrap();
+        }
+        drop_control_socket(&paths);
+        for s in &socks {
+            assert!(!s.exists(), "{} survived", s.display());
+        }
+    }
+
     /// A control socket path is bounded by `sun_path`. Over the bound,
     /// multiplexing turns OFF rather than handing ssh a path it will reject
     /// with an error that never mentions length.
@@ -967,6 +1112,8 @@ mod tests {
             seeded: true,
             engine: "/home/delonix/.local/bin/delonix".into(),
             mounts: Vec::new(),
+            amd64: Default::default(),
+            docker_api: false,
         }
     }
 

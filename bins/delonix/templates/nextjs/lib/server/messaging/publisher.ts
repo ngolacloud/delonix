@@ -100,8 +100,7 @@ export class RabbitPublisher implements NotePublisher {
     this.queueSize = options.queueSize ?? 256;
     this.reopenBackoff = options.reopenBackoff ?? 0.5;
     this.reopenBackoffMax = options.reopenBackoffMax ?? 10.0;
-    this.sleep =
-      options.sleep ?? ((seconds) => new Promise((r) => setTimeout(r, seconds * 1000)));
+    this.sleep = options.sleep ?? ((seconds) => new Promise((r) => setTimeout(r, seconds * 1000)));
     this.jitter = options.jitter ?? Math.random;
   }
 

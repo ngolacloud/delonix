@@ -161,6 +161,11 @@ pub enum Error {
     /// ADR-0053 decision 4. A refusal, never a partial move.
     #[error("{0}")]
     MoveRefused(String),
+    /// Something that needs a VM which was SHUT DOWN, asked of one whose memory
+    /// is saved on disk (ADR-0151): its guest still believes in the disk and the
+    /// devices it was suspended with.
+    #[error("{0}")]
+    Suspended(String),
     /// The hypervisor already has a network under the name a VM asked for,
     /// on a subnet other than the one declared for it, and it cannot be
     /// redefined: the engine did not define it, or a VM is still on it.
@@ -289,6 +294,7 @@ impl Error {
             Error::CloudInitNeedsStopped(_) => 5506,
             Error::MoveRefused(_) => 5507,
             Error::NetworkSubnetConflict(_) => 5508,
+            Error::Suspended(_) => 5509,
             Error::BackendNotConfigured(_) => 6501,
             Error::NoBackendAvailable(_) => 6502,
             Error::NoFirmware(_) => 6503,
@@ -338,6 +344,7 @@ impl From<Error> for Dx {
             | Error::ResizeNeedsStopped(text)
             | Error::CloudInitNeedsStopped(text)
             | Error::MoveRefused(text)
+            | Error::Suspended(text)
             | Error::NetworkSubnetConflict(text) => Dx::Conflict(text),
             Error::BackendNotConfigured(text)
             | Error::NoBackendAvailable(text)
@@ -410,6 +417,7 @@ mod tests {
             Error::SnapshotTaken("VM 'x' already has a snapshot named 's1'".into()),
             Error::InvalidMoveTarget("node 'pve9' is not a member of the VM's cluster".into()),
             Error::MoveRefused("VM 'x' has local disks the target would have to copy".into()),
+            Error::Suspended("VM 'x' is suspended".into()),
             Error::NetworkSubnetConflict(
                 "libvirt network 'lab' is on 10.0.0.0/24, not 10.0.1.0/24".into(),
             ),

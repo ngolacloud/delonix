@@ -82,9 +82,6 @@ export class RabbitConsumer {
 }
 
 /** The default handler: records receipt. Replace it with the real side-effect. */
-export async function logHandler(event: {
-  type: string;
-  [key: string]: unknown;
-}): Promise<void> {
+export async function logHandler(event: { type: string; [key: string]: unknown }): Promise<void> {
   void event;
 }

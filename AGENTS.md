@@ -2,7 +2,7 @@
 
 Engine for **daemonless, rootless-first, kernel-native containers and microVMs, in Rust**.
 **Public** repository (`ngolacloud/delonix`, Apache-2.0) — see
-[README.rst](README.rst) for the architecture of the 43 crates.
+[README.rst](README.rst) for the architecture of the 44 crates.
 
 > **First contact:** a session reads [`.ai/INVARIANTS.md`](.ai/INVARIANTS.md) —
 > the minimal invariants before editing, with pointers. **This file is the
@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (133 sections)
+## Index (136 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -107,7 +107,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [Volume reads in the node API, and ADR-0059's F6 deferred (ADR-0042 step E, slice E3, 2026-10-03)](#volume-reads-in-the-node-api-and-adr-0059s-f6-deferred-adr-0042-step-e-slice-e3-2026-10-03)
 - [Storage pools: ADR-0067's P0 (`kind: StoragePool`, driver `dir`, 2026-10-03)](#storage-pools-adr-0067s-p0-kind-storagepool-driver-dir-2026-10-03)
 - [Golden rule: the engine compiles and answers on its own](#golden-rule-the-engine-compiles-and-answers-on-its-own)
-- [Architecture (43 crates in the `crates/` workspace)](#architecture-43-crates-in-the-crates-workspace)
+- [Architecture (44 crates in the `crates/` workspace)](#architecture-44-crates-in-the-crates-workspace)
 - [History](#history)
 - [VMfile, `vm build` and `--network` (v0.44.0/v0.45.0)](#vmfile-vm-build-and---network-v0440v0450)
 - [cgroup delegation: `cpu` fatal, `cpuset`/`io` optional (v0.44.0)](#cgroup-delegation-cpu-fatal-cpusetio-optional-v0440)
@@ -144,7 +144,10 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [`finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)](#finops-on-the-mcp-what-the-agent-is-told-and-what-it-is-not-allowed-to-do-adr-0129-f4-2026-12-13)
 - [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
 - [A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)](#a-ledger-beats-a-probe-for-anything-that-is-absent-most-of-the-time-adr-0129-f5b-2026-12-14)
+- [A suspended VM is stopped and not finished (ADR-0151, 2026-12-26)](#a-suspended-vm-is-stopped-and-not-finished-adr-0151-2026-12-26)
+- [A pod sleeps whole, and three things only a live run showed (ADR-0150, 2026-12-26)](#a-pod-sleeps-whole-and-three-things-only-a-live-run-showed-adr-0150-2026-12-26)
 - [When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)](#when-a-promise-stops-being-true-every-copy-of-it-is-a-defect-adr-0129-f5c-2026-12-14)
+- [An elastic ceiling is the slice, and the yielding is the weight (2026-12-26)](#an-elastic-ceiling-is-the-slice-and-the-yielding-is-the-weight-2026-12-26)
 - [The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)](#the-mcp-withholds-a-records-values-and-a-record-keeps-more-than-one-copy-adr-0128-2026-12-13)
 
 <!-- agents-toc:end -->
@@ -1349,11 +1352,11 @@ a flat list, one module per group under `bins/delonix/src/cmd/`:
   enough for `docker version/ps/images/info` **and**, since v0.26.0, the full life cycle of
   a container via `DOCKER_HOST=unix://<socket>`: `POST /containers/create|start|stop|kill|wait|
   restart|rename`, `DELETE /containers/{id}`, `GET /containers/{id}/json`, all delegating to the SAME
-  `cmd_run`/`cmd_stop`/`cmd_kill`/etc. of the CLI (zero duplication). Deliberate simplification:
-  `create` starts up immediately (no dormant "created" state) — `start` on an already-running one returns
-  the idempotent **304** that real docker also returns, which keeps the `create`→`start` pair that
-  `docker compose up` uses working. **`exec`/interactive attach (HTTP hijacking) is out of
-  scope**. `HostConfig.RestartPolicy` **is served** (2026-09-17): it was refused because the
+  `cmd_run`/`cmd_stop`/`cmd_kill`/etc. of the CLI (zero duplication). `create` starts nothing
+  (`no_start`) and `start` does; until 2026-12-25 `create` started it too, so a short command ran twice.
+  **`attach`, `resize` and the live stdio of `exec`** are in `cmd/dockerio.rs`: a session in this
+  server's memory runs `container start` in the foreground on pipes or a pty, and a container with a
+  restart policy gets none (its parent is the supervisor), only its log. `HostConfig.RestartPolicy` **is served** (2026-09-17): it was refused because the
   supervisor does a raw `fork()` that assumes a single-threaded caller, and the startup ran in the
   multi-threaded server itself; since the `__apirun` re-exec the startup runs in a new process, and
   the argument no longer holds. The value passes through the CLI's `parse_restart_policy`, so a
@@ -1368,12 +1371,8 @@ a flat list, one module per group under `bins/delonix/src/cmd/`:
   container's pipe to the log file) only closed the inherited stdio (fds 0/1/2); in long-lived cases
   like this server, it ALSO inherited the sockets of other live HTTP connections and held them
   open forever — fixed by closing everything but the source fd right after the fork
-  (`libc::close_range`). **Documented limitation, non-blocking**: the convenience subcommand
-  `docker run` (create+start in a single command) does not return control to the terminal reliably
-  against this server (the separate `create`+`start`+`inspect`+`kill`+`wait`+`restart`+`rename`+`stop`+`rm`
-  — the path `docker compose` uses — were all validated correct and instant);
-  the cause appears to be internal behaviour of the Go CLI itself, not reproduced with the separate
-  commands.
+  (`libc::close_range`). **`docker run` hanging** was put down to the Go CLI; it was `POST /wait`:
+  the CLI waits for its HEADERS before it calls `start`, and they were sent with the code, at the end.
 
 ### Reorganization of the CLI root (v0.30.0, BREAKING, clean cut with no aliases)
 
@@ -6716,8 +6715,9 @@ count again**.
   LAUNCHER (`delonix machine`), not a port: no engine primitive (namespaces, cgroups v2, nftables,
   `pivot_root`) exists outside the Linux kernel, so porting would be a SECOND engine, not a `#[cfg]`.
   The guest is the same `delonix-vm-base` image already published, zero change on the Linux side. It
-  runs over the WSL2 already installed (shell-out to `wsl.exe`, no new hypervisor), and it is
-  **greenlit and not built**.
+  runs over the WSL2 already installed (shell-out to `wsl.exe`, no new hypervisor). **Built
+  2026-12-25 (ADR-0148) in `delonix-provider-wsl` and `bins/delonix-machine/src/wsl.rs`, and not yet
+  run on a real Windows**: until it is, it is not «supported».
   **macOS (phase 2) IS built, and that is the half of this entry that went stale**: the sentence it
   carried until 2026-12-03 — «macOS needs a real binding to the Virtualization.framework — blocked
   until there is a real Mac for the GO/NO-GO spike» — stopped being true the day that spike ran, and
@@ -8977,7 +8977,7 @@ before any commit:
    SDN. Deciding WHEN and FOR WHOM to publish ports in a multi-tenant fleet is not the
    engine's job.
 
-## Architecture (43 crates in the `crates/` workspace)
+## Architecture (44 crates in the `crates/` workspace)
 
 | Crate | Responsibility |
 |---|---|
@@ -8997,6 +8997,7 @@ before any commit:
 | `delonix-vm` | the VMs' composition root until P5 (ADR-0044 P4b.4): seeds the compute registry with the local backends, assembles the `VmEngine` per call (`JsonStore`, local disk and seed, network) and keeps the public functions as wrappers. Since P4b.4c it has no backend: the two local ones are provider crates |
 | `delonix-provider-cloud-hypervisor` | Cloud Hypervisor `VmBackend` backend (one microVM per process, via the api-socket), with its ADR-0050 declaration, the host probe and the offline snapshots. Left `delonix-vm` in P4b.4c; it reaches the node network through `delonix_compute::vm_registry::network()`, and the composition root seeds it with `registration()` |
 | `delonix-provider-vz` | Apple Virtualization.framework as a guest provider (ADR-0036 phase 2), **macOS-only**. Unlike every other VM backend it is driven IN-PROCESS through `objc2`, because on macOS the hypervisor is a framework and not a VMM binary to shell out to — with two consequences it is built around: the calling process must carry the `com.apple.security.virtualization` entitlement (an ad-hoc signature suffices; measured), and the guest's lifetime is the process's lifetime, so the caller is a dedicated supervisor. Carries NO dependency on `delonix-model`: it speaks its own failure vocabulary and the composition root classifies it |
+| `delonix-provider-wsl` | WSL2 as a guest provider for a Windows host (ADR-0148). Shells out to `wsl.exe`, as the Linux backends do with `virsh`: Windows already owns the hypervisor, the kernel and the forwarding to `localhost`. No dependency on `delonix-model`, for the same reason as `delonix-provider-vz`. **Compiled and tested against a stand-in, never yet run on a real Windows** |
 | `delonix-provider-libvirt` | libvirt/KVM `VmBackend` backend (QEMU via `virsh`), with its ADR-0050 declaration, the host probe, the hot backup and the domain without a registry. Left `delonix-vm` in P4b.4b; it depends only on the foundation and the contexts, and the composition root seeds it with `registration()` |
 | `delonix-provider-proxmox` | remote `VmBackend` backend against the API of ONE Proxmox VE node (ADR-0008). Outside `delonix-vm` because an HTTP client does not go into an engine crate; registered by the `-bin`, which is who knows the target |
 | `delonix-provider-truenas` | provision dataset/quota/share on a NAS via the API (ADR-0009) — same reason for a separate crate |
@@ -10955,6 +10956,10 @@ corpus rather than over one example:
   name). Before that the finding is `DLX-FIN-007`, which is `Class::Load` and gates nothing.
 - **A reset splits the window.** Rates are computed only inside a segment with no counter reset,
   and the claim is the longest clean segment; `DLX-FIN-009` says so.
+- **Except `DLX-FIN-006`, whose window is the quiet stretch the ledger ENDS with**
+  (`WorkloadWindow::idle_stretch`, 2026-12-26). The longest stretch sizes a ceiling; it cannot say
+  whether a workload is idle NOW, and since F5c that verdict stops things. Unmeasured is never
+  quiet: a GPU that cannot be read keeps its workload awake.
 
 Two traps that only the building found, both now fixtures:
 
@@ -11131,6 +11136,40 @@ nothing re-derives the swap at start.
   appear in `container port`, as a second line for the same container port — both are true, and
   they are true at different times.
 
+## A suspended VM is stopped and not finished (ADR-0151, 2026-12-26)
+
+`vm suspend` is libvirt's managed save; `vm start` continues it through `VmBackend::wake`, never
+`boot`. The record says `Stopped` plus `suspended_unix`, and libvirt is asked which of the two it is.
+
+- **`Stopped` is not enough to touch a VM.** Its disk belongs to a guest that is coming back. A new
+  verb that changes, copies or removes a stopped VM's disk calls `refuse_suspended` first, and a sweep
+  filters on `is_suspended`.
+- **`vm stop` on a suspended VM must stay a no-op.** The boot unit's `ExecStop` runs it on every host
+  shutdown, and a real stop undefines the domain with `--managed-save`.
+- **A wake keeps the boot's `dhcp_lease_floor`.** The guest does not ask for its lease again, so a
+  new floor would reject its own address.
+- **A capability is a `match` in eight crates.** `grep -rl VmResumeSameIdentity crates` before the
+  first build, or each one fails in turn.
+
+## A pod sleeps whole, and three things only a live run showed (ADR-0150, 2026-12-26)
+
+`pod activate` is ADR-0129 F5 for a pod: `cmd/hibernate.rs` owns the verb, the units (one pair per
+published port) and the wake that finds its memory taken; `delonix-linux/src/wake.rs` decides, pure,
+between starting, putting idle workloads to sleep and waiting. The unit tests were green before any
+of these was found:
+
+- **systemd kills what an `ExecStartPre` leaves behind.** The first start after a reboot creates the
+  network holder inside the activation unit, and the proxy leaving took the whole node's network
+  down. The units say `KillMode=process`; anything else that may start the holder from a unit needs
+  the same.
+- **«Cannot ask» was read as «served».** `holder_serves_netns` answers `true` with no holder at all,
+  so a pod start entered a namespace that did not exist. Ask `join_argv` first.
+- **A sleeping workload looks exactly like garbage.** `prune` took its record and its network. Every
+  sweep over stopped containers goes through `hibernate::waiting_for_a_packet`.
+
+And two rules: the asleep mark (`hibernated_bytes`) is cleared AFTER a start succeeds, or a retry
+would leave a member out; and a wake asks for what was measured, never for the declared ceiling.
+
 ## When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)
 
 The reclaim pass now STOPS an idle workload that carries an activation endpoint, and leaves one
@@ -11168,6 +11207,26 @@ of idleness — where one was stopped and the other only squeezed.
   samples over 3720 s exactly as `--sample` writes them. A forged INPUT is a measurement; a forged
   output is a lie. Give the same input to the workload that should be acted on and to the one that
   should not, and the difference you are claiming is the only thing left.
+## An elastic ceiling is the slice, and the yielding is the weight (2026-12-26)
+
+`--cpus elastic` and `DELONIX_DEFAULT_CPUS=elastic` write the slice's own size as the container's
+`cpu.max` (`elastic_cpus`). Three things are easy to get wrong here:
+
+- **No daemon watches for idle cores.** `cpu.weight` already gives them away and takes them back at
+  every scheduling decision. What blocked a workload on an idle host was the undeclared ceiling of one
+  core, not the lack of a balancer.
+- **The house rule is still the default.** `default_cpus` may only tighten unless the node's owner
+  writes the exact word `elastic`; a typo keeps the ceiling. The tests pin both halves.
+- **The record keeps a number, never the word.** `build_record`, `cmd_update` and the two
+  `desired_fields` go through the same resolution, or every plan would read as drifted.
+
+There is no elastic `memory.max`: a core comes back at the next tick, memory in use does not.
+
+For VMs the memory half is *free page reporting* (`VmConfig::reports_free_pages`), which is not the
+balloon ADR-0068 rejected: that one RESIZES the guest, this one only returns pages the guest already
+freed. It is refused with VFIO (pinned RAM) and with hugepages (a reserved pool). A domain has one
+balloon, so a libvirt overlay that brings its own wins.
+
 ## The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)
 
 ADR-0025 hardened the MCP server's tool *inputs* — typed, schema-validated, and `audit::hash_args`

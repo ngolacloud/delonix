@@ -1,4 +1,4 @@
-<!-- translated-from: environment-variables.md sha256:35cfc324cc068d37dc0f9f8b9458cc39db09a021d1d22f253b8e640f81122e87 -->
+<!-- translated-from: environment-variables.md sha256:1550b9b297c0356aa0b0b9381c62bdd9b27bbda2a7016082b7ae722a0b369670 -->
 # 环境变量（`DELONIX_*`）
 
 **阅读前须知：** 《克隆、构建与测试》里的[隔离引擎的状态](build-and-test.md#isolating-the-engines-state)。
@@ -151,6 +151,7 @@ dispatch（`ensure_fw_dispatch_current`）和私有出口守卫
 | `DELONIX_HYPERVISOR_FW` | `crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs:default_ch_firmware` | 当没有给出 `--firmware` 时，Cloud Hypervisor 启动用的固件。 | 一个文件路径，只在它存在时才用。否则用 `DEFAULT_CH_FIRMWARES` 里第一个存在的（EDK2 的 `CLOUDHV.fd` 排在 `hypervisor-fw` 前面）。 | 为什么 EDK2 的构建排在前面，见[构建 microVM](microvm-setup.md)。 |
 | `DELONIX_VM_RESERVE_MIB` | `crates/contexts/delonix-compute/src/app/vm.rs:admission_check`（判定在 `admission_verdict` 中；`MemAvailable` 来自 `delonix_node::mem_available_mib`） | 为宿主机保留、不给 VM 用的内存量：如果一个 VM 的内存加上这份保留超过了 `MemAvailable`，就会被拒绝。 | 单位 MiB；默认 `2048`；一个解析不了的值会回退到 2048。 | 调低它有让宿主机 OOM-kill 东西的风险。 |
 | `DELONIX_VM_MEM_HARD_LIMIT` | `crates/providers/delonix-provider-libvirt/src/lib.rs:mem_hard_limit_kib` | libvirt domain 是否会在整个 QEMU 进程上得到一个 `<memtune><hard_limit>`。 | `off` → 没有硬性上限；其他任何值 → 有。 | |
+| `DELONIX_VM_FREE_PAGE_REPORTING` | `crates/contexts/delonix-compute/src/domain/vm_backend.rs:reports_free_pages` | libvirt 或 Cloud Hypervisor 的客户机是否在运行期间把已释放的内存页归还给宿主机。 | `off` → 否；其他任何值 → 是。 | 在创建或启动 VM 时生效。使用直通设备或 hugepages 时从不启用。需要客户机内核带有 `PAGE_REPORTING`。 |
 | `DELONIX_VM_MEM_OVERHEAD_PCT` | `crates/providers/delonix-provider-libvirt/src/lib.rs:mem_hard_limit_kib` | 硬性上限允许超出 guest 内存的余量。 | 百分比，接受范围 5–200；默认 `25`；至少 1 GiB 的余量。超出范围 → 25。 | |
 | `DELONIX_VM_CPU_QUOTA_CORES` | `crates/providers/delonix-provider-libvirt/src/lib.rs:cpu_quota_micros` | 一个 libvirt domain 的 CPU 上限（`<cputune><global_quota>`），以核心数为单位。 | 未设置 → vCPU 数 + 1（多出来那一核给 QEMU 的 emulator 和 IO 线程用）。一个正数 → 那么多核心。`off` → 没有上限。 | |
 | `DELONIX_VM_IO_MAX_BPS` | `crates/providers/delonix-provider-libvirt/src/lib.rs:vm_iotune_xml` | 根磁盘吞吐量上限（`<iotune><total_bytes_sec>`）。 | 字节/秒，正整数。未设置或 0 → 没有上限（opt-in）。 | |
@@ -164,6 +165,7 @@ dispatch（`ensure_fw_dispatch_current`）和私有出口守卫
 |---|---|---|---|---|
 | `DELONIX_RESERVE_PCT` | `crates/adapters/delonix-linux/src/lib.rs:host_reserve_pct` | 引擎的 cgroup slice 总共可以用掉的宿主机份额（内存和 CPU）。 | 百分比，接受范围 10–95；默认 `85`。超出范围 → 85。 | 也是下面「每个工作负载默认值」的基数。 |
 | `DELONIX_DEFAULT_PCT` | `crates/adapters/delonix-linux/src/lib.rs:default_workload_pct` | 一个工作负载在没有声明任何限制时，可以拿走引擎预算的份额。 | 百分比，接受范围 1–100；默认 `25`。超出范围 → 25。 | 内存默认值至少是 64 MiB；CPU 默认值被限制在 0.25 到 1.0 核之间。 |
+| `DELONIX_DEFAULT_CPUS` | `crates/adapters/delonix-linux/src/lib.rs:default_cpus` | 本节点上，未声明 CPU 上限的工作负载所得到的上限。 | `elastic` → 引擎预算内的全部核，争用时按权重分配；其他任何值 → 按 `DELONIX_DEFAULT_PCT` 的规则。 | 等同于给每个工作负载写 `--cpus elastic`。内存没有弹性形式：正在使用的内存无法收回。 |
 | `DELONIX_SWAP_MAX` | `crates/adapters/delonix-linux/src/lib.rs:swap_max_value` | 某个容器 cgroup 的 `memory.swap.max`。 | 一个 cgroup 值；默认 `0`（没有 swap）。`max` 恢复为不限制 swap。 | Swap 会把一个硬性的内存限制变成一个软性的。 |
 | `DELONIX_IO_MAX_BPS` | `crates/adapters/delonix-linux/src/lib.rs:host_io_max_bps` | 引擎 slice 的磁盘读写总量上限（`io.max`）。 | 字节/秒；默认 `500000000`（500 MB/s）。`0` 会禁用它。一个解析不了的值 → 用默认值。 | 一个防止某个容器把磁盘打满的安全上限，不是精细的 QoS。只在 `io` 控制器可用时才生效。 |
 
@@ -231,6 +233,7 @@ TrueNAS 的配置器（`kind: Volume` 加上 `spec.provision.truenas`）从清�
 | `DELONIX_DISPATCH_VERSION` | `crates/adapters/delonix-host/src/dispatch.rs:check_version`（在 `delonix-cri`、`delonix-mgmt`、`delonix-mcp` 里） | 服务端必须匹配的版本；来自另一个 release 的服务端会拒绝启动。 | 由 `cmd/serve.rs:exec_server` 设置为 CLI 的版本。 | 直接启动的服务端（比如由一个 systemd unit 启动的）没有这个期望，也不会被检查。 |
 | `DELONIX_REEXEC_ID` | `bins/delonix/src/cmd/container.rs`（`cmd_run`、`reexec_env`） | 标记 `container run/start --net <custom>` 或 `--pod` 的第二次执行——它会在 holder 的 namespace 里被重新执行——并带上容器 id。 | 由 `cmd/container.rs:reexec_env` 设置。 | 它的存在会跳过第一次执行已经做过的检查（端口归属）。 |
 | `DELONIX_REEXEC_IP` | `bins/delonix/src/cmd/container.rs` | 第一次执行时接入的 SDN 地址，供第二次执行记录下来。 | 由 `cmd/container.rs:reexec_env` 设置。 | |
+| `DELONIX_START_IO` | `bins/delonix/src/cmd/container.rs:StartIo` | 当 `container start` 不是普通的后台启动时如何接线：前台运行、带终端、带 stdin、结束时删除容器。 | `attached`、`tty`、`stdin`、`rm` 的子集，用逗号分隔。 | 由 `serve docker-api` 在它重新执行的启动上设置。 |
 | `DELONIX_PIN_SYNC` | `crates/adapters/delonix-sdn/src/pin_userns.rs`（`SYNC_ENV`） | 在写 user namespace 映射期间，调用方和网络 pin 之间握手管道的文件描述符。 | `<read-fd>,<write-fd>`。 | 只有当 pin 必须创建新的 namespace 时才会被设置；一个接手（adopt）的 pin 永远拿不到它。 |
 | `DELONIX_DELEGATE_ATTEMPTED` | `bins/delonix/src/cmd/kindmode.rs:reexec_under_delegated_scope` | 守卫 `cluster create` 在一个委派 scope 下唯一一次自动 re-exec，好让一台依然缺少 `cpu` 的宿主机显示真正的错误，而不是陷入循环。 | 在重新执行的进程上设为 `1`。 | 要禁用这次 re-exec，用 `DELONIX_NO_AUTO_DELEGATE`。 |
 | `DELONIX_INTERNAL` | 由 `crates/adapters/delonix-sdn/src/infra.rs`（`start_control` 和其他 holder 的 spawn）、`crates/providers/delonix-provider-cloud-hypervisor/src/lib.rs:launch_vmm`、`crates/interfaces/delonix-cri/src/runtime_svc/lifecycle.rs`、`spdy.rs`、`streaming.rs` 设置在子进程上 | 标记一次机器对机器的调用。 | 设为 `1`。 | **在当前代码里没有读取者**：`runtime_svc/lifecycle.rs:delonix` 里的注释说它会「绕过分组命令的屏障（bypasses the grouped-commands barrier）」，但已经没有任何东西再读这个变量了。它依然被写入，也出现在网络进程的 environ 里（见 `infra.rs:env_names_this_root` 的测试）。 |

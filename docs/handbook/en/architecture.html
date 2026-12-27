@@ -1249,6 +1249,7 @@ answer "does A depend on B", and read the per-layer figures above to understand 
     delonix_provider_proxmox[&quot;delonix-provider-proxmox&quot;]
     delonix_provider_truenas[&quot;delonix-provider-truenas&quot;]
     delonix_provider_vz[&quot;delonix-provider-vz&quot;]
+    delonix_provider_wsl[&quot;delonix-provider-wsl&quot;]
     delonix_provider_zfs[&quot;delonix-provider-zfs&quot;]
   end
   subgraph interface[&quot;Interfaces&quot;]
@@ -1336,6 +1337,7 @@ answer "does A depend on B", and read the per-layer figures above to understand 
   delonix_linux --&gt; delonix_state
   delonix_machine --&gt; delonix_model
   delonix_machine --&gt; delonix_provider_vz
+  delonix_machine --&gt; delonix_provider_wsl
   delonix_mcp --&gt; delonix_compute
   delonix_mcp --&gt; delonix_host
   delonix_mcp --&gt; delonix_mgmt
@@ -1478,6 +1480,7 @@ answer "does A depend on B", and read the per-layer figures above to understand 
   class delonix_provider_proxmox external
   class delonix_provider_truenas external
   class delonix_provider_vz external
+  class delonix_provider_wsl external
   class delonix_provider_zfs external
   class delonix_scanner block
   class delonix_sdn block

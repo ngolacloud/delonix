@@ -40,6 +40,7 @@ fn steady(n: usize, every: u64, cores: f64, mem: u64) -> Vec<Sample> {
                 memory_bytes: Some(mem),
                 io_read_bytes: None,
                 io_write_bytes: None,
+                accelerator_busy: None,
             }
         })
         .collect()
@@ -62,6 +63,7 @@ fn one_spike(n: usize, quiet: f64, spike: f64, mem: u64) -> Vec<Sample> {
                 memory_bytes: Some(if i == n / 2 { mem * 3 } else { mem }),
                 io_read_bytes: None,
                 io_write_bytes: None,
+                accelerator_busy: None,
             }
         })
         .collect()
@@ -76,6 +78,7 @@ fn workloads() -> Vec<(&'static str, WorkloadWindow)> {
             declared_cpus: cpus,
             declared_memory: mem,
             running: true,
+            accelerator: false,
             samples,
         };
 
@@ -164,6 +167,7 @@ fn workloads() -> Vec<(&'static str, WorkloadWindow)> {
                 declared_cpus: Some(2.0),
                 declared_memory: Some(1024 * MIB),
                 running: false,
+                accelerator: false,
                 samples: Vec::new(),
             },
         ),
@@ -205,6 +209,7 @@ fn restarted() -> WorkloadWindow {
             memory_bytes: Some(200 * MIB),
             io_read_bytes: None,
             io_write_bytes: None,
+            accelerator_busy: None,
         });
     }
     WorkloadWindow {
@@ -213,13 +218,86 @@ fn restarted() -> WorkloadWindow {
         declared_cpus: Some(4.0),
         declared_memory: Some(4096 * MIB),
         running: true,
+        accelerator: false,
         samples,
     }
+}
+
+/// `then` appended to `first` as the same process, its counter carrying on.
+fn followed_by(mut first: Vec<Sample>, then: Vec<Sample>) -> Vec<Sample> {
+    let (at, cpu) = {
+        let l = first.last().unwrap();
+        (l.at_unix, l.cpu_usage_usec.unwrap())
+    };
+    let t0 = then[0].at_unix;
+    first.extend(then.into_iter().skip(1).map(|s| Sample {
+        at_unix: at + (s.at_unix - t0),
+        cpu_usage_usec: s.cpu_usage_usec.map(|c| c + cpu),
+        ..s
+    }));
+    first
+}
+
+/// The four shapes that separate «idle now» from «idle once» and from «idle on
+/// the CPU».
+fn idle_shapes() -> Vec<(&'static str, WorkloadWindow)> {
+    let w = |name: &str, accelerator: bool, samples: Vec<Sample>| WorkloadWindow {
+        id: format!("id-{name}"),
+        name: name.to_string(),
+        declared_cpus: Some(2.0),
+        declared_memory: Some(1024 * MIB),
+        running: true,
+        accelerator,
+        samples,
+    };
+    let gpu = |busy: Option<bool>| -> Vec<Sample> {
+        steady(61, 60, 0.0, 600 * MIB)
+            .into_iter()
+            .map(|s| Sample {
+                accelerator_busy: busy,
+                ..s
+            })
+            .collect()
+    };
+    // An idle hour, then a restart five minutes ago: what a hibernated workload
+    // looks like right after the first packet woke it.
+    let mut woken = steady(61, 60, 0.0, 600 * MIB);
+    let slept_at = woken.last().unwrap().at_unix;
+    for i in 1..=5u64 {
+        woken.push(Sample {
+            at_unix: slept_at + 7200 + i * 60,
+            process_started_at_unix: Some(slept_at + 7200),
+            cpu_usage_usec: Some(400_000),
+            ..woken[0].clone()
+        });
+    }
+    vec![
+        // Worked for two hours, and has done nothing for the last one.
+        (
+            "idle-after-work",
+            w(
+                "idle-after-work",
+                false,
+                followed_by(
+                    steady(121, 60, 0.8, 600 * MIB),
+                    steady(61, 60, 0.0, 600 * MIB),
+                ),
+            ),
+        ),
+        ("just-woken", w("just-woken", false, woken)),
+        // The card is at work and the CPU is not: a training job.
+        ("gpu-at-work", w("gpu-at-work", true, gpu(Some(true)))),
+        // The card could not be read. Not the same as quiet.
+        ("gpu-unread", w("gpu-unread", true, gpu(None))),
+        // A model loaded and nobody asking it anything.
+        ("gpu-quiet", w("gpu-quiet", true, gpu(Some(false)))),
+    ]
 }
 
 fn corpus() -> Vec<(&'static str, WorkloadWindow)> {
     let mut all = workloads();
     all.push(("restarted", restarted()));
+    all.extend(idle_shapes());
     all
 }
 
@@ -311,8 +389,14 @@ fn the_goldens_still_match_the_rules() {
 fn no_finding_claims_a_window_it_does_not_have() {
     for (name, w) in corpus() {
         let d = derive(&w.samples);
-        let truthful = window_label(d.window_seconds);
         for a in advise_one(&w) {
+            // The idle verdict is about NOW, so its window is the quiet stretch
+            // the ledger ends with and not the longest one it holds.
+            let truthful = window_label(if a.id == "DLX-FIN-006" {
+                w.idle_stretch().seconds
+            } else {
+                d.window_seconds
+            });
             // Half one: a window is only ever written one way, from the derived
             // view. A finding cannot label four hours onto forty minutes
             // because it never formats a window of its own.
@@ -450,4 +534,30 @@ fn a_right_sized_workload_earns_no_finding() {
         .find(|(n, _)| *n == "right-sized")
         .expect("fixture");
     assert!(advise_one(&ok).is_empty(), "{:?}", advise_one(&ok));
+}
+
+fn is_called_idle(name: &str) -> bool {
+    let (_, w) = corpus()
+        .into_iter()
+        .find(|(n, _)| *n == name)
+        .expect("fixture");
+    advise_one(&w).iter().any(|a| a.id == "DLX-FIN-006")
+}
+
+/// A workload is idle when it is idle NOW, and only by evidence about all of
+/// it. Each line is a shape the old rule (the longest clean stretch, CPU alone)
+/// got wrong, except the last, which must still be called idle.
+#[test]
+fn idle_means_idle_now_and_on_the_accelerator_too() {
+    assert!(
+        is_called_idle("idle-after-work"),
+        "an hour quiet after work"
+    );
+    assert!(
+        !is_called_idle("just-woken"),
+        "the idle hour is a past life's"
+    );
+    assert!(!is_called_idle("gpu-at-work"), "the card is working");
+    assert!(!is_called_idle("gpu-unread"), "unmeasured is not quiet");
+    assert!(is_called_idle("gpu-quiet"), "a loaded model nobody uses");
 }

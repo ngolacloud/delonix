@@ -852,7 +852,9 @@ impl DelonixMcp {
                        reads the ledger and the live knob values; applies NOTHING. A finding never \
                        claims a window longer than its evidence, and one with class LOAD gates \
                        nothing. An empty `plan` on an unmetered node means no evidence, not \
-                       nothing to do: check finops.usage's `metering`. Read-only.",
+                       nothing to do: check finops.usage's `metering`. `kept_awake` names what \
+                       looks idle and is left alone, with the reason: a stale ledger, an \
+                       accelerator at work or unreadable, a connected client. Read-only.",
         annotations(read_only_hint = true)
     )]
     fn finops_recommend(&self) -> String {
@@ -871,7 +873,8 @@ impl DelonixMcp {
                        never kills; the memory ceiling and the CPU ceiling are never touched, and \
                        a squeezed workload gets its share back the moment it works again. It also \
                        STOPS an idle workload that carries an activation endpoint (ADR-0129 F5c), \
-                       which hands back its whole resident set — a workload WITHOUT one is never \
+                       which hands back its whole resident set — a POD that carries one is stopped \
+                       whole, and only when every member is idle (ADR-0150) — a workload WITHOUT one is never \
                        stopped, since nothing would start it again. It does NOT resize anything: the DLX-FIN findings about \
                        --cpus/--memory are not applied by this or any other tool. The call is \
                        refused with POLICY_DENIED unless it carries confirm: true, and that \
@@ -1457,6 +1460,7 @@ fn vm_usage_row(reads: &dyn EngineReads, vm: &delonix_compute::Vm) -> serde_json
         "namespace": vm.namespace,
         "backend": vm.backend,
         "status": format!("{:?}", vm.status),
+        "suspended": vm.is_suspended(),
         "configured": { "vcpus": vm.vcpus, "memory": vm.memory },
     });
     if vm.pid.is_none() && vm.status == delonix_model::records::Status::Running {

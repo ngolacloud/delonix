@@ -1,4 +1,4 @@
-<!-- translated-from: cloud-native-standards.md sha256:7ed3089354309e3e18b6bb1da50b38c1bdfe6db761e4eeb671ef369c1e8c29b0 -->
+<!-- translated-from: cloud-native-standards.md sha256:00f97e7cfb86c229ae2b582692fac046f6444b4830478ec210239de11f9d8938 -->
 # 云原生标准，逐层展开
 
 **阅读前须知：** [云原生入门](cloud-native-primer.md)（引擎如何使用每一种机制）和[架构](architecture.md)（下面点名的那些 crate）。这是一页参考资料：只读你会碰到的那一节标准。
@@ -482,9 +482,7 @@ API 兼容。
 **合规状态／缺口。**
 
 - 模块注释说它曾对照一个真实的 `docker` CLI 27.3.1 检查过（没有日期）。
-- 今天被拒绝的路由，`API_UNIMPLEMENTED` 里附有原因：`exec` 和 `attach`（需要 HTTP
-  hijacking）、`logs`、`events`、`build`、网络相关、`images/create`（大多数工具
-  最先调用的那个拉取接口）、`images/{name}/json`、`stats`、卷相关。要看清楚请读
+- 今天被拒绝的路由，`API_UNIMPLEMENTED` 里附有原因：`events`、`build`、网络相关、卷相关。要看清楚请读
   那张表，而不要相信这份清单；那张表才是契约。
 - Docker 的网络模型（`NetworkingConfig`）没有被转译。
 

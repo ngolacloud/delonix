@@ -507,7 +507,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>Architecture — Delonix Engine</h1>
 <p>C4 model (Context → Containers → Components) and functional system design of the
 <strong>Delonix Engine</strong>: a <strong>daemonless, rootless-first, kernel-native</strong> container and
-microVM engine, written in Rust (43 crates, <code>crates/</code> workspace). This document is
+microVM engine, written in Rust (44 crates, <code>crates/</code> workspace). This document is
 canonical and kept in sync with the code — every structural claim carries a reference
 to the crate/file where it was confirmed. Where limits exist, they appear in the
 diagrams, not hidden away in footnotes.</p>
@@ -684,7 +684,7 @@ at read time — <code>reconcile_status</code> (<code>crates/adapters/delonix-li
 reclassifies <code>Running</code>→<code>Crashed</code>/<code>Paused</code>. The CRI calls it in <code>load_reconciled</code>
 before replying to the kubelet.</p>
 <hr />
-<h2>C4 — Level 3: Components (the 43 crates)</h2>
+<h2>C4 — Level 3: Components (the 44 crates)</h2>
 <p>Arrows = <strong>real</strong> dependencies: every normal (non-dev, non-build) dependency of one
 workspace crate on another, as <code>cargo metadata</code> reports them for the <code>Cargo.toml</code> files of
 <code>crates/*/*/</code> and <code>bins/*/</code> — 175 edges, grouped below by source crate. Regenerate the
@@ -698,8 +698,8 @@ for n in sorted(pk):
 </code></pre>
 <p>There are no cycles. <code>delonix-model</code> is the common root: 33 crates depend on it, and
 the only crates with no internal dependency at all are it, <code>delonix-net-rules</code>,
-<code>delonix-telemetry</code>, <code>delonix-warm</code>, <code>delonix-spiffe</code> and <code>delonix-provider-vz</code> —
-the last of those deliberately, so a provider cannot lose the distinction between
+<code>delonix-telemetry</code>, <code>delonix-warm</code>, <code>delonix-spiffe</code>, <code>delonix-provider-vz</code> and
+<code>delonix-provider-wsl</code> — the last two deliberately, so a provider cannot lose the distinction between
 its own failures by reaching for the shared error class (ADR-0043 D4).</p>
 <pre class="mermaid">graph TB
     BIN[&quot;delonix-bin&lt;br&gt;the delonix CLI — one module per group in src/cmd&lt;br&gt;manifest and apply, cluster kubeadm, golden VM images&quot;]
@@ -732,11 +732,12 @@ its own failures by reaching for the shared error class (ADR-0043 D4).</p>
     MCPBIN[&quot;delonix-mcp-bin&lt;br&gt;the delonix-mcp executable, which `delonix mcp` execs&quot;]
     NODEAPI[&quot;delonix-node-api&lt;br&gt;the delonix.node.v1 node contract SERVED: gRPC and HTTP/JSON&lt;br&gt;from the same .proto on a unix socket, own uid only;&lt;br&gt;NodeService, NetworkService, VolumeService reads, OperationService and openapi.json&quot;]
     NODEAPIBIN[&quot;delonix-node-api-bin&lt;br&gt;the delonix-node-api executable, which `delonix serve node-api` execs&quot;]
-    MACHINE[&quot;delonix-machine&lt;br&gt;the `delonix` client on macOS, installed under that name:&lt;br&gt;boots a Linux guest on the host hypervisor and forwards engine commands into it;&lt;br&gt;owns `machine ...`, passes everything else through with the guest exit code&quot;]
+    MACHINE[&quot;delonix-machine&lt;br&gt;the `delonix` client on macOS and Windows, installed under that name:&lt;br&gt;runs a Linux guest on the host hypervisor and forwards engine commands into it;&lt;br&gt;owns `machine ...`, passes everything else through with the guest exit code&quot;]
     BTRFS[&quot;delonix-provider-btrfs&lt;br&gt;btrfs pool driver (ADR-0067): a volume is a subvolume&lt;br&gt;made by the engine&#x27;s own process; the qgroup quota only as root&quot;]
     ZFS[&quot;delonix-provider-zfs&lt;br&gt;zfs pool driver (ADR-0067): a volume is a dataset&lt;br&gt;with refquota; reads are delegated, create and destroy go through the helper&quot;]
     LVM[&quot;delonix-provider-lvm&lt;br&gt;lvm-thin pool driver (ADR-0067): a volume is a thin LV&lt;br&gt;with ext4, created and mounted by the helper&quot;]
     VZ[&quot;delonix-provider-vz&lt;br&gt;Apple Virtualization.framework as a guest provider (ADR-0036):&lt;br&gt;macOS-only, driven in-process through objc2 because the hypervisor IS a framework;&lt;br&gt;the calling process must carry the com.apple.security.virtualization entitlement&quot;]
+    WSL[&quot;delonix-provider-wsl&lt;br&gt;WSL2 as a guest provider (ADR-0148): drives wsl.exe,&lt;br&gt;which already owns the hypervisor, the kernel and the localhost forwarding;&lt;br&gt;used on a Windows host only&quot;]
     CEPH[&quot;delonix-provider-ceph&lt;br&gt;native Ceph support (ADR-0081): four surfaces of one cluster&lt;br&gt;through the storage Run port (RADOS status, block RBD StoragePoolDriver,&lt;br&gt;CephFS per subvolume, RGW S3) — never linking librados&quot;]
     STORHELPER[&quot;delonix-storage-helper&lt;br&gt;the PRIVILEGED pool helper (ADR-0067 D3): one process&lt;br&gt;per connection on delonix-storage-helper.socket, SO_PEERCRED + allowUsers;&lt;br&gt;also the administrator&#x27;s create-pool/destroy-pool&quot;]
     MCP[&quot;delonix-mcp&lt;br&gt;MCP server (ADR-0025) — LOCAL AI surface, no tenant&lt;br&gt;stdio-only; tools call Store/domain, never an arbitrary shell&quot;]
@@ -826,6 +827,7 @@ its own failures by reaching for the shared error class (ADR-0043 D4).</p>
     %% delonix-machine (2)
     MACHINE --&gt; MODEL
     MACHINE --&gt; VZ
+    MACHINE --&gt; WSL
 
     %% delonix-storage-helper (8)
     STORHELPER --&gt; MODEL

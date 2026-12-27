@@ -345,6 +345,7 @@ holder de rede ou no arranque de VMs funciona — isso precisa de uma corrida ao
 | Job de CI | O que verifica |
 |---|---|
 | `fmt` | rustfmt |
+| `host-client` | host client (${{ matrix.os }}) |
 | `lang` | lang ratchet |
 | `capability` | capability ratchet |
 | `cli-exec` | cli execution ratchet |

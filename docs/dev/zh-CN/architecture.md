@@ -699,6 +699,7 @@ flowchart TB
     delonix_provider_proxmox["delonix-provider-proxmox"]
     delonix_provider_truenas["delonix-provider-truenas"]
     delonix_provider_vz["delonix-provider-vz"]
+    delonix_provider_wsl["delonix-provider-wsl"]
     delonix_provider_zfs["delonix-provider-zfs"]
   end
   subgraph interface["Interfaces"]
@@ -786,6 +787,7 @@ flowchart TB
   delonix_linux --> delonix_state
   delonix_machine --> delonix_model
   delonix_machine --> delonix_provider_vz
+  delonix_machine --> delonix_provider_wsl
   delonix_mcp --> delonix_compute
   delonix_mcp --> delonix_host
   delonix_mcp --> delonix_mgmt
@@ -928,6 +930,7 @@ flowchart TB
   class delonix_provider_proxmox external
   class delonix_provider_truenas external
   class delonix_provider_vz external
+  class delonix_provider_wsl external
   class delonix_provider_zfs external
   class delonix_scanner block
   class delonix_sdn block

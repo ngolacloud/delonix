@@ -108,6 +108,11 @@ classify() {
       else if (c ~ /^systemcontainer /)                           cls = "="
       else if (c ~ /^image (pull|push|build|scan|verify|convert|import|export|tag|login|logout)$/) cls = "="
       else if (c == "pod logs" || c == "cluster load")            cls = "="
+      # `pod activate` (ADR-0150): new verb, `container activate` for a pod, with
+      # no rename behind it.
+      else if (c == "pod activate")                               cls = "="
+      # `vm suspend` (ADR-0151): new verb, no rename behind it.
+      else if (c == "vm suspend")                                 cls = "="
       # `cluster stop/start/destroy`: nascem já com o ciclo de vida completo
       # pedido pelo utilizador, sem nenhuma renomeação por trás — mesma razão
       # do `cluster load` acima, não `~`.

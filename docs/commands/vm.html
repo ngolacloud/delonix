@@ -529,6 +529,7 @@ Lifecycle Commands:
   restart          Stop (if running) then start — always a real reboot, unlike `start`. Same recovered-fields limits as `start`
   start            Start an existing, stopped VM — idempotent (already running = no-op)
   stop             Stop the VM (preserves disk, record and snapshots)
+  suspend          Save a running VM&#x27;s memory to disk and give its RAM and CPU back to the host
   template         Mark a VM as a template: a frozen base for `vm clone`, which does not boot (libvirt)
   unpause          Resume a VM suspended with `pause`. Refuses a VM that is not paused
   update           Add vCPUs, memory, disks or NICs to a VM: live when it RUNS, for the next boot when STOPPED
@@ -726,6 +727,7 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Reinício forçado (pára e volta a arrancar)</div><div class='cap lang-en'>Forced restart (stops and boots again)</div><pre><code>delonix vm restart dev</code></pre></div>
 <h2 id='start'><code>vm start</code></h2>
 <p class='intro'>Start an existing, stopped VM — idempotent (already running = no-op).</p>
+<p class='intro'>A suspended VM continues from its saved memory instead of booting.</p>
 <p class='intro'>Reboots with everything recorded at its last <code>create</code>/<code>start</code> — base disk/vcpus/memory/network/backend AND the boot shape (custom kernel/seed/volumes/static IP/VNC/TPM/CPU topology/extra disks and NICs/advanced libvirt knobs) — reusing the same overlay, so disk state is preserved. A VM created before the engine persisted that shape has none recorded; re-run its original <code>vm create</code> (idempotent) once to stamp it.</p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm start [OPTIONS] &lt;NAME&gt;
 

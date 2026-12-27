@@ -391,11 +391,15 @@ fn lease_owners_from(
 
 /// The names of the containers a prune would remove — the preview that turns a
 /// blind `[y/N]` into an informed one.
+///
+/// One that sleeps behind an activation socket is not on it: the engine stopped it
+/// and its port still answers (ADR-0150 D3).
 pub(crate) fn doomed_containers(store: &Store) -> Result<Vec<String>> {
-    Ok(store
-        .list()?
+    let all = store.list()?;
+    let waiting = super::hibernate::waiting_for_a_packet(&all);
+    Ok(all
         .into_iter()
-        .filter(|c| !c.is_live())
+        .filter(|c| !c.is_live() && !waiting.contains(&c.id))
         .map(|c| c.name)
         .collect())
 }
@@ -639,8 +643,10 @@ pub(crate) fn sweep_containers(
     // `remove_dir_all`, which cannot delete subuid files, and whatever it
     // leaves behind is picked up (and counted) by the orphan pass below.
     // Counting it in both places would report twice the space that was freed.
-    for c in store.list()? {
-        if keep_stopped || c.is_live() {
+    let all = store.list()?;
+    let waiting = super::hibernate::waiting_for_a_packet(&all);
+    for c in all {
+        if keep_stopped || c.is_live() || waiting.contains(&c.id) {
             continue;
         }
         let size = measure(&images.container_path(&c.id));
@@ -667,7 +673,13 @@ pub(crate) fn sweep_containers(
     let mut live_refs: HashSet<String> = live_ref_owners(
         &listed
             .iter()
-            .map(|c| (c.id.clone(), c.pod.clone(), c.is_live()))
+            .map(|c| {
+                (
+                    c.id.clone(),
+                    c.pod.clone(),
+                    c.is_live() || waiting.contains(&c.id),
+                )
+            })
             .collect::<Vec<_>>(),
     );
     for id in delonix_sdn::infra::attached_refs() {
@@ -1468,10 +1480,11 @@ pub(crate) fn plan(
         },
         ..Default::default()
     };
-    let live_ids: HashSet<String> = store
-        .list()?
+    let registered = store.list()?;
+    let waiting = super::hibernate::waiting_for_a_packet(&registered);
+    let live_ids: HashSet<String> = registered
         .iter()
-        .filter(|c| c.is_live())
+        .filter(|c| c.is_live() || waiting.contains(&c.id))
         .map(|c| c.id.clone())
         .collect();
     for c in store.list()? {
@@ -2300,6 +2313,8 @@ pub(crate) struct VmSweep {
 pub(crate) fn stopped_vms(vms: &[delonix_compute::Vm]) -> Vec<String> {
     vms.iter()
         .filter(|vm| !matches!(vm.status, delonix_model::records::Status::Running))
+        // Its guest is expected back, like a workload the reclaim put to sleep.
+        .filter(|vm| !vm.is_suspended())
         .map(super::vm::vm_ref)
         .collect()
 }
@@ -2428,6 +2443,16 @@ mod tests {
         put_vm(tmp.path(), "prod", "web", None);
         let vms = delonix_vm::records(tmp.path()).unwrap();
         assert_eq!(super::stopped_vms(&vms), ["prod/web"]);
+    }
+
+    /// Its guest is coming back, disk and memory: never a `--stopped` corpse.
+    #[test]
+    fn a_suspended_vm_is_never_pruned() {
+        let tmp = tempfile::tempdir().unwrap();
+        put_vm(tmp.path(), "prod", "web", None);
+        let mut vms = delonix_vm::records(tmp.path()).unwrap();
+        vms[0].suspended_unix = Some(1);
+        assert!(super::stopped_vms(&vms).is_empty());
     }
 
     /// ADR-0130 D3: a VM's published ports — canonical, with their bind

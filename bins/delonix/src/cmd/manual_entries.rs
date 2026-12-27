@@ -2428,7 +2428,17 @@ pub static ENTRIES: &[Entry] = &[
         path: "pod start",
         group: "Lifecycle",
         examples: &[("start every member of the pod", "delonix pod start web")],
-        see_also: &["pod stop", "pod restart"],
+        see_also: &["pod stop", "pod restart", "pod activate"],
+    },
+    Entry {
+        path: "pod activate",
+        group: "Lifecycle",
+        examples: &[
+            ("start it and wait until every member's readinessProbe passes", "delonix pod activate web"),
+            ("hold every port it publishes while it sleeps, and start it on the first packet", "delonix pod activate web --install-units"),
+            ("stop holding them: the pod publishes its own ports again", "delonix pod activate web --uninstall-units"),
+        ],
+        see_also: &["container activate", "system finops", "pod start"],
     },
     Entry {
         path: "pod restart",
@@ -3542,6 +3552,7 @@ pub static ENTRIES: &[Entry] = &[
             ("meter every minute from now on, without a daemon", "delonix system finops --install-timer"),
             ("what an idle workload would give back, changing nothing", "delonix system finops --reclaim"),
             ("give it back — it returns the moment the workload works again", "delonix system finops --reclaim --apply"),
+            ("do it after every sample, so idle workloads hibernate on their own", "delonix system finops --install-timer --reclaim --apply"),
         ],
         see_also: &["system regulate", "system resources", "system df"],
     },
@@ -3707,7 +3718,15 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("free the host's CPU while the guest keeps its memory in RAM — a lighter suspend than `vm stop`, resumed exactly where it was", "delonix vm pause dev"),
         ],
-        see_also: &["vm unpause", "vm stop", "vm snapshot"],
+        see_also: &["vm unpause", "vm suspend", "vm stop", "vm snapshot"],
+    },
+    Entry {
+        path: "vm suspend",
+        group: "Lifecycle",
+        examples: &[
+            ("give the host back the RAM and CPU of a VM nobody is using, without losing what it was doing — `vm start` continues it", "delonix vm suspend dev"),
+        ],
+        see_also: &["vm start", "vm pause", "vm stop", "vm restart"],
     },
     Entry {
         path: "vm unpause",

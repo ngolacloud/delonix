@@ -5406,6 +5406,16 @@ if libvirt_system_usable; then
       "'$BIN' vm ls -o json | python3 -c \"import json,sys; sys.exit(0 if any(v['name']=='$SVM' for v in json.load(sys.stdin)) else 1)\""
     check "vm unpause" ok "$BIN" vm unpause "$SVM"
     check "o vm ls volta a dizer Running" ok vm_status_is "$SVM" Running
+    # Suspender para disco (ADR-0151): a memória sai do host e o guest continua.
+    check "vm suspend" ok "$BIN" vm suspend "$SVM"
+    check "o libvirt guardou a memória" ok bash -c \
+      "virsh -c qemu:///system dominfo '$SVM' | grep -q '^Managed save: *yes'"
+    check "o vm ls diz Suspended" ok vm_status_is "$SVM" Suspended
+    check "um vm stop não deita fora a memória guardada" ok bash -c \
+      "'$BIN' vm stop '$SVM' && virsh -c qemu:///system dominfo '$SVM' | grep -q '^Managed save: *yes'"
+    check "um snapshot de uma VM suspensa é recusado" fail "$BIN" vm snapshot create "$SVM" sx
+    check "vm start continua a VM suspensa" ok "$BIN" vm start "$SVM"
+    check "e o vm ls volta a dizer Running" ok vm_status_is "$SVM" Running
     # Parar uma VM PAUSADA: o domínio tem de ir embora e o registo dizer Stopped.
     check "vm pause (antes do stop)" ok "$BIN" vm pause "$SVM"
     check "vm stop de uma VM pausada" ok "$BIN" vm stop "$SVM"
@@ -8049,14 +8059,28 @@ done
 # por esta API corria sem supervisor (resquício de quando o arranque corria no
 # próprio servidor multi-thread), ninguém era o pai do processo, e o `wait`
 # respondia «exit code was not captured» — `exit 7` ficava `Exited (unknown)`.
+#
+# O `create` não arranca nada: arrancava, e o `start` do cliente corria outra vez
+# um comando curto (`docker run -d alpine sh -c 'echo ran'` escrevia `ran` duas
+# vezes). Daí o `start` à parte, e a prova de que o comando correu UMA vez.
 DSOCK="/tmp/dlx-srv-dwait-$PFX.sock"
 DPID="$(e2e_serve_up docker-api "$DSOCK")"
 DID=$(curl -s --unix-socket "$DSOCK" --max-time 120 -X POST -H 'Content-Type: application/json' \
-  -d "{\"Image\":\"$IMG\",\"Cmd\":[\"sh\",\"-c\",\"sleep 1; exit 7\"],\"HostConfig\":{\"NetworkMode\":\"none\"}}" \
+  -d "{\"Image\":\"$IMG\",\"Cmd\":[\"sh\",\"-c\",\"echo correu; sleep 1; exit 7\"],\"HostConfig\":{\"NetworkMode\":\"none\"}}" \
   "http://localhost/containers/create?name=dwait-$PFX" | python3 -c "import sys,json; print(json.load(sys.stdin).get('Id',''))" 2>/dev/null)
+check "docker-api: o create deixa o container por arrancar" ok bash -c \
+  "[ -n '$DID' ] && curl -s --unix-socket '$DSOCK' --max-time 30 'http://localhost/containers/$DID/json' | grep -q '\"Status\":\"created\"'"
+curl -s --unix-socket "$DSOCK" --max-time 60 -X POST "http://localhost/containers/$DID/start" >/dev/null 2>&1
 check "docker-api: POST /wait devolve o código real (7)" ok bash -c \
   "[ -n '$DID' ] && curl -s --unix-socket '$DSOCK' --max-time 60 -X POST 'http://localhost/containers/$DID/wait' | grep -q '\"StatusCode\":7'"
+check "docker-api: o comando correu uma só vez" ok bash -c \
+  "[ \"\$('$BIN' container logs '$DID' 2>/dev/null | grep -c correu)\" = 1 ]"
 curl -s --unix-socket "$DSOCK" --max-time 30 -X DELETE "http://localhost/containers/$DID?force=1" >/dev/null 2>&1
+# Um filtro que a API não sabe ler não é «todos»: o `docker compose down` pedia os
+# contentores do projecto na forma `{"label":{"k=v":true}}`, recebia os da máquina
+# inteira e apagava-os.
+check "docker-api: o filtro de label na forma do cliente Go filtra" ok bash -c \
+  "[ \"\$(curl -s -G --unix-socket '$DSOCK' --max-time 30 --data-urlencode 'filters={\"label\":{\"nao=existe\":true}}' 'http://localhost/containers/json?all=1')\" = '[]' ]"
 # `HostConfig.RestartPolicy` era RECUSADO com o argumento do fork num servidor
 # multi-thread — que deixou de valer quando o arranque passou ao re-exec
 # `__apirun`. Agora é servido: `on-failure` com `MaximumRetryCount: 2` reinicia
@@ -8065,6 +8089,7 @@ RID=$(curl -s --unix-socket "$DSOCK" --max-time 120 -X POST -H 'Content-Type: ap
   -d "{\"Image\":\"$IMG\",\"Cmd\":[\"sh\",\"-c\",\"exit 3\"],\"HostConfig\":{\"NetworkMode\":\"none\",\"RestartPolicy\":{\"Name\":\"on-failure\",\"MaximumRetryCount\":2}}}" \
   "http://localhost/containers/create?name=drest-$PFX" | python3 -c "import sys,json; print(json.load(sys.stdin).get('Id',''))" 2>/dev/null)
 check "docker-api: RestartPolicy on-failure é aceite" ok bash -c "[ -n '$RID' ]"
+curl -s --unix-socket "$DSOCK" --max-time 60 -X POST "http://localhost/containers/$RID/start" >/dev/null 2>&1
 check "docker-api: MaximumRetryCount 2 dá RESTARTS 2" ok bash -c \
   "for _ in \$(seq 1 30); do '$BIN' container ls -a -o json | python3 -c \"import json,sys; sys.exit(0 if any(c.get('names',c.get('name'))=='drest-$PFX' and c.get('restarts')==2 for c in json.load(sys.stdin)) else 1)\" && exit 0; sleep 1; done; exit 1"
 check "docker-api: uma política desconhecida é recusada" ok bash -c \

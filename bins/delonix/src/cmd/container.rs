@@ -469,10 +469,7 @@ pub(crate) fn desired_container_fields(
             .clone()
             .unwrap_or_else(runtime::default_memory_max),
     );
-    f.insert(
-        "cpus".into(),
-        spec.cpus.clone().unwrap_or_else(runtime::default_cpus),
-    );
+    f.insert("cpus".into(), runtime::resolve_cpus(spec.cpus.as_deref()));
     f.insert("privileged".into(), spec.privileged.to_string());
     f.insert("restartPolicy".into(), spec.restart.clone());
     f.insert("network".into(), spec.network.clone());
@@ -516,10 +513,7 @@ fn desired_fields_from_run_opts(o: &RunOpts) -> std::collections::BTreeMap<Strin
         "memory".into(),
         o.memory.clone().unwrap_or_else(runtime::default_memory_max),
     );
-    f.insert(
-        "cpus".into(),
-        o.cpus.clone().unwrap_or_else(runtime::default_cpus),
-    );
+    f.insert("cpus".into(), runtime::resolve_cpus(o.cpus.as_deref()));
     f.insert("privileged".into(), o.privileged.to_string());
     f.insert("restartPolicy".into(), o.restart.clone());
     f.insert("network".into(), o.net.clone());
@@ -1395,8 +1389,10 @@ pub struct RunArgs {
     /// Seconds `stop` waits before `SIGKILL` (Docker/Podman `--stop-timeout`). An explicit `stop -t` overrides it.
     #[arg(long = "stop-timeout")]
     stop_timeout: Option<u64>,
-    /// CPU quota (number of cores, e.g. `0.5`, `2`). Default: the lesser of
-    /// 1.0 and a quarter of the engine's budget.
+    /// CPU quota (number of cores, e.g. `0.5`, `2`), or `elastic`: use every
+    /// core the engine may use while they are free, and fall back to a share by
+    /// weight under contention. Default: the lesser of 1.0 and a quarter of the
+    /// engine's budget.
     #[arg(short = 'c', long)]
     cpus: Option<String>,
     /// Relative CPU weight (`cpu.weight`, 1–10000) under contention.
@@ -2263,7 +2259,7 @@ pub enum ContainerCmd {
         /// New memory limit hot (`64M`, `2G`, `max`).
         #[arg(short = 'm', long)]
         memory: Option<String>,
-        /// New CPU quota hot (number of cores, e.g. `0.5`, `2`).
+        /// New CPU quota hot (number of cores, e.g. `0.5`, `2`), or `elastic`.
         #[arg(short = 'c', long)]
         cpus: Option<String>,
     },
@@ -4928,6 +4924,14 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
         c.ports = ports.clone();
         c.network = custom_net_name(&net);
         c.expose = opts_copy.expose;
+        // What `launch::start` puts on the record of a `run`. It is not reached
+        // from here, so `create --restart always` recorded no policy and the
+        // container was never restarted; the health check was lost the same way.
+        c.health = opts_copy.health.clone();
+        c.no_healthcheck = opts_copy.no_healthcheck;
+        if delonix_compute::launch::policy_supervised(&opts_copy.restart) {
+            c.restart_policy = Some(opts_copy.restart.clone());
+        }
         store.save(&c)?;
         unstarted.armed = false;
         delonix_node::events::emit(
@@ -5286,7 +5290,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
 /// With no `HEALTHCHECK` in the image it is an ERROR, not an instant return:
 /// whoever asks for `--wait` is saying "do not continue until this serves", and
 /// returning immediately would silently answer the wrong question.
-fn wait_until_healthy(
+pub(crate) fn wait_until_healthy(
     images: &ImageStore,
     store: &Store,
     id: &str,
@@ -5739,9 +5743,16 @@ fn fmt_status_of(c: &Container, uptime: Option<u64>) -> String {
 /// pass will stop it (ADR-0129 F5b/F5c). On a host where nothing has opted in
 /// the whole column is dashes and `Table::drop_uninformative` removes it.
 fn fmt_activation(c: &Container) -> String {
-    c.activation_public
-        .clone()
-        .unwrap_or_else(|| "-".to_string())
+    let held: Vec<&str> = c
+        .activation_public
+        .iter()
+        .chain(c.pod_activation.iter().map(|p| &p.public))
+        .map(String::as_str)
+        .collect();
+    if held.is_empty() {
+        return "-".to_string();
+    }
+    held.join(",")
 }
 
 /// PORTS column in `docker ps` style: `8080->80/tcp`, comma-separated.
@@ -5833,11 +5844,14 @@ struct ContainerLsRow {
 /// `cmd_run`'s initial launch emits `"create"`, never `"start"`, so there is no
 /// off-by-one to subtract. Two things emit `"start"`: `cmd_start` (a `container
 /// start`/`restart` on an EXISTING container), once per invocation, and the
-/// restart-policy supervisor, once for each restart it actually made.
+/// restart-policy supervisor, once for each restart it actually made. The first
+/// start of a container made by `create` says so ([`FIRST_START`]) and is not a
+/// restart.
 fn restart_counts(root: &std::path::Path) -> std::collections::HashMap<String, u32> {
     let mut counts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
     for e in delonix_node::events::read(root) {
-        if e.kind == "container" && e.action == "start" {
+        if e.kind == "container" && e.action == "start" && e.detail.as_deref() != Some(FIRST_START)
+        {
             *counts.entry(e.id).or_insert(0) += 1;
         }
     }
@@ -6809,6 +6823,11 @@ pub(crate) fn cmd_start(images: &ImageStore, store: &Store, id: &str) -> Result<
     if started.is_err() && std::env::var("DELONIX_REEXEC_ID").is_err() {
         discard_unstarted(images, store, &cid);
     }
+    // It is awake. After the start and not before it: a wake that failed has to find
+    // the mark again, or the retry would leave this one out (ADR-0150 D3).
+    if started.is_ok() {
+        let _ = store.update(&cid, |cur| cur.hibernated_bytes.take().is_some());
+    }
     started
 }
 
@@ -6856,9 +6875,65 @@ pub(crate) fn already_running(store: &Store, id: &str) -> Result<bool> {
     ))
 }
 
+/// The detail of the `start` event of a container that had never run.
+const FIRST_START: &str = "first start";
+
+/// How a caller wants a start wired, when it is not the plain detached one.
+///
+/// Internal: the Docker API sets it on the `container start` it re-executes
+/// (`cmd::dockerio`). An environment variable, like `DELONIX_REEXEC_ID`, because
+/// it has to reach the second pass of a start on a custom network, which is
+/// another process. The container never sees it: `apply_env` starts from nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct StartIo {
+    /// In the foreground, on this process's stdio, exiting with the container's
+    /// own code.
+    pub attached: bool,
+    pub tty: bool,
+    pub stdin: bool,
+    /// Remove the container once it exits.
+    pub rm: bool,
+}
+
+impl StartIo {
+    pub(crate) const ENV: &'static str = "DELONIX_START_IO";
+
+    pub(crate) fn to_env(self) -> String {
+        [
+            (self.attached, "attached"),
+            (self.tty, "tty"),
+            (self.stdin, "stdin"),
+            (self.rm, "rm"),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| *name)
+        .collect::<Vec<_>>()
+        .join(",")
+    }
+
+    fn parse(s: &str) -> Self {
+        let has = |name: &str| s.split(',').any(|p| p == name);
+        StartIo {
+            attached: has("attached"),
+            tty: has("tty"),
+            stdin: has("stdin"),
+            rm: has("rm"),
+        }
+    }
+
+    fn from_env() -> Self {
+        std::env::var(Self::ENV)
+            .map(|s| Self::parse(&s))
+            .unwrap_or_default()
+    }
+}
+
 fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
+    let io = StartIo::from_env();
     let mut c = find(store, id)?;
     reconcile_with_diagnostics(store, &mut c);
+    let first = (c.status == Status::Created).then_some(FIRST_START);
     if matches!(
         c.status,
         delonix_model::records::Status::Running | delonix_model::records::Status::Paused
@@ -7045,7 +7120,10 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
     // that could not work and died with `clone failed: EPERM`, leaving it `Dead`.
     if let Some(pn) = c.pod.clone() {
         if !reexec {
-            if !infra::holder_serves_netns(&pn) {
+            // With NO holder at all (a reboot, a teardown) `holder_serves_netns` cannot
+            // ask and answers «served», so it is asked apart: a pod that sleeps
+            // through a reboot is woken by exactly this start.
+            if infra::join_argv(&pn).is_none() || !infra::holder_serves_netns(&pn) {
                 let (_, ip) = infra::attach_container(&pn, "ingress", &c.namespace)?;
                 super::pod::apply_pod_namespace_isolation(&pn, &ip, &c.namespace)?;
             }
@@ -7149,9 +7227,10 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         uplink_ip,
         rootfs,
         mounts: c.mounts.clone(),
-        detach: true,
-        tty: false, // start/restart is detached under a supervisor — no tty to pump
-        stdin_open: false,
+        // Detached under a supervisor, unless the caller is the operator's end.
+        detach: !io.attached,
+        tty: io.attached && io.tty,
+        stdin_open: io.attached && io.stdin,
         second_pass: reexec,
         net_none: c.net_mode.as_deref() == Some("none"),
         custom_net: c.network.clone(),
@@ -7165,8 +7244,11 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         // `start` brings back a container whose record exists: an `rm -f` while
         // it starts must not see it recreated (see `publish_incarnation`).
         replaces_record: true,
-        auto_remove: false,
+        auto_remove: io.rm,
     };
+    if io.attached {
+        return start_attached(images, store, &mut c, &launch, first);
+    }
     let policy = c.restart_policy.clone().unwrap_or_default();
     if should_supervise(&policy, true, true) {
         delonix_node::events::emit(
@@ -7175,7 +7257,7 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
             "start",
             &c.id,
             &c.name,
-            None,
+            first,
         );
         return with_host_workload(images, store, |w| {
             delonix_compute::launch::WorkloadRuntime::supervise(w, &mut c, &launch, &policy)
@@ -7190,9 +7272,43 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
         "start",
         &c.id,
         &c.name,
-        None,
+        first,
     );
     println!("{}", c.id);
+    Ok(())
+}
+
+/// A start in the foreground ([`StartIo::attached`]): returns once the container
+/// has exited, and makes this process exit with its code.
+///
+/// The `die` event is what tells the caller that the container RAN: a start that
+/// was refused exits non-zero too, and leaves none. It is written before `--rm`
+/// removes the record, because `wait` then has nowhere else to read the code.
+fn start_attached(
+    images: &ImageStore,
+    store: &Store,
+    c: &mut Container,
+    launch: &delonix_compute::launch::Launch,
+    first: Option<&str>,
+) -> Result<()> {
+    let root = super::util::state_root();
+    delonix_node::events::emit(&root, "container", "start", &c.id, &c.name, first);
+    let status = with_host_workload(images, store, |w| {
+        delonix_compute::launch::WorkloadRuntime::create(w, c, launch)
+    })?;
+    delonix_node::events::emit(
+        &root,
+        "container",
+        "die",
+        &c.id,
+        &c.name,
+        Some(&format!("exit={}", status.exit_code())),
+    );
+    if launch.auto_remove {
+        let c = find(store, &c.id)?;
+        destroy_container(images, store, &c, c.pid, true)?;
+    }
+    propagate_exit_status(&status);
     Ok(())
 }
 
@@ -7243,6 +7359,9 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
         context: "current_exe",
         message: e.to_string(),
     })?;
+    let root = super::util::state_root();
+    let attached = StartIo::from_env().attached;
+    let before = attached.then(|| super::dockerio::exits(&root, id));
     let status = std::process::Command::new(&prefix[0])
         .args(&prefix[1..])
         .arg(&exe)
@@ -7253,6 +7372,13 @@ fn reexec_start(id: &str, netns: &str, label: &str, ip: &str, owns_netns: bool) 
             context: "re-exec nsenter",
             message: e.to_string(),
         })?;
+    // In the foreground a failure can be the container's own code: it ran.
+    if before.is_some_and(|n| super::dockerio::exits(&root, id) > n) {
+        if let Some(code) = status.code().filter(|c| *c != 0) {
+            propagate_exit_status(&Status::Failed(code));
+        }
+        return Ok(());
+    }
     if !status.success() {
         // Only tear down a netns we OWN. For a pod member the netns is the pod's
         // and is shared with its peers — detaching it here would take their
@@ -7478,8 +7604,14 @@ pub(crate) fn cmd_kill(store: &Store, id: &str, signal: &str) -> Result<()> {
 /// waitpid status). Extracted from `cmd_wait` so `cmd::dockerapi`'s `POST
 /// /containers/{id}/wait` can reuse the exact same polling logic and get the
 /// code back as a value instead of parsing it off stdout.
-pub(crate) fn wait_for_exit(store: &Store, id: &str) -> Result<i32> {
+///
+/// `gone` is asked between two looks: once true, the wait ends with an error.
+pub(crate) fn wait_for_exit(store: &Store, id: &str, gone: &dyn Fn() -> bool) -> Result<i32> {
     let mut seen: Option<String> = None;
+    // Short at first, so a container that ends at once is not answered half a
+    // second later; a long wait settles at the old interval.
+    let mut pause = std::time::Duration::from_millis(20);
+    let mut unknown_since: Option<std::time::Instant> = None;
     loop {
         // A `run -d --rm` container's supervisor removes the record right after
         // recording the exit, so the next poll found nothing and `wait`
@@ -7506,7 +7638,16 @@ pub(crate) fn wait_for_exit(store: &Store, id: &str) -> Result<i32> {
             // returning 137 for a clean `exit 43` is a lie in the one place an
             // orchestrator trusts absolutely. `on-failure`/CI cannot tell
             // success from failure from OOM if we invent the number.
+            //
+            // Not at the first look, though: a process that has a parent is gone
+            // a moment before that parent writes its code down, and a wait that
+            // looked in between answered «not captured» for an ordinary exit.
             if exit_code_unknown(&c) {
+                let since = *unknown_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() < std::time::Duration::from_secs(2) {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
                 return Err(Error::Invalid(super::po::tf(
                     "exit code of '{name}' was not captured: this engine is not the process's \
                      parent when detached, so only THAT it died is known. To get the real code, \
@@ -7518,12 +7659,16 @@ pub(crate) fn wait_for_exit(store: &Store, id: &str) -> Result<i32> {
             }
             return Ok(c.status.exit_code());
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        if gone() {
+            return Err(Error::Timeout("the caller stopped waiting".into()));
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(500));
     }
 }
 
 /// The exit code the LAST `die` event recorded for container `id`. PURE.
-fn exit_from_events(events: &[delonix_node::events::Event], id: &str) -> Option<i32> {
+pub(crate) fn exit_from_events(events: &[delonix_node::events::Event], id: &str) -> Option<i32> {
     events
         .iter()
         .rev()
@@ -7532,7 +7677,7 @@ fn exit_from_events(events: &[delonix_node::events::Event], id: &str) -> Option<
 }
 
 pub(crate) fn cmd_wait(store: &Store, id: &str) -> Result<()> {
-    let code = wait_for_exit(store, id)?;
+    let code = wait_for_exit(store, id, &|| false)?;
     println!("{code}");
     Ok(())
 }
@@ -7650,7 +7795,8 @@ pub(crate) fn cmd_port(store: &Store, id: &str) -> Result<()> {
             // runs, this one answers whether it runs or not (ADR-0129 F5b). The
             // docker-parseable shape is kept — a script cutting the third field
             // still reads an endpoint on either line.
-            if let Some(public) = &c.activation_public {
+            let by_pod = c.pod_activation.iter().find(|p| &p.now == spec);
+            if let Some(public) = by_pod.map(|p| &p.public).or(c.activation_public.as_ref()) {
                 println!(
                     "{}",
                     super::po::tf(
@@ -7823,6 +7969,7 @@ fn destroy_container(
     force: bool,
 ) -> Result<()> {
     runtime::remove(store, c, force)?;
+    super::hibernate::forget_units(c);
     unpublish_ports(c, slirp_pid);
     // De-register from the L7 proxy (`--expose`) — removes the route + SIGHUP.
     //
@@ -8142,7 +8289,7 @@ fn cmd_commit(images: &ImageStore, store: &Store, id: &str, tag: &str) -> Result
 /// while a container name may carry an `@` (which would make the file a
 /// TEMPLATE instance systemd never starts as written). Every other byte
 /// becomes `-`.
-fn activation_stem(name: &str) -> String {
+pub(crate) fn activation_stem(name: &str) -> String {
     let safe: String = name
         .chars()
         .map(|c| {
@@ -8176,10 +8323,10 @@ fn activation_stem_collision<'a>(
 
 /// PURE, so the socket can be asserted on without writing anything — the same
 /// reason `service_unit_text` is pure for the timers.
-fn activation_socket_unit_text(name: &str, listen: &str) -> String {
+pub(crate) fn activation_socket_unit_text(kind: &str, name: &str, listen: &str) -> String {
     format!(
-        "# Written by `delonix container activate {name} --install-units`.\n\
-         # Revert: delonix container activate {name} --uninstall-units\n\
+        "# Written by `delonix {kind} activate {name} --install-units`.\n\
+         # Revert: delonix {kind} activate {name} --uninstall-units\n\
          [Unit]\n\
          Description=Delonix activation socket for {name}\n\
          \n\
@@ -8197,8 +8344,10 @@ fn activation_socket_unit_text(name: &str, listen: &str) -> String {
 /// generated shell loop here, which budgeted 20s, returned 0 regardless, and
 /// let the proxy splice to a backend that had not come up — the client then saw
 /// an unexplained `http=000` and the measurement blamed activation.
-fn activation_proxy_unit_text(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn activation_proxy_unit_text(
     stem: &str,
+    kind: &str,
     name: &str,
     exe: &str,
     proxyd: &str,
@@ -8207,8 +8356,8 @@ fn activation_proxy_unit_text(
     exit_idle: u64,
 ) -> String {
     format!(
-        "# Written by `delonix container activate {name} --install-units`.\n\
-         # Revert: delonix container activate {name} --uninstall-units\n\
+        "# Written by `delonix {kind} activate {name} --install-units`.\n\
+         # Revert: delonix {kind} activate {name} --uninstall-units\n\
          [Unit]\n\
          Description=Delonix activation of {name}: start it on the first packet, then proxy\n\
          Requires={stem}.socket\n\
@@ -8218,8 +8367,12 @@ fn activation_proxy_unit_text(
          # The activator is a VERB, not a generated shell loop: it is idempotent\n\
          # and its readiness wait fails LOUDLY, so the proxy below never splices\n\
          # to a backend that has not come up.\n\
-         ExecStartPre={exe} container activate {name} --timeout {timeout}\n\
+         ExecStartPre={exe} {kind} activate {name} --timeout {timeout}\n\
          ExecStart={proxyd} --exit-idle-time={exit_idle}s {backend}\n\
+         # The first start after a reboot also brings the node's network holder up,\n\
+         # inside this unit. The default would kill it when the proxy leaves, and\n\
+         # every container on the node would lose its network with it.\n\
+         KillMode=process\n\
          # systemd's own default would kill the wait at 90s no matter what\n\
          # --timeout says; +30s leaves the LOUD failure to the verb.\n\
          TimeoutStartSec={start_budget}s\n",
@@ -8230,18 +8383,18 @@ fn activation_proxy_unit_text(
 /// The ONE published tcp mapping an activation fronts, read from the record's
 /// own publish specs.
 #[derive(Debug)]
-struct Published {
+pub(crate) struct Published {
     /// Its index in `ports`, so the swap rewrites THAT spec and leaves the rest
     /// of them exactly as the operator wrote them.
-    index: usize,
-    addr: String,
-    host_port: String,
-    cont_port: String,
+    pub(crate) index: usize,
+    pub(crate) addr: String,
+    pub(crate) host_port: String,
+    pub(crate) cont_port: String,
 }
 
 impl Published {
     /// `addr:port` — the endpoint, as a client would type it.
-    fn endpoint(&self) -> String {
+    pub(crate) fn endpoint(&self) -> String {
         format!("{}:{}", self.addr, self.host_port)
     }
 }
@@ -8296,7 +8449,7 @@ fn activation_published(name: &str, ports: &[String]) -> Result<Published> {
 /// The `/tcp` suffix is left off because the parser's default IS tcp and
 /// `activation_published` only ever hands over a tcp mapping: the shortest spec
 /// that still means exactly what the operator's did.
-fn republish_on(p: &Published, host_port: u16) -> String {
+pub(crate) fn republish_on(p: &Published, host_port: u16) -> String {
     format!("{}:{host_port}:{}", p.addr, p.cont_port)
 }
 
@@ -8310,7 +8463,7 @@ fn republish_on(p: &Published, host_port: u16) -> String {
 /// second workload would make the two collide only once both happen to be
 /// awake — the kind of failure that arrives weeks later, under load, and that
 /// no amount of re-running the command reproduces.
-fn reserved_host_ports<'a>(
+pub(crate) fn reserved_host_ports<'a>(
     cs: impl Iterator<Item = &'a Container>,
 ) -> std::collections::BTreeSet<u16> {
     let mut out = std::collections::BTreeSet::new();
@@ -8322,7 +8475,8 @@ fn reserved_host_ports<'a>(
                 }
             }
         }
-        if let Some(ep) = &c.activation_public {
+        let held = c.pod_activation.iter().map(|p| &p.public);
+        for ep in c.activation_public.iter().chain(held) {
             if let Some(n) = ep.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()) {
                 out.insert(n);
             }
@@ -8346,7 +8500,7 @@ fn reserved_host_ports<'a>(
 /// not ours. A port that passes both can still be taken before the next start,
 /// and the engine then refuses that start loudly, by name — the failure mode
 /// this cannot remove, only make rare.
-fn private_port(addr: &str, reserved: &std::collections::BTreeSet<u16>) -> Result<u16> {
+pub(crate) fn private_port(addr: &str, reserved: &std::collections::BTreeSet<u16>) -> Result<u16> {
     let low: u16 = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
         .ok()
         .and_then(|s| {
@@ -8370,7 +8524,7 @@ fn private_port(addr: &str, reserved: &std::collections::BTreeSet<u16>) -> Resul
 }
 
 /// `systemd-socket-proxyd`, or a refusal that names what is missing.
-fn socket_proxyd() -> Result<String> {
+pub(crate) fn socket_proxyd() -> Result<String> {
     for p in [
         "/usr/lib/systemd/systemd-socket-proxyd",
         "/lib/systemd/systemd-socket-proxyd",
@@ -8409,17 +8563,24 @@ fn cmd_activate(
         return activation_units(images, store, id, listen, timeout, exit_idle, install_units);
     }
     let c = find(store, id)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
     // `start_verb` and not `cmd_start`: it is ALREADY idempotent (an
     // already-running container is a success there, and a PAUSED one is still
     // refused with a reason), and it prints the id exactly once in both cases.
     // Asking its status here first and printing the id again afterwards made
     // the verb print the same id twice, measured.
-    start_verb(images, store, &c.id)?;
+    super::hibernate::when_there_is_room(
+        store,
+        &c.name,
+        std::slice::from_ref(&c.id),
+        deadline,
+        || start_verb(images, store, &c.id),
+    )?;
     // ALWAYS, even when it was already running: the caller's whole contract is
     // "it serves when this returns", and a container can be `Running` with its
     // service still coming up — which is exactly the window a socket unit opens
     // on, since the first packet arrives while the workload is at its coldest.
-    wait_until_healthy(images, store, &c.id, timeout)?;
+    wait_until_healthy(images, store, &c.id, super::hibernate::left(deadline))?;
     // The stop is an event and the activation is another (ADR-0129 F5c), so an
     // operator reading the log afterwards sees a workload sleep and wake rather
     // than inferring it from a gap. Only for a workload that OPTED IN: this verb
@@ -8531,6 +8692,12 @@ fn activation_units(
     }
 
     // Everything that makes the units a lie is refused BEFORE a byte is written.
+    if let Some(pod) = c.labels.get(super::pod::POD_LABEL) {
+        return Err(Error::Invalid(super::po::tf(
+            "'{name}' is a member of pod '{pod}', which sleeps and wakes whole: use `delonix pod activate {pod} --install-units`",
+            &[("name", &c.name), ("pod", pod)],
+        )));
+    }
     let records = store.list()?;
     if let Some(other) = activation_stem_collision(&c.name, records.iter().map(|o| o.name.as_str()))
     {
@@ -8662,15 +8829,26 @@ fn activation_units(
         context: "container activate --install-units",
         message: format!("{}: {e}", dir.display()),
     })?;
-    std::fs::write(&socket, activation_socket_unit_text(&c.name, &public)).map_err(|e| {
-        Error::Runtime {
-            context: "container activate --install-units",
-            message: format!("{}: {e}", socket.display()),
-        }
+    std::fs::write(
+        &socket,
+        activation_socket_unit_text("container", &c.name, &public),
+    )
+    .map_err(|e| Error::Runtime {
+        context: "container activate --install-units",
+        message: format!("{}: {e}", socket.display()),
     })?;
     std::fs::write(
         &service,
-        activation_proxy_unit_text(&stem, &c.name, &exe, &proxyd, &backend, timeout, exit_idle),
+        activation_proxy_unit_text(
+            &stem,
+            "container",
+            &c.name,
+            &exe,
+            &proxyd,
+            &backend,
+            timeout,
+            exit_idle,
+        ),
     )
     .map_err(|e| Error::Runtime {
         context: "container activate --install-units",
@@ -9170,6 +9348,10 @@ fn cmd_clone(images: &ImageStore, store: &Store, id: &str, new_name: Option<&str
     nc.firewall = None;
     nc.health_state = None;
     nc.stopped_by_user = false;
+    // The sockets are the source's: a clone that kept the opt-in would be stopped
+    // when idle with nothing to start it again.
+    super::hibernate::put_ports_back(&mut nc);
+    nc.activation_public = None;
     store.save(&nc)?;
     delonix_node::events::emit(
         &super::util::state_root(),
@@ -9645,7 +9827,9 @@ pub(crate) fn cmd_network_disconnect(store: &Store, id: &str, network: &str) -> 
 /// ALREADY applied in fact in the kernel — a record written only at the end would
 /// lie about the real state. So there's no transactionality nor rollback; it
 /// fails fast and whatever went through stays (same semantics as `stack apply`).
-fn cmd_update(store: &Store, id: &str, o: UpdateOpts) -> Result<()> {
+fn cmd_update(store: &Store, id: &str, mut o: UpdateOpts) -> Result<()> {
+    // Before anything is written, so the record keeps a number and never the word.
+    o.cpus = o.cpus.map(|v| runtime::resolve_cpus(Some(&v)));
     // Checked BEFORE `is_empty`: someone who passed `--net-burst` alone did pass
     // a flag, and «pass at least one change» would be answering a question they
     // did not ask. Same sentence `run` gives for the same mistake.
@@ -10714,7 +10898,7 @@ pub(crate) fn health_probe_argv(cmd: &str, timeout_secs: u64) -> Vec<String> {
 /// The distinction is the whole point of the distroless work (review 2026-11-04):
 /// an [`Exec`](ProbeKind::Exec) probe runs with NO `/bin/sh`, so an image that
 /// ships none can still be health-checked.
-enum ProbeKind {
+pub(crate) enum ProbeKind {
     /// A shell command line — the container's `--health-cmd`, a compose
     /// `CMD-SHELL`, or an image `HEALTHCHECK <script>`. Run through the
     /// `/bin/sh -c` self-killing deadline script ([`health_probe_argv`]).
@@ -10730,7 +10914,7 @@ enum ProbeKind {
 /// The health probe for a container: its own `--health-cmd` (always a shell
 /// command line), else the image's `HEALTHCHECK` — PRESERVING the exec-vs-shell
 /// form the image declared. `None` when neither exists.
-fn health_probe(images: &ImageStore, c: &Container) -> Option<ProbeKind> {
+pub(crate) fn health_probe(images: &ImageStore, c: &Container) -> Option<ProbeKind> {
     // `--no-healthcheck`: the image's HEALTHCHECK is disabled for this
     // container, so there is no probe anywhere — the monitor loop stops and
     // `container healthcheck` reports "no probe".
@@ -14528,7 +14712,7 @@ mod activation_unit_tests {
     #[test]
     fn the_socket_holds_the_port_and_accepts_nothing_itself() {
         assert_eq!(
-            activation_socket_unit_text("web", "127.0.0.1:8080"),
+            activation_socket_unit_text("container", "web", "127.0.0.1:8080"),
             "# Written by `delonix container activate web --install-units`.\n\
              # Revert: delonix container activate web --uninstall-units\n\
              [Unit]\n\
@@ -14551,6 +14735,7 @@ mod activation_unit_tests {
     fn the_service_calls_the_verb_and_only_then_proxies() {
         let text = activation_proxy_unit_text(
             "delonix-activate-web",
+            "container",
             "web",
             "/usr/local/bin/delonix",
             "/usr/lib/systemd/systemd-socket-proxyd",
@@ -14570,6 +14755,7 @@ mod activation_unit_tests {
                 "[Service]",
                 "ExecStartPre=/usr/local/bin/delonix container activate web --timeout 60",
                 "ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=300s 127.0.0.1:19880",
+                "KillMode=process",
                 "TimeoutStartSec=90s",
             ]
         );
@@ -14581,7 +14767,8 @@ mod activation_unit_tests {
     /// for a reason that is nowhere in the verb's output.
     #[test]
     fn the_start_budget_follows_the_timeout_instead_of_systemds_default() {
-        let text = activation_proxy_unit_text("s", "n", "d", "p", "127.0.0.1:1", 300, 10);
+        let text =
+            activation_proxy_unit_text("s", "container", "n", "d", "p", "127.0.0.1:1", 300, 10);
         assert!(
             text.contains("--timeout 300\n") && text.contains("TimeoutStartSec=330s\n"),
             "{text}"
@@ -14715,5 +14902,15 @@ mod activation_unit_tests {
         assert_eq!(fmt_activation(&c), "-");
         c.activation_public = Some("127.0.0.1:19880".to_string());
         assert_eq!(fmt_activation(&c), "127.0.0.1:19880");
+        c.activation_public = None;
+        for port in ["8080", "8443"] {
+            c.pod_activation.push(delonix_compute::ActivatedPort {
+                public: format!("0.0.0.0:{port}"),
+                before: String::new(),
+                now: String::new(),
+            });
+        }
+        assert_eq!(fmt_activation(&c), "0.0.0.0:8080,0.0.0.0:8443");
+        assert!(reserved_host_ports([&c].into_iter()).contains(&8443));
     }
 }

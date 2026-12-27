@@ -24,9 +24,8 @@ export class CompositePublisher extends NotePublisher implements OnApplicationSh
 
   async onApplicationShutdown(signal?: string): Promise<void> {
     await Promise.all(
-      this.publishers.map((publisher) => {
-        const hook = (publisher as Partial<OnApplicationShutdown>).onApplicationShutdown;
-        return hook === undefined ? undefined : hook.call(publisher, signal);
+      this.publishers.map(async (publisher) => {
+        await (publisher as Partial<OnApplicationShutdown>).onApplicationShutdown?.(signal);
       }),
     );
   }
