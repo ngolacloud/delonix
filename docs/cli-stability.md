@@ -1,7 +1,7 @@
 # CLI stability promise
 
 > **How this page relates to [VERSIONING.md](../VERSIONING.md).** Delonix is on
-> the `0.x` line (current: 0.2.1). Until `1.0.0`, a **minor** release MAY break a
+> the `0.x` line (current: 0.3.0). Until `1.0.0`, a **minor** release MAY break a
 > CLI, API, JSON or schema contract, and every such break is recorded as
 > `BREAKING` in the [CHANGELOG](../CHANGELOG.md); a **patch** never does. This
 > page lists what the project already treats as stable and tries hard not to
@@ -378,7 +378,7 @@ that would be the second source of truth ADR-0007 abolished. There is a command:
 
 ```bash
 scripts/schema-diff.sh v0.2.0          # from that tag to the current tree
-scripts/schema-diff.sh v0.2.0 v0.2.1   # between two tags
+scripts/schema-diff.sh v0.2.1 v0.3.0   # between two tags
 ```
 
 It compares field by field (name and type), not the raw JSON, and exits **1** when there
