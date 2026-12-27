@@ -3622,8 +3622,8 @@ msgstr "aviso: rede overlay '{name}' registada mas o uplink físico não subiu (
 msgid "unknown driver: '{other}' (use bridge|macvlan|ipvlan|overlay)"
 msgstr "driver desconhecido: '{other}' (use bridge|macvlan|ipvlan|overlay)"
 
-msgid "encrypted overlay (wg_ip) but 'wg' is unavailable on the host — install wireguard-tools + the kernel module, or remove wg_ip for plain (unencrypted) VXLAN transport"
-msgstr "overlay cifrado (wg_ip) mas 'wg' indisponível no host — instala wireguard-tools + o módulo do kernel, ou remove wg_ip para transporte VXLAN plano (não cifrado)"
+msgid "encrypted overlay (wg_ip) but 'wg' is unavailable on the host — install wireguard-tools + the kernel module"
+msgstr "overlay cifrado (wg_ip) mas 'wg' indisponível no host — instala wireguard-tools + o módulo do kernel"
 
 msgid "could not evaluate prerequisites: {err}"
 msgstr "não consegui avaliar os pré-requisitos: {err}"

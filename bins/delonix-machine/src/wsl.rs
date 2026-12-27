@@ -244,6 +244,9 @@ impl Host {
         {
             return Err(Error::Invalid(format!("not a usable account: {user:?}")));
         }
+        // Before the download: `wsl.exe` also exists on a Windows without WSL,
+        // where listing answers "nothing" and only the import would fail.
+        self.wsl.version().map_err(from_wsl)?;
         let paths = Paths::new(&self.root, name);
         let d = distro(name);
         if paths.config().exists() || self.wsl.list(false).map_err(from_wsl)?.contains(&d) {
@@ -462,8 +465,7 @@ impl Host {
 
     fn forward(&self, name: &str, argv: &[String]) -> Result<i32> {
         let (_, cfg) = self.resolve(name)?;
-        let mut full = vec![engine_command(&cfg)];
-        full.extend(translate_volumes(argv));
+        let full = linux::engine_argv(&engine_command(&cfg), &translate_volumes(argv));
         self.run(name, &full)
     }
 
@@ -593,6 +595,26 @@ mod tests {
         let s = provision_script("delonix");
         assert!(s.contains("systemd=true") && s.contains("default=delonix"));
         assert!(s.contains("uidmap") && s.contains("slirp4netns"));
+    }
+
+    /// Measured on a Windows 11 without WSL: 394 MB were downloaded first.
+    #[cfg(unix)]
+    #[test]
+    fn init_without_wsl_is_refused_before_anything_is_downloaded() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let wsl = dir.path().join("wsl");
+        std::fs::write(&wsl, "#!/bin/sh\necho WSL is not installed\nexit 1\n").unwrap();
+        std::fs::set_permissions(&wsl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let root = dir.path().join("state");
+        let h = Host {
+            wsl: Wsl::at(&wsl),
+            root: root.clone(),
+        };
+        let e = h.init("t", "delonix", true, Amd64::Off).unwrap_err();
+        assert_eq!(exit_code_for(&e), 69);
+        assert!(e.to_string().contains("not installed"), "{e}");
+        assert!(!root.exists(), "something was written before the refusal");
     }
 
     /// The life of a guest against a stand-in for `wsl.exe` that records what it

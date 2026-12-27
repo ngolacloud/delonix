@@ -11,12 +11,12 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
 | context | 6 | 36,400 |
-| adapter | 11 | 110,300 |
-| provider | 12 | 58,500 |
+| adapter | 11 | 110,900 |
+| provider | 12 | 58,600 |
 | interface | 4 | 46,000 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 258,600 |
-| **total** | **44** | **520,100** |
+| bin | 7 | 258,400 |
+| **total** | **44** | **520,500** |
 
 ## Lines per crate
 
@@ -43,7 +43,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 34,700 |
+| delonix-sdn ⚠️ >20k | 35,200 |
 | delonix-linux ⚠️ >20k | 31,100 |
 | delonix-oci | 19,500 |
 | delonix-scanner | 6,900 |
@@ -70,7 +70,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-provider-btrfs | 1,000 |
 | delonix-provider-zfs | 1,000 |
 | delonix-provider-vz | 500 |
-| delonix-provider-wsl | 300 |
+| delonix-provider-wsl | 400 |
 
 ### interface
 
@@ -91,7 +91,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 249,800 |
+| delonix-bin ⚠️ >20k | 249,600 |
 | delonix-machine | 5,300 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -109,7 +109,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-stack | 54,200 | 23 | ✓ |
 | delonix-compute | 38,600 | 13 | ✓ |
 | delonix-artifact | 33,900 | 17 | ✓ |
-| delonix-networking | 21,700 | 27 | ✓ |
+| delonix-networking | 21,400 | 27 | ✓ |
 | delonix-cluster | 20,600 | 11 | ✓ |
 | delonix-storage | 11,400 | 9 | ✓ |
 | delonix-node | 9,600 | 4 | ✓ |
@@ -126,7 +126,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **201,000** | | |
+| **context total** | **200,700** | | |
 
 ## Ratchets
 
@@ -147,7 +147,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 201,000 | 201,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 200,700 | 201,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |

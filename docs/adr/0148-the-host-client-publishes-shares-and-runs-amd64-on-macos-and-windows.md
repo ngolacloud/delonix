@@ -1,7 +1,8 @@
 # ADR-0148: The host client gives macOS and Windows a guest that publishes ports, shares directories and runs amd64
 
 - **Status:** **Accepted** (2026-12-25, by the owner), D1 to D6. macOS is built and measured on real
-  hardware. **Windows is built and has never run on a real Windows**, so it is not «supported».
+  hardware. **Windows was first measured on a real host on 2026-12-27**, x86-64 only; what was and was
+  not measured is in `docs/windows.md`.
   Addendum of 2026-12-26: the guest disk's caching mode was a second cause of failed first boots.
 - **Date:** 2026-12-25
 - **Deciders:** Walter Angolar (owner)

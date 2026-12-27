@@ -53,10 +53,45 @@ pub fn engine_command(cfg: &Config) -> String {
     }
 }
 
+/// The PATH the engine gets in the guest.
+///
+/// A command run over ssh gets Debian's non-login PATH, and so does a unit of
+/// the user manager: neither has an `sbin`. The engine runs `nft` from there, so
+/// without this every network the user creates failed with ``spawn nft`: No such
+/// file or directory`.
+pub const ENGINE_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// The argv that runs the engine in the guest: with [`ENGINE_PATH`], and in a
+/// scope of its own whose cgroup is delegated.
+///
+/// An ssh session's cgroup belongs to root, so the engine cannot put a limit on
+/// anything it starts there and refuses `-m` and `--cpus` (exit 69). A scope
+/// executes the command in place: streams, terminal, signals and exit code are
+/// the engine's own.
+pub fn engine_argv(engine: &str, argv: &[String]) -> Vec<String> {
+    let path = format!("PATH={ENGINE_PATH}");
+    let mut full: Vec<String> = [
+        "env",
+        &path,
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--property=Delegate=yes",
+        "--",
+        engine,
+    ]
+    .map(str::to_string)
+    .to_vec();
+    full.extend_from_slice(argv);
+    full
+}
+
 /// The shell the guest is told to run to install the engine.
 ///
 /// Pure, so what is actually asked of the guest can be asserted instead of
-/// read. Four decisions live in this one line:
+/// read. Five decisions live in this one line:
 ///
 /// * **bash, not `sh`.** The installer uses `set -o pipefail`, which Debian's
 ///   `/bin/sh` (dash) refuses outright — measured, it died on line 77 with
@@ -74,12 +109,16 @@ pub fn engine_command(cfg: &Config) -> String {
 ///   applies the sysctl to the project's own rootless VM image. Without it
 ///   `-p 80:80` fails inside the guest, which is the first thing a Mac user
 ///   tries.
+/// * **`--no-performance`.** Without it the installer asks three questions on
+///   `/dev/tty`. A guest behind ssh has none and they are skipped; WSL gives one
+///   that nobody answers, and `machine init` never ended. They are about the
+///   CPU governor of a real host anyway.
 pub fn installer_script(version: &str) -> String {
     format!(
         "set -eu; \
          curl -fsSL -o /tmp/delonix-install.sh \
            https://github.com/ngolacloud/delonix/releases/download/v{version}/install.sh; \
-         bash /tmp/delonix-install.sh --user --no-vm --low-ports --version v{version}"
+         bash /tmp/delonix-install.sh --user --no-vm --low-ports --no-performance --version v{version}"
     )
 }
 
@@ -123,6 +162,23 @@ mod tests {
         );
         // The guest has no /dev/kvm, so the VM backends cannot run there.
         assert!(c.contains("--no-vm"), "{c}");
+        // Nobody is there to answer the installer's questions.
+        assert!(c.contains("--no-performance"), "{c}");
         assert!(c.contains("--user"), "a guest engine is installed rootless");
+    }
+
+    #[test]
+    fn the_engine_runs_with_sbin_on_its_path_and_a_delegated_cgroup() {
+        let user = ["run", "--rm", "-m", "128M", "alpine"].map(str::to_string);
+        let a = engine_argv("/bin/dlx", &user);
+        let path = a[1].strip_prefix("PATH=").expect("env sets PATH first");
+        assert!(path.split(':').any(|d| d == "/usr/sbin"), "{path}");
+        let cut = a.iter().position(|x| x == "--").unwrap();
+        for flag in ["--user", "--scope", "--quiet", "--property=Delegate=yes"] {
+            assert!(a[..cut].iter().any(|x| x == flag), "{flag} in {a:?}");
+        }
+        // Nothing of the user's may be read as an option of `systemd-run`.
+        assert_eq!(a[cut + 1], "/bin/dlx");
+        assert_eq!(a[cut + 2..], user);
     }
 }

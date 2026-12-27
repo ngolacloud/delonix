@@ -5,8 +5,8 @@
   GO and implemented** as of 2026-11-30: its GO/NO-GO spike was run on real
   Apple Silicon hardware, the binding was chosen and proven, and the launcher
   ships in `crates/providers/delonix-provider-vz` + `bins/delonix-machine`.
-  **Phase 1 (Windows/WSL2) is built as of 2026-12-25 (ADR-0148) and has never
-  run on a real Windows.** The launcher
+  **Phase 1 (Windows/WSL2) is built as of 2026-12-25 (ADR-0148) and was first
+  measured on a real Windows on 2026-12-27.** The launcher
   reaches `main` by RELEASE and is never ported there (2026-12-01). See the
   three "Decision update" sections at the end; the 2026-11-30 one corrects two
   claims in the body of this ADR.
