@@ -183,6 +183,11 @@ where
     /// consumer of this API — `stack apply`/`cluster kubeadm` included — inherits
     /// it for free.
     pub fn create_with(&self, cfg: &VmConfig, on: &dyn Fn(CreateStage)) -> Result<Vm> {
+        self.create_admitted(cfg, on, true)
+    }
+    /// [`create_with`]; `admit: false` skips the host-memory check, for a guest
+    /// that ran at this size a moment ago and is only being put back.
+    fn create_admitted(&self, cfg: &VmConfig, on: &dyn Fn(CreateStage), admit: bool) -> Result<Vm> {
         if !valid_vm_name(&cfg.name) {
             return Err(Error::InvalidName(format!(
                 "invalid VM name '{}' — use letters, digits, '.', '_' or '-' (no '/', '..', or leading '-')",
@@ -247,7 +252,9 @@ where
 
         // Admission: refuses to boot if there is no RAM on the host (anti-overcommit).
         // Only the VMs that will REALLY boot (not the idempotent already-running one above).
-        admission_check(cfg)?;
+        if admit {
+            admission_check(cfg)?;
+        }
 
         // Namespace isolation is enforceable only where the VM is on OUR dataplane.
         // Refuse rather than accept-and-ignore — see `vm_namespace_supported`.

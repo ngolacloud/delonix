@@ -301,3 +301,69 @@ fn the_qcow2_header_gives_the_virtual_size_and_anything_else_is_refused() {
     std::fs::write(&p, &h).unwrap();
     assert_eq!(qcow2_virtual_size_of(&p).unwrap(), 5 * GIB);
 }
+
+/// The boot definition would override or contradict the new size: refused by
+/// name, instead of a record that says one thing and a guest that has another.
+#[test]
+fn a_size_the_boot_definition_overrides_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let seen = Rc::new(Seen::default());
+    let e = running(root.path(), &seen, false);
+    let edit = |f: &dyn Fn(&mut Vm)| {
+        let mut vm = e.repo.get("app").unwrap();
+        f(&mut vm);
+        e.repo.set("app", &vm).unwrap();
+    };
+    edit(&|vm| {
+        vm.boot.cpu_topology = Some(crate::CpuTopology {
+            sockets: 1,
+            cores: 1,
+            threads: 1,
+        })
+    });
+    let err = e.plan_shape("app", &vcpus(2)).unwrap_err();
+    assert!(err.to_string().contains("topology"), "{err}");
+    edit(&|vm| {
+        vm.boot.cpu_topology = None;
+        vm.boot.libvirt_xml = Some("<domain/>".into());
+    });
+    let err = e.plan_shape("app", &vcpus(2)).unwrap_err();
+    assert!(err.to_string().contains("libvirtXml"), "{err}");
+    assert!(e.plan_shape("app", &disk(3 * GIB)).is_ok());
+    assert!(calls(&seen).is_empty(), "{:?}", calls(&seen));
+}
+
+#[test]
+fn a_memory_size_that_cannot_be_read_back_is_refused_on_a_stopped_vm_too() {
+    let root = tempfile::tempdir().unwrap();
+    let seen = Rc::new(Seen::default());
+    let e = running(root.path(), &seen, false);
+    e.stop("app").unwrap();
+    let change = ShapeChange {
+        memory_mib: Some((i64::MAX as u64).div_ceil(1 << 20)),
+        ..Default::default()
+    };
+    assert!(e.plan_shape("app", &change).is_err());
+}
+
+/// A host with no memory left for a NEW boot: a guest whose memory does not
+/// grow was running there a moment ago, and comes back.
+#[test]
+fn a_restart_that_needs_no_more_memory_is_not_refused_for_memory() {
+    let root = tempfile::tempdir().unwrap();
+    let seen = Rc::new(Seen::default());
+    let e = running(root.path(), &seen, false);
+    let mut vm = e.repo.get("app").unwrap();
+    vm.memory = format!("{}M", 1u64 << 40); // more than any host has
+    e.repo.set("app", &vm).unwrap();
+    let plan = e.plan_shape("app", &vcpus(2)).unwrap();
+    let out = e.apply_shape("app", &plan, NOW).unwrap();
+    assert_eq!((out.vm.vcpus, out.vm.status), (2, Status::Running));
+
+    // And when the new size does not boot, the way back is not refused either.
+    let plan = e.plan_shape("app", &vcpus(3)).unwrap();
+    *seen.boots_up_to.borrow_mut() = Some(2);
+    let f = e.apply_shape("app", &plan, NOW).unwrap_err();
+    assert!(f.left.contains("started again"), "{}", f.left);
+    assert_eq!(e.status("app").unwrap().status, Status::Running);
+}

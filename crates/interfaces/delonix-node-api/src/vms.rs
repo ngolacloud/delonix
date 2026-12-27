@@ -367,7 +367,9 @@ pub fn message(vms: &dyn VmPort, vm: &delonix_compute::Vm) -> VirtualMachine {
             // Measuring the overlay's logical size needs `qemu-img info`, not
             // a `stat()` (the file is sparse) — not done in this pass; 0 here
             // means "not measured", the same meaning the proto gives create.
-            memory_bytes: (delonix_compute::vm_backend::mem_mib(&vm.memory) as i64) * 1024 * 1024,
+            memory_bytes: i64::try_from(delonix_compute::vm_backend::mem_mib(&vm.memory))
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1024 * 1024),
             disk_bytes: 0,
             // The network the VM is ON, as `vm describe` shows it: a libvirt
             // VM created without one sits in libvirt's `default`, and was

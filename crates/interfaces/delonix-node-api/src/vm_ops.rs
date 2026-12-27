@@ -41,6 +41,7 @@ use crate::proto::v1::{
     ResumeVirtualMachineRequest, Snapshot, StartVirtualMachineRequest, StopVirtualMachineRequest,
     VirtualMachine, VirtualMachineSpec,
 };
+use crate::vm_lock::{turn, Request, Turn};
 use delonix_compute::vm_backend::VmConfig;
 
 /// `wait_until_reachable`'s budget. The contract has no per-request timeout
@@ -455,7 +456,20 @@ pub fn create_in(
     }
     // A cordoned node refuses a NEW create (ADR-0101 §3), after the idempotent replay.
     crate::node_meta::ensure_schedulable(root).map_err(|e| status_of(&e))?;
-    let lock = crate::vm_lock::acquire(root, &req.namespace, &req.name)?;
+    let lock = match turn(
+        root,
+        &req.namespace,
+        &req.name,
+        &Request {
+            verb: "create",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: &fp,
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     if vms.exists(&req.name) {
         return Err(Status::already_exists(format!(
             "virtual machine '{}' already exists",
@@ -534,7 +548,20 @@ pub fn delete_with_fn(
     if req.name.is_empty() || !vms.exists(&req.name) {
         return Err(missing());
     }
-    let _lock = crate::vm_lock::acquire(root, &req.namespace, &req.name)?;
+    let _lock = match turn(
+        root,
+        &req.namespace,
+        &req.name,
+        &Request {
+            verb: "delete",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let vm = vms.status(&req.name).map_err(|e| status_of(&e))?;
     let wanted = if req.namespace.is_empty() {
         "default"
@@ -611,7 +638,20 @@ fn verb_in(
         return Ok(operations::message(&found));
     }
     missing_vm(vms, name, namespace)?;
-    let _lock = crate::vm_lock::acquire(root, namespace, name)?;
+    let _lock = match turn(
+        root,
+        namespace,
+        name,
+        &Request {
+            verb,
+            target: &target,
+            request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let rec = match operations::begin(root, verb, &target, request_id, "")? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
@@ -729,7 +769,20 @@ pub fn create_snapshot_in(
         return Ok(operations::message(&found));
     }
     missing_vm(vms, &req.virtual_machine, &req.namespace)?;
-    let _lock = crate::vm_lock::acquire(root, &req.namespace, &req.virtual_machine)?;
+    let _lock = match turn(
+        root,
+        &req.namespace,
+        &req.virtual_machine,
+        &Request {
+            verb: "create",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let rec = match operations::begin(root, "create", &target, &req.request_id, "")? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
@@ -753,7 +806,20 @@ pub fn restore_snapshot_in(
         return Ok(operations::message(&found));
     }
     missing_vm(vms, &req.virtual_machine, &req.namespace)?;
-    let _lock = crate::vm_lock::acquire(root, &req.namespace, &req.virtual_machine)?;
+    let _lock = match turn(
+        root,
+        &req.namespace,
+        &req.virtual_machine,
+        &Request {
+            verb: "restore",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let rec = match operations::begin(root, "restore", &target, &req.request_id, "")? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
@@ -777,7 +843,20 @@ pub fn delete_snapshot_in(
         return Ok(operations::message(&found));
     }
     missing_vm(vms, &req.virtual_machine, &req.namespace)?;
-    let _lock = crate::vm_lock::acquire(root, &req.namespace, &req.virtual_machine)?;
+    let _lock = match turn(
+        root,
+        &req.namespace,
+        &req.virtual_machine,
+        &Request {
+            verb: "delete",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: "",
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let rec = match operations::begin(root, "delete", &target, &req.request_id, "")? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,

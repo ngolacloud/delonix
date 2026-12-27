@@ -19,6 +19,7 @@ use tonic::Status;
 use crate::network_ops::{stale_etag, status_of};
 use crate::operations::{self, Begun};
 use crate::proto::v1::{Operation, UpdateVirtualMachineRequest, VirtualMachineSpec};
+use crate::vm_lock::{turn, Request, Turn};
 
 /// How long a live addition waits for the guest to use it — `vm update`'s own
 /// default (ADR-0068 D4), so the two entry points mean the same by «partial».
@@ -153,12 +154,22 @@ pub fn update_in(
     };
     // Asked before the lock too, so a name that is not there leaves no file.
     load()?;
-    let _lock = crate::vm_lock::acquire(root, namespace, &req.name)?;
-    // The same request may have run while this one waited: its own etag is stale
-    // by its own doing, and the answer is its operation.
-    if let Some(found) = operations::replay(root, "update", &target, &req.request_id, &fp)? {
-        return Ok(operations::message(&found));
-    }
+    // The same request may have run while this one waited: its own etag is then
+    // stale by its own doing, and the answer is its operation.
+    let _lock = match turn(
+        root,
+        namespace,
+        &req.name,
+        &Request {
+            verb: "update",
+            target: &target,
+            request_id: &req.request_id,
+            fingerprint: &fp,
+        },
+    )? {
+        Turn::Mine(lock) => lock,
+        Turn::Answered(found) => return Ok(operations::message(&found)),
+    };
     let vm = load()?;
     if !req.etag.is_empty() {
         let current = crate::vms::message(vms, &vm)

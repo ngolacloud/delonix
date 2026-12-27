@@ -655,3 +655,33 @@ fn an_update_is_authorized_and_audited_like_every_other_write() {
         assert_eq!(d.allow, allowed, "{caller} {method} {path}: {}", d.reason);
     }
 }
+
+/// Two deletes with one `request_id`, both queued behind an update: one
+/// operation, and nobody is told their own delete was of a VM that is not there.
+#[test]
+fn a_queued_retry_of_a_delete_gets_the_same_operation() {
+    let n = node("up-del");
+    guest("up-del", |g| g.slow_stop_ms = 300);
+    let r = UpdateVirtualMachineRequest {
+        request_id: "up-d0".into(),
+        allow_restart: true,
+        ..req("up-del", None, Some(128 * MIB), None)
+    };
+    let delete = crate::proto::v1::DeleteVirtualMachineRequest {
+        name: "up-del".into(),
+        request_id: "up-d1".into(),
+        ..Default::default()
+    };
+    let run = || crate::vm_ops::delete_in(n.dir.path(), &n.vms, &delete).unwrap();
+    std::thread::scope(|s| {
+        let work = s.spawn(|| n.update(&r).unwrap());
+        while operations::get_in(n.dir.path(), "r-up-d0").is_err() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (a, b) = (s.spawn(run), s.spawn(run));
+        assert_eq!(a.join().unwrap().id, b.join().unwrap().id);
+        succeeded(&work.join().unwrap());
+    });
+    let end = operations::get_in(n.dir.path(), "r-up-d1").unwrap();
+    succeeded(&end);
+}

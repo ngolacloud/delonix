@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use tonic::Status;
 
+use crate::operations::{self, Record};
+
 /// How long a request waits for the one before it. Short of a whole update
 /// across a restart, on purpose: a caller told to retry can, and one left
 /// hanging cannot tell a queue from a dead server.
@@ -26,9 +28,56 @@ const WAIT: Duration = Duration::from_secs(30);
 #[derive(Debug)]
 pub struct VmLock(#[allow(dead_code)] File);
 
-/// Takes the lock of `<namespace>/<name>`, or refuses with `UNAVAILABLE` when
-/// another change still holds it after [`WAIT`]. Call it only for a VM known to
-/// be well named: both parts become a file name.
+/// The request a turn is for, as [`operations::begin`] will be given it.
+pub struct Request<'a> {
+    pub verb: &'a str,
+    pub target: &'a str,
+    pub request_id: &'a str,
+    pub fingerprint: &'a str,
+}
+
+/// What waiting for a VM gave.
+#[derive(Debug)]
+pub enum Turn {
+    /// The VM is this request's to change while the lock lives.
+    Mine(VmLock),
+    /// The same `request_id` got there first, perhaps while this one waited:
+    /// its operation is the answer, finished or not.
+    Answered(Box<Record>),
+}
+
+/// Waits for `<namespace>/<name>` to be free, or for the same request to be
+/// answered, whichever comes first. `UNAVAILABLE` after [`WAIT`].
+pub fn turn(root: &Path, namespace: &str, name: &str, req: &Request<'_>) -> Result<Turn, Status> {
+    turn_within(root, namespace, name, req, WAIT)
+}
+
+fn turn_within(
+    root: &Path,
+    namespace: &str,
+    name: &str,
+    req: &Request<'_>,
+    wait: Duration,
+) -> Result<Turn, Status> {
+    let file = open(root, namespace, name)?;
+    let deadline = Instant::now() + wait;
+    loop {
+        // The lock first: a record found under it, or while somebody else has
+        // it, was begun by the same request either way.
+        let mine = try_take(&file, name)?;
+        if let Some(found) =
+            operations::replay(root, req.verb, req.target, req.request_id, req.fingerprint)?
+        {
+            return Ok(Turn::Answered(Box::new(found)));
+        }
+        if mine {
+            return Ok(Turn::Mine(VmLock(file)));
+        }
+        pause(name, deadline)?;
+    }
+}
+
+/// [`turn`] for a change that has no operation to answer with (pause, resume).
 pub fn acquire(root: &Path, namespace: &str, name: &str) -> Result<VmLock, Status> {
     acquire_within(root, namespace, name, WAIT)
 }
@@ -39,6 +88,17 @@ fn acquire_within(
     name: &str,
     wait: Duration,
 ) -> Result<VmLock, Status> {
+    let file = open(root, namespace, name)?;
+    let deadline = Instant::now() + wait;
+    while !try_take(&file, name)? {
+        pause(name, deadline)?;
+    }
+    Ok(VmLock(file))
+}
+
+/// The lock file of `<namespace>/<name>`. Both parts become a file name, so
+/// both are held to their alphabet first.
+fn open(root: &Path, namespace: &str, name: &str) -> Result<File, Status> {
     let ns = if namespace.is_empty() {
         "default"
     } else {
@@ -50,32 +110,36 @@ fn acquire_within(
         )));
     }
     // A lock that cannot be taken refuses: going on without it is the race.
-    let io = |e: std::io::Error| Status::internal(format!("locking VM '{name}': {e}"));
     let dir = root.join("locks").join("vm");
-    std::fs::create_dir_all(&dir).map_err(io)?;
-    // `@` is in neither alphabet, so two different VMs never share a file.
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join(format!("{ns}@{name}.lock")))
-        .map_err(io)?;
-    let deadline = Instant::now() + wait;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(VmLock(file)),
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(TryLockError::WouldBlock) => {
-                return Err(Status::unavailable(format!(
-                    "virtual machine '{name}' is being changed by another request; nothing was \
-                     done — send this one again"
-                )))
-            }
-            Err(TryLockError::Error(e)) => return Err(io(e)),
-        }
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| {
+            // `@` is in neither alphabet, so two different VMs never share a file.
+            OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(dir.join(format!("{ns}@{name}.lock")))
+        })
+        .map_err(|e| Status::internal(format!("locking VM '{name}': {e}")))
+}
+
+fn try_take(file: &File, name: &str) -> Result<bool, Status> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(Status::internal(format!("locking VM '{name}': {e}"))),
     }
+}
+
+fn pause(name: &str, deadline: Instant) -> Result<(), Status> {
+    if Instant::now() >= deadline {
+        return Err(Status::unavailable(format!(
+            "virtual machine '{name}' is being changed by another request; nothing was done — \
+             send this one again"
+        )));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -93,6 +157,31 @@ mod tests {
         acquire_within(dir.path(), "team-a", "web", short).unwrap();
         drop(held);
         acquire_within(dir.path(), "", "web", short).unwrap();
+    }
+
+    /// Queued behind another change, a retry is answered as soon as its twin
+    /// has begun — not told «nothing was done» when the wait runs out.
+    #[test]
+    fn a_waiting_retry_gets_the_operation_its_twin_began() {
+        let dir = tempfile::tempdir().unwrap();
+        let _held = acquire(dir.path(), "", "web").unwrap();
+        let req = Request {
+            verb: "delete",
+            target: "VirtualMachine/web",
+            request_id: "r1",
+            fingerprint: "",
+        };
+        let short = Duration::from_millis(60);
+        let err = turn_within(dir.path(), "", "web", &req, short).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::Unavailable);
+        let begun = operations::begin(dir.path(), req.verb, req.target, "r1", "").unwrap();
+        let operations::Begun::New(rec) = begun else {
+            panic!("{begun:?}")
+        };
+        match turn_within(dir.path(), "", "web", &req, short).unwrap() {
+            Turn::Answered(found) => assert_eq!(found.id, rec.id),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

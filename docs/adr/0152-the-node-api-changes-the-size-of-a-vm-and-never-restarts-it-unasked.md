@@ -32,23 +32,29 @@ headroom, any disk growth) needs the guest to stop: without `allow_restart` that
 causes one. A stopped VM is changed and stays stopped. A paused or suspended one is refused.
 
 **D3. Everything that can be refused is refused before the operation exists.** That covers a stale
-etag (`FAILED_PRECONDITION`, 412 over REST), a disk that would shrink, a capability the backend lacks
-(by name), a ceiling passed, and memory the host does not have. To judge the disk while the guest runs,
-backends gain a read-only `boot_disk_bytes`; the local ones read the qcow2 header.
+etag (`FAILED_PRECONDITION`, 412 over REST), a disk that would shrink, a capability the backend
+lacks (by name), a ceiling passed, a size the VM's own boot definition overrides (`libvirtXml`, a
+CPU topology), and growth the host clearly has no memory for. That last one is an estimate; the boot
+checks again. A stopped VM is judged for memory when it next starts. To judge the disk while the
+guest runs, backends gain a read-only `boot_disk_bytes`; the local ones read the qcow2 header.
 
 **D4. A failure half-way says what the VM is now.** If the reshape or the boot fails after the stop,
-the VM goes back to its previous vCPUs and memory and is started again, and the operation is `FAILED`
-with the cause and the state left. A disk that already grew stays grown, and that is said. A VM that
-does not come back is reported STOPPED.
+the VM goes back to its previous vCPUs and memory and is started again, and the operation is
+`FAILED` with the cause and the state left. Neither going back nor a restart that asks for no more
+memory is refused for host memory: the guest was running at that size a moment before. A disk that
+already grew stays grown, and that is said. A VM that does not come back is reported STOPPED.
 
-**D5. «Partial» is a failed operation, DX-8504.** ADR-0068 D4 forbids reporting it as success, and the
-contract has no third outcome. The record holds what the hypervisor assigned. On Cloud Hypervisor every live vCPU
-addition ends this way, because nothing there can confirm the guest uses it.
+**D5. «Partial» is a failed operation, DX-8504.** ADR-0068 D4 forbids reporting it as success, and
+the contract has no third outcome. The record holds what the hypervisor assigned. On Cloud
+Hypervisor every live vCPU addition ends this way, because nothing there can confirm the guest uses
+it. The same size asked again is «already so» (D1) and succeeds: that answers for the record, not
+for the guest.
 
 **D6. One change per VM at a time.** Every RPC that changes a VM takes a `flock` under
 `<root>/locks/vm`, waits 30 s for the one before it, then answers `UNAVAILABLE`. The etag is
 compared under the lock, so of two updates from one version exactly one is made. A retry with the
-same `request_id` gets the same operation, even one still running, without waiting.
+same `request_id` gets the same operation, even one still running. The lock covers the wait for the
+guest to confirm a live addition (60 s a field), so a stop sent then may have to be sent again.
 
 ## Consequences
 

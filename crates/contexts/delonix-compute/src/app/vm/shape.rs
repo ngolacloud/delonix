@@ -124,6 +124,7 @@ where
         if plan.vcpus.is_none() && plan.memory_mib.is_none() && plan.disk_gib.is_none() {
             return Ok(plan);
         }
+        self.refuse_what_the_boot_ignores(&vm, &plan)?;
         // The rules of the cold path hold for every path: a ceiling a value
         // would pass is the same refusal live and across a restart.
         check_shape(name, &vm, &plan.request())?;
@@ -143,22 +144,61 @@ where
             self.backends
                 .require(&vm.backend, &[Capability::VmResizeCold])?;
         }
-        // A guest that grows past what the host has would be refused at its next
-        // boot, after the stop. What it holds now comes back to the host first.
+        // Refused here when the host clearly lacks the memory: at the next boot
+        // the refusal would come after the stop. An estimate, because a guest
+        // may hold less than its size; the boot itself still checks. A remote
+        // guest gives nothing back to THIS host, which is the one checked.
         if let (Status::Running, Some(target)) = (&vm.status, plan.memory_mib) {
             if target > current_mib {
+                let returned = if self.backends.for_vm(&vm)?.manages_own_storage() {
+                    0
+                } else {
+                    current_mib
+                };
                 admission_verdict(
                     &VmConfig {
                         name: name.to_string(),
                         memory: format!("{target}M"),
                         ..VmConfig::default()
                     },
-                    delonix_node::mem_available_mib().map(|a| a.saturating_add(current_mib)),
+                    delonix_node::mem_available_mib().map(|a| a.saturating_add(returned)),
                     std::env::var("DELONIX_VM_RESERVE_MIB").ok().as_deref(),
                 )?;
             }
         }
         Ok(plan)
+    }
+
+    /// Refuses a size the VM's own boot definition would override or
+    /// contradict: accepted, it would be a record that lies or a VM that no
+    /// longer boots.
+    fn refuse_what_the_boot_ignores(&self, vm: &Vm, plan: &ShapePlan) -> Result<()> {
+        let name = &vm.name;
+        if vm.boot.libvirt_xml.is_some() && (plan.vcpus.is_some() || plan.memory_mib.is_some()) {
+            return Err(Error::InvalidResize(format!(
+                "VM '{name}' boots from a whole domain definition (libvirtXml), which sets its \
+                 vCPUs and memory: change them there"
+            )));
+        }
+        if let (Some(target), Some(t)) = (plan.vcpus, &vm.boot.cpu_topology) {
+            let cpus = [t.sockets, t.cores, t.threads]
+                .iter()
+                .fold(1u32, |n, v| n.saturating_mul((*v).max(1)));
+            let max = vm.vcpus_max.unwrap_or(target);
+            if cpus != max {
+                return Err(Error::InvalidResize(format!(
+                    "VM '{name}' declares a CPU topology of {cpus} CPUs, which contradicts \
+                     {max} vCPUs — it would not boot"
+                )));
+            }
+        }
+        // What cannot be read back as bytes is not a size, on a stopped VM too.
+        if plan.memory_mib.is_some_and(|m| m > (i64::MAX >> 20) as u64) {
+            return Err(Error::InvalidResize(format!(
+                "VM '{name}': that memory size is larger than this engine can record"
+            )));
+        }
+        Ok(())
     }
 
     /// The whole GiB the boot disk grows to, `None` when it already has `bytes`.
@@ -321,29 +361,35 @@ where
             };
             return Err(ShapeFailure { error, left });
         }
+        let sized = plan.vcpus.is_some() || plan.memory_mib.is_some();
+        let old_size = ResizeRequest {
+            vcpus: Some(before.vcpus),
+            memory: Some(before.memory.clone()),
+            ..ResizeRequest::default()
+        };
         if let Err(error) = self.resize_shape(name, &plan.request()) {
-            let back = self.start_note(name);
+            // A backend with a definition of its own may have taken part of it
+            // before it failed, so the old size is written again.
+            let undone = match sized.then(|| self.resize_shape(name, &old_size)) {
+                Some(Err(e)) => format!("; writing its previous size again also failed ({e})"),
+                _ => String::new(),
+            };
+            let back = self.put_back(name);
             return Err(ShapeFailure {
                 error,
-                left: format!("{}; {back}", self.disk_note(name, disk)),
+                left: format!("{}{undone}; {back}", self.disk_note(name, disk)),
             });
         }
-        self.start(name).map_err(|error| {
-            let undone = if plan.vcpus.is_some() || plan.memory_mib.is_some() {
-                self.resize_shape(
-                    name,
-                    &ResizeRequest {
-                        vcpus: Some(before.vcpus),
-                        memory: Some(before.memory.clone()),
-                        ..ResizeRequest::default()
-                    },
-                )
-                .map(|_| ())
-            } else {
-                Ok(())
+        // Memory that did not grow was in this host a moment ago: refusing it
+        // now would take down a guest that was running.
+        let grew = plan.memory_mib.is_some_and(|m| m > mem_mib(&before.memory));
+        self.boot_again(name, grew).map_err(|error| {
+            let undone = match sized.then(|| self.resize_shape(name, &old_size)) {
+                Some(Err(e)) => Err(e),
+                _ => Ok(()),
             };
             let left = match undone {
-                Ok(()) => format!("{}; {}", self.disk_note(name, disk), self.start_note(name)),
+                Ok(()) => format!("{}; {}", self.disk_note(name, disk), self.put_back(name)),
                 Err(e) => {
                     format!("the VM is STOPPED with the new size, which could not be undone ({e})")
                 }
@@ -352,9 +398,15 @@ where
         })
     }
 
-    /// Starts the VM again and says how that went.
-    fn start_note(&self, name: &str) -> String {
-        match self.start(name) {
+    /// [`Self::start`] of a VM this change stopped.
+    fn boot_again(&self, name: &str, admit: bool) -> Result<Vm> {
+        let vm = self.load_vm(name)?;
+        self.create_admitted(&self.restart_config(&vm), &|_| {}, admit)
+    }
+
+    /// Starts the guest on the size it had, and says how that went.
+    fn put_back(&self, name: &str) -> String {
+        match self.boot_again(name, false) {
             Ok(_) => "the VM was started again".into(),
             Err(e) => format!("the VM is STOPPED and could not be started again ({e})"),
         }
