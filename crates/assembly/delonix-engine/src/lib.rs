@@ -651,6 +651,11 @@ impl VmService<'_> {
         delonix_vm::pause(self.engine.root(), name)
     }
 
+    /// Where the serial console of a running VM is (ADR-0153).
+    pub fn console(&self, name: &str) -> Result<delonix_compute::vm_backend::ConsoleEndpoint> {
+        delonix_vm::console(self.engine.root(), name)
+    }
+
     /// Resume a paused VM.
     pub fn unpause(&self, name: &str) -> Result<()> {
         delonix_vm::unpause(self.engine.root(), name)

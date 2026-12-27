@@ -351,11 +351,9 @@ async fn virtual_machine_service_routes_resolve_over_rest() {
     }
 }
 
-/// `VirtualMachineService.Console` is in the contract and not served yet —
-/// the same "unserved RPC of a served service" answer every other
-/// not-yet-wired verb in this socket gives (`NetworkService.ConnectContainer`'s).
+/// `Console` over the socket: served, and what it refuses it refuses by reason.
 #[tokio::test]
-async fn console_is_not_served_yet() {
+async fn console_is_served_and_refuses_what_it_cannot_open() {
     let (_sock_dir, sock) = short_sock();
     let s = sock.clone();
     std::thread::spawn(move || {
@@ -386,11 +384,21 @@ async fn console_is_not_served_yet() {
         .await
         .expect("connect to the server's unix socket");
     let mut vms = VirtualMachineServiceClient::new(channel);
-    let (tx, rx) = tokio::sync::mpsc::channel(1);
-    drop(tx); // an empty stream is enough to reach the handler
-    let err = vms
-        .console(tokio_stream::wrappers::ReceiverStream::new(rx))
-        .await
-        .expect_err("Console is not served yet");
-    assert_eq!(err.code(), tonic::Code::Unimplemented);
+    use delonix_node_api::proto::v1::{console_request::Frame, ConsoleOpen, ConsoleRequest};
+    let open = ConsoleRequest {
+        frame: Some(Frame::Open(ConsoleOpen {
+            name: "no-such-vm-console".into(),
+            ..Default::default()
+        })),
+    };
+    for (frames, code) in [
+        (vec![], tonic::Code::InvalidArgument),
+        (vec![open], tonic::Code::NotFound),
+    ] {
+        let err = vms
+            .console(tokio_stream::iter(frames))
+            .await
+            .expect_err("there is nothing to open");
+        assert_eq!(err.code(), code, "{err}");
+    }
 }

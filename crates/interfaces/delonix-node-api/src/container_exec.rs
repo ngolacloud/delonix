@@ -405,7 +405,10 @@ async fn pump_master(master: Arc<AsyncFd<OwnedFd>>, tx: Tx) {
 
 /// Write every byte to the pty master, awaiting writability between partial
 /// writes — the duplex twin of [`pump_master`].
-async fn write_master(master: &AsyncFd<OwnedFd>, mut data: &[u8]) -> std::io::Result<()> {
+pub(crate) async fn write_master(
+    master: &AsyncFd<OwnedFd>,
+    mut data: &[u8],
+) -> std::io::Result<()> {
     while !data.is_empty() {
         let mut guard = master.writable().await?;
         let wrote = guard.try_io(|inner| {
@@ -476,7 +479,7 @@ async fn reap(
 
 /// A pty pair (master, slave) with an 80×24 initial window. `None` if the host
 /// refuses one.
-fn open_pty() -> Option<(OwnedFd, OwnedFd)> {
+pub(crate) fn open_pty() -> Option<(OwnedFd, OwnedFd)> {
     use std::os::fd::FromRawFd;
     let mut master: i32 = -1;
     let mut slave: i32 = -1;
@@ -504,7 +507,7 @@ fn open_pty() -> Option<(OwnedFd, OwnedFd)> {
 
 /// `AsyncFd` requires the descriptor be non-blocking, or a readiness-driven read
 /// would block the runtime instead of yielding `WouldBlock`.
-fn set_nonblocking(fd: &OwnedFd) {
+pub(crate) fn set_nonblocking(fd: &OwnedFd) {
     // SAFETY: direct FFI over our own valid descriptor; best-effort.
     unsafe {
         let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);

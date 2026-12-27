@@ -18,8 +18,8 @@ use delonix_compute::capability::{
 use delonix_compute::cgroup_leaf::{leaf_dir_name, LeafLimits, ProcessLeaf};
 use delonix_compute::vm::{console_socket, serial_log_path, vm_namespace_of};
 use delonix_compute::vm_backend::{
-    mem_mib, names_a_declared_network, BackendRegistration, Boot, CreateStage, HotplugOutcome,
-    VmBackend, VmConfig,
+    mem_mib, names_a_declared_network, BackendRegistration, Boot, ConsoleEndpoint, CreateStage,
+    HotplugOutcome, VmBackend, VmConfig,
 };
 use delonix_compute::vm_error::{Error, Result};
 use delonix_compute::vm_registry::mac_for;
@@ -1181,6 +1181,13 @@ impl VmBackend for CloudHypervisorBackend {
 
     fn pause(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         Ok(ch_api_put(&vm.api_socket, "/api/v1/vm.pause")?)
+    }
+
+    /// The socket `--serial` was given (see [`ch_serial_dest`]).
+    fn console(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<ConsoleEndpoint> {
+        Ok(ConsoleEndpoint::Socket(
+            delonix_compute::vm::console_socket(vmdir, &vm.name),
+        ))
     }
 
     fn unpause(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
