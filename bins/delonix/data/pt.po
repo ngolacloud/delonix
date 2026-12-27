@@ -18852,6 +18852,9 @@ msgstr "[{host}] já tem uma VM chamada '{name}' — migrar por cima dela manter
 msgid "warning: the archive of VM '{name}' carries only its boot disk — NOT {disks}; back those up separately"
 msgstr "aviso: o arquivo da VM '{name}' leva só o disco de arranque — NÃO {disks}; faz cópia desses à parte"
 
+msgid "warning: the archive of VM '{name}' carries its disk as it is now — NOT its snapshots {snapshots}"
+msgstr "aviso: o arquivo da VM '{name}' leva o disco como está agora — NÃO os snapshots {snapshots}"
+
 msgid "warning: this archive carries only the boot disk of VM '{name}' — {disks} must be in place before it starts"
 msgstr "aviso: este arquivo leva só o disco de arranque da VM '{name}' — {disks} têm de estar no lugar antes de ela arrancar"
 
