@@ -101,6 +101,23 @@ impl VmPort for EngineVms {
         self.0.vms().create(cfg).map(|_| ()).map_err(Into::into)
     }
 
+    fn plan_shape(
+        &self,
+        name: &str,
+        change: &delonix_compute::vm::ShapeChange,
+    ) -> Result<delonix_compute::vm::ShapePlan, Error> {
+        self.0.vms().plan_shape(name, change).map_err(Into::into)
+    }
+
+    fn apply_shape(
+        &self,
+        name: &str,
+        plan: &delonix_compute::vm::ShapePlan,
+        wait: std::time::Duration,
+    ) -> Result<delonix_compute::vm::ShapeOutcome, delonix_compute::vm::ShapeFailure> {
+        self.0.vms().apply_shape(name, plan, wait)
+    }
+
     fn image_defaults(&self, reference: &str) -> Option<delonix_compute::ports::ImageDefaults> {
         self.0.vms().image_defaults(reference)
     }

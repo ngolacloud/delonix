@@ -421,6 +421,7 @@ node-api	Stats	B	registada no router em service.rs:1660 (ContainerService) e imp
 node-api	StopContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	StopVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	UpdateContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_update.rs, live_watch_generation.rs)
+node-api	UpdateVirtualMachine	C	so testes de componente (src/vm_update/tests.rs, tests/grpc_virtual_machine_service.rs); nunca contra um no real
 node-api	WaitContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	WatchEvents	C	stream gRPC em componente; REST responde 501; recusa de namespace nao implementada
 node-api	WatchOperation	C	componente so no caminho negativo; REST 501 streams_over_grpc_only
