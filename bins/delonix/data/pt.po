@@ -23054,3 +23054,72 @@ msgstr "a palavra-passe de administração não está neste documento: o `deloni
 
 msgid "the registry did not answer: `disk:` names the image in this node's store, and another node does not have it"
 msgstr "o registo não respondeu: o `disk:` nomeia a imagem na store deste nó, e outro nó não a tem"
+
+msgid "'{name}' is a member of pod '{pod}', which sleeps and wakes whole: use `delonix pod activate {pod} --install-units`"
+msgstr "o '{name}' é membro do pod '{pod}', que adormece e acorda inteiro: usa `delonix pod activate {pod} --install-units`"
+
+msgid "'{name}' needs {need} to wake and {free} is free: no idle workload that opted in to activation could make enough room, and one that is working is never stopped for another"
+msgstr "o '{name}' precisa de {need} para acordar e há {free} livres: nenhuma carga parada que aderiu à activação libertaria espaço suficiente, e uma que está a trabalhar nunca é parada por causa de outra"
+
+msgid "'{name}' publishes a port and has no readinessProbe, so activation cannot know when it serves"
+msgstr "o '{name}' publica uma porta e não tem readinessProbe, por isso a activação não sabe quando já serve"
+
+msgid "a client connected since it was judged idle: left running"
+msgstr "ligou-se um cliente depois de ter sido dado como parado: fica a correr"
+
+msgid "another command is putting a workload to sleep or waking one, and did not finish in time"
+msgstr "outro comando está a adormecer ou a acordar uma carga e não acabou a tempo"
+
+msgid "idle over the window, but another member of its pod is not"
+msgstr "parado durante a janela, mas outro membro do pod não está"
+
+msgid "pod '{name}' already has activation units: remove them first with `delonix pod activate {name} --uninstall-units`"
+msgstr "o pod '{name}' já tem unidades de activação: tira-as primeiro com `delonix pod activate {name} --uninstall-units`"
+
+msgid "pod '{name}' is paused: unpause or stop it first"
+msgstr "o pod '{name}' está em pausa: retoma-o ou pára-o primeiro"
+
+msgid "pod '{name}' publishes '{spec}': activation can only hold tcp ports"
+msgstr "o pod '{name}' publica '{spec}': a activação só consegue segurar portas tcp"
+
+msgid "pod '{name}' publishes no host port: nothing would wake it"
+msgstr "o pod '{name}' não publica nenhuma porta no host: nada o acordaria"
+
+msgid "pod/{name} is asleep: the first packet on any of them starts every member"
+msgstr "pod/{name} está a dormir: o primeiro pacote em qualquer delas arranca todos os membros"
+
+msgid "pod/{name} is stopped and nothing will wake it: `delonix pod start {name}`"
+msgstr "pod/{name} está parado e nada o vai acordar: `delonix pod start {name}`"
+
+msgid "pod/{name}: serving"
+msgstr "pod/{name}: a servir"
+
+msgid "putting {idle} to sleep to make room for {name}"
+msgstr "a adormecer {idle} para abrir espaço a {name}"
+
+msgid "{name} needs {need} to wake and {free} is free: waiting for memory"
+msgstr "{name} precisa de {need} para acordar e há {free} livres: à espera de memória"
+
+msgid "Start a pod and wait until it serves, idempotently"
+msgstr "Arranca um pod e espera até servir, de forma idempotente"
+
+msgid "Seconds to find memory for it and wait for its probes, before giving up LOUDLY"
+msgstr "Segundos para lhe encontrar memória e esperar pelas sondas, antes de desistir COM ERRO"
+
+msgid "Write one socket + proxy pair per published port that call this verb on the first packet, and enable them"
+msgstr "Escreve um par socket + proxy por porta publicada que chama este verbo no primeiro pacote, e activa-os"
+
+msgid "Remove the units written by `--install-units` and publish the pod's own ports again"
+msgstr "Remove as unidades escritas por `--install-units` e volta a publicar as portas do próprio pod"
+
+msgid "start it and wait until every member's readinessProbe passes"
+msgstr "arranca-o e espera até a readinessProbe de todos os membros passar"
+
+msgid "hold every port it publishes while it sleeps, and start it on the first packet"
+msgstr "segura todas as portas que publica enquanto dorme, e arranca-o no primeiro pacote"
+
+msgid "stop holding them: the pod publishes its own ports again"
+msgstr "deixa de as segurar: o pod volta a publicar as suas portas"
+
+msgid "Start a pod and wait until it serves, idempotently.\n\nThe verb a systemd socket unit calls on the first packet, so an idle pod can be STOPPED and its memory given back while its ports stay up (ADR-0150). It answers 0 only once every member with a readinessProbe passes it.\n\nWhen the memory it held is taken, it first puts other idle workloads that opted in to sleep, then waits up to `--timeout`, then fails and says how much is missing. A workload that is working is never stopped for another one.\n\n`--install-units` puts one socket in front of EVERY tcp port the pod publishes and moves the pod to private ones. That is the opt-in: `system finops --reclaim --apply` stops the whole pod once every member is idle, and a packet on any of the ports starts all of them. What a member kept in memory is lost, as in any stop. Only those ports wake it: traffic that reaches the pod by its address, a Service or an Ingress does not."
+msgstr "Arranca um pod e espera até servir, de forma idempotente.\n\nÉ o verbo que uma unidade socket do systemd chama no primeiro pacote, para que um pod parado possa ser DESLIGADO e devolver a memória enquanto as suas portas continuam de pé (ADR-0150). Só responde 0 quando todos os membros com readinessProbe passam nela.\n\nQuando a memória que tinha está ocupada, primeiro adormece outras cargas paradas que aderiram, depois espera até `--timeout`, e por fim falha e diz quanto falta. Uma carga que está a trabalhar nunca é parada por causa de outra.\n\n`--install-units` põe um socket à frente de CADA porta tcp que o pod publica e muda o pod para portas privadas. É essa a adesão: `system finops --reclaim --apply` pára o pod inteiro quando todos os membros estão parados, e um pacote em qualquer das portas arranca-os todos. O que um membro tinha em memória perde-se, como em qualquer paragem. Só essas portas o acordam: o tráfego que chega ao pod pelo seu endereço, por um Service ou por um Ingress não o faz."

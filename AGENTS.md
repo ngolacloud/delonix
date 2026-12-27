@@ -11,7 +11,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 > (`scripts/agents_budget_gate.py`).
 <!-- agents-toc:begin -->
 
-## Index (134 sections)
+## Index (135 sections)
 
 - [Quick start (read this; the rest is consulted by section)](#quick-start-read-this-the-rest-is-consulted-by-section)
 - [Engine identity and boundary (read first)](#engine-identity-and-boundary-read-first)
@@ -144,6 +144,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [`finops.*` on the MCP: what the agent is told, and what it is not allowed to do (ADR-0129 F4, 2026-12-13)](#finops-on-the-mcp-what-the-agent-is-told-and-what-it-is-not-allowed-to-do-adr-0129-f4-2026-12-13)
 - [The activator is a verb, and readiness is only as fine as the probe (ADR-0129 F5a, 2026-12-14)](#the-activator-is-a-verb-and-readiness-is-only-as-fine-as-the-probe-adr-0129-f5a-2026-12-14)
 - [A ledger beats a probe for anything that is absent most of the time (ADR-0129 F5b, 2026-12-14)](#a-ledger-beats-a-probe-for-anything-that-is-absent-most-of-the-time-adr-0129-f5b-2026-12-14)
+- [A pod sleeps whole, and three things only a live run showed (ADR-0150, 2026-12-26)](#a-pod-sleeps-whole-and-three-things-only-a-live-run-showed-adr-0150-2026-12-26)
 - [When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)](#when-a-promise-stops-being-true-every-copy-of-it-is-a-defect-adr-0129-f5c-2026-12-14)
 - [An elastic ceiling is the slice, and the yielding is the weight (2026-12-26)](#an-elastic-ceiling-is-the-slice-and-the-yielding-is-the-weight-2026-12-26)
 - [The MCP withholds a record's values, and a record keeps more than one copy (ADR-0128, 2026-12-13)](#the-mcp-withholds-a-records-values-and-a-record-keeps-more-than-one-copy-adr-0128-2026-12-13)
@@ -11133,6 +11134,25 @@ nothing re-derives the swap at start.
   information: a dash means this workload will NOT be stopped when it goes idle. Both ports also
   appear in `container port`, as a second line for the same container port — both are true, and
   they are true at different times.
+
+## A pod sleeps whole, and three things only a live run showed (ADR-0150, 2026-12-26)
+
+`pod activate` is ADR-0129 F5 for a pod: `cmd/hibernate.rs` owns the verb, the units (one pair per
+published port) and the wake that finds its memory taken; `delonix-linux/src/wake.rs` decides, pure,
+between starting, putting idle workloads to sleep and waiting. The unit tests were green before any
+of these was found:
+
+- **systemd kills what an `ExecStartPre` leaves behind.** The first start after a reboot creates the
+  network holder inside the activation unit, and the proxy leaving took the whole node's network
+  down. The units say `KillMode=process`; anything else that may start the holder from a unit needs
+  the same.
+- **«Cannot ask» was read as «served».** `holder_serves_netns` answers `true` with no holder at all,
+  so a pod start entered a namespace that did not exist. Ask `join_argv` first.
+- **A sleeping workload looks exactly like garbage.** `prune` took its record and its network. Every
+  sweep over stopped containers goes through `hibernate::waiting_for_a_packet`.
+
+And two rules: the asleep mark (`hibernated_bytes`) is cleared AFTER a start succeeds, or a retry
+would leave a member out; and a wake asks for what was measured, never for the declared ceiling.
 
 ## When a promise stops being true, every copy of it is a defect (ADR-0129 F5c, 2026-12-14)
 

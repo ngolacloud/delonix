@@ -106,6 +106,8 @@ pub enum KeptAwake {
     ClientConnected,
     /// Idle over the window, and its connections cannot be read.
     ConnectionsUnread,
+    /// Idle itself, but another member of its pod is not, and a pod sleeps whole.
+    PodMember,
 }
 
 impl KeptAwake {
@@ -116,6 +118,7 @@ impl KeptAwake {
             Self::Accelerator => "accelerator",
             Self::ClientConnected => "client-connected",
             Self::ConnectionsUnread => "connections-unread",
+            Self::PodMember => "pod-member",
         }
     }
 }
@@ -131,10 +134,11 @@ pub fn candidates(
     windows: &[crate::finops_advice::WorkloadWindow],
     now_unix: u64,
 ) -> Vec<Candidate> {
+    let pods = armed_pods(running);
     // A ZERO window: the regulator samples for a second because it ranks
     // workloads by CPU share. Reclaim ranks nothing; it needs the live knob
     // values, and its verdict comes from the ledger.
-    crate::regulate::sample(running, std::time::Duration::ZERO)
+    let mut out: Vec<Candidate> = crate::regulate::sample(running, std::time::Duration::ZERO)
         .into_iter()
         .map(|mut w| {
             w.original_weight = crate::regulate::recorded_original(state_root, &w.id);
@@ -143,7 +147,8 @@ pub fn candidates(
             let window = windows.iter().find(|x| x.id == w.id);
             // THE opt-in, read from the record and from nowhere else (F5b).
             let activation = container.and_then(|c| c.activation_public.clone());
-            judge(w, window, activation, now_unix, || {
+            let in_armed_pod = pods.iter().any(|p| p.members.contains(&w.id));
+            judge(w, window, activation, in_armed_pod, now_unix, || {
                 let c = container?;
                 let pid = c.pid?;
                 crate::safe_to_signal(pid, c.pid_starttime)
@@ -151,7 +156,87 @@ pub fn candidates(
                     .flatten()
             })
         })
+        .collect();
+    explain_pod_members(&mut out, &pods);
+    out
+}
+
+/// A pod whose published ports are held by activation sockets, as the pass sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArmedPod {
+    pub name: String,
+    /// Its RUNNING members, last declared first: the order they are stopped in, so
+    /// the one holding the shared namespaces goes last.
+    pub members: Vec<String>,
+    /// Every endpoint whose first packet wakes it.
+    pub publics: Vec<String>,
+}
+
+/// The armed pods among the running containers. PURE.
+///
+/// One armed member arms the pod. A member that is not running is simply not here:
+/// it holds nothing to give back, and one that finished its work is not a reason to
+/// keep the others up.
+pub fn armed_pods(running: &[delonix_compute::Container]) -> Vec<ArmedPod> {
+    use delonix_compute::pod::{POD_INDEX_LABEL, POD_LABEL};
+    let mut by_pod: std::collections::BTreeMap<&str, Vec<&delonix_compute::Container>> =
+        Default::default();
+    for c in running {
+        if let Some(pod) = c.labels.get(POD_LABEL) {
+            by_pod.entry(pod).or_default().push(c);
+        }
+    }
+    by_pod
+        .into_iter()
+        .filter_map(|(name, mut members)| {
+            let publics: Vec<String> = members
+                .iter()
+                .flat_map(|c| c.pod_activation.iter().map(|p| p.public.clone()))
+                .collect();
+            if publics.is_empty() {
+                return None;
+            }
+            members.sort_by_key(|c| {
+                let index = c.labels.get(POD_INDEX_LABEL).and_then(|i| i.parse().ok());
+                (index.unwrap_or(u32::MAX), c.name.clone())
+            });
+            Some(ArmedPod {
+                name: name.to_string(),
+                members: members.iter().rev().map(|c| c.id.clone()).collect(),
+                publics,
+            })
+        })
         .collect()
+}
+
+/// May this one be stopped, on the evidence? The opt-in is asked elsewhere.
+///
+/// The same evidence a squeeze needs, and the same fast out: an hour of ledger to go
+/// to sleep, one interval of work to be left alone. Stopping is the heavier act, so
+/// it never gets the weaker test. And one test the squeeze does not need, because a
+/// squeeze cuts nobody off: no client may be connected. Unreadable counts as
+/// connected.
+fn may_sleep(c: &Candidate) -> bool {
+    c.idle_over_the_window && !c.working_now && c.inbound_connections == Some(0)
+}
+
+/// Says so when a member would sleep and its pod does not let it.
+fn explain_pod_members(candidates: &mut [Candidate], pods: &[ArmedPod]) {
+    for pod in pods {
+        let ready = |id: &String| {
+            candidates
+                .iter()
+                .any(|c| &c.workload.id == id && may_sleep(c))
+        };
+        if pod.members.iter().all(ready) {
+            continue;
+        }
+        for c in candidates.iter_mut() {
+            if pod.members.contains(&c.workload.id) && may_sleep(c) {
+                c.kept_awake_by = Some(KeptAwake::PodMember);
+            }
+        }
+    }
 }
 
 /// One workload's verdict. `inbound` is only called for a workload the pass
@@ -160,13 +245,14 @@ fn judge(
     workload: Workload,
     window: Option<&crate::finops_advice::WorkloadWindow>,
     activation_public: Option<String>,
+    in_armed_pod: bool,
     now_unix: u64,
     inbound: impl FnOnce() -> Option<usize>,
 ) -> Candidate {
     let earned = window.is_some_and(|x| x.idle_stretch().earns_a_verdict());
     let stale = window.is_some_and(|x| x.is_stale(now_unix));
     let idle = earned && !stale;
-    let stoppable = idle && activation_public.is_some();
+    let stoppable = idle && (in_armed_pod || activation_public.is_some());
     let inbound_connections = if stoppable { inbound() } else { None };
     let kept_awake_by = if stale {
         Some(KeptAwake::StaleLedger)
@@ -259,8 +345,12 @@ fn is_loopback(peer: &str) -> bool {
 /// what FinOps just put to sleep.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hibernation {
+    /// The container's id, or the POD'S NAME when `is_pod`: a pod has no id.
     pub id: String,
     pub name: String,
+    pub is_pod: bool,
+    /// Every container to stop, in order, with what each one gives back.
+    pub members: Vec<(String, u64)>,
     /// The public endpoint whose socket will start it again. Carried so the
     /// report can NAME what wakes it: a stop with nothing to undo it is not a
     /// saving, it is an outage.
@@ -282,26 +372,23 @@ pub struct Hibernation {
 ///
 /// The opt-in is the only gate that is not about evidence: a workload with no
 /// activation endpoint is never stopped, however idle the ledger says it is.
-pub fn plan_hibernation(candidates: &[Candidate]) -> Vec<Hibernation> {
-    candidates
+///
+/// A POD is planned as one unit (ADR-0150 D1): every running member has to pass, and
+/// one that does not keeps all of them up. Half a pod asleep would be a service that
+/// answers and does not work.
+pub fn plan_hibernation(candidates: &[Candidate], pods: &[ArmedPod]) -> Vec<Hibernation> {
+    let mut out: Vec<Hibernation> = candidates
         .iter()
         .filter_map(|c| {
             let public = c.activation_public.clone()?;
-            // The same evidence a squeeze needs, and the same fast out: an hour
-            // of ledger to go to sleep, one interval of work to be left alone.
-            // Stopping is the heavier act, so it never gets the weaker test.
-            if c.working_now || !c.idle_over_the_window {
-                return None;
-            }
-            // And one test the squeeze does not need, because a squeeze cuts
-            // nobody off: no client may be connected. Unreadable counts as
-            // connected.
-            if c.inbound_connections != Some(0) {
+            if !may_sleep(c) {
                 return None;
             }
             Some(Hibernation {
                 id: c.workload.id.clone(),
                 name: c.workload.name.clone(),
+                is_pod: false,
+                members: vec![(c.workload.id.clone(), c.workload.memory_current)],
                 gives_back: c.workload.memory_current,
                 reason: format!(
                     "idle over the measured window and activated at {public}: stopping it hands \
@@ -311,7 +398,35 @@ pub fn plan_hibernation(candidates: &[Candidate]) -> Vec<Hibernation> {
                 public,
             })
         })
-        .collect()
+        .collect();
+    out.extend(pods.iter().filter_map(|p| {
+        let members = p
+            .members
+            .iter()
+            .map(|id| {
+                candidates
+                    .iter()
+                    .find(|c| &c.workload.id == id)
+                    .filter(|c| may_sleep(c))
+                    .map(|c| (id.clone(), c.workload.memory_current))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let public = p.publics.join(", ");
+        Some(Hibernation {
+            id: p.name.clone(),
+            name: p.name.clone(),
+            is_pod: true,
+            gives_back: members.iter().map(|(_, b)| b).sum(),
+            members,
+            reason: format!(
+                "every running member idle over the measured window and the pod activated at \
+                 {public}: stopping it hands back all their resident sets, and the first packet \
+                 on any of those endpoints starts it again"
+            ),
+            public,
+        })
+    }));
+    out
 }
 
 /// Where FinOps remembers what it displaced — its own directory, never the
@@ -974,7 +1089,7 @@ mod tests {
         let not_opted_in = idle(w.clone(), None);
         assert!(not_opted_in.activation_public.is_none());
         assert!(
-            plan_hibernation(&[not_opted_in]).is_empty(),
+            plan_hibernation(&[not_opted_in], &[]).is_empty(),
             "an idle workload with no activation endpoint has nothing to wake it"
         );
 
@@ -982,7 +1097,7 @@ mod tests {
             activation_public: Some("127.0.0.1:19890".to_string()),
             ..idle(w.clone(), None)
         };
-        let plan = plan_hibernation(&[opted_in]);
+        let plan = plan_hibernation(&[opted_in], &[]);
         assert_eq!(plan.len(), 1, "the SAME workload, once it has opted in");
         assert_eq!(plan[0].public, "127.0.0.1:19890");
         assert!(
@@ -1009,14 +1124,14 @@ mod tests {
             kept_awake_by: None,
         };
         assert!(
-            plan_hibernation(&[armed(false, false)]).is_empty(),
+            plan_hibernation(&[armed(false, false)], &[]).is_empty(),
             "no verdict yet is not a reason to stop anything"
         );
         assert!(
-            plan_hibernation(&[armed(true, true)]).is_empty(),
+            plan_hibernation(&[armed(true, true)], &[]).is_empty(),
             "one interval of work is the fast out here too"
         );
-        assert_eq!(plan_hibernation(&[armed(true, false)]).len(), 1);
+        assert_eq!(plan_hibernation(&[armed(true, false)], &[]).len(), 1);
     }
 
     /// What the stop gives back is the RESIDENT SET, which is the number the F5
@@ -1031,7 +1146,7 @@ mod tests {
             activation_public: Some("127.0.0.1:19890".to_string()),
             ..idle(w, Some(4 * 1024 * 1024 * 1024))
         };
-        assert_eq!(plan_hibernation(&[c])[0].gives_back, 17 * 1024 * 1024);
+        assert_eq!(plan_hibernation(&[c], &[])[0].gives_back, 17 * 1024 * 1024);
     }
 
     /// An idle server with somebody on the line is not stopped, and neither is
@@ -1045,9 +1160,9 @@ mod tests {
             inbound_connections: n,
             ..idle(w.clone(), None)
         };
-        assert!(plan_hibernation(&[with(Some(1))]).is_empty());
-        assert!(plan_hibernation(&[with(None)]).is_empty());
-        assert_eq!(plan_hibernation(&[with(Some(0))]).len(), 1);
+        assert!(plan_hibernation(&[with(Some(1))], &[]).is_empty());
+        assert!(plan_hibernation(&[with(None)], &[]).is_empty());
+        assert_eq!(plan_hibernation(&[with(Some(0))], &[]).len(), 1);
     }
 
     /// The columns are `sl local remote st …`, addresses in host byte order.
@@ -1117,11 +1232,12 @@ mod tests {
                 w.clone(),
                 Some(win),
                 Some("127.0.0.1:1".into()),
+                false,
                 now,
                 || clients,
             );
             (
-                plan_hibernation(std::slice::from_ref(&c)).len(),
+                plan_hibernation(std::slice::from_ref(&c), &[]).len(),
                 c.kept_awake_by,
             )
         };
@@ -1148,5 +1264,86 @@ mod tests {
             );
         }
         assert_eq!(verdict(&window(true, Some(false)), NOW, Some(0)), (1, None));
+    }
+
+    fn pod(members: &[&Workload]) -> ArmedPod {
+        ArmedPod {
+            name: "shop".into(),
+            members: members.iter().map(|w| w.id.clone()).collect(),
+            publics: vec!["0.0.0.0:8080".into(), "0.0.0.0:8443".into()],
+        }
+    }
+
+    /// **The gate ADR-0150 D1 names.** Members carry no endpoint of their own here,
+    /// as a sidecar does not: it is the POD that opted in.
+    #[test]
+    fn a_pod_sleeps_whole_or_not_at_all() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut web = fake(tmp.path(), "web", 100, 0);
+        let mut side = fake(tmp.path(), "side", 100, 0);
+        web.memory_current = 30;
+        side.memory_current = 12;
+        let pods = [pod(&[&side, &web])];
+        let both = |side_is: Candidate| vec![idle(web.clone(), None), side_is];
+
+        let plan = plan_hibernation(&both(idle(side.clone(), None)), &pods);
+        assert_eq!(plan.len(), 1, "one unit, not one entry per member");
+        assert!(plan[0].is_pod);
+        assert_eq!(plan[0].id, "shop");
+        assert_eq!(plan[0].gives_back, 42);
+        assert_eq!(
+            plan[0].members,
+            vec![(side.id.clone(), 12), (web.id.clone(), 30)]
+        );
+        assert_eq!(plan[0].public, "0.0.0.0:8080, 0.0.0.0:8443");
+
+        let working = Candidate {
+            working_now: true,
+            ..idle(side.clone(), None)
+        };
+        let client = Candidate {
+            inbound_connections: Some(1),
+            ..idle(side.clone(), None)
+        };
+        for awake in [working, client] {
+            let mut all = both(awake);
+            assert!(plan_hibernation(&all, &pods).is_empty());
+            explain_pod_members(&mut all, &pods);
+            assert_eq!(all[0].kept_awake_by, Some(KeptAwake::PodMember));
+            assert_eq!(all[1].kept_awake_by, None, "it has its own reason");
+        }
+        // A member the pass could not even measure is not evidence of idleness.
+        assert!(plan_hibernation(&[idle(web, None)], &pods).is_empty());
+    }
+
+    #[test]
+    fn one_armed_member_arms_the_pod_and_the_first_declared_stops_last() {
+        use delonix_compute::pod::{POD_INDEX_LABEL, POD_LABEL};
+        let member = |name: &str, pod: &str, index: u32, armed: bool| {
+            let mut c = delonix_compute::Container::new(
+                format!("id-{name}"),
+                name.to_string(),
+                "img".to_string(),
+                vec!["true".to_string()],
+                "64M".to_string(),
+            );
+            c.labels.insert(POD_LABEL.into(), pod.into());
+            c.labels.insert(POD_INDEX_LABEL.into(), index.to_string());
+            if armed {
+                c.pod_activation.push(delonix_compute::ActivatedPort {
+                    public: "0.0.0.0:8080".into(),
+                    before: "8080:80".into(),
+                    now: "0.0.0.0:41000:80".into(),
+                });
+            }
+            c
+        };
+        let web = member("web", "shop", 0, true);
+        let side = member("side", "shop", 1, false);
+        let other = member("db", "store", 0, false);
+        let pods = armed_pods(&[side.clone(), other, web.clone()]);
+        assert_eq!(pods.len(), 1, "a pod with no armed port never sleeps");
+        assert_eq!(pods[0].name, "shop");
+        assert_eq!(pods[0].members, vec![side.id, web.id]);
     }
 }

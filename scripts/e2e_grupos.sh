@@ -203,6 +203,7 @@ check "pod kill -s TERM" ok "$BIN" pod kill -s TERM "$T-pod"
 # certeza, que é o caso que se quer medir: um membro vivo e outro parado
 quiet "$BIN" stop "$T-pod-b"
 check "pod start com um membro vivo e outro parado arranca o parado (podman)" ok bash -c "[ \"\$(stof $T-pod-b)\" != running ] && '$BIN' pod start $T-pod && [ \"\$(stof $T-pod-a)\" = running ] && [ \"\$(stof $T-pod-b)\" = running ]"
+check "pod activate de um pod parado arranca todos os membros, e repetir é sucesso (ADR-0150)" ok bash -c "'$BIN' pod stop $T-pod && '$BIN' pod activate $T-pod --timeout 30 && [ \"\$(stof $T-pod-a)\" = running ] && [ \"\$(stof $T-pod-b)\" = running ] && '$BIN' pod activate $T-pod --timeout 30"
 check "pod restart" ok "$BIN" pod restart "$T-pod"
 check "pod stop" ok bash -c "'$BIN' pod stop $T-pod && [ \"\$(stof $T-pod-b)\" != running ]"
 check "pod prune tira o pod parado" ok bash -c "'$BIN' pod prune -f >/dev/null 2>&1 || '$BIN' pod prune >/dev/null; ! '$BIN' pod exists $T-pod"

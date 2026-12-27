@@ -255,9 +255,12 @@ impl Engine {
         // The same two-step the CLI does, and for the same reason: what is going
         // to be STOPPED is taken out of the knob plan, so `recommend` cannot
         // show a squeeze that `apply` will not carry out.
-        let hibernations = finops_reclaim::plan_hibernation(&candidates);
-        let sleeping: std::collections::BTreeSet<&str> =
-            hibernations.iter().map(|h| h.id.as_str()).collect();
+        let hibernations =
+            finops_reclaim::plan_hibernation(&candidates, &finops_reclaim::armed_pods(&running));
+        let sleeping: std::collections::BTreeSet<&str> = hibernations
+            .iter()
+            .flat_map(|h| h.members.iter().map(|(id, _)| id.as_str()))
+            .collect();
         let knob_candidates: Vec<finops_reclaim::Candidate> = candidates
             .iter()
             .filter(|c| !sleeping.contains(c.workload.id.as_str()))
@@ -298,7 +301,9 @@ impl Engine {
             // that cannot kill anything, and a stop is a different kind of act.
             // An agent that reads only `plan` must not find a stop in it.
             "hibernations": hibernations.iter().map(|h| json!({
-                "action": "hibernate", "id": h.id, "name": h.name,
+                "action": "hibernate", "kind": if h.is_pod { "pod" } else { "container" },
+                "id": h.id, "name": h.name,
+                "members": h.members.iter().map(|(id, _)| id).collect::<Vec<_>>(),
                 "public": h.public, "gives_back_bytes": h.gives_back, "reason": h.reason,
             })).collect::<Vec<_>>(),
             "knobs": ["cpu.weight", "memory.high"],

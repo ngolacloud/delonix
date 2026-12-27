@@ -2428,7 +2428,17 @@ pub static ENTRIES: &[Entry] = &[
         path: "pod start",
         group: "Lifecycle",
         examples: &[("start every member of the pod", "delonix pod start web")],
-        see_also: &["pod stop", "pod restart"],
+        see_also: &["pod stop", "pod restart", "pod activate"],
+    },
+    Entry {
+        path: "pod activate",
+        group: "Lifecycle",
+        examples: &[
+            ("start it and wait until every member's readinessProbe passes", "delonix pod activate web"),
+            ("hold every port it publishes while it sleeps, and start it on the first packet", "delonix pod activate web --install-units"),
+            ("stop holding them: the pod publishes its own ports again", "delonix pod activate web --uninstall-units"),
+        ],
+        see_also: &["container activate", "system finops", "pod start"],
     },
     Entry {
         path: "pod restart",

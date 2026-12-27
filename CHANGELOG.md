@@ -102,6 +102,15 @@ release commit, which is why this section carries none of them yet.
   The timer that meters also carries the reclaim plan out after each sample. Opt-in: without the
   two flags it only meters, and installing it again without them turns this off.
 
+- **`pod activate`: a whole pod sleeps when idle and wakes on any of its ports (ADR-0150).**
+  `--install-units` puts a socket in front of every tcp port the pod publishes. `system finops
+  --reclaim --apply` then stops the pod once every member is idle, and the first packet starts all
+  of them. `pod ls` says `Asleep`.
+
+- **A wake that finds its memory taken makes room instead of failing.** `container activate` and
+  `pod activate` first put other idle workloads that opted in to sleep, then wait up to `--timeout`,
+  then fail and say how much is missing. A workload that is working is never stopped for another.
+
 ### Changed
 
 - **`system finops` calls a workload idle only when it is idle now.** The verdict is the quiet hour
@@ -109,6 +118,18 @@ release commit, which is why this section carries none of them yet.
   workload that has just woken is not put back to sleep. It also needs the workload's GPU to be
   quiet (NVIDIA is read; any other accelerator cannot be, and counts as busy), and it never stops a
   workload with a client connected or with samples older than 15 minutes.
+
+- **`container prune`, `pod prune` and `system prune` keep what an activation socket will start
+  again.** They removed a workload the engine itself had put to sleep.
+
+- **A pod starts again when the node's network holder is gone,** as after a reboot. It failed with
+  «ingress infra is down».
+
+- **Activation units no longer take the node's network down.** When the first start after a reboot
+  came from a socket, the holder it created was killed as soon as the proxy left. Units already
+  installed need `--uninstall-units` and `--install-units` once.
+
+- **`container rm` removes the activation units of what it removes.** They kept holding the port.
 
 - **`vm image build --from-scratch` runs the golden recipe on the tree path
   (ADR-0113, phase P3, first slice).** Each operation of the recipe is one

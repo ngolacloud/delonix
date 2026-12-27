@@ -231,6 +231,7 @@
 ~	pipeline status
 ~	pipeline suspend
 ~	plan
+=	pod activate
 ~	pod attach
 ~	pod cp
 ~	pod create
