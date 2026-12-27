@@ -141,7 +141,7 @@ pub fn follow_guest(paths: &Paths, cfg: &Config) -> ! {
 
 /// The dedicated connection's control path. Not the one commands share: that one
 /// expires seconds after the last command, and would take the forwards with it.
-fn control(paths: &Paths) -> PathBuf {
+pub fn control(paths: &Paths) -> PathBuf {
     paths.dir.join("fwd.sock")
 }
 
@@ -163,9 +163,6 @@ fn session(paths: &Paths, cfg: &Config, ip: &str) -> std::io::Result<()> {
             .args(guest::ssh_base_args(paths))
             .args(["-o", "ControlMaster=yes", "-o"])
             .arg(format!("ControlPath={}", ctl.display()))
-            // Without these, a guest that vanished leaves ssh waiting on TCP for
-            // minutes, with every forward still accepting connections.
-            .args(["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"])
             .args(["-o", "BatchMode=yes", "-o", "StreamLocalBindUnlink=yes"])
             .arg(format!("{}@{ip}", cfg.guest_user))
             .arg("--")
