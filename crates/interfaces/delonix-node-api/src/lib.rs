@@ -45,7 +45,8 @@
 //!
 //! `VirtualMachineService` ([`vms`] reads, [`vm_ops`] writes), full: create/
 //! get/list/delete, start/stop (the same `Operation` ledger as networks),
-//! the synchronous pause/resume, and the snapshot lifecycle. `Console` (a
+//! the synchronous pause/resume, the snapshot lifecycle, and the change of
+//! size ([`vm_update`], ADR-0152). `Console` (a
 //! live byte pipe into the guest) is `UNIMPLEMENTED`, the same family as
 //! `ContainerService.Exec`, which this socket does not serve at all yet.
 //!
@@ -121,7 +122,9 @@ pub mod storage_backend;
 pub mod store;
 pub mod transcode;
 pub mod versioning;
+mod vm_lock;
 pub mod vm_ops;
+pub mod vm_update;
 pub mod vms;
 pub mod volume_ops;
 pub mod volume_store;

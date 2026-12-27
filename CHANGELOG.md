@@ -116,6 +116,11 @@ release commit, which is why this section carries none of them yet.
   same address. `vm ls` says `Suspended`. Meanwhile `vm stop` leaves it alone, `vm restart` discards
   the memory and boots, and whatever would change or copy the disk is refused (`DX-5509`).
 
+- **The node API changes the size of a VM: `UpdateVirtualMachine` (ADR-0152).** vCPUs, memory and the
+  boot disk, named by a field mask. What fits the ceilings the VM was created with is added to the
+  running guest; anything else is refused unless the request says `allow_restart`. The disk only
+  grows. RPCs that change the same VM now run one at a time. Not yet run against a real guest.
+
 ### Changed
 
 - **`system finops` calls a workload idle only when it is idle now.** The verdict is the quiet hour

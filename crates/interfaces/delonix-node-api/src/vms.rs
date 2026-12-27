@@ -76,6 +76,21 @@ pub trait VmPort: Send + Sync {
         &self,
         cfg: &delonix_compute::vm_backend::VmConfig,
     ) -> Result<(), delonix_model::Error>;
+    /// Decide how a change of size would be made, or refuse it. Changes nothing
+    /// (ADR-0152). `name` may be `<namespace>/<name>`.
+    fn plan_shape(
+        &self,
+        name: &str,
+        change: &delonix_compute::vm::ShapeChange,
+    ) -> Result<delonix_compute::vm::ShapePlan, delonix_model::Error>;
+    /// Make a planned change of size, waiting up to `wait` for the guest to use
+    /// what was added live. A failure says what it left behind.
+    fn apply_shape(
+        &self,
+        name: &str,
+        plan: &delonix_compute::vm::ShapePlan,
+        wait: std::time::Duration,
+    ) -> Result<delonix_compute::vm::ShapeOutcome, delonix_compute::vm::ShapeFailure>;
     /// A referenced image's own recorded vCPU/memory/backend default (ADR-0076
     /// D3), if any — what resolves the contract's "0 = image default".
     fn image_defaults(&self, reference: &str) -> Option<delonix_compute::ports::ImageDefaults>;
@@ -115,9 +130,15 @@ impl VmPort for LocalVmReads {
     // `list` is the same. The mutations reach the adapter directly so the tests
     // still exercise the seeded fake backend (e.g. a fake with no `pause`).
     fn status(&self, name: &str) -> Result<delonix_compute::Vm, delonix_model::Error> {
+        // `<namespace>/<name>` names one VM, as the adapter reads it; a bare name
+        // is looked for everywhere.
+        let (ns, bare) = match name.split_once('/') {
+            Some((ns, bare)) => (Some(ns), bare),
+            None => (None, name),
+        };
         self.list()?
             .into_iter()
-            .find(|v| v.name == name)
+            .find(|v| v.name == bare && ns.is_none_or(|ns| v.namespace == ns))
             .ok_or_else(|| delonix_model::Error::VmNotFound(name.to_string()))
     }
     fn exists(&self, name: &str) -> bool {
@@ -166,6 +187,21 @@ impl VmPort for LocalVmReads {
         delonix_vm::create_with(&self.0, cfg, &|_stage| {})
             .map(|_| ())
             .map_err(Into::into)
+    }
+    fn plan_shape(
+        &self,
+        name: &str,
+        change: &delonix_compute::vm::ShapeChange,
+    ) -> Result<delonix_compute::vm::ShapePlan, delonix_model::Error> {
+        delonix_vm::plan_shape(&self.0, name, change).map_err(Into::into)
+    }
+    fn apply_shape(
+        &self,
+        name: &str,
+        plan: &delonix_compute::vm::ShapePlan,
+        wait: std::time::Duration,
+    ) -> Result<delonix_compute::vm::ShapeOutcome, delonix_compute::vm::ShapeFailure> {
+        delonix_vm::apply_shape(&self.0, name, plan, wait)
     }
     fn image_defaults(&self, reference: &str) -> Option<delonix_compute::ports::ImageDefaults> {
         delonix_vm::image_defaults(&self.0, reference)
@@ -331,7 +367,9 @@ pub fn message(vms: &dyn VmPort, vm: &delonix_compute::Vm) -> VirtualMachine {
             // Measuring the overlay's logical size needs `qemu-img info`, not
             // a `stat()` (the file is sparse) — not done in this pass; 0 here
             // means "not measured", the same meaning the proto gives create.
-            memory_bytes: (delonix_compute::vm_backend::mem_mib(&vm.memory) as i64) * 1024 * 1024,
+            memory_bytes: i64::try_from(delonix_compute::vm_backend::mem_mib(&vm.memory))
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1024 * 1024),
             disk_bytes: 0,
             // The network the VM is ON, as `vm describe` shows it: a libvirt
             // VM created without one sits in libvirt's `default`, and was

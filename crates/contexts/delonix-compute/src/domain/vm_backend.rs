@@ -919,6 +919,16 @@ pub trait VmBackend {
         Err(unsupported_disk_resize(self.id(), "disk resize"))
     }
 
+    /// The boot disk's size in bytes as the guest sees it (its virtual size,
+    /// not what it occupies), whatever the VM's power state. Read-only: it is
+    /// what lets a caller refuse a shrink BEFORE stopping a guest for it, where
+    /// [`VmBackend::resize_disk`] can only refuse once the VM is down.
+    ///
+    /// Default: unsupported (fail closed).
+    fn boot_disk_bytes(&self, _vmdir: &Path, _vm: &Vm) -> delonix_model::Result<u64> {
+        Err(unsupported_disk_resize(self.id(), "disk size read"))
+    }
+
     /// What the guest says about itself through its agent — OS, kernel,
     /// hostname, filesystems (`vm.guest-agent`), for `vm describe`.
     ///
@@ -1153,6 +1163,23 @@ fn unsupported_snapshot(backend: &str, op: &str) -> delonix_model::Error {
     ))
     .into()
 }
+
+/// The virtual size in bytes out of the first [`QCOW2_HEADER_LEN`] bytes of a
+/// qcow2 image; `None` when they are not a qcow2 header. Pure.
+///
+/// The header is read instead of asking `qemu-img info` because a running
+/// Cloud Hypervisor holds its overlay under a lock that refuses even
+/// `qemu-img -U`, and the size has to be readable while the guest runs.
+pub fn qcow2_header_virtual_size(header: &[u8]) -> Option<u64> {
+    if header.len() < QCOW2_HEADER_LEN || !header.starts_with(b"QFI\xfb") {
+        return None;
+    }
+    // Offset 24, big-endian u64: the `size` field, the same in versions 2 and 3.
+    Some(u64::from_be_bytes(header[24..32].try_into().ok()?))
+}
+
+/// How much of a qcow2 file [`qcow2_header_virtual_size`] needs.
+pub const QCOW2_HEADER_LEN: usize = 32;
 
 /// Fail-closed error for a backend that does not implement `vm.disk.resize`.
 fn unsupported_disk_resize(backend: &str, op: &str) -> delonix_model::Error {

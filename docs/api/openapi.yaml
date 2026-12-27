@@ -1209,6 +1209,45 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
+        patch:
+            tags:
+                - VirtualMachineService
+            description: |-
+                Changes the size of an existing VM: vCPUs, memory, boot disk. Only the paths in
+                 `update_mask` change. What the provider can add to the running guest is added live;
+                 anything else needs the guest to stop, and is refused with FAILED_PRECONDITION unless
+                 `allow_restart` is set — the caller never learns about a reboot afterwards.
+            operationId: VirtualMachineService_UpdateVirtualMachine
+            parameters:
+                - name: namespace
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: name
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/delonix.node.v1.UpdateVirtualMachineRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/delonix.node.v1.Operation'
+                default:
+                    description: An error, as an RFC 9457 problem document (ADR-0042 D2).
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
     /v1/namespaces/{namespace}/virtualmachines/{name}:pause:
         post:
             tags:
@@ -3678,6 +3717,35 @@ components:
             description: |-
                 A taint repels workloads that do not tolerate it. Advertised by the node and honoured
                  by the control-plane scheduler (the node does not enforce tolerations — ADR-0101 §3).
+        delonix.node.v1.UpdateVirtualMachineRequest:
+            type: object
+            properties:
+                namespace:
+                    type: string
+                name:
+                    type: string
+                spec:
+                    allOf:
+                        - $ref: '#/components/schemas/delonix.node.v1.VirtualMachineSpec'
+                    description: The new values. Only the fields named in `update_mask` are read.
+                update_mask:
+                    type: string
+                    description: |-
+                        Required; an empty mask is INVALID_ARGUMENT. Paths are relative to `VirtualMachine`:
+                         "spec.vcpus", "spec.memory_bytes" (rounded up to a MiB) and "spec.disk_bytes" (rounded
+                         up to a GiB; it only grows). Another field of the spec is UNIMPLEMENTED by name. A
+                         value the VM already has is not a change.
+                    format: field-mask
+                etag:
+                    type: string
+                    description: '`ResourceMeta.etag` as last read. Stale = FAILED_PRECONDITION, and nothing changes.'
+                allow_restart:
+                    type: boolean
+                    description: |-
+                        Lets the engine stop a RUNNING guest and start it again when the change cannot be made
+                         live. A stopped VM is changed without being started; a paused one is refused.
+                request_id:
+                    type: string
         delonix.node.v1.VirtualMachine:
             type: object
             properties:

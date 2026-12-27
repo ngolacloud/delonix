@@ -1014,6 +1014,13 @@ impl VmBackend for CloudHypervisorBackend {
         Ok(())
     }
 
+    /// The overlay's own header, readable while the vmm holds the file.
+    fn boot_disk_bytes(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<u64> {
+        Ok(delonix_compute::vm::qcow2_virtual_size_of(&ch_overlay(
+            vmdir, vm,
+        ))?)
+    }
+
     /// `vm resize --disk-size` (`vm.disk.resize`): grows the overlay
     /// (`ch_overlay`, the same path `boot`/`snapshots` already read). The
     /// vmm holds a RUNNING VM's qcow2 exclusively — the same fact that
