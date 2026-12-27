@@ -9347,6 +9347,28 @@ check "get de Kind inexistente"   4 "$BIN" get bananas
 check "delete sem nome recusa"    1 "$BIN" delete pods
 
 ########################################
+section "a restarted container answers its peers at once"
+########################################
+# Measured 2026-12-27 on v0.2.1: it came back with the same address and another
+# MAC, and a peer that was talking to it could not reach it for 12 to 25 s.
+RM="rm-$PFX"; RMA="rma-$PFX"; RMB="rmb-$PFX"
+if check_then "restart: the network is created" ok "$BIN" network create "$RM" \
+   && check_then "restart: the peer starts" ok \
+        "$BIN" container run -d --name "$RMA" --net "$RM" "$IMG" sleep 900 \
+   && check_then "restart: the one to restart starts" ok \
+        "$BIN" container run -d --name "$RMB" --net "$RM" "$IMG" sleep 900; then
+  RMIP=$(ip_of "$RMB")
+  check "restart: the peer reaches it, and so knows its MAC" ok \
+    "$BIN" container exec "$RMA" ping -c1 -W1 "$RMIP"
+  check "restart: container restart" ok "$BIN" container restart "$RMB"
+  check "restart: it kept its address" ok test "$(ip_of "$RMB")" = "$RMIP"
+  check "restart: the very next packet arrives" ok \
+    "$BIN" container exec "$RMA" ping -c1 -W1 "$RMIP"
+fi
+for c in "$RMA" "$RMB"; do e2e_rm "$c"; done
+e2e_net_rm "$RM"
+
+########################################
 section "delete networkpolicies — um DELETE que reporta sucesso tem de apagar"
 ########################################
 # Medido 2026-10-06 contra o motor publicado: com um `deny` em vigor,
