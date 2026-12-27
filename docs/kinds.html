@@ -3156,8 +3156,8 @@ spec:
 
 # ── 2. secretRef — BYO certificate from a kind: Secret ───────────────────────
 ---
-# PEM pair under tls_crt / tls_key (tls.crt / tls.key also work). Replace the
-# placeholders with a real pair before serving real traffic.
+# PEM pair under tls_crt / tls_key. Put a real pair here, then uncomment
+# `secretName` below: a pair the proxy cannot load is refused at apply.
 apiVersion: core.delonix.io/v1beta1
 kind: Secret
 metadata:
@@ -3180,7 +3180,7 @@ spec:
     - { port: 443, tls: true }       # terminate TLS on this port
   tls:                               # a LIST in k8s; this engine serves a single certificate (no SNI)
     - hosts: [shop.example.ao]       # accepted but NOT applied (no SNI)
-      secretName: shop-tls           # kind: Secret with tls_crt/tls_key; omit = self-signed
+      # secretName: shop-tls         # the Secret above; omitted = self-signed
   rules:
     - host: shop.example.ao          # Host header to match; omit = any host
       http:

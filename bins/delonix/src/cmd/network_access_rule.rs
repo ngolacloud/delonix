@@ -282,6 +282,28 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
     })
 }
 
+/// One rule as the reconciler compares it. The target is the name the policy was
+/// DECLARED under: a pod's rules live on its head member, and reporting that
+/// member's name (`web-app` for `web`) read as drift on every plan and made the
+/// second apply ask for a `--replace`.
+fn rule_fields(
+    c: &delonix_compute::Container,
+    r: &FwRule,
+) -> std::collections::BTreeMap<String, String> {
+    let direction = if r.dir == "in" { "ingress" } else { "egress" };
+    [
+        ("target", super::firewall::governed_name(c)),
+        ("direction", direction.to_string()),
+        ("action", r.action.clone()),
+        ("proto", r.proto.clone()),
+        ("port", r.port.clone()),
+        ("from", r.src.clone()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
+
 /// What is on the machine, for the reconciler. No record of its own — a
 /// rule lives on whichever container's `ContainerFw` carries it, tagged by
 /// `origin`. **Scans every container, not just the current manifest's
@@ -298,16 +320,7 @@ pub(crate) fn actual(_docs: &[ManifestDoc]) -> Result<Vec<super::reconcile::Actu
         let Some(fw) = &c.firewall else { continue };
         for r in &fw.rules {
             let Some(origin) = &r.origin else { continue };
-            let mut f = std::collections::BTreeMap::new();
-            f.insert("target".into(), c.name.clone());
-            f.insert(
-                "direction".into(),
-                if r.dir == "in" { "ingress" } else { "egress" }.into(),
-            );
-            f.insert("action".into(), r.action.clone());
-            f.insert("proto".into(), r.proto.clone());
-            f.insert("port".into(), r.port.clone());
-            f.insert("from".into(), r.src.clone());
+            let f = rule_fields(&c, r);
             out.push(super::reconcile::Actual {
                 kind: k::NETWORK_ACCESS_RULE.into(),
                 name: origin.clone(),
@@ -447,5 +460,26 @@ mod tests {
         assert_eq!(resolve_dir(&d, "ingress").unwrap(), "in");
         assert_eq!(resolve_dir(&d, "egress").unwrap(), "out");
         assert!(resolve_dir(&d, "sideways").is_err());
+    }
+
+    /// A rule on a Pod lives on its head member. Read back under that member's name,
+    /// the plan never matched the manifest again.
+    #[test]
+    fn a_rule_on_a_pod_reads_back_under_the_pods_name() {
+        let mut c = delonix_compute::Container::new(
+            "id".into(),
+            "web-app".into(),
+            "alpine".into(),
+            Vec::new(),
+            "max".into(),
+        );
+        let r = FwRule {
+            dir: "in".into(),
+            port: "80".into(),
+            ..Default::default()
+        };
+        assert_eq!(rule_fields(&c, &r)["target"], "web-app");
+        c.pod = Some("pod-web".into());
+        assert_eq!(rule_fields(&c, &r)["target"], "web");
     }
 }

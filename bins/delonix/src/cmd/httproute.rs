@@ -1093,11 +1093,18 @@ fn tls_from_secret(name: &str) -> Result<TlsMaterial> {
             &[("name", name)],
         ))
     })?;
-    Ok(TlsMaterial {
+    let tls = TlsMaterial {
         cert_pem: cert,
         key_pem: key,
         mode: "secretRef".into(),
-    })
+    };
+    ingress_proxy::check_tls(&tls).map_err(|e| {
+        Error::Invalid(super::po::tf(
+            "Secret '{name}': the proxy cannot serve TLS with this pair — {why}",
+            &[("name", name), ("why", &e.to_string())],
+        ))
+    })?;
+    Ok(tls)
 }
 
 /// Resolves ALL the manifest's HTTPRoutes into a single `ProxyConfig` (one proxy
@@ -1701,12 +1708,35 @@ fn desired_published_hosts(spec: &HttpRouteSpec) -> String {
     v.join(",")
 }
 
-/// The `tls.mode` a document declares, defaulted the way the apply defaults it.
-fn spec_tls_mode(doc: &ManifestDoc) -> String {
-    spec_of_either(doc)
-        .ok()
-        .and_then(|s| s.tls.and_then(|t| t.mode))
-        .unwrap_or_else(|| "selfSigned".to_string())
+/// The `tls.mode` a document asks for, defaulted the way the apply defaults it, and
+/// empty when none of its listeners terminates TLS.
+fn declared_tls(spec: &HttpRouteSpec) -> String {
+    match &spec.tls {
+        Some(t) if effective_entrypoints(spec).iter().any(|e| e.tls) => {
+            t.mode.clone().unwrap_or_else(|| "selfSigned".to_string())
+        }
+        _ => String::new(),
+    }
+}
+
+/// The TLS mode the proxy serves `name` with — empty when no TLS listener is its own.
+///
+/// The proxy holds ONE certificate for every document. Reporting it for all of them
+/// made a document with no `tls` read as `secretRef` because a neighbour had one:
+/// drift on every plan, for a file nobody touched.
+fn served_tls(cfg: &ProxyConfig, name: &str, declared: Option<&HttpRouteSpec>) -> String {
+    let mine = if cfg.listeners.iter().any(|l| !l.sources.is_empty()) {
+        cfg.listeners
+            .iter()
+            .any(|l| l.tls && l.sources.iter().any(|s| s == name))
+    } else {
+        // Written before a listener recorded who asked for it: the manifest decides.
+        declared.is_none_or(|s| !declared_tls(s).is_empty())
+    };
+    match &cfg.tls {
+        Some(t) if mine => t.mode.clone(),
+        _ => String::new(),
+    }
 }
 
 /// The spec a document contributes, whichever grammar it is written in.
@@ -1759,13 +1789,7 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
         .collect();
     eps.sort();
     f.insert("entrypoints".into(), eps.join(","));
-    f.insert(
-        "tls".into(),
-        match &spec.tls {
-            Some(_) => spec_tls_mode(doc),
-            None => String::new(),
-        },
-    );
+    f.insert("tls".into(), declared_tls(&spec));
     f.insert("rules".into(), route_keys(&spec));
     f.insert("hosts".into(), desired_published_hosts(&spec));
     f.insert("pool".into(), spec.pool.clone().unwrap_or_default());
@@ -1871,14 +1895,12 @@ pub(crate) fn actual(docs: &[ManifestDoc]) -> Result<Vec<super::reconcile::Actua
         eps.sort();
         f.insert("entrypoints".into(), eps.join(","));
         // The mode the material was BUILT with, recorded alongside it. It used
-        // to report `spec_tls_mode(doc)` — the DESIRED value — so switching
+        // to report the document's own mode — the DESIRED value — so switching
         // `selfSigned` → `secretRef` on a route that already had TLS produced no
         // diff at all, and the plan said «no changes» about a certificate that
         // was about to be replaced.
-        f.insert(
-            "tls".into(),
-            cfg.tls.as_ref().map(|t| t.mode.clone()).unwrap_or_default(),
-        );
+        let declared = doc.and_then(|d| spec_of_either(d).ok());
+        f.insert("tls".into(), served_tls(cfg, name, declared.as_ref()));
         // The stored backend is `ip:port`; the manifest names a service. Map it
         // back through the same container→IP table the apply resolved with, so
         // the two sides speak the same language.
@@ -2004,6 +2026,9 @@ pub(crate) fn remove_for_prune(name: &str) -> Result<()> {
             l.sources.retain(|s| s != name);
             !l.sources.is_empty()
         });
+        if !cfg.listeners.iter().any(|l| l.tls) {
+            cfg.tls = None;
+        }
         if cfg.routes.is_empty() {
             ingress_proxy::clear_manual(w)?;
         } else {
@@ -2480,6 +2505,28 @@ mod tests {
             stamps: Vec::new(),
             bind: None,
         }
+    }
+
+    /// One certificate serves every document, so it must not be reported for one that
+    /// asked for no TLS: that document drifted on every plan.
+    #[test]
+    fn the_shared_certificate_is_only_reported_for_who_asked_for_tls() {
+        let mut cfg = cfg_of("shop", 443, None);
+        cfg.listeners[0].tls = true;
+        cfg.listeners
+            .push(cfg_of("status", 80, None).listeners.remove(0));
+        cfg.tls = Some(TlsMaterial {
+            cert_pem: String::new(),
+            key_pem: String::new(),
+            mode: "secretRef".into(),
+        });
+        assert_eq!(served_tls(&cfg, "shop", None), "secretRef");
+        assert_eq!(served_tls(&cfg, "status", None), "");
+        // A config from before listeners recorded who asked: the manifest decides.
+        cfg.listeners.iter_mut().for_each(|l| l.sources.clear());
+        let plain = parse("rules: [{ paths: [{ backend: { service: a, port: 80 } }] }]").unwrap();
+        assert_eq!(declared_tls(&plain), "");
+        assert_eq!(served_tls(&cfg, "status", Some(&plain)), "");
     }
 
     /// Nothing was running, so `rm` removed a config and stopped nothing. The arm
@@ -3061,7 +3108,7 @@ rules:
     /// **The TLS `actual` copied the DESIRED.**
     ///
     /// The config stores the material (cert+key) and a cert does not say where it
-    /// came from, so the real side reported `spec_tls_mode(doc)` — the requested
+    /// came from, so the real side reported the document's own mode — the requested
     /// value. Result: swapping `selfSigned` for `secretRef` on a route that
     /// already had TLS produced no difference at all, and the plan said «no
     /// changes» about a certificate that was about to be replaced. A field that
