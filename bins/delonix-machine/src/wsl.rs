@@ -597,23 +597,37 @@ mod tests {
         assert!(s.contains("uidmap") && s.contains("slirp4netns"));
     }
 
+    /// A child another test forks while the file is being written holds it open for
+    /// writing until its own `exec`, and until then Linux refuses to run it
+    /// (`ETXTBSY`). Seen in CI, as an exit code of 1 where 69 was expected.
+    #[cfg(unix)]
+    fn wait_until_executable(script: &Path) {
+        for _ in 0..200 {
+            match Command::new(script).arg("--list").output() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => return,
+            }
+        }
+        panic!("{} is still busy after 2 s", script.display());
+    }
+
     /// Measured on a Windows 11 without WSL: 394 MB were downloaded first.
     #[cfg(unix)]
     #[test]
     fn init_without_wsl_is_refused_before_anything_is_downloaded() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let wsl = dir.path().join("wsl");
-        std::fs::write(&wsl, "#!/bin/sh\necho WSL is not installed\nexit 1\n").unwrap();
-        std::fs::set_permissions(&wsl, std::fs::Permissions::from_mode(0o755)).unwrap();
         let root = dir.path().join("state");
+        // `false` answers like a `wsl.exe` with nothing behind it, and is not a
+        // file this test has just written (see `wait_until_executable`).
         let h = Host {
-            wsl: Wsl::at(&wsl),
+            wsl: Wsl::at("false"),
             root: root.clone(),
         };
         let e = h.init("t", "delonix", true, Amd64::Off).unwrap_err();
         assert_eq!(exit_code_for(&e), 69);
-        assert!(e.to_string().contains("not installed"), "{e}");
+        assert!(e.to_string().contains("asking WSL for its version"), "{e}");
         assert!(!root.exists(), "something was written before the refusal");
     }
 
@@ -638,6 +652,7 @@ mod tests {
         );
         std::fs::write(at("wsl"), script).unwrap();
         std::fs::set_permissions(at("wsl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&at("wsl"));
         let h = Host {
             wsl: Wsl::at(at("wsl")),
             root: dir.path().into(),
@@ -682,7 +697,6 @@ mod tests {
         let steps: Vec<&str> = [
             "useradd",
             "--terminate delonix-t",
-            "infinity",
             "install.sh",
             "exit-7",
             "--exec sync",
@@ -697,7 +711,11 @@ mod tests {
                 .find(s)
                 .unwrap_or_else(|| panic!("{s} is out of order in:\n{said}"));
         }
-        assert_eq!(steps.len(), 7, "{said}");
+        assert_eq!(steps.len(), 6, "{said}");
+        // The held session runs beside the rest, so all it owes is to start after
+        // the restart: before it, the restart would have ended it.
+        let first = |s: &str| said.find(s).unwrap_or_else(|| panic!("no {s} in:\n{said}"));
+        assert!(first("--terminate delonix-t") < first("infinity"), "{said}");
         // Never the operator's own distribution.
         assert!(!said.contains("Ubuntu"), "{said}");
     }
