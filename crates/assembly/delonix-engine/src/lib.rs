@@ -671,6 +671,25 @@ impl VmService<'_> {
         delonix_vm::delete_snapshot(self.engine.root(), name, snap)
     }
 
+    /// Decides how a change of size would be made, changing nothing (ADR-0152).
+    pub fn plan_shape(
+        &self,
+        name: &str,
+        change: &delonix_vm::ShapeChange,
+    ) -> Result<delonix_vm::ShapePlan> {
+        delonix_vm::plan_shape(self.engine.root(), name, change)
+    }
+
+    /// Makes a planned change of size (ADR-0152).
+    pub fn apply_shape(
+        &self,
+        name: &str,
+        plan: &delonix_vm::ShapePlan,
+        wait: std::time::Duration,
+    ) -> std::result::Result<delonix_vm::ShapeOutcome, delonix_vm::ShapeFailure> {
+        delonix_vm::apply_shape(self.engine.root(), name, plan, wait)
+    }
+
     /// Create a VM from a resolved [`VmConfig`]; returns its first observed
     /// state. The boot-progress callback is not surfaced on this port — the
     /// node API's own `wait_until_reachable` poll stands in for a live UI.

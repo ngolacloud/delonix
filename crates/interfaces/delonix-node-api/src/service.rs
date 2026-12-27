@@ -59,7 +59,8 @@ use crate::proto::v1::{
     ContainerStats, CreateContainerRequest, DeleteContainerRequest, ExecRequest, ExecResponse,
     GetContainerRequest, KillContainerRequest, ListContainersRequest, ListContainersResponse,
     LogChunk, LogsRequest, StartContainerRequest, StatsRequest, StopContainerRequest,
-    UpdateContainerRequest, WaitContainerRequest, WaitContainerResponse,
+    UpdateContainerRequest, UpdateVirtualMachineRequest, WaitContainerRequest,
+    WaitContainerResponse,
 };
 use crate::proto::v1::{
     CreatePodRequest, DeletePodRequest, GetPodRequest, ListPodsRequest, ListPodsResponse, Pod,
@@ -1139,6 +1140,19 @@ impl VirtualMachineService for NodeApi {
         .map(Response::new)
     }
 
+    async fn update_virtual_machine(
+        &self,
+        req: Request<UpdateVirtualMachineRequest>,
+    ) -> Result<Response<Operation>, Status> {
+        let req = req.into_inner();
+        let vms = Arc::clone(&self.vms);
+        blocking("virtual machine update", move || {
+            crate::vm_update::update_in(&node::state_root(), &*vms, &req)
+        })
+        .await?
+        .map(Response::new)
+    }
+
     async fn pause_virtual_machine(
         &self,
         req: Request<PauseVirtualMachineRequest>,
@@ -1146,7 +1160,7 @@ impl VirtualMachineService for NodeApi {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
         blocking("virtual machine pause", move || {
-            crate::vm_ops::pause_in(&*vms, &req)
+            crate::vm_ops::pause_in(&node::state_root(), &*vms, &req)
         })
         .await?
         .map(Response::new)
@@ -1159,7 +1173,7 @@ impl VirtualMachineService for NodeApi {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
         blocking("virtual machine resume", move || {
-            crate::vm_ops::resume_in(&*vms, &req)
+            crate::vm_ops::resume_in(&node::state_root(), &*vms, &req)
         })
         .await?
         .map(Response::new)
@@ -1583,6 +1597,24 @@ impl crate::vms::VmPort for NoVms {
             "no VM engine is composed on this server (serve with an engine-backed port)".into(),
         ))
     }
+    fn plan_shape(
+        &self,
+        name: &str,
+        _change: &delonix_compute::vm::ShapeChange,
+    ) -> Result<delonix_compute::vm::ShapePlan, delonix_model::Error> {
+        Err(delonix_model::Error::VmNotFound(name.to_string()))
+    }
+    fn apply_shape(
+        &self,
+        name: &str,
+        _plan: &delonix_compute::vm::ShapePlan,
+        _wait: std::time::Duration,
+    ) -> Result<delonix_compute::vm::ShapeOutcome, delonix_compute::vm::ShapeFailure> {
+        Err(delonix_compute::vm::ShapeFailure {
+            error: delonix_compute::vm_error::Error::VmNotFound(name.to_string()),
+            left: "nothing was changed".into(),
+        })
+    }
     fn image_defaults(&self, _reference: &str) -> Option<delonix_compute::ports::ImageDefaults> {
         None
     }
@@ -1797,6 +1829,7 @@ const MUTATIONS: &[&str] = &[
     "DeleteVirtualMachine",
     "StartVirtualMachine",
     "StopVirtualMachine",
+    "UpdateVirtualMachine",
     "CreateSnapshot",
     "RestoreSnapshot",
     "DeleteSnapshot",

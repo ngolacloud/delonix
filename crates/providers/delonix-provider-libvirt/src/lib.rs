@@ -1429,6 +1429,43 @@ fn libvirt_domstate_is_alive(s: &str) -> bool {
     s == "running" || s == "paused"
 }
 
+/// Refuses a cold resize unless libvirt itself says the domain is down.
+///
+/// `is_running` answers `false` for a libvirt that did not answer at all, and
+/// the record takes that as «stopped». For a resize that is a guest reported
+/// with a size it does not have, so here a failed query is an error.
+fn prove_domain_is_down(vm: &Vm) -> delonix_model::Result<()> {
+    let uri = libvirt_uri_for(Some(vm.tap.as_str()));
+    match domain_is_down(&quiet("virsh", &["-c", uri, "domstate", "--", &vm.name])) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Error::ResizeNeedsStopped(format!(
+            "VM '{}' is running: stop it first (`delonix vm stop {}`)",
+            vm.name, vm.name
+        ))
+        .into()),
+        Err(message) => Err(Error::Command {
+            context: "virsh domstate",
+            message,
+        }
+        .into()),
+    }
+}
+
+/// `domstate`'s answer: down (`stop` undefines the domain, so «no such domain»
+/// is down too), alive, or — `Err` — unknown. Pure.
+///
+/// Only `shut off` is down. This is not [`libvirt_domstate_is_alive`]: a domain
+/// «in shutdown» is on its way out and still holds the disk about to be grown.
+fn domain_is_down(
+    answer: &std::result::Result<String, String>,
+) -> std::result::Result<bool, String> {
+    match answer {
+        Ok(state) => Ok(state == "shut off"),
+        Err(e) if e.contains("failed to get domain") || e.contains("Domain not found") => Ok(true),
+        Err(e) => Err(e.clone()),
+    }
+}
+
 /// `virsh dominfo`'s `Managed save:` line. `None` when there is none to read. Pure.
 fn has_managed_save(dominfo: &str) -> Option<bool> {
     let v = dominfo
@@ -4687,11 +4724,19 @@ impl VmBackend for LibvirtBackend {
     fn resize_cold(
         &self,
         _vmdir: &Path,
-        _vm: &Vm,
+        vm: &Vm,
         _vcpus: u32,
         _memory_mib: u64,
     ) -> delonix_model::Result<()> {
-        Ok(())
+        prove_domain_is_down(vm)
+    }
+
+    /// The header of the overlay [`VmBackend::resize_disk`] grows, readable
+    /// while QEMU holds the file.
+    fn boot_disk_bytes(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<u64> {
+        Ok(delonix_compute::vm::qcow2_virtual_size_of(
+            &vmdir.join(format!("{}.qcow2", vm.name)),
+        )?)
     }
 
     /// `vm resize --disk-size` (`vm.disk.resize`): grows the overlay
@@ -4703,13 +4748,7 @@ impl VmBackend for LibvirtBackend {
     /// something else started the domain would otherwise let `qemu-img
     /// resize` run against a disk QEMU holds open.
     fn resize_disk(&self, vmdir: &Path, vm: &Vm, new_bytes: u64) -> delonix_model::Result<()> {
-        if self.is_running(vm) {
-            return Err(Error::ResizeNeedsStopped(format!(
-                "VM '{}' is running: stop it first (`delonix vm stop {}`)",
-                vm.name, vm.name
-            ))
-            .into());
-        }
+        prove_domain_is_down(vm)?;
         let overlay = vmdir.join(format!("{}.qcow2", vm.name));
         let current = qcow2_virtual_size(&overlay)?;
         if new_bytes <= current {
@@ -5727,6 +5766,21 @@ mod tests {
         let x = libvirt_interface_xml(&cfg, "52:54:00:aa:bb:cc");
         assert!(x.contains("<source network='k8s-net'/>"), "{x}");
         assert!(!x.contains("network='default'"), "{x}");
+    }
+
+    #[test]
+    fn a_libvirt_that_does_not_answer_is_not_a_stopped_domain() {
+        let is_down = |r: std::result::Result<&str, &str>| {
+            super::domain_is_down(&r.map(str::to_string).map_err(str::to_string))
+        };
+        assert_eq!(is_down(Ok("shut off")), Ok(true));
+        // QEMU still holds the disk in every state but «shut off».
+        for alive in ["running", "paused", "in shutdown", "pmsuspended", "crashed"] {
+            assert_eq!(is_down(Ok(alive)), Ok(false), "{alive}");
+        }
+        assert_eq!(is_down(Err("failed to get domain 'web'")), Ok(true));
+        assert!(is_down(Err("failed to connect to the hypervisor")).is_err());
+        assert!(is_down(Err("virsh: No such file or directory (os error 2)")).is_err());
     }
 
     /// REGRESSION: every tool whose OUTPUT this crate parses runs with a

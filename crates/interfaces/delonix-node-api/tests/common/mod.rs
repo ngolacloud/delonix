@@ -769,6 +769,21 @@ impl VmPort for AdapterVms {
             .map(|_| ())
             .map_err(Into::into)
     }
+    fn plan_shape(
+        &self,
+        name: &str,
+        change: &delonix_compute::vm::ShapeChange,
+    ) -> Result<delonix_compute::vm::ShapePlan, delonix_model::Error> {
+        delonix_vm::plan_shape(&self.0, name, change).map_err(Into::into)
+    }
+    fn apply_shape(
+        &self,
+        name: &str,
+        plan: &delonix_compute::vm::ShapePlan,
+        wait: std::time::Duration,
+    ) -> Result<delonix_compute::vm::ShapeOutcome, delonix_compute::vm::ShapeFailure> {
+        delonix_vm::apply_shape(&self.0, name, plan, wait)
+    }
     fn image_defaults(&self, reference: &str) -> Option<delonix_compute::ports::ImageDefaults> {
         delonix_vm::image_defaults(&self.0, reference)
     }
