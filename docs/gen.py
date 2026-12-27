@@ -947,7 +947,7 @@ registados no store — o <code>create</code> AVISA alto que a rede não foi rea
                  'delonix network node key')]},
             "create": {"examples": [
                 ("Rede bridge para um grupo de serviços", "delonix network create backend"),
-                ("Overlay cifrado entre nós (VXLAN + WireGuard)", "delonix network create mesh --driver overlay --vni 42 --peer 10.0.0.2"),
+                ("Overlay cifrado entre nós (VXLAN + WireGuard)", "delonix network create mesh --driver overlay --vni 42 --subnet 10.201.0.0/16 --node-range 10.201.0.0/18 --wg-ip 10.42.0.1 --peer '10.0.0.2=PUBKEY=10.42.0.2'"),
             ]},
             "connect": {"examples": [
                 ("Multi-home a quente de um container a correr", "delonix network connect backend web"),

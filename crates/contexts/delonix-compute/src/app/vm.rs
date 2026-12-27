@@ -312,6 +312,28 @@ where
             refuse_undeclared_network(self.network, &cfg.network)?;
         }
 
+        // A network shared with other nodes lives on our dataplane only. Another
+        // backend would put the VM on a local network of the same name.
+        let id = scoped_vm_name(&ns, &cfg.name);
+        if let Some(net) = self
+            .network
+            .filter(|_| !own_storage && names_a_declared_network(&cfg.network))
+        {
+            if !self
+                .backends
+                .declares(backend.id(), Capability::VmNamespaceIsolation)
+                && net.guest_mac(&id, &cfg.network, false)?.is_some()
+            {
+                net.forget(&id);
+                return Err(Error::UnsupportedByBackend(format!(
+                    "network '{}' is shared with other nodes, and a VM of the '{}' backend cannot \
+                     be on it — use `--backend cloud-hypervisor`",
+                    cfg.network,
+                    backend.id()
+                )));
+            }
+        }
+
         // A create of a NEW VM that fails takes back what it wrote: with no
         // record, nothing else ever will — `vm ls` does not list the leftovers
         // and `rm` answers «no such VM» and keeps them (it deletes nothing it
@@ -338,6 +360,9 @@ where
         let undo = |overlay: &Path| {
             if !fresh {
                 return;
+            }
+            if let Some(net) = self.network {
+                net.forget(&id);
             }
             // Only when WE made it. With `manages_own_storage`, `overlay` IS
             // `cfg.disk` verbatim — the name the caller wrote for something on
@@ -682,6 +707,9 @@ where
         }
         on(DestroyStage::Record);
         st.remove(name).map_err(Error::from)?;
+        if let Some(net) = self.network {
+            net.forget(&scoped_vm_name(self.namespace, name));
+        }
         // The store's per-record lock file (`.<name>.lock`) is the last trace: it
         // outlived every destroy, so «removes everything» was not quite true.
         // Nothing holds it once the record is gone.
@@ -3010,6 +3038,106 @@ mod tests {
         fn join_argv(&self) -> Option<Vec<String>> {
             None
         }
+    }
+
+    /// `lab-net` shared with other nodes: it gives the MAC, and remembers which
+    /// VMs gave it back.
+    #[derive(Default)]
+    struct SharedNet(std::sync::Mutex<Vec<String>>);
+
+    impl VmNetwork for SharedNet {
+        fn ensure_network(&self, _name: &str) -> delonix_model::Result<()> {
+            Ok(())
+        }
+        fn is_declared(&self, _name: &str) -> delonix_model::Result<bool> {
+            Ok(true)
+        }
+        fn attach_tap(
+            &self,
+            _vm: &str,
+            _network: &str,
+            _mac: &str,
+            _namespace: &str,
+            _grant: &crate::ports::TapSourceGrant,
+        ) -> delonix_model::Result<String> {
+            Ok("tap0".into())
+        }
+        fn guest_mac(
+            &self,
+            _vm: &str,
+            _network: &str,
+            _extra: bool,
+        ) -> delonix_model::Result<Option<String>> {
+            Ok(Some("52:55:0a:c9:40:07".into()))
+        }
+        fn forget(&self, vm: &str) {
+            self.0.lock().unwrap().push(vm.into());
+        }
+        fn lease_ip(&self, _network: &str, _mac: &str) -> Option<String> {
+            None
+        }
+        fn detach_tap(&self, _vm: &str, _lease: Option<&str>) {}
+        fn join_argv(&self) -> Option<Vec<String>> {
+            None
+        }
+    }
+
+    /// ADR-0154 D4: the address a shared network leased is given back by a
+    /// refusal, by a create that fails and by an `rm`, and by nothing else.
+    #[test]
+    fn a_leased_address_goes_back_only_when_the_vm_is_gone() {
+        let on_lab = VmConfig {
+            network: "lab-net".into(),
+            ..cfg("web")
+        };
+        let run = |seen: Rc<Seen>, act: &dyn Fn(&dyn Fn() -> Result<Vm>, &dyn Fn(bool))| {
+            let root = tempfile::tempdir().unwrap();
+            let net = SharedNet::default();
+            let e = VmEngine {
+                network: Some(&net),
+                ..engine(root.path(), seen)
+            };
+            act(&|| e.create(&on_lab), &|rm| match rm {
+                true => e.remove("web").unwrap(),
+                false => e.stop("web").unwrap(),
+            });
+            net.0.into_inner().unwrap()
+        };
+        let sdn = || RefCell::new(vec![Capability::VmNamespaceIsolation]);
+
+        // A backend that is not on the shared dataplane.
+        let elsewhere = Rc::new(Seen::default());
+        let gone = run(elsewhere.clone(), &|create, _| {
+            let err = create().unwrap_err().to_string();
+            assert!(err.contains("shared with other nodes"), "{err}");
+        });
+        assert_eq!(gone, ["web"]);
+        assert!(calls(&elsewhere).is_empty(), "{:?}", calls(&elsewhere));
+
+        let failing = Rc::new(Seen {
+            declared: sdn(),
+            fail_boot: true,
+            ..Seen::default()
+        });
+        let gone = run(failing, &|create, _| assert!(create().is_err()));
+        assert_eq!(gone, ["web"]);
+
+        let good = || {
+            Rc::new(Seen {
+                declared: sdn(),
+                ..Seen::default()
+            })
+        };
+        let gone = run(good(), &|create, end| {
+            create().unwrap();
+            end(false);
+        });
+        assert!(gone.is_empty(), "a stop keeps the address: {gone:?}");
+        let gone = run(good(), &|create, end| {
+            create().unwrap();
+            end(true);
+        });
+        assert_eq!(gone, ["web"]);
     }
 
     /// A network nobody declared is refused as «not found» (exit 4), naming

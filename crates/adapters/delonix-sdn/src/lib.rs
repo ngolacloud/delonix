@@ -34,8 +34,8 @@ use std::process::{Command, Stdio};
 // callers: no call site in this crate had to change.
 pub(crate) use delonix_net_rules::fnv32;
 pub use delonix_net_rules::{
-    bridge_name, derive_ip_in, derive_ula_in, in_vm_dhcp_pool, matches_labels, parse_overlay_peer,
-    valid_ip_in_subnet, vm_dhcp_lease_ip, vm_dhcp_pool, Cidr,
+    bridge_name, derive_ip_in, derive_ula_in, in_vm_dhcp_pool, mac_of_ip, matches_labels,
+    parse_overlay_peer, valid_ip_in_subnet, vm_dhcp_lease_ip, vm_dhcp_pool, Cidr,
 };
 
 pub mod bpf;
@@ -989,6 +989,9 @@ pub struct Network {
     /// record from before (backfilled by `net netns up`) and on a LAN network,
     /// whose IPv6 is not the engine's.
     pub subnet6: Option<String>,
+    /// The parts of the subnet THIS node hands out (ADR-0154 D3), on an overlay
+    /// shared with other nodes. Empty: all of it. Persisted as `noderanges=`.
+    pub node_ranges: Vec<String>,
 }
 
 /// `bridge` driver (the default case of a user network/`delonix0`).
@@ -1042,6 +1045,7 @@ impl Network {
             labels: std::collections::BTreeMap::new(),
             annotations: std::collections::BTreeMap::new(),
             subnet6: None,
+            node_ranges: Vec::new(),
         }
     }
 
@@ -1069,6 +1073,7 @@ impl Network {
             labels: std::collections::BTreeMap::new(),
             annotations: std::collections::BTreeMap::new(),
             subnet6: None,
+            node_ranges: Vec::new(),
         }
     }
 
@@ -1092,6 +1097,7 @@ impl Network {
             labels: std::collections::BTreeMap::new(),
             annotations: std::collections::BTreeMap::new(),
             subnet6: None,
+            node_ranges: Vec::new(),
         }
     }
 
@@ -1131,6 +1137,7 @@ impl Network {
             labels: std::collections::BTreeMap::new(),
             annotations: std::collections::BTreeMap::new(),
             subnet6: None,
+            node_ranges: Vec::new(),
         }
     }
 
@@ -1385,7 +1392,13 @@ impl NetworkStore {
                     .get("wgip")
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
-                Network::overlay_with_base(name, base, vni, peers, wg_ip)
+                let mut n = Network::overlay_with_base(name, base, vni, peers, wg_ip);
+                n.node_ranges = kv
+                    .get("noderanges")
+                    .map(|r| r.split(',').map(str::trim).filter(|r| !r.is_empty()))
+                    .map(|r| r.map(String::from).collect())
+                    .unwrap_or_default();
+                n
             }
             _ => {
                 let base: u8 = kv.get("base").and_then(|b| b.parse().ok()).ok_or_else(|| {
@@ -2118,29 +2131,27 @@ impl NetworkStore {
     }
 
     /// Re-persists replacing ONLY the `peers=` line (preserves base/vni/wgip).
-    ///
-    /// Extracted because add and remove both write it: two writers of the same
-    /// line is how the two versions come to disagree — the discipline the
-    /// `set_metadata` line-by-line rewrite already follows for the same reason.
     fn rewrite_peers_line(&self, name: &str, peers: &[String]) -> Result<Network> {
+        self.rewrite_line(name, "peers", &peers.join(","))
+    }
+
+    /// Records the parts of the subnet this node hands out. The caller has
+    /// checked them ([`crate::overlay::check_ranges`]).
+    pub(crate) fn set_node_ranges(&self, name: &str, ranges: &[String]) -> Result<Network> {
+        self.rewrite_line(name, "noderanges", &ranges.join(","))
+    }
+
+    /// Replaces the one line `key=`, or adds it. One writer for every such line,
+    /// the same line-by-line discipline as `set_metadata`.
+    fn rewrite_line(&self, name: &str, key: &str, value: &str) -> Result<Network> {
         let raw = std::fs::read_to_string(self.path(name)).map_err(|e| Error::Command {
             context: "read overlay",
             message: e.to_string(),
         })?;
-        let new_line = format!("peers={}", peers.join(","));
-        let mut out: Vec<String> = raw
-            .lines()
-            .map(|l| {
-                if l.starts_with("peers=") {
-                    new_line.clone()
-                } else {
-                    l.to_string()
-                }
-            })
-            .collect();
-        if !out.iter().any(|l| l.starts_with("peers=")) {
-            out.push(new_line);
-        }
+        let head = format!("{key}=");
+        let mut out: Vec<&str> = raw.lines().filter(|l| !l.starts_with(&head)).collect();
+        let line = format!("{head}{value}");
+        out.push(&line);
         delonix_state::write_atomic(&self.path(name), (out.join("\n") + "\n").as_bytes())?;
         self.get(name)
     }

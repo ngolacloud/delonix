@@ -16,6 +16,7 @@ use delonix_compute::capability::{
     ProviderReport,
 };
 use delonix_compute::cgroup_leaf::{leaf_dir_name, LeafLimits, ProcessLeaf};
+use delonix_compute::ports::extra_nic_owner;
 use delonix_compute::vm::{console_socket, serial_log_path, vm_namespace_of};
 use delonix_compute::vm_backend::{
     mem_mib, names_a_declared_network, BackendRegistration, Boot, ConsoleEndpoint, CreateStage,
@@ -849,7 +850,7 @@ fn boot_on_network(
     // one MAC (ADR-0086 D7). `default`→bare keeps every existing tap/MAC/lease.
     let ns = vm_namespace_of(cfg);
     let id = delonix_compute::vm::scoped_vm_name(&ns, &cfg.name);
-    let mac = mac_for(&id);
+    let mac = delonix_compute::vm_registry::guest_mac(&id, &cfg.network)?;
     let net = delonix_compute::vm_registry::network()?;
     // ADR-0121: what the node policy granted this VM's tap (the CLI checked it
     // before this config was built). Re-applied on every start, because a start
@@ -1143,7 +1144,7 @@ impl VmBackend for CloudHypervisorBackend {
         for nic in &vm.boot.extra_nics {
             if let Some(mac) = &nic.mac {
                 let network = nic.source.as_deref().unwrap_or(&vm.network);
-                let owner = ch_extra_nic_owner(&id, mac);
+                let owner = extra_nic_owner(&id, mac);
                 let lease = net.lease_ip(network, mac);
                 net.detach_tap(&owner, lease.as_deref());
             }
@@ -1481,11 +1482,14 @@ impl VmBackend for CloudHypervisorBackend {
         } else {
             String::new()
         };
+        let net = delonix_compute::vm_registry::network()?;
+        let id = delonix_compute::vm::scoped_vm_name(&vm.namespace, &vm.name);
         let mac = match &nic.mac {
             Some(m) => m.clone(),
-            None => ch_extra_nic_mac(vm),
+            None => net
+                .guest_mac(&id, &network, true)?
+                .unwrap_or_else(|| ch_extra_nic_mac(vm)),
         };
-        let net = delonix_compute::vm_registry::network()?;
         if names_a_declared_network(&network) {
             net.ensure_network(&network)?;
         }
@@ -1493,20 +1497,23 @@ impl VmBackend for CloudHypervisorBackend {
         // distinct from the primary NIC's `vm-<name>`, so two NICs of one VM are
         // not one owner's two attaches. `stop` recomputes it from the recorded
         // MAC to detach.
-        let owner = ch_extra_nic_owner(
-            &delonix_compute::vm::scoped_vm_name(&vm.namespace, &vm.name),
-            &mac,
-        );
+        let owner = extra_nic_owner(&id, &mac);
         // An extra NIC is pinned to its own MAC: the ADR-0121 grant covers the
         // primary NIC only, the one a nested hypervisor bridges its guests on.
-        let tap = net.attach_tap(
-            &owner,
-            &network,
-            &mac,
-            &vm.namespace,
-            &delonix_compute::ports::TapSourceGrant::default(),
-        )?;
+        let tap = net
+            .attach_tap(
+                &owner,
+                &network,
+                &mac,
+                &vm.namespace,
+                &delonix_compute::ports::TapSourceGrant::default(),
+            )
+            .inspect_err(|_| net.forget(&owner))?;
         let lease = net.lease_ip(&network, &mac);
+        let undo = || {
+            net.detach_tap(&owner, lease.as_deref());
+            net.forget(&owner);
+        };
         let body = format!(
             "{{\"tap\":{},\"mac\":{}}}",
             json_string(&tap),
@@ -1521,12 +1528,12 @@ impl VmBackend for CloudHypervisorBackend {
         ) {
             Ok(r) => r,
             Err(e) => {
-                net.detach_tap(&owner, lease.as_deref());
+                undo();
                 return Err(e.into());
             }
         };
         if !http_status_is_2xx(&status) {
-            net.detach_tap(&owner, lease.as_deref());
+            undo();
             return Err(delonix_model::Error::from(Error::CloudHypervisorApi(
                 format!(
                     "cloud-hypervisor vm.add-net for VM '{}': {}",
@@ -1665,9 +1672,11 @@ impl VmBackend for CloudHypervisorBackend {
         let teardown_tap = || {
             if let Ok(net) = delonix_compute::vm_registry::network() {
                 let network = nic.source.as_deref().unwrap_or(&vm.network);
-                let owner = ch_extra_nic_owner(&vm.name, &mac);
+                let id = delonix_compute::vm::scoped_vm_name(&vm.namespace, &vm.name);
+                let owner = extra_nic_owner(&id, &mac);
                 let lease = net.lease_ip(network, &mac);
                 net.detach_tap(&owner, lease.as_deref());
+                net.forget(&owner);
             }
         };
         let Some(id) = carried()? else {
@@ -2130,14 +2139,6 @@ fn ch_extra_nic_mac(vm: &Vm) -> String {
         .map(|i| mac_for(&format!("{id}#nic{i}")))
         .find(|m| !taken(m))
         .unwrap_or_default()
-}
-
-/// The SDN owner key of an extra NIC's tap: `<vm>~<mac-without-colons>`. Keyed
-/// on the PINNED MAC (recorded on the NIC) so `stop` recomputes exactly the
-/// owner `hotplug_add_nic` attached, without a tap name of its own on the
-/// record.
-fn ch_extra_nic_owner(vm_name: &str, mac: &str) -> String {
-    format!("{vm_name}~{}", mac.replace(':', ""))
 }
 
 /// Cloud Hypervisor's `--serial` destination: a capture FILE or an interactive

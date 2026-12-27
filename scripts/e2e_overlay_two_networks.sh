@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Two rootless nodes in Docker containers, two encrypted overlay networks over one
-# tunnel (ADR-0154, first step). Needs only Docker and a Linux `delonix`:
+# tunnel (ADR-0154, first and second steps). Needs only Docker and a Linux `delonix`:
 #
 #   scripts/e2e_overlay_two_networks.sh target/debug/delonix
 #
@@ -16,7 +16,7 @@ trap 'rm -f "$TMP"; docker rm -fv $A $B >/dev/null 2>&1' EXIT
 node(){ docker run -d --privileged --name "$1" -v /home/dlx -v "$BIN:/usr/local/bin/delonix:ro" ubuntu:24.04 bash -c '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq && apt-get install -y -qq --no-install-recommends iproute2 nftables \
-    wireguard-tools slirp4netns uidmap iputils-ping ca-certificates conntrack procps
+    wireguard-tools slirp4netns uidmap iputils-ping ca-certificates conntrack procps busybox-static
   useradd dlx; chown dlx: /home/dlx; mount --make-rshared /; touch /ready; exec sleep infinity' >/dev/null; }
 node $A && node $B || exit 1
 for _ in $(seq 90); do docker exec $A test -e /ready && docker exec $B test -e /ready && break; sleep 2; done
@@ -36,47 +36,63 @@ KA=$(d $A network node key | tr -d '\r\n'); KB=$(d $B network node key | tr -d '
 echo "nodes $IA ${KA:0:6}  $IB ${KB:0:6}"
 mk(){ local n="$1"; shift; d "$n" network create "$@" --driver overlay; }
 echo "== blue: both nodes name each other; red: only B names A"
-yes "A blue" mk $A blue --vni 100 --subnet 10.201.0.0/16 --wg-ip 10.99.0.1 --peer "$IB=$KB=10.99.0.2"
-yes "B blue" mk $B blue --vni 100 --subnet 10.201.0.0/16 --wg-ip 10.99.0.2 --peer "$IA=$KA=10.99.0.1"
-yes "A red (second network, no peer)" mk $A red --vni 200 --subnet 10.202.0.0/16 --wg-ip 10.99.0.1
-yes "B red (second network)" mk $B red --vni 200 --subnet 10.202.0.0/16 --wg-ip 10.99.0.2 --peer "$IA=$KA=10.99.0.1"
+yes "A blue" mk $A blue --vni 100 --subnet 10.201.0.0/16 --node-range 10.201.0.0/18 --wg-ip 10.99.0.1 --peer "$IB=$KB=10.99.0.2"
+yes "B blue" mk $B blue --vni 100 --subnet 10.201.0.0/16 --node-range 10.201.64.0/18 --wg-ip 10.99.0.2 --peer "$IA=$KA=10.99.0.1"
+yes "A red (second network, no peer)" mk $A red --vni 200 --subnet 10.202.0.0/16 --node-range 10.202.0.0/18 --wg-ip 10.99.0.1
+yes "B red (second network)" mk $B red --vni 200 --subnet 10.202.0.0/16 --node-range 10.202.64.0/18 --wg-ip 10.99.0.2 --peer "$IA=$KA=10.99.0.1"
 echo "== refusals"
 no "same subnet" mk $A x1 --vni 300 --subnet 10.201.0.0/16
 no "same VNI" mk $A x2 --vni 100 --subnet 10.203.0.0/16
-no "peer without a key, rootless" mk $A x3 --vni 301 --subnet 10.203.0.0/16 --peer "$IB"; tail -2 "$TMP"
+no "peers and no node range" mk $A x4 --vni 302 --subnet 10.203.0.0/16 --wg-ip 10.99.0.1 --peer "$IB=$KB=10.99.0.2"
+no "peer without a key, rootless" mk $A x3 --vni 301 --subnet 10.203.0.0/16 --node-range 10.203.0.0/18 --peer "$IB"; tail -2 "$TMP"
 lacks "the refused left no record" x on $A ls /home/dlx/.local/share/delonix/networks
 echo "== workloads"
 d $A network create plain >/dev/null; yes "keeper" d $A container run -d --net plain --name keeper busybox:1.36 sleep 86400
-for n in "$A blue ab 10.201.0.11" "$B blue bb 10.201.0.12" "$A red ar 10.202.0.11" "$B red br 10.202.0.12"; do set -- $n
-  yes "$3" d $1 container run -d --net $2 --ip $4 --name $3 busybox:1.36 sleep 86400; done
+for n in "$A blue ab" "$B blue bb" "$A red ar" "$B red br"; do set -- $n
+  yes "$3" d $1 container run -d --net $2 --name $3 busybox:1.36 sleep 86400; done
+ip4(){ d "$1" container exec "$2" ip -4 -o addr show eth0 | sed -n 's/.*inet \([0-9.]*\).*/\1/p'; }
+AB=$(ip4 $A ab); BB=$(ip4 $B bb); AR=$(ip4 $A ar); BR=$(ip4 $B br); echo "    $AB $BB $AR $BR"
+mine(){ local o=${2#10.*.}; o=${o%%.*}; [ "$1" = a ] && [ "$o" -lt 64 ] || { [ "$1" = b ] && [ "$o" -ge 64 ] && [ "$o" -lt 128 ]; }; }
+yes "each address is in its node's range" eval "mine a $AB && mine b $BB && mine a $AR && mine b $BR"
+no "--ip of the other node's range" d $A container run -d --net blue --ip 10.201.64.9 --name stolen busybox:1.36 sleep 9
+yes "--ip of this node's range" d $A container run -d --net blue --ip 10.201.9.9 --name chosen busybox:1.36 sleep 86400
+d $A container rm -f chosen >/dev/null
+echo "== DHCP: a guest NIC whose MAC carries 10.201.7.7"
+br=$(d $A network inspect blue | sed -n 's/^bridge: *//p')
+inh $A sh -ec "ip netns add guest; ip link add gv type veth peer name gp; ip link set gp master $br up
+  ip link set gv address 52:55:0a:c9:07:07 netns guest; ip netns exec guest ip link set gv up"
+yes "the server gives the address of the MAC" inh $A sh -c 'ip netns exec guest busybox udhcpc -i gv -n -q -t 5 -s /bin/true 2>&1 | grep "lease of 10.201.7.7 obtained"'
+inh $A ip netns del guest
 inh $A wg show wgo0 | sed 's/^/    /'; inh $A ip -br link show type wireguard
 echo "== traffic"
-yes "blue A->B" png $A ab 10.201.0.12
-yes "blue B->A" png $B bb 10.201.0.11
+yes "blue A->B" png $A ab $BB
+yes "blue B->A" png $B bb $AB
 c0(){ inh $A nft list chain ip dlxing dlxinput 2>/dev/null || inh $A nft list chain inet dlxing dlxinput; }
-no "red B->A: A does not name B" png $B br 10.202.0.11
+no "red B->A: A does not name B" png $B br $AR
 c0 | grep 4789
 echo "== A names B in red (manifest converge)"
-man(){ printf 'apiVersion: networking.delonix.io/v1alpha1\nkind: Network\nmetadata: {name: red}\nspec:\n  driver: overlay\n  vni: 200\n  subnet: 10.202.0.0/16\n  wgIp: 10.99.0.1\n  peers: [%s]\n' "$1" | docker exec -i -u dlx $A sh -c 'cat > /home/dlx/red.yaml'; d $A stack apply -f /home/dlx/red.yaml; }
+man(){ printf 'apiVersion: networking.delonix.io/v1alpha1\nkind: Network\nmetadata: {name: red}\nspec:\n  driver: overlay\n  vni: 200\n  subnet: 10.202.0.0/16\n  nodeRanges: [%s]\n  wgIp: 10.99.0.1\n  peers: [%s]\n' "${2:-10.202.0.0/18}" "$1" | docker exec -i -u dlx $A sh -c 'cat > /home/dlx/red.yaml'; d $A stack apply -f /home/dlx/red.yaml; }
 yes "apply with the peer" man "\"$IB=$KB=10.99.0.2\""
-yes "red B->A" png $B br 10.202.0.11
-yes "red A->B" png $A ar 10.202.0.12
+yes "red B->A" png $B br $AR
+yes "red A->B" png $A ar $BR
+yes "a second range, on a network in use" man "\"$IB=$KB=10.99.0.2\"" "10.202.0.0/18, 10.202.128.0/18"
+no "a range away from the addresses in use" man "\"$IB=$KB=10.99.0.2\"" "10.202.128.0/18"
 echo "== A drops B from red"
-yes "apply without the peer" man ""
-no "red B->A" png $B br 10.202.0.11
-yes "blue A->B still up" png $A ab 10.201.0.12
+yes "apply without the peer" man "" "10.202.0.0/18, 10.202.128.0/18"
+no "red B->A" png $B br $AR
+yes "blue A->B still up" png $A ab $BB
 echo "== an interface of an older version is replaced, and so is an old control plane"
 inh $A ip link add wgo000064 type wireguard; yes "reload" d $A network reload blue
 lacks "the old interface is gone" wgo000064 inh $A ip -br link
-yes "blue A->B after reload" png $A ab 10.201.0.12
+yes "blue A->B after reload" png $A ab $BB
 old=$(on $A pgrep -f 'netns control'); on $A kill $old; yes "a new control plane" d $A net netns up
 lacks "the old control plane is gone" "^$old$" on $A pgrep -f 'netns control'
-yes "blue A->B after the control plane" png $A ab 10.201.0.12
+yes "blue A->B after the control plane" png $A ab $BB
 echo "== B as an older version leaves it: one interface per network"
 on $B cat /home/dlx/.local/share/delonix/wg/node.key | docker exec -i -u dlx $B sh -c 'umask 077; cat > /tmp/k'
 yes "B rebuilt the old way" inh $B sh -c "ip link del wgo0; ip link add wgo000064 type wireguard; wg set wgo000064 private-key /tmp/k listen-port 51820 peer $KA endpoint $IA:51820 allowed-ips 10.99.0.1/32 persistent-keepalive 25; ip addr add 10.99.0.2/24 dev wgo000064; ip link set wgo000064 up"
-yes "blue A->B, new to old" png $A ab 10.201.0.12
-yes "blue B->A, old to new" png $B bb 10.201.0.11
+yes "blue A->B, new to old" png $A ab $BB
+yes "blue B->A, old to new" png $B bb $AB
 echo "== removal"
 d $A container rm -f ab >/dev/null; yes "A network rm blue" d $A network rm blue
 lacks "B left the tunnel with the last network naming it" "$KB" inh $A wg show wgo0

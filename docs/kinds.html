@@ -766,7 +766,7 @@ spec:
 # runtime has configured).
 #
 # Native spec fields: driver, subnet, gateway, parent, vni, peers, wgIp
-# (alias wg_ip). No field is invented — these are NETWORK_SPEC_FIELDS.
+# (alias wg_ip), nodeRanges. No field is invented — these are NETWORK_SPEC_FIELDS.
 #
 # Apply:    delonix stack apply -f examples/networking/network.yaml
 # ============================================================================
@@ -803,6 +803,8 @@ metadata:
 spec:
   driver: overlay
   vni: 42                     # VXLAN network identifier
+  subnet: 10.242.0.0/16       # the SAME on every node
+  nodeRanges: [10.242.0.0/18] # what THIS node hands out: different on each node
   peers:                      # other nodes of the overlay, by underlay IP
     - 192.168.1.11
     - 192.168.1.12
@@ -816,6 +818,8 @@ metadata:
 spec:
   driver: overlay
   vni: 77
+  subnet: 10.243.0.0/16
+  nodeRanges: [10.243.0.0/18]
   wgIp: 10.250.0.1            # this node&#x27;s WireGuard tunnel IP (alias: wg_ip)
   peers:
     - &quot;192.168.1.11=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==10.250.0.2&quot;
@@ -882,9 +886,10 @@ spec:
   provider:
     type: proxmox
     spec: { zone: lab }</code></pre>
-<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 10</span><span class='lang-en'><code>spec</code> fields — 10</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
+<details class="fields"><summary><span class='lang-pt'>Campos de <code>spec</code> — 11</span><span class='lang-en'><code>spec</code> fields — 11</span><span class='chev' aria-hidden='true'></span></summary><table class='params'><tr><th><span class='lang-pt'>Campo</span><span class='lang-en'>Field</span></th><th><span class='lang-pt'>Tipo</span><span class='lang-en'>Type</span></th><th><span class='lang-pt'>Obrig.</span><span class='lang-en'>Req.</span></th><th><span class='lang-pt'>Default</span><span class='lang-en'>Default</span></th><th><span class='lang-pt'>Descrição</span><span class='lang-en'>Description</span></th></tr>
 <tr><td><code>driver</code></td><td>string</td><td><span class="req-no">—</span></td><td><code>&quot;bridge&quot;</code></td><td>—</td></tr>
 <tr><td><code>gateway</code></td><td>string</td><td><span class="req-no">—</span></td><td><code>&quot;&quot;</code></td><td>—</td></tr>
+<tr><td><code>nodeRanges</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>The parts of the subnet this node hands out, on an overlay shared with other nodes (ADR-0154): `[10.201.64.0/18]`. Each node gets a different one. Needed when there are `peers`.</td></tr>
 <tr><td><code>parent</code></td><td>string</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>
 <tr><td><code>peers</code></td><td>array&lt;string&gt;</td><td><span class="req-no">—</span></td><td><code>[]</code></td><td>—</td></tr>
 <tr><td><code>provider</code></td><td>object</td><td><span class="req-no">—</span></td><td>—</td><td>—</td></tr>

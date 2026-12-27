@@ -439,7 +439,7 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // defines the machine, and stays a refused `Replace` — which discards
         // the disk.
         k::VM => &["labels", "credentials", "ports"],
-        k::NETWORK => &["peers", "labels"],
+        k::NETWORK => &["peers", "nodeRanges", "labels"],
         // Fetching a ref destroys nothing — an image is shared cache, so its
         // whole comparable surface converges without recreating anything.
         k::IMAGE => &["ref", "digest"],

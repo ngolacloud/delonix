@@ -42,7 +42,15 @@ pub(crate) const LOWERED_FROM: &str = "delonix.io/lowered-from";
 /// Keys of `provider.proxmox`.
 const PROXMOX_KEYS: &[&str] = &["zone", "alias", "dhcpRange", "reservations", "dns", "ipam"];
 /// Provider-neutral `Network` fields that make no sense for a provider segment.
-const NATIVE_ONLY: &[&str] = &["driver", "parent", "vni", "peers", "wgIp", "wg_ip"];
+const NATIVE_ONLY: &[&str] = &[
+    "driver",
+    "parent",
+    "vni",
+    "peers",
+    "wgIp",
+    "wg_ip",
+    "nodeRanges",
+];
 /// The keys of `provider.spec` that are settings of the ZONE, not of the
 /// network: every network that names the zone must declare the same.
 const ZONE_KEYS: &[&str] = &["dns", "ipam"];

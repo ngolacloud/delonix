@@ -266,14 +266,15 @@ fn build_meta_data(instance_id: &str, hostname: &str) -> String {
 /// and `enp1s0` stayed down forever.
 ///
 /// A MAC is the one thing about the NIC that IS known before the guest exists
-/// ([`crate::mac_for`], stamped by both backends), so there is nothing to guess.
+/// ([`delonix_compute::vm_registry::guest_mac`], what the backends stamp), so
+/// there is nothing to guess.
 ///
 /// **Scope: the primary NIC only** — that is the interface everything else in
 /// this engine depends on (DNS, namespace isolation, `vm ssh`).
-pub fn build_network_config(vm_name: &str) -> String {
+pub fn build_network_config(mac: &str) -> String {
     format!(
         "version: 2\nethernets:\n  nic0:\n    match:\n      macaddress: \"{}\"\n    dhcp4: true\n",
-        mac_for(vm_name)
+        mac
     )
 }
 
@@ -307,6 +308,7 @@ pub fn generate_seed_iso(
         user_data_override,
         volumes,
         SeedFs::Iso9660,
+        &mac_for(&delonix_compute::vm::scoped_vm_name(namespace, vm_name)),
     )
 }
 
@@ -350,6 +352,7 @@ pub fn generate_seed(
     user_data_override: Option<&Path>,
     volumes: &[VmVolume],
     fs: SeedFs,
+    mac: &str,
 ) -> Result<PathBuf> {
     // SECURITY: this runs BEFORE `create()` — which is where `valid_vm_name` is
     // enforced — so a `../../../home/<u>/.ssh` name reached `create_dir_all`/
@@ -385,14 +388,7 @@ pub fn generate_seed(
 
     // network-config (NoCloud v2): DHCP on the primary NIC, matched by MAC.
     let net_cfg_path = work_dir.join("network-config");
-    // The guest matches its NIC by the MAC the backend stamped, which is derived
-    // from the VM's node-wide identity (`<ns>/<name>`, bare in `default`) — not
-    // the bare name — so the network-config of a namespaced VM matches its own
-    // NIC and not a homonym's (ADR-0086 D7).
-    std::fs::write(
-        &net_cfg_path,
-        build_network_config(&delonix_compute::vm::scoped_vm_name(namespace, vm_name)),
-    )?;
+    std::fs::write(&net_cfg_path, build_network_config(mac))?;
 
     // ISO 9660 is cloud-localds' default: its command line stays exactly what
     // it has always been, so no older cloud-localds is asked for a flag.
@@ -648,7 +644,7 @@ mod tests {
     /// the same file serve netplan and NetworkManager (see the doc-comment).
     #[test]
     fn the_network_matches_by_mac_and_never_by_name() {
-        let nc = build_network_config("no1");
+        let nc = build_network_config(&mac_for("no1"));
         assert!(nc.contains("macaddress:"), "{nc}");
         assert!(
             !nc.contains("name:"),
@@ -747,6 +743,7 @@ mod tests {
             None,
             &[],
             SeedFs::Vfat,
+            &mac_for("kf"),
         )
         .unwrap();
         assert_eq!(p.file_name().unwrap(), "seed.img");
