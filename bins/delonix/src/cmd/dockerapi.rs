@@ -518,10 +518,25 @@ async fn serve(uds: tokio::net::UnixListener, state: Arc<AppState>) -> Result<()
     // SAFETY: geteuid() has no preconditions.
     let own_uid = unsafe { libc::geteuid() };
     loop {
-        let (socket, _) = uds.accept().await.map_err(|e| Error::Runtime {
-            context: "accept",
-            message: e.to_string(),
-        })?;
+        let socket = match uds.accept().await {
+            Ok((socket, _)) => socket,
+            // Running out of file descriptors is TRANSIENT: a client closing
+            // frees one. Logging the whole server down on it — which the bare
+            // `?` here did — turns a moment of load into a permanent outage, so
+            // instead the loop pauses briefly and keeps accepting once the open
+            // connections drain. `EINTR`/`ECONNABORTED` are likewise not fatal.
+            // Anything else (a broken listener) still ends the server.
+            Err(e) if accept_is_transient(&e) => {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                continue;
+            }
+            Err(e) => {
+                return Err(Error::Runtime {
+                    context: "accept",
+                    message: e.to_string(),
+                })
+            }
+        };
         if peer_uid(&socket) != Some(own_uid) {
             continue;
         }
@@ -538,6 +553,19 @@ async fn serve(uds: tokio::net::UnixListener, state: Arc<AppState>) -> Result<()
                 .await;
         });
     }
+}
+
+/// Whether an `accept` error is transient — the listener is fine and the next
+/// call may well succeed — so [`serve`] should keep running rather than exit.
+///
+/// `EMFILE`/`ENFILE` (out of descriptors, per-process or system-wide) are the
+/// ones that matter here: a busy moment, not a broken socket. `EINTR` and
+/// `ECONNABORTED` are the classic «retry the accept» errnos.
+fn accept_is_transient(e: &std::io::Error) -> bool {
+    matches!(
+        e.raw_os_error(),
+        Some(libc::EMFILE) | Some(libc::ENFILE) | Some(libc::EINTR) | Some(libc::ECONNABORTED)
+    )
 }
 
 /// Strips a leading `/v<digits>.<digits>` version segment, the form every
@@ -640,6 +668,21 @@ fn error_status(e: &Error) -> StatusCode {
         Class::PermissionDenied => StatusCode::FORBIDDEN,
         Class::Success | Class::Usage | Class::SystemFailure => StatusCode::INTERNAL_SERVER_ERROR,
     }
+}
+
+/// The status `attach` answers when it cannot even look the container up.
+///
+/// Running out of file descriptors (`EMFILE`/`ENFILE`) is transient and the
+/// client should retry, so it is a 503, not the 500 the generic I/O class would
+/// give and certainly not the 404 this route used to return for every failure.
+/// Everything else keeps [`error_status`].
+fn attach_status(e: &Error) -> StatusCode {
+    if let Error::Io(io) = e {
+        if matches!(io.raw_os_error(), Some(libc::EMFILE) | Some(libc::ENFILE)) {
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
+    }
+    error_status(e)
 }
 
 fn err_response(e: &Error) -> (StatusCode, Vec<u8>) {
@@ -1587,7 +1630,11 @@ fn handle_attach(
 ) -> Response<RespBody> {
     let mut c = match super::util::find(&state.store, id) {
         Ok(c) => c,
-        Err(e) => return json_error(StatusCode::NOT_FOUND, &e.to_string()),
+        // NOT a hardcoded 404: a server out of file descriptors cannot read the
+        // store, and `find` then fails with an I/O error that this used to
+        // report as «no such container». The status now follows the error's
+        // type, and host-resource exhaustion becomes a 503 the client retries.
+        Err(e) => return json_error(attach_status(&e), &e.to_string()),
     };
     let _ = delonix_linux::reconcile_status(&mut c);
     let io = IoSpec::of(&c);
@@ -2403,13 +2450,26 @@ async fn handle_remove(
     // container's ANONYMOUS volumes with it (named ones are left alone, as Docker
     // does). Capture the name before the record is gone.
     let remove_vols = query_flag(params, "v") || query_flag(params, "volumes");
-    let name = super::util::find(&state.store, id).ok().map(|c| c.name);
+    // The name AND the resolved id, both before the record is gone: the name to
+    // sweep anonymous volumes, the id to forget this server's live stdio session
+    // for the container.
+    let found = super::util::find(&state.store, id).ok();
+    let name = found.as_ref().map(|c| c.name.clone());
+    let cid = found.map(|c| c.id);
     let state = state.clone();
     let id = id.to_string();
     match run_blocking(move || super::container::cmd_rm(&state.images, &state.store, &id, force))
         .await
     {
         Ok(()) => {
+            // The session held this container's stdin, terminal and listeners.
+            // Without this an `attach` to a never-started container left a
+            // session alive that only its own `rm` could release — descriptors
+            // and memory that accumulated for the life of the server. A no-op
+            // when there was none.
+            if let Some(cid) = &cid {
+                dockerio::Session::forget(cid);
+            }
             if remove_vols {
                 if let Some(n) = name {
                     remove_anon_volumes(&n);
@@ -3874,9 +3934,43 @@ mod create_config_tests {
 
 #[cfg(test)]
 mod error_tests {
-    use super::{child_error, error_status};
+    use super::{accept_is_transient, attach_status, child_error, error_status};
     use delonix_model::Error;
     use hyper::StatusCode;
+
+    /// Descriptor exhaustion and the retry errnos keep the accept loop alive; a
+    /// genuinely broken listener (or no errno at all) still stops it.
+    #[test]
+    fn accept_survives_only_transient_errors() {
+        use std::io::Error as IoError;
+        for errno in [libc::EMFILE, libc::ENFILE, libc::EINTR, libc::ECONNABORTED] {
+            assert!(accept_is_transient(&IoError::from_raw_os_error(errno)));
+        }
+        assert!(!accept_is_transient(&IoError::from_raw_os_error(
+            libc::EBADF
+        )));
+        assert!(!accept_is_transient(&IoError::other("listener gone")));
+    }
+
+    /// `attach` turns host-resource exhaustion into a 503 the client retries,
+    /// and keeps the error's own status for everything else — never the blanket
+    /// 404 it used to answer when it could not read the store.
+    #[test]
+    fn attach_status_is_503_only_for_descriptor_exhaustion() {
+        use std::io::Error as IoError;
+        for errno in [libc::EMFILE, libc::ENFILE] {
+            let e = Error::Io(IoError::from_raw_os_error(errno));
+            assert_eq!(attach_status(&e), StatusCode::SERVICE_UNAVAILABLE);
+        }
+        // A container that genuinely is not there stays a 404.
+        assert_eq!(
+            attach_status(&Error::NotFound("container: zz".into())),
+            StatusCode::NOT_FOUND
+        );
+        // Any other I/O failure is a 500, not a 503 or a 404.
+        let other = Error::Io(IoError::from_raw_os_error(libc::ENOSPC));
+        assert_eq!(attach_status(&other), StatusCode::INTERNAL_SERVER_ERROR);
+    }
 
     #[test]
     fn a_child_error_keeps_its_class_and_loses_the_tracing() {
