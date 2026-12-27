@@ -335,41 +335,6 @@ pub fn remote_command(argv: &[impl AsRef<str>]) -> String {
         .join(" ")
 }
 
-/// The PATH the engine gets in the guest.
-///
-/// A command run over ssh gets Debian's non-login PATH, and so does a unit of
-/// the user manager: neither has an `sbin`. The engine runs `nft` from there, so
-/// without this every network the user creates failed with ``spawn nft`: No such
-/// file or directory`.
-pub const ENGINE_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
-/// The argv that runs the engine in the guest: with [`ENGINE_PATH`], and in a
-/// scope of its own whose cgroup is delegated.
-///
-/// An ssh session's cgroup belongs to root, so the engine cannot put a limit on
-/// anything it starts there and refuses `-m` and `--cpus` (exit 69). A scope
-/// executes the command in place: streams, terminal, signals and exit code are
-/// the engine's own.
-pub fn engine_argv(engine: &str, argv: &[String]) -> Vec<String> {
-    let path = format!("PATH={ENGINE_PATH}");
-    let mut full: Vec<String> = [
-        "env",
-        &path,
-        "systemd-run",
-        "--user",
-        "--scope",
-        "--quiet",
-        "--collect",
-        "--property=Delegate=yes",
-        "--",
-        engine,
-    ]
-    .map(str::to_string)
-    .to_vec();
-    full.extend_from_slice(argv);
-    full
-}
-
 /// Run a command in the guest, inheriting this process's streams, and return
 /// its exit code.
 ///
@@ -966,21 +931,6 @@ mod tests {
         assert_eq!(c, "echo 'a; rm -rf /'");
         let c = remote_command(&["echo", "$HOME"]);
         assert_eq!(c, "echo '$HOME'", "a variable must not expand on the guest");
-    }
-
-    #[test]
-    fn the_engine_runs_with_sbin_on_its_path_and_a_delegated_cgroup() {
-        let user = ["run", "--rm", "-m", "128M", "alpine"].map(str::to_string);
-        let a = engine_argv("/bin/dlx", &user);
-        let path = a[1].strip_prefix("PATH=").expect("env sets PATH first");
-        assert!(path.split(':').any(|d| d == "/usr/sbin"), "{path}");
-        let cut = a.iter().position(|x| x == "--").unwrap();
-        for flag in ["--user", "--scope", "--quiet", "--property=Delegate=yes"] {
-            assert!(a[..cut].iter().any(|x| x == flag), "{flag} in {a:?}");
-        }
-        // Nothing of the user's may be read as an option of `systemd-run`.
-        assert_eq!(a[cut + 1], "/bin/dlx");
-        assert_eq!(a[cut + 2..], user);
     }
 
     #[test]
