@@ -695,6 +695,13 @@ pub fn stop(base: &Path, name: &str) -> Result<()> {
     engine(base, ns)?.stop(name)
 }
 
+/// Where the serial console of a RUNNING VM is (ADR-0153); see
+/// [`delonix_compute::vm::VmEngine::console`].
+pub fn console(base: &Path, name: &str) -> Result<delonix_compute::vm_backend::ConsoleEndpoint> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.console(name)
+}
+
 /// Suspends a RUNNING VM's vCPUs (see [`VmBackend::pause`]). Refuses a VM
 /// that is not currently `Running`, rather than a silent no-op — the caller
 /// would otherwise have no way to tell "already paused" from "just paused".

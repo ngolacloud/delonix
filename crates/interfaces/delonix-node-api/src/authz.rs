@@ -400,6 +400,8 @@ pub fn is_mutating(operation: &str) -> bool {
         "VirtualMachineService.UpdateVirtualMachine",
         "VirtualMachineService.PauseVirtualMachine",
         "VirtualMachineService.ResumeVirtualMachine",
+        // Changes no record, and is a way into the guest (ADR-0153 D6).
+        "VirtualMachineService.Console",
         "VirtualMachineService.CreateSnapshot",
         "VirtualMachineService.RestoreSnapshot",
         "VirtualMachineService.DeleteSnapshot",
@@ -791,6 +793,7 @@ mod tests {
         assert!(is_mutating("ContainerService.CreateContainer"));
         assert!(is_mutating("VirtualMachineService.StartVirtualMachine"));
         assert!(is_mutating("VirtualMachineService.UpdateVirtualMachine"));
+        assert!(is_mutating("VirtualMachineService.Console"));
         assert!(is_mutating("StackService.ApplyStack"));
         assert!(!is_mutating("NodeService.GetNodeInfo"));
         assert!(!is_mutating("ContainerService.ListContainers"));

@@ -187,6 +187,7 @@ to pick the next item from, with the skill that works through it in
 | [0150](0150-a-pod-sleeps-whole-and-wakes-on-any-of-its-ports.md) | A pod sleeps whole, and wakes on any of its ports | **Proposed** (2026-12-26), built and measured rootless — extends ADR-0129 F5 to pods; a wake with no memory puts idle opted-in workloads to sleep, waits, then fails, and never stops one that is working (decided by the owner) |
 | [0151](0151-a-suspended-vm-gives-its-memory-back-and-continues.md) | A suspended VM gives its memory back, and continues where it was | **Proposed** (2026-12-26), built for libvirt and measured under emulation — `vm suspend` saves the memory to disk, `vm start` continues it, `vm stop` keeps it; the other backends refuse by name |
 | [0152](0152-the-node-api-changes-the-size-of-a-vm-and-never-restarts-it-unasked.md) | The node API changes the size of a VM, and never restarts it unasked | **Proposed** (2026-12-27), built and tested against fake hypervisors, not on a real guest — `UpdateVirtualMachine`: live inside the declared ceiling, a restart only with `allow_restart`, the disk only grows, one change per VM at a time |
+| [0153](0153-the-node-api-serves-the-serial-console-of-a-vm-one-session-at-a-time.md) | The node API serves the serial console of a VM, one session at a time | **Proposed** (2026-12-27), built and tested against stand-ins — `Console` bridges raw bytes; a second session is refused unless it takes over; opening one is audited |
 
 ## Roadmap (from `AGENTS.md` "Universal Runtime" — each phase needs its own accepted ADR)
 

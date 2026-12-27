@@ -69,6 +69,10 @@ impl VmPort for EngineVms {
         self.0.vms().pause(name).map_err(Into::into)
     }
 
+    fn console(&self, name: &str) -> Result<delonix_compute::vm_backend::ConsoleEndpoint, Error> {
+        self.0.vms().console(name).map_err(Into::into)
+    }
+
     fn unpause(&self, name: &str) -> Result<(), Error> {
         self.0.vms().unpause(name).map_err(Into::into)
     }

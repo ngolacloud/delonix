@@ -736,6 +736,12 @@ impl VmPort for AdapterVms {
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
         delonix_vm::pause(&self.0, name).map_err(Into::into)
     }
+    fn console(
+        &self,
+        name: &str,
+    ) -> Result<delonix_compute::vm_backend::ConsoleEndpoint, delonix_model::Error> {
+        delonix_vm::console(&self.0, name).map_err(Into::into)
+    }
     fn unpause(&self, name: &str) -> Result<(), delonix_model::Error> {
         delonix_vm::unpause(&self.0, name).map_err(Into::into)
     }
