@@ -588,14 +588,6 @@ impl NodeService for NodeApi {
     }
 }
 
-/// A served service's RPC that is not served yet — the same answer the REST
-/// encoding gives for a whole service that is not ([`crate::transcode::not_served`]).
-fn unserved(service: &str, rpc: &str) -> Status {
-    Status::unimplemented(format!(
-        "{service}.{rpc} is in the contract and this engine does not serve it yet"
-    ))
-}
-
 #[tonic::async_trait]
 impl NetworkService for NodeApi {
     async fn get_network(
@@ -1236,14 +1228,11 @@ impl VirtualMachineService for NodeApi {
 
     async fn console(
         &self,
-        _req: Request<tonic::Streaming<ConsoleRequest>>,
+        req: Request<tonic::Streaming<ConsoleRequest>>,
     ) -> Result<Response<Self::ConsoleStream>, Status> {
-        // A serial console is a live byte pipe into a running guest — the
-        // same family as `ContainerService.Exec`, which this socket does not
-        // serve at all yet. Named so a caller does not read a generic
-        // "service not found": the method exists in the contract, this build
-        // has nowhere to plumb it to.
-        Err(unserved("VirtualMachineService", "Console"))
+        let vms = Arc::clone(&self.vms);
+        let stream = crate::vm_console::serve(node::state_root(), vms, req.into_inner()).await?;
+        Ok(Response::new(Box::pin(stream)))
     }
 }
 
@@ -1565,6 +1554,12 @@ impl crate::vms::VmPort for NoVms {
         Err(delonix_model::Error::VmNotFound(name.to_string()))
     }
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
+        Err(delonix_model::Error::VmNotFound(name.to_string()))
+    }
+    fn console(
+        &self,
+        name: &str,
+    ) -> Result<delonix_compute::vm_backend::ConsoleEndpoint, delonix_model::Error> {
         Err(delonix_model::Error::VmNotFound(name.to_string()))
     }
     fn unpause(&self, name: &str) -> Result<(), delonix_model::Error> {

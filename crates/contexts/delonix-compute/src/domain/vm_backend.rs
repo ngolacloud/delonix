@@ -589,6 +589,15 @@ pub struct MoveOptions {
     pub target_storage: Option<String>,
 }
 
+/// The host end of a VM's serial console ([`VmBackend::console`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsoleEndpoint {
+    /// A UNIX stream socket the VMM listens on.
+    Socket(std::path::PathBuf),
+    /// A terminal device (the pseudo-terminal the hypervisor allocated).
+    Terminal(std::path::PathBuf),
+}
+
 /// The virtualization mechanism behind a microVM. Allows having Cloud
 /// Hypervisor and libvirt/KVM side by side (chosen per VM).
 pub trait VmBackend {
@@ -704,6 +713,15 @@ pub trait VmBackend {
     /// once it actually has a mechanism, never as a silent no-op.
     fn pause(&self, _vmdir: &Path, _vm: &Vm) -> delonix_model::Result<()> {
         Err(unsupported_pause(self.id(), "pause"))
+    }
+    /// Where the serial console of a RUNNING VM is, for a caller that moves the
+    /// bytes itself (ADR-0153). Read-only: nothing is opened. Default: unsupported.
+    fn console(&self, _vmdir: &Path, _vm: &Vm) -> delonix_model::Result<ConsoleEndpoint> {
+        Err(Error::UnsupportedByBackend(format!(
+            "an interactive console is not supported on the '{}' backend",
+            self.id()
+        ))
+        .into())
     }
     /// Resumes a VM suspended with [`VmBackend::pause`]. Default: unsupported.
     fn unpause(&self, _vmdir: &Path, _vm: &Vm) -> delonix_model::Result<()> {

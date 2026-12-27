@@ -549,7 +549,10 @@ service VirtualMachineService {
       body: "*"
     };
   }
-  // Serial console, bidirectional bytes.
+  // Serial console: raw bytes, both ways, gRPC only. One session per VM. It ends when the
+  // guest's side closes, or when the client ends its request stream. A serial line keeps no
+  // history: a client that attaches late sees nothing until the guest writes, and sending a
+  // carriage return makes a login prompt appear again.
   rpc Console(stream ConsoleRequest) returns (stream ConsoleResponse);
 }
 
@@ -705,7 +708,10 @@ message ConsoleRequest {
 
 message ConsoleOpen {
   string name = 1;
-  string namespace = 2;
+  string namespace = 2; // empty = default
+  // Ends the session another client has open on this VM, whose stream closes with ABORTED.
+  // Without it a console already open is FAILED_PRECONDITION.
+  bool take_over = 3;
 }
 
 message ConsoleResponse {
