@@ -111,6 +111,11 @@ release commit, which is why this section carries none of them yet.
   `pod activate` first put other idle workloads that opted in to sleep, then wait up to `--timeout`,
   then fail and say how much is missing. A workload that is working is never stopped for another.
 
+- **`vm suspend`: a VM gives its RAM and CPU back and continues where it was (ADR-0151, libvirt).**
+  The guest's memory goes to disk and `vm start` continues it, programs still running and with the
+  same address. `vm ls` says `Suspended`. Meanwhile `vm stop` leaves it alone, `vm restart` discards
+  the memory and boots, and whatever would change or copy the disk is refused (`DX-5509`).
+
 ### Changed
 
 - **`system finops` calls a workload idle only when it is idle now.** The verdict is the quiet hour

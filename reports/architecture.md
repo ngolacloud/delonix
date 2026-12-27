@@ -10,13 +10,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
-| context | 6 | 35,200 |
+| context | 6 | 35,500 |
 | adapter | 11 | 110,100 |
-| provider | 12 | 58,200 |
+| provider | 12 | 58,400 |
 | interface | 4 | 43,900 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 258,300 |
-| **total** | **44** | **515,800** |
+| **total** | **44** | **516,500** |
 
 ## Lines per crate
 
@@ -32,7 +32,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 17,100 |
+| delonix-compute | 17,400 |
 | delonix-networking | 5,600 |
 | delonix-stack | 5,100 |
 | delonix-security | 3,900 |
@@ -47,7 +47,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-linux ⚠️ >20k | 31,100 |
 | delonix-oci | 19,500 |
 | delonix-scanner | 6,900 |
-| delonix-vm | 5,900 |
+| delonix-vm | 6,000 |
 | delonix-state | 4,600 |
 | delonix-volume | 3,800 |
 | delonix-pool-helper | 1,300 |
@@ -60,7 +60,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-provider-proxmox ⚠️ >20k | 32,000 |
-| delonix-provider-libvirt | 8,600 |
+| delonix-provider-libvirt | 8,800 |
 | delonix-provider-opnsense | 5,200 |
 | delonix-provider-cloud-hypervisor | 3,900 |
 | delonix-provider-ceph | 2,100 |
@@ -91,7 +91,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 249,500 |
+| delonix-bin ⚠️ >20k | 249,600 |
 | delonix-machine | 5,200 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -107,7 +107,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
 | delonix-stack | 54,200 | 23 | ✓ |
-| delonix-compute | 38,500 | 13 | ✓ |
+| delonix-compute | 38,600 | 13 | ✓ |
 | delonix-artifact | 33,900 | 17 | ✓ |
 | delonix-networking | 21,600 | 27 | ✓ |
 | delonix-cluster | 20,600 | 11 | ✓ |

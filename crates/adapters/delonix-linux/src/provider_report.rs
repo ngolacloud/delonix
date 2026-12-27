@@ -151,6 +151,7 @@ pub fn report(host: &LinuxHost) -> ProviderReport {
             | C::VmRestart
             | C::VmPause
             | C::VmResume
+            | C::VmSuspend
             | C::VmResumeSameIdentity
             | C::VmClone
             | C::VmTemplate

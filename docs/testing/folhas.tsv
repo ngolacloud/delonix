@@ -320,6 +320,7 @@ cli	vm snapshot rm	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324
 cli	vm ssh	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	vm start	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	vm stop	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	vm suspend	B	driven live on libvirt 11.3 with an emulated guest (2026-12-26): its counter and 60 MiB of hashed memory continued after `vm start`, process gone meanwhile, address and published port kept; stop kept the memory, restart and destroy removed it; short of disk or RAM it refused. The check is in scripts/e2e.sh and not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
 cli	vm template	B	verbo novo do caminho clone/template libvirt (§7); provado por teste de motor (vm.rs) e ao vivo via CLI, a bateria portavel ainda nao o exerce (precisa de qemu:///system)
 cli	vm unbridge	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	vm unpause	A	scripts/cli_exec_trace.tsv (2026-10-21, 6dc31582, PASS=1537 FAIL=0)

@@ -374,6 +374,7 @@
 =	vm ssh
 =	vm start
 =	vm stop
+=	vm suspend
 =	vm template
 →	vm unbridge
 ~	vm unpause

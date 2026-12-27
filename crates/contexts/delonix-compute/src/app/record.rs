@@ -1468,6 +1468,13 @@ pub struct Vm {
     /// change waiting): the next boot keeps the ports it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_published_ports: Option<Vec<String>>,
+    /// When the guest's memory was saved to disk (`vm suspend`, ADR-0151).
+    /// `None` = not suspended. The status is `Stopped` meanwhile, because the VM
+    /// holds neither CPU nor memory; what this adds is that its disk belongs to a
+    /// guest which has not finished with it, so nothing may change, copy or
+    /// remove it as if the machine had been shut down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_unix: Option<u64>,
 }
 
 /// Default backend for VMs persisted before multi-backend support.
@@ -1476,6 +1483,11 @@ fn default_vm_backend() -> String {
 }
 
 impl Vm {
+    /// Its memory is on disk, waiting for the next start (`vm suspend`).
+    pub fn is_suspended(&self) -> bool {
+        self.suspended_unix.is_some()
+    }
+
     /// Every host port this record holds (ADR-0130 D3): the ones the VM was
     /// booted with and the ones its next boot will publish. A port removed
     /// while the VM runs is still forwarded until it stops; a port added is
@@ -1552,6 +1564,7 @@ impl Vm {
             memory_max_mib: None,
             // A VM is born runnable; only `vm template` ever sets this.
             template: false,
+            suspended_unix: None,
             // Only `vm update --publish-add/--publish-rm` on a running VM sets it.
             pending_published_ports: None,
         }

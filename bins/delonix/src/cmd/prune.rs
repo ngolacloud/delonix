@@ -2313,6 +2313,8 @@ pub(crate) struct VmSweep {
 pub(crate) fn stopped_vms(vms: &[delonix_compute::Vm]) -> Vec<String> {
     vms.iter()
         .filter(|vm| !matches!(vm.status, delonix_model::records::Status::Running))
+        // Its guest is expected back, like a workload the reclaim put to sleep.
+        .filter(|vm| !vm.is_suspended())
         .map(super::vm::vm_ref)
         .collect()
 }
@@ -2441,6 +2443,16 @@ mod tests {
         put_vm(tmp.path(), "prod", "web", None);
         let vms = delonix_vm::records(tmp.path()).unwrap();
         assert_eq!(super::stopped_vms(&vms), ["prod/web"]);
+    }
+
+    /// Its guest is coming back, disk and memory: never a `--stopped` corpse.
+    #[test]
+    fn a_suspended_vm_is_never_pruned() {
+        let tmp = tempfile::tempdir().unwrap();
+        put_vm(tmp.path(), "prod", "web", None);
+        let mut vms = delonix_vm::records(tmp.path()).unwrap();
+        vms[0].suspended_unix = Some(1);
+        assert!(super::stopped_vms(&vms).is_empty());
     }
 
     /// ADR-0130 D3: a VM's published ports — canonical, with their bind

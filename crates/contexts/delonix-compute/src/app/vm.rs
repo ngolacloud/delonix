@@ -215,6 +215,14 @@ where
                 if b.is_running(ex) {
                     return Ok(ex.clone()); // already running — idempotent
                 }
+                // Like the line above, it answers about the VM there is: the shape
+                // is the one the guest's memory was saved with, not `cfg`'s.
+                if saved_memory(b.as_ref(), ex) {
+                    return self.wake(ex, b.as_ref());
+                }
+                if ex.is_suspended() {
+                    tracing::warn!(vm = %ex.name, "the saved memory of this VM is gone: it boots, and does not continue");
+                }
                 b
             }
             None => self.backends.select(self.root, cfg, &required)?,
@@ -697,9 +705,8 @@ where
     /// the CLI's `vm stop` (direct-QEMU scheme) did not know how to stop a declarative
     /// libvirt VM (pid null → the domain stayed alive, orphaned).
     pub fn stop(&self, name: &str) -> Result<()> {
-        let vmdir = self.vmdir();
         let st = &self.repo;
-        let mut vm = match st.get(name) {
+        let vm = match st.get(name) {
             Ok(vm) => vm,
             // No local record, but with a domain in libvirt (orphaned from an old
             // `rm`): power it off anyway — the intent is unambiguous and answering
@@ -717,6 +724,19 @@ where
             Err(e) => return Err(Error::from(e)),
         };
         let backend = self.backends.for_vm(&vm)?;
+        // Nothing is running, and going on would throw the guest's memory away:
+        // the boot unit's `ExecStop` calls this on every host shutdown. `restart`
+        // and `rm` are the verbs that discard it.
+        if !backend.is_running(&vm) && saved_memory(backend.as_ref(), &vm) {
+            return Ok(());
+        }
+        self.power_off(vm, backend.as_ref())
+    }
+    /// The stop itself, whatever the VM was doing. Saved memory goes with it.
+    fn power_off(&self, mut vm: Vm, backend: &dyn VmBackend) -> Result<()> {
+        let vmdir = self.vmdir();
+        let st = &self.repo;
+        let name = vm.name.clone();
         // BEFORE the stop, and its failure aborts the stop: on libvirt the stop
         // undefines the domain, and the undefine deletes the snapshot metadata.
         // `remove` deliberately does NOT come through here — there the whole
@@ -726,7 +746,8 @@ where
         vm.status = Status::Stopped;
         vm.pid = None;
         vm.started_unix = None;
-        st.set(name, &vm).map_err(Error::from)?;
+        vm.suspended_unix = None;
+        st.set(&name, &vm).map_err(Error::from)?;
         // AFTER the save: the vmm is confirmed gone and the record already says
         // so correctly either way — an `Err` from here is a diagnosis on top of a
         // stop that already happened, never a reason to leave the record lying
@@ -777,6 +798,48 @@ where
         vm.status = Status::Running;
         st.set(name, &vm).map_err(Error::from)
     }
+    /// Saves a RUNNING VM's memory to disk and gives its RAM and CPU back to the
+    /// host (see [`VmBackend::suspend`]); [`Self::start`] continues it.
+    pub fn suspend(&self, name: &str) -> Result<()> {
+        let mut vm = self.load_vm(name)?;
+        let backend = self.backends.for_vm(&vm)?;
+        if vm.is_suspended() {
+            return Err(Error::Suspended(format!(
+                "VM '{name}' is already suspended — `delonix vm start {name}` continues it"
+            )));
+        }
+        // A paused guest would come back paused, which `start` promises it does not.
+        if vm.status != Status::Running || !backend.is_running(&vm) {
+            return Err(Error::NotRunningForOp(format!(
+                "VM '{name}' is not running (status: {:?}) — nothing to suspend",
+                vm.status
+            )));
+        }
+        backend.suspend(&self.vmdir(), &vm)?;
+        vm.status = Status::Stopped;
+        vm.pid = None;
+        vm.started_unix = None;
+        vm.suspended_unix = Some(delonix_node::now_unix());
+        self.repo.set(name, &vm).map_err(Error::from)
+    }
+    /// Continues a suspended VM. The record stays the one it was suspended with:
+    /// the guest did not boot, so nothing it was booted with can have changed.
+    fn wake(&self, ex: &Vm, backend: &dyn VmBackend) -> Result<Vm> {
+        let cfg = self.restart_config(ex);
+        // It needs its RAM back, and the host may have lent it since.
+        admission_check(&cfg)?;
+        let boot = backend.wake(&self.vmdir(), ex, &cfg)?;
+        let mut vm = ex.clone();
+        vm.pid = boot.pid;
+        vm.pid_starttime = boot.pid.and_then(proc_starttime);
+        vm.status = Status::Running;
+        vm.ip = boot.ip.or(vm.ip);
+        vm.dhcp_lease_floor = boot.lease_floor;
+        vm.suspended_unix = None;
+        vm.started_unix = Some(delonix_node::now_unix());
+        self.repo.set(&vm.name, &vm).map_err(Error::from)?;
+        Ok(vm)
+    }
     /// Changes a STOPPED VM's cloud-init — hostname, user and/or SSH keys — for
     /// its next boot (see [`VmBackend::update_cloud_init`]).
     ///
@@ -823,6 +886,7 @@ where
         let vmdir = self.vmdir();
         let st = &self.repo;
         let mut vm = self.load_vm(name)?;
+        refuse_suspended(&vm, "its cloud-init cannot change")?;
         if vm.boot.cloud_init == Some(false) {
             return Err(bad(format!(
                 "VM '{name}' runs an appliance image, which does not run cloud-init"
@@ -913,6 +977,7 @@ where
         let vmdir = self.vmdir();
         let st = &self.repo;
         let mut vm = self.load_vm(name)?;
+        refuse_suspended(&vm, "its size cannot change")?;
         let (target_vcpus, target_mib, vcpus_max, memory_max_mib) = check_shape(name, &vm, req)?;
         if matches!(vm.status, Status::Running | Status::Paused) {
             return Err(Error::ResizeNeedsStopped(format!(
@@ -944,6 +1009,7 @@ where
     pub fn check_resize_shape(&self, name: &str, req: &ResizeRequest) -> Result<()> {
         refuse_empty(name, req)?;
         let vm = self.load_vm(name)?;
+        refuse_suspended(&vm, "its size cannot change")?;
         check_shape(name, &vm, req).map(|_| ())
     }
 
@@ -1055,6 +1121,7 @@ where
     /// undoes itself). Returns the record and whether the change waits for a boot.
     pub fn set_published_ports(&self, name: &str, ports: Vec<String>) -> Result<(Vm, bool)> {
         let mut vm = self.load_vm(name)?;
+        refuse_suspended(&vm, "its published ports cannot change")?;
         // A crashed or failed VM may still have the forwards of its last boot in place
         // until it is stopped or started again, so it waits like a running one.
         let pending = match vm.status {
@@ -1090,6 +1157,7 @@ where
         wait: Duration,
     ) -> Result<(Vm, Option<HotplugOutcome>)> {
         let mut vm = self.load_vm(name)?;
+        refuse_suspended(&vm, "its devices cannot change")?;
         let vmdir = self.vmdir();
         let backend = self.backends.for_vm(&vm)?;
         match vm.status {
@@ -1250,6 +1318,7 @@ where
         let vmdir = self.vmdir();
         let st = &self.repo;
         let mut vm = self.load_vm(name)?;
+        refuse_suspended(&vm, "it cannot move")?;
         if let Some(why) = move_power_refusal(&vm.status, live) {
             return Err(Error::MoveRefused(format!("VM '{name}' {why}")));
         }
@@ -1282,6 +1351,10 @@ where
         }
         let vmdir = self.vmdir();
         let vm = self.load_vm(name)?;
+        refuse_suspended(
+            &vm,
+            "a snapshot of its disk would miss what its memory holds",
+        )?;
         Ok(self.backends.for_vm(&vm)?.snapshot(&vmdir, &vm, snap)?)
     }
     /// Reverts VM `name` to the named snapshot (see [`VmBackend::restore`]).
@@ -1293,6 +1366,10 @@ where
         }
         let vmdir = self.vmdir();
         let vm = self.load_vm(name)?;
+        refuse_suspended(
+            &vm,
+            "reverting its disk would leave its memory believing in another one",
+        )?;
         self.backends.for_vm(&vm)?.restore(&vmdir, &vm, snap)?;
         // A revert changes what the VM IS: a checkpoint taken running brings a
         // stopped VM back up, one taken offline puts a running VM down. `status` is
@@ -1403,8 +1480,12 @@ where
             }
         })?;
         refuse_template_start(&vm)?;
-        if self.backends.for_vm(&vm)?.is_running(&vm) {
-            self.stop(name)?;
+        let backend = self.backends.for_vm(&vm)?;
+        let mut vm = vm;
+        if backend.is_running(&vm) || saved_memory(backend.as_ref(), &vm) {
+            // Not `stop`, which keeps a suspended guest: a restart is a boot.
+            self.power_off(vm, backend.as_ref())?;
+            vm = self.load_vm(name)?;
         }
         self.create(&self.restart_config(&vm))
     }
@@ -1421,6 +1502,7 @@ where
     /// marked in a way nothing here could honour.
     pub fn mark_template(&self, name: &str) -> Result<Vm> {
         let mut vm = self.load_vm(name)?;
+        refuse_suspended(&vm, "its disk is not at rest")?;
         let backend = self.backends.for_vm(&vm)?;
         if backend.manages_own_storage() {
             return Err(Error::UnsupportedByBackend(format!(
@@ -1462,6 +1544,7 @@ where
             )));
         }
         let src = self.load_vm(source)?;
+        refuse_suspended(&src, "its disk is not at rest")?;
         if self.backends.for_vm(&src)?.manages_own_storage() {
             return Err(Error::UnsupportedByBackend(format!(
                 "`vm clone` copies a local disk; VM '{source}' is on the '{}' backend, which keeps its storage on the remote node — use that provider's own clone",
@@ -1538,6 +1621,7 @@ where
         st.update(name, |vm| {
             let old_ip = vm.ip.clone();
             let old_status = vm.status.clone();
+            let old_suspended = vm.suspended_unix;
             // Records written before `pid_starttime` existed carry `None`, which
             // `safe_to_signal` treats as the old behaviour — so the guard is inert
             // for every VM already on disk until it is booted again. Adopt it here,
@@ -1555,6 +1639,7 @@ where
                     vm.status = Status::Running;
                 }
                 vm.ip = backend.ip(vm).or_else(|| vm.ip.clone());
+                vm.suspended_unix = None;
             } else {
                 // A powered-off VM = Stopped (the guest may have done a clean shutdown;
                 // unlike containers, the VM is autonomous — a crash is not assumed).
@@ -1564,6 +1649,14 @@ where
                 // now` from inside) — reconcile `started_unix` the same way `stop()`
                 // does, so UPTIME doesn't keep counting a boot that already ended.
                 vm.started_unix = None;
+                // The hypervisor is the one that has the memory: the host may have
+                // saved the VM on its own way down (`libvirt-guests`), and an
+                // operator may have dropped it with virsh.
+                vm.suspended_unix = match backend.holds_saved_memory(vm) {
+                    Some(true) => vm.suspended_unix.or_else(|| Some(delonix_node::now_unix())),
+                    Some(false) => None,
+                    None => vm.suspended_unix,
+                };
             }
             // Persist a freshly-learnt IP (a nat VM only gets its DHCP lease well after
             // `create` saved the record): the record is what the holder's internal DNS
@@ -1585,7 +1678,11 @@ where
                 }
                 _ => false,
             };
-            adopted || relocated || vm.ip != old_ip || vm.status != old_status
+            adopted
+                || relocated
+                || vm.ip != old_ip
+                || vm.status != old_status
+                || vm.suspended_unix != old_suspended
         })
         .map_err(Error::from)
     }
@@ -1860,6 +1957,24 @@ fn valid_login(u: &str) -> bool {
     matches!(b.next(), Some(c) if c.is_ascii_lowercase() || c == b'_')
         && u.len() <= 32
         && b.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+}
+/// Whether the guest's memory is on disk: what the hypervisor says, and the
+/// record when it cannot say.
+fn saved_memory(backend: &dyn VmBackend, vm: &Vm) -> bool {
+    backend
+        .holds_saved_memory(vm)
+        .unwrap_or_else(|| vm.is_suspended())
+}
+/// Refuses what is only safe on a VM that was shut down (ADR-0151 D3).
+pub fn refuse_suspended(vm: &Vm, why: &str) -> Result<()> {
+    if !vm.is_suspended() {
+        return Ok(());
+    }
+    let name = &vm.name;
+    Err(Error::Suspended(format!(
+        "VM '{name}' is suspended: {why} — `delonix vm start {name}` continues it, \
+         `delonix vm restart {name}` discards its saved memory and boots"
+    )))
 }
 /// Why a move of a VM in `status` is refused for `live`, or `None`. Pure.
 fn move_power_refusal(status: &Status, live: bool) -> Option<String> {
@@ -2377,6 +2492,8 @@ mod tests {
         fail_seed: bool,
         /// Makes `boot` fail, the way a libvirt domain that does not start does.
         fail_boot: bool,
+        /// What `holds_saved_memory` answers; `None` = the hypervisor cannot say.
+        saved: RefCell<Option<bool>>,
     }
 
     struct FakeBackend(Rc<Seen>);
@@ -2433,9 +2550,38 @@ mod tests {
         fn ip(&self, _vm: &Vm) -> Option<String> {
             None
         }
+        fn suspend(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
+            self.0
+                .calls
+                .borrow_mut()
+                .push(format!("suspend {}", vm.name));
+            *self.0.running.borrow_mut() = false;
+            *self.0.saved.borrow_mut() = Some(true);
+            Ok(())
+        }
+        fn holds_saved_memory(&self, _vm: &Vm) -> Option<bool> {
+            *self.0.saved.borrow()
+        }
+        fn wake(&self, _vmdir: &Path, vm: &Vm, cfg: &VmConfig) -> delonix_model::Result<Boot> {
+            self.0
+                .calls
+                .borrow_mut()
+                .push(format!("wake {} vcpus={}", vm.name, cfg.vcpus));
+            *self.0.running.borrow_mut() = true;
+            *self.0.saved.borrow_mut() = Some(false);
+            Ok(Boot {
+                pid: None,
+                tap: vm.tap.clone(),
+                mac: vm.mac.clone(),
+                api_socket: String::new(),
+                ip: None,
+                lease_floor: vm.dhcp_lease_floor.clone(),
+            })
+        }
         fn stop(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
             self.0.calls.borrow_mut().push(format!("stop {}", vm.name));
             *self.0.running.borrow_mut() = false;
+            *self.0.saved.borrow_mut() = None;
             Ok(())
         }
         fn release_network(&self, vm: &Vm, remaining: &[Vm]) -> delonix_model::Result<()> {
@@ -3252,6 +3398,136 @@ mod tests {
         e.stop("app").expect("stop");
         assert!(calls(&seen).contains(&"stop app".to_string()));
         assert_eq!(e.repo.get("app").unwrap().status, Status::Stopped);
+    }
+
+    // ---- `suspend` (ADR-0151) ----------------------------------------------
+
+    fn suspended(root: &Path, seen: &Rc<Seen>) -> MemRepo {
+        let e = engine(root, seen.clone());
+        e.create(&cfg("app")).expect("create");
+        e.suspend("app").expect("suspend");
+        e.repo
+    }
+
+    /// Asleep it holds no process, and `start` continues it: `wake`, never
+    /// `boot`, on the record it was suspended with and not on what a later
+    /// `create` asks for.
+    #[test]
+    fn a_suspended_vm_is_continued_and_not_booted() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        let mut e = engine(root.path(), seen.clone());
+        e.repo = suspended(root.path(), &seen);
+        let vm = e.status("app").unwrap();
+        assert_eq!(
+            (vm.status.clone(), vm.is_suspended()),
+            (Status::Stopped, true)
+        );
+        assert!(e.suspend("app").is_err(), "twice");
+
+        let boots = |c: &[String]| c.iter().filter(|l| l.starts_with("boot")).count();
+        let before = boots(&calls(&seen));
+        let vm = e
+            .create(&VmConfig {
+                vcpus: 7,
+                ..cfg("app")
+            })
+            .expect("start");
+        assert_eq!(
+            (vm.status.clone(), vm.is_suspended()),
+            (Status::Running, false)
+        );
+        assert_eq!(vm.vcpus, 1);
+        assert_eq!(boots(&calls(&seen)), before, "{:?}", calls(&seen));
+        assert!(calls(&seen).contains(&"wake app vcpus=1".to_string()));
+    }
+
+    /// The lease the guest still holds was taken before the suspend. A floor
+    /// taken again at the wake would call its own address a stale one.
+    #[test]
+    fn a_wake_keeps_the_lease_floor_of_the_boot() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        let mut e = engine(root.path(), seen.clone());
+        e.repo = suspended(root.path(), &seen);
+        let mut vm = e.repo.get("app").unwrap();
+        vm.dhcp_lease_floor = Some("2026-12-01 10:00:00".into());
+        vm.ip = Some("192.168.122.9".into());
+        e.repo.set("app", &vm).unwrap();
+        let vm = e.start("app").unwrap();
+        assert_eq!(vm.dhcp_lease_floor.as_deref(), Some("2026-12-01 10:00:00"));
+        assert_eq!(vm.ip.as_deref(), Some("192.168.122.9"));
+    }
+
+    /// The boot unit stops every VM when the host goes down: that must not cost
+    /// a suspended one its memory. `restart` is a boot, and does discard it.
+    #[test]
+    fn a_stop_keeps_the_saved_memory_and_a_restart_discards_it() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        let mut e = engine(root.path(), seen.clone());
+        e.repo = suspended(root.path(), &seen);
+        e.stop("app").expect("stop");
+        assert!(!calls(&seen).contains(&"stop app".to_string()));
+        assert!(e.status("app").unwrap().is_suspended());
+
+        let vm = e.restart("app").expect("restart");
+        let c = calls(&seen);
+        assert!(c.contains(&"stop app".to_string()), "{c:?}");
+        assert!(c.last().unwrap().starts_with("boot app"), "{c:?}");
+        assert!(!vm.is_suspended());
+    }
+
+    /// Whatever would change or copy the disk under a guest that is coming back.
+    #[test]
+    fn a_suspended_vm_refuses_what_needs_a_vm_at_rest() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        let mut e = engine(root.path(), seen.clone());
+        e.repo = suspended(root.path(), &seen);
+        let before = calls(&seen).len();
+        let refused = [
+            e.resize("app", Some(2), None, None).map(|_| ()),
+            e.update("app", Some(2), None, Duration::ZERO).map(|_| ()),
+            e.set_cloud_init("app", Some("h"), None, None).map(|_| ()),
+            e.set_published_ports("app", vec![]).map(|_| ()),
+            e.snapshot("app", "s1"),
+            e.restore("app", "s1"),
+            e.mark_template("app").map(|_| ()),
+            e.clone_vm("app", "copy").map(|_| ()),
+        ];
+        for (i, r) in refused.into_iter().enumerate() {
+            let err = r.expect_err("refused");
+            assert!(matches!(err, Error::Suspended(_)), "{i}: {err}");
+        }
+        assert_eq!(calls(&seen).len(), before, "{:?}", calls(&seen));
+    }
+
+    /// The hypervisor has the memory, so its answer wins over the record — and a
+    /// hypervisor that cannot answer changes nothing.
+    #[test]
+    fn the_hypervisor_says_whether_a_vm_is_suspended() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        let mut e = engine(root.path(), seen.clone());
+        e.repo = suspended(root.path(), &seen);
+        *seen.saved.borrow_mut() = None;
+        assert!(e.status("app").unwrap().is_suspended());
+        *seen.saved.borrow_mut() = Some(false);
+        assert!(!e.status("app").unwrap().is_suspended());
+        *seen.saved.borrow_mut() = Some(true);
+        assert!(e.status("app").unwrap().is_suspended());
+    }
+
+    #[test]
+    fn only_a_running_vm_is_suspended() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        let e = engine(root.path(), seen.clone());
+        e.create(&cfg("app")).expect("create");
+        e.stop("app").unwrap();
+        assert!(e.suspend("app").is_err());
+        assert!(!calls(&seen).contains(&"suspend app".to_string()));
     }
 
     // ---- `update` (ADR-0068 D1) --------------------------------------------

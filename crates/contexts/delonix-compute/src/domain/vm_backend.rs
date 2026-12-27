@@ -710,6 +710,34 @@ pub trait VmBackend {
         Err(unsupported_pause(self.id(), "unpause"))
     }
 
+    /// Saves a RUNNING VM's memory to disk and powers it off, so it holds neither
+    /// RAM nor CPU, and [`VmBackend::wake`] continues it from the same instant
+    /// (ADR-0151). On an error the guest is still running, or the message says it
+    /// is not. Default: refused by name, never a plain stop in its place.
+    fn suspend(&self, _vmdir: &Path, _vm: &Vm) -> delonix_model::Result<()> {
+        Err(Error::UnsupportedByBackend(format!(
+            "`vm suspend` is not supported on the '{}' backend yet — use the libvirt backend, or `vm stop`",
+            self.id()
+        ))
+        .into())
+    }
+    /// Whether the hypervisor holds saved memory for this VM. `None` = it cannot
+    /// say (unreachable, or it does not know the VM), and the record keeps what
+    /// it has.
+    fn holds_saved_memory(&self, _vm: &Vm) -> Option<bool> {
+        None
+    }
+    /// Continues a VM from its saved memory. Never boots it afresh: with no saved
+    /// memory to be found this is an error, and the caller decides.
+    fn wake(&self, _vmdir: &Path, vm: &Vm, _cfg: &VmConfig) -> delonix_model::Result<Boot> {
+        Err(Error::UnsupportedByBackend(format!(
+            "VM '{}' is suspended and the '{}' backend cannot continue it",
+            vm.name,
+            self.id()
+        ))
+        .into())
+    }
+
     /// `vm resize`: gives a STOPPED VM `vcpus` and `memory_mib` for its next
     /// boot (`vm.resize.cold`). Called only after the engine has confirmed the
     /// record says the VM is not running and validated both numbers; the

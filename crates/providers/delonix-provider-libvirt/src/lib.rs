@@ -368,6 +368,9 @@ pub fn libvirt_report(host: &LibvirtHost) -> ProviderReport {
             C::VmResume => bin(S::Supported {
                 evidence: "check:vm unpause",
             }),
+            C::VmSuspend => bin(S::Supported {
+                evidence: "check:vm suspend",
+            }),
             C::VmResumeSameIdentity => bin(S::Supported {
                 evidence: "check:vm start after the stop of a paused VM",
             }),
@@ -1424,6 +1427,53 @@ fn parse_guest_fsinfo(v: &serde_json::Value) -> Vec<GuestFilesystem> {
 /// the offline snapshot path from undefining a domain a restore left paused.
 fn libvirt_domstate_is_alive(s: &str) -> bool {
     s == "running" || s == "paused"
+}
+
+/// `virsh dominfo`'s `Managed save:` line. `None` when there is none to read. Pure.
+fn has_managed_save(dominfo: &str) -> Option<bool> {
+    let v = dominfo
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Managed save:"))?;
+    match v.trim() {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Memory the domain's process holds on the host, from `virsh dommemstat`
+/// (`rss <KiB>`). Pure.
+fn resident_bytes(dommemstat: &str) -> Option<u64> {
+    let kib = dommemstat
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("rss "))?;
+    kib.trim().parse::<u64>().ok()?.checked_mul(1024)
+}
+
+/// Where libvirt writes managed saves, or the nearest parent that exists.
+fn saved_memory_dir(uri: &str) -> Option<PathBuf> {
+    let dir = if uri == "qemu:///system" {
+        PathBuf::from("/var/lib/libvirt/qemu/save")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?
+            .join("libvirt/qemu/save")
+    };
+    dir.ancestors().find(|p| p.is_dir()).map(Path::to_path_buf)
+}
+
+/// Bytes an ordinary user may still write on the filesystem of `dir`.
+fn free_bytes(dir: &Path) -> Option<u64> {
+    let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
+    // SAFETY: an all-zero `statvfs` is a valid value to be filled in.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `st` is writable; both outlive the call.
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    #[allow(clippy::unnecessary_cast)]
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
 }
 
 pub fn libvirt_poweroff(uri: &str, name: &str) -> Result<()> {
@@ -4796,6 +4846,128 @@ impl VmBackend for LibvirtBackend {
             })
     }
 
+    /// libvirt's managed save: it writes the guest's memory next to its own
+    /// state and the next `virsh start` continues from it.
+    fn suspend(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
+        let uri = libvirt_domain_uri(&vm.name)
+            .ok_or_else(|| delonix_model::Error::from(Error::VmNotFound(vm.name.clone())))?;
+        // A passed-through device keeps state nobody can read out of it. libvirt
+        // refuses too, in words that do not name a way out.
+        if !vm.devices.is_empty() {
+            return Err(Error::UnsupportedByBackend(format!(
+                "VM '{}' has a passed-through device ({}): its state cannot be saved to disk — use `delonix vm stop {}`",
+                vm.name,
+                vm.devices.join(", "),
+                vm.name
+            ))
+            .into());
+        }
+        let stats = capture("virsh", &["-c", uri, "dommemstat", "--", &vm.name]);
+        let most = mem_mib(&vm.memory) << 20;
+        let need = stats
+            .as_deref()
+            .and_then(resident_bytes)
+            .map_or(most, |r| r.min(most));
+        if let Some(free) = saved_memory_dir(uri).and_then(|d| free_bytes(&d)) {
+            if free < need {
+                return Err(Error::Command {
+                    context: "vm suspend",
+                    message: format!(
+                        "VM '{}' holds {} MiB of memory and the disk libvirt saves it to has {} MiB free — nothing was changed",
+                        vm.name,
+                        need >> 20,
+                        free >> 20
+                    ),
+                }
+                .into());
+            }
+        }
+        if let Err(e) = quiet("virsh", &["-c", uri, "managedsave", "--", &vm.name]) {
+            let now = if self.is_running_uri(uri, &vm.name) {
+                "the VM is still running"
+            } else {
+                "the VM is NOT running any more"
+            };
+            return Err(Error::Command {
+                context: "virsh managedsave",
+                message: format!("{e} ({now})"),
+            }
+            .into());
+        }
+        // After the guest is gone, as in `stop`: nobody is behind these ports.
+        port_forward::stop(vmdir, &vm.name);
+        Ok(())
+    }
+
+    fn holds_saved_memory(&self, vm: &Vm) -> Option<bool> {
+        let uri = libvirt_domain_uri(&vm.name)?;
+        has_managed_save(&capture("virsh", &["-c", uri, "dominfo", "--", &vm.name])?)
+    }
+
+    /// Not `boot`: nothing is rendered or defined, because the guest continues in
+    /// the domain it was saved from.
+    fn wake(&self, vmdir: &Path, vm: &Vm, cfg: &VmConfig) -> delonix_model::Result<Boot> {
+        let fail = |message: String| {
+            delonix_model::Error::from(Error::Command {
+                context: "vm",
+                message,
+            })
+        };
+        let uri = libvirt_domain_uri(&vm.name)
+            .filter(|_| self.holds_saved_memory(vm) == Some(true))
+            .ok_or_else(|| {
+                fail(format!(
+                    "VM '{0}' is recorded as suspended, but libvirt has no saved memory for it — `delonix vm restart {0}` boots it",
+                    vm.name
+                ))
+            })?;
+        // `tap` carries the effective net mode on this backend (see `boot`).
+        if vm.tap == "nat" || vm.tap == "network" {
+            // After a host reboot the network may be defined and not started.
+            if let Some(net) = Self::network_of(uri, &vm.name) {
+                ensure_libvirt_network(uri, &net, cfg.network_subnet.as_deref())?;
+            }
+        }
+        // The guest keeps its lease and does not ask for a new one, so the floor
+        // stays the one of the boot that got it: taken again now, it would call
+        // the VM's own address a leftover of an earlier life.
+        let lease_floor = vm.dhcp_lease_floor.clone();
+        if vm.tap != "user" {
+            let target = port_forward::Target {
+                uri: uri.to_string(),
+                name: vm.name.clone(),
+                mac: vm.mac.clone(),
+                lease_floor: lease_floor.clone(),
+                static_ip: cfg.static_ip.clone(),
+            };
+            port_forward::spawn(vmdir, &target, &cfg.published_ports)?;
+        }
+        if let Err(e) = quiet("virsh", &["-c", uri, "start", "--", &vm.name]) {
+            if !self.is_running_uri(uri, &vm.name) {
+                port_forward::stop(vmdir, &vm.name);
+                return Err(fail(format!(
+                    "could not continue VM '{0}' from its saved memory: {e} — the memory is kept; `delonix vm restart {0}` discards it and boots",
+                    vm.name
+                )));
+            }
+        }
+        // The guest's clock stopped with it. Only its agent can be told the time.
+        if let Err(e) = quiet("virsh", &["-c", uri, "domtime", "--sync", "--", &vm.name]) {
+            tracing::warn!(
+                vm = %vm.name,
+                "the guest's clock is late by the time it was suspended, and its agent could not be asked to correct it: {e}"
+            );
+        }
+        Ok(Boot {
+            pid: None,
+            tap: vm.tap.clone(),
+            mac: vm.mac.clone(),
+            api_socket: String::new(),
+            ip: self.ip(vm).or_else(|| cfg.static_ip.clone()),
+            lease_floor,
+        })
+    }
+
     fn snapshot(&self, vmdir: &Path, vm: &Vm, name: &str) -> delonix_model::Result<()> {
         let take = |uri: &str| -> delonix_model::Result<()> {
             let argv = libvirt_snapshot_argv(uri, &vm.name, name);
@@ -5978,6 +6150,24 @@ mod tests {
             vec!["s1".to_string(), "s2".to_string()]
         );
         tmp_dir.close().unwrap();
+    }
+
+    #[test]
+    fn dominfo_says_whether_memory_is_saved() {
+        let info = |v: &str| format!("Id:             -\nName:           a\nManaged save:   {v}\n");
+        assert_eq!(has_managed_save(&info("yes")), Some(true));
+        assert_eq!(has_managed_save(&info("no")), Some(false));
+        assert_eq!(has_managed_save(&info("unknown")), None);
+        assert_eq!(has_managed_save(""), None);
+    }
+
+    #[test]
+    fn the_resident_memory_is_read_from_dommemstat() {
+        assert_eq!(
+            resident_bytes("actual 1048576\nlast_update 0\nrss 204800\n"),
+            Some(200 << 20)
+        );
+        assert_eq!(resident_bytes("actual 1048576\n"), None);
     }
     /// REGRESSION (reproduced on libvirt): `vm pause` left the domain
     /// `paused` and the next `vm ls` said `Stopped`, because only `running`

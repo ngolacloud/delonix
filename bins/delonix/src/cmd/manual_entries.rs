@@ -3718,7 +3718,15 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("free the host's CPU while the guest keeps its memory in RAM — a lighter suspend than `vm stop`, resumed exactly where it was", "delonix vm pause dev"),
         ],
-        see_also: &["vm unpause", "vm stop", "vm snapshot"],
+        see_also: &["vm unpause", "vm suspend", "vm stop", "vm snapshot"],
+    },
+    Entry {
+        path: "vm suspend",
+        group: "Lifecycle",
+        examples: &[
+            ("give the host back the RAM and CPU of a VM nobody is using, without losing what it was doing — `vm start` continues it", "delonix vm suspend dev"),
+        ],
+        see_also: &["vm start", "vm pause", "vm stop", "vm restart"],
     },
     Entry {
         path: "vm unpause",

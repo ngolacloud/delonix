@@ -714,6 +714,13 @@ pub fn unpause(base: &Path, name: &str) -> Result<()> {
     engine(base, ns)?.unpause(name)
 }
 
+/// Saves a RUNNING VM's memory to disk and gives its RAM and CPU back to the
+/// host (see [`VmBackend::suspend`]); [`start`] continues it.
+pub fn suspend(base: &Path, name: &str) -> Result<()> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.suspend(name)
+}
+
 /// Changes a STOPPED VM's cloud-init — hostname, user and/or SSH keys — for
 /// its next boot (see [`VmBackend::update_cloud_init`]).
 ///
@@ -915,6 +922,7 @@ pub fn move_namespace(base: &Path, reference: &str, new_namespace: &str) -> Resu
             ),
         });
     }
+    delonix_compute::vm::refuse_suspended(&current, "its disk and its address cannot change")?;
     let old_store = store(base, old_ns)?;
     let new_store = store(base, new_ns)?;
     if new_store.exists(name) {
@@ -1401,6 +1409,31 @@ mod tests {
             "sock".into(),
         );
         assert!(Nothing.disk_health(Path::new("/tmp"), &vm).is_ok());
+    }
+
+    /// Its guest comes back to the address and the disk it had (ADR-0151).
+    #[test]
+    fn a_suspended_vm_does_not_change_namespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let st = store(base, "default").unwrap();
+        let mut vm = Vm::new(
+            "s".into(),
+            "/base.qcow2".into(),
+            "/s.qcow2".into(),
+            1,
+            "64M".into(),
+            "ingress".into(),
+            "tap0".into(),
+            "52:54:00:00:00:01".into(),
+            String::new(),
+        );
+        vm.status = delonix_model::records::Status::Stopped;
+        vm.suspended_unix = Some(1);
+        st.save("s", &vm).unwrap();
+        let e = move_namespace(base, "s", "prod").unwrap_err();
+        assert!(e.to_string().contains("suspended"), "{e}");
+        assert!(st.load("s").unwrap().is_suspended());
     }
 
     /// `status()` reconciling a `Paused` record, both halves: with the VMM

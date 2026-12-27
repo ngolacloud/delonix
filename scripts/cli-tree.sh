@@ -111,6 +111,8 @@ classify() {
       # `pod activate` (ADR-0150): new verb, `container activate` for a pod, with
       # no rename behind it.
       else if (c == "pod activate")                               cls = "="
+      # `vm suspend` (ADR-0151): new verb, no rename behind it.
+      else if (c == "vm suspend")                                 cls = "="
       # `cluster stop/start/destroy`: nascem já com o ciclo de vida completo
       # pedido pelo utilizador, sem nenhuma renomeação por trás — mesma razão
       # do `cluster load` acima, não `~`.

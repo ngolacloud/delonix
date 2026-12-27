@@ -118,6 +118,7 @@ pub fn report(host: &StorageHost) -> ProviderReport {
             | C::VmRestart
             | C::VmPause
             | C::VmResume
+            | C::VmSuspend
             | C::VmResumeSameIdentity
             | C::VmClone
             | C::VmTemplate

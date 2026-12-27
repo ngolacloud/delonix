@@ -270,7 +270,7 @@ fn running_vm_disks(root: &Path) -> Result<std::collections::HashSet<String>> {
             matches!(
                 v.status,
                 delonix_model::records::Status::Running | delonix_model::records::Status::Paused
-            )
+            ) || v.is_suspended()
         })
         .filter_map(|v| Path::new(&v.overlay).strip_prefix(root).ok())
         .map(|rel| rel.to_string_lossy().into_owned())
@@ -516,7 +516,9 @@ fn live_workloads(root: &Path) -> Vec<String> {
         }
     }
     for vm in delonix_vm::list(root).unwrap_or_default() {
-        if matches!(vm.status, delonix_model::records::Status::Running) {
+        // A suspended one is half way: its memory would be continued on the disk
+        // a restore puts under it.
+        if matches!(vm.status, delonix_model::records::Status::Running) || vm.is_suspended() {
             out.push(format!("vm {}", vm.name));
         }
     }
@@ -548,7 +550,7 @@ pub fn cmd_backup(out: Option<String>, scope: Scope, root: &Path) -> Result<()> 
         eprintln!(
             "{}",
             po::tf(
-                "warning: NOT archived — the disk(s) of running VM(s), which a copy now would \
+                "warning: NOT archived — the disk(s) of running or suspended VM(s), which a copy now would \
                  tear: {disks}. Stop the VM first, or use `delonix backup create vm`",
                 &[("disks", &left.join(", "))],
             )

@@ -5406,6 +5406,16 @@ if libvirt_system_usable; then
       "'$BIN' vm ls -o json | python3 -c \"import json,sys; sys.exit(0 if any(v['name']=='$SVM' for v in json.load(sys.stdin)) else 1)\""
     check "vm unpause" ok "$BIN" vm unpause "$SVM"
     check "o vm ls volta a dizer Running" ok vm_status_is "$SVM" Running
+    # Suspender para disco (ADR-0151): a memória sai do host e o guest continua.
+    check "vm suspend" ok "$BIN" vm suspend "$SVM"
+    check "o libvirt guardou a memória" ok bash -c \
+      "virsh -c qemu:///system dominfo '$SVM' | grep -q '^Managed save: *yes'"
+    check "o vm ls diz Suspended" ok vm_status_is "$SVM" Suspended
+    check "um vm stop não deita fora a memória guardada" ok bash -c \
+      "'$BIN' vm stop '$SVM' && virsh -c qemu:///system dominfo '$SVM' | grep -q '^Managed save: *yes'"
+    check "um snapshot de uma VM suspensa é recusado" fail "$BIN" vm snapshot create "$SVM" sx
+    check "vm start continua a VM suspensa" ok "$BIN" vm start "$SVM"
+    check "e o vm ls volta a dizer Running" ok vm_status_is "$SVM" Running
     # Parar uma VM PAUSADA: o domínio tem de ir embora e o registo dizer Stopped.
     check "vm pause (antes do stop)" ok "$BIN" vm pause "$SVM"
     check "vm stop de uma VM pausada" ok "$BIN" vm stop "$SVM"
