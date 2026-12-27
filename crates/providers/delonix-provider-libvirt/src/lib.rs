@@ -1453,11 +1453,14 @@ fn prove_domain_is_down(vm: &Vm) -> delonix_model::Result<()> {
 
 /// `domstate`'s answer: down (`stop` undefines the domain, so «no such domain»
 /// is down too), alive, or — `Err` — unknown. Pure.
+///
+/// Only `shut off` is down. This is not [`libvirt_domstate_is_alive`]: a domain
+/// «in shutdown» is on its way out and still holds the disk about to be grown.
 fn domain_is_down(
     answer: &std::result::Result<String, String>,
 ) -> std::result::Result<bool, String> {
     match answer {
-        Ok(state) => Ok(!libvirt_domstate_is_alive(state)),
+        Ok(state) => Ok(state == "shut off"),
         Err(e) if e.contains("failed to get domain") || e.contains("Domain not found") => Ok(true),
         Err(e) => Err(e.clone()),
     }
@@ -5765,6 +5768,21 @@ mod tests {
         assert!(!x.contains("network='default'"), "{x}");
     }
 
+    #[test]
+    fn a_libvirt_that_does_not_answer_is_not_a_stopped_domain() {
+        let is_down = |r: std::result::Result<&str, &str>| {
+            super::domain_is_down(&r.map(str::to_string).map_err(str::to_string))
+        };
+        assert_eq!(is_down(Ok("shut off")), Ok(true));
+        // QEMU still holds the disk in every state but «shut off».
+        for alive in ["running", "paused", "in shutdown", "pmsuspended", "crashed"] {
+            assert_eq!(is_down(Ok(alive)), Ok(false), "{alive}");
+        }
+        assert_eq!(is_down(Err("failed to get domain 'web'")), Ok(true));
+        assert!(is_down(Err("failed to connect to the hypervisor")).is_err());
+        assert!(is_down(Err("virsh: No such file or directory (os error 2)")).is_err());
+    }
+
     /// REGRESSION: every tool whose OUTPUT this crate parses runs with a
     /// pinned locale. `virsh` is a gettext program, and with its catalogues
     /// installed and `LANG=pt_PT` a running domain would report as stopped.
@@ -5772,18 +5790,6 @@ mod tests {
     /// depend on another provider or on an adapter, docs/discovery/61), so
     /// the copy carries its own guard. Dropping the `LC_ALL` from
     /// `stable_cmd` makes this test fail.
-    #[test]
-    fn a_libvirt_that_does_not_answer_is_not_a_stopped_domain() {
-        let is_down = |r: std::result::Result<&str, &str>| {
-            super::domain_is_down(&r.map(str::to_string).map_err(str::to_string))
-        };
-        assert_eq!(is_down(Ok("shut off")), Ok(true));
-        assert_eq!(is_down(Ok("running")), Ok(false));
-        assert_eq!(is_down(Err("failed to get domain 'web'")), Ok(true));
-        assert!(is_down(Err("failed to connect to the hypervisor")).is_err());
-        assert!(is_down(Err("virsh: No such file or directory (os error 2)")).is_err());
-    }
-
     #[test]
     fn stable_cmd_pins_the_locale_so_the_output_is_machine_stable() {
         let cmd = stable_cmd("virsh");
