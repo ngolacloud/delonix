@@ -1,7 +1,7 @@
 # ADR-0154: One tunnel per node, and a range of addresses for each
 
-- **Status:** **Proposed** (2026-12-27). Nothing is built. The shared tunnel, the membership filter
-  and the packet split were measured in a spike (below). Awaits the owner's decision.
+- **Status:** **Accepted** (2026-12-27, by the owner). Nothing is built yet: see «Order of work». The
+  shared tunnel, the membership filter and the packet split were measured in a spike (below).
 - **Date:** 2026-12-27
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0084 (the WireGuard port reaches the holder), ADR-0013 (topologies),
@@ -35,7 +35,8 @@ tells the networks apart. The interface has this node's tunnel address of each n
 per node key, allowed the tunnel addresses that peer has in any network. Both are computed from all
 the network records each time, so adding or removing a network or a peer is the same operation, and a
 peer leaves the tunnel when the last network naming it does. Refused: one key with two node
-addresses, and one tunnel address claimed by two keys.
+addresses, one tunnel address claimed by two keys, and one peer reached from two different addresses
+of this node, because the source address is what the other side admits by.
 
 **D2. A peer reaches only the networks that name it.** A shared tunnel alone would let any peer send
 into any VNI. The holder accepts VXLAN only for a known pair (tunnel address of the peer, VNI) and
@@ -56,8 +57,9 @@ direction. Each node serves its own workloads.
 **D6. The MTU of an encrypted overlay is 1370**, the tunnel's 1420 less the 50 bytes of VXLAN, on
 the uplink, the bridge, the workloads' interfaces and in the DHCP answer.
 
-**D7. Refused at create:** an overlay whose subnet overlaps another network of the node, and, on a
-rootless node, a peer without a key.
+**D7. Refused at create:** an overlay whose subnet overlaps another network of the node or whose VNI
+is already used there; a peer without a key in an encrypted network, whose traffic would leave in the
+clear; and, on a rootless node, any peer without a key.
 
 **What stays the same:** port, key and frames on the wire, so nodes can be upgraded one at a time.
 An existing overlay keeps working without a range, and `network reload` says what it is exposed to.
@@ -89,7 +91,9 @@ on it.
 
 ## Order of work
 
-1. The shared tunnel, the filter and the refusals (D1, D2, D7).
+1. The shared tunnel, the filter and the refusals (D1, D2, D7). **Built (2026-12-27)** and proven by
+   `scripts/e2e_overlay_two_networks.sh`: two rootless nodes in containers, two networks, a peer
+   added and removed, and a node still on the old interface. Not proven: separate machines, VMs.
 2. Ranges, VM addresses and MACs (D3, D4).
 3. The uplink filter and the MTU (D5, D6).
 4. Only then the node API: `CreateNetwork` with the overlay topology, the node's public key, and

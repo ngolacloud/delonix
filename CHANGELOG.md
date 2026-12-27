@@ -123,6 +123,13 @@ release commit, which is why this section carries none of them yet.
 
 ### Changed
 
+- **A node carries several encrypted overlay networks, over one WireGuard tunnel (ADR-0154, first
+  step).** Each network had its own interface on the same port, so the second could not come up. A
+  peer now reaches only the networks that name it, and changing the peers of a network changes the
+  tunnel too. Refused at create: a subnet or VNI another network of the node uses, and, on a rootless
+  node, a peer without a key, which used to be accepted and never received anything. The frames on
+  the wire are the same, so nodes can be upgraded one at a time.
+
 - **`system finops` calls a workload idle only when it is idle now.** The verdict is the quiet hour
   that ends with the newest sample, where it used to be the longest stretch in the ledger, so a
   workload that has just woken is not put back to sleep. It also needs the workload's GPU to be
