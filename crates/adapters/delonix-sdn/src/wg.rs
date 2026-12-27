@@ -10,7 +10,9 @@
 //! Validated end-to-end (two rootless netns): ping through the tunnel + `tcpdump` on the
 //! underlay = only encrypted WireGuard UDP, no ICMP in the clear; full handshake.
 
+use crate::overlay::{Tunnel, TUNNEL_IFACE};
 use crate::{Error, Result};
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -138,47 +140,42 @@ pub fn ensure_node_key() -> Result<WgKey> {
     Ok(WgKey { private, public })
 }
 
-/// Creates/configures the WireGuard interface `<name>` in the CURRENT netns (called in the
-/// holder, which has CAP_NET_ADMIN in the infra netns). Idempotent. The private key goes via
-/// a 0600 temporary file (not on the command line / `ps`). `addr_cidr` e.g.:
-/// `"10.99.0.1/24"`.
-pub fn ensure_iface(
-    name: &str,
-    private_key: &str,
-    listen_port: u16,
-    addr_cidr: &str,
-) -> Result<()> {
-    // Before the first command, not only at the holder's control line: `name`
-    // also builds the temp KEY FILE's path below. Until now only the ORDER kept a
-    // `../` in it from escaping the wg dir (`ip link add` runs first, and
-    // iproute2 refuses a name with `/`); checking here makes that independent
-    // of the order and of the `ip` build.
-    if !valid_iface_name(name) {
-        return Err(Error::InvalidOverlayPeer(format!(
-            "not a WireGuard interface name: {name:?}"
-        )));
+/// Brings [`TUNNEL_IFACE`] to exactly `want`, in the CURRENT netns (called in the
+/// holder, which has CAP_NET_ADMIN there). Adds what is missing, removes what is
+/// not wanted, and leaves the rest untouched, so a peer that stays keeps its
+/// session. An empty tunnel is no interface at all.
+///
+/// The private key goes via a 0600 temporary file, not the command line.
+pub fn sync(private_key: &str, listen_port: u16, want: &Tunnel) -> Result<()> {
+    // The interfaces of before ADR-0154, one per network, hold the port.
+    let links = crate::capture("ip", &["-o", "link", "show", "type", "wireguard"])?;
+    for old in link_names(&links).filter(|n| is_per_network_iface(n)) {
+        run("ip", &["link", "del", old])?;
+    }
+    let exists = link_names(&links).any(|n| n == TUNNEL_IFACE);
+    if want.addrs.is_empty() {
+        return match exists {
+            true => run("ip", &["link", "del", TUNNEL_IFACE]),
+            false => Ok(()),
+        };
     }
     if !valid_wg_key(private_key) {
         return Err(Error::InvalidWgKey(
             "not a WireGuard private key (value not shown)".into(),
         ));
     }
-    if !valid_ipv4_cidr(addr_cidr) {
-        return Err(Error::InvalidOverlayPeer(format!(
-            "not an IPv4 address/prefix for {name}: {addr_cidr:?}"
-        )));
+    if !exists {
+        run("ip", &["link", "add", TUNNEL_IFACE, "type", "wireguard"])?;
     }
-    let _ = run("ip", &["link", "del", name]); // clears leftovers (best-effort)
-    run("ip", &["link", "add", name, "type", "wireguard"])?;
     let dir = wg_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let kf = dir.join(format!(".{name}.key.tmp"));
+    let kf = dir.join(format!(".{TUNNEL_IFACE}.key.tmp"));
     write_0600(&kf, private_key)?;
-    let res = run(
+    let set = run(
         "wg",
         &[
             "set",
-            name,
+            TUNNEL_IFACE,
             "private-key",
             &kf.to_string_lossy(),
             "listen-port",
@@ -186,59 +183,86 @@ pub fn ensure_iface(
         ],
     );
     let _ = std::fs::remove_file(&kf);
-    res?;
-    run("ip", &["addr", "add", addr_cidr, "dev", name])?;
-    run("ip", &["link", "set", name, "up"])?;
+    set?;
+
+    // Addresses as /32, and one route per peer address with its source: with
+    // several addresses here, the source is what the other side admits by.
+    let shown = out("ip", &["-o", "-4", "addr", "show", "dev", TUNNEL_IFACE])?;
+    let have: BTreeSet<&str> = words_after(&shown, "inet").collect();
+    let addrs: BTreeSet<String> = want.addrs.iter().map(|a| format!("{a}/32")).collect();
+    for a in have.iter().filter(|a| !addrs.contains(**a)) {
+        run("ip", &["addr", "del", a, "dev", TUNNEL_IFACE])?;
+    }
+    for a in addrs.iter().filter(|a| !have.contains(a.as_str())) {
+        run("ip", &["addr", "add", a, "dev", TUNNEL_IFACE])?;
+    }
+    run("ip", &["link", "set", TUNNEL_IFACE, "up"])?;
+
+    // Peers that leave go first: an address that moves to another key would
+    // otherwise be taken from it by the old one's removal.
+    let known = out("wg", &["show", TUNNEL_IFACE, "peers"])?;
+    for gone in known.lines().map(str::trim) {
+        if !gone.is_empty() && !want.peers.contains_key(gone) {
+            run("wg", &["set", TUNNEL_IFACE, "peer", gone, "remove"])?;
+        }
+    }
+    let mut routes = BTreeSet::new();
+    for (key, p) in &want.peers {
+        let allowed: Vec<String> = p.addrs.keys().map(|a| format!("{a}/32")).collect();
+        run(
+            "wg",
+            &[
+                "set",
+                TUNNEL_IFACE,
+                "peer",
+                key,
+                "allowed-ips",
+                &allowed.join(","),
+                "endpoint",
+                &p.endpoint.to_string(),
+                "persistent-keepalive",
+                "25",
+            ],
+        )?;
+        for (to, from) in &p.addrs {
+            let (to, from) = (to.to_string(), from.to_string());
+            run(
+                "ip",
+                &["route", "replace", &to, "dev", TUNNEL_IFACE, "src", &from],
+            )?;
+            routes.insert(to);
+        }
+    }
+    let shown = out("ip", &["-4", "route", "show", "dev", TUNNEL_IFACE])?;
+    for stale in shown.lines().filter_map(|l| l.split_whitespace().next()) {
+        if !routes.contains(stale.trim_end_matches("/32")) {
+            run("ip", &["route", "del", stale, "dev", TUNNEL_IFACE])?;
+        }
+    }
     Ok(())
 }
 
-/// A WireGuard peer (another Delonix node).
-pub struct Peer {
-    pub public: String,
-    pub endpoint: String,
-    pub allowed_ips: Vec<String>,
+/// The names in `ip -o link show`: `7: wgo0: <…>` or `7: wgo0@if3: <…>`.
+fn link_names(shown: &str) -> impl Iterator<Item = &str> {
+    shown.lines().filter_map(|l| {
+        let name = l.split_whitespace().nth(1)?.trim_end_matches(':');
+        Some(name.split('@').next().unwrap_or(name))
+    })
 }
 
-/// Configures a peer on an interface (`wg set <if> peer <pub> allowed-ips … endpoint …`).
-pub fn set_peer(name: &str, p: &Peer) -> Result<()> {
-    if !valid_iface_name(name) {
-        return Err(Error::InvalidOverlayPeer(format!(
-            "not a WireGuard interface name: {name:?}"
-        )));
-    }
-    validate_peer(p)?;
-    let allowed = p.allowed_ips.join(",");
-    run(
-        "wg",
-        &[
-            "set",
-            name,
-            "peer",
-            &p.public,
-            "allowed-ips",
-            &allowed,
-            "endpoint",
-            &p.endpoint,
-            "persistent-keepalive",
-            "25",
-        ],
-    )
+/// The word after each `key`, across all lines.
+fn words_after<'a>(shown: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
+    shown.lines().filter_map(move |l| {
+        let mut w = l.split_whitespace();
+        w.find(|t| *t == key)?;
+        w.next()
+    })
 }
 
-/// **Removes a peer** from an interface (`wg set <if> peer <pub> remove`).
-///
-/// The inverse of [`set_peer`], and the half that was missing where it matters
-/// most: a node dropped from an encrypted overlay kept its tunnel UP. Taking it
-/// out of the FDB stops the VXLAN traffic; leaving the WireGuard peer configured
-/// leaves a machine that is no longer in the mesh still able to establish the
-/// crypto channel.
-pub fn remove_peer(name: &str, public: &str) -> Result<()> {
-    if !valid_wg_key(public) {
-        return Err(Error::InvalidWgKey(format!(
-            "not a WireGuard public key: '{public}'"
-        )));
-    }
-    run("wg", &["set", name, "peer", public, "remove"])
+/// `wgo<vni in 6 hex digits>`, the interface each network had to itself.
+fn is_per_network_iface(name: &str) -> bool {
+    name.strip_prefix("wgo")
+        .is_some_and(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// A base64 WireGuard key: 43 chars of alphabet plus the `=` pad.
@@ -253,57 +277,6 @@ pub fn valid_wg_key(s: &str) -> bool {
         && s[..43]
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/')
-}
-
-/// A WireGuard interface name the holder may create: the `sanitize` charset
-/// (`[A-Za-z0-9_-]`), 1–15 chars (IFNAMSIZ), and not starting with `-`.
-///
-/// Stricter than `sanitize` on purpose — it REFUSES instead of cleaning: the
-/// name is also a path component (`.{name}.key.tmp`), and silently turning
-/// `../x` into `x` would configure an interface nobody asked for.
-pub fn valid_iface_name(s: &str) -> bool {
-    (1..=15).contains(&s.len())
-        && !s.starts_with('-')
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-/// `a.b.c.d/len`, IPv4 only (the overlay is v4, like the whole dataplane).
-fn valid_ipv4_cidr(s: &str) -> bool {
-    let Some((addr, len)) = s.split_once('/') else {
-        return false;
-    };
-    addr.parse::<std::net::Ipv4Addr>().is_ok()
-        && !len.is_empty()
-        && len.bytes().all(|b| b.is_ascii_digit())
-        && len.parse::<u8>().is_ok_and(|l| l <= 32)
-}
-
-/// Every field of a [`Peer`] before it reaches `wg set`: the public key, an
-/// endpoint that is a literal `ip:port` (`std::net::SocketAddr` — no host
-/// name, nothing `wg` could read as an option), and each allowed IP an IPv4
-/// prefix. The caller builds `<node_ip>:<port>` and `<wg_ip>/32`, so nothing a
-/// real peer sends is refused.
-pub fn validate_peer(p: &Peer) -> Result<()> {
-    if !valid_wg_key(&p.public) {
-        return Err(Error::InvalidWgKey(format!(
-            "not a WireGuard public key: {:?}",
-            p.public
-        )));
-    }
-    if p.endpoint.parse::<std::net::SocketAddr>().is_err() {
-        return Err(Error::InvalidOverlayPeer(format!(
-            "WireGuard peer endpoint is not <ip>:<port>: {:?}",
-            p.endpoint
-        )));
-    }
-    if p.allowed_ips.is_empty() || p.allowed_ips.iter().any(|a| !valid_ipv4_cidr(a)) {
-        return Err(Error::InvalidOverlayPeer(format!(
-            "WireGuard allowed-ips must be IPv4 prefixes: {:?}",
-            p.allowed_ips
-        )));
-    }
-    Ok(())
 }
 
 /// Is WireGuard available on this host? (`wg`/`ip` + kernel module).
@@ -332,7 +305,7 @@ mod tests {
         // the public key derives DETERMINISTICALLY from the private one (Curve25519).
         assert_eq!(pubkey(&k.private).unwrap(), k.public);
         assert_ne!(k.private, k.public);
-        // The REAL key has to pass the validator — otherwise `remove_peer` would
+        // The REAL key has to pass the validator — otherwise the tunnel would
         // refuse exactly the keys that exist.
         assert!(valid_wg_key(&k.public), "{}", k.public);
     }
@@ -362,63 +335,36 @@ mod tests {
         ));
     }
 
-    /// S4: the interface name also names the temp file the private key is
-    /// written to (`.{name}.key.tmp`). Refused at the sink, before any
-    /// command, so the `pub` API is covered and not only the holder's line.
+    /// The key is refused before any command that could show it, and never echoed.
     #[test]
-    fn ensure_iface_refuses_a_name_that_is_a_path_or_an_option() {
-        let key = format!("{}=", "A".repeat(43));
-        for name in [
-            "../../../tmp/pwn",
-            "wg0/../x",
-            "-h",
-            "",
-            "averyveryverylongname",
-        ] {
-            let err = ensure_iface(name, &key, 51820, "10.99.0.1/24").unwrap_err();
-            assert!(
-                err.to_string().contains("interface name"),
-                "{name:?}: {err}"
-            );
-        }
-        let err = ensure_iface("wg0", "--help", 51820, "10.99.0.1/24").unwrap_err();
-        assert!(
-            !err.to_string().contains("--help"),
-            "a private key is never echoed"
-        );
-        let err = ensure_iface("wg0", &key, 51820, "-6").unwrap_err();
-        assert!(err.to_string().contains("IPv4"), "{err}");
+    fn a_bad_private_key_is_refused_and_not_shown() {
+        let want = Tunnel {
+            addrs: ["10.99.0.1".parse().unwrap()].into(),
+            ..Tunnel::default()
+        };
+        // `ip` may be missing where the tests run; the reason then is that.
+        let e = sync("--help", 51820, &want).unwrap_err().to_string();
+        assert!(!e.contains("--help"), "{e}");
     }
 
     #[test]
-    fn set_peer_refuses_fields_wg_would_read_as_something_else() {
-        let good = || Peer {
-            public: format!("{}=", "A".repeat(43)),
-            endpoint: "192.168.1.10:51820".into(),
-            allowed_ips: vec!["10.99.0.2/32".into()],
-        };
-        assert!(validate_peer(&good()).is_ok());
-        let mut p = good();
-        p.endpoint = "-h".into();
-        assert!(set_peer("wg0", &p).is_err());
-        let mut p = good();
-        p.endpoint = "evil.example:51820".into();
-        assert!(set_peer("wg0", &p)
-            .unwrap_err()
-            .to_string()
-            .contains("endpoint"));
-        let mut p = good();
-        p.allowed_ips = vec!["0.0.0.0/0,persistent-keepalive".into()];
-        assert!(set_peer("wg0", &p)
-            .unwrap_err()
-            .to_string()
-            .contains("allowed-ips"));
-        let mut p = good();
-        p.public = "--private-key".into();
-        assert!(set_peer("wg0", &p).is_err());
-        assert!(set_peer("../x", &good())
-            .unwrap_err()
-            .to_string()
-            .contains("interface name"));
+    fn only_the_interfaces_of_before_are_taken_for_old() {
+        for old in ["wgo00002a", "wgoffffff"] {
+            assert!(is_per_network_iface(old), "{old}");
+        }
+        for other in [TUNNEL_IFACE, "wg0", "wgo2a", "wgo00002g", "xwgo00002a"] {
+            assert!(!is_per_network_iface(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_output_of_ip_is_read_by_word() {
+        let links = "3: wgo00002a: <POINTOPOINT,UP> mtu 1420\n7: wgo0@NONE: <UP> mtu 1420\n";
+        assert_eq!(link_names(links).collect::<Vec<_>>(), ["wgo00002a", "wgo0"]);
+        let addrs = "7: wgo0    inet 10.99.0.1/32 scope global wgo0\\  valid_lft forever\n";
+        assert_eq!(
+            words_after(addrs, "inet").collect::<Vec<_>>(),
+            ["10.99.0.1/32"]
+        );
     }
 }

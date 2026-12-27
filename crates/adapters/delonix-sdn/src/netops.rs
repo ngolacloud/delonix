@@ -6,7 +6,7 @@
 //! rollback when the second fails and the check that refuses to remove a
 //! network something is attached to are decided here, once.
 
-use crate::{infra, Cidr, Network, NetworkStore, Result};
+use crate::{flock, infra, overlay, wg, Cidr, Error, Network, NetworkStore, Result};
 
 /// The label a pod member carries with the address the pod's netns got. A
 /// member has no `network` of its own — the pod's netns is what sits on the
@@ -81,6 +81,157 @@ pub fn create_bridge_avoiding(
         return Err(e);
     }
     Ok(net)
+}
+
+/// What a new overlay is asked to be.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NewOverlay<'a> {
+    pub vni: u32,
+    /// `<node_ip>`, or `<node_ip>=<wg_pubkey>=<wg_ip>`.
+    pub peers: &'a [String],
+    /// This node's address in the tunnel; its presence encrypts the network.
+    pub wg_ip: Option<&'a str>,
+    pub subnet: Option<&'a str>,
+    pub subnet6: Option<&'a str>,
+}
+
+/// Creates an `overlay` network: refused before anything is realized when it
+/// cannot live beside the node's other networks ([`overlay::check_new`]), and
+/// leaving nothing behind when it cannot be realized.
+pub fn create_overlay(store: &NetworkStore, name: &str, new: NewOverlay<'_>) -> Result<Network> {
+    let mut net = store.create_overlay(name, new.vni, new.peers, new.wg_ip, new.subnet)?;
+    let recorded = store
+        .list()
+        .and_then(|all| overlay::check_new(&net, &all, delonix_node::is_rootless()))
+        // Its IPv6 `/64`, recorded before the uplink exists (ADR-0112).
+        .and_then(|()| store.assign_subnet6(name, new.subnet6));
+    match recorded {
+        Ok(p) => net.subnet6 = Some(p),
+        Err(e) => {
+            // The record only: a refused VNI is another network's device.
+            let _ = store.remove(name);
+            return Err(e);
+        }
+    }
+    if let Err(e) = realize_overlay(store, &net) {
+        let _ = remove(store, name);
+        return Err(e);
+    }
+    Ok(net)
+}
+
+/// Builds the physical plane of an overlay in the infra netns: the bridge, the
+/// VXLAN uplink with its peers and, when it is encrypted, the node's tunnel.
+/// Idempotent; it is also what `network reload` runs after a holder respawn.
+pub fn realize_overlay(store: &NetworkStore, net: &Network) -> Result<()> {
+    let (Some(vni), Some(dev)) = (net.vni, net.vxlan_dev()) else {
+        return Ok(());
+    };
+    // Before the VXLAN: its peers would point into a tunnel that never comes up.
+    if net.wg_ip.is_some() && !wg::available() {
+        return Err(Error::InvalidOverlayPeer(
+            "encrypted overlay (wg_ip) but 'wg' is unavailable on the host — install \
+             wireguard-tools + the kernel module"
+                .into(),
+        ));
+    }
+    // Without a ref: the uplink is persistent infra, not a workload.
+    infra::ensure_up()?;
+    infra::network_create_with(&net.name, &net.prefix)?;
+    seed_uplink(net, vni, &dev)?;
+    match net.wg_ip {
+        Some(_) => sync_tunnel(store),
+        None => Ok(()),
+    }
+}
+
+fn seed_uplink(net: &Network, vni: u32, dev: &str) -> Result<()> {
+    let plan = infra::resolve_net(&net.name)?;
+    let dsts: Vec<String> = net.peers.iter().map(|p| overlay::fdb_dst(p)).collect();
+    infra::set_vxlan(dev, vni, &plan.bridge, &plan.bridge_addr, &dsts)
+}
+
+/// Brings the node's tunnel, and who it admits, to what ALL the records say
+/// (ADR-0154 D1, D2). With no holder there is nothing to bring: both live in
+/// its netns, and died with it.
+fn sync_tunnel(store: &NetworkStore) -> Result<()> {
+    // Read and applied under one lock: of two changes at once, the last to
+    // apply must be the one that saw both.
+    let path = store.root().join("tunnel.lock");
+    let _lock = flock::ExclusiveLock::acquire(&path).ok_or_else(|| {
+        flock::ExclusiveLock::unavailable(
+            &path,
+            "the tunnel could be left without the peers of another change",
+        )
+    })?;
+    let want = overlay::tunnel(&store.list()?)?;
+    if !holder_is_up() {
+        return Ok(());
+    }
+    infra::ensure_unconditional_guards_current()?;
+    if want.addrs.is_empty() {
+        return infra::sync_tunnel("-", &want);
+    }
+    infra::sync_tunnel(&wg::ensure_node_key()?.private, &want)?;
+    // The peers reach this node's WireGuard through the slirp (ADR-0084).
+    infra::set_overlay_wg_hostfwd()
+}
+
+fn holder_is_up() -> bool {
+    infra::status().holder_pid.is_some()
+}
+
+/// Changes the peers of an existing overlay, everywhere they live: the uplink's
+/// FDB, the record, the tunnel and the firewall. A peer is matched by its node
+/// address, so one that comes back with another key replaces the old.
+///
+/// `Ok(false)` when the holder is down and only the record changed.
+pub fn change_overlay_peers(
+    store: &NetworkStore,
+    name: &str,
+    removed: &[String],
+    added: &[String],
+) -> Result<bool> {
+    let before = store.get(name)?;
+    let node = |p: &str| crate::parse_overlay_peer(p).0;
+    let mut after = before.clone();
+    after
+        .peers
+        .retain(|p| !removed.iter().chain(added).any(|c| node(c) == node(p)));
+    after.peers.extend(added.iter().cloned());
+    if !added.is_empty() {
+        overlay::check_peers(&after, &store.list()?, delonix_node::is_rootless())?;
+    }
+    let up = holder_is_up();
+    // Out of the FDB before out of the record: if this fails, the record still
+    // lists the peer and the next plan proposes the removal again.
+    if let (true, Some(dev)) = (up, before.vxlan_dev()) {
+        let keep: Vec<String> = after.peers.iter().map(|p| overlay::fdb_dst(p)).collect();
+        for dst in before.peers.iter().map(|p| overlay::fdb_dst(p)) {
+            if !keep.contains(&dst) {
+                infra::del_vxlan_peer(&dev, &dst)?;
+            }
+        }
+    }
+    store.rewrite_peers_line(name, &after.peers)?;
+    if !up {
+        return Ok(false);
+    }
+    let applied = match (after.vni, after.vxlan_dev()) {
+        (Some(vni), Some(dev)) if !added.is_empty() => seed_uplink(&after, vni, &dev),
+        _ => Ok(()),
+    }
+    .and_then(|()| match after.wg_ip {
+        Some(_) => sync_tunnel(store),
+        None => Ok(()),
+    });
+    if let Err(e) = applied {
+        // The tunnel is computed from the record, so the record goes back: a
+        // peer that is still in the tunnel must not look removed.
+        let _ = store.rewrite_peers_line(name, &before.peers);
+        return Err(e);
+    }
+    Ok(true)
 }
 
 /// What [`ensure_node_network`] found or made.
@@ -190,12 +341,19 @@ pub fn dependents_of(
 /// still taken, honestly) for an operator to retry or investigate, instead
 /// of a silently orphaned, invisible one.
 pub fn remove(store: &NetworkStore, name: &str) -> Result<()> {
-    let uplink = store.get(name).ok().and_then(|n| n.vxlan_dev());
-    if let Some(dev) = uplink {
+    let net = store.get(name).ok();
+    if let Some(dev) = net.as_ref().and_then(Network::vxlan_dev) {
         infra::vxlan_remove(&dev);
     }
     infra::network_remove(name);
     store.remove(name)?;
+    // Last: the peers only this network named leave the tunnel because no
+    // record names them any more.
+    if net.is_some_and(|n| n.wg_ip.is_some()) {
+        if let Err(e) = sync_tunnel(store) {
+            tracing::warn!("network '{name}' is gone and its peers may still have a tunnel: {e}");
+        }
+    }
     Ok(())
 }
 
@@ -238,5 +396,79 @@ mod node_network_tests {
             ensure_node_network(&store, "dlx-ok", RANGES).unwrap(),
             NodeNetwork::Existing(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    const KA: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    const KB: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=";
+
+    /// A node whose holder is not running, with one encrypted overlay.
+    fn node(root: &std::path::Path) -> NetworkStore {
+        let store = NetworkStore::open(root).unwrap();
+        store
+            .create_overlay(
+                "blue",
+                100,
+                &[format!("192.168.1.2={KA}=10.99.0.2")],
+                Some("10.99.0.1"),
+                Some("10.201.0.0/16"),
+            )
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn a_refused_overlay_leaves_no_record_and_the_others_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let mut env = crate::testenv::lock();
+        env.set("DELONIX_ROOT", root.path());
+        let store = node(root.path());
+        let ok = NewOverlay {
+            vni: 200,
+            wg_ip: Some("10.99.0.1"),
+            subnet: Some("10.202.0.0/16"),
+            ..NewOverlay::default()
+        };
+        let stolen = [format!("192.168.1.9={KA}=10.99.0.9")];
+        for bad in [
+            NewOverlay { vni: 100, ..ok },
+            NewOverlay {
+                subnet: Some("10.201.0.0/16"),
+                ..ok
+            },
+            NewOverlay {
+                peers: &stolen,
+                ..ok
+            },
+        ] {
+            assert!(create_overlay(&store, "red", bad).is_err(), "{bad:?}");
+            assert!(store.get("red").is_err(), "a record was left: {bad:?}");
+        }
+        assert_eq!(store.get("blue").unwrap().vni, Some(100));
+    }
+
+    #[test]
+    fn peers_change_in_the_record_when_the_holder_is_down() {
+        let root = tempfile::tempdir().unwrap();
+        let mut env = crate::testenv::lock();
+        env.set("DELONIX_ROOT", root.path());
+        let store = node(root.path());
+        // The same node with a new key replaces the old entry, it is not both.
+        let old = store.get("blue").unwrap().peers;
+        let new = format!("192.168.1.2={KB}=10.99.0.2");
+        let up = change_overlay_peers(&store, "blue", &old, std::slice::from_ref(&new)).unwrap();
+        assert!(!up);
+        assert_eq!(store.get("blue").unwrap().peers, std::slice::from_ref(&new));
+
+        let clash = format!("192.168.1.3={KB}=10.99.0.3");
+        assert!(change_overlay_peers(&store, "blue", &[], &[clash]).is_err());
+        assert_eq!(store.get("blue").unwrap().peers, std::slice::from_ref(&new));
+
+        change_overlay_peers(&store, "blue", &[new], &[]).unwrap();
+        assert!(store.get("blue").unwrap().peers.is_empty());
     }
 }
