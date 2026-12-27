@@ -201,7 +201,8 @@ with what was **not** measured, are in
 - **The node API changes the size of a VM: `UpdateVirtualMachine` (ADR-0152).** vCPUs, memory and the
   boot disk, named by a field mask. What fits the ceilings the VM was created with is added to the
   running guest; anything else is refused unless the request says `allow_restart`. The disk only
-  grows. RPCs that change the same VM now run one at a time. Not yet run against a real guest.
+  grows. RPCs that change the same VM now run one at a time. Run on libvirt under emulation, never
+  against a guest that boots.
 
 - **The node API serves the serial console of a VM: `Console` (ADR-0153).** Raw bytes both ways over
   gRPC, for libvirt and Cloud Hypervisor. One session per VM: a second one is refused unless it asks

@@ -136,15 +136,14 @@ impl VmPort for LocalVmReads {
     // `list` is the same. The mutations reach the adapter directly so the tests
     // still exercise the seeded fake backend (e.g. a fake with no `pause`).
     fn status(&self, name: &str) -> Result<delonix_compute::Vm, delonix_model::Error> {
-        // `<namespace>/<name>` names one VM, as the adapter reads it; a bare name
-        // is looked for everywhere.
-        let (ns, bare) = match name.split_once('/') {
-            Some((ns, bare)) => (Some(ns), bare),
-            None => (None, name),
-        };
+        // `<namespace>/<name>` is the adapter's to answer, with what asking
+        // does to the disk; a bare name is looked for everywhere.
+        if name.contains('/') {
+            return delonix_vm::status(&self.0, name).map_err(Into::into);
+        }
         self.list()?
             .into_iter()
-            .find(|v| v.name == bare && ns.is_none_or(|ns| v.namespace == ns))
+            .find(|v| v.name == name)
             .ok_or_else(|| delonix_model::Error::VmNotFound(name.to_string()))
     }
     fn exists(&self, name: &str) -> bool {

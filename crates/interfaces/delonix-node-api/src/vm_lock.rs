@@ -153,6 +153,9 @@ mod tests {
         let held = acquire(dir.path(), "", "web").unwrap();
         let err = acquire_within(dir.path(), "default", "web", short).unwrap_err();
         assert_eq!(err.code(), tonic::Code::Unavailable);
+        // Over REST too it is «send it again», not a failure of the server.
+        let (e, http) = crate::service::engine_error(&err);
+        assert_eq!((http.as_u16(), e.code()), (503, "DX_UNAVAILABLE"), "{e}");
         // The same name in another namespace is another VM.
         acquire_within(dir.path(), "team-a", "web", short).unwrap();
         drop(held);

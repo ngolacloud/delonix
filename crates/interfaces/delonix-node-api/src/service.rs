@@ -2079,6 +2079,12 @@ pub fn engine_error(status: &Status) -> (delonix_model::Error, hyper::StatusCode
         tonic::Code::PermissionDenied => {
             (Error::PermissionDenied(msg), hyper::StatusCode::FORBIDDEN)
         }
+        // Nothing was done and the same request may be sent again: a VM another
+        // request is changing.
+        tonic::Code::Unavailable => (
+            Error::Unavailable(msg),
+            hyper::StatusCode::SERVICE_UNAVAILABLE,
+        ),
         _ => (
             Error::coded(
                 9005,

@@ -140,13 +140,22 @@ pub fn update_in(
 
     // Qualified: a VM's name is unique in its namespace, not on the node.
     let vm_ref = format!("{namespace}/{}", req.name);
+    let record = delonix_compute::vm::vms_root(root, namespace).join(format!("{}.json", req.name));
     let load = || {
+        let missing = || {
+            Status::not_found(format!(
+                "virtual machine '{}' in namespace '{namespace}'",
+                req.name
+            ))
+        };
+        // The engine opens a namespace by creating its directory, so one that
+        // is not there is answered without asking it.
+        if !record.is_file() {
+            return Err(missing());
+        }
         vms.status(&vm_ref).map_err(|e| {
             if e.is_not_found() {
-                Status::not_found(format!(
-                    "virtual machine '{}' in namespace '{namespace}'",
-                    req.name
-                ))
+                missing()
             } else {
                 status_of(&e)
             }
