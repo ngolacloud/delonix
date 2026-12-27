@@ -735,7 +735,7 @@ ver porquê.</p>
 <tr>
 <td>cloud-hypervisor</td>
 <td>só <code>ls</code> (<code>qemu-img info -U</code>); <code>create</code>/<code>restore</code>/<code>rm</code> <strong>recusados</strong> — o VMM a correr bloqueia o disco e o CH não tem API de snapshot de disco ao vivo</td>
-<td>os quatro, via <code>qemu-img snapshot</code></td>
+<td>os quatro; cada snapshot é uma cópia do disco em <code>vms/<wbr>&lt;vm&gt;/<wbr>snapshots/<wbr></code></td>
 </tr>
 <tr>
 <td>proxmox</td>

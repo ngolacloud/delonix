@@ -425,7 +425,7 @@ answered … computed from the MAC, not observed". Use `vm console` to see why.
 | Backend | Running VM | Stopped VM |
 |---|---|---|
 | libvirt | `create` is a system checkpoint (memory + disk) | disk-only; the four verbs define the domain just for the command |
-| cloud-hypervisor | `ls` only (`qemu-img info -U`); `create`/`restore`/`rm` **refused** — the running VMM locks the disk and CH has no live disk-snapshot API | all four, via `qemu-img snapshot` |
+| cloud-hypervisor | `ls` only (`qemu-img info -U`); `create`/`restore`/`rm` **refused** — the running VMM locks the disk and CH has no live disk-snapshot API | all four; each snapshot is a copy of the disk in `vms/<vm>/snapshots/` |
 | proxmox | `create` (with VM state), `ls`, `restore` | same; `rm` not implemented (fails closed) |
 
 libvirt snapshots survive `vm stop`/`vm start`: `undefine --snapshots-metadata` removes only

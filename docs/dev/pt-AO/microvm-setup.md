@@ -388,7 +388,7 @@ ver porquê.
 | Backend | VM a correr | VM parada |
 |---|---|---|
 | libvirt | `create` é um checkpoint de sistema (memória + disco) | só disco; os quatro verbos definem o domínio só durante o comando |
-| cloud-hypervisor | só `ls` (`qemu-img info -U`); `create`/`restore`/`rm` **recusados** — o VMM a correr bloqueia o disco e o CH não tem API de snapshot de disco ao vivo | os quatro, via `qemu-img snapshot` |
+| cloud-hypervisor | só `ls` (`qemu-img info -U`); `create`/`restore`/`rm` **recusados** — o VMM a correr bloqueia o disco e o CH não tem API de snapshot de disco ao vivo | os quatro; cada snapshot é uma cópia do disco em `vms/<vm>/snapshots/` |
 | proxmox | `create` (com estado da VM), `ls`, `restore` | igual; `rm` não implementado (falha fechado) |
 
 Os snapshots libvirt sobrevivem a `vm stop`/`vm start`: o `undefine --snapshots-metadata` remove só a

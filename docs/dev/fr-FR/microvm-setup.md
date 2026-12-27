@@ -401,7 +401,7 @@ pu être lancée) ; « is running but never answered … computed from the MAC, 
 | Backend | VM en cours d'exécution | VM arrêtée |
 |---|---|---|
 | libvirt | `create` est un checkpoint système (mémoire + disque) | disque uniquement ; les quatre verbes définissent le domaine juste le temps de la commande |
-| cloud-hypervisor | `ls` uniquement (`qemu-img info -U`) ; `create`/`restore`/`rm` **refusés** — le VMM en cours d'exécution verrouille le disque et CH n'a pas d'API de snapshot disque à chaud | les quatre, via `qemu-img snapshot` |
+| cloud-hypervisor | `ls` uniquement (`qemu-img info -U`) ; `create`/`restore`/`rm` **refusés** — le VMM en cours d'exécution verrouille le disque et CH n'a pas d'API de snapshot disque à chaud | les quatre ; chaque snapshot est une copie du disque dans `vms/<vm>/snapshots/` |
 | proxmox | `create` (avec l'état de la VM), `ls`, `restore` | idem ; `rm` non implémenté (échoue de manière fermée) |
 
 Les snapshots libvirt survivent à `vm stop`/`vm start` : `undefine --snapshots-metadata` ne supprime

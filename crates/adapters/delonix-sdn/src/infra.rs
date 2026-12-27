@@ -5056,6 +5056,26 @@ fn ns_set_join(ip: &str, ns: &str) {
     }
 }
 
+/// The MAC of the container that holds `ip`: `02:42:` and the four octets, as
+/// Docker does. The kernel would invent another one on every attach, and a peer
+/// keeps sending to the MAC it knows: measured, restarting a container cut it off
+/// from whoever was talking to it for 12 to 25 s. From the address and not from
+/// the container, so that one which inherits an address is reachable too.
+fn mac_of_ip(ip: &str) -> Option<String> {
+    let [a, b, c, d] = ip.parse::<std::net::Ipv4Addr>().ok()?.octets();
+    Some(format!("02:42:{a:02x}:{b:02x}:{c:02x}:{d:02x}"))
+}
+
+/// The veth of a container: `vh` stays with the bridge, `peer` goes inside.
+fn add_port(vh: &str, peer: &str, ip: &str) -> Result<()> {
+    let mac = mac_of_ip(ip);
+    let mut args = vec!["link", "add", vh, "type", "veth", "peer", "name", peer];
+    if let Some(mac) = &mac {
+        args.extend(["address", mac]);
+    }
+    run("ip", &args)
+}
+
 fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str) -> Result<()> {
     let netns = sanitize(netns);
     let bridge = sanitize(bridge);
@@ -5065,10 +5085,7 @@ fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str
     run_ok("ip", &["netns", "del", &netns]);
     run_ok("ip", &["link", "del", &vh]);
     run("ip", &["netns", "add", &netns])?;
-    run(
-        "ip",
-        &["link", "add", &vh, "type", "veth", "peer", "name", "eth0"],
-    )?;
+    add_port(&vh, "eth0", ip)?;
     run("ip", &["link", "set", &vh, "master", &bridge])?;
     crate::netlink::link_set_up(&vh)?; // KRN-0001: native netlink
     run("ip", &["link", "set", "eth0", "netns", &netns])?;
@@ -5194,10 +5211,7 @@ fn do_attach_extra(
     ensure_net_bridge(&bridge, gateway)?;
     let vh = vh_name_extra(&netns, &ifname);
     run_ok("ip", &["link", "del", &vh]); // clears leftovers
-    run(
-        "ip",
-        &["link", "add", &vh, "type", "veth", "peer", "name", &ifname],
-    )?;
+    add_port(&vh, &ifname, ip)?;
     run("ip", &["link", "set", &vh, "master", &bridge])?;
     crate::netlink::link_set_up(&vh)?; // KRN-0001: native netlink
     run("ip", &["link", "set", &ifname, "netns", &netns])?;
@@ -10099,7 +10113,7 @@ pub fn vm_guest_mac(vm: &str, net: &str, extra: bool) -> Result<Option<String>> 
         Err(e) if e.is_not_found() => return Ok(None),
         Err(e) => return Err(e),
     };
-    let mac = |ip: &str| crate::mac_of_ip(ip).unwrap_or_default();
+    let mac = |ip: &str| crate::vm_mac_of_ip(ip).unwrap_or_default();
     let ip = if extra {
         crate::ipam::allocate_named(&prefix, |ip| {
             format!(
@@ -15898,6 +15912,18 @@ Inter-|   Receive                                                |  Transmit
         // port) must no longer be the FIRST fe80 rule — i.e. a MAC-pinned port can
         // never reach an unrestricted accept.
         assert!(macport_drop < open_ll, "{t}");
+    }
+
+    /// Same address, same MAC, whichever container holds it — and a unicast,
+    /// locally administered one, or no switch would forward to it.
+    #[test]
+    fn a_containers_mac_follows_its_address() {
+        let mac = super::mac_of_ip("10.202.19.14").unwrap();
+        assert_eq!(mac, "02:42:0a:ca:13:0e");
+        assert_ne!(super::mac_of_ip("10.202.19.15").unwrap(), mac);
+        assert!(super::control_mac_ok(&mac));
+        assert_eq!(u8::from_str_radix(&mac[..2], 16).unwrap() & 0b11, 0b10);
+        assert_eq!(super::mac_of_ip("not an address"), None);
     }
 
     /// S4 — the modified-EUI-64 derivation that anchors `@srcll6` to a port's MAC.

@@ -748,7 +748,7 @@ pu être lancée) ; « is running but never answered … computed from the MAC, 
 <tr>
 <td>cloud-hypervisor</td>
 <td><code>ls</code> uniquement (<code>qemu-img info -U</code>) ; <code>create</code>/<code>restore</code>/<code>rm</code> <strong>refusés</strong> — le VMM en cours d'exécution verrouille le disque et CH n'a pas d'API de snapshot disque à chaud</td>
-<td>les quatre, via <code>qemu-img snapshot</code></td>
+<td>les quatre ; chaque snapshot est une copie du disque dans <code>vms/<wbr>&lt;vm&gt;/<wbr>snapshots/<wbr></code></td>
 </tr>
 <tr>
 <td>proxmox</td>
