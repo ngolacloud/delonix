@@ -3542,6 +3542,7 @@ pub static ENTRIES: &[Entry] = &[
             ("meter every minute from now on, without a daemon", "delonix system finops --install-timer"),
             ("what an idle workload would give back, changing nothing", "delonix system finops --reclaim"),
             ("give it back — it returns the moment the workload works again", "delonix system finops --reclaim --apply"),
+            ("do it after every sample, so idle workloads hibernate on their own", "delonix system finops --install-timer --reclaim --apply"),
         ],
         see_also: &["system regulate", "system resources", "system df"],
     },

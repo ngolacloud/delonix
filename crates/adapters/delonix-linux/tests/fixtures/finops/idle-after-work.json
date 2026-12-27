@@ -1,0 +1,35 @@
+{
+  "input": {
+    "declared_cpus": 2.0,
+    "declared_memory": 1073741824,
+    "first_at": 1700000000,
+    "last_at": 1700010800,
+    "running": true,
+    "samples": 181
+  },
+  "name": "idle-after-work",
+  "truth": {
+    "derived": {
+      "cores_max": 0.8,
+      "cores_p95": 0.8,
+      "earns_a_verdict": true,
+      "intervals": 180,
+      "memory_max": 629145600,
+      "memory_p95": 629145600,
+      "resets": 0,
+      "window": "3.0h",
+      "window_seconds": 10800
+    },
+    "findings": [
+      {
+        "action": "decide whether it should be running at all: `container activate --install-units` holds its port while it sleeps, and the reclaim pass then stops it when it is idle",
+        "class": "config",
+        "finding": "idle-after-work used at most 0.00 of a core over 1.0h: it is idle, not small",
+        "gates": true,
+        "id": "DLX-FIN-006",
+        "severity": "info",
+        "subject": "cpu"
+      }
+    ]
+  }
+}

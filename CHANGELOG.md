@@ -81,7 +81,17 @@ release commit, which is why this section carries none of them yet.
   binary in the VM. The container is removed when the stage ends. The VM's own
   lines are refused inside it, and it cannot be the last stage.
 
+- **`system finops --install-timer --reclaim --apply`: idle workloads can hibernate on their own.**
+  The timer that meters also carries the reclaim plan out after each sample. Opt-in: without the
+  two flags it only meters, and installing it again without them turns this off.
+
 ### Changed
+
+- **`system finops` calls a workload idle only when it is idle now.** The verdict is the quiet hour
+  that ends with the newest sample, where it used to be the longest stretch in the ledger, so a
+  workload that has just woken is not put back to sleep. It also needs the workload's GPU to be
+  quiet (NVIDIA is read; any other accelerator cannot be, and counts as busy), and it never stops a
+  workload with a client connected or with samples older than 15 minutes.
 
 - **`vm image build --from-scratch` runs the golden recipe on the tree path
   (ADR-0113, phase P3, first slice).** Each operation of the recipe is one
@@ -110,6 +120,13 @@ release commit, which is why this section carries none of them yet.
   `/dev/null` no longer ships in rpm images.
 
 ### Fixed
+
+- **A Kubernetes pod gets the devices it asked for.** `ContainerConfig.devices` and `CDI_devices`
+  were received by the CRI and read by nobody, so a pod scheduled for a GPU ran without it and
+  nothing said so. What the engine cannot give now fails the create with the reason: a missing node,
+  a block device (a `volumeMode: Block` volume), read-only permissions, or a CDI name no spec
+  declares. Under `workloadSecurity: baseline` raw device paths are refused, as they are for `run`:
+  use the device plugin's CDI strategy.
 
 - **`docker run` works in the foreground against `serve docker-api`**, with `-i`, `-t` and
   `--rm`, and so do `docker attach` and `docker start -a`. `POST /containers/{id}/attach` was
