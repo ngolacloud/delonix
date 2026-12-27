@@ -5365,7 +5365,63 @@ fn do_netrate_clear(vh: &str) {
 /// no address until our DHCP server gives it one. VLAN-tagged frames from a
 /// pinned port are dropped, so a spoofed source cannot ride inside a tag.
 /// IPv6 DAD from `::` stays allowed, for the same reason as v4 DHCP.
+///
+/// # A kernel without the `bridge` family
+///
+/// WSL2's has none (`CONFIG_NF_TABLES_BRIDGE is not set`, measured on 6.18), and
+/// no user network could be created there. The `netdev` family sees the same frame
+/// on the same port, one hook earlier: the rules are the same, in a chain that a
+/// small one per port jumps to ([`port_hook_script`]). It is only the second
+/// choice because that hook is tied to a device and has to be made with it.
 pub const SPOOF_TABLE: &str = "dlxspoof";
+
+/// The family of this holder's anti-spoofing table, fixed when it is made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SpoofFamily {
+    Bridge,
+    Netdev,
+}
+
+impl SpoofFamily {
+    fn nft(self) -> &'static str {
+        match self {
+            Self::Bridge => "bridge",
+            Self::Netdev => "netdev",
+        }
+    }
+}
+
+/// The family in use: the one whose table exists. A control plane that restarts
+/// finds the table its predecessor made.
+fn spoof_family() -> SpoofFamily {
+    if run("nft", &["list", "table", "netdev", SPOOF_TABLE]).is_ok() {
+        SpoofFamily::Netdev
+    } else {
+        SpoofFamily::Bridge
+    }
+}
+
+/// In the `netdev` family: the lines that hook `port` into the shared chain, or
+/// with `on: false` only take the hook out. The old one goes first, because one
+/// whose device is gone stays behind, tied to nothing, and a port name is reused.
+/// Empty for `bridge`, whose single hook sees every port.
+fn port_hook_script(family: SpoofFamily, port: &str, on: bool) -> String {
+    if family == SpoofFamily::Bridge {
+        return String::new();
+    }
+    let chain = format!(
+        "netdev {SPOOF_TABLE} in_{}",
+        port.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+    );
+    let mut script = format!("add chain {chain}\nflush chain {chain}\ndelete chain {chain}\n");
+    if on {
+        script.push_str(&format!(
+            "add chain {chain} {{ type filter hook ingress device \"{port}\" priority -300; \
+             policy accept; }}\nadd rule {chain} jump pre\n"
+        ));
+    }
+    script
+}
 
 /// Neighbour Discovery guard (RFC 6620/7513 SAVI, the OpenStack port-security
 /// rule): a pinned port may only ADVERTISE its own addresses. Without it a
@@ -5383,16 +5439,21 @@ const ND_GUARD_RULES: [&str; 2] = [
     "iifname @ports icmpv6 type nd-redirect counter drop",
 ];
 
-/// The whole `bridge dlxspoof` table, created once per holder (see
+/// The whole `dlxspoof` table, created once per holder (see
 /// [`ensure_spoof_table`]). A set lookup with `accept` ends only THIS chain,
 /// which is exactly the scope wanted: every other hook still runs.
-fn spoof_table_script() -> String {
+fn spoof_table_script(family: SpoofFamily) -> String {
+    let hook = match family {
+        SpoofFamily::Bridge => "type filter hook prerouting priority -300; policy accept;\n    ",
+        SpoofFamily::Netdev => "", // each port's own chain jumps here
+    };
+    let family = family.nft();
     let nd = ND_GUARD_RULES
         .iter()
         .map(|r| format!("    {r}\n"))
         .collect::<String>();
     format!(
-        "table bridge {SPOOF_TABLE} {{
+        "table {family} {SPOOF_TABLE} {{
   set ports {{ type ifname; }}
   set macports {{ type ifname; }}
   set macs {{ type ifname . ether_addr; }}
@@ -5402,8 +5463,7 @@ fn spoof_table_script() -> String {
   set srcpfx6 {{ type ifname . ipv6_addr; flags interval; }}
   set srcll6 {{ type ifname . ipv6_addr; }}
   chain pre {{
-    type filter hook prerouting priority -300; policy accept;
-    iifname @macports iifname . ether saddr != @macs counter drop
+    {hook}iifname @macports iifname . ether saddr != @macs counter drop
     iifname @macports ether type arp iifname . arp saddr ether != @macs counter drop
     iifname @ports ether type {{ 8021q, 8021ad }} counter drop
 {nd}    iifname @ports ip saddr 0.0.0.0 udp dport 67 accept
@@ -5430,12 +5490,22 @@ fn spoof_table_script() -> String {
 /// Creates the anti-spoofing table if this holder does not have it yet. A
 /// table block re-applied would APPEND its rules a second time, so this checks
 /// first and creates the whole thing in one `nft -f` transaction.
-fn ensure_spoof_table() -> Result<()> {
+fn ensure_spoof_table() -> Result<SpoofFamily> {
+    use SpoofFamily::{Bridge, Netdev};
     if run("nft", &["list", "table", "bridge", SPOOF_TABLE]).is_ok() {
         ensure_nd_guard();
-        return Ok(());
+        return Ok(Bridge);
     }
-    apply_nft_stdin(&spoof_table_script())
+    if spoof_family() == Netdev {
+        return Ok(Netdev);
+    }
+    let Err(e) = apply_nft_stdin(&spoof_table_script(Bridge)) else {
+        return Ok(Bridge);
+    };
+    // Never without a table: a kernel that takes neither refuses the port.
+    apply_nft_stdin(&spoof_table_script(Netdev)).map_err(|_| e)?;
+    tracing::info!("this kernel has no nftables bridge family; anti-spoofing uses netdev");
+    Ok(Netdev)
 }
 
 /// A spoof table built before [`ND_GUARD_RULES`] existed gets them inserted at
@@ -5539,14 +5609,15 @@ const SPOOF_SETS: &[&str] = &[
 /// matching adds in a SINGLE transaction — see [`spoof_bind`]. Each line targets
 /// only an element that was just LISTED, so applying the fragment never fails on
 /// a missing element.
-fn spoof_forget_script(port: &str, sets: &[&str]) -> String {
+fn spoof_forget_script(family: SpoofFamily, port: &str, sets: &[&str]) -> String {
+    let family = family.nft();
     let mut script = String::new();
     for set in sets {
-        let listed = crate::capture("nft", &["-j", "list", "set", "bridge", SPOOF_TABLE, set])
+        let listed = crate::capture("nft", &["-j", "list", "set", family, SPOOF_TABLE, set])
             .unwrap_or_default();
         for el in spoof_elements_of(&listed, port) {
             script.push_str(&format!(
-                "delete element bridge {SPOOF_TABLE} {set} {{ {el} }}\n"
+                "delete element {family} {SPOOF_TABLE} {set} {{ {el} }}\n"
             ));
         }
     }
@@ -5558,7 +5629,9 @@ fn spoof_forget_script(port: &str, sets: &[&str]) -> String {
 /// restarts, a netns hash), and an element left behind would pin the NEXT
 /// workload on that name to the previous one's address.
 fn spoof_forget(port: &str) {
-    let script = spoof_forget_script(port, SPOOF_SETS);
+    let family = spoof_family();
+    let mut script = spoof_forget_script(family, port, SPOOF_SETS);
+    script.push_str(&port_hook_script(family, port, false));
     if !script.is_empty() {
         // One transaction; the deletes only reference just-listed elements.
         let _ = apply_nft_stdin(&script);
@@ -5570,16 +5643,24 @@ fn spoof_forget(port: &str) {
 /// adds fused into ONE script — is covered by a unit test. The order matters: a
 /// `delete element` of the port's old pin followed by the `add` of the new one,
 /// applied atomically, keeps the port continuously present in `@ports`.
-fn spoof_rebind_script(port: &str, ip: &str, mac: Option<&str>, forget: &str) -> String {
+fn spoof_rebind_script(
+    family: SpoofFamily,
+    port: &str,
+    ip: &str,
+    mac: Option<&str>,
+    forget: &str,
+) -> String {
     let mut script = String::from(forget);
+    script.push_str(&port_hook_script(family, port, true));
+    let family = family.nft();
     script.push_str(&format!(
-        "add element bridge {SPOOF_TABLE} src {{ \"{port}\" . {ip} }}\n\
-         add element bridge {SPOOF_TABLE} ports {{ \"{port}\" }}\n"
+        "add element {family} {SPOOF_TABLE} src {{ \"{port}\" . {ip} }}\n\
+         add element {family} {SPOOF_TABLE} ports {{ \"{port}\" }}\n"
     ));
     if let Some(mac) = mac {
         script.push_str(&format!(
-            "add element bridge {SPOOF_TABLE} macs {{ \"{port}\" . {mac} }}\n\
-             add element bridge {SPOOF_TABLE} macports {{ \"{port}\" }}\n"
+            "add element {family} {SPOOF_TABLE} macs {{ \"{port}\" . {mac} }}\n\
+             add element {family} {SPOOF_TABLE} macports {{ \"{port}\" }}\n"
         ));
     }
     script
@@ -5590,7 +5671,7 @@ fn spoof_rebind_script(port: &str, ip: &str, mac: Option<&str>, forget: &str) ->
 /// was pinned to before; authorised prefixes ([`spoof_allow_port`]) are set
 /// separately and survive only through their own call.
 fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
-    ensure_spoof_table()?;
+    let family = ensure_spoof_table()?;
     // Forget + v4/MAC rebind fused into a SINGLE nft transaction. `spoof_bind`
     // used to call `spoof_forget` (its own deletes) and THEN apply the adds in a
     // separate transaction; between the two, a reused port left `@ports` while
@@ -5599,8 +5680,8 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
     // adds closes it: the port is never absent from `@ports`. The deletes also
     // clear any stale v6 pins (`src6`/`srcll6`); their re-add below is best-effort
     // and `drop`-policy, so that gap is fail-CLOSED.
-    let forget = spoof_forget_script(port, SPOOF_SETS);
-    let script = spoof_rebind_script(port, ip, mac, &forget);
+    let forget = spoof_forget_script(family, port, SPOOF_SETS);
+    let script = spoof_rebind_script(family, port, ip, mac, &forget);
     // One transaction: a port must never be in `ports` without its address
     // (would drop all of its traffic), nor out of `ports` under policy accept
     // (would pass a forged one).
@@ -5626,7 +5707,7 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
                 &[
                     "add",
                     "element",
-                    "bridge",
+                    family.nft(),
                     SPOOF_TABLE,
                     "src6",
                     &format!("{{ \"{port}\" . {ula} }}"),
@@ -5639,7 +5720,7 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
                 &[
                     "add",
                     "element",
-                    "bridge",
+                    family.nft(),
                     SPOOF_TABLE,
                     "srcll6",
                     &format!("{{ \"{port}\" . {ll} }}"),
@@ -5653,21 +5734,18 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
 /// Replaces the authorised source PREFIXES of `port` (none = `-`). The exact
 /// address and the MAC pinned by [`spoof_bind`] are left alone.
 fn spoof_allow_port(port: &str, cidrs: &[&str]) -> Result<()> {
-    ensure_spoof_table()?;
-    let listed = crate::capture(
-        "nft",
-        &["-j", "list", "set", "bridge", SPOOF_TABLE, "srcpfx"],
-    )
-    .unwrap_or_default();
+    let family = ensure_spoof_table()?.nft();
+    let listed = crate::capture("nft", &["-j", "list", "set", family, SPOOF_TABLE, "srcpfx"])
+        .unwrap_or_default();
     let mut script = String::new();
     for el in spoof_elements_of(&listed, port) {
         script.push_str(&format!(
-            "delete element bridge {SPOOF_TABLE} srcpfx {{ {el} }}\n"
+            "delete element {family} {SPOOF_TABLE} srcpfx {{ {el} }}\n"
         ));
     }
     for c in cidrs {
         script.push_str(&format!(
-            "add element bridge {SPOOF_TABLE} srcpfx {{ \"{port}\" . {c} }}\n"
+            "add element {family} {SPOOF_TABLE} srcpfx {{ \"{port}\" . {c} }}\n"
         ));
     }
     if script.is_empty() {
@@ -5680,13 +5758,14 @@ fn spoof_allow_port(port: &str, cidrs: &[&str]) -> Result<()> {
 /// is checked any more. Its address elements stay, harmless without the port in
 /// `ports`, and are cleared with the rest on detach.
 fn spoof_off_port(port: &str) {
+    let family = spoof_family().nft();
     for set in ["ports", "macports"] {
         run_ok(
             "nft",
             &[
                 "delete",
                 "element",
-                "bridge",
+                family,
                 SPOOF_TABLE,
                 set,
                 &format!("{{ \"{port}\" }}"),
@@ -14580,7 +14659,7 @@ Inter-|   Receive                                                |  Transmit
         if !matches!(probe, Ok(ref o) if o.status.success()) {
             return;
         }
-        let script = spoof_table_script();
+        let script = spoof_table_script(SpoofFamily::Bridge);
         let mut child = std::process::Command::new("unshare")
             .args(["-rn", "nft", "--check", "-f", "-"])
             .stdin(std::process::Stdio::piped())
@@ -15663,7 +15742,13 @@ Inter-|   Receive                                                |  Transmit
         // `forget` as it would come back for a port that WAS pinned before.
         let forget = "delete element bridge dlxspoof src { \"vh1\" . 10.0.0.9 }\n\
                       delete element bridge dlxspoof ports { \"vh1\" }\n";
-        let s = super::spoof_rebind_script("vh1", "10.0.0.5", Some("02:00:00:00:00:01"), forget);
+        let s = super::spoof_rebind_script(
+            super::SpoofFamily::Bridge,
+            "vh1",
+            "10.0.0.5",
+            Some("02:00:00:00:00:01"),
+            forget,
+        );
         let first_delete = s.find("delete element").expect("a forget delete");
         let ports_add = s
             .find("add element bridge dlxspoof ports { \"vh1\" }")
@@ -15678,9 +15763,39 @@ Inter-|   Receive                                                |  Transmit
         assert!(s.contains("add element bridge dlxspoof macs { \"vh1\" . 02:00:00:00:00:01 }"));
         assert!(s.contains("add element bridge dlxspoof macports { \"vh1\" }"));
         // No MAC known => no mac lines, but still a complete v4 rebind.
-        let s2 = super::spoof_rebind_script("vh1", "10.0.0.5", None, "");
+        let s2 =
+            super::spoof_rebind_script(super::SpoofFamily::Bridge, "vh1", "10.0.0.5", None, "");
         assert!(!s2.contains("macports"));
         assert!(s2.contains("add element bridge dlxspoof ports { \"vh1\" }"));
+    }
+
+    /// The `netdev` table is the same policy: the same rules in the same order,
+    /// reached from a hook on each port instead of one on the bridge.
+    #[test]
+    fn a_kernel_without_the_bridge_family_gets_the_same_rules() {
+        use super::SpoofFamily::{Bridge, Netdev};
+        let rules = |f| {
+            super::spoof_table_script(f)
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.starts_with("iifname") || l.starts_with("set "))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert!(rules(Netdev).len() > 20);
+        assert_eq!(rules(Netdev), rules(Bridge));
+        let t = super::spoof_table_script(Netdev);
+        assert!(t.starts_with("table netdev dlxspoof"), "{t}");
+        assert!(!t.contains("hook"), "a hook needs a device: {t}");
+
+        let s = super::spoof_rebind_script(Netdev, "vh1", "10.0.0.5", None, "");
+        let hook = s.find("hook ingress device \"vh1\"").expect("no hook");
+        // A leftover of the last port with this name goes before the new one.
+        assert!(s.find("delete chain netdev dlxspoof in_vh1").unwrap() < hook);
+        assert!(s.contains("add rule netdev dlxspoof in_vh1 jump pre"));
+        assert!(!s.contains(" bridge "), "{s}");
+        assert!(!super::port_hook_script(Netdev, "vh1", false).contains("hook ingress"));
+        assert_eq!(super::port_hook_script(Bridge, "vh1", true), "");
     }
 
     /// The order IS the policy. The MAC checks come before the DHCP/ARP-probe
@@ -15689,7 +15804,7 @@ Inter-|   Receive                                                |  Transmit
     /// would be dropped before it is looked up.
     #[test]
     fn the_spoof_table_checks_the_mac_first_and_drops_last() {
-        let t = super::spoof_table_script();
+        let t = super::spoof_table_script(super::SpoofFamily::Bridge);
         let at = |needle: &str| {
             t.find(needle)
                 .unwrap_or_else(|| panic!("missing: {needle}"))
@@ -15718,7 +15833,7 @@ Inter-|   Receive                                                |  Transmit
     /// could accept it — so the open rule only ever serves ports with no known MAC.
     #[test]
     fn the_v6_antispoof_pins_link_local_per_port() {
-        let t = super::spoof_table_script();
+        let t = super::spoof_table_script(super::SpoofFamily::Bridge);
         let at = |needle: &str| {
             t.find(needle)
                 .unwrap_or_else(|| panic!("missing: {needle}"))
@@ -17553,7 +17668,7 @@ mod tests_nd_guard {
 
     #[test]
     fn a_new_table_carries_the_guard_before_any_ipv6_accept() {
-        let t = spoof_table_script();
+        let t = spoof_table_script(SpoofFamily::Bridge);
         let guard = t.find("icmpv6 taddr").expect("the NA target guard");
         let first_v6_accept = t.find("ether type ip6").expect("the v6 rules");
         assert!(guard < first_v6_accept, "{t}");
@@ -17575,7 +17690,7 @@ mod tests_nd_guard {
             "{script}"
         );
         assert!(
-            nd_guard_migration(&spoof_table_script()).is_none(),
+            nd_guard_migration(&spoof_table_script(SpoofFamily::Bridge)).is_none(),
             "already there"
         );
         assert!(
