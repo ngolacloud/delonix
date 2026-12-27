@@ -9563,8 +9563,9 @@ elif check_then "--up: stack init --template httpd constrói e levanta o compose
   # ficava «is UP» com o container antigo a servir a página anterior.
   _cid1=$("$BIN" container inspect "$SCAFN" 2>/dev/null | grep -m1 '"id"')
   check "--up outra vez, sem alterações: passa e o container é o mesmo" ok bash -c \
-    "timeout 180 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >/dev/null 2>&1 \
-     && [ \"\$('$BIN' container inspect '$SCAFN' | grep -m1 '\"id\"')\" = '$_cid1' ]"
+    "timeout 180 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >'${TMPDIR:-/tmp}/e2e-scaffold-up2.log' 2>&1 \
+     && [ \"\$('$BIN' container inspect '$SCAFN' | grep -m1 '\"id\"')\" = '$_cid1' ] \
+     || { grep -aE '^compose:|^error' '${TMPDIR:-/tmp}/e2e-scaffold-up2.log'; exit 1; }"
   echo '<h1>e2e second build</h1>' > "$SCAFDIR/$SCAFN/public/index.html"
   check "--up depois de alterar o projecto: serve a versão nova" ok bash -c \
     "timeout 420 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >/dev/null 2>&1 \
