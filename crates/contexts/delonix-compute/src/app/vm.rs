@@ -777,6 +777,17 @@ where
             }
         })
     }
+    /// Where the serial console of a RUNNING VM is (see [`VmBackend::console`]).
+    pub fn console(&self, name: &str) -> Result<crate::vm_backend::ConsoleEndpoint> {
+        let vm = self.status(name)?;
+        if vm.status != Status::Running {
+            return Err(Error::NotRunningForOp(format!(
+                "VM '{name}' is not running (status: {:?}) — it has no console to attach to",
+                vm.status
+            )));
+        }
+        Ok(self.backends.for_vm(&vm)?.console(&self.vmdir(), &vm)?)
+    }
     /// Suspends a RUNNING VM's vCPUs (see [`VmBackend::pause`]). Refuses a VM
     /// that is not currently `Running`, rather than a silent no-op — the caller
     /// would otherwise have no way to tell "already paused" from "just paused".

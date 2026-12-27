@@ -121,6 +121,10 @@ release commit, which is why this section carries none of them yet.
   running guest; anything else is refused unless the request says `allow_restart`. The disk only
   grows. RPCs that change the same VM now run one at a time. Not yet run against a real guest.
 
+- **The node API serves the serial console of a VM: `Console` (ADR-0153).** Raw bytes both ways over
+  gRPC, for libvirt and Cloud Hypervisor. One session per VM: a second one is refused unless it asks
+  to take over. Opening a console is audited. Not yet run against a real guest.
+
 ### Changed
 
 - **A node carries several encrypted overlay networks, over one WireGuard tunnel (ADR-0154, first

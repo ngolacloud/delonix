@@ -54,6 +54,12 @@ pub trait VmPort: Send + Sync {
     fn stop(&self, name: &str) -> Result<(), delonix_model::Error>;
     /// Pause a running VM.
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error>;
+    /// Where the serial console of a running VM is (ADR-0153). `name` may be
+    /// `<namespace>/<name>`.
+    fn console(
+        &self,
+        name: &str,
+    ) -> Result<delonix_compute::vm_backend::ConsoleEndpoint, delonix_model::Error>;
     /// Resume a paused VM.
     fn unpause(&self, name: &str) -> Result<(), delonix_model::Error>;
     /// The snapshot names a VM carries.
@@ -154,6 +160,12 @@ impl VmPort for LocalVmReads {
     }
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
         delonix_vm::pause(&self.0, name).map_err(Into::into)
+    }
+    fn console(
+        &self,
+        name: &str,
+    ) -> Result<delonix_compute::vm_backend::ConsoleEndpoint, delonix_model::Error> {
+        delonix_vm::console(&self.0, name).map_err(Into::into)
     }
     fn unpause(&self, name: &str) -> Result<(), delonix_model::Error> {
         delonix_vm::unpause(&self.0, name).map_err(Into::into)

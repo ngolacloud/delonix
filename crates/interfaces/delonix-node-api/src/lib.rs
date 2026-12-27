@@ -45,10 +45,9 @@
 //!
 //! `VirtualMachineService` ([`vms`] reads, [`vm_ops`] writes), full: create/
 //! get/list/delete, start/stop (the same `Operation` ledger as networks),
-//! the synchronous pause/resume, the snapshot lifecycle, and the change of
-//! size ([`vm_update`], ADR-0152). `Console` (a
-//! live byte pipe into the guest) is `UNIMPLEMENTED`, the same family as
-//! `ContainerService.Exec`, which this socket does not serve at all yet.
+//! the synchronous pause/resume, the snapshot lifecycle, the change of size
+//! ([`vm_update`], ADR-0152), and the serial console
+//! ([`vm_console`], ADR-0153: gRPC only, one session per VM).
 //!
 //! The REST routes are not written by hand: `build.rs` generates the route
 //! table and the dispatchers from the `google.api.http` annotations
@@ -122,6 +121,7 @@ pub mod storage_backend;
 pub mod store;
 pub mod transcode;
 pub mod versioning;
+mod vm_console;
 mod vm_lock;
 pub mod vm_ops;
 pub mod vm_update;
