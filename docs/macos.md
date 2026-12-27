@@ -89,6 +89,10 @@ creation with `machine init --share-home`. Shared at the same path, `-v` and rel
 mean the same here as in the guest. `--share-home` is writable, so any container in the
 guest can be given any file you can write.
 
+**Limits.** `-m`, `--cpus` and a manifest's `resources` are enforced by the guest's kernel, out
+of the guest's own CPUs and memory. A container that asks for none gets the engine's default
+ceilings, as on Linux.
+
 **amd64 images** run through QEMU, which the guest installs on its first start:
 
 ```bash
