@@ -21,7 +21,8 @@ use objc2::rc::Retained;
 use objc2::{AnyThread, ClassType};
 use objc2_foundation::{NSArray, NSDate, NSError, NSRunLoop, NSString, NSURL};
 use objc2_virtualization::{
-    VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment, VZEFIBootLoader,
+    VZDirectorySharingDeviceConfiguration, VZDiskImageCachingMode,
+    VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode, VZEFIBootLoader,
     VZEFIVariableStore, VZEFIVariableStoreInitializationOptions, VZFileSerialPortAttachment,
     VZGenericPlatformConfiguration, VZMACAddress, VZNATNetworkDeviceAttachment, VZSharedDirectory,
     VZSingleDirectoryShare, VZVirtioBlockDeviceConfiguration,
@@ -62,6 +63,34 @@ fn from_ns(context: &str, err: &NSError) -> Error {
         context: context.to_string(),
         detail,
     }
+}
+
+/// Attach the guest's root disk, with the caching mode NAMED.
+///
+/// `initWithURL:readOnly:` leaves the mode to the framework ("automatic"), and
+/// under host load guests failed their first boot that way. Measured on an M5
+/// Pro with macOS 26.5.1, in automatic/cached pairs while another guest
+/// compiled: 8 failures in 50 with automatic, 0 in 49 with cached. Seven of the
+/// eight were ext4 refusing a block bitmap that `resize2fs` had just created,
+/// which remounts the root read-only. In the five of those images that were
+/// kept, the refused bitmap was correct on disk, which points at the read.
+/// Lima pins `Cached` for the same class of corruption (lima-vm/lima#1957).
+///
+/// `Full` keeps the guest's flushes going all the way to the storage, so using
+/// the host's page cache does not weaken what an `fsync` in the guest promises.
+fn attach_root_disk(disk: &Path) -> Result<Retained<VZDiskImageStorageDeviceAttachment>> {
+    // SAFETY: an initializer message to a freshly allocated object. The URL is
+    // retained across the call and the framework copies what it keeps.
+    unsafe {
+        VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
+            VZDiskImageStorageDeviceAttachment::alloc(),
+            &file_url(disk),
+            false,
+            VZDiskImageCachingMode::Cached,
+            VZDiskImageSynchronizationMode::Full,
+        )
+    }
+    .map_err(|e| from_ns("attaching the guest disk", &e))
 }
 
 pub(crate) fn boot_blocking(spec: &GuestSpec) -> Result<()> {
@@ -122,12 +151,7 @@ pub(crate) fn boot_blocking(spec: &GuestSpec) -> Result<()> {
         cfg.setPlatform(VZGenericPlatformConfiguration::new().as_super());
 
         // ---- storage: the root disk, plus the one-time cloud-init seed
-        let root_att = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
-            VZDiskImageStorageDeviceAttachment::alloc(),
-            &file_url(&spec.disk),
-            false,
-        )
-        .map_err(|e| from_ns("attaching the guest disk", &e))?;
+        let root_att = attach_root_disk(&spec.disk)?;
         let root = VZVirtioBlockDeviceConfiguration::initWithAttachment(
             VZVirtioBlockDeviceConfiguration::alloc(),
             root_att.as_super(),
@@ -260,6 +284,36 @@ pub(crate) fn boot_blocking(spec: &GuestSpec) -> Result<()> {
                 }
                 _ => {}
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_root_disk_never_leaves_its_caching_mode_to_the_framework() {
+        // Read back from the framework's own object, not from our arguments: the
+        // defect was a mode nobody had chosen, and only the attachment says
+        // which one is in force.
+        let disk =
+            std::env::temp_dir().join(format!("delonix-vz-caching-{}.raw", std::process::id()));
+        std::fs::File::create(&disk)
+            .and_then(|f| f.set_len(1 << 20))
+            .expect("a raw image to attach");
+        let attached = attach_root_disk(&disk);
+        let _ = std::fs::remove_file(&disk);
+        let att = attached.expect("the framework accepts a raw image");
+
+        // SAFETY: property reads on an object this test holds retained.
+        unsafe {
+            assert_eq!(att.cachingMode(), VZDiskImageCachingMode::Cached);
+            assert_eq!(
+                att.synchronizationMode(),
+                VZDiskImageSynchronizationMode::Full
+            );
+            assert!(!att.isReadOnly());
         }
     }
 }

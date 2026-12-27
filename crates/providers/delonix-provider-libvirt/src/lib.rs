@@ -1518,6 +1518,109 @@ fn strip_cgroup_tuning(xml: &str) -> String {
     out.replace("  <cputune>\n  </cputune>\n", "")
 }
 
+/// The domain XML without ONLY the `<cputune>` CPU ceiling
+/// (`<global_period>`/`<global_quota>`, and the pre-fix per-thread
+/// `<period>`/`<quota>`). Unlike [`strip_cgroup_tuning`] it keeps the
+/// `<memtune>` memory hard limit — that uses its own `memory` controller, which
+/// can be present when `cpu` is not — and keeps `<vcpupin>` affinity (applied
+/// through `sched_setaffinity`, no cgroup required). For #1608, where the `cpu`
+/// controller is absent but the rest is still enforceable. Pure.
+fn strip_cpu_quota(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    for line in xml.split_inclusive('\n') {
+        let t = line.trim();
+        if t.starts_with("<period>")
+            || t.starts_with("<quota>")
+            || t.starts_with("<global_period>")
+            || t.starts_with("<global_quota>")
+        {
+            continue;
+        }
+        out.push_str(line);
+    }
+    // A `<cputune>` left with nothing inside is not valid to define.
+    out.replace("  <cputune>\n  </cputune>\n", "")
+}
+
+/// Whether a `cgroup.controllers`/`cgroup.subtree_control` list grants `cpu`.
+fn controllers_list_has_cpu(text: &str) -> bool {
+    text.split_whitespace().any(|c| c == "cpu")
+}
+
+/// Whether `qemu:///system`'s cgroup slice (`machine.slice`) can hand the `cpu`
+/// controller to a domain this host defines.
+///
+/// #1608: libvirt applies `<global_quota>` through the `cpu` cgroup controller
+/// and REFUSES the whole domain («cgroup cpu is required for scheduler tuning»)
+/// when the slice does not hand it down. Reads `machine.slice`'s own
+/// `cgroup.controllers`; when it does not exist yet, the parent's
+/// `cgroup.subtree_control` (the set `machine.slice` WILL inherit); finally the
+/// cgroup2 root. When nothing is readable (cgroup v1, masked) it assumes present
+/// and lets the ceiling stand — this probe only ever REMOVES a ceiling libvirt
+/// would reject, it never invents a new refusal.
+fn machine_slice_has_cpu() -> bool {
+    let read = |p: &str| std::fs::read_to_string(p).ok();
+    match read("/sys/fs/cgroup/machine.slice/cgroup.controllers")
+        .or_else(|| read("/sys/fs/cgroup/cgroup.subtree_control"))
+        .or_else(|| read("/sys/fs/cgroup/cgroup.controllers"))
+    {
+        Some(t) => controllers_list_has_cpu(&t),
+        None => true,
+    }
+}
+
+/// Whether libvirt refused to start a domain because IT has no `cpu` cgroup
+/// controller («cgroup cpu is required for scheduler tuning»). **Pure**.
+///
+/// Matched on the two words the sentence is about and not on the sentence: it is
+/// written by the daemon, in the daemon's own locale, which `LC_ALL=C` on our
+/// `virsh` does not change.
+fn refused_for_lack_of_cpu_controller(stderr: &str) -> bool {
+    let words: Vec<String> = stderr
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    ["cgroup", "cpu"]
+        .iter()
+        .all(|w| words.iter().any(|have| have == w))
+}
+
+/// Takes the CPU ceiling out of a domain that is already defined, keeping
+/// everything else about it. `false` when it had none: nothing was changed.
+///
+/// Edits libvirt's own copy (`dumpxml`), which carries the domain's UUID: ours
+/// has none, and defining it again under a name in use is refused.
+fn redefine_without_cpu_quota(uri: &str, name: &str, vmdir: &Path) -> Result<bool> {
+    let Some(current) = capture(
+        "virsh",
+        &[
+            "-c",
+            uri,
+            "dumpxml",
+            "--inactive",
+            "--security-info",
+            "--",
+            name,
+        ],
+    ) else {
+        return Ok(false);
+    };
+    let bare = strip_cpu_quota(&current);
+    if bare == current {
+        return Ok(false);
+    }
+    let file = vmdir.join(format!("{name}.no-cpu-ceiling.xml"));
+    // 0600: `--security-info` includes the VNC password, when there is one.
+    let done = delonix_host::write_atomic_mode(&file, bare.as_bytes(), Some(0o600))
+        .map_err(|e| Error::Command {
+            context: "vm",
+            message: format!("{}: {e}", file.display()),
+        })
+        .and_then(|()| run_quiet("virsh", &["-c", uri, "define", &file.to_string_lossy()]));
+    let _ = std::fs::remove_file(&file);
+    done.map(|()| true)
+}
+
 /// Generates the libvirt (KVM) domain XML. **Pure function** — tested without a daemon.
 ///
 /// Covers: vCPUs (+ pinning via `<cputune>`), memory (+ hugepages via
@@ -2371,6 +2474,146 @@ fn refuse_forwards_without_passt(cfg: &VmConfig, has_passt: bool) -> delonix_mod
         ),
     }
     .into())
+}
+
+/// What opening a 9p source with QEMU's identity answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShareAccess {
+    Open,
+    Denied,
+    /// Not measured (no such directory, the identity could not be taken…). Never
+    /// a reason to refuse: the guard only speaks about what it saw.
+    Unknown,
+}
+
+/// The `uid:gid` the system libvirt runs QEMU as, from `virsh capabilities`: the
+/// DAC `baselabel`, which already reflects `user`/`group` in `qemu.conf` and the
+/// distribution's default. `None` when it is absent or not numeric. **Pure**.
+fn qemu_dac_identity(capabilities: &str) -> Option<(u32, u32)> {
+    let dac = capabilities
+        .split("<secmodel>")
+        .skip(1)
+        .filter_map(|m| m.split("</secmodel>").next())
+        .find(|m| m.contains("<model>dac</model>"))?;
+    let label = dac
+        .split_once("<baselabel type='kvm'>")
+        .or_else(|| dac.split_once("<baselabel type='qemu'>"))?
+        .1
+        .split('<')
+        .next()?;
+    let (uid, gid) = label.trim().split_once(':')?;
+    let id = |t: &str| t.trim_start_matches('+').parse::<u32>().ok();
+    Some((id(uid)?, id(gid)?))
+}
+
+/// The groups `uid` belongs to, `gid` included — what libvirt gives the QEMU
+/// process. Just `gid` when the uid has no account.
+fn groups_of(uid: u32, gid: u32) -> Vec<libc::gid_t> {
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: an all-zero `passwd` is a valid out-parameter for `getpwuid_r`.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: every pointer is valid for the call and `buf.len()` is its real size.
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut found) };
+    if rc != 0 || found.is_null() {
+        return vec![gid];
+    }
+    let mut groups: Vec<libc::gid_t> = vec![0; 256];
+    let mut n = groups.len() as libc::c_int;
+    // SAFETY: `pw_name` points into `buf`, still alive; `n` is the capacity of `groups`.
+    let rc = unsafe { libc::getgrouplist(pw.pw_name, gid, groups.as_mut_ptr(), &mut n) };
+    if rc < 0 {
+        return vec![gid];
+    }
+    groups.truncate(n.max(0) as usize);
+    groups
+}
+
+/// Opens `dir` the way QEMU's 9p `local` backend does (`O_DIRECTORY|O_RDONLY`),
+/// as `identity` — or as this process when `None`.
+///
+/// An attempt and not arithmetic over `st_mode`: supplementary groups, ACLs, a
+/// closed parent directory and an NFS server's own rules all decide this, and
+/// the mode bits show none of them. Guessing would refuse VMs that boot.
+fn share_access(dir: &str, identity: Option<(u32, u32)>) -> ShareAccess {
+    use std::os::unix::process::CommandExt;
+    let Ok(path) = std::ffi::CString::new(dir) else {
+        return ShareAccess::Unknown;
+    };
+    // Async-signal-safe: it also runs between `fork` and `exec` below.
+    let attempt = move || {
+        // SAFETY: `path` is a valid NUL-terminated string.
+        let fd = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_DIRECTORY | libc::O_RDONLY | libc::O_CLOEXEC,
+            )
+        };
+        if fd >= 0 {
+            // SAFETY: `fd` was just opened here and nothing else owns it.
+            unsafe { libc::close(fd) };
+            return 0;
+        }
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::EACCES) => 1,
+            _ => 2,
+        }
+    };
+    let verdict = match identity {
+        None => attempt(),
+        Some((uid, gid)) => {
+            let groups = groups_of(uid, gid);
+            // The child answers with its exit code and never reaches `exec`; the
+            // program name is only what `Command` requires.
+            let mut child = Command::new("true");
+            // SAFETY: only async-signal-safe calls, over memory allocated before the fork.
+            unsafe {
+                child.pre_exec(move || {
+                    let became = libc::setgroups(groups.len() as _, groups.as_ptr()) == 0
+                        && libc::setgid(gid) == 0
+                        && libc::setuid(uid) == 0;
+                    libc::_exit(if became { attempt() } else { 2 })
+                });
+            }
+            child.status().ok().and_then(|s| s.code()).unwrap_or(2)
+        }
+    };
+    match verdict {
+        0 => ShareAccess::Open,
+        1 => ShareAccess::Denied,
+        _ => ShareAccess::Unknown,
+    }
+}
+
+/// #1602: a shared volume whose `owner`/`mode` keep QEMU out is refused by name
+/// before anything is defined. The domain could never start, and QEMU would say
+/// so in a message about an `fsdev`. `access` is the caller's probe.
+fn refuse_unreachable_shares(
+    cfg: &VmConfig,
+    access: impl Fn(&str) -> ShareAccess,
+    qemu: (u32, u32),
+) -> delonix_model::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    for v in &cfg.volumes {
+        if access(&v.source) != ShareAccess::Denied {
+            continue;
+        }
+        let has = std::fs::metadata(&v.source)
+            .map(|m| format!(" ({}:{} mode {:04o})", m.uid(), m.gid(), m.mode() & 0o7777))
+            .unwrap_or_default();
+        let (uid, gid) = qemu;
+        return Err(Error::Command {
+            context: "vm",
+            message: format!(
+                "VM '{}': the shared volume '{}'{has} cannot be opened by QEMU, which runs as \
+                 {uid}:{gid} on this host, so the VM would not start — change the volume's \
+                 `owner`/`mode`, or grant that user access (`setfacl -m u:{uid}:rwx {}`)",
+                cfg.name, v.source, v.source
+            ),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 /// A bridged VM cannot publish ports: its relay (see [`port_forward`])
@@ -3593,6 +3836,21 @@ impl VmBackend for LibvirtBackend {
         refuse_bridged_forwards(cfg)?;
         let mac = mac_for(&scoped_vm_name(&vm_namespace_of(cfg), &cfg.name));
         let uri = libvirt_uri_for(cfg.net_mode.as_deref());
+        // #1602. Rootless, QEMU is this very user on both connections (the session
+        // daemon, or `rootless_dac_seclabel` on the system one). As root it is
+        // whatever libvirt says; with no answer there is nothing to measure.
+        if !cfg.volumes.is_empty() {
+            if is_rootless() {
+                // SAFETY: `getuid` and `getgid` take no arguments and have no preconditions.
+                let me = unsafe { (libc::getuid(), libc::getgid()) };
+                refuse_unreachable_shares(cfg, |dir| share_access(dir, None), me)?;
+            } else if let Some(qemu) = capture("virsh", &["-c", uri, "capabilities"])
+                .as_deref()
+                .and_then(qemu_dac_identity)
+            {
+                refuse_unreachable_shares(cfg, |dir| share_access(dir, Some(qemu)), qemu)?;
+            }
+        }
         // overlay as an absolute path (libvirtd may run in another cwd).
         let overlay_abs = std::fs::canonicalize(overlay)
             .map(|p| p.to_string_lossy().into_owned())
@@ -3660,6 +3918,24 @@ impl VmBackend for LibvirtBackend {
                 tracing::warn!(
                     vm = %cfg.name,
                     "libvirt session mode cannot enforce the memory/CPU ceilings — this VM runs without them (use `--net-mode nat` on qemu:///system to keep them)"
+                );
+                xml = bare;
+            }
+        } else if !machine_slice_has_cpu() {
+            // #1608: on `qemu:///system` libvirt applies `<global_quota>` through
+            // the `cpu` cgroup controller and REFUSES the whole domain («cgroup
+            // cpu is required for scheduler tuning») when the slice it places the
+            // domain in (`machine.slice`) does not hand it down. The session
+            // branch above infers "no controller" from the URI; this PROBES the
+            // controller, the case that inference misses (a rootless engine on a
+            // reachable-IP net mode, or a system host with no `cpu` delegation).
+            // Strip ONLY the CPU ceiling — the `<memtune>` memory limit has its
+            // own controller — so the VM still starts instead of being refused.
+            let bare = strip_cpu_quota(&xml);
+            if bare != xml {
+                tracing::warn!(
+                    vm = %cfg.name,
+                    "host cgroup has no usable `cpu` controller — this VM runs without its CPU ceiling (set DELONIX_VM_CPU_QUOTA_CORES=off to silence this, or delegate `cpu` to the libvirt slice to enforce it)"
                 );
                 xml = bare;
             }
@@ -3737,15 +4013,49 @@ impl VmBackend for LibvirtBackend {
             }
         }
         on(CreateStage::Start);
-        let out = stable_cmd("virsh")
-            .args(["-c", uri, "start", "--", &cfg.name])
-            .output()
-            .map_err(|e| {
-                delonix_model::Error::from(Error::Command {
-                    context: "libvirt",
-                    message: format!("virsh start: {e}"),
+        let start = || {
+            stable_cmd("virsh")
+                .args(["-c", uri, "start", "--", &cfg.name])
+                .output()
+                .map_err(|e| {
+                    delonix_model::Error::from(Error::Command {
+                        context: "libvirt",
+                        message: format!("virsh start: {e}"),
+                    })
                 })
-            })?;
+        };
+        let mut out = start()?;
+        // #1608, the half `machine_slice_has_cpu` cannot see: the kernel hands the
+        // controller down and libvirt does not use it (`cgroup_controllers` in
+        // `qemu.conf`, readable only by root). Its refusal is the one reliable
+        // answer, so it is taken once: same domain, no CPU ceiling.
+        if !out.status.success()
+            && refused_for_lack_of_cpu_controller(&String::from_utf8_lossy(&out.stderr))
+        {
+            match redefine_without_cpu_quota(uri, &cfg.name, vmdir) {
+                Ok(true) => {
+                    let again = start()?;
+                    if again.status.success() {
+                        tracing::warn!(
+                            vm = %cfg.name,
+                            "libvirt has no usable `cpu` cgroup controller — this VM runs without its CPU ceiling (set DELONIX_VM_CPU_QUOTA_CORES=off to silence this, or add `cpu` to `cgroup_controllers` in /etc/libvirt/qemu.conf to enforce it)"
+                        );
+                        // The rendered copy is what a later redefinition reads.
+                        delonix_host::write_atomic_mode(
+                            &xml_path,
+                            strip_cpu_quota(&xml).as_bytes(),
+                            None,
+                        )?;
+                    }
+                    out = again;
+                }
+                Ok(false) => {}
+                Err(e) => tracing::warn!(
+                    vm = %cfg.name, error = %e,
+                    "could not redefine the domain without its CPU ceiling"
+                ),
+            }
+        }
         // 'start' fails if it is already running — we tolerate that (auto-heal).
         if !out.status.success() && !self.is_running_uri(uri, &cfg.name) {
             port_forward::stop(vmdir, &cfg.name);
@@ -5746,6 +6056,155 @@ mod tests {
         assert_eq!(super::cpu_quota_micros(1), Some(200_000));
         assert_eq!(super::cpu_quota_micros(8), Some(900_000));
     }
+    /// #1602 — QEMU's identity comes from libvirt's DAC label, not from a guess.
+    #[test]
+    fn qemu_identity_is_the_dac_baselabel() {
+        let caps = "<capabilities><host>\n<secmodel>\n<model>apparmor</model>\n<doi>0</doi>\n\
+                    </secmodel>\n<secmodel>\n<model>dac</model>\n<doi>0</doi>\n\
+                    <baselabel type='kvm'>+64055:+109</baselabel>\n\
+                    <baselabel type='qemu'>+1:+2</baselabel>\n</secmodel>\n</host></capabilities>";
+        assert_eq!(super::qemu_dac_identity(caps), Some((64055, 109)));
+        assert_eq!(
+            super::qemu_dac_identity("<secmodel><model>apparmor</model></secmodel>"),
+            None
+        );
+        assert_eq!(super::qemu_dac_identity(""), None);
+    }
+
+    /// #1602 — only a measured denial refuses, and the message names both sides.
+    #[test]
+    fn a_share_qemu_cannot_open_is_refused_by_name() {
+        use super::ShareAccess::{Denied, Open, Unknown};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let source = dir.path().to_string_lossy().into_owned();
+        let mut cfg = test_vm_cfg("1G");
+        cfg.volumes = vec![VmVolume {
+            tag: "dados".into(),
+            source: source.clone(),
+            mount_path: "/mnt/dados".into(),
+            read_only: true,
+        }];
+        let qemu = (64055, 109);
+        assert!(super::refuse_unreachable_shares(&cfg, |_| Open, qemu).is_ok());
+        assert!(super::refuse_unreachable_shares(&cfg, |_| Unknown, qemu).is_ok());
+        let e = super::refuse_unreachable_shares(&cfg, |_| Denied, qemu)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(&source) && e.contains("64055:109"), "{e}");
+        assert!(e.contains("mode 0700"), "{e}");
+    }
+
+    /// #1602 — the probe itself. As root it takes another identity for real, which
+    /// is the reported case (`owner: 1000:1000`, `mode: "0770"`); without root that
+    /// identity cannot be taken, and the answer must be `Unknown`, not a refusal.
+    #[test]
+    fn the_share_probe_opens_with_the_given_identity() {
+        use super::{share_access, ShareAccess};
+        use std::os::unix::fs::{chown, PermissionsExt};
+        let base = tempfile::tempdir().unwrap();
+        let mode = |p: &std::path::Path, m| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        mode(base.path(), 0o755);
+        let data = base.path().join("_data");
+        std::fs::create_dir(&data).unwrap();
+        let path = data.to_str().unwrap();
+        assert_eq!(share_access(path, None), ShareAccess::Open);
+        assert_eq!(share_access("/no/such/dir", None), ShareAccess::Unknown);
+
+        // SAFETY: `geteuid` takes no arguments and has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(share_access(path, Some((0, 0))), ShareAccess::Unknown);
+            mode(&data, 0o000);
+            assert_eq!(share_access(path, None), ShareAccess::Denied);
+            mode(&data, 0o755);
+            return;
+        }
+        chown(&data, Some(1000), Some(1000)).unwrap();
+        mode(&data, 0o770);
+        assert_eq!(share_access(path, Some((64055, 109))), ShareAccess::Denied);
+        assert_eq!(share_access(path, Some((1000, 1000))), ShareAccess::Open);
+        assert_eq!(share_access(path, Some((64055, 1000))), ShareAccess::Open);
+        // A closed PARENT keeps QEMU out too, whatever the volume's own mode.
+        mode(&data, 0o777);
+        mode(base.path(), 0o700);
+        assert_eq!(share_access(path, Some((64055, 109))), ShareAccess::Denied);
+    }
+
+    /// #1608 — on `qemu:///system` the CPU ceiling is stripped when (and only
+    /// when) the host's slice has no `cpu` controller, so libvirt no longer
+    /// refuses the whole domain. The probe that reads `machine.slice` is host
+    /// state; its decision core and the strip it drives are the pure parts, and
+    /// these are what this pins.
+    #[test]
+    fn cpu_ceiling_is_dropped_only_when_the_cpu_controller_is_absent() {
+        // The probe's decision, on the exact controller lists #1608 measured:
+        // a delegated slice grants `cpu`, a bare one does not.
+        assert!(super::controllers_list_has_cpu("cpu memory pids"));
+        assert!(super::controllers_list_has_cpu("memory cpu pids"));
+        assert!(!super::controllers_list_has_cpu("memory pids"));
+        assert!(!super::controllers_list_has_cpu(""));
+
+        // The strip it drives: the CPU ceiling goes, the memory hard limit and
+        // the CPU pinning stay, and a `<cputune>` left empty is removed (libvirt
+        // refuses to define an empty one).
+        let with = "  <memtune>\n    <hard_limit unit='KiB'>2048</hard_limit>\n  </memtune>\n  \
+                    <cputune>\n    <global_period>100000</global_period>\n    \
+                    <global_quota>300000</global_quota>\n    \
+                    <vcpupin vcpu='0' cpuset='0-3'/>\n  </cputune>\n";
+        let bare = super::strip_cpu_quota(with);
+        assert!(!bare.contains("global_quota"), "quota must be gone: {bare}");
+        assert!(
+            !bare.contains("global_period"),
+            "period must be gone: {bare}"
+        );
+        assert!(
+            bare.contains("<hard_limit unit='KiB'>2048</hard_limit>"),
+            "memory hard limit must stay (its own controller): {bare}"
+        );
+        assert!(
+            bare.contains("<vcpupin vcpu='0' cpuset='0-3'/>"),
+            "CPU pinning must stay (sched_setaffinity, no cgroup): {bare}"
+        );
+
+        // Quota-only `<cputune>` → the whole block is removed.
+        let only = "  <cputune>\n    <global_period>100000</global_period>\n    \
+                    <global_quota>300000</global_quota>\n  </cputune>\n";
+        assert_eq!(
+            super::strip_cpu_quota(only),
+            "",
+            "empty <cputune> must be dropped"
+        );
+
+        // Also removes the pre-fix per-thread spelling a domain from an older
+        // delonix still carries.
+        let old =
+            "  <cputune>\n    <period>100000</period>\n    <quota>50000</quota>\n  </cputune>\n";
+        assert_eq!(super::strip_cpu_quota(old), "");
+    }
+
+    /// #1608 — only libvirt's refusal over the `cpu` controller drops the ceiling;
+    /// any other failure to start keeps it, and is reported as it came.
+    #[test]
+    fn only_the_cpu_controller_refusal_drops_the_ceiling() {
+        let refused = super::refused_for_lack_of_cpu_controller;
+        // Verbatim from libvirt 11.3 with `cpu` out of `cgroup_controllers`.
+        assert!(refused(
+            "error: Failed to start domain 'a2'\nerror: unsupported configuration: \
+             cgroup cpu is required for scheduler tuning\n"
+        ));
+        for other in [
+            "error: Failed to start domain 'a'\nerror: Cannot access storage file '/x'",
+            "error: cgroup cpuset controller is not mounted",
+            "error: unsupported configuration: CPU mode 'host-passthrough' is not supported",
+            "",
+        ] {
+            assert!(!refused(other), "{other}");
+        }
+    }
+
     /// REGRESSION: the per-disk I/O ceiling for VMs — the last resource a guest
     /// could exhaust on the host after CPU and memory were capped.
     /// Opt-in on purpose: turning on disk throttling for VMs that already exist

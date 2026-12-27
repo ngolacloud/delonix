@@ -2423,7 +2423,7 @@ pub fn slirp_attach(pid: i32, publish: &[String]) -> Result<()> {
     }
     args.push(pid.to_string());
     args.push("tap0".to_string());
-    let spawned = spawn_holding_only(Command::new("slirp4netns").args(&args), wr);
+    let spawned = spawn_holding_only(&mut slirp_command(&args), wr);
     // SAFETY: the parent closes its write copy; only the slirp keeps it.
     unsafe { libc::close(wr) };
     match spawned {
@@ -2597,6 +2597,49 @@ pub(crate) fn leave_callers_descriptors(cmd: &mut Command) -> &mut Command {
     unsafe {
         cmd.pre_exec(|| {
             cloexec_all_but(2);
+            Ok(())
+        })
+    }
+}
+
+/// The `slirp4netns` command, safe to run as the host's real root.
+///
+/// Its `--enable-sandbox` mounts a tmpfs on `/tmp`, after making only `/` private
+/// and not the mounts below it. Rootless that is harmless: it runs behind a user
+/// namespace, whose mounts are slaves. As real root, on a host where `/tmp` is a
+/// mount of its own (Debian 13 and Fedora by default), it lands on the HOST's
+/// `/tmp`: everything there disappears behind it, the holder's `control.sock`
+/// included, with the real `/etc` bound at `/tmp/etc`, and slirp itself dies.
+/// Measured with slirp4netns 1.2.1, without this engine involved (#1598).
+fn slirp_command(args: &[String]) -> Command {
+    let mut cmd = Command::new("slirp4netns");
+    cmd.args(args);
+    // SAFETY: geteuid() has no preconditions.
+    if unsafe { libc::geteuid() } == 0 && delonix_node::in_initial_userns() {
+        own_mount_namespace(&mut cmd);
+    }
+    cmd
+}
+
+/// Runs `cmd` in a mount namespace whose mounts never reach the host. Refuses to
+/// start it when that cannot be arranged: the mounts would land on the host.
+fn own_mount_namespace(cmd: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the closure runs in the forked child before `exec`, over static C
+    // strings, and only makes the `unshare` and `mount` syscalls.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::unshare(libc::CLONE_NEWNS) != 0
+                || libc::mount(
+                    std::ptr::null(),
+                    c"/".as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_REC | libc::MS_SLAVE,
+                    std::ptr::null(),
+                ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
             Ok(())
         })
     }
@@ -5366,5 +5409,45 @@ mod tests_single_allocator {
                 assert!(seen.insert(p.clone()), "/16 {p} handed out twice");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests_slirp_mount_namespace {
+    /// #1598: a mount made by the child must not reach the host. Needs real root,
+    /// which is the only identity it can happen to; without it, nothing to prove.
+    #[test]
+    fn mounts_of_the_child_stay_out_of_the_host() {
+        // SAFETY: geteuid() has no preconditions.
+        if unsafe { libc::geteuid() } != 0 || !delonix_node::in_initial_userns() {
+            return; // nothing to conclude without that root
+        }
+        let dir = std::env::temp_dir().join(format!("dlx-slirp-mnt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.to_str().unwrap().to_string();
+        let sh = |script: &str| {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", script, "sh", &path]);
+            c
+        };
+        // A SHARED mount of its own, as `/tmp` is on the affected hosts.
+        assert!(
+            sh("mount -t tmpfs none \"$1\" && mount --make-shared \"$1\"")
+                .status()
+                .unwrap()
+                .success()
+        );
+        let inside = "mount -t tmpfs none \"$1\" && touch \"$1/leaked\"";
+        let contained = super::own_mount_namespace(&mut sh(inside)).status();
+        let leaked = dir.join("leaked").exists();
+        // The control: without the namespace the very same command does reach it.
+        let plain = sh(inside).status();
+        let control = dir.join("leaked").exists();
+        let _ = sh("umount \"$1\"; umount \"$1\"; rmdir \"$1\"").status();
+        assert!(contained.unwrap().success() && !leaked, "it leaked");
+        assert!(
+            plain.unwrap().success() && control,
+            "the control saw nothing"
+        );
     }
 }
