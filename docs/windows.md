@@ -1,8 +1,12 @@
 # Delonix on Windows
 
-> **Never run on a real Windows yet.** This path compiles, passes clippy for x86-64
-> and ARM64, and is tested against a fake `wsl.exe`. Until someone runs it, read this
-> page as what it is built to do, not as what was measured.
+> **Measured on one real Windows**, x86-64 with WSL 3.0.5 (2026-12-27): creating,
+> stopping, starting and deleting a machine, containers and their exit codes, limits,
+> volumes, a shared Windows directory and a port on `localhost`. On ARM64 only the
+> refusal without WSL was measured, because that host had none.
+>
+> **A network of your own needs an engine newer than v0.2.1.** The WSL kernel has no
+> nftables `bridge` family, and v0.2.1 refuses to attach a container there.
 
 Delonix is a Linux-kernel engine, so what runs on Windows is a host-native client that
 drives a Linux guest (ADR-0036, ADR-0148). The guest is a WSL2 distribution of its own,

@@ -12,7 +12,8 @@
 //! The crate compiles on every target. Only `wsl.exe` is missing off Windows,
 //! and that is what the caller is told.
 
-#![forbid(unsafe_code)]
+// One exception, `keep_own_streams`: std has no safe way to say it.
+#![deny(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -185,9 +186,45 @@ impl Wsl {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             c.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
         }
+        #[cfg(windows)]
+        keep_own_streams()?;
         c.spawn().map_err(missing)?;
         Ok(())
     }
+}
+
+/// Stop the children of this process from inheriting its own standard streams.
+///
+/// Windows hands a child EVERY inheritable handle, not only the three it was
+/// given. When this process's output is a pipe, the session `hold` leaves behind
+/// kept that pipe open, and whoever captured `delonix machine start` waited for an
+/// end that never came. A child that is meant to share these streams still does:
+/// std duplicates them for it.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn keep_own_streams() -> Result<()> {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+    }
+    for h in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // A process without a console has none of them.
+        if h.is_null() {
+            continue;
+        }
+        // SAFETY: `h` is this process's own standard handle, open for as long as
+        // the process is, and the call only changes its inheritance flag.
+        if unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) } == 0 {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+    }
+    Ok(())
 }
 
 /// The arguments that run `argv` in a guest.
