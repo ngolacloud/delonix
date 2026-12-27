@@ -23,7 +23,6 @@ docs/dev/pt-AO/troubleshooting.md	docs/releases/vX.md	placeholder: vX é a vers�
 docs/dev/zh-CN/troubleshooting.md	docs/releases/vX.md	placeholder: vX é a versão, dentro da mensagem de erro do version_gate citada literalmente
 
 # --- o exemplo de uma falha: o ficheiro NÃO existir é o que se mostra -------
-docs/dev/troubleshooting.md	docs/releases/v0.3.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
 docs/dev/fr-FR/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
 docs/dev/pt-AO/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto
 docs/dev/zh-CN/troubleshooting.md	docs/releases/v1.5.0.md	exemplo de saída do version_gate: a frase diz «does not exist» — o ficheiro faltar é o próprio ponto

@@ -371,7 +371,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
 <span class="kbd">Ctrl K</span></button>
 <div class="hdr-right">
-<a class="ver-pill" href="estabilidade.html" title="Versão documentada / Documented version">v0.2.1</a>
+<a class="ver-pill" href="estabilidade.html" title="Versão documentada / Documented version">v0.3.0</a>
 <button class="lang-toggle" type="button" aria-label="Switch language / Mudar idioma" title="EN / PT">
 <span class="lbl-en">EN</span><span class="lbl-pt">PT</span></button>
 <button class="theme-toggle" type="button" aria-label="Alternar tema claro/escuro" title="Tema claro/escuro">
@@ -516,7 +516,7 @@ delonix api-resources -o json
 <h2 id="the-groups">The groups</h2>
 <p>Every Kind lives in a group, and the group is part of its identity — an
 <code>apiVersion: storage.delonix.io/v1beta1</code> on a <code>kind: Pod</code> is refused, with both
-accepted forms named in the error. There are 33 Kinds (Delonix 0.2.1):</p>
+accepted forms named in the error. There are 37 Kinds (Delonix 0.3.0):</p>
 <table>
 <thead>
 <tr>
@@ -527,11 +527,11 @@ accepted forms named in the error. There are 33 Kinds (Delonix 0.2.1):</p>
 <tbody>
 <tr>
 <td><code>core.delonix.io/v1beta1</code></td>
-<td><code>Secret</code>, <code>Config</code>, <code>Image</code>, <code>App</code>, <code>Node</code>, <code>GitOpsSource</code>, <code>Stack</code></td>
+<td><code>Secret</code>, <code>Config</code>, <code>Image</code>, <code>App</code>, <code>Node</code>, <code>GitOpsSource</code>, <code>Stack</code>, <code>Pipeline</code>, <code>Telemetry</code></td>
 </tr>
 <tr>
 <td><code>compute.delonix.io/v1beta1</code></td>
-<td><code>VirtualMachine</code>, <code>Container</code>, <code>Pod</code>, <code>Application</code>, <code>Job</code>, <code>Workload</code></td>
+<td><code>VirtualMachine</code>, <code>Container</code>, <code>Pod</code>, <code>Application</code>, <code>Job</code>, <code>Workload</code>, <code>ComputePlacement</code></td>
 </tr>
 <tr>
 <td><code>networking.delonix.io/v1beta1</code></td>
@@ -547,7 +547,7 @@ accepted forms named in the error. There are 33 Kinds (Delonix 0.2.1):</p>
 </tr>
 <tr>
 <td><code>cluster.delonix.io/v1beta1</code></td>
-<td><code>KubernetesCluster</code></td>
+<td><code>KubernetesCluster</code>, <code>Environment</code></td>
 </tr>
 <tr>
 <td><code>proxmox.delonix.io/v1alpha1</code></td>

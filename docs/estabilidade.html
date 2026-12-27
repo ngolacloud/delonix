@@ -371,7 +371,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
 <span class="kbd">Ctrl K</span></button>
 <div class="hdr-right">
-<a class="ver-pill" href="estabilidade.html" title="Versão documentada / Documented version">v0.2.1</a>
+<a class="ver-pill" href="estabilidade.html" title="Versão documentada / Documented version">v0.3.0</a>
 <button class="lang-toggle" type="button" aria-label="Switch language / Mudar idioma" title="EN / PT">
 <span class="lbl-en">EN</span><span class="lbl-pt">PT</span></button>
 <button class="theme-toggle" type="button" aria-label="Alternar tema claro/escuro" title="Tema claro/escuro">
@@ -507,7 +507,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <div class="callout warn lang-pt"><b>Texto em inglês.</b> Este guia é escrito em inglês, a língua-fonte do repositório; a tradução está pendente e o selector de língua não traduz o seu corpo.</div><h1 id="cli-stability-promise">CLI stability promise</h1>
 <blockquote>
 <p><strong>How this page relates to <a href="../VERSIONING.md">VERSIONING.md</a>.</strong> Delonix is on
-the <code>0.x</code> line (current: 0.2.1). Until <code>1.0.0</code>, a <strong>minor</strong> release MAY break a
+the <code>0.x</code> line (current: 0.3.0). Until <code>1.0.0</code>, a <strong>minor</strong> release MAY break a
 CLI, API, JSON or schema contract, and every such break is recorded as
 <code>BREAKING</code> in the <a href="../CHANGELOG.md">CHANGELOG</a>; a <strong>patch</strong> never does. This
 page lists what the project already treats as stable and tries hard not to
@@ -920,14 +920,14 @@ so the editor and <code>stack apply</code> cannot disagree.</p>
 <p>To know what changed between two versions, there is no hand-written page —
 that would be the second source of truth ADR-0007 abolished. There is a command:</p>
 <pre><code class="language-bash">scripts/schema-diff.sh v0.2.0          # from that tag to the current tree
-scripts/schema-diff.sh v0.2.0 v0.2.1   # between two tags
+scripts/schema-diff.sh v0.2.1 v0.3.0   # between two tags
 </code></pre>
 <p>It compares field by field (name and type), not the raw JSON, and exits <strong>1</strong> when there
 are differences — it serves directly as a CI gate. A field removed or with its
 type changed is flagged as a <strong>contract break</strong>, which is what this section
 promises will not happen.</p>
 <p><strong>All Kinds have a generated schema:</strong> <code>delonix explain &lt;Kind&gt;</code> answers for every Kind that
-<code>delonix api-resources</code> lists (33 Kinds at 0.2.1), with the
+<code>delonix api-resources</code> lists (37 Kinds at 0.3.0), with the
 canonical names (<code>VirtualMachine</code>, <code>KubernetesCluster</code>, <code>NetworkPolicy</code>, <code>Gateway</code>,
 <code>Router</code>, <code>Bucket</code>; the old names <code>Vm</code>/<code>Cluster</code>/<code>FirewallPolicy</code>/<code>Tunnel</code>/
 <code>NetworkGateway</code>/<code>ObjectStorage</code> still resolve as an alias). If
@@ -1009,7 +1009,7 @@ networkDefaults:
   may change shape to accommodate new surfaces.</li>
 <li><strong><code>provider</code></strong> — <code>ls</code>/<code>describe</code>/<code>matrix</code>: what each provider (libvirt,
   cloud-hypervisor, proxmox, linux, opnsense) declares against the capability
-  catalog (ADR-0050; catalog 1.4.0 at 0.2.1), measured on the host. The types are
+  catalog (ADR-0050; catalog 1.5.0 at 0.3.0), measured on the host. The types are
   <code>compute</code>, <code>network</code>, <code>storage</code>, <code>image</code> and <code>gateway</code>; a <code>gateway</code> answers the
   network rows. The capability NAMES (<code>vm.snapshot.memory</code>,
   <code>net.namespace-isolation</code>, …) and the six states are what a script reads, and

@@ -308,8 +308,8 @@ does not exist.</p>
 <code>workflow_dispatch</code>-only: the tag and the release are two separate decisions, so a tag that
 reaches the remote by accident (<code>git push --tags</code>, <code>push.followTags=true</code>) cannot put a
 binary in front of the world. A tag with no release is a normal intermediate state here.</p>
-<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git tag -a v0.2.1 -m &quot;v0.2.1&quot; &amp;&amp; git push origin v0.2.1   # cuts the version
-gh workflow run release.yml -f tag=v0.2.1                 # publishes it
+<div class="code" data-shell><div class="code-head"><span class="lang">shell</span><button class="copy" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button></div><pre><code class="language-bash">git tag -a v0.3.0 -m &quot;v0.3.0&quot; &amp;&amp; git push origin v0.3.0   # cuts the version
+gh workflow run release.yml -f tag=v0.3.0                 # publishes it
 </code></pre></div>
 <p>A <code>guard</code> job runs first and costs seconds: it refuses a <code>tag</code> that is not shaped <code>vX.Y.Z</code>, one
 that does not exist on the remote, and one that already has a release — the input picks the commit

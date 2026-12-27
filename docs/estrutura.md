@@ -16,16 +16,16 @@ delonix api-resources -o json
 
 Every Kind lives in a group, and the group is part of its identity — an
 `apiVersion: storage.delonix.io/v1beta1` on a `kind: Pod` is refused, with both
-accepted forms named in the error. There are 33 Kinds (Delonix 0.2.1):
+accepted forms named in the error. There are 37 Kinds (Delonix 0.3.0):
 
 | group | Kinds |
 |---|---|
-| `core.delonix.io/v1beta1` | `Secret`, `Config`, `Image`, `App`, `Node`, `GitOpsSource`, `Stack` |
-| `compute.delonix.io/v1beta1` | `VirtualMachine`, `Container`, `Pod`, `Application`, `Job`, `Workload` |
+| `core.delonix.io/v1beta1` | `Secret`, `Config`, `Image`, `App`, `Node`, `GitOpsSource`, `Stack`, `Pipeline`, `Telemetry` |
+| `compute.delonix.io/v1beta1` | `VirtualMachine`, `Container`, `Pod`, `Application`, `Job`, `Workload`, `ComputePlacement` |
 | `networking.delonix.io/v1beta1` | `Network`, `NetworkRoute`, `NetworkZone`, `Service`, `Ingress`, `NetworkPolicy`, `NetworkAccessRule`, `Router`, `IPPool`, `IPAddress`, `HTTPRoute`, `Gateway`, `Dependency` |
 | `storage.delonix.io/v1beta1` | `StoragePool`, `Volume`, `Bucket`, `Snapshot` |
 | `policy.delonix.io/v1beta1` | `RuntimePolicy` |
-| `cluster.delonix.io/v1beta1` | `KubernetesCluster` |
+| `cluster.delonix.io/v1beta1` | `KubernetesCluster`, `Environment` |
 | `proxmox.delonix.io/v1alpha1` | `SystemContainer` (a provider group, on its own cadence) |
 
 The nine older `v1alpha1` groups (`core`, `compute`, `networking`,

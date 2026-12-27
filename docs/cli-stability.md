@@ -387,7 +387,7 @@ type changed is flagged as a **contract break**, which is what this section
 promises will not happen.
 
 **All Kinds have a generated schema:** `delonix explain <Kind>` answers for every Kind that
-`delonix api-resources` lists (33 Kinds at 0.2.1), with the
+`delonix api-resources` lists (37 Kinds at 0.3.0), with the
 canonical names (`VirtualMachine`, `KubernetesCluster`, `NetworkPolicy`, `Gateway`,
 `Router`, `Bucket`; the old names `Vm`/`Cluster`/`FirewallPolicy`/`Tunnel`/
 `NetworkGateway`/`ObjectStorage` still resolve as an alias). If
@@ -476,7 +476,7 @@ networkDefaults:
   may change shape to accommodate new surfaces.
 * **`provider`** — `ls`/`describe`/`matrix`: what each provider (libvirt,
   cloud-hypervisor, proxmox, linux, opnsense) declares against the capability
-  catalog (ADR-0050; catalog 1.4.0 at 0.2.1), measured on the host. The types are
+  catalog (ADR-0050; catalog 1.5.0 at 0.3.0), measured on the host. The types are
   `compute`, `network`, `storage`, `image` and `gateway`; a `gateway` answers the
   network rows. The capability NAMES (`vm.snapshot.memory`,
   `net.namespace-isolation`, …) and the six states are what a script reads, and
