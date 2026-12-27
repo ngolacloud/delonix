@@ -172,6 +172,10 @@ process fail into a log file.
   compressing the VM's memory. A guest created by an older client keeps its old kernel;
   `machine rm` and `machine init` replace it, and **delete its containers, images and
   volumes**. The evidence, and what it does not prove, is in ADR-0148.
+- **The guest's disk** is attached with the cached mode. Left to Virtualization.framework,
+  first boots failed under host load with ext4 errors, on 4 KiB and on 16 KiB kernels
+  (ADR-0148, addendum). A guest created by an older client gets the cached mode on its next
+  start; nothing has to be re-created.
 - **The engine inside** is the published `delonix-aarch64-linux` build, installed
   by the release's own `install.sh`, which verifies its own signatures. The
   guest's engine is pinned to the client's version: a client talking to a

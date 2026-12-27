@@ -2,6 +2,7 @@
 
 - **Status:** **Accepted** (2026-12-25, by the owner), D1 to D6. macOS is built and measured on real
   hardware. **Windows is built and has never run on a real Windows**, so it is not «supported».
+  Addendum of 2026-12-26: the guest disk's caching mode was a second cause of failed first boots.
 - **Date:** 2026-12-25
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0036 (a guest-VM launcher, not a port), ADR-0111 (directory sharing),
@@ -82,3 +83,41 @@ Two defects older than this work were found and fixed:
 - The guest's kernel is Debian's general one rather than its smaller cloud one.
 - A new job, `host-client`, compiles and tests the client on macOS and Windows runners. It boots no
   guest, and it has not run yet.
+
+## Addendum (2026-12-26) — the disk's caching mode breaks guests too, at either page size
+
+The Context above puts the guests that stopped answering down to 4 KiB pages. That is not the whole
+story. The client attached the guest's disk without naming a caching mode, and
+Virtualization.framework's own choice («automatic») made first boots fail under host load: ext4
+refused metadata it had just written while growing the disk (`bad block bitmap checksum`), remounted
+the root read-only, and ssh usually never answered. The client now names the cached mode
+(`attach_root_disk`, #1686).
+
+Measured on the same M5 Pro (macOS 26.5.1), first boots while another guest compiled:
+
+| Guest kernel | Automatic | Cached |
+|---|---|---|
+| Debian cloud, 4 KiB pages | 25 failures in 70 | 0 in 69 |
+| Debian general, 4 KiB pages | 4 in 4 | not run |
+| Debian general, 16 KiB pages | 2 in 6 | 0 in 6 |
+
+The first row adds up three series, with 20 GB and 400 GB disks. In one of them the automatic side
+was the previous client and not only another mode; it gave 17 of the 25. The last two rows share one
+disk image; their cached side was the newer client.
+
+What this changes:
+
+- **16 KiB pages do not protect a guest from this.** Both failures at 16 KiB were the ext4 error.
+- **Some of what was blamed on page size may be this.** Five of the 4 KiB guests on the automatic mode
+  also logged a kernel `Oops`, two of them with no ext4 error at all, and two logged the impossible
+  RSS counters the Context describes. No guest on the cached mode logged an `Oops`.
+- **The lockup in the Context is still not explained.** None of these guests was seen to lock up a
+  CPU, though each was watched for about 12 s; that guest's log has no ext4 error, and the failures in the report it cites followed memory pressure.
+
+**D2 stands.** The two causes are not separated: 4 KiB pages under memory pressure with the cached
+mode were not measured, and that is the run that would say whether D2 is still needed. Six boots are
+also too few to say that 16 KiB pages fail less often, or that the cached mode is safe on that kernel.
+
+A guest created before #1686 gets the cached mode on its next start with a newer client. The cached
+mode showed no measurable cost in eight runs of each: small random reads and writes were faster, and
+`fsync` was 9% slower at the median, within the variation between runs.

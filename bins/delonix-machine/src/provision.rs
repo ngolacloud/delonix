@@ -179,9 +179,12 @@ pub fn create_disk(base: &Path, paths: &Paths, disk_bytes: u64) -> Result<()> {
 /// one that does not. Dropping a `File` closes the descriptor and does NOT
 /// flush, `std::fs::copy` (which is `fcopyfile` on macOS, a real data copy
 /// and not an APFS clone) leaves its bytes in the page cache, and
-/// Virtualization.framework reads a disk image UNCACHED. So the firmware can
-/// be handed a device whose contents have not reached it yet, find no
-/// bootloader, and fall into its boot manager.
+/// Virtualization.framework, left to pick its own caching mode, read the image
+/// past that cache. So the firmware could be handed a device whose contents had
+/// not reached it yet, find no bootloader, and fall into its boot manager.
+///
+/// The provider now attaches the disk with the cached mode. The flush stays:
+/// it was not re-measured without it, and it costs one `fsync` per `init`.
 ///
 /// Measured on this host on 2026-11-30, on three fresh guests. `init` boots
 /// straight after creating the disk: the guest sat for the whole 300s
