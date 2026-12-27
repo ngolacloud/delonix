@@ -271,7 +271,16 @@ pub fn buildtar(rootfs: &Path, out: &Path) -> Result<()> {
     let f = std::fs::File::create(out).map_err(io_err("build tar"))?;
     let mut b = tar::Builder::new(f);
     b.follow_symlinks(false);
-    b.append_dir_all(".", rootfs).map_err(io_err("build tar"))?;
+    // The root entry without its time: `rootfs` is the overlay of the last step,
+    // made anew by every build, and its date alone gave an unchanged project
+    // another layer — so `compose up` recreated the container every time.
+    let mut root = tar::Header::new_gnu();
+    root.set_metadata(&std::fs::metadata(rootfs).map_err(io_err("build tar"))?);
+    root.set_mtime(0);
+    b.append_data(&mut root, ".", std::io::empty())
+        .map_err(io_err("build tar"))?;
+    // An empty prefix adds everything under `rootfs` and not `rootfs` itself.
+    b.append_dir_all("", rootfs).map_err(io_err("build tar"))?;
     b.finish().map_err(io_err("build tar"))?;
     Ok(())
 }
@@ -1166,6 +1175,43 @@ mod tests {
             std::fs::metadata(&data).unwrap().rt_ino(),
             "the inode of _data changed"
         );
+    }
+
+    /// Two builds of an unchanged project are the same layer: only the date of the
+    /// root directory differs between them, and it must not reach the tar.
+    #[test]
+    fn buildtar_does_not_carry_the_date_of_the_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let rootfs = tmp.path().join("rootfs");
+        std::fs::create_dir_all(rootfs.join("etc")).unwrap();
+        std::fs::write(rootfs.join("etc/app.conf"), b"x").unwrap();
+        std::fs::set_permissions(&rootfs, std::fs::Permissions::from_mode(0o751)).unwrap();
+        let pack = |secs: u64, name: &str| {
+            let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            std::fs::File::open(&rootfs)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+            let out = tmp.path().join(name);
+            buildtar(&rootfs, &out).unwrap();
+            std::fs::read(out).unwrap()
+        };
+        let first = pack(1_000_000, "a.tar");
+        assert!(
+            first == pack(2_000_000, "b.tar"),
+            "the date of the root directory changed the layer"
+        );
+        // The root itself stays in the layer, with its mode, and only once.
+        let mut archive = tar::Archive::new(first.as_slice());
+        let roots: Vec<u32> = archive
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| matches!(e.path().unwrap().to_str(), Some("." | "./" | "")))
+            .map(|e| e.header().mode().unwrap() & 0o7777)
+            .collect();
+        assert_eq!(roots, [0o751]);
     }
 
     #[test]

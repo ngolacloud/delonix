@@ -9400,6 +9400,31 @@ fi
 for c in "$DPS" "$DPC"; do e2e_rm "$c"; done
 e2e_net_rm "$DP"
 
+########################################################################
+section "stack: a governed Pod plans clean and its stack can be destroyed"
+########################################################################
+# Measured 2026-12-27 on v0.2.1: with a NetworkPolicy or a Dependency in it, `stack
+# destroy` was refused halfway and every workload stayed running; a NetworkAccessRule
+# on a Pod drifted on every plan (`web-app -> web`) and the second apply was refused.
+if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
+  _gw="$OUT/governed-$PFX"; mkdir -p "$_gw"
+  _gpod() { printf 'apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: %s }\nspec: { network: gn-%s, containers: [{ name: app, image: "%s", command: ["sleep", "300"] }] }\n---\n' "$1" "$PFX" "$IMG"; }
+  _gnet() { printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Network\nmetadata: { name: gn-%s }\nspec: {}\n---\n' "$PFX"; }
+  { _gnet; _gpod "ga-$PFX"; printf 'apiVersion: networking.delonix.io/v1beta1\nkind: NetworkPolicy\nmetadata: { name: gp-%s }\nspec: { target: ga-%s, direction: ingress, defaultPolicy: deny }\n' "$PFX" "$PFX"; } >"$_gw/NetworkPolicy.yaml"
+  { _gnet; _gpod "ga-$PFX"; _gpod "gb-$PFX"; printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Dependency\nmetadata: { name: gd-%s }\nspec: { from: ga-%s, to: gb-%s, ports: ["80"] }\n' "$PFX" "$PFX" "$PFX"; } >"$_gw/Dependency.yaml"
+  { _gnet; _gpod "ga-$PFX"; printf 'apiVersion: networking.delonix.io/v1beta1\nkind: NetworkAccessRule\nmetadata: { name: gr-%s }\nspec: { target: ga-%s, direction: ingress, port: "80", proto: tcp }\n' "$PFX" "$PFX"; } >"$_gw/NetworkAccessRule.yaml"
+  for _gk in NetworkPolicy Dependency NetworkAccessRule; do
+    check "$_gk on a Pod: apply" ok "$BIN" stack apply -f "$_gw/$_gk.yaml" --name "gov-$PFX"
+    check "$_gk on a Pod: the next plan has no changes" 0 "$BIN" stack plan -f "$_gw/$_gk.yaml" --name "gov-$PFX" --detailed-exitcode
+    check "$_gk on a Pod: destroy finishes and leaves no workload" ok bash -c \
+      "'$BIN' stack destroy -f '$_gw/$_gk.yaml' --name 'gov-$PFX' && ! '$BIN' container ps -a | grep -qE 'g[ab]-$PFX'"
+  done
+  "$BIN" delete pod "ga-$PFX" "gb-$PFX" --force >/dev/null 2>&1
+  e2e_net_rm "gn-$PFX"
+else
+  skip "stack: a governed Pod" "no image to run"
+fi
+
 ########################################
 section "stack init --template --up (--up levanta o compose.yaml do template)"
 ########################################
@@ -9543,8 +9568,9 @@ elif check_then "--up: stack init --template httpd constrói e levanta o compose
   # ficava «is UP» com o container antigo a servir a página anterior.
   _cid1=$("$BIN" container inspect "$SCAFN" 2>/dev/null | grep -m1 '"id"')
   check "--up outra vez, sem alterações: passa e o container é o mesmo" ok bash -c \
-    "timeout 180 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >/dev/null 2>&1 \
-     && [ \"\$('$BIN' container inspect '$SCAFN' | grep -m1 '\"id\"')\" = '$_cid1' ]"
+    "timeout 180 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >'${TMPDIR:-/tmp}/e2e-scaffold-up2.log' 2>&1 \
+     && [ \"\$('$BIN' container inspect '$SCAFN' | grep -m1 '\"id\"')\" = '$_cid1' ] \
+     || { grep -aE '^compose:|^error' '${TMPDIR:-/tmp}/e2e-scaffold-up2.log'; exit 1; }"
   echo '<h1>e2e second build</h1>' > "$SCAFDIR/$SCAFN/public/index.html"
   check "--up depois de alterar o projecto: serve a versão nova" ok bash -c \
     "timeout 420 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >/dev/null 2>&1 \

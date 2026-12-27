@@ -15,8 +15,8 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | provider | 12 | 58,800 |
 | interface | 4 | 46,000 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 258,500 |
-| **total** | **44** | **520,000** |
+| bin | 7 | 258,700 |
+| **total** | **44** | **520,200** |
 
 ## Lines per crate
 
@@ -91,7 +91,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 249,700 |
+| delonix-bin ⚠️ >20k | 249,900 |
 | delonix-machine | 5,300 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -109,24 +109,24 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-stack | 54,200 | 23 | ✓ |
 | delonix-compute | 38,600 | 13 | ✓ |
 | delonix-artifact | 33,900 | 17 | ✓ |
-| delonix-networking | 21,600 | 27 | ✓ |
+| delonix-networking | 21,700 | 27 | ✓ |
 | delonix-cluster | 20,600 | 11 | ✓ |
 | delonix-storage | 11,500 | 9 | ✓ |
 | delonix-node | 9,600 | 4 | ✓ |
-| delonix-gateway | 6,800 | 3 | ✓ |
+| delonix-gateway | 6,900 | 3 | ✓ |
 | delonix-security | 4,000 | 4 | ✓ |
 | delonix-cli | 27,700 | 24 |  |
 | delonix-docker-api | 5,300 | 2 |  |
 | delonix-engine | 3,600 | 5 |  |
-| delonix-l7proxy | 2,200 | 1 |  |
-| delonix-linux | 1,400 | 1 |  |
+| delonix-l7proxy | 2,300 | 1 |  |
+| delonix-linux | 1,500 | 1 |  |
 | delonix-sdn | 500 | 1 |  |
 | delonix-git | 400 | 1 |  |
 | delonix-warm | 400 | 2 |  |
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **200,900** | | |
+| **context total** | **201,000** | | |
 
 ## Ratchets
 
@@ -147,7 +147,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 200,900 | 201,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 201,000 | 201,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |

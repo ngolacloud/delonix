@@ -3879,6 +3879,17 @@ fn prune_cmd(file: Option<PathBuf>, name: Option<String>, dry_run: bool) -> Resu
     prune(&changes)
 }
 
+/// Whether a `destroy` leaves this Kind to the workload it governs.
+///
+/// A `NetworkPolicy` has no record of its own: it lives on its target, and the plan
+/// reads the TARGET's owner as the policy's. So one that a destroy finds owned by the
+/// stack governs only workloads that same destroy removes. Asking [`destroy_one`]
+/// for it instead was refused halfway, and every workload stayed running. Clearing it
+/// first would open a closed workload for as long as the rest of the teardown takes.
+fn goes_with_its_target(kind: &str) -> bool {
+    kind == k::FIREWALL_POLICY
+}
+
 /// `stack destroy` — removes everything this stack owns.
 ///
 /// Ownership comes from the `delonix.io/stack` label, so a resource created by
@@ -3895,6 +3906,9 @@ fn destroy(file: Option<PathBuf>, name: Option<String>, dry_run: bool) -> Result
             .into_iter()
             .filter(|c| c.action == Action::Delete || c.action == Action::NoOp)
             .partition(|c| c.action == Action::Delete);
+    let (with_target, changes): (Vec<Change>, Vec<Change>) = changes
+        .into_iter()
+        .partition(|c| goes_with_its_target(&c.kind));
     // What the stack owns and a destroy leaves — a protected resource, or a
     // Volume whose `reclaimPolicy` is `Retain` — is said, so a teardown never
     // reads as complete while data stays behind.
@@ -3927,6 +3941,15 @@ fn destroy(file: Option<PathBuf>, name: Option<String>, dry_run: bool) -> Result
         // Deliberately not an error: a destroy of an already-destroyed stack
         // succeeding is what makes it safe to put in a teardown script.
         return Ok(());
+    }
+    for c in &with_target {
+        println!(
+            "{}",
+            super::po::tf(
+                "{kind}/{name}: goes with the workload it governs, and stays in force until then",
+                &[("kind", &c.kind), ("name", &c.name)],
+            )
+        );
     }
     let ordered = teardown_order(&changes);
     if dry_run {
@@ -8565,6 +8588,19 @@ spec: {}
         assert_eq!(on_loop, [0, 1, 2].into_iter().collect());
         // An acyclic manifest is accepted — the plan/apply gate stays silent.
         assert!(refuse_reference_cycle(&[]).is_ok());
+    }
+
+    /// A Kind a `destroy` can find owned is one it removes or one that leaves with its
+    /// target. A policy was neither, and stopped the destroy halfway.
+    #[test]
+    fn a_policy_leaves_with_the_workload_it_governs() {
+        assert!(super::goes_with_its_target(k::FIREWALL_POLICY));
+        for kind in convergent()
+            .into_iter()
+            .filter(|c| crate::cmd::kinds::has_teardown(c))
+        {
+            assert!(!super::goes_with_its_target(kind), "{kind} has a teardown");
+        }
     }
 
     /// Teardown must be the REVERSE of creation: pulling a network out from
