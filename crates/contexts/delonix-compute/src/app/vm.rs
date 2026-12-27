@@ -3090,54 +3090,50 @@ mod tests {
             network: "lab-net".into(),
             ..cfg("web")
         };
-        let run = |seen: Rc<Seen>, act: &dyn Fn(&dyn Fn() -> Result<Vm>, &dyn Fn(bool))| {
+        let sdn = || RefCell::new(vec![Capability::VmNamespaceIsolation]);
+        // Creates the VM, does `then` to it, and says what was given back.
+        let run = |seen: Seen, then: &str| {
             let root = tempfile::tempdir().unwrap();
             let net = SharedNet::default();
+            let seen = Rc::new(seen);
             let e = VmEngine {
                 network: Some(&net),
-                ..engine(root.path(), seen)
+                ..engine(root.path(), seen.clone())
             };
-            act(&|| e.create(&on_lab), &|rm| match rm {
-                true => e.remove("web").unwrap(),
-                false => e.stop("web").unwrap(),
-            });
-            net.0.into_inner().unwrap()
+            let created = e.create(&on_lab).map(|_| ()).map_err(|e| e.to_string());
+            match then {
+                "stop" => e.stop("web").unwrap(),
+                "rm" => e.remove("web").unwrap(),
+                _ => {}
+            }
+            let gone = net.0.lock().unwrap().clone();
+            (created, gone, calls(&seen).len())
         };
-        let sdn = || RefCell::new(vec![Capability::VmNamespaceIsolation]);
 
         // A backend that is not on the shared dataplane.
-        let elsewhere = Rc::new(Seen::default());
-        let gone = run(elsewhere.clone(), &|create, _| {
-            let err = create().unwrap_err().to_string();
-            assert!(err.contains("shared with other nodes"), "{err}");
-        });
-        assert_eq!(gone, ["web"]);
-        assert!(calls(&elsewhere).is_empty(), "{:?}", calls(&elsewhere));
+        let (created, gone, touched) = run(Seen::default(), "");
+        let why = created.unwrap_err();
+        assert!(why.contains("shared with other nodes"), "{why}");
+        assert_eq!((gone, touched), (vec!["web".to_string()], 0));
 
-        let failing = Rc::new(Seen {
+        let failing = Seen {
             declared: sdn(),
             fail_boot: true,
             ..Seen::default()
-        });
-        let gone = run(failing, &|create, _| assert!(create().is_err()));
+        };
+        let (created, gone, _) = run(failing, "");
+        assert!(created.is_err());
         assert_eq!(gone, ["web"]);
 
-        let good = || {
-            Rc::new(Seen {
+        for (then, given_back) in [("stop", 0), ("rm", 1)] {
+            let good = Seen {
                 declared: sdn(),
                 ..Seen::default()
-            })
-        };
-        let gone = run(good(), &|create, end| {
-            create().unwrap();
-            end(false);
-        });
-        assert!(gone.is_empty(), "a stop keeps the address: {gone:?}");
-        let gone = run(good(), &|create, end| {
-            create().unwrap();
-            end(true);
-        });
-        assert_eq!(gone, ["web"]);
+            };
+            let (created, gone, _) = run(good, then);
+            created.unwrap();
+            assert_eq!(gone.len(), given_back, "after {then}");
+        }
     }
 
     /// A network nobody declared is refused as «not found» (exit 4), naming
