@@ -16,7 +16,9 @@ use std::sync::Arc;
 use delonix_storage::allowlist::Entry;
 use delonix_storage::exec::{Output, Run};
 use delonix_storage::ownership::Owner;
-use delonix_storage::pool::{PoolProbe, PoolRef, StoragePoolDriver, VolumeRequest, VolumeShape};
+use delonix_storage::pool::{
+    PoolProbe, PoolRef, StoragePoolDriver, VolumeId, VolumeRequest, VolumeShape,
+};
 
 use delonix_provider_ceph::ceph::CephCtx;
 use delonix_provider_ceph::{cluster_health, CephFsDriver, RbdDriver, Rgw};
@@ -86,12 +88,12 @@ fn rbd_block_volume_full_lifecycle() {
     assert_eq!(driver.probe(&pool), PoolProbe::Available, "rbdpool probes");
 
     let req = VolumeRequest {
-        name: "dlxlive".into(),
+        volume: VolumeId::new(None, "dlxlive"),
         shape: VolumeShape::Block,
         size_bytes: 64 * (1 << 20),
     };
     // Clean any leftover from a prior run.
-    let _ = driver.release(&pool, "dlxlive", &owner());
+    let _ = driver.release(&pool, &VolumeId::new(None, "dlxlive"), &owner());
 
     let a = driver.allocate(&pool, &req, &owner()).expect("allocate");
     println!("[RBD] allocated {:?} at {}", a.volume, a.path.display());
@@ -112,10 +114,12 @@ fn rbd_block_volume_full_lifecycle() {
     );
     assert_eq!(again.path, a.path);
 
-    driver.release(&pool, "dlxlive", &owner()).expect("release");
+    driver
+        .release(&pool, &VolumeId::new(None, "dlxlive"), &owner())
+        .expect("release");
     // Releasing again is a no-op (already gone).
     driver
-        .release(&pool, "dlxlive", &owner())
+        .release(&pool, &VolumeId::new(None, "dlxlive"), &owner())
         .expect("idempotent release");
     println!("[RBD] released dlxlive");
 }
@@ -145,7 +149,7 @@ fn cephfs_pool_probes_available() {
         "delonixfs",
         "dlxlive-unstamped",
     ]));
-    let err = driver.release(&pool, "dlxlive-unstamped", &owner());
+    let err = driver.release(&pool, &VolumeId::new(None, "dlxlive-unstamped"), &owner());
     let _ = run.run(&svc(&[
         "fs",
         "subvolume",

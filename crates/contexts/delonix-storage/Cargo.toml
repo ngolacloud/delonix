@@ -9,6 +9,8 @@ delonix-model = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The object name of a namespaced volume (ADR-0155 D3).
+sha2 = { workspace = true }
 # `geteuid`, to refuse an allowlist someone else can write.
 libc = { workspace = true }
 

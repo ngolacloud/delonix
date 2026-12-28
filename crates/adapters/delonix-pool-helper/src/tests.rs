@@ -39,19 +39,19 @@ impl StoragePoolDriver for Fake {
     fn allocate(&self, pool: &PoolRef, req: &VolumeRequest, owner: &Owner) -> Result<Allocation> {
         self.calls.lock().unwrap().push(format!(
             "allocate {} {} {}",
-            req.name,
+            req.volume,
             req.size_bytes,
             owner.id()
         ));
         Ok(Allocation {
             pool: pool.name.into(),
-            volume: req.name.clone(),
+            volume: req.volume.to_string(),
             shape: req.shape,
             path: PathBuf::from("/var/lib/delonix-storage/mounts/p/v/_data"),
             adopted: false,
         })
     }
-    fn release(&self, _: &PoolRef, volume: &str, owner: &Owner) -> Result<()> {
+    fn release(&self, _: &PoolRef, volume: &VolumeId, owner: &Owner) -> Result<()> {
         self.calls
             .lock()
             .unwrap()
@@ -326,7 +326,7 @@ fn an_operation_that_needs_root_goes_to_the_helper_and_never_to_the_local_driver
         .allocate(
             &pool_ref(&e),
             &VolumeRequest {
-                name: "db".into(),
+                volume: VolumeId::new(None, "db"),
                 shape: VolumeShape::Filesystem,
                 size_bytes: 5,
             },
@@ -352,7 +352,11 @@ fn an_unprivileged_operation_runs_here_and_never_asks_the_helper() {
     let routed = Routed::new(fake.clone(), Privileged::Helper(helper.clone()));
     let e = entry(&[], None);
     routed
-        .release(&pool_ref(&e), "db", &Owner::of(1, "/r"))
+        .release(
+            &pool_ref(&e),
+            &VolumeId::new(None, "db"),
+            &Owner::of(1, "/r"),
+        )
         .unwrap();
     assert_eq!(fake.calls(), vec!["release db 1:/r".to_string()]);
     assert!(helper.seen.lock().unwrap().is_empty());
@@ -395,7 +399,11 @@ fn in_process_mode_calls_the_driver_directly() {
     let routed = Routed::new(fake.clone(), Privileged::InProcess);
     let e = entry(&[], None);
     routed
-        .release(&pool_ref(&e), "db", &Owner::of(0, "/var/lib/delonix"))
+        .release(
+            &pool_ref(&e),
+            &VolumeId::new(None, "db"),
+            &Owner::of(0, "/var/lib/delonix"),
+        )
         .unwrap();
     assert_eq!(
         fake.calls(),
@@ -419,7 +427,7 @@ fn without_a_helper_a_root_only_driver_is_never_called_and_answers_unknown_or_69
         .allocate(
             &pool_ref(&e),
             &VolumeRequest {
-                name: "db".into(),
+                volume: VolumeId::new(None, "db"),
                 shape: VolumeShape::Filesystem,
                 size_bytes: 1,
             },
@@ -522,4 +530,42 @@ fn a_probe_the_running_helper_refused_does_not_say_enable_the_helper() {
         PoolProbe::Undetermined { remedy, .. } => assert!(remedy.contains("systemctl enable")),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn the_namespace_crosses_the_socket_and_is_checked_on_the_other_side() {
+    let id = VolumeId::new(Some("team-a"), "db");
+    let helper = helper_answering(Ok(Outcome::Released));
+    let routed = Routed::new(
+        Fake::new(Privilege::Helper),
+        Privileged::Helper(helper.clone()),
+    );
+    let e = entry(&[], None);
+    let me = Owner::of(1000, "/r");
+    routed.release(&pool_ref(&e), &id, &me).unwrap();
+    let sent = helper.seen.lock().unwrap()[0].clone();
+    assert_eq!(sent.namespace.as_deref(), Some("team-a"));
+    let got = Request::decode(&sent.encode()).unwrap().check().unwrap();
+    assert_eq!(
+        got.op,
+        Op::Release {
+            volume: id,
+            root: "/r".into()
+        }
+    );
+    // The root sends no field, so a helper that predates it still serves it.
+    routed
+        .release(&pool_ref(&e), &VolumeId::new(None, "db"), &me)
+        .unwrap();
+    let sent = helper.seen.lock().unwrap()[1].encode();
+    assert!(!String::from_utf8(sent).unwrap().contains("namespace"));
+
+    for bad in ["", "default", "..", "a/b", "-x", "*"] {
+        let mut r = alloc_req("db", 1, "/r");
+        r.namespace = Some(bad.into());
+        assert!(refused(&r).contains("not a namespace"), "{bad:?}");
+    }
+    let mut r = Request::new("usage", "fast");
+    r.namespace = Some("team-a".into());
+    assert!(refused(&r).contains("does not take `namespace`"));
 }

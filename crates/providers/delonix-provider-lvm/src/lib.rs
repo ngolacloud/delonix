@@ -23,8 +23,8 @@ use delonix_storage::exec::{argv, Output, Run};
 use delonix_storage::mounts::{self, mountpoint};
 use delonix_storage::ownership::{root_digest, Owner};
 use delonix_storage::pool::{
-    valid_volume_name, Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege,
-    StoragePoolDriver, VolumeRequest, VolumeShape,
+    Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege, StoragePoolDriver, VolumeId,
+    VolumeRequest, VolumeShape,
 };
 use delonix_storage::{Error, Result};
 
@@ -315,13 +315,10 @@ pub fn stamped_for(tags: &[String], pool: &str, volume: &str, owner: &Owner) -> 
     }
 }
 
-fn valid_lv_volume(volume: &str) -> Result<()> {
-    if !valid_volume_name(volume) {
-        return Err(Error::InvalidPoolRequest(format!(
-            "'{volume}' is not a volume name a pool can hold"
-        )));
-    }
-    if let Some(r) = RESERVED.iter().find(|r| volume.contains(*r)) {
+fn valid_lv_volume(volume: &VolumeId) -> Result<()> {
+    volume.check()?;
+    let object = volume.object();
+    if let Some(r) = RESERVED.iter().find(|r| object.contains(*r)) {
         return Err(Error::InvalidPoolRequest(format!(
             "volume '{volume}' contains '{r}', which LVM reserves for its own volumes — pick \
              another name"
@@ -386,17 +383,18 @@ impl StoragePoolDriver for LvmThinDriver {
                 pool.name
             )));
         }
-        valid_lv_volume(&req.name)?;
+        valid_lv_volume(&req.volume)?;
+        let (id, object) = (req.volume.to_string(), req.volume.object());
         let (vg, tp) = Self::vg_tp(pool)?;
         let (uid, _) = owner.parts().ok_or_else(|| {
             Error::InvalidPoolRequest(format!("owner '{}' is not <uid>:<root>", owner.id()))
         })?;
-        let lv = lv_name(&req.name);
+        let lv = lv_name(&object);
         let dev = format!("/dev/{vg}/{lv}");
-        let mp = self.mountpoint_of(pool.name, &req.name);
+        let mp = self.mountpoint_of(pool.name, &object);
         match self.lv(vg, &lv)? {
             Answer::Found(row) => {
-                if !stamped_for(&row.tags, pool.name, &req.name, owner) {
+                if !stamped_for(&row.tags, pool.name, &id, owner) {
                     return Err(Error::PoolConflict(format!(
                         "{vg}/{lv} exists and carries no stamp of this engine for this state \
                          root — it is never adopted by its name; pick another volume name"
@@ -409,7 +407,7 @@ impl StoragePoolDriver for LvmThinDriver {
                 let path = self.mount_volume(&dev, &mp, uid, fresh)?;
                 return Ok(Allocation {
                     pool: pool.name.to_string(),
-                    volume: req.name.clone(),
+                    volume: id,
                     shape: VolumeShape::Filesystem,
                     path,
                     adopted: true,
@@ -435,7 +433,7 @@ impl StoragePoolDriver for LvmThinDriver {
         // up, never gives less than was asked.
         let mib = req.size_bytes.div_ceil(1 << 20).max(1);
         let size = format!("{mib}m");
-        let tags = stamp_tags(pool.name, &req.name, owner)?;
+        let tags = stamp_tags(pool.name, &id, owner)?;
         let mut cmd: Vec<&str> = vec![
             "lvcreate",
             "--yes",
@@ -457,7 +455,7 @@ impl StoragePoolDriver for LvmThinDriver {
         match self.mount_volume(&dev, &mp, uid, true) {
             Ok(path) => Ok(Allocation {
                 pool: pool.name.to_string(),
-                volume: req.name.clone(),
+                volume: id,
                 shape: VolumeShape::Filesystem,
                 path,
                 adopted: false,
@@ -471,11 +469,11 @@ impl StoragePoolDriver for LvmThinDriver {
         }
     }
 
-    fn release(&self, pool: &PoolRef, volume: &str, owner: &Owner) -> Result<()> {
+    fn release(&self, pool: &PoolRef, volume: &VolumeId, owner: &Owner) -> Result<()> {
         valid_lv_volume(volume)?;
         let (vg, _) = Self::vg_tp(pool)?;
-        let lv = lv_name(volume);
-        let mp = self.mountpoint_of(pool.name, volume);
+        let lv = lv_name(&volume.object());
+        let mp = self.mountpoint_of(pool.name, &volume.object());
         match self.lv(vg, &lv)? {
             Answer::Missing(_) => {
                 let _ = std::fs::remove_dir(&mp);
@@ -483,7 +481,7 @@ impl StoragePoolDriver for LvmThinDriver {
             }
             Answer::Undetermined(why) => return Err(Error::PoolUndetermined(why)),
             Answer::Found(row) => {
-                if !stamped_for(&row.tags, pool.name, volume, owner) {
+                if !stamped_for(&row.tags, pool.name, &volume.to_string(), owner) {
                     return Err(Error::PoolConflict(format!(
                         "{vg}/{lv} does not carry this engine's stamp for volume '{volume}' — it \
                          is not released; nothing was deleted"

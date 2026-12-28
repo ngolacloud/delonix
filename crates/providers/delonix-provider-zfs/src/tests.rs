@@ -74,7 +74,7 @@ fn props(owner: &Owner, mp: &str, mounted: &str) -> String {
 
 fn req(size: u64) -> VolumeRequest {
     VolumeRequest {
-        name: "db".into(),
+        volume: VolumeId::new(None, "db"),
         shape: VolumeShape::Filesystem,
         size_bytes: size,
     }
@@ -297,7 +297,7 @@ fn a_dataset_of_another_owner_is_never_adopted_nor_released() {
     );
     assert_eq!(
         s.driver
-            .release(&pool(&e), "db", &owner())
+            .release(&pool(&e), &VolumeId::new(None, "db"), &owner())
             .unwrap_err()
             .number(),
         5201
@@ -351,7 +351,9 @@ fn release_destroys_without_recursion_and_only_its_own() {
         )
         .on(&["zfs", "destroy"], 0, "", "");
     let e = entry();
-    s.driver.release(&pool(&e), "db", &owner()).unwrap();
+    s.driver
+        .release(&pool(&e), &VolumeId::new(None, "db"), &owner())
+        .unwrap();
     assert_eq!(
         s.run
             .calls_of("zfs")
@@ -363,7 +365,9 @@ fn release_destroys_without_recursion_and_only_its_own() {
     // Gone already: fine.
     let s = setup();
     s.run.on(&get("tank/dlx/db"), 1, "", NO_DS);
-    s.driver.release(&pool(&e), "db", &owner()).unwrap();
+    s.driver
+        .release(&pool(&e), &VolumeId::new(None, "db"), &owner())
+        .unwrap();
 }
 
 #[test]
@@ -482,4 +486,44 @@ fn the_guarded_destroy_refuses_a_zpool_holding_anything_beyond_the_pool() {
         s.run.calls_of("zpool"),
         vec![argv(&["zpool", "destroy", "tank"])]
     );
+}
+
+#[test]
+fn a_namespaced_volume_is_its_own_dataset_and_only_its_stamp_opens_it() {
+    let id = VolumeId::new(Some("team-a"), "db");
+    let ds = format!("tank/dlx/{}", id.object());
+    let ask = VolumeRequest {
+        volume: id.clone(),
+        ..req(1 << 30)
+    };
+    let e = entry();
+    for (volume, ours) in [
+        ("team-a/db".to_string(), true),
+        ("team-b/db".into(), false),
+        (id.object(), false),
+        ("db".into(), false),
+    ] {
+        let s = setup();
+        let mp = s.root.join("tank").join(id.object());
+        std::fs::create_dir_all(&mp).unwrap();
+        let answer = props(&owner(), &mp.to_string_lossy(), "yes").replace(
+            "delonix.io:volume\tdb",
+            &format!("delonix.io:volume\t{volume}"),
+        );
+        s.run
+            .on(&get(&ds), 0, &answer, "")
+            .on(&["zfs", "destroy"], 0, "", "");
+        let made = s.driver.allocate(&pool(&e), &ask, &owner());
+        // The scripted `destroy` takes nothing away.
+        let _ = std::fs::remove_dir(mp.join("_data"));
+        let gone = s.driver.release(&pool(&e), &id, &owner());
+        if ours {
+            assert!(made.unwrap().adopted);
+            gone.unwrap();
+        } else {
+            assert_eq!(made.unwrap_err().number(), 5201, "{volume}");
+            assert_eq!(gone.unwrap_err().number(), 5201, "{volume}");
+            assert!(!s.run.calls_of("zfs").iter().any(|c| c[1] == "destroy"));
+        }
+    }
 }

@@ -22,7 +22,7 @@ use delonix_model::{Error, Result};
 use delonix_storage::allowlist::{self, Entry};
 use delonix_storage::ownership::Owner;
 use delonix_storage::pool::{
-    PoolOp, PoolProbe, PoolRef, PoolUsage, StoragePoolDriver, VolumeRequest, VolumeShape,
+    PoolOp, PoolProbe, PoolRef, PoolUsage, StoragePoolDriver, VolumeId, VolumeRequest, VolumeShape,
 };
 use delonix_storage::Error as PoolError;
 use delonix_volume::VolumeStore;
@@ -778,7 +778,7 @@ pub(crate) fn ensure_volume(
         .allocate(
             &r.pool(),
             &VolumeRequest {
-                name: name.to_string(),
+                volume: VolumeId::new(None, name),
                 shape: VolumeShape::Filesystem,
                 size_bytes,
             },
@@ -817,7 +817,7 @@ pub(crate) fn release_volume(vol: &delonix_volume::Volume) -> Result<()> {
     };
     let r = resolve(pool)?;
     r.driver
-        .release(&r.pool(), &vol.name, &owner())
+        .release(&r.pool(), &VolumeId::new(None, &vol.name), &owner())
         .map_err(pool_err)
 }
 

@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 use delonix_storage::ownership::{Owner, Stamp, STAMP_FILE};
 use delonix_storage::pool::{
-    Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege, StoragePoolDriver, VolumeRequest,
-    VolumeShape,
+    Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege, StoragePoolDriver, VolumeId,
+    VolumeRequest, VolumeShape,
 };
 use delonix_storage::{Error, Result};
 
@@ -60,6 +60,20 @@ fn safe_component(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// A volume of the root is held to this driver's own rule, which is wider than
+/// the other pools' (a leading `_`): one that exists must stay releasable.
+fn check(volume: &VolumeId) -> Result<()> {
+    if volume.namespace().is_some() {
+        return volume.check();
+    }
+    if safe_component(volume.name()) {
+        return Ok(());
+    }
+    Err(Error::InvalidPoolRequest(format!(
+        "'{volume}' is not a volume name a pool can hold"
+    )))
 }
 
 fn can_write(dir: &Path) -> bool {
@@ -149,23 +163,19 @@ impl StoragePoolDriver for DirPoolDriver {
                 pool.name
             )));
         }
-        if !safe_component(&req.name) {
-            return Err(Error::InvalidPoolRequest(format!(
-                "'{}' is not a volume name a pool can hold",
-                req.name
-            )));
-        }
-        let dir = root_of(pool)?.join(&req.name);
+        check(&req.volume)?;
+        let id = req.volume.to_string();
+        let dir = root_of(pool)?.join(req.volume.object());
         let data = dir.join(DATA_DIR);
         let mut adopted = false;
         if dir.exists() {
             match read_stamp(&dir) {
-                Some(s) if s.is_for(pool.name, &req.name, owner) => adopted = true,
+                Some(s) if s.is_for(pool.name, &id, owner) => adopted = true,
                 Some(s) => {
                     return Err(Error::PoolConflict(format!(
                         "storage pool '{}' already holds a volume '{}' that belongs to another \
                          engine state root ({}) — pick another name",
-                        pool.name, req.name, s.owner
+                        pool.name, id, s.owner
                     )))
                 }
                 // An apply that died between `mkdir` and the stamp left an
@@ -187,7 +197,7 @@ impl StoragePoolDriver for DirPoolDriver {
         if !adopted {
             // The stamp BEFORE the data directory: a volume with data and no
             // stamp is one no later apply could tell from someone else's.
-            let stamp = Stamp::new(pool.name, &req.name, owner, now_unix());
+            let stamp = Stamp::new(pool.name, &id, owner, now_unix());
             delonix_state::write_atomic(&dir.join(STAMP_FILE), &stamp.encode()).map_err(|e| {
                 Error::Engine(delonix_model::Error::Invalid(format!(
                     "could not stamp {}: {e}",
@@ -200,25 +210,21 @@ impl StoragePoolDriver for DirPoolDriver {
         }
         Ok(Allocation {
             pool: pool.name.to_string(),
-            volume: req.name.clone(),
+            volume: id,
             shape: VolumeShape::Filesystem,
             path: data,
             adopted,
         })
     }
 
-    fn release(&self, pool: &PoolRef, volume: &str, owner: &Owner) -> Result<()> {
-        if !safe_component(volume) {
-            return Err(Error::InvalidPoolRequest(format!(
-                "'{volume}' is not a volume name a pool can hold"
-            )));
-        }
-        let dir = root_of(pool)?.join(volume);
+    fn release(&self, pool: &PoolRef, volume: &VolumeId, owner: &Owner) -> Result<()> {
+        check(volume)?;
+        let dir = root_of(pool)?.join(volume.object());
         if !dir.exists() {
             return Ok(());
         }
         match read_stamp(&dir) {
-            Some(s) if s.is_for(pool.name, volume, owner) => {}
+            Some(s) if s.is_for(pool.name, &volume.to_string(), owner) => {}
             _ => {
                 return Err(Error::PoolConflict(format!(
                     "{} does not carry this engine's stamp for volume '{volume}' — it is not \
@@ -291,7 +297,7 @@ mod tests {
 
     fn req(name: &str) -> VolumeRequest {
         VolumeRequest {
-            name: name.into(),
+            volume: VolumeId::new(None, name),
             shape: VolumeShape::Filesystem,
             size_bytes: 1 << 20,
         }
@@ -410,7 +416,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    d.release(&pool, bad, &me),
+                    d.release(&pool, &VolumeId::new(None, bad), &me),
                     Err(Error::InvalidPoolRequest(_))
                 ),
                 "{bad}"
@@ -434,7 +440,9 @@ mod tests {
         std::fs::write(a.path.join("f"), b"x").unwrap();
 
         // Someone else's release of the same name deletes nothing.
-        let e1 = d.release(&pool, "v", &Owner::new("other")).unwrap_err();
+        let e1 = d
+            .release(&pool, &VolumeId::new(None, "v"), &Owner::new("other"))
+            .unwrap_err();
         assert!(matches!(e1, Error::PoolConflict(_)), "{e1}");
         assert!(a.path.join("f").exists());
 
@@ -442,15 +450,15 @@ mod tests {
         std::fs::create_dir(tmp.path().join("plain")).unwrap();
         std::fs::write(tmp.path().join("plain/keep"), b"k").unwrap();
         assert!(matches!(
-            d.release(&pool, "plain", &me),
+            d.release(&pool, &VolumeId::new(None, "plain"), &me),
             Err(Error::PoolConflict(_))
         ));
         assert!(tmp.path().join("plain/keep").exists());
 
-        d.release(&pool, "v", &me).unwrap();
+        d.release(&pool, &VolumeId::new(None, "v"), &me).unwrap();
         assert!(!tmp.path().join("v").exists());
         // Gone already is not an error.
-        d.release(&pool, "v", &me).unwrap();
+        d.release(&pool, &VolumeId::new(None, "v"), &me).unwrap();
     }
 
     /// A file beside the data that this driver did not create stops the
@@ -467,7 +475,7 @@ mod tests {
         let me = Owner::new("me");
         d.allocate(&pool, &req("v"), &me).unwrap();
         std::fs::write(tmp.path().join("v/notes.txt"), b"mine").unwrap();
-        assert!(d.release(&pool, "v", &me).is_err());
+        assert!(d.release(&pool, &VolumeId::new(None, "v"), &me).is_err());
         assert_eq!(
             std::fs::read(tmp.path().join("v/notes.txt")).unwrap(),
             b"mine"
@@ -493,5 +501,81 @@ mod tests {
             }),
             PoolUsage::default()
         );
+    }
+
+    #[test]
+    fn one_name_in_two_namespaces_is_two_volumes_and_neither_reads_the_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = DirPoolDriver::new(None);
+        let e = entry(tmp.path());
+        let pool = PoolRef {
+            name: "media",
+            entry: &e,
+        };
+        let me = Owner::new("1000:/a");
+        let ask = |ns: Option<&str>, name: &str| VolumeRequest {
+            volume: VolumeId::new(ns, name),
+            ..req(name)
+        };
+        let all = [None, Some("team-a"), Some("team-b")];
+        for ns in all {
+            let a = d.allocate(&pool, &ask(ns, "data"), &me).unwrap();
+            assert!(!a.adopted, "{ns:?} was given somebody's volume");
+            assert_eq!(std::fs::read_dir(&a.path).unwrap().count(), 0);
+            std::fs::write(a.path.join("who"), format!("{ns:?}")).unwrap();
+        }
+        for ns in all {
+            let a = d.allocate(&pool, &ask(ns, "data"), &me).unwrap();
+            assert!(a.adopted);
+            let who = std::fs::read_to_string(a.path.join("who")).unwrap();
+            assert_eq!(who, format!("{ns:?}"));
+        }
+        // One goes; the others keep their bytes.
+        let gone = VolumeId::new(Some("team-a"), "data");
+        d.release(&pool, &gone, &me).unwrap();
+        assert!(!tmp.path().join(gone.object()).exists());
+        assert!(tmp.path().join("data/_data/who").exists());
+        let b = VolumeId::new(Some("team-b"), "data").object();
+        assert!(tmp.path().join(b).join("_data/who").exists());
+    }
+
+    #[test]
+    fn a_root_volume_called_like_the_digest_is_not_opened_nor_released() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = DirPoolDriver::new(None);
+        let e = entry(tmp.path());
+        let pool = PoolRef {
+            name: "media",
+            entry: &e,
+        };
+        let me = Owner::new("1000:/a");
+        let theirs = VolumeId::new(Some("team-a"), "data");
+        let taken = d.allocate(&pool, &req(&theirs.object()), &me).unwrap();
+        std::fs::write(taken.path.join("f"), b"x").unwrap();
+        let ask = VolumeRequest {
+            volume: theirs.clone(),
+            ..req("data")
+        };
+        let err = d.allocate(&pool, &ask, &me).unwrap_err();
+        assert!(matches!(err, Error::PoolConflict(_)), "{err}");
+        let err = d.release(&pool, &theirs, &me).unwrap_err();
+        assert!(matches!(err, Error::PoolConflict(_)), "{err}");
+        assert_eq!(std::fs::read(taken.path.join("f")).unwrap(), b"x");
+    }
+
+    #[test]
+    fn a_root_volume_this_driver_always_took_can_still_be_released() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = DirPoolDriver::new(None);
+        let e = entry(tmp.path());
+        let pool = PoolRef {
+            name: "p",
+            entry: &e,
+        };
+        let me = Owner::new("o");
+        d.allocate(&pool, &req("_cache"), &me).unwrap();
+        d.release(&pool, &VolumeId::new(None, "_cache"), &me)
+            .unwrap();
+        assert!(!tmp.path().join("_cache").exists());
     }
 }

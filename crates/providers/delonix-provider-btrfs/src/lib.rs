@@ -21,8 +21,8 @@ use delonix_storage::exec::{argv, Output, Run};
 use delonix_storage::mounts::{self, DATA_DIR};
 use delonix_storage::ownership::{Owner, Stamp, STAMP_FILE};
 use delonix_storage::pool::{
-    valid_volume_name, Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege,
-    StoragePoolDriver, VolumeRequest, VolumeShape,
+    Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege, StoragePoolDriver, VolumeId,
+    VolumeRequest, VolumeShape,
 };
 use delonix_storage::{Error, Result};
 
@@ -163,16 +163,6 @@ fn can_write(dir: &Path) -> bool {
     unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
-fn check_volume(volume: &str) -> Result<()> {
-    if valid_volume_name(volume) {
-        Ok(())
-    } else {
-        Err(Error::InvalidPoolRequest(format!(
-            "'{volume}' is not a volume name a pool can hold"
-        )))
-    }
-}
-
 /// The devices of a mounted btrfs, from `btrfs filesystem show --raw`: one
 /// line per device, `devid <n> size <bytes> used <bytes> path <device>`
 /// (`btrfs-filesystem(8)`).
@@ -269,27 +259,28 @@ impl StoragePoolDriver for BtrfsDriver {
                 pool.name
             )));
         }
-        check_volume(&req.name)?;
+        req.volume.check()?;
+        let id = req.volume.to_string();
         let (uid, _) = owner.parts().ok_or_else(|| {
             Error::InvalidPoolRequest(format!("owner '{}' is not <uid>:<root>", owner.id()))
         })?;
         let root = Self::root_of(pool)?;
-        let dir = root.join(&req.name);
+        let dir = root.join(req.volume.object());
         let mut adopted = false;
         if std::fs::symlink_metadata(&dir).is_ok() {
             match read_stamp(&dir) {
-                Some(s) if s.is_for(pool.name, &req.name, owner) => adopted = true,
+                Some(s) if s.is_for(pool.name, &id, owner) => adopted = true,
                 Some(s) => {
                     return Err(Error::PoolConflict(format!(
                         "storage pool '{}' already holds a volume '{}' that belongs to another \
                          engine state root ({}) — pick another name",
-                        pool.name, req.name, s.owner
+                        pool.name, id, s.owner
                     )))
                 }
                 // An apply that died between `subvolume create` and the stamp
                 // left an empty subvolume: nothing in it is anyone's.
                 None if (self.subvolume)(&dir) && is_empty_dir(&dir) => {
-                    self.stamp(&dir, pool.name, &req.name, owner)?;
+                    self.stamp(&dir, pool.name, &id, owner)?;
                 }
                 None => {
                     return Err(Error::PoolConflict(format!(
@@ -310,7 +301,7 @@ impl StoragePoolDriver for BtrfsDriver {
                 }
             }
             self.must(&["btrfs", "subvolume", "create", &dir.to_string_lossy()])?;
-            if let Err(e) = self.stamp(&dir, pool.name, &req.name, owner) {
+            if let Err(e) = self.stamp(&dir, pool.name, &id, owner) {
                 // An unstamped empty subvolume is taken by the next apply, but
                 // nothing is left to chance: it is empty, so it goes.
                 let _ = std::fs::remove_dir(&dir);
@@ -333,21 +324,21 @@ impl StoragePoolDriver for BtrfsDriver {
         debug_assert_eq!(path, dir.join(DATA_DIR));
         Ok(Allocation {
             pool: pool.name.to_string(),
-            volume: req.name.clone(),
+            volume: id,
             shape: VolumeShape::Filesystem,
             path,
             adopted,
         })
     }
 
-    fn release(&self, pool: &PoolRef, volume: &str, owner: &Owner) -> Result<()> {
-        check_volume(volume)?;
-        let dir = Self::root_of(pool)?.join(volume);
+    fn release(&self, pool: &PoolRef, volume: &VolumeId, owner: &Owner) -> Result<()> {
+        volume.check()?;
+        let dir = Self::root_of(pool)?.join(volume.object());
         if std::fs::symlink_metadata(&dir).is_err() {
             return Ok(());
         }
         match read_stamp(&dir) {
-            Some(s) if s.is_for(pool.name, volume, owner) => {}
+            Some(s) if s.is_for(pool.name, &volume.to_string(), owner) => {}
             _ => {
                 return Err(Error::PoolConflict(format!(
                     "{} does not carry this engine's stamp for volume '{volume}' — it is not \
