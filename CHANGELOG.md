@@ -11,16 +11,6 @@ file is the categorized summary.
 
 ## [Unreleased]
 
-### Fixed
-
-- **The kubelet of a rootless kind node can read its image filesystem.** With the
-  `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
-  the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
-  500. The node now has that path, leading to where the snapshotter keeps its layers (#1334). Disk
-  pressure still evicts nothing in kind mode, by design: the thresholds are upstream kind's `0%`,
-  because the disk is the host's. A cluster created before this keeps the defect until it is
-  created again.
-
 ---
 
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
@@ -277,6 +267,14 @@ with what was **not** measured, are in
   `/dev/null` no longer ships in rpm images.
 
 ### Fixed
+
+- **The kubelet of a rootless kind node can read its image filesystem.** With the
+  `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
+  the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
+  500. The node now has that path, leading to where the snapshotter keeps its layers (#1334). Disk
+  pressure still evicts nothing in kind mode, by design: the thresholds are upstream kind's `0%`,
+  because the disk is the host's. A cluster created before this keeps the defect until it is
+  created again.
 
 - **A restarted container answers its neighbours at once** (#1700). It came back
   with the same address and another MAC, and peers kept sending to the old one:
