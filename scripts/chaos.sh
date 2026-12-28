@@ -2075,7 +2075,7 @@ scen_stack_partial_apply() {
 apiVersion: delonix.io/v1
 kind: Volume
 metadata: { name: spa-base }
-spec: {}
+spec: { reclaimPolicy: Delete }
 YAML
   if ! dlx stack apply -f "$dir/m.yaml" >/dev/null 2>&1; then
     skip "stack-partial-apply" "o apply inicial nao passou"; rm -rf "$dir"; return
@@ -2089,12 +2089,12 @@ YAML
 apiVersion: delonix.io/v1
 kind: Volume
 metadata: { name: spa-base }
-spec: {}
+spec: { reclaimPolicy: Delete }
 ---
 apiVersion: delonix.io/v1
 kind: Volume
 metadata: { name: spa-novo }
-spec: {}
+spec: { reclaimPolicy: Delete }
 ---
 apiVersion: delonix.io/v1
 kind: Image
@@ -2116,7 +2116,7 @@ YAML
 apiVersion: delonix.io/v1
 kind: Volume
 metadata: { name: spa-base }
-spec: {}
+spec: { reclaimPolicy: Delete }
 YAML
   # Um volume alheio, para provar que a correccao nao passou a levar tudo.
   dlx volume create spa-alheio >/dev/null 2>&1
