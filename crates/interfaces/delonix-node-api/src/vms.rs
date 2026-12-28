@@ -118,6 +118,36 @@ pub trait VmPort: Send + Sync {
     fn declared_vm_reports(&self) -> Vec<delonix_compute::capability::ProviderReport>;
 }
 
+/// The VM `<namespace>/<name>`, or `NOT_FOUND`. Both must have been checked
+/// against their alphabet: they become part of a path here.
+pub(crate) fn find(
+    vms: &dyn VmPort,
+    root: &Path,
+    namespace: &str,
+    name: &str,
+) -> Result<delonix_compute::Vm, Status> {
+    let missing = || {
+        Status::not_found(format!(
+            "virtual machine '{name}' in namespace '{namespace}'"
+        ))
+    };
+    // The engine opens a namespace by creating its directory, so a VM with no
+    // record is answered without asking it.
+    if !delonix_compute::vm::vms_root(root, namespace)
+        .join(format!("{name}.json"))
+        .is_file()
+    {
+        return Err(missing());
+    }
+    vms.status(&format!("{namespace}/{name}")).map_err(|e| {
+        if e.is_not_found() {
+            missing()
+        } else {
+            crate::network_ops::status_of(&e)
+        }
+    })
+}
+
 /// A [`VmPort`] over the `delonix-vm` adapter at a root, for the in-crate tests
 /// that seed VMs directly and read them back through the port. Production reaches
 /// the port through `delonix-node-api-bin`'s engine-backed implementor, never
