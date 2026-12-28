@@ -10729,7 +10729,8 @@ fn publish_or_discard(
 fn wait_foreground(store: &Store, container: &mut Container, pid: Pid) -> Result<Status> {
     let cgroup = live_cgroup(container);
     let oom_before = oom_kill_count(&cgroup);
-    let st = waitpid(pid, None).map_err(syserr("waitpid"))?;
+    // Not reaped until the record says how it ended: see `wait_exit`.
+    let st = wait_exit(pid)?;
     let status = wait_to_status(st);
     let oom = died_of_oom(&status, oom_before, oom_kill_count(&cgroup));
     // Under the lock, on the record as it is NOW — the supervisor's way. A
@@ -10746,6 +10747,7 @@ fn wait_foreground(store: &Store, container: &mut Container, pid: Pid) -> Result
         ours = record_exit(c, pid.as_raw(), starttime, &status, oom);
         ours
     });
+    let _ = waitpid(pid, None);
     // The name too comes from the record as it is now — see `wait_and_record`.
     if let Some(name) = current_name {
         container.name = name;
@@ -10862,6 +10864,27 @@ fn describes_incarnation(c: &Container, pid: i32, starttime: Option<u64>) -> boo
     }
 }
 
+/// Waits for a child to exit and says how, WITHOUT reaping it. The caller writes
+/// the record first and reaps after.
+///
+/// Reaping first left an instant in which the pid was gone and the record still
+/// said `Running`: anyone reading it then (`reconcile_status`, which every
+/// listing and the CRI call) could only conclude «it died» and wrote `Crashed`,
+/// exit 137, over a container that had exited 0. The supervisor corrected it a
+/// moment later, but a kubelet that polled in between had already read a
+/// failure. Measured 2026-12-28 through the CRI: 1 in 10 reads right after the
+/// exit. A zombie still answers for its pid, so until the reap the record reads
+/// `Running`, and after it the real code is already there.
+fn wait_exit(pid: Pid) -> Result<WaitStatus> {
+    use nix::sys::wait::{waitid, Id, WaitPidFlag};
+    loop {
+        match waitid(Id::Pid(pid), WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT) {
+            Err(nix::errno::Errno::EINTR) => continue,
+            r => return r.map_err(syserr("waitid")),
+        }
+    }
+}
+
 /// Waits for the container to terminate and **records the REAL state** (with the exit code) in
 /// the `Store`. Returns the final state.
 ///
@@ -10884,7 +10907,8 @@ pub fn wait_and_record(
     // `/proc/<pid>/cgroup`, which is gone once the wait reaps it.
     let cgroup = live_cgroup(container);
     let oom_before = oom_kill_count(&cgroup);
-    let st = waitpid(Pid::from_raw(pid), None).map_err(syserr("waitpid"))?;
+    // Not reaped until the record says how it ended: see `wait_exit`.
+    let st = wait_exit(Pid::from_raw(pid))?;
     let status = wait_to_status(st);
     let oom = died_of_oom(&status, oom_before, oom_kill_count(&cgroup));
     // `update` (flock) and not `save`: the CRI/CLI may be reconciling the
@@ -10897,6 +10921,7 @@ pub fn wait_and_record(
         ours = record_exit(c, pid, waited_starttime, &status, oom);
         ours
     });
+    let _ = waitpid(Pid::from_raw(pid), None);
     // BUG FIXED (2026-12-10): the caller's copy was read when the container
     // started, so after a `container rename` the supervisor's `die` event, and
     // everything else it did with `container.name`, still carried the OLD name.
@@ -14935,6 +14960,54 @@ mod remove_tests {
         );
         // `child` is not waited on again: `discard_child` already reaped it.
         std::mem::forget(child);
+    }
+
+    /// **Nobody reads a crash between the exit and the record of it.** The lock is
+    /// held while the child exits, so the supervisor has its status and cannot
+    /// write it yet: the window a reader used to fall into, made long.
+    #[test]
+    fn a_reader_never_sees_a_crash_before_the_real_exit_code_is_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("containers")).unwrap();
+        let child = std::process::Command::new("sh")
+            .args(["-c", "sleep 0.3; exit 7"])
+            .spawn()
+            .expect("sh");
+        let mut c = record_of(&child);
+        let pid = child.id();
+        // `wait_and_record` reaps it.
+        std::mem::forget(child);
+        store.save(&c).unwrap();
+        let id = c.id.clone();
+        std::thread::scope(|s| {
+            let (held_tx, held_rx) = std::sync::mpsc::channel();
+            let (store, id) = (&store, &id);
+            s.spawn(move || {
+                store
+                    .update(id, |_| {
+                        held_tx.send(()).unwrap();
+                        std::thread::sleep(Duration::from_millis(1200));
+                        false
+                    })
+                    .unwrap();
+            });
+            held_rx.recv().unwrap();
+            let waiter = s.spawn(|| wait_and_record(store, &mut c).unwrap());
+            std::thread::sleep(Duration::from_millis(800));
+            let mut read = store.load(id).unwrap();
+            assert!(
+                !reconcile_status(&mut read),
+                "a reader concluded {:?} while the exit was being recorded",
+                read.status
+            );
+            assert_eq!(waiter.join().unwrap(), Status::Failed(7));
+        });
+        let rec = store.load(&id).unwrap();
+        assert_eq!((rec.status, rec.pid), (Status::Failed(7), None));
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the exited process was never reaped"
+        );
     }
 
     /// **A `stop` that outlives its budget keeps the process in the record.**
