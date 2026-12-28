@@ -364,49 +364,6 @@ pub fn safe_rel(base: &Path, rel: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
-/// The directory of the namespaces' volumes in an archive, as in the state root.
-const NS_MEMBERS: &str = ".ns";
-
-/// How the archive names a volume's data, without `volumes/` and `.tar.gz`.
-fn volume_member(namespace: Option<&str>, name: &str) -> String {
-    match namespace {
-        Some(ns) => format!("{NS_MEMBERS}/{ns}/{name}"),
-        None => name.to_string(),
-    }
-}
-
-/// The volume a member names: the inverse of [`volume_member`], or `None` for
-/// what no volume can be called. Both halves become path components.
-fn parse_volume_member(member: &str) -> Option<(Option<&str>, &str)> {
-    let (namespace, name) = match member.strip_prefix(".ns/") {
-        Some(rest) => {
-            let (ns, name) = rest.split_once('/')?;
-            (Some(ns), name)
-        }
-        None => (None, member),
-    };
-    let ok =
-        valid_volume_member(name) && namespace.is_none_or(delonix_storage::pool::valid_namespace);
-    ok.then_some((namespace, name))
-}
-
-/// A volume's name, as the archive spells it.
-///
-/// `safe_rel` already keeps the extraction inside the staging dir, but the name
-/// ALSO becomes an argument to `VolumeStore::inspect` and, through it, a path
-/// under `volumes/`. The store has its own whitelist and it is private, so this
-/// is the same shape stated here rather than a second, looser rule.
-pub fn valid_volume_member(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && !name.starts_with('-')
-        && !name.starts_with('.')
-        && !name.contains("..")
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
-}
-
 /// Everything the walk found, already decided.
 #[derive(Debug, Default)]
 pub struct Plan {
@@ -613,7 +570,7 @@ pub fn cmd_backup(out: Option<String>, scope: Scope, root: &Path) -> Result<()> 
                 );
                 continue;
             }
-            let member = volume_member(namespace.as_deref(), &v.name);
+            let member = delonix_volume::archive::volume_member(namespace.as_deref(), &v.name);
             let tarball = staging.join(format!("{member}.tar.gz"));
             if let Some(dir) = tarball.parent() {
                 std::fs::create_dir_all(dir).map_err(io_err("system snapshot create"))?;
@@ -624,7 +581,10 @@ pub fn cmd_backup(out: Option<String>, scope: Scope, root: &Path) -> Result<()> 
     }
 
     let manifest = Manifest {
-        format: if vol_snaps.iter().any(|(m, _)| m.starts_with(NS_MEMBERS)) {
+        format: if vol_snaps
+            .iter()
+            .any(|(m, _)| m.starts_with(delonix_volume::archive::NS_MEMBERS))
+        {
             FORMAT
         } else {
             1
@@ -900,7 +860,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
         safe_rel(root, rel)?;
     }
     for v in &s.volumes {
-        if parse_volume_member(v).is_none() {
+        if delonix_volume::archive::parse_volume_member(v).is_none() {
             return Err(Error::Invalid(po::tf(
                 "backup: invalid volume name '{name}' in the archive",
                 &[("name", v)],
@@ -1018,7 +978,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
     if !s.volumes.is_empty() {
         for member in &s.volumes {
             // Checked with the rest of the archive, before anything was written.
-            let Some((namespace, v)) = parse_volume_member(member) else {
+            let Some((namespace, v)) = delonix_volume::archive::parse_volume_member(member) else {
                 continue;
             };
             let store = match namespace {
@@ -1570,31 +1530,6 @@ mod tests {
         let s = survey(&a).unwrap();
         assert_eq!(s.state, vec!["networks/dev"]);
         assert_eq!(s.volumes, vec!["pgdata"]);
-    }
-
-    #[test]
-    fn a_volume_member_names_a_volume_or_nothing() {
-        for (ns, name) in [(None, "db"), (Some("team-a"), "db"), (None, "team-a")] {
-            let member = volume_member(ns, name);
-            assert_eq!(parse_volume_member(&member), Some((ns, name)));
-        }
-        for bad in [
-            "",
-            ".ns",
-            ".ns/",
-            ".ns/a",
-            ".ns//db",
-            ".ns/../db",
-            ".ns/a/",
-            ".ns/a/..",
-            ".ns/a/b/c",
-            ".ns/-a/db",
-            "a/b",
-            "../db",
-            "/db",
-        ] {
-            assert_eq!(parse_volume_member(bad), None, "{bad:?}");
-        }
     }
 
     #[test]

@@ -12,6 +12,7 @@
 use delonix_compute::Mount;
 use delonix_state::write_atomic;
 
+pub mod archive;
 mod error;
 pub mod pool_dir;
 pub mod pool_exec;
