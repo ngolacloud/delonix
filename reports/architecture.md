@@ -13,10 +13,10 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | context | 6 | 36,700 |
 | adapter | 11 | 112,000 |
 | provider | 12 | 59,400 |
-| interface | 4 | 46,500 |
+| interface | 4 | 46,900 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 258,900 |
-| **total** | **44** | **523,700** |
+| **total** | **44** | **524,100** |
 
 ## Lines per crate
 
@@ -76,7 +76,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 27,500 |
+| delonix-node-api ⚠️ >20k | 27,900 |
 | delonix-cri | 12,000 |
 | delonix-mcp | 4,100 |
 | delonix-mgmt | 3,000 |

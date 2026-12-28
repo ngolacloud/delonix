@@ -344,6 +344,10 @@ async fn a_vm_is_reached_in_its_own_namespace_only() {
     let path = n.vmdir("team-a").join("c-ns.console");
     let l = UnixListener::bind(path).unwrap();
     assert_eq!(n.refusal("c-ns").await.code(), Code::NotFound);
+    // Asking in a namespace nobody created does not create it.
+    let err = n.open_in("team-b", "c-ns", false).await.err().unwrap();
+    assert_eq!(err.code(), Code::NotFound);
+    assert!(!n.vmdir("team-b").exists());
     let (_typed, mut seen) = n.open_in("team-a", "c-ns", false).await.unwrap();
     accept(&l).write_all(b"hi").unwrap();
     assert_eq!(read_exact(&mut seen, 2).await, b"hi");
