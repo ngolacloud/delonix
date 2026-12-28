@@ -753,6 +753,17 @@ impl VmPort for AdapterVms {
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
         delonix_vm::pause(&self.0, name).map_err(Into::into)
     }
+    fn stats(
+        &self,
+        name: &str,
+    ) -> Result<delonix_compute::vm_backend::VmStats, delonix_model::Error> {
+        // Without the host's reading of the process: that is the engine's to add.
+        let (_, counters) = delonix_vm::counters(&self.0, name)?;
+        Ok(delonix_compute::vm_backend::VmStats {
+            counters,
+            ..Default::default()
+        })
+    }
     fn console(
         &self,
         name: &str,

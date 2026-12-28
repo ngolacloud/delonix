@@ -1334,6 +1334,7 @@ dependencies = [
  "delonix-node",
  "kvm-ioctls",
  "libc",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

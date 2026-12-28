@@ -10,13 +10,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
-| context | 6 | 36,600 |
+| context | 6 | 36,700 |
 | adapter | 11 | 111,300 |
-| provider | 12 | 59,200 |
-| interface | 4 | 46,200 |
+| provider | 12 | 59,400 |
+| interface | 4 | 46,400 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 258,900 |
-| **total** | **44** | **522,400** |
+| **total** | **44** | **522,900** |
 
 ## Lines per crate
 
@@ -32,7 +32,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 18,300 |
+| delonix-compute | 18,400 |
 | delonix-networking | 5,600 |
 | delonix-stack | 5,100 |
 | delonix-security | 3,900 |
@@ -60,7 +60,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-provider-proxmox ⚠️ >20k | 32,000 |
-| delonix-provider-libvirt | 8,900 |
+| delonix-provider-libvirt | 9,000 |
 | delonix-provider-opnsense | 5,200 |
 | delonix-provider-cloud-hypervisor | 4,200 |
 | delonix-provider-ceph | 2,300 |
@@ -76,7 +76,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 27,200 |
+| delonix-node-api ⚠️ >20k | 27,500 |
 | delonix-cri | 11,900 |
 | delonix-mcp | 4,100 |
 | delonix-mgmt | 3,000 |

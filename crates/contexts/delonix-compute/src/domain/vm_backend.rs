@@ -589,6 +589,46 @@ pub struct MoveOptions {
     pub target_storage: Option<String>,
 }
 
+/// What a hypervisor counts for one VM ([`VmBackend::counters`]). `None` is
+/// «not measured».
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VmCounters {
+    /// The hypervisor process on this host.
+    pub pid: Option<i32>,
+    /// What the guest says it uses, page cache excluded.
+    pub memory_used_bytes: Option<u64>,
+    pub network: Option<NetworkCounters>,
+    pub disk: Option<DiskCounters>,
+}
+
+/// As the guest sees them, over all its interfaces.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetworkCounters {
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+}
+
+/// Over all the disks of a VM.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiskCounters {
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    pub read_operations: u64,
+    pub write_operations: u64,
+}
+
+/// One sample of what a VM uses: what its hypervisor counted, and what the host
+/// says about that process.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VmStats {
+    /// What the VM was given.
+    pub memory_assigned_bytes: u64,
+    pub counters: VmCounters,
+    pub started_at_unix: Option<u64>,
+    pub cpu_usage_usec: Option<u64>,
+    pub memory_resident_bytes: Option<u64>,
+}
+
 /// The host end of a VM's serial console ([`VmBackend::console`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConsoleEndpoint {
@@ -722,6 +762,12 @@ pub trait VmBackend {
             self.id()
         ))
         .into())
+    }
+    /// What the hypervisor has counted for a VM that is up (ADR-0156). A source
+    /// that does not answer leaves its values `None`: a sample is never refused,
+    /// and never carries a zero nobody measured. Default: nothing is measured.
+    fn counters(&self, _vmdir: &Path, _vm: &Vm) -> VmCounters {
+        VmCounters::default()
     }
     /// Resumes a VM suspended with [`VmBackend::pause`]. Default: unsupported.
     fn unpause(&self, _vmdir: &Path, _vm: &Vm) -> delonix_model::Result<()> {

@@ -28,6 +28,9 @@ file is the categorized summary.
   have a volume with the same name.
 - `delonix system snapshot create --volumes` carries their data. Such an archive has format 2, which an
   older engine refuses before restoring anything; every other archive stays at format 1.
+- **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
+  counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
+  reports the memory its guest uses once it has been started again after the upgrade.
 
 ### Fixed
 
