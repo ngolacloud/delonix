@@ -51,6 +51,13 @@ attach spec, never an engine spec.
 
 ## 3. The 102↔103 oscillation is a ginkgo async-leak, not an engine gap
 
+> **Correction (2026-12-28).** The conclusion of this section is wrong. The
+> assertion does leak into a later spec, but what it reports is real: the CRI
+> `attach` runs `container logs -f` (`streaming.rs::subprocess_args`) and never
+> delivers stdin, so the "hello" the test types never comes back. The attach spec
+> returns before its 60 s assertion expires, which is why it "passes in
+> isolation". The engine has one conformance gap: `kubectl attach -i`.
+
 In runs 1 and 2 the failure is reported against a spec `[k8s.io] Image Manager …
 [Conformance] [Serial]` whose own *Timeline* completes every step (Pull,
 Check, Get status, Remove, Remove by ID, Check empty) without error. What fails,

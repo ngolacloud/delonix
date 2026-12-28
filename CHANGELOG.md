@@ -35,6 +35,13 @@ file is the categorized summary.
   exist no longer creates its directory.
 - The warning of `delonix backup create` about volumes it leaves out named a command that does not
   exist.
+- **The kubelet of a rootless kind node can read its image filesystem.** With the
+  `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
+  the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
+  500. The node now has that path, leading to where the snapshotter keeps its layers (#1334). Disk
+  pressure still evicts nothing in kind mode, by design: the thresholds are upstream kind's `0%`,
+  because the disk is the host's. A cluster created before this keeps the defect until it is
+  created again.
 
 ---
 
