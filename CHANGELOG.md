@@ -310,6 +310,13 @@ with what was **not** measured, are in
 
 ### Fixed
 
+- **`kubectl attach` reaches the live stdio of a pod container.** On a node
+  served by `delonix-cri` it printed the log file, each line with its timestamp
+  and stream tag, and dropped what `-i` sent. A container created with `stdin`
+  now reads it, and `stdinOnce` closes it with the first client. It was the one
+  spec of the full `critest` suite that failed. Containers already running keep
+  the old behaviour until they are recreated.
+
 - **A restarted container answers its neighbours at once** (#1700). It came back
   with the same address and another MAC, and peers kept sending to the old one:
   measured, 19 s after a `restart`, now 67 ms. The MAC is derived from the

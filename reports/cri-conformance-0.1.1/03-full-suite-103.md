@@ -56,7 +56,9 @@ attach spec, never an engine spec.
 > `attach` runs `container logs -f` (`streaming.rs::subprocess_args`) and never
 > delivers stdin, so the "hello" the test types never comes back. The attach spec
 > returns before its 60 s assertion expires, which is why it "passes in
-> isolation". The engine has one conformance gap: `kubectl attach -i`.
+> isolation". The engine had one conformance gap, `kubectl attach -i`, fixed for
+> v0.3.0: the log shim now serves the container's live stdio
+> (`delonix-linux/src/attach.rs`).
 
 In runs 1 and 2 the failure is reported against a spec `[k8s.io] Image Manager …
 [Conformance] [Serial]` whose own *Timeline* completes every step (Pull,
