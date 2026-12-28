@@ -42,7 +42,7 @@ use crate::proto::v1::{
     VirtualMachine, VirtualMachineSpec,
 };
 use crate::vm_lock::{turn, Request, Turn};
-use delonix_compute::vm_backend::VmConfig;
+use delonix_compute::vm_backend::{UserData, VmConfig};
 
 /// `wait_until_reachable`'s budget. The contract has no per-request timeout
 /// field; this matches `vm create --wait`'s own default (`--boot-timeout
@@ -75,36 +75,28 @@ fn restart_policy_of(mode: i32) -> Result<Option<String>, Status> {
     }
 }
 
-/// `spec.cloud_init` → the engine's own cloud-init INTENT fields. `user_data`
-/// is refused rather than silently dropped: the engine's only path for raw
-/// cloud-config content is a local FILE on this host
-/// (`VmConfig::seed`/`cloudinit::generate_seed_iso`'s `user_data_override:
-/// Option<&Path>`), which an INTERFACE resolving on a caller's behalf would
-/// be reading an arbitrary path for them — the exact line §4 of the audit
-/// found this engine already draws correctly for `@file`-style CLI
-/// conveniences, and that this module does not cross either.
-/// `hostname`, `ssh_keys`, and `VmConfig.cloud_init` — the three fields
-/// [`config_from_spec`] needs out of `spec.cloud_init`. Not named
-/// `CloudInitIntent`: `delonix_compute::vm_backend` already has a type of
-/// that name, and it is not this tuple.
-type SpecCloudInit = (Option<String>, Vec<String>, Option<bool>);
-
-fn cloud_init_of(ci: Option<&CloudInit>) -> Result<SpecCloudInit, Status> {
+/// `spec.cloud_init` → the engine's own cloud-init INTENT fields, in `cfg`.
+fn set_cloud_init(cfg: &mut VmConfig, ci: Option<&CloudInit>) -> Result<(), Status> {
     let Some(ci) = ci else {
-        return Ok((None, Vec::new(), None));
+        return Ok(());
     };
-    if !ci.user_data.is_empty() {
+    if !ci.user.is_empty() && !delonix_compute::vm::valid_login(&ci.user) {
         return Err(Status::invalid_argument(
-            "spec.cloud_init.user_data would have to become a local file on this node, which \
-             the node API does not do on a caller's behalf — not yet implemented; use \
-             hostname/ssh_authorized_keys instead",
+            "spec.cloud_init.user is not a login name",
         ));
     }
-    Ok((
-        (!ci.hostname.is_empty()).then(|| ci.hostname.clone()),
-        ci.ssh_authorized_keys.clone(),
-        Some(true),
-    ))
+    // The content is never quoted back: it may hold secrets (ADR-0157).
+    let user_data = (!ci.user_data.is_empty())
+        .then(|| UserData::new(ci.user_data.clone()))
+        .transpose()
+        .map_err(|e| Status::invalid_argument(format!("spec.cloud_init.user_data: {e}")))?;
+    let some = |s: &String| (!s.is_empty()).then(|| s.clone());
+    cfg.hostname = some(&ci.hostname);
+    cfg.ci_user = some(&ci.user);
+    cfg.ssh_keys = ci.ssh_authorized_keys.clone();
+    cfg.cloud_init = Some(true);
+    cfg.user_data = user_data;
+    Ok(())
 }
 
 /// `spec.networks` → the engine's single primary network + static IP. More
@@ -237,12 +229,11 @@ fn config_from_spec(
             .unwrap_or_else(|| "1G".to_string()),
     };
     let disk_size_gib = gib_ceil(spec.disk_bytes, "spec.disk_bytes")?;
-    let (hostname, ssh_keys, cloud_init) = cloud_init_of(spec.cloud_init.as_ref())?;
     let restart_policy = restart_policy_of(spec.restart)?;
     let backend = (!spec.provider.is_empty())
         .then(|| spec.provider.clone())
         .or_else(|| image_defaults.and_then(|d| d.backend));
-    Ok(VmConfig {
+    let mut cfg = VmConfig {
         name: name.to_string(),
         disk: vms.store_image_disk(&spec.image),
         vcpus,
@@ -252,14 +243,13 @@ fn config_from_spec(
         namespace,
         static_ip,
         disk_size_gib,
-        hostname,
-        ssh_keys,
-        cloud_init,
         restart_policy,
         backend,
         required_capabilities: spec.required_capabilities.clone(),
         ..Default::default()
-    })
+    };
+    set_cloud_init(&mut cfg, spec.cloud_init.as_ref())?;
+    Ok(cfg)
 }
 
 /// Runs the node's runtime policy against a `CreateVirtualMachine`, the same
@@ -301,7 +291,8 @@ fn create_fingerprint(
     let cloud_init = cfg.cloud_init.map(|b| b.to_string()).unwrap_or_default();
     let ssh_keys = cfg.ssh_keys.join("\u{1f}");
     let required = cfg.required_capabilities.join("\u{1f}");
-    operations::fingerprint_of(&[
+    let fp = operations::fingerprint_of(&[
+        ("ci_user", cfg.ci_user.as_deref().unwrap_or("")),
         ("disk", &cfg.disk),
         ("vcpus", &vcpus),
         ("memory", &cfg.memory),
@@ -320,7 +311,11 @@ fn create_fingerprint(
         ("required_capabilities", &required),
         ("labels", &operations::canonical_map(labels)),
         ("annotations", &operations::canonical_map(annotations)),
-    ])
+    ]);
+    match &cfg.user_data {
+        Some(data) => operations::with_secret(fp, data.as_str().as_bytes()),
+        None => fp,
+    }
 }
 
 /// Stamps `labels`/`annotations` on an already-created VM. A failure here
@@ -1314,7 +1309,7 @@ mod tests {
 
         let mut with_data = create_req("web-6", "");
         with_data.spec.as_mut().unwrap().cloud_init = Some(CloudInit {
-            user_data: "#cloud-config\n".into(),
+            user_data: "password: hunter2\n".into(),
             ..Default::default()
         });
         let err = create_in(
@@ -1326,6 +1321,38 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
+        assert!(!err.message().contains("hunter2"), "{}", err.message());
+    }
+
+    #[test]
+    fn user_data_and_the_account_reach_the_engine_and_the_digest() {
+        let mut cfg = VmConfig::default();
+        let ci = |user: &str, data: &str| CloudInit {
+            user: user.into(),
+            user_data: data.into(),
+            ..Default::default()
+        };
+        set_cloud_init(&mut cfg, Some(&ci("ana", "#!/bin/sh\nhunter2\n"))).unwrap();
+        assert_eq!(cfg.ci_user.as_deref(), Some("ana"));
+        assert_eq!(
+            cfg.user_data.as_ref().unwrap().as_str(),
+            "#!/bin/sh\nhunter2\n"
+        );
+        for bad in ["root; rm", "Ana", "-x"] {
+            let e = set_cloud_init(&mut VmConfig::default(), Some(&ci(bad, ""))).unwrap_err();
+            assert_eq!(e.code(), tonic::Code::InvalidArgument, "{bad}");
+        }
+
+        let none = std::collections::HashMap::new();
+        let fp = |c: &VmConfig| create_fingerprint(c, &none, &none);
+        let with = fp(&cfg);
+        assert!(
+            with.contains(";secret=") && !with.contains("hunter2"),
+            "{with}"
+        );
+        cfg.user_data = None;
+        assert_ne!(fp(&cfg), with);
+        assert!(!fp(&cfg).contains(";secret="));
     }
 
     #[test]

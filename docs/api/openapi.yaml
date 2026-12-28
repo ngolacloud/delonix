@@ -2522,6 +2522,13 @@ components:
                         type: string
                 user_data:
                     type: string
+                    description: |-
+                        Run by the guest at its first boot only: text of at most 64 KiB, in a form cloud-init
+                         knows by its first line ("#cloud-config", "#!/bin/sh"). It is added to what the engine
+                         writes, and its top-level keys replace the engine's. The node keeps it in memory only and
+                         no read returns it, but the guest keeps a copy on its own disk.
+                user:
+                    type: string
         delonix.node.v1.Condition:
             type: object
             properties:

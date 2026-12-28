@@ -1584,7 +1584,9 @@ dependencies = [
 name = "delonix-vm"
 version = "0.3.0"
 dependencies = [
+ "base64 0.22.1",
  "delonix-compute",
+ "delonix-host",
  "delonix-model",
  "delonix-node",
  "delonix-provider-cloud-hypervisor",

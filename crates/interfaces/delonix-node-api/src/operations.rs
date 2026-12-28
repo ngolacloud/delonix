@@ -116,6 +116,96 @@ pub fn fingerprint_of(parts: &[(&str, &str)]) -> String {
     format!("fp1:{:016x}", h.finish())
 }
 
+/// `fingerprint` with a digest of `secret` added, under a key that is only in
+/// memory: whoever reads the record cannot use it to confirm a guess (ADR-0157 D5).
+pub fn with_secret(fingerprint: String, secret: &[u8]) -> String {
+    // Of the request, not of the secret alone: two VMs given one password do not
+    // show it.
+    let of_this = [fingerprint.as_bytes(), b"\0", secret].concat();
+    let (id, digest) = match secret_key() {
+        Some(key) => (
+            hex(&keyed(&key, b"id")[..4]),
+            hex(&keyed(&key, &of_this)[..16]),
+        ),
+        None => ("none".to_string(), String::new()),
+    };
+    format!("{fingerprint}{SECRET}{id}:{digest}")
+}
+
+const SECRET: &str = ";secret=";
+
+/// Whether two fingerprints are of one request. A secret digested under another
+/// key says nothing (the node rebooted): only the rest is compared then.
+fn same_content(a: &str, b: &str) -> bool {
+    let split = |s: &'_ str| -> (String, Option<(String, String)>) {
+        match s.split_once(SECRET) {
+            Some((rest, d)) => (
+                rest.to_string(),
+                d.split_once(':')
+                    .map(|(k, v)| (k.to_string(), v.to_string())),
+            ),
+            None => (s.to_string(), None),
+        }
+    };
+    let ((rest_a, secret_a), (rest_b, secret_b)) = (split(a), split(b));
+    rest_a == rest_b
+        && match (secret_a, secret_b) {
+            (Some((key_a, a)), Some((key_b, b))) => key_a != key_b || a == b,
+            (a, b) => a.is_none() && b.is_none(),
+        }
+}
+
+fn keyed(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    // Twice, as HMAC does, so that the inner digest is never what is written.
+    let inner = Sha256::new()
+        .chain_update(key)
+        .chain_update(data)
+        .finalize();
+    Sha256::new()
+        .chain_update(key)
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// This user's key, made the first time. `None` where there is no memory to keep
+/// it in, or what is there is not ours.
+fn secret_key() -> Option<[u8; 32]> {
+    key_at(&delonix_host::memory_dir()?.join("delonix-request-key"))
+}
+
+fn key_at(path: &Path) -> Option<[u8; 32]> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let mut options = std::fs::OpenOptions::new();
+    options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    if !path.exists() {
+        // Whole before it has its name, so that nobody reads half of one.
+        let tmp = path.with_extension(hex(&delonix_host::random_bytes::<8>().ok()?));
+        let key = delonix_host::random_bytes::<32>().ok()?;
+        let mut f = options
+            .clone()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .ok()?;
+        let written = f.write_all(&key);
+        let _ = written.and_then(|()| std::fs::hard_link(&tmp, path));
+        let _ = std::fs::remove_file(&tmp);
+    }
+    let mut f = options.read(true).open(path).ok()?;
+    let md = f.metadata().ok()?;
+    // SAFETY: geteuid has no preconditions.
+    let mine = md.uid() == unsafe { libc::geteuid() } && md.mode() & 0o077 == 0;
+    let mut key = [0u8; 32];
+    (mine && md.is_file() && f.read_exact(&mut key).is_ok()).then_some(key)
+}
+
 /// Canonicalizes a label/annotation map into one [`fingerprint_of`] part
 /// value: sorted `k=v` pairs joined by `\x1f`, so insertion order into the
 /// `HashMap` never changes the fingerprint.
@@ -354,7 +444,7 @@ pub fn replay(
     // An empty STORED fingerprint is never compared — a record written
     // before this field existed, or by a mutation that does not compute
     // one, is not retroactively invalidated (see Record::fingerprint).
-    if !found.fingerprint.is_empty() && found.fingerprint != fingerprint {
+    if !found.fingerprint.is_empty() && !same_content(&found.fingerprint, fingerprint) {
         let mut status = Status::already_exists(format!(
             "request_id '{request_id}' was already used for a '{verb} {target}' request whose \
              content does not match this one — a request_id must name one exact request, not \
@@ -841,6 +931,38 @@ mod tests {
             Begun::Replay(r) => assert_eq!(r.fingerprint, "fp1:aaaa"),
             Begun::New(_) => panic!("a matching fingerprint must replay, not re-run"),
         }
+    }
+
+    #[test]
+    fn a_secret_is_compared_under_its_key_only() {
+        let same = |a: &str, b: &str| same_content(a, b);
+        assert!(same("fp1:a;secret=k1:x", "fp1:a;secret=k1:x"));
+        assert!(!same("fp1:a;secret=k1:x", "fp1:a;secret=k1:y"));
+        // Another key: the node rebooted, and only the rest can be compared.
+        assert!(same("fp1:a;secret=k1:x", "fp1:a;secret=k2:y"));
+        assert!(!same("fp1:a;secret=k1:x", "fp1:b;secret=k2:y"));
+        assert!(!same("fp1:a", "fp1:a;secret=k1:x"));
+        assert!(same("fp1:a", "fp1:a") && !same("fp1:a", "fp1:b"));
+        let digest = |fp: &str| {
+            let whole = with_secret(fp.into(), b"hunter2");
+            whole.split_once(SECRET).unwrap().1.to_string()
+        };
+        assert_eq!(digest("fp1:a"), digest("fp1:a"));
+        if secret_key().is_some() {
+            assert_ne!(digest("fp1:a"), digest("fp1:b"));
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("key");
+        let key = key_at(&path).unwrap();
+        assert_eq!(key_at(&path), Some(key), "it is kept");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_ne!(keyed(&key, b"a"), keyed(&key, b"b"));
+        assert_ne!(Some(key), key_at(&dir.path().join("other")));
+        // One that others can read is not a key.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(key_at(&path), None);
     }
 
     #[test]

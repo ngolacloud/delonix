@@ -190,6 +190,7 @@ to pick the next item from, with the skill that works through it in
 | [0153](0153-the-node-api-serves-the-serial-console-of-a-vm-one-session-at-a-time.md) | The node API serves the serial console of a VM, one session at a time | **Proposed** (2026-12-27), built and tested against stand-ins — `Console` bridges raw bytes; a second session is refused unless it takes over; opening one is audited |
 | [0154](0154-one-tunnel-per-node-and-a-range-of-addresses-for-each.md) | One tunnel per node, and a range of addresses for each | **Accepted** (2026-12-27, by the owner), the tunnel and the filter measured in a spike — one WireGuard interface for every encrypted overlay, a peer admitted per network, addresses unique across nodes; the node API comes after |
 | [0156](0156-the-node-api-reports-what-a-vm-uses-and-names-what-it-could-not-measure.md) | The node API reports what a VM uses, and names what it could not measure | **Accepted** (2026-12-28, by the owner), built and measured on libvirt, not on Cloud Hypervisor — `GetVirtualMachineStats` gives one sample of cumulative counters read from the hypervisor; a value nobody measured is absent, never a zero |
+| [0157](0157-the-node-api-takes-user-data-and-keeps-it-in-memory.md) | The node API takes user-data, and the node keeps it in memory | **Proposed** (2026-12-28), built and tested — text for the first boot, added to the engine's own seed; on a `tmpfs` until the VM stops, never under the state root |
 
 ## Roadmap (from `AGENTS.md` "Universal Runtime" — each phase needs its own accepted ADR)
 

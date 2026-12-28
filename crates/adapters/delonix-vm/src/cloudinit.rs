@@ -26,6 +26,8 @@ pub use error::{Error, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use delonix_compute::vm::MEMORY_SEED_PREFIX;
+use delonix_compute::vm_backend::UserData;
 pub use delonix_compute::vm_backend::DEFAULT_CI_USER;
 
 /// Minimal NoCloud `user-data` — pure, testable without a real `cloud-localds`.
@@ -336,6 +338,13 @@ impl SeedFs {
             _ => SeedFs::Iso9660,
         }
     }
+
+    fn file_name(self) -> &'static str {
+        match self {
+            SeedFs::Iso9660 => "seed.iso",
+            SeedFs::Vfat => "seed.img",
+        }
+    }
 }
 
 /// [`generate_seed_iso`] in the filesystem `fs`.
@@ -394,18 +403,38 @@ pub fn generate_seed(
         build_network_config(&delonix_compute::vm::scoped_vm_name(namespace, vm_name)),
     )?;
 
+    let iso_path = work_dir.join(fs.file_name());
+    // What is there may be a link to a seed in memory: written through, it would
+    // leave this one there too.
+    if iso_path.is_symlink() {
+        std::fs::remove_file(&iso_path)?;
+    }
+    run_cloud_localds(&work_dir, &iso_path, fs, None)?;
+    Ok(iso_path)
+}
+
+/// Packs the `user-data`, `meta-data` and `network-config` of `dir` into `out`.
+/// `tmp`: where the tool, which copies all three first, may write.
+fn run_cloud_localds(dir: &Path, out: &Path, fs: SeedFs, tmp: Option<&Path>) -> Result<()> {
     // ISO 9660 is cloud-localds' default: its command line stays exactly what
     // it has always been, so no older cloud-localds is asked for a flag.
-    let (iso_path, fs_args): (PathBuf, &[&str]) = match fs {
-        SeedFs::Iso9660 => (work_dir.join("seed.iso"), &[]),
-        SeedFs::Vfat => (work_dir.join("seed.img"), &["--filesystem=vfat"]),
+    let fs_args: &[&str] = match fs {
+        SeedFs::Iso9660 => &[],
+        SeedFs::Vfat => &["--filesystem=vfat"],
     };
-    let status = Command::new("cloud-localds")
+    let mut cmd = Command::new("cloud-localds");
+    if let Some(dir) = tmp {
+        cmd.env("TMPDIR", dir);
+    }
+    let status = cmd
         .args(fs_args)
-        .arg(format!("--network-config={}", net_cfg_path.display()))
-        .arg(&iso_path)
-        .arg(&user_data_path)
-        .arg(&meta_data_path)
+        .arg(format!(
+            "--network-config={}",
+            dir.join("network-config").display()
+        ))
+        .arg(out)
+        .arg(dir.join("user-data"))
+        .arg(dir.join("meta-data"))
         .status()
         .map_err(|e| {
             // An ENOENT here is the TOOL missing, not a file — see the class
@@ -428,7 +457,117 @@ pub fn generate_seed(
             status.code()
         )));
     }
-    Ok(iso_path)
+    Ok(())
+}
+
+/// The seed of a first boot that carries the client's own data (ADR-0157): kept
+/// in memory, with a link to it where [`generate_seed`] would have written it.
+pub fn generate_memory_seed(
+    base: &Path,
+    cfg: &delonix_compute::vm_backend::VmConfig,
+    user_data: &UserData,
+) -> Result<PathBuf> {
+    let memory = delonix_host::memory_dir().ok_or_else(|| {
+        Error::NoMemory(format!(
+            "VM '{}' was given user-data, which is only kept in memory, and this node has no \
+             tmpfs at /run/user/<uid>, /run (as root) or /dev/shm to keep it in",
+            cfg.name
+        ))
+    })?;
+    memory_seed_in(&memory, base, cfg, user_data)
+}
+
+fn memory_seed_in(
+    memory: &Path,
+    base: &Path,
+    cfg: &delonix_compute::vm_backend::VmConfig,
+    user_data: &UserData,
+) -> Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if !valid_vm_name(&cfg.name) {
+        return Err(Error::InvalidName(format!(
+            "invalid VM name: {:?}",
+            cfg.name
+        )));
+    }
+    let namespace = cfg.namespace.as_deref().unwrap_or("default");
+    let hostname = cfg.hostname.as_deref().unwrap_or(&cfg.name);
+    let fs = SeedFs::for_boot(cfg.kernel.as_deref(), cfg.initrd.as_deref());
+    let id: String = delonix_host::random_bytes::<16>()?
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let dir = memory.join(format!("{MEMORY_SEED_PREFIX}{id}"));
+    // SAFETY: geteuid has no preconditions.
+    let root = unsafe { libc::geteuid() } == 0;
+    // As root, libvirt runs QEMU as another user, gives it the file, and does not
+    // give it the way there. The name is what nobody else knows.
+    std::fs::DirBuilder::new()
+        .mode(if root { 0o711 } else { 0o700 })
+        .create(&dir)?;
+    let write = |name: &str, content: &str| -> std::io::Result<()> {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.join(name))?
+            .write_all(content.as_bytes())
+    };
+    let build = || -> Result<PathBuf> {
+        let engine = build_user_data(
+            hostname,
+            cfg.ci_user.as_deref().unwrap_or(DEFAULT_CI_USER),
+            &cfg.ssh_keys,
+            &cfg.volumes,
+        );
+        write("user-data", &with_client_data(&engine, user_data))?;
+        write("meta-data", &build_meta_data(&cfg.name, hostname))?;
+        let nic = delonix_compute::vm::scoped_vm_name(namespace, &cfg.name);
+        write("network-config", &build_network_config(&nic))?;
+        // Created first, for its mode: the tool copies over what is there.
+        write(fs.file_name(), "")?;
+        let seed = dir.join(fs.file_name());
+        run_cloud_localds(&dir, &seed, fs, Some(&dir))?;
+        for name in ["user-data", "meta-data", "network-config"] {
+            std::fs::remove_file(dir.join(name))?;
+        }
+        let beside = delonix_compute::vm::vms_root(base, namespace).join(&cfg.name);
+        std::fs::create_dir_all(&beside)?;
+        let link = beside.join(fs.file_name());
+        if link.symlink_metadata().is_ok() {
+            std::fs::remove_file(&link)?;
+        }
+        std::os::unix::fs::symlink(&seed, &link)?;
+        Ok(link)
+    };
+    build().inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&dir);
+    })
+}
+
+/// The engine's data and the client's, as the two parts cloud-init merges in
+/// order: a top-level key of the second replaces the first's (measured with
+/// cloud-init 26.2, `users` and `bootcmd`). Base64, because cloud-init reads an
+/// 8-bit part as Latin-1. Pure.
+fn with_client_data(engine: &str, client: &UserData) -> String {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(client.as_str());
+    let mut lines = String::with_capacity(encoded.len() + encoded.len() / 76 + 1);
+    for (i, c) in encoded.chars().enumerate() {
+        if i > 0 && i % 76 == 0 {
+            lines.push('\n');
+        }
+        lines.push(c);
+    }
+    // `=` never follows `-` in Base64, and the engine writes no such line.
+    const B: &str = "=-delonix-=";
+    format!(
+        "Content-Type: multipart/mixed; boundary=\"{B}\"\nMIME-Version: 1.0\n\n\
+         --{B}\nContent-Type: text/cloud-config; charset=\"utf-8\"\n\n{engine}\n\
+         --{B}\nContent-Type: text/plain; charset=\"utf-8\"\n\
+         Content-Transfer-Encoding: base64\n\n{lines}\n--{B}--\n"
+    )
 }
 
 #[cfg(test)]
@@ -699,6 +838,91 @@ mod tests {
 
     /// A VM name with traversal is refused BEFORE anything is written — this
     /// function is a write boundary in its own right.
+    fn client(text: &str) -> UserData {
+        UserData::new(text.into()).unwrap()
+    }
+
+    #[test]
+    fn the_client_part_comes_second_and_encoded() {
+        let text = format!("#cloud-config\nnote: ção {}\n", "x".repeat(200));
+        let doc = with_client_data("#cloud-config\nhostname: web\n", &client(&text));
+        let parts: Vec<&str> = doc.split("--=-delonix-=").collect();
+        assert_eq!(parts.len(), 4, "{doc}");
+        assert!(parts[1].contains("text/cloud-config") && parts[1].contains("hostname: web"));
+        let encoded = parts[2].split("\n\n").nth(1).unwrap();
+        assert!(encoded.lines().all(|l| l.len() <= 76), "{encoded}");
+        use base64::Engine;
+        let back = base64::engine::general_purpose::STANDARD
+            .decode(encoded.replace('\n', ""))
+            .unwrap();
+        assert_eq!(back, text.as_bytes());
+        assert_eq!(parts[3], "--\n");
+    }
+
+    #[test]
+    fn user_data_the_guest_would_ignore_is_refused_and_never_shown() {
+        for bad in [
+            "",
+            "hello",
+            " #cloud-config",
+            "Content-Type: multipart/mixed",
+        ] {
+            assert!(UserData::new(bad.into()).is_err(), "{bad:?}");
+        }
+        let long = format!("#!/bin/sh\n{}", "x".repeat(UserData::MAX_BYTES));
+        assert!(UserData::new(long).is_err());
+        let refused = UserData::new("password: hunter2".into()).unwrap_err();
+        assert!(!refused.contains("hunter2"), "{refused}");
+        let shown = format!("{:?}", client("#!/bin/sh\nhunter2"));
+        assert_eq!(shown, "UserData(17 bytes)");
+    }
+
+    /// ADR-0157 D3: nothing of the client's is written under the state root,
+    /// and what is in memory is one file its owner reads.
+    #[test]
+    fn a_seed_with_client_data_leaves_only_a_link_on_disk() {
+        use std::os::unix::fs::PermissionsExt;
+        let (state, memory) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let cfg = delonix_compute::vm_backend::VmConfig {
+            name: "web".into(),
+            ..Default::default()
+        };
+        let made = memory_seed_in(
+            memory.path(),
+            state.path(),
+            &cfg,
+            &client("#!/bin/sh\necho hunter2\n"),
+        );
+        let link = match made {
+            Err(Error::ToolMissing(_)) => {
+                // Without the tool there is still something to hold it to.
+                assert_eq!(std::fs::read_dir(memory.path()).unwrap().count(), 0);
+                assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
+                return;
+            }
+            made => made.unwrap(),
+        };
+        assert_eq!(link, state.path().join("vms/web/seed.iso"));
+        let seed = std::fs::read_link(&link).unwrap();
+        let dir = seed.parent().unwrap();
+        assert!(dir.starts_with(memory.path()));
+        let held: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().collect();
+        assert_eq!(held.len(), 1, "{held:?}");
+        let mode = std::fs::metadata(&seed).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(std::fs::metadata(&seed).unwrap().len() > 0);
+        let beside: Vec<_> = std::fs::read_dir(link.parent().unwrap()).unwrap().collect();
+        assert_eq!(beside.len(), 1, "{beside:?}");
+
+        // The next one is an ordinary file, not written through the link.
+        generate_seed_iso(state.path(), "default", "web", None, None, &[], None, &[]).unwrap();
+        assert!(!link.is_symlink() && link.is_file());
+        assert!(
+            seed.exists(),
+            "freeing it is the engine's, not the builder's"
+        );
+    }
+
     #[test]
     fn a_name_with_traversal_writes_nothing() {
         let tmp = tempfile::tempdir().unwrap();

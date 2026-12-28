@@ -17,6 +17,10 @@ file is the categorized summary.
   counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
   reports the memory its guest uses once it has been started again after the upgrade.
 
+- **`cloud_init.user_data` and `cloud_init.user` in `CreateVirtualMachine`** (ADR-0157): what the guest
+  runs at its first boot, and the account of its keys. The node keeps the data in memory only, never on
+  disk; the guest keeps a copy on its own disk. A node with no `tmpfs` refuses it (`DX-6516`).
+
 ### Fixed
 
 - **The kubelet of a rootless kind node can read its image filesystem.** With the

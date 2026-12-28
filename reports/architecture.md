@@ -10,13 +10,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
-| context | 6 | 36,500 |
-| adapter | 11 | 111,000 |
+| context | 6 | 36,700 |
+| adapter | 11 | 111,300 |
 | provider | 12 | 59,000 |
-| interface | 4 | 46,200 |
+| interface | 4 | 46,400 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 258,600 |
-| **total** | **44** | **521,400** |
+| **total** | **44** | **522,100** |
 
 ## Lines per crate
 
@@ -32,7 +32,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 18,400 |
+| delonix-compute | 18,600 |
 | delonix-networking | 5,600 |
 | delonix-stack | 5,100 |
 | delonix-security | 3,900 |
@@ -47,13 +47,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-linux ⚠️ >20k | 31,100 |
 | delonix-oci | 19,500 |
 | delonix-scanner | 6,900 |
-| delonix-vm | 6,000 |
+| delonix-vm | 6,200 |
 | delonix-state | 4,600 |
 | delonix-volume | 3,800 |
 | delonix-pool-helper | 1,300 |
 | delonix-telemetry | 1,100 |
 | delonix-warm | 1,100 |
-| delonix-host | 300 |
+| delonix-host | 400 |
 
 ### provider
 
@@ -76,7 +76,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 27,200 |
+| delonix-node-api ⚠️ >20k | 27,400 |
 | delonix-cri | 11,900 |
 | delonix-mcp | 4,100 |
 | delonix-mgmt | 3,000 |
@@ -396,6 +396,7 @@ graph LR
   delonix_storage_helper --> delonix_storage
   delonix_storage_helper --> delonix_volume
   delonix_vm --> delonix_compute
+  delonix_vm --> delonix_host
   delonix_vm --> delonix_model
   delonix_vm --> delonix_node
   delonix_vm --> delonix_provider_cloud_hypervisor

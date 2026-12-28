@@ -582,7 +582,12 @@ message VirtualMachineSpec {
 message CloudInit {
   string hostname = 1;
   repeated string ssh_authorized_keys = 2;
+  // Run by the guest at its first boot only: text of at most 64 KiB, in a form cloud-init
+  // knows by its first line ("#cloud-config", "#!/bin/sh"). It is added to what the engine
+  // writes, and its top-level keys replace the engine's. The node keeps it in memory only and
+  // no read returns it, but the guest keeps a copy on its own disk.
   string user_data = 3;
+  string user = 4; // the account the keys are for; empty = "delonix"
 }
 
 message VirtualMachine {
