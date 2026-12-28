@@ -21,6 +21,16 @@ file is the categorized summary.
   with `--peer`, a different one on each node. An existing overlay keeps working,
   and `network reload` warns that it has no range.
 
+### Fixed
+
+- **The kubelet of a rootless kind node can read its image filesystem.** With the
+  `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
+  the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
+  500. The node now has that path, leading to where the snapshotter keeps its layers (#1334). Disk
+  pressure still evicts nothing in kind mode, by design: the thresholds are upstream kind's `0%`,
+  because the disk is the host's. A cluster created before this keeps the defect until it is
+  created again.
+
 ---
 
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows

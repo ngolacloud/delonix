@@ -2623,6 +2623,12 @@ pub(crate) fn leave_callers_descriptors(cmd: &mut Command) -> &mut Command {
 /// `/tmp`: everything there disappears behind it, the holder's `control.sock`
 /// included, with the real `/etc` bound at `/tmp/etc`, and slirp itself dies.
 /// Measured with slirp4netns 1.2.1, without this engine involved (#1598).
+///
+/// Where `/tmp` is a plain directory (Ubuntu 24.04) the sandbox gets further and
+/// does worse: it pivots and detaches the old root, whose mounts below `/` are
+/// still shared, so the HOST loses `/sys/fs/cgroup`, `/dev/pts` and more. One
+/// `run --net <network>` as root took a guest from 28 mounts to 14, with exit 0
+/// (#1601, read at the time as a fault of the VM image).
 fn slirp_command(args: &[String]) -> Command {
     let mut cmd = Command::new("slirp4netns");
     cmd.args(args);
@@ -5457,6 +5463,50 @@ mod tests_slirp_mount_namespace {
         let control = dir.join("leaked").exists();
         let _ = sh("umount \"$1\"; umount \"$1\"; rmdir \"$1\"").status();
         assert!(contained.unwrap().success() && !leaked, "it leaked");
+        assert!(
+            plain.unwrap().success() && control,
+            "the control saw nothing"
+        );
+    }
+
+    /// #1601: an UNMOUNT made by the child must not reach the host either. It is
+    /// the sandbox's `umount2(old, MNT_DETACH)`, reduced to one nested mount: an
+    /// unmount propagates through the PARENT mount, and slirp makes `/` private,
+    /// so what the host loses is what sits a level below — `/sys/fs/cgroup` under
+    /// `/sys`, `/dev/pts` under `/dev` — and never a mount directly under `/`.
+    #[test]
+    fn unmounts_of_the_child_stay_out_of_the_host() {
+        // SAFETY: geteuid() has no preconditions.
+        if unsafe { libc::geteuid() } != 0 || !delonix_node::in_initial_userns() {
+            return; // nothing to conclude without that root
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().to_str().unwrap().to_string();
+        let sh = |script: &str| {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", script, "sh", &path]);
+            c
+        };
+        assert!(sh(
+            "mount -t tmpfs none \"$1\" && mount --make-shared \"$1\" && mkdir \"$1/sub\" \
+             && mount -t tmpfs none \"$1/sub\" && touch \"$1/sub/still-here\""
+        )
+        .status()
+        .unwrap()
+        .success());
+        let marker = tmp.path().join("sub/still-here");
+        // What slirp4netns does by itself: a new namespace with only `/` private.
+        let sandbox = "unshare -m --propagation unchanged sh -c \
+                       'mount --make-private /; umount -l \"$1\"' sh \"$1\"";
+        let contained = super::own_mount_namespace(&mut sh(sandbox)).status();
+        let survived = marker.exists();
+        let plain = sh(sandbox).status();
+        let control = !marker.exists();
+        let _ = sh("umount \"$1/sub\" 2>/dev/null; umount \"$1\"").status();
+        assert!(
+            contained.unwrap().success() && survived,
+            "the host lost its mount"
+        );
         assert!(
             plain.unwrap().success() && control,
             "the control saw nothing"
