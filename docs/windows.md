@@ -5,8 +5,8 @@
 > volumes, a shared Windows directory and a port on `localhost`. On ARM64 only the
 > refusal without WSL was measured, because that host had none.
 >
-> **A network of your own needs an engine newer than v0.2.1.** The WSL kernel has no
-> nftables `bridge` family, and v0.2.1 refuses to attach a container there.
+> **A network of your own needs v0.3.0 or newer.** The WSL kernel has no nftables
+> `bridge` family, and v0.2.1 refuses to attach a container there.
 
 Delonix is a Linux-kernel engine, so what runs on Windows is a host-native client that
 drives a Linux guest (ADR-0036, ADR-0148). The guest is a WSL2 distribution of its own,

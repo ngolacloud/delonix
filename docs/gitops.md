@@ -5,7 +5,7 @@ The manifest is the source of truth; the repository is where it lives;
 is the whole flow.
 
 > Applies to every Kind that can be written in a stack — they all **converge**
-> (Delonix 0.2.1), `Secret` included: a change to a secret's values is planned
+> (Delonix 0.3.0), `Secret` included: a change to a secret's values is planned
 > and applied like any other field. The authoritative list is not this
 > paragraph: it is `delonix stack plan --fields`, which prints it from the code
 > itself, together with the fields compared per Kind. Should a Kind stop
