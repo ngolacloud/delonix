@@ -124,6 +124,7 @@ pub mod versioning;
 mod vm_console;
 mod vm_lock;
 pub mod vm_ops;
+mod vm_stats;
 pub mod vm_update;
 pub mod vms;
 pub mod volume_ops;
