@@ -44,7 +44,7 @@ pub struct Pending {
     pub stdin: bool,
     pub stdout: bool,
     pub stderr: bool,
-    /// `true` = ATTACH (streams the container's output via `delonix logs -f`),
+    /// `true` = ATTACH (the container's live stdio, via `delonix container attach`),
     /// `false` = EXEC (runs `cmd` in the container). Reuses the whole
     /// SPDY/WebSocket streaming machinery — only the launched command differs.
     pub attach: bool,
@@ -161,9 +161,10 @@ impl Streamer {
         Ok(format!("{}/exec/{}", self.advertised, token))
     }
 
-    /// Registers an `attach` (container output) and returns the streaming URL.
-    /// Reuses the same route/handler as exec; the `attach` flag in `Pending` makes
-    /// the handler run `delonix logs -f` instead of `delonix exec`.
+    /// Registers an `attach` and returns the streaming URL. Reuses the same
+    /// route/handler as exec; the `attach` flag in `Pending` makes the handler run
+    /// `delonix container attach` instead of `delonix exec`. `stdin` is what the
+    /// client asked for AND the container was created with.
     pub fn prepare_attach(
         &self,
         container_id: String,
@@ -276,8 +277,8 @@ async fn portforward_upgrade(
     crate::spdy::handle_port_forward(req, netns)
 }
 
-/// Builds the `delonix` argv to launch to serve this stream: `logs -f`
-/// (attach — container output) or `exec [-t] <cmd>` (exec). Centralizes the
+/// Builds the `delonix` argv to launch to serve this stream: `attach [-i]`
+/// (the container's live stdio) or `exec [-t] <cmd>` (exec). Centralizes the
 /// exec/attach difference that would otherwise be scattered across the handlers.
 ///
 /// **`--` before the command is a privilege boundary, not style.** `cmd` is
@@ -287,14 +288,20 @@ async fn portforward_upgrade(
 /// with nothing but the ordinary `pods/exec` permission (and `-e`/`-w` the
 /// same way). Measured: `container exec x -u` answered «a value is required
 /// for '--user'».
-pub fn subprocess_args(attach: bool, cmd: &[String], name: &str, tty: bool) -> Vec<String> {
+pub fn subprocess_args(
+    attach: bool,
+    stdin: bool,
+    cmd: &[String],
+    name: &str,
+    tty: bool,
+) -> Vec<String> {
     if attach {
-        vec![
-            "container".into(),
-            "logs".into(),
-            "-f".into(),
-            name.to_string(),
-        ]
+        let mut a = vec!["container".into(), "attach".into()];
+        if stdin {
+            a.push("-i".into());
+        }
+        a.push(name.to_string());
+        a
     } else if tty {
         let mut a = vec![
             "container".into(),
@@ -331,11 +338,11 @@ mod tests_subprocess_args {
     fn the_exec_command_follows_a_separator_in_both_modes() {
         let cmd = v(&["-u", "0", "id"]);
         assert_eq!(
-            subprocess_args(false, &cmd, "cri-a", false),
+            subprocess_args(false, true, &cmd, "cri-a", false),
             v(&["container", "exec", "cri-a", "--", "-u", "0", "id"])
         );
         assert_eq!(
-            subprocess_args(false, &cmd, "cri-a", true),
+            subprocess_args(false, true, &cmd, "cri-a", true),
             v(&["container", "exec", "-t", "cri-a", "--", "-u", "0", "id"])
         );
     }
@@ -343,8 +350,12 @@ mod tests_subprocess_args {
     #[test]
     fn attach_takes_no_command() {
         assert_eq!(
-            subprocess_args(true, &v(&["-u", "0"]), "cri-a", false),
-            v(&["container", "logs", "-f", "cri-a"])
+            subprocess_args(true, false, &v(&["-u", "0"]), "cri-a", false),
+            v(&["container", "attach", "cri-a"])
+        );
+        assert_eq!(
+            subprocess_args(true, true, &[], "cri-a", false),
+            v(&["container", "attach", "-i", "cri-a"])
         );
     }
 }
@@ -415,14 +426,14 @@ async fn exec_upgrade(
             Ok(w) => w,
             Err(e) => return e.into_response(),
         };
-        let (cmd, tty, attach) = (p.cmd, p.tty, p.attach);
+        let (cmd, tty, stdin, attach) = (p.cmd, p.tty, p.stdin, p.attach);
         return ws
             .protocols(["v5.channel.k8s.io", "v4.channel.k8s.io"])
             .on_upgrade(move |socket| async move {
                 if tty {
-                    exec_tty(socket, base, name, cmd, attach).await;
+                    exec_tty(socket, base, name, cmd, stdin, attach).await;
                 } else {
-                    exec_pipes(socket, base, name, cmd, attach).await;
+                    exec_pipes(socket, base, name, cmd, stdin, attach).await;
                 }
             });
     }
@@ -468,6 +479,7 @@ async fn exec_tty(
     base: PathBuf,
     name: String,
     cmd: Vec<String>,
+    with_stdin: bool,
     attach: bool,
 ) {
     let (master, slave) = match open_pty() {
@@ -503,7 +515,7 @@ async fn exec_tty(
     command
         .env("DELONIX_ROOT", &base)
         .env("DELONIX_INTERNAL", "1")
-        .args(subprocess_args(attach, &cmd, &name, true));
+        .args(subprocess_args(attach, with_stdin, &cmd, &name, true));
     let child =
         pty_stdio(&slave).and_then(|(i, o, e)| command.stdin(i).stdout(o).stderr(e).spawn());
     // The child holds its own duplicates of the slave; ours is not needed any more
@@ -628,13 +640,14 @@ async fn exec_pipes(
     base: PathBuf,
     name: String,
     cmd: Vec<String>,
+    with_stdin: bool,
     attach: bool,
 ) {
     let mut command = std::process::Command::new(delonix_bin());
     command
         .env("DELONIX_ROOT", &base)
         .env("DELONIX_INTERNAL", "1")
-        .args(subprocess_args(attach, &cmd, &name, false))
+        .args(subprocess_args(attach, with_stdin, &cmd, &name, false))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

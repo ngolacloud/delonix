@@ -609,6 +609,9 @@ pub fn build_record(o: &RunOpts, r: ResolvedRun) -> Result<Container> {
     c.host_ipc = o.host_ipc;
     c.uts_host = o.uts_host;
     c.log_cri = o.log_cri;
+    c.attach = o.attach;
+    c.attach_stdin = o.attach_stdin;
+    c.attach_stdin_once = o.attach_stdin_once;
 
     // ---- fs & limits ----
     // PERSISTED: `/etc/hosts` is rewritten from scratch on every start, so without
