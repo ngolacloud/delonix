@@ -62,6 +62,10 @@ pub fn run_spec<'h>(
         // Only `oci-runtime start` (runc model) sets these — see oci_runtime.rs.
         oci_stdout: None,
         oci_stderr: None,
+        attach: c.attach.then_some(crate::attach::AttachSpec {
+            stdin: c.attach_stdin,
+            stdin_once: c.attach_stdin_once,
+        }),
     }
 }
 
