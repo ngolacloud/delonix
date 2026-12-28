@@ -21,6 +21,12 @@ file is the categorized summary.
   with `--peer`, a different one on each node. An existing overlay keeps working,
   and `network reload` warns that it has no range.
 
+### Added
+
+- **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
+  counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
+  reports the memory its guest uses once it has been started again after the upgrade.
+
 ### Fixed
 
 - **The kubelet of a rootless kind node can read its image filesystem.** With the

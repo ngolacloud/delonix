@@ -21,10 +21,10 @@ mod common;
 use delonix_node_api::proto::v1::virtual_machine_service_client::VirtualMachineServiceClient;
 use delonix_node_api::proto::v1::{
     CreateSnapshotRequest, CreateVirtualMachineRequest, DeleteSnapshotRequest,
-    DeleteVirtualMachineRequest, GetVirtualMachineRequest, ListSnapshotsRequest,
-    ListVirtualMachinesRequest, PauseVirtualMachineRequest, RestoreSnapshotRequest,
-    ResumeVirtualMachineRequest, StartVirtualMachineRequest, StopVirtualMachineRequest,
-    UpdateVirtualMachineRequest, VirtualMachineSpec,
+    DeleteVirtualMachineRequest, GetVirtualMachineRequest, GetVirtualMachineStatsRequest,
+    ListSnapshotsRequest, ListVirtualMachinesRequest, PauseVirtualMachineRequest,
+    RestoreSnapshotRequest, ResumeVirtualMachineRequest, StartVirtualMachineRequest,
+    StopVirtualMachineRequest, UpdateVirtualMachineRequest, VirtualMachineSpec,
 };
 
 /// A SHORT socket path, same reasoning as `grpc_list_providers.rs`'s.
@@ -165,6 +165,20 @@ async fn virtual_machine_service_answers_over_grpc_without_touching_any_state() 
         .await
         .expect_err("no such virtual machine");
     assert_eq!(gone.code(), tonic::Code::NotFound);
+
+    for (name, code) in [
+        (NOWHERE, tonic::Code::NotFound),
+        ("../etc", tonic::Code::InvalidArgument),
+    ] {
+        let refused = vms
+            .get_virtual_machine_stats(GetVirtualMachineStatsRequest {
+                name: name.into(),
+                ..Default::default()
+            })
+            .await
+            .expect_err("no sample to give");
+        assert_eq!(refused.code(), code, "{name}");
+    }
 
     // Pause/resume: synchronous (answer `VirtualMachine`, not `Operation`) —
     // still NotFound for a name that does not exist, never a default value.
@@ -323,6 +337,11 @@ async fn virtual_machine_service_routes_resolve_over_rest() {
             "PATCH",
             format!("/v1/namespaces/default/virtualmachines/{NOWHERE}"),
             r#"{"spec":{"vcpus":2,"memory_bytes":"1073741824"},"update_mask":"spec.vcpus,spec.memoryBytes","allow_restart":true}"#,
+        ),
+        (
+            "GET",
+            format!("/v1/namespaces/default/virtualmachines/{NOWHERE}/stats"),
+            "",
         ),
         (
             "GET",

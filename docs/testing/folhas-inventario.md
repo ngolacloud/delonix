@@ -37,12 +37,12 @@
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
 | cli | **403** | 346 | 51 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
-| node-api | **73** | 18 | 31 | 24 | 0 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
+| node-api | **74** | 18 | 31 | 25 | 0 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **18** | 0 | 5 | 13 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
 | kinds | **185** | 40 | 100 | 8 | 33 | 4 | `kinds.rs` `FACTS` — 37 kinds × 5 verbs |
-| **total** | **745** | **429** | **196** | **69** | **41** | **10** | — |
+| **total** | **746** | **429** | **196** | **70** | **41** | **10** | — |
 
 <!-- folhas:counts:end -->
 
@@ -259,7 +259,7 @@ real run.
 Implemented but with the success path **untested in any layer** (they only
 go through `T2`, where every assertion is a `NOT_FOUND` refusal):
 `ResumeVirtualMachine`, `ListSnapshots`, `RestoreSnapshot`, `DeleteSnapshot`.
-And the **entire `VirtualMachineService`** (12 implemented RPCs) never enters
+And the **entire `VirtualMachineService`** (15 implemented RPCs) never enters
 the real battery.
 
 Partial (narrower class D): `CreateNetwork` refuses overlay topology;

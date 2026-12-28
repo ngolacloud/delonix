@@ -805,6 +805,18 @@ where
             }
         })
     }
+    /// The VM, and what its hypervisor has counted (see [`VmBackend::counters`]).
+    /// Nothing for one that is not up.
+    pub fn counters(&self, name: &str) -> Result<(Vm, crate::vm_backend::VmCounters)> {
+        let vm = self.status(name)?;
+        let counters = if matches!(vm.status, Status::Running | Status::Paused) {
+            self.backends.for_vm(&vm)?.counters(&self.vmdir(), &vm)
+        } else {
+            Default::default()
+        };
+        Ok((vm, counters))
+    }
+
     /// Where the serial console of a RUNNING VM is (see [`VmBackend::console`]).
     pub fn console(&self, name: &str) -> Result<crate::vm_backend::ConsoleEndpoint> {
         let vm = self.status(name)?;
