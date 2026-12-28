@@ -2811,6 +2811,9 @@ fn run_opts_from_args(args: RunArgs, no_start: bool) -> Result<RunOpts> {
         log_driver,
         log_file,
         log_cri,
+        attach: false,
+        attach_stdin: false,
+        attach_stdin_once: false,
     })
 }
 

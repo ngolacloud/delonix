@@ -9308,7 +9308,8 @@ fn spawn(
     let foreground_capture = !detach && !console && spec.log_path.is_some();
     let (log_pipe, log_err_pipe) = open_log_pipes(
         (detach || foreground_capture) && !console && spec.log_path.is_some(),
-        spec.log_cri || foreground_capture,
+        // An attached client gets the two streams apart, whatever the file does.
+        spec.log_cri || foreground_capture || spec.attach.is_some(),
     );
     // OCI inherited-fd stdio (`oci-runtime` start): open the `stdout-<uuid>`/
     // `stderr-<uuid>` files `create` resolved and hand their WRITE fds to the

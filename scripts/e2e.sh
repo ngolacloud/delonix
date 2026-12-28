@@ -8283,6 +8283,24 @@ JSON
       "printf '%s' '$CRIRES_OUT3B' | grep -q 'invalid page size'"
     [ -n "$CID3b" ] && crictl --runtime-endpoint "unix://$CRISOCK3" rm -f "$CID3b" >/dev/null 2>&1
     [ -n "$POD3b" ] && crictl --runtime-endpoint "unix://$CRISOCK3" rmp -f "$POD3b" >/dev/null 2>&1
+
+    # `kubectl attach -i`. The full critest does NOT settle this: its attach
+    # spec returns before its 60 s assertion expires, so the suite passed 103/103
+    # on an engine that dropped stdin (2026-12-28). Judged by the exact bytes: a
+    # last line with no newline only a LIVE stream delivers, and the log file
+    # would add a timestamp and a stream tag to each line. `stdin_once` is what
+    # makes the shell end when the client's stdin does.
+    CRIATT="$OUT/ctr-att.json"
+    printf '{"metadata":{"name":"att","attempt":0},"image":{"image":"%s"},"command":["sh"],"stdin":true,"stdin_once":true,"linux":{}}\n' "$IMG" >"$CRIATT"
+    POD3c="$($C3 runp "$CRIRES_POD" 2>/dev/null)"
+    CID3c="$($C3 create "$POD3c" "$CRIATT" "$CRIRES_POD" 2>/dev/null)"
+    check "CRI: attach -i entrega o stdin, devolve a saída em directo, e o fim do stdin acaba o contentor" ok bash -c "
+      $C3 start '$CID3c' >/dev/null || exit 1
+      out=\$(printf 'echo um; echo dois >&2; printf sem-fim-de-linha' | timeout 60 $C3 attach -i '$CID3c' 2>'$OUT/att.err'); rc=\$?
+      [ \"\$out\" = \"\$(printf 'um\nsem-fim-de-linha')\" ] && grep -qx dois '$OUT/att.err' && [ \$rc = 0 ] && exit 0
+      echo \"rc=\$rc stdout=[\$out] stderr=[\$(cat '$OUT/att.err')]\"; exit 1"
+    [ -n "$CID3c" ] && $C3 rm -f "$CID3c" >/dev/null 2>&1
+    [ -n "$POD3c" ] && $C3 rmp -f "$POD3c" >/dev/null 2>&1
   fi
   [ -n "${CRIPID3:-}" ] && kill "$CRIPID3" 2>/dev/null
   for i in $(seq 1 40); do kill -0 "${CRIPID3:-0}" 2>/dev/null || break; sleep 0.2; done
