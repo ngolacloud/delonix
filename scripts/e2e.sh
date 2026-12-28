@@ -1283,11 +1283,13 @@ if mkdir -p "$SPD" 2>/dev/null; then
   mkdir -p "$SPD/spalheio-$PFX"; echo dados >"$SPD/spalheio-$PFX/keep"
   check "um directório com dados e sem a marca do motor nunca é adoptado pelo nome (5), e fica intacto" ok bash -c \
     "$sp_fns; sp volume create 'spalheio-$PFX' --pool 'media-$PFX' --size 16M >/dev/null 2>&1; rc=\$?; [[ \$rc == 5 ]] && [[ \$(cat '$SPD/spalheio-$PFX/keep') == dados ]]"
-  check "delete storagepools com volumes lá dentro recusa (5) e nomeia-os" ok bash -c \
-    "$sp_fns; out=\$(sp delete storagepools 'media-$PFX' 2>&1); rc=\$?; [[ \$rc == 5 ]] && grep -q 'spv-$PFX' <<<\"\$out\""
+  # ADR-0123 D5: the record is only a policy, so deleting it no longer refuses.
+  # What must hold is that the volume and its data are still there.
+  check "delete storagepools com volumes lá dentro deixa o volume e os dados, e o pool volta a entrar em uso" ok bash -c \
+    "$sp_fns; echo dado >'$SPD/spv-$PFX/_data/f' && sp delete storagepools 'media-$PFX' >/dev/null 2>&1 && [[ \$(cat '$SPD/spv-$PFX/_data/f') == dado ]] && sp volume inspect 'spv-$PFX' >/dev/null && sp stack apply -f '$SPW/pool.yaml' >/dev/null 2>&1"
   check "volume rm liberta o volume do pool; delete deixa de usar o pool e o directório do pool fica" ok bash -c \
     "$sp_fns; sp volume rm 'spv-$PFX' >/dev/null 2>&1 && [[ ! -e '$SPD/spv-$PFX' ]] && sp delete storagepools 'media-$PFX' >/dev/null 2>&1 && [[ -d '$SPD' && -f '$SPD/spalheio-$PFX/keep' ]]"
-  printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: StoragePool\nmetadata: { name: media-%s }\nspec: {}\n---\napiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: spm-%s }\nspec: { pool: media-%s, size: 32M }\n' "$PFX" "$PFX" "$PFX" >"$SPW/stack.yaml"
+  printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: StoragePool\nmetadata: { name: media-%s }\nspec: {}\n---\napiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: spm-%s }\nspec: { pool: media-%s, size: 32M, reclaimPolicy: Delete }\n' "$PFX" "$PFX" "$PFX" >"$SPW/stack.yaml"
   check "por manifesto: pool e volume aplicam, o plano não vê deriva, e o destroy leva o volume, deixa de usar o pool e deixa o directório do pool" ok bash -c \
     "$sp_fns; sp stack apply -f '$SPW/stack.yaml' >/dev/null 2>&1 && [[ -d '$SPD/spm-$PFX/_data' ]] && sp stack plan -f '$SPW/stack.yaml' --detailed-exitcode >/dev/null 2>&1 && sp stack destroy -f '$SPW/stack.yaml' >/dev/null 2>&1 && [[ ! -e '$SPD/spm-$PFX' && -d '$SPD' ]] && sp get storagepools | grep 'media-$PFX ' | grep -qw no"
   rm -rf "$SPD"
@@ -1487,6 +1489,7 @@ metadata:
 spec:
   share:
     storageRef: $SHPAI
+  reclaimPolicy: Delete
   quota: 5G
   alertPct: 80
 ---
@@ -1498,6 +1501,7 @@ metadata:
 spec:
   share:
     from: $SHPAI
+  reclaimPolicy: Delete
   quota: 2G
 YAML
 # As duas escritas do PAI no mesmo ficheiro, de propósito: saiu o Kind, não o
@@ -3139,7 +3143,7 @@ apiVersion: delonix.io/v1
 kind: Volume
 metadata:
   name: sv-$PFX
-spec: {}
+spec: { reclaimPolicy: Delete }
 ---
 apiVersion: delonix.io/v1
 kind: Network
@@ -3221,6 +3225,16 @@ check "stack destroy" ok "$BIN" stack destroy -f "$WORK/delonix-manifest.yaml"
 # mesma (parte do ficheiro, não de um registo), mas os recursos já não existem.
 check "volume describe depois do destroy recusa" 4 "$BIN" volume describe "sv-$PFX"
 "$BIN" volume rm "sv-$PFX" >/dev/null 2>&1
+# The other half (ADR-0123 D4): a volume that names no `reclaimPolicy` is
+# `Retain`, so the destroy leaves it with its data and says so.
+printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: svr-%s }\nspec: {}\n' "$PFX" >"$WORK/retain.yaml"
+check "stack destroy: um volume sem reclaimPolicy fica, com os dados, e o destroy di-lo" ok bash -c "
+  '$BIN' stack apply -f '$WORK/retain.yaml' --name 'svr-$PFX' >/dev/null 2>&1 || { echo 'o apply falhou'; exit 1; }
+  d=\$('$BIN' volume inspect 'svr-$PFX' | awk '/mountpoint:/{print \$2}'); echo dado >\"\$d/f\" || exit 1
+  out=\$('$BIN' stack destroy -f '$WORK/retain.yaml' --name 'svr-$PFX' 2>&1) || { echo \"\$out\"; exit 1; }
+  grep -q 'Retain' <<<\"\$out\" || { echo \"o destroy não disse que o deixou: \$out\"; exit 1; }
+  '$BIN' volume inspect 'svr-$PFX' >/dev/null && [[ \$(cat \"\$d/f\") == dado ]]"
+"$BIN" volume rm "svr-$PFX" >/dev/null 2>&1
 e2e_net_rm "sn-$PFX"
 
 # ---------------------------------------------------------------------------
@@ -4139,7 +4153,7 @@ apiVersion: delonix.io/v1
 kind: Volume
 metadata:
   name: ov-$PFX
-spec: {}
+spec: { reclaimPolicy: Delete }
 YAML
 check "stack apply --name carimba a posse com esse nome" ok \
   "$BIN" stack apply -f "$OWORK/m.yaml" --name "own-$PFX"
@@ -4173,7 +4187,7 @@ cat >"$CFWORK/a.yaml" <<YAML
 apiVersion: delonix.io/v1
 kind: Volume
 metadata: { name: $CFV }
-spec: {}
+spec: { reclaimPolicy: Delete }
 ---
 apiVersion: networking.delonix.io/v1alpha1
 kind: Network
@@ -4185,8 +4199,8 @@ YAML
 # volume e não uma rede com a `subnet` mudada, e a primeira versão era a rede:
 # a subnet automática da `$CFN` deriva do nome, e numa corrida calhou em
 # 10.238.0.0/16 — por cima da subnet fixa, e o apply da stk-b saiu DX-5303.
-printf 'apiVersion: delonix.io/v1\nkind: Volume\nmetadata: { name: %s }\nspec: {}\n' "$CFB" >"$CFWORK/b.yaml"
-printf 'apiVersion: delonix.io/v1\nkind: Volume\nmetadata: { name: %s }\nspec: { mountOptions: noatime }\n' "$CFB" \
+printf 'apiVersion: delonix.io/v1\nkind: Volume\nmetadata: { name: %s }\nspec: { reclaimPolicy: Delete }\n' "$CFB" >"$CFWORK/b.yaml"
+printf 'apiVersion: delonix.io/v1\nkind: Volume\nmetadata: { name: %s }\nspec: { mountOptions: noatime, reclaimPolicy: Delete }\n' "$CFB" \
   >"$CFWORK/b2.yaml"
 { cat "$CFWORK/b2.yaml"; printf -- '---\napiVersion: delonix.io/v1\nkind: Volume\nmetadata: { name: %s }\nspec: {}\n' "$CFV"; } \
   >"$CFWORK/misto.yaml"
@@ -4328,7 +4342,7 @@ apiVersion: delonix.io/v1
 kind: Volume
 metadata:
   name: hv2-$PFX
-spec: {}
+spec: { reclaimPolicy: Delete }
 YAML
 check "um segundo apply, com um recurso novo e um campo mudado" ok \
   "$BIN" stack apply -f "$HWORK/hist.yaml"
@@ -9613,10 +9627,10 @@ section "app deploy: o que se pode afirmar SEM cluster"
 # sobre um caminho que ninguém escreveu.
 ADEP="$TMP/appdeploy-$PFX"
 mkdir -p "$ADEP/vazio"
-check "app deploy: um directório sem deploy/helm/ é recusado PELO NOME" ok bash -c "
+check "app deploy: um directório sem stack.yaml é recusado PELO NOME" ok bash -c "
   out=\$('$BIN' app deploy --dry-run -d '$ADEP/vazio' 2>&1); rc=\$?
   [ \$rc -ne 0 ] || { echo 'aceitou um projecto sem chart'; exit 1; }
-  grep -q 'deploy/helm/' <<<\"\$out\" || { echo 'falhou sem nomear o que falta'; printf '%s\\n' \"\$out\"; exit 1; }"
+  grep -q 'stack.yaml' <<<\"\$out\" || { echo 'falhou sem nomear o que falta'; printf '%s\\n' \"\$out\"; exit 1; }"
 if "$BIN" init -t django --name adep-$PFX "$ADEP/proj" >/dev/null 2>&1; then
   check "init -t django: gera o chart Helm em deploy/helm/<nome>" ok \
     test -f "$ADEP/proj/deploy/helm/adep-$PFX/Chart.yaml"
@@ -11106,7 +11120,7 @@ check "stack prune: sem o manifesto, RECUSA — não varre a stack às cegas" ok
 # it, with rc=0 (2026-12-02 production review, H12). The stack's own
 # containers go first (teardown order), so what still mounts the volume at
 # that point is a foreigner — and the destroy has to stop and name it.
-printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: tdv-%s }\nspec: {}\n' "$PFX" >"$OUT/teardown-vol-$PFX.yaml"
+printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: tdv-%s }\nspec: { reclaimPolicy: Delete }\n' "$PFX" >"$OUT/teardown-vol-$PFX.yaml"
 check "stack destroy: um volume que um container DE FORA monta fica, e o destroy diz quem" ok bash -c "
   '$BIN' stack apply -f '$OUT/teardown-vol-$PFX.yaml' >/dev/null 2>&1 || { echo 'o apply do volume falhou'; exit 1; }
   '$BIN' container run -d --name tdc-$PFX --net none -v tdv-$PFX:/d '$IMG' sh -c 'echo dado > /d/f; sleep 300' >/dev/null 2>&1 || { echo 'não consegui criar o container de fora'; exit 1; }
