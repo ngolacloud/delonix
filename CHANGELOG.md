@@ -29,6 +29,11 @@ file is the categorized summary.
 
 ### Fixed
 
+- **A container that just exited no longer reads as crashed for a moment.** Its
+  process was collected before its exit code was recorded, and a read in between
+  answered exit 137 for a container that had exited 0. A kubelet polling then saw
+  a failure that did not happen.
+
 - **The kubelet of a rootless kind node can read its image filesystem.** With the
   `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
   the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
