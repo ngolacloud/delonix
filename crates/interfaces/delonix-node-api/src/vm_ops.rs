@@ -42,6 +42,7 @@ use crate::proto::v1::{
     VirtualMachine, VirtualMachineSpec,
 };
 use crate::vm_lock::{turn, Request, Turn};
+use crate::vms::{find, reference};
 use delonix_compute::vm_backend::{UserData, VmConfig};
 
 /// `wait_until_reachable`'s budget. The contract has no per-request timeout
@@ -61,6 +62,17 @@ pub(crate) fn target_href(namespace: &str, name: &str) -> String {
         namespace
     };
     format!("/v1/namespaces/{ns}/virtualmachines/{name}")
+}
+
+/// [`operations::fingerprint_of`] a request whose name is its whole content: the
+/// operation's target does not say the namespace, so this does.
+fn named_fingerprint(namespace: &str) -> String {
+    let ns = if namespace.is_empty() {
+        "default"
+    } else {
+        namespace
+    };
+    operations::fingerprint_of(&[("namespace", ns)])
 }
 
 fn restart_policy_of(mode: i32) -> Result<Option<String>, Status> {
@@ -432,7 +444,14 @@ pub fn create_in(
             req.name
         )));
     }
+    if !delonix_compute::vm::valid_vm_namespace(&req.namespace) {
+        return Err(Status::invalid_argument(format!(
+            "CreateVirtualMachine: '{}' is not a valid namespace",
+            req.namespace
+        )));
+    }
     let namespace = namespace_of(&req.namespace);
+    let vm_ref = reference(&req.namespace, &req.name);
     let spec = req.spec.clone().unwrap_or_default();
     let cfg = config_from_spec(root, vms, net, &req.name, namespace, &spec)?;
     // The node's runtime policy, the SAME gate the CLI `vm create` runs and on
@@ -465,7 +484,7 @@ pub fn create_in(
         Turn::Mine(lock) => lock,
         Turn::Answered(found) => return Ok(operations::message(&found)),
     };
-    if vms.exists(&req.name) {
+    if vms.exists(&vm_ref) {
         return Err(Status::already_exists(format!(
             "virtual machine '{}' already exists",
             req.name
@@ -480,15 +499,14 @@ pub fn create_in(
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
     };
-    let name = req.name.clone();
     let labels = req.labels.clone();
     let annotations = req.annotations.clone();
     let wait = req.wait_until_reachable;
     let outcome = vms
         .create(&cfg)
         .and_then(|()| {
-            stamp_metadata(store, &name, &labels, &annotations).inspect_err(|_| {
-                let _ = vms.destroy(&name, true, true);
+            stamp_metadata(store, &vm_ref, &labels, &annotations).inspect_err(|_| {
+                let _ = vms.destroy(&vm_ref, true, true);
             })
         })
         .and_then(|()| {
@@ -496,7 +514,7 @@ pub fn create_in(
             // lock through it would refuse a stop of a guest that will not boot.
             drop(lock);
             if wait {
-                wait_until_reachable(vms, net, &name)
+                wait_until_reachable(vms, net, &vm_ref)
             } else {
                 Ok(())
             }
@@ -526,23 +544,12 @@ pub fn delete_with_fn(
     work: DeleteWork<'_>,
 ) -> Result<Operation, Status> {
     let target = format!("VirtualMachine/{}", req.name);
-    if let Some(found) = operations::replay(root, "delete", &target, &req.request_id, "")? {
+    let fp = named_fingerprint(&req.namespace);
+    if let Some(found) = operations::replay(root, "delete", &target, &req.request_id, &fp)? {
         return Ok(operations::message(&found));
     }
-    let missing = || {
-        Status::not_found(format!(
-            "virtual machine '{}' in namespace '{}'",
-            req.name,
-            if req.namespace.is_empty() {
-                "default"
-            } else {
-                &req.namespace
-            }
-        ))
-    };
-    if req.name.is_empty() || !vms.exists(&req.name) {
-        return Err(missing());
-    }
+    let load = || find(vms, root, &req.namespace, &req.name);
+    load()?;
     let _lock = match turn(
         root,
         &req.namespace,
@@ -551,21 +558,13 @@ pub fn delete_with_fn(
             verb: "delete",
             target: &target,
             request_id: &req.request_id,
-            fingerprint: "",
+            fingerprint: &fp,
         },
     )? {
         Turn::Mine(lock) => lock,
         Turn::Answered(found) => return Ok(operations::message(&found)),
     };
-    let vm = vms.status(&req.name).map_err(|e| status_of(&e))?;
-    let wanted = if req.namespace.is_empty() {
-        "default"
-    } else {
-        &req.namespace
-    };
-    if vm.namespace != wanted {
-        return Err(missing());
-    }
+    let vm = load()?;
     if !req.etag.is_empty() {
         let current = crate::vms::message(vms, &vm)
             .meta
@@ -578,41 +577,17 @@ pub fn delete_with_fn(
             )));
         }
     }
-    let rec = match operations::begin(root, "delete", &target, &req.request_id, "")? {
+    let rec = match operations::begin(root, "delete", &target, &req.request_id, &fp)? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
     };
-    let outcome = work(&req.name, req.force).map(|()| String::new());
+    let outcome = work(&reference(&req.namespace, &req.name), req.force).map(|()| String::new());
     Ok(operations::message(&operations::finish(
         root, rec, outcome,
     )?))
 }
 
 type SimpleWork<'a> = &'a dyn Fn(&str) -> delonix_model::Result<()>;
-
-fn missing_vm(
-    vms: &dyn crate::vms::VmPort,
-    name: &str,
-    namespace: &str,
-) -> Result<delonix_compute::Vm, Status> {
-    let wanted = if namespace.is_empty() {
-        "default"
-    } else {
-        namespace
-    };
-    let missing = || Status::not_found(format!("virtual machine '{name}' in namespace '{wanted}'"));
-    let vm = vms.status(name).map_err(|e| {
-        if e.is_not_found() {
-            missing()
-        } else {
-            status_of(&e)
-        }
-    })?;
-    if vm.namespace != wanted {
-        return Err(missing());
-    }
-    Ok(vm)
-}
 
 /// A verb common to `Start`/`Stop`: validate the VM exists and is in the
 /// requested namespace, then run the SAME idempotent-operation machinery
@@ -629,10 +604,11 @@ fn verb_in(
     work: SimpleWork<'_>,
 ) -> Result<Operation, Status> {
     let target = format!("VirtualMachine/{name}");
-    if let Some(found) = operations::replay(root, verb, &target, request_id, "")? {
+    let fp = named_fingerprint(namespace);
+    if let Some(found) = operations::replay(root, verb, &target, request_id, &fp)? {
         return Ok(operations::message(&found));
     }
-    missing_vm(vms, name, namespace)?;
+    find(vms, root, namespace, name)?;
     let _lock = match turn(
         root,
         namespace,
@@ -641,17 +617,17 @@ fn verb_in(
             verb,
             target: &target,
             request_id,
-            fingerprint: "",
+            fingerprint: &fp,
         },
     )? {
         Turn::Mine(lock) => lock,
         Turn::Answered(found) => return Ok(operations::message(&found)),
     };
-    let rec = match operations::begin(root, verb, &target, request_id, "")? {
+    let rec = match operations::begin(root, verb, &target, request_id, &fp)? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
     };
-    let outcome = work(name).map(|()| target_href(namespace, name));
+    let outcome = work(&reference(namespace, name)).map(|()| target_href(namespace, name));
     Ok(operations::message(&operations::finish(
         root, rec, outcome,
     )?))
@@ -701,10 +677,11 @@ pub fn pause_in(
     vms: &dyn crate::vms::VmPort,
     req: &PauseVirtualMachineRequest,
 ) -> Result<VirtualMachine, Status> {
-    missing_vm(vms, &req.name, &req.namespace)?;
+    find(vms, root, &req.namespace, &req.name)?;
+    let vm_ref = reference(&req.namespace, &req.name);
     let _lock = crate::vm_lock::acquire(root, &req.namespace, &req.name)?;
-    vms.pause(&req.name).map_err(|e| status_of(&e))?;
-    let vm = vms.status(&req.name).map_err(|e| status_of(&e))?;
+    vms.pause(&vm_ref).map_err(|e| status_of(&e))?;
+    let vm = vms.status(&vm_ref).map_err(|e| status_of(&e))?;
     Ok(crate::vms::message(vms, &vm))
 }
 
@@ -713,10 +690,11 @@ pub fn resume_in(
     vms: &dyn crate::vms::VmPort,
     req: &ResumeVirtualMachineRequest,
 ) -> Result<VirtualMachine, Status> {
-    missing_vm(vms, &req.name, &req.namespace)?;
+    find(vms, root, &req.namespace, &req.name)?;
+    let vm_ref = reference(&req.namespace, &req.name);
     let _lock = crate::vm_lock::acquire(root, &req.namespace, &req.name)?;
-    vms.unpause(&req.name).map_err(|e| status_of(&e))?;
-    let vm = vms.status(&req.name).map_err(|e| status_of(&e))?;
+    vms.unpause(&vm_ref).map_err(|e| status_of(&e))?;
+    let vm = vms.status(&vm_ref).map_err(|e| status_of(&e))?;
     Ok(crate::vms::message(vms, &vm))
 }
 
@@ -725,13 +703,13 @@ pub fn resume_in(
 /// are left at their zero value rather than guessed. Read, not a mutation:
 /// no operation is written.
 pub fn list_snapshots_in(
+    root: &Path,
     vms: &dyn crate::vms::VmPort,
     req: &ListSnapshotsRequest,
 ) -> Result<ListSnapshotsResponse, Status> {
-    missing_vm(vms, &req.virtual_machine, &req.namespace)?;
-    let names = vms
-        .snapshots(&req.virtual_machine)
-        .map_err(|e| status_of(&e))?;
+    find(vms, root, &req.namespace, &req.virtual_machine)?;
+    let vm_ref = reference(&req.namespace, &req.virtual_machine);
+    let names = vms.snapshots(&vm_ref).map_err(|e| status_of(&e))?;
     Ok(ListSnapshotsResponse {
         snapshots: names
             .into_iter()
@@ -760,10 +738,12 @@ pub fn create_snapshot_in(
         ));
     }
     let target = snapshot_target(&req.virtual_machine, &req.snapshot);
-    if let Some(found) = operations::replay(root, "create", &target, &req.request_id, "")? {
+    let fp = named_fingerprint(&req.namespace);
+    if let Some(found) = operations::replay(root, "create", &target, &req.request_id, &fp)? {
         return Ok(operations::message(&found));
     }
-    missing_vm(vms, &req.virtual_machine, &req.namespace)?;
+    find(vms, root, &req.namespace, &req.virtual_machine)?;
+    let vm_ref = reference(&req.namespace, &req.virtual_machine);
     let _lock = match turn(
         root,
         &req.namespace,
@@ -772,19 +752,17 @@ pub fn create_snapshot_in(
             verb: "create",
             target: &target,
             request_id: &req.request_id,
-            fingerprint: "",
+            fingerprint: &fp,
         },
     )? {
         Turn::Mine(lock) => lock,
         Turn::Answered(found) => return Ok(operations::message(&found)),
     };
-    let rec = match operations::begin(root, "create", &target, &req.request_id, "")? {
+    let rec = match operations::begin(root, "create", &target, &req.request_id, &fp)? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
     };
-    let outcome = vms
-        .snapshot(&req.virtual_machine, &req.snapshot)
-        .map(|()| String::new());
+    let outcome = vms.snapshot(&vm_ref, &req.snapshot).map(|()| String::new());
     Ok(operations::message(&operations::finish(
         root, rec, outcome,
     )?))
@@ -797,10 +775,12 @@ pub fn restore_snapshot_in(
     req: &RestoreSnapshotRequest,
 ) -> Result<Operation, Status> {
     let target = snapshot_target(&req.virtual_machine, &req.snapshot);
-    if let Some(found) = operations::replay(root, "restore", &target, &req.request_id, "")? {
+    let fp = named_fingerprint(&req.namespace);
+    if let Some(found) = operations::replay(root, "restore", &target, &req.request_id, &fp)? {
         return Ok(operations::message(&found));
     }
-    missing_vm(vms, &req.virtual_machine, &req.namespace)?;
+    find(vms, root, &req.namespace, &req.virtual_machine)?;
+    let vm_ref = reference(&req.namespace, &req.virtual_machine);
     let _lock = match turn(
         root,
         &req.namespace,
@@ -809,18 +789,18 @@ pub fn restore_snapshot_in(
             verb: "restore",
             target: &target,
             request_id: &req.request_id,
-            fingerprint: "",
+            fingerprint: &fp,
         },
     )? {
         Turn::Mine(lock) => lock,
         Turn::Answered(found) => return Ok(operations::message(&found)),
     };
-    let rec = match operations::begin(root, "restore", &target, &req.request_id, "")? {
+    let rec = match operations::begin(root, "restore", &target, &req.request_id, &fp)? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
     };
     let outcome = vms
-        .restore(&req.virtual_machine, &req.snapshot)
+        .restore(&vm_ref, &req.snapshot)
         .map(|()| target_href(&req.namespace, &req.virtual_machine));
     Ok(operations::message(&operations::finish(
         root, rec, outcome,
@@ -834,10 +814,12 @@ pub fn delete_snapshot_in(
     req: &DeleteSnapshotRequest,
 ) -> Result<Operation, Status> {
     let target = snapshot_target(&req.virtual_machine, &req.snapshot);
-    if let Some(found) = operations::replay(root, "delete", &target, &req.request_id, "")? {
+    let fp = named_fingerprint(&req.namespace);
+    if let Some(found) = operations::replay(root, "delete", &target, &req.request_id, &fp)? {
         return Ok(operations::message(&found));
     }
-    missing_vm(vms, &req.virtual_machine, &req.namespace)?;
+    find(vms, root, &req.namespace, &req.virtual_machine)?;
+    let vm_ref = reference(&req.namespace, &req.virtual_machine);
     let _lock = match turn(
         root,
         &req.namespace,
@@ -846,18 +828,18 @@ pub fn delete_snapshot_in(
             verb: "delete",
             target: &target,
             request_id: &req.request_id,
-            fingerprint: "",
+            fingerprint: &fp,
         },
     )? {
         Turn::Mine(lock) => lock,
         Turn::Answered(found) => return Ok(operations::message(&found)),
     };
-    let rec = match operations::begin(root, "delete", &target, &req.request_id, "")? {
+    let rec = match operations::begin(root, "delete", &target, &req.request_id, &fp)? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
     };
     let outcome = vms
-        .delete_snapshot(&req.virtual_machine, &req.snapshot)
+        .delete_snapshot(&vm_ref, &req.snapshot)
         .map(|()| String::new());
     Ok(operations::message(&operations::finish(
         root, rec, outcome,
@@ -1208,6 +1190,7 @@ mod tests {
         assert_eq!(target.href, "/v1/namespaces/default/virtualmachines/web-1");
 
         let vm = crate::vms::get_in(
+            dir.path(),
             &crate::vms::LocalVmReads(dir.path().to_path_buf()),
             &crate::proto::v1::GetVirtualMachineRequest {
                 name: "web-1".into(),

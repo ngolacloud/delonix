@@ -1054,9 +1054,11 @@ impl VirtualMachineService for NodeApi {
     ) -> Result<Response<VirtualMachine>, Status> {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
-        blocking("virtual machine", move || crate::vms::get_in(&*vms, &req))
-            .await?
-            .map(Response::new)
+        blocking("virtual machine", move || {
+            crate::vms::get_in(&node::state_root(), &*vms, &req)
+        })
+        .await?
+        .map(Response::new)
     }
 
     async fn list_virtual_machines(
@@ -1152,7 +1154,7 @@ impl VirtualMachineService for NodeApi {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
         blocking("virtual machine stats", move || {
-            crate::vm_stats::stats_in(&*vms, &req)
+            crate::vm_stats::stats_in(&node::state_root(), &*vms, &req)
         })
         .await?
         .map(Response::new)
@@ -1204,7 +1206,7 @@ impl VirtualMachineService for NodeApi {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
         blocking("virtual machine snapshots", move || {
-            crate::vm_ops::list_snapshots_in(&*vms, &req)
+            crate::vm_ops::list_snapshots_in(&node::state_root(), &*vms, &req)
         })
         .await?
         .map(Response::new)
@@ -2098,6 +2100,12 @@ pub fn engine_error(status: &Status) -> (delonix_model::Error, hyper::StatusCode
         tonic::Code::PermissionDenied => {
             (Error::PermissionDenied(msg), hyper::StatusCode::FORBIDDEN)
         }
+        // Nothing was done and the same request may be sent again: a VM another
+        // request is changing.
+        tonic::Code::Unavailable => (
+            Error::Unavailable(msg),
+            hyper::StatusCode::SERVICE_UNAVAILABLE,
+        ),
         _ => (
             Error::coded(
                 9005,

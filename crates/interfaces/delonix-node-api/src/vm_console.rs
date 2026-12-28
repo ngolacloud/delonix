@@ -106,20 +106,11 @@ fn open_of(first: Option<ConsoleRequest>) -> Result<ConsoleOpen, Status> {
 /// Where the console of `<namespace>/<name>` is, or the refusal (D5).
 fn locate(
     vms: &dyn crate::vms::VmPort,
+    root: &Path,
     namespace: &str,
     name: &str,
 ) -> Result<ConsoleEndpoint, Status> {
-    // Qualified: a VM's name is unique in its namespace, not on the node.
-    let vm_ref = format!("{namespace}/{name}");
-    let vm = vms.status(&vm_ref).map_err(|e| {
-        if e.is_not_found() {
-            Status::not_found(format!(
-                "virtual machine '{name}' in namespace '{namespace}'"
-            ))
-        } else {
-            crate::network_ops::status_of(&e)
-        }
-    })?;
+    let vm = crate::vms::find(vms, root, namespace, name)?;
     if vm.status != delonix_model::records::Status::Running {
         return Err(Status::failed_precondition(format!(
             "virtual machine '{name}' is not running ({}), so it has no console to attach to",
@@ -132,7 +123,8 @@ fn locate(
              interactive console to attach to"
         )));
     }
-    vms.console(&vm_ref)
+    // Qualified: a VM's name is unique in its namespace, not on the node.
+    vms.console(&format!("{namespace}/{name}"))
         .map_err(|e| crate::network_ops::status_of(&e))
 }
 
@@ -199,8 +191,9 @@ where
 
     // Located first, so a refusal never ends somebody else's session.
     let endpoint = {
-        let (vms, namespace, name) = (Arc::clone(&vms), namespace.clone(), name.clone());
-        blocking(move || locate(&*vms, &namespace, &name)).await??
+        let (vms, root) = (Arc::clone(&vms), root.clone());
+        let (namespace, name) = (namespace.clone(), name.clone());
+        blocking(move || locate(&*vms, &root, &namespace, &name)).await??
     };
     let session = claim(&root, &vm_ref, open.take_over).await?;
     let guest = blocking(move || attach(&endpoint)).await?.map_err(|e| {

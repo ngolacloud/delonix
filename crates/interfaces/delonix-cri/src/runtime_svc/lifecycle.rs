@@ -569,6 +569,12 @@ struct ContainerRec {
     /// log_path) — where the kubelet/crictl expect to read stdout/stderr (CRI format).
     #[serde(default)]
     log_path: String,
+    /// `ContainerConfig.stdin`: the container's stdin is open for `attach`.
+    #[serde(default)]
+    stdin: bool,
+    /// `ContainerConfig.stdin_once`: it ends with the first client's.
+    #[serde(default)]
+    stdin_once: bool,
     /// The pod's `linux.resources` — see [`apply_resources`].
     #[serde(default)]
     resources: CriResources,
@@ -737,6 +743,12 @@ pub fn sandbox_is_host_network(base: &Path, sandbox_id: &str) -> bool {
     read_rec::<SandboxRec>(&sb_dir(base), sandbox_id)
         .map(|r| r.host_network)
         .unwrap_or(false)
+}
+
+/// The container was created with an open stdin (`ContainerConfig.stdin`).
+/// Unknown/missing → `false`: the attach itself says what is wrong.
+pub fn takes_stdin(base: &Path, id: &str) -> bool {
+    read_rec::<ContainerRec>(&ct_dir(base), id).is_ok_and(|r| r.stdin)
 }
 
 /// ROOT + CNI: the sandbox's named netns path (`/run/netns/cri-<id>`) when it
@@ -2031,6 +2043,8 @@ pub fn create_container(
         started_at: 0,
         finished_at: 0,
         log_path: full_log_path,
+        stdin: cfg.stdin,
+        stdin_once: cfg.stdin_once,
         resources: CriResources::from_cri(cfg.linux.as_ref().and_then(|l| l.resources.as_ref())),
         labels: cfg.labels,
         annotations: cfg.annotations,
@@ -2324,6 +2338,9 @@ fn start_run_opts(
         o.log_file = Some(rec.log_path.clone());
         o.log_cri = true;
     }
+    o.attach = true;
+    o.attach_stdin = rec.stdin;
+    o.attach_stdin_once = rec.stdin_once;
     if let Some(sb) = sandbox {
         if sb.host_network || !sb.cni_netns.is_empty() {
             // hostNetwork is the host's network; a root CNI sandbox is entered by

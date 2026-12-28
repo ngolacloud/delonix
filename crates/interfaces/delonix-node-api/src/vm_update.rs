@@ -140,18 +140,7 @@ pub fn update_in(
 
     // Qualified: a VM's name is unique in its namespace, not on the node.
     let vm_ref = format!("{namespace}/{}", req.name);
-    let load = || {
-        vms.status(&vm_ref).map_err(|e| {
-            if e.is_not_found() {
-                Status::not_found(format!(
-                    "virtual machine '{}' in namespace '{namespace}'",
-                    req.name
-                ))
-            } else {
-                status_of(&e)
-            }
-        })
-    };
+    let load = || crate::vms::find(vms, root, namespace, &req.name);
     // Asked before the lock too, so a name that is not there leaves no file.
     load()?;
     // The same request may have run while this one waited: its own etag is then

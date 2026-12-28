@@ -13,6 +13,7 @@ use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::time::Duration;
 
 pub mod accelerator;
+pub mod attach;
 pub mod capabilities;
 pub mod cdi;
 mod error;
@@ -1374,20 +1375,26 @@ fn insecure_besteffort() -> bool {
     std::env::var_os("DELONIX_INSECURE_BESTEFFORT").is_some()
 }
 
-/// Detaches the terminal stdio in detached mode. `stdin` always goes to
+/// Detaches the terminal stdio in detached mode. `stdin` goes to `in_fd` (the
+/// read end of the attach endpoint's pipe) if given, otherwise to
 /// `/dev/null`; `stdout`/`stderr` go to `out_fd` (the write end of the *logging
 /// shim* pipe) if given, otherwise to `/dev/null`.
 ///
 /// Without this, whoever invoked `$(delonix run -d ...)` would block until the
 /// container closed its stdout — that is, until it terminated.
-fn detach_stdio(out_fd: Option<i32>, err_fd: Option<i32>) -> std::result::Result<(), String> {
+fn detach_stdio(
+    in_fd: Option<i32>,
+    out_fd: Option<i32>,
+    err_fd: Option<i32>,
+) -> std::result::Result<(), String> {
     // SAFETY: direct FFI; duplicates the standard descriptors. A failing `dup2`
     // is fail-closed: a container whose stdout did NOT land on the log pipe would
     // run detached with its output going nowhere (or to a stale fd) and no `logs`.
     unsafe {
         let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
-        if null >= 0 && libc::dup2(null, 0) < 0 {
-            return Err("dup2(/dev/null -> stdin) failed".into());
+        let input = in_fd.unwrap_or(null);
+        if input >= 0 && libc::dup2(input, 0) < 0 {
+            return Err("dup2(-> stdin) failed".into());
         }
         let out = out_fd.unwrap_or(null);
         // `err_fd` absent = the historical behaviour, both streams down the same
@@ -1496,6 +1503,7 @@ fn log_shim(
     tag: String,
     cri: bool,
     echo: bool,
+    mut hub: Option<attach::Hub>,
 ) -> ! {
     // journald/syslog driver: forwards each line to syslog (which journald
     // captures), instead of the file. `--log-driver journald|syslog`.
@@ -1576,6 +1584,9 @@ fn log_shim(
                 revents: 0,
             })
             .collect();
+        if let Some(h) = &hub {
+            fds.extend(h.pollfds());
+        }
         // SAFETY: `fds` is a valid array of `len` pollfd; -1 = block indefinitely.
         let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
         if n < 0 {
@@ -1587,7 +1598,7 @@ fn log_shim(
             break;
         }
         let mut closed: Vec<usize> = Vec::new();
-        for (i, pfd) in fds.iter().enumerate() {
+        for (i, pfd) in fds.iter().take(srcs.len()).enumerate() {
             if pfd.revents == 0 {
                 continue;
             }
@@ -1609,6 +1620,9 @@ fn log_shim(
             // exactly as it always did while the file is written alongside.
             if echo {
                 write_all_fd(if *name == "stderr" { 2 } else { 1 }, &buf[..got as usize]);
+            }
+            if let Some(h) = &mut hub {
+                h.output(if *name == "stderr" { 2 } else { 1 }, &buf[..got as usize]);
             }
             for &b in &buf[..got as usize] {
                 if !cri {
@@ -1633,6 +1647,10 @@ fn log_shim(
                 write_block!(&buf[..got as usize]);
             }
         }
+        // Before `srcs` changes: the hub's descriptors come after them.
+        if let Some(h) = &mut hub {
+            h.handle(&fds[srcs.len()..]);
+        }
         for i in closed.into_iter().rev() {
             // final line without `\n` (CRI mode) — emit it anyway as partial.
             let (fd, name, line) = &srcs[i];
@@ -1645,6 +1663,9 @@ fn log_shim(
             unsafe { libc::close(*fd) };
             srcs.remove(i);
         }
+    }
+    if let Some(h) = hub {
+        h.drain();
     }
     // SAFETY: exits without running destructors inherited from the parent process.
     unsafe { libc::_exit(0) }
@@ -5149,6 +5170,8 @@ struct IoSpec {
     /// Foreground run with `-i`: leave fd 0 as inherited. See
     /// [`RunSpec::stdin_open`].
     stdin_open: bool,
+    /// Detached: the read end that becomes fd 0. See [`RunSpec::attach`].
+    stdin_fd: Option<i32>,
     log_fd: Option<i32>,
     log_err_fd: Option<i32>,
     /// `(read, write)` of the userns handshake pipe: the child waits here for
@@ -5291,6 +5314,7 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
             IoSpec {
                 detach,
                 stdin_open,
+                stdin_fd,
                 log_fd,
                 log_err_fd,
                 sync,
@@ -5352,7 +5376,7 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
         }
     }
     if detach {
-        if let Err(e) = detach_stdio(log_fd, log_err_fd) {
+        if let Err(e) = detach_stdio(stdin_fd, log_fd, log_err_fd) {
             return setup_abort(&format!("failed to detach stdio: {e}"));
         }
     } else {
@@ -8596,6 +8620,9 @@ pub struct RunSpec<'a> {
     /// `None` keeps the historical detached-to-/dev/null (or log-pipe) path.
     pub oci_stdout: Option<String>,
     pub oci_stderr: Option<String>,
+    /// Serve the live attach endpoint for a detached start (see [`attach`]).
+    /// `None` for every start the CRI did not ask for: stdin is `/dev/null`.
+    pub attach: Option<attach::AttachSpec>,
 }
 
 /// Creates and starts a container (without its own network) — the Phase 1 signature.
@@ -9281,7 +9308,8 @@ fn spawn(
     let foreground_capture = !detach && !console && spec.log_path.is_some();
     let (log_pipe, log_err_pipe) = open_log_pipes(
         (detach || foreground_capture) && !console && spec.log_path.is_some(),
-        spec.log_cri || foreground_capture,
+        // An attached client gets the two streams apart, whatever the file does.
+        spec.log_cri || foreground_capture || spec.attach.is_some(),
     );
     // OCI inherited-fd stdio (`oci-runtime` start): open the `stdout-<uuid>`/
     // `stderr-<uuid>` files `create` resolved and hand their WRITE fds to the
@@ -9291,6 +9319,25 @@ fn spawn(
     let oci_out_fd = spec.oci_stdout.as_deref().and_then(open_oci_stdio);
     let oci_err_fd = spec.oci_stderr.as_deref().and_then(open_oci_stdio);
     let console_sock = if console { open_console_sock() } else { None };
+    // The attach endpoint belongs to the log shim, so it needs a log pipe to
+    // read; a console's stdin is its pty. Bound before the clone: a client may
+    // connect as soon as the start is reported.
+    let (attach_listener, attach_stdin) = match &spec.attach {
+        Some(a) if log_pipe.is_some() => {
+            let dir = store.base().join("containers").join(&container.id);
+            let l = attach::listen(&dir).map_err(|e| Error::Syscall {
+                context: "attach endpoint",
+                message: e.to_string(),
+            })?;
+            (Some(l), if a.stdin { open_pipe() } else { None })
+        }
+        _ => (None, None),
+    };
+    for fd in attach_stdin.into_iter().flat_map(|(r, w)| [r, w]) {
+        // SAFETY: our own descriptor, just created. The container keeps only the
+        // copy `dup2` puts on fd 0.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
 
     let (flags, userns) = clone_flags(spec);
     let pipes = open_start_pipes(userns)?;
@@ -9302,6 +9349,7 @@ fn spawn(
     let io = IoSpec {
         detach,
         stdin_open: spec.stdin_open,
+        stdin_fd: attach_stdin.map(|(r, _)| r),
         // OCI inherited-fd stdio wins over the log pipe: the container writes
         // STRAIGHT to the `create` files (runc model). Otherwise the write end
         // of the logging-shim pipe, as before.
@@ -9372,7 +9420,15 @@ fn spawn(
             // SAFETY: duplicating our own just-received master fd.
             let shim_src = unsafe { libc::dup(master) };
             if shim_src >= 0 {
-                start_log_shim(shim_src, log_pipe, log_err_pipe, spec, container, true);
+                start_log_shim(
+                    shim_src,
+                    log_pipe,
+                    log_err_pipe,
+                    spec,
+                    container,
+                    true,
+                    None,
+                );
                 tty_shim_echoes = true;
             }
         }
@@ -9386,10 +9442,18 @@ fn spawn(
                 spec,
                 container,
                 foreground_capture,
+                attach_listener.as_ref().map(|l| (l, attach_stdin)),
             );
         }
         None
     };
+    // The shim and the container hold their copies; a write end left here would
+    // keep the container's stdin from ever ending.
+    drop(attach_listener);
+    for fd in attach_stdin.into_iter().flat_map(|(r, w)| [r, w]) {
+        // SAFETY: our own copies, closed once and not used again.
+        unsafe { libc::close(fd) };
+    }
     // OCI inherited-fd stdio: no shim consumes these (they are files, not a
     // pipe), and the child already `dup2`'d them onto 1/2, so the parent closes
     // its own inherited copies here to avoid leaking a write handle to the
@@ -10318,6 +10382,7 @@ fn start_log_shim(
     spec: &RunSpec<'_>,
     container: &Container,
     echo: bool,
+    attach: Option<(&std::os::unix::net::UnixListener, PipePair)>,
 ) {
     let lp = spec.log_path.clone().unwrap_or_default();
     let driver = container.log_driver.clone().unwrap_or_default();
@@ -10352,6 +10417,12 @@ fn start_log_shim(
         let mut keep: Vec<u32> = vec![src as u32];
         if let Some((r, _)) = log_err_pipe {
             keep.push(r as u32);
+        }
+        if let Some((l, stdin)) = attach {
+            keep.push(l.as_raw_fd() as u32);
+            // The write end only: with the read one here too, a container that
+            // closed its stdin would never be noticed.
+            keep.extend(stdin.map(|(_, w)| w as u32));
         }
         keep.sort_unstable();
         // SAFETY: in the forked shim child, which never returns (it ends in `log_shim`,
@@ -10392,6 +10463,17 @@ fn start_log_shim(
                 }
             }
         }
+        let hub = attach.map(|(l, stdin)| {
+            // SAFETY: this process never returns and `spawn`'s owners of these
+            // descriptors never run here, so each has this one owner.
+            unsafe {
+                attach::Hub::new(
+                    FromRawFd::from_raw_fd(l.as_raw_fd()),
+                    stdin.map(|(_, w)| OwnedFd::from_raw_fd(w)),
+                    spec.attach.as_ref().is_some_and(|a| a.stdin_once),
+                )
+            }
+        });
         log_shim(
             src,
             log_err_pipe.map(|(r, _)| r),
@@ -10401,6 +10483,7 @@ fn start_log_shim(
             tag,
             spec.log_cri,
             echo,
+            hub,
         ); // does not return (the parent does not wait)
     }
     // The parent drops the ends: only the container (the source, via fd 1/2 or the pty
@@ -10646,7 +10729,8 @@ fn publish_or_discard(
 fn wait_foreground(store: &Store, container: &mut Container, pid: Pid) -> Result<Status> {
     let cgroup = live_cgroup(container);
     let oom_before = oom_kill_count(&cgroup);
-    let st = waitpid(pid, None).map_err(syserr("waitpid"))?;
+    // Not reaped until the record says how it ended: see `wait_exit`.
+    let st = wait_exit(pid)?;
     let status = wait_to_status(st);
     let oom = died_of_oom(&status, oom_before, oom_kill_count(&cgroup));
     // Under the lock, on the record as it is NOW — the supervisor's way. A
@@ -10663,6 +10747,7 @@ fn wait_foreground(store: &Store, container: &mut Container, pid: Pid) -> Result
         ours = record_exit(c, pid.as_raw(), starttime, &status, oom);
         ours
     });
+    let _ = waitpid(pid, None);
     // The name too comes from the record as it is now — see `wait_and_record`.
     if let Some(name) = current_name {
         container.name = name;
@@ -10779,6 +10864,27 @@ fn describes_incarnation(c: &Container, pid: i32, starttime: Option<u64>) -> boo
     }
 }
 
+/// Waits for a child to exit and says how, WITHOUT reaping it. The caller writes
+/// the record first and reaps after.
+///
+/// Reaping first left an instant in which the pid was gone and the record still
+/// said `Running`: anyone reading it then (`reconcile_status`, which every
+/// listing and the CRI call) could only conclude «it died» and wrote `Crashed`,
+/// exit 137, over a container that had exited 0. The supervisor corrected it a
+/// moment later, but a kubelet that polled in between had already read a
+/// failure. Measured 2026-12-28 through the CRI: 1 in 10 reads right after the
+/// exit. A zombie still answers for its pid, so until the reap the record reads
+/// `Running`, and after it the real code is already there.
+fn wait_exit(pid: Pid) -> Result<WaitStatus> {
+    use nix::sys::wait::{waitid, Id, WaitPidFlag};
+    loop {
+        match waitid(Id::Pid(pid), WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT) {
+            Err(nix::errno::Errno::EINTR) => continue,
+            r => return r.map_err(syserr("waitid")),
+        }
+    }
+}
+
 /// Waits for the container to terminate and **records the REAL state** (with the exit code) in
 /// the `Store`. Returns the final state.
 ///
@@ -10801,7 +10907,8 @@ pub fn wait_and_record(
     // `/proc/<pid>/cgroup`, which is gone once the wait reaps it.
     let cgroup = live_cgroup(container);
     let oom_before = oom_kill_count(&cgroup);
-    let st = waitpid(Pid::from_raw(pid), None).map_err(syserr("waitpid"))?;
+    // Not reaped until the record says how it ended: see `wait_exit`.
+    let st = wait_exit(Pid::from_raw(pid))?;
     let status = wait_to_status(st);
     let oom = died_of_oom(&status, oom_before, oom_kill_count(&cgroup));
     // `update` (flock) and not `save`: the CRI/CLI may be reconciling the
@@ -10814,6 +10921,7 @@ pub fn wait_and_record(
         ours = record_exit(c, pid, waited_starttime, &status, oom);
         ours
     });
+    let _ = waitpid(Pid::from_raw(pid), None);
     // BUG FIXED (2026-12-10): the caller's copy was read when the container
     // started, so after a `container rename` the supervisor's `die` event, and
     // everything else it did with `container.name`, still carried the OLD name.
@@ -14854,6 +14962,54 @@ mod remove_tests {
         std::mem::forget(child);
     }
 
+    /// **Nobody reads a crash between the exit and the record of it.** The lock is
+    /// held while the child exits, so the supervisor has its status and cannot
+    /// write it yet: the window a reader used to fall into, made long.
+    #[test]
+    fn a_reader_never_sees_a_crash_before_the_real_exit_code_is_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("containers")).unwrap();
+        let child = std::process::Command::new("sh")
+            .args(["-c", "sleep 0.3; exit 7"])
+            .spawn()
+            .expect("sh");
+        let mut c = record_of(&child);
+        let pid = child.id();
+        // `wait_and_record` reaps it.
+        std::mem::forget(child);
+        store.save(&c).unwrap();
+        let id = c.id.clone();
+        std::thread::scope(|s| {
+            let (held_tx, held_rx) = std::sync::mpsc::channel();
+            let (store, id) = (&store, &id);
+            s.spawn(move || {
+                store
+                    .update(id, |_| {
+                        held_tx.send(()).unwrap();
+                        std::thread::sleep(Duration::from_millis(1200));
+                        false
+                    })
+                    .unwrap();
+            });
+            held_rx.recv().unwrap();
+            let waiter = s.spawn(|| wait_and_record(store, &mut c).unwrap());
+            std::thread::sleep(Duration::from_millis(800));
+            let mut read = store.load(id).unwrap();
+            assert!(
+                !reconcile_status(&mut read),
+                "a reader concluded {:?} while the exit was being recorded",
+                read.status
+            );
+            assert_eq!(waiter.join().unwrap(), Status::Failed(7));
+        });
+        let rec = store.load(&id).unwrap();
+        assert_eq!((rec.status, rec.pid), (Status::Failed(7), None));
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the exited process was never reaped"
+        );
+    }
+
     /// **A `stop` that outlives its budget keeps the process in the record.**
     ///
     /// It used to record `Stopped` with no pid after the bound, over a process
@@ -18520,6 +18676,7 @@ mod spawn_step_tests {
         let io = IoSpec {
             detach: true,
             stdin_open: false,
+            stdin_fd: None,
             log_fd: Some(5),
             log_err_fd: None,
             sync: Some((3, 4)),
@@ -18676,6 +18833,7 @@ mod spawn_step_tests {
                     "delonix/test".into(),
                     false,
                     true,
+                    None,
                 )
             },
             ForkResult::Parent { child } => child,
