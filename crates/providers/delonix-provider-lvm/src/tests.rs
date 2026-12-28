@@ -718,3 +718,22 @@ fn a_namespaced_volume_is_its_own_lv_and_only_its_stamp_opens_it() {
         "{create:?}"
     );
 }
+
+/// Copied from LVM 2.03.31 (Debian 13), where stderr is empty.
+#[test]
+fn a_missing_volume_said_in_the_reports_log_is_missing() {
+    let said = |message: &str| Output {
+        code: Some(5),
+        stdout: format!(
+            r#"  {{ "report": [ {{ "lv": [ ] }} ] , "log": [
+            {{"log_seq_num":"1", "log_type":"error", "log_message":"{message}", "log_ret_code":"0"}},
+            {{"log_seq_num":"2", "log_type":"status", "log_message":"failure", "log_ret_code":"5"}} ] }}"#
+        ),
+        stderr: "\n".into(),
+    };
+    let missing = classify(&said(r#"Failed to find logical volume \"vg/dlx-db\""#));
+    assert!(matches!(missing, Answer::Missing(w) if w.contains("dlx-db")));
+    // Any other failure still decides nothing, and says what LVM said.
+    let other = classify(&said("Can't lock vg"));
+    assert!(matches!(other, Answer::Undetermined(w) if w.contains("Can't lock vg")));
+}

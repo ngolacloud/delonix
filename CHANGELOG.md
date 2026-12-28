@@ -35,6 +35,13 @@ file is the categorized summary.
   exist no longer creates its directory.
 - The warning of `delonix backup create` about volumes it leaves out named a command that does not
   exist.
+- **A Ceph storage pool can be declared.** The allowlist asked every `ceph-rbd` and `cephfs` pool for
+  LVM's `vg` and `thinPool`, so none was accepted. They take `cephPool`, `cephFs`, `cephUser` and
+  `cephConf`, and those are refused on other drivers.
+- **A volume in an LVM pool is created again with LVM 2.03.31** (Debian 13), which says «not found» in
+  its JSON report and not on stderr. The engine read that as a failure and created nothing.
+- A name taken in a `dir` or `btrfs` pool is refused naming the volume that holds it; it always blamed
+  another engine state root.
 - **The kubelet of a rootless kind node can read its image filesystem.** With the
   `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
   the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered

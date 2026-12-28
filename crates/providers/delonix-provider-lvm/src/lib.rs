@@ -224,6 +224,24 @@ fn lacks_privilege(out: &Output) -> bool {
         || all.contains("Operation not permitted")
 }
 
+/// What a failed `lvs`/`vgs` said. With `--reportformat json`, LVM 2.03.31 puts
+/// its messages in the report's `log` and leaves stderr empty; older ones print
+/// them on stderr.
+fn why(out: &Output) -> String {
+    let report = serde_json::from_str::<serde_json::Value>(out.stdout.trim());
+    let log = report.ok().and_then(|v| v["log"].as_array().cloned());
+    let said: Vec<String> = log
+        .unwrap_or_default()
+        .iter()
+        .filter(|l| l["log_type"] == "error")
+        .filter_map(|l| l["log_message"].as_str().map(str::to_string))
+        .collect();
+    if said.is_empty() {
+        return out.why();
+    }
+    said.join("; ")
+}
+
 /// Classifies an `lvs`/`vgs` JSON report. The rule ADR-0067 D3.5 fixes:
 /// without privilege the answer is «could not determine», whatever the exit
 /// status, and an empty answer is never «no pool».
@@ -232,7 +250,7 @@ pub fn classify(out: &Output) -> Answer<Vec<LvRow>> {
         return Answer::Undetermined(format!("LVM state needs root (lvm printed: {})", out.why()));
     }
     if !out.success() {
-        let why = out.why();
+        let why = why(out);
         if why.contains("not found") || why.contains("Failed to find") {
             return Answer::Missing(why);
         }

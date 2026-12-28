@@ -173,9 +173,9 @@ impl StoragePoolDriver for DirPoolDriver {
                 Some(s) if s.is_for(pool.name, &id, owner) => adopted = true,
                 Some(s) => {
                     return Err(Error::PoolConflict(format!(
-                        "storage pool '{}' already holds a volume '{}' that belongs to another \
-                         engine state root ({}) — pick another name",
-                        pool.name, id, s.owner
+                        "storage pool '{}': the place of volume '{id}' holds volume '{}' of the \
+                         engine state root {} — pick another name",
+                        pool.name, s.volume, s.owner
                     )))
                 }
                 // An apply that died between `mkdir` and the stamp left an
