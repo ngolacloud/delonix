@@ -1,6 +1,10 @@
 # ADR-0155: A volume is created in a namespace, and its data is never found by name alone
 
-- **Status:** **Accepted** (2026-12-28, by the owner), the break of D5 included. Being built.
+- **Status:** **Accepted** (2026-12-28, by the owner), the break of D5 included. Built 2026-12-28.
+  Measured on Linux with the tests of the crates and the real CLI binary: local volumes, a `dir` pool,
+  and a node snapshot restored on the same node and on an empty one. Not measured: Ceph, LVM, ZFS and
+  btrfs on real pools (their drivers ran against fakes), and a container or pod started with a mount
+  through the node API (its refusal and the lookup were).
 - **Date:** 2026-12-28
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0086 D7 (a name is unique within its namespace), ADR-0040 and ADR-0042 (the
