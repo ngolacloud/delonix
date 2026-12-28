@@ -99,6 +99,33 @@ pub fn vms_root(root: &Path, namespace: &str) -> PathBuf {
     }
 }
 
+/// Every directory of `root` that may hold VM records: `default`'s first, then
+/// one per other namespace. A VM's own seed directory sits beside them and holds
+/// no record, so reading it as a namespace finds nothing.
+pub fn vm_record_roots(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let flat = vms_root(root, "default");
+    let mut out = vec![flat.clone()];
+    match std::fs::read_dir(&flat) {
+        Ok(dir) => {
+            for entry in dir {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    out.push(entry.path());
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// `[<namespace>/]<name>` as `(namespace, name)`; a bare name is in `default`.
+pub fn split_vm_ref(reference: &str) -> (&str, &str) {
+    reference.split_once('/').unwrap_or(("default", reference))
+}
+
 /// The node-wide IDENTITY of a VM — `<namespace>/<name>`, or the bare name in
 /// `default`. Everything that must be unique per VM across the node and not
 /// just per namespace is keyed by this: the deterministic MAC ([`crate::vm_registry::mac_for`]),
@@ -777,6 +804,18 @@ where
             }
         })
     }
+    /// The VM, and what its hypervisor has counted (see [`VmBackend::counters`]).
+    /// Nothing for one that is not up.
+    pub fn counters(&self, name: &str) -> Result<(Vm, crate::vm_backend::VmCounters)> {
+        let vm = self.status(name)?;
+        let counters = if matches!(vm.status, Status::Running | Status::Paused) {
+            self.backends.for_vm(&vm)?.counters(&self.vmdir(), &vm)
+        } else {
+            Default::default()
+        };
+        Ok((vm, counters))
+    }
+
     /// Where the serial console of a RUNNING VM is (see [`VmBackend::console`]).
     pub fn console(&self, name: &str) -> Result<crate::vm_backend::ConsoleEndpoint> {
         let vm = self.status(name)?;

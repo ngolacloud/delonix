@@ -622,6 +622,17 @@ pub struct Container {
     /// to a container created with exactly `--log-cri`.
     #[serde(default)]
     pub log_cri: bool,
+    /// The start serves the live attach endpoint (`delonix-linux::attach`). Set
+    /// only by the CRI, with the two below: `kubectl attach` reaches it.
+    #[serde(default)]
+    pub attach: bool,
+    /// The container's stdin is open for an attached client, instead of
+    /// `/dev/null` (CRI `ContainerConfig.stdin`).
+    #[serde(default)]
+    pub attach_stdin: bool,
+    /// That stdin ends with the first client that attached to it (CRI `stdin_once`).
+    #[serde(default)]
+    pub attach_stdin_once: bool,
     /// `true` if the container has a user namespace (container root ≠ host root).
     #[serde(default)]
     pub userns: bool,
@@ -1049,6 +1060,9 @@ impl Container {
             host_ipc: false,
             uts_host: false,
             log_cri: false,
+            attach: false,
+            attach_stdin: false,
+            attach_stdin_once: false,
             userns: false,
             ip: None,
             network: None,

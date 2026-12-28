@@ -14,6 +14,7 @@ import "delonix/node/v1/operations.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/ngolacloud/delonix/gen/go/delonix/node/v1;nodev1";
 
@@ -549,6 +550,11 @@ service VirtualMachineService {
       body: "*"
     };
   }
+  // What the VM uses, as counters since it started: one sample, a read. A stopped VM is not
+  // an error; see `unmeasured`.
+  rpc GetVirtualMachineStats(GetVirtualMachineStatsRequest) returns (VirtualMachineStats) {
+    option (google.api.http) = {get: "/v1/namespaces/{namespace}/virtualmachines/{name}/stats"};
+  }
   // Serial console: raw bytes, both ways, gRPC only. One session per VM. It ends when the
   // guest's side closes, or when the client ends its request stream. A serial line keeps no
   // history: a client that attaches late sees nothing until the guest writes, and sending a
@@ -632,6 +638,37 @@ message UpdateVirtualMachineRequest {
   // live. A stopped VM is changed without being started; a paused one is refused.
   bool allow_restart = 6;
   string request_id = 7;
+}
+
+message GetVirtualMachineStatsRequest {
+  string namespace = 1; // empty = default
+  string name = 2;
+}
+
+// Every value that was not measured is absent, and named in `unmeasured`: never a zero.
+// Counters are cumulative, and any of them going down is a reset, also with the same
+// `start_time` (a guest that reboots, a disk removed).
+message VirtualMachineStats {
+  google.protobuf.Timestamp time = 1; // when the sample was taken
+  // When the hypervisor process started. May move by a second when the node's clock is adjusted.
+  google.protobuf.Timestamp start_time = 2;
+  // CPU time of the hypervisor process: the guest's, and what emulating its devices costs.
+  optional int64 cpu_usage_nanos = 3;
+  int64 memory_assigned_bytes = 4;
+  // What the guest reports as in use, page cache excluded. Needs its balloon driver.
+  optional int64 memory_used_bytes = 5;
+  // What the VM holds on this node now.
+  optional int64 memory_resident_bytes = 6;
+  // As the guest sees them, over all its interfaces.
+  optional int64 network_rx_bytes = 7;
+  optional int64 network_tx_bytes = 8;
+  // Over all its disks.
+  optional int64 disk_read_bytes = 9;
+  optional int64 disk_write_bytes = 10;
+  optional int64 disk_read_operations = 11;
+  optional int64 disk_write_operations = 12;
+  // The fields above that have no value, without their unit: "memory_used".
+  repeated string unmeasured = 13;
 }
 
 message ListVirtualMachinesResponse {

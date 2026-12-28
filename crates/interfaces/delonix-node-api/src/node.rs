@@ -490,7 +490,7 @@ pub fn capacity(
                     // Reconciled one by one through the composed port, local
                     // backends only (a record can say Running for a VM whose
                     // process died).
-                    vms.status(&v.name)
+                    vms.status(&crate::vms::reference(&v.namespace, &v.name))
                         .map(|s| matches!(s.status, Status::Running))
                         .unwrap_or(false)
                 })
