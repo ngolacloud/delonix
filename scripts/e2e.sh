@@ -7299,7 +7299,7 @@ fi
 ########################################
 section "vm: the same snapshots on the cloud-hypervisor backend"
 ########################################
-# Aqui os snapshots são do disco (`qemu-img snapshot`) e SÓ com a VM parada: o
+# Aqui os snapshots são cópias do disco e SÓ com a VM parada: o
 # vmm a correr segura o qcow2 em exclusivo e o CH não tem API de snapshot de
 # disco ao vivo (a `vm.snapshot` dele guarda memória+dispositivos e NÃO o disco
 # — restaurá-la contra um disco que andou não é voltar atrás). O que este bloco
@@ -7393,9 +7393,15 @@ elif ch_usable; then
     check "CH: restore" ok "$BIN" vm snapshot restore "$CVM" s1
     check "CH: create repetido diz 5" 5 "$BIN" vm snapshot create "$CVM" s1
     check "CH: restore de inexistente diz 4" 4 "$BIN" vm snapshot restore "$CVM" naoexiste
+    # A recent Cloud Hypervisor does not open a disk with a snapshot inside, so
+    # none may be there — and one an older engine left has to come out by itself.
+    check "CH: a snapshot does not go inside the disk" ok bash -c \
+      "! qemu-img snapshot -l '$SROOT/vms/$CVM.qcow2' | grep -qw s1"
+    qemu-img snapshot -c old1 "$SROOT/vms/$CVM.qcow2"
     check "CH: vm start" ok "$BIN" vm start "$CVM"
-    # O snapshot vive no disco, por isso sobrevive por construção — e o `ls`
-    # tem de responder mesmo com o vmm a segurar o ficheiro (`qemu-img info -U`).
+    check "CH: the snapshot an older engine left inside is still listed" ok bash -c \
+      "'$BIN' vm snapshot ls '$CVM' | grep -qx old1 && ! qemu-img info -U '$SROOT/vms/$CVM.qcow2' | grep -qw old1"
+    # The `ls` has to answer with the vmm holding the disk too.
     ch_live "CH: o ls responde com a VM a correr" ok bash -c \
       "'$BIN' vm snapshot ls '$CVM' | grep -qx s1"
     ch_live "CH: rm com a VM a correr RECUSA" fail "$BIN" vm snapshot rm "$CVM" s1
@@ -7427,8 +7433,7 @@ elif ch_usable; then
       sleep 0.2
     done
     check "CH: rm with the VM stopped" ok "$BIN" vm snapshot rm "$CVM" s1
-    check "CH: e saiu do disco" ok bash -c \
-      "! qemu-img snapshot -l '$SROOT/vms/$CVM.qcow2' 2>/dev/null | grep -qw s1"
+    check "CH: and its file is gone" ok test ! -e "$SROOT/vms/$CVM/snapshots/s1.qcow2"
     "$BIN" delete vm "$CVM" -f >/dev/null 2>&1
     # D6 (docs/discovery/65_PLANO_MATURIDADE.md): a `--wait` that runs out of
     # time is an ERROR. The disk is empty, so the guest never answers; the
@@ -9347,6 +9352,28 @@ check "get de Kind inexistente"   4 "$BIN" get bananas
 check "delete sem nome recusa"    1 "$BIN" delete pods
 
 ########################################
+section "a restarted container answers its peers at once"
+########################################
+# Measured 2026-12-27 on v0.2.1: it came back with the same address and another
+# MAC, and a peer that was talking to it could not reach it for 12 to 25 s.
+RM="rm-$PFX"; RMA="rma-$PFX"; RMB="rmb-$PFX"
+if check_then "restart: the network is created" ok "$BIN" network create "$RM" \
+   && check_then "restart: the peer starts" ok \
+        "$BIN" container run -d --name "$RMA" --net "$RM" "$IMG" sleep 900 \
+   && check_then "restart: the one to restart starts" ok \
+        "$BIN" container run -d --name "$RMB" --net "$RM" "$IMG" sleep 900; then
+  RMIP=$(ip_of "$RMB")
+  check "restart: the peer reaches it, and so knows its MAC" ok \
+    "$BIN" container exec "$RMA" ping -c1 -W1 "$RMIP"
+  check "restart: container restart" ok "$BIN" container restart "$RMB"
+  check "restart: it kept its address" ok test "$(ip_of "$RMB")" = "$RMIP"
+  check "restart: the very next packet arrives" ok \
+    "$BIN" container exec "$RMA" ping -c1 -W1 "$RMIP"
+fi
+for c in "$RMA" "$RMB"; do e2e_rm "$c"; done
+e2e_net_rm "$RM"
+
+########################################
 section "delete networkpolicies — um DELETE que reporta sucesso tem de apagar"
 ########################################
 # Medido 2026-10-06 contra o motor publicado: com um `deny` em vigor,
@@ -9394,6 +9421,31 @@ if check_then "delete networkpolicies: a rede cria-se" ok "$BIN" network create 
 fi
 for c in "$DPS" "$DPC"; do e2e_rm "$c"; done
 e2e_net_rm "$DP"
+
+########################################################################
+section "stack: a governed Pod plans clean and its stack can be destroyed"
+########################################################################
+# Measured 2026-12-27 on v0.2.1: with a NetworkPolicy or a Dependency in it, `stack
+# destroy` was refused halfway and every workload stayed running; a NetworkAccessRule
+# on a Pod drifted on every plan (`web-app -> web`) and the second apply was refused.
+if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
+  _gw="$OUT/governed-$PFX"; mkdir -p "$_gw"
+  _gpod() { printf 'apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: { name: %s }\nspec: { network: gn-%s, containers: [{ name: app, image: "%s", command: ["sleep", "300"] }] }\n---\n' "$1" "$PFX" "$IMG"; }
+  _gnet() { printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Network\nmetadata: { name: gn-%s }\nspec: {}\n---\n' "$PFX"; }
+  { _gnet; _gpod "ga-$PFX"; printf 'apiVersion: networking.delonix.io/v1beta1\nkind: NetworkPolicy\nmetadata: { name: gp-%s }\nspec: { target: ga-%s, direction: ingress, defaultPolicy: deny }\n' "$PFX" "$PFX"; } >"$_gw/NetworkPolicy.yaml"
+  { _gnet; _gpod "ga-$PFX"; _gpod "gb-$PFX"; printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Dependency\nmetadata: { name: gd-%s }\nspec: { from: ga-%s, to: gb-%s, ports: ["80"] }\n' "$PFX" "$PFX" "$PFX"; } >"$_gw/Dependency.yaml"
+  { _gnet; _gpod "ga-$PFX"; printf 'apiVersion: networking.delonix.io/v1beta1\nkind: NetworkAccessRule\nmetadata: { name: gr-%s }\nspec: { target: ga-%s, direction: ingress, port: "80", proto: tcp }\n' "$PFX" "$PFX"; } >"$_gw/NetworkAccessRule.yaml"
+  for _gk in NetworkPolicy Dependency NetworkAccessRule; do
+    check "$_gk on a Pod: apply" ok "$BIN" stack apply -f "$_gw/$_gk.yaml" --name "gov-$PFX"
+    check "$_gk on a Pod: the next plan has no changes" 0 "$BIN" stack plan -f "$_gw/$_gk.yaml" --name "gov-$PFX" --detailed-exitcode
+    check "$_gk on a Pod: destroy finishes and leaves no workload" ok bash -c \
+      "'$BIN' stack destroy -f '$_gw/$_gk.yaml' --name 'gov-$PFX' && ! '$BIN' container ps -a | grep -qE 'g[ab]-$PFX'"
+  done
+  "$BIN" delete pod "ga-$PFX" "gb-$PFX" --force >/dev/null 2>&1
+  e2e_net_rm "gn-$PFX"
+else
+  skip "stack: a governed Pod" "no image to run"
+fi
 
 ########################################
 section "stack init --template --up (--up levanta o compose.yaml do template)"
@@ -9538,8 +9590,9 @@ elif check_then "--up: stack init --template httpd constrói e levanta o compose
   # ficava «is UP» com o container antigo a servir a página anterior.
   _cid1=$("$BIN" container inspect "$SCAFN" 2>/dev/null | grep -m1 '"id"')
   check "--up outra vez, sem alterações: passa e o container é o mesmo" ok bash -c \
-    "timeout 180 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >/dev/null 2>&1 \
-     && [ \"\$('$BIN' container inspect '$SCAFN' | grep -m1 '\"id\"')\" = '$_cid1' ]"
+    "timeout 180 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >'${TMPDIR:-/tmp}/e2e-scaffold-up2.log' 2>&1 \
+     && [ \"\$('$BIN' container inspect '$SCAFN' | grep -m1 '\"id\"')\" = '$_cid1' ] \
+     || { grep -aE '^compose:|^error' '${TMPDIR:-/tmp}/e2e-scaffold-up2.log'; exit 1; }"
   echo '<h1>e2e second build</h1>' > "$SCAFDIR/$SCAFN/public/index.html"
   check "--up depois de alterar o projecto: serve a versão nova" ok bash -c \
     "timeout 420 '$BIN' stack init --template httpd '$SCAFDIR/$SCAFN' --port $SCAFP --tls-port $SCAFTP --up --force >/dev/null 2>&1 \

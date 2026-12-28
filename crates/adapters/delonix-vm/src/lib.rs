@@ -55,6 +55,7 @@ use delonix_compute::vm::VmEngine;
 pub use delonix_compute::vm::{console_socket, serial_log_path};
 pub use delonix_compute::vm::{
     remove_seed_dir, valid_vm_name, valid_vm_namespace, Destroyed, DeviceChange, ResizeRequest,
+    ShapeChange, ShapeFailure, ShapeOutcome, ShapePath, ShapePlan,
 };
 use delonix_compute::vm_registry;
 pub use delonix_compute::vm_registry::mac_for;
@@ -694,6 +695,13 @@ pub fn stop(base: &Path, name: &str) -> Result<()> {
     engine(base, ns)?.stop(name)
 }
 
+/// Where the serial console of a RUNNING VM is (ADR-0153); see
+/// [`delonix_compute::vm::VmEngine::console`].
+pub fn console(base: &Path, name: &str) -> Result<delonix_compute::vm_backend::ConsoleEndpoint> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.console(name)
+}
+
 /// Suspends a RUNNING VM's vCPUs (see [`VmBackend::pause`]). Refuses a VM
 /// that is not currently `Running`, rather than a silent no-op — the caller
 /// would otherwise have no way to tell "already paused" from "just paused".
@@ -802,6 +810,29 @@ pub fn check_resize_shape(base: &Path, name: &str, req: &ResizeRequest) -> Resul
 pub fn resize_shape(base: &Path, name: &str, req: &ResizeRequest) -> Result<Vm> {
     let (ns, name) = split_ns(name);
     engine(base, ns)?.resize_shape(name, req)
+}
+
+/// Decides how a change of size would be made, changing nothing (ADR-0152);
+/// see `VmEngine::plan_shape`.
+pub fn plan_shape(base: &Path, name: &str, change: &ShapeChange) -> Result<ShapePlan> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.plan_shape(name, change)
+}
+
+/// Makes a planned change of size (ADR-0152); see `VmEngine::apply_shape`.
+pub fn apply_shape(
+    base: &Path,
+    name: &str,
+    plan: &ShapePlan,
+    wait: std::time::Duration,
+) -> std::result::Result<ShapeOutcome, ShapeFailure> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)
+        .map_err(|error| ShapeFailure {
+            error,
+            left: "nothing was changed".into(),
+        })?
+        .apply_shape(name, plan, wait)
 }
 
 /// `vm update <name> [--vcpus N] [--memory M]` (ADR-0068 D1): adds vCPUs

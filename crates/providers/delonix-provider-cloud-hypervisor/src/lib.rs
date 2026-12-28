@@ -18,8 +18,8 @@ use delonix_compute::capability::{
 use delonix_compute::cgroup_leaf::{leaf_dir_name, LeafLimits, ProcessLeaf};
 use delonix_compute::vm::{console_socket, serial_log_path, vm_namespace_of};
 use delonix_compute::vm_backend::{
-    mem_mib, names_a_declared_network, BackendRegistration, Boot, CreateStage, HotplugOutcome,
-    VmBackend, VmConfig,
+    mem_mib, names_a_declared_network, BackendRegistration, Boot, ConsoleEndpoint, CreateStage,
+    HotplugOutcome, VmBackend, VmConfig,
 };
 use delonix_compute::vm_error::{Error, Result};
 use delonix_compute::vm_registry::mac_for;
@@ -973,7 +973,11 @@ impl VmBackend for CloudHypervisorBackend {
             cfg,
             std::env::var_os("DELONIX_ALLOW_UNENFORCED_LIMITS").is_some(),
         )?;
-        let booted = boot_on_network(vmdir, cfg, overlay, on, leaf.as_ref());
+        // Cloud Hypervisor does not open a disk with snapshots inside, which is
+        // where this engine used to keep them.
+        let booted = move_snapshots_out(Path::new(overlay), &snapshot_dir(vmdir, &cfg.name))
+            .map_err(Into::into)
+            .and_then(|()| boot_on_network(vmdir, cfg, overlay, on, leaf.as_ref()));
         if booted.is_err() {
             if let Some(l) = &leaf {
                 l.remove();
@@ -1012,6 +1016,13 @@ impl VmBackend for CloudHypervisorBackend {
         _memory_mib: u64,
     ) -> delonix_model::Result<()> {
         Ok(())
+    }
+
+    /// The overlay's own header, readable while the vmm holds the file.
+    fn boot_disk_bytes(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<u64> {
+        Ok(delonix_compute::vm::qcow2_virtual_size_of(&ch_overlay(
+            vmdir, vm,
+        ))?)
     }
 
     /// `vm resize --disk-size` (`vm.disk.resize`): grows the overlay
@@ -1174,6 +1185,13 @@ impl VmBackend for CloudHypervisorBackend {
 
     fn pause(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         Ok(ch_api_put(&vm.api_socket, "/api/v1/vm.pause")?)
+    }
+
+    /// The socket `--serial` was given (see [`ch_serial_dest`]).
+    fn console(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<ConsoleEndpoint> {
+        Ok(ConsoleEndpoint::Socket(
+            delonix_compute::vm::console_socket(vmdir, &vm.name),
+        ))
     }
 
     fn unpause(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
@@ -1683,9 +1701,12 @@ impl VmBackend for CloudHypervisorBackend {
 
     // ---- snapshots -------------------------------------------------------
     //
-    // OFFLINE, in the VM's own qcow2 (`qemu-img snapshot`) — the same kind of
-    // artifact libvirt makes for a shut-off domain, so a checkpoint means the
-    // same thing on both backends.
+    // OFFLINE, each one a copy of the overlay in `<vmdir>/<vm>/snapshots/`. They
+    // used to live INSIDE the overlay (`qemu-img snapshot`), and Cloud Hypervisor
+    // now refuses to open such a disk («Images with internal snapshots are not
+    // supported»): taking a snapshot left a VM that could not start again.
+    // `move_snapshots_out` brings the old ones out, before a boot and before
+    // anything that writes to them.
     //
     // **Why not Cloud Hypervisor's own `vm.snapshot`**, which exists and works
     // (measured on a live VM: pause → `PUT /api/v1/vm.snapshot` → resume writes
@@ -1702,21 +1723,14 @@ impl VmBackend for CloudHypervisorBackend {
     // A `vm suspend`/`vm resume` pair is where that capability belongs.
 
     fn snapshots(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<Vec<String>> {
-        // `-U` (force-share) because this has to answer while the VM RUNS, and
-        // the vmm holds the write lock: `qemu-img info` opens read-only, which
-        // is the only mode force-share allows. Plain `snapshot -l` opens
-        // read-write and fails on a running VM.
-        let out = capture(
-            "qemu-img",
-            &["info", "-U", "--", &ch_overlay(vmdir, vm).to_string_lossy()],
-        )
-        .ok_or_else(|| {
-            delonix_model::Error::from(Error::Command {
-                context: "qemu-img info",
-                message: format!("could not read the disk of VM '{}'", vm.name),
-            })
-        })?;
-        Ok(parse_qemu_snapshot_list(&out))
+        let mut names = snapshot_files(&snapshot_dir(vmdir, &vm.name))?;
+        // One not moved out yet is still a snapshot of this VM.
+        for n in internal_snapshots(&ch_overlay(vmdir, vm))? {
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        Ok(names)
     }
 
     fn snapshot(&self, vmdir: &Path, vm: &Vm, name: &str) -> delonix_model::Result<()> {
@@ -1724,7 +1738,10 @@ impl VmBackend for CloudHypervisorBackend {
         if self.snapshots(vmdir, vm)?.iter().any(|s| s == name) {
             return Err(taken_snapshot(&vm.name, name));
         }
-        Ok(qemu_img_snapshot(vmdir, vm, "-c", name)?)
+        let (overlay, dir) = (ch_overlay(vmdir, vm), snapshot_dir(vmdir, &vm.name));
+        // First: a copy of a disk that carries others would carry them too.
+        move_snapshots_out(&overlay, &dir)?;
+        Ok(copy_disk(&overlay, &snapshot_file(&dir, name))?)
     }
 
     fn restore(&self, vmdir: &Path, vm: &Vm, name: &str) -> delonix_model::Result<()> {
@@ -1732,15 +1749,29 @@ impl VmBackend for CloudHypervisorBackend {
         if !self.snapshots(vmdir, vm)?.iter().any(|s| s == name) {
             return Err(missing_snapshot(&vm.name, name));
         }
-        Ok(qemu_img_snapshot(vmdir, vm, "-a", name)?)
+        let (overlay, dir) = (ch_overlay(vmdir, vm), snapshot_dir(vmdir, &vm.name));
+        // First: the overlay is about to be replaced, with any it still carries.
+        move_snapshots_out(&overlay, &dir)?;
+        Ok(copy_disk(&snapshot_file(&dir, name), &overlay)?)
     }
 
     fn delete_snapshot(&self, vmdir: &Path, vm: &Vm, name: &str) -> delonix_model::Result<()> {
         self.offline_snapshot_op(vmdir, vm, "delete a snapshot of")?;
-        if !self.snapshots(vmdir, vm)?.iter().any(|s| s == name) {
+        let overlay = ch_overlay(vmdir, vm);
+        let file = snapshot_file(&snapshot_dir(vmdir, &vm.name), name);
+        // One still inside the disk is deleted there and not moved out first:
+        // this verb has to work on a file system with no room for a copy.
+        let internal = internal_snapshots(&overlay)?.iter().any(|s| s == name);
+        if !internal && !file.exists() {
             return Err(missing_snapshot(&vm.name, name));
         }
-        Ok(qemu_img_snapshot(vmdir, vm, "-d", name)?)
+        if internal {
+            qemu_img_snapshot(&overlay, "-d", name)?;
+        }
+        if file.exists() {
+            std::fs::remove_file(&file).map_err(|e| disk_error(&file, &e))?;
+        }
+        Ok(())
     }
 }
 
@@ -1757,21 +1788,136 @@ impl CloudHypervisorBackend {
         Err(Error::SnapshotNeedsStopped(format!(
             "cloud-hypervisor cannot {what} a RUNNING VM: the vmm holds its disk exclusively \
              and CH has no live disk-snapshot API. Stop it first (`delonix vm stop {}`) — the \
-             snapshot is then taken in the disk itself and survives everything. A VM that \
-             needs checkpoints while it runs belongs on `--backend libvirt`.",
+             snapshot is then a copy of the disk, kept until it is deleted. A VM that needs \
+             checkpoints while it runs belongs on `--backend libvirt`.",
             vm.name
         ))
         .into())
     }
 }
 
-/// The per-VM overlay `create` builds — the file the checkpoints live in.
+/// The per-VM overlay `create` builds — the disk the guest writes to.
 fn ch_overlay(vmdir: &Path, vm: &Vm) -> PathBuf {
     vmdir.join(format!("{}.qcow2", vm.name))
 }
 
-fn qemu_img_snapshot(vmdir: &Path, vm: &Vm, flag: &str, name: &str) -> Result<()> {
-    let disk = ch_overlay(vmdir, vm);
+/// Where a VM's snapshots live: under its own directory, which goes with it.
+fn snapshot_dir(vmdir: &Path, name: &str) -> PathBuf {
+    vmdir.join(name).join("snapshots")
+}
+
+fn snapshot_file(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.qcow2"))
+}
+
+fn disk_error(path: &Path, e: &dyn std::fmt::Display) -> Error {
+    Error::Command {
+        context: "snapshot",
+        message: format!("{}: {e}", path.display()),
+    }
+}
+
+/// The snapshots kept as files, oldest first.
+fn snapshot_files(dir: &Path) -> Result<Vec<String>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(disk_error(dir, &e)),
+    };
+    let mut found = Vec::new();
+    for e in entries {
+        let e = e.map_err(|e| disk_error(dir, &e))?;
+        // An interrupted copy ends in `.partial` and is not a snapshot.
+        if let Some(n) = e
+            .file_name()
+            .to_str()
+            .and_then(|n| n.strip_suffix(".qcow2"))
+        {
+            let taken = e.metadata().and_then(|m| m.modified()).ok();
+            found.push((taken, n.to_string()));
+        }
+    }
+    found.sort();
+    Ok(found.into_iter().map(|(_, n)| n).collect())
+}
+
+/// The snapshots an older engine left inside the disk.
+fn internal_snapshots(overlay: &Path) -> Result<Vec<String>> {
+    // `-U` (force-share) because `ls` has to answer while the VM RUNS and the vmm
+    // holds the write lock: `qemu-img info` opens read-only, the only mode
+    // force-share allows. `snapshot -l` opens read-write and fails there.
+    capture(
+        "qemu-img",
+        &["info", "-U", "--", &overlay.to_string_lossy()],
+    )
+    .map(|out| parse_qemu_snapshot_list(&out))
+    .ok_or_else(|| disk_error(overlay, &"`qemu-img info` could not read this disk"))
+}
+
+/// Copy a disk to `to`, whole or not at all: it is written beside and renamed.
+fn copy_disk(from: &Path, to: &Path) -> Result<()> {
+    write_beside(to, |partial| clone_file(from, partial))
+}
+
+/// Build `to` in a `.partial` beside it, sync it and rename it into place.
+fn write_beside(to: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| disk_error(dir, &e))?;
+    }
+    let mut partial = to.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    let done = build(&partial).and_then(|()| {
+        std::fs::File::open(&partial)
+            .and_then(|f| f.sync_all())
+            .and_then(|()| std::fs::rename(&partial, to))
+            .map_err(|e| disk_error(to, &e))
+    });
+    if done.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    done
+}
+
+/// `cp`, for the two things std's copy does not do: share the blocks where the
+/// file system can (btrfs, XFS) and leave the holes as holes.
+fn clone_file(from: &Path, to: &Path) -> Result<()> {
+    quiet(
+        "cp",
+        &[
+            "--reflink=auto",
+            "--sparse=always",
+            "--",
+            &from.to_string_lossy(),
+            &to.to_string_lossy(),
+        ],
+    )
+    .map(drop)
+    .map_err(|e| disk_error(to, &e))
+}
+
+/// Turn the snapshots inside `overlay` into files in `dir`, so Cloud Hypervisor
+/// opens the disk again. Each is written before it is deleted from the disk, so an
+/// interruption loses none and the next call finishes.
+fn move_snapshots_out(overlay: &Path, dir: &Path) -> Result<()> {
+    for name in internal_snapshots(overlay)? {
+        let file = snapshot_file(dir, &name);
+        if !file.exists() {
+            write_beside(&file, |copy| {
+                clone_file(overlay, copy)?;
+                qemu_img_snapshot(copy, "-a", &name)?;
+                // The copy is that one moment: it must not carry any.
+                internal_snapshots(copy)?
+                    .iter()
+                    .try_for_each(|n| qemu_img_snapshot(copy, "-d", n))
+            })?;
+        }
+        qemu_img_snapshot(overlay, "-d", &name)?;
+    }
+    Ok(())
+}
+
+fn qemu_img_snapshot(disk: &Path, flag: &str, name: &str) -> Result<()> {
     // `--` before the path: a name is already validated, the path is ours, and
     // this keeps the habit that has bitten this repo before with `ssh`/`virsh`.
     quiet(
@@ -2838,6 +2984,108 @@ Format specific information:
         );
         // With no snapshots there is no block at all — empty list, never an error.
         assert!(super::parse_qemu_snapshot_list("image: /x\nfile format: qcow2\n").is_empty());
+    }
+    /// A stopped VM whose overlay holds `0x11` in its first cluster, or `None` on
+    /// a host without the tools.
+    fn vm_with_a_disk(dir: &Path) -> Option<(Vm, PathBuf)> {
+        let vm = Vm::new(
+            "v".into(),
+            "d".into(),
+            "o".into(),
+            1,
+            "1G".into(),
+            "n".into(),
+            "tap".into(),
+            "mac".into(),
+            "sock".into(),
+        );
+        let disk = super::ch_overlay(dir, &vm);
+        let made = run_ok(
+            "qemu-img",
+            &[
+                "create",
+                "-q",
+                "-f",
+                "qcow2",
+                &disk.to_string_lossy(),
+                "16M",
+            ],
+        );
+        (made && cfg!(target_os = "linux") && write(&disk, "0x11")).then_some((vm, disk))
+    }
+    fn write(disk: &Path, byte: &str) -> bool {
+        let cmd = format!("write -P {byte} 0 64k");
+        run_ok(
+            "qemu-io",
+            &["-f", "qcow2", "-c", &cmd, &disk.to_string_lossy()],
+        )
+    }
+    fn holds(disk: &Path, byte: &str) -> bool {
+        let cmd = format!("read -P {byte} 0 64k");
+        super::capture(
+            "qemu-io",
+            &["-r", "-f", "qcow2", "-c", &cmd, &disk.to_string_lossy()],
+        )
+        .is_some_and(|out| !out.contains("verification failed"))
+    }
+
+    /// Cloud Hypervisor refuses a disk with a snapshot inside, so none may ever
+    /// be written there — and going back still has to go back.
+    #[test]
+    fn a_snapshot_is_a_file_and_leaves_the_disk_bootable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some((vm, disk)) = vm_with_a_disk(tmp.path()) else {
+            return; // no qemu-img/qemu-io here
+        };
+        let b = CloudHypervisorBackend;
+        b.snapshot(tmp.path(), &vm, "s1").unwrap();
+        assert!(write(&disk, "0x22"));
+        b.snapshot(tmp.path(), &vm, "s2").unwrap();
+        assert!(super::internal_snapshots(&disk).unwrap().is_empty());
+        assert_eq!(b.snapshots(tmp.path(), &vm).unwrap(), ["s1", "s2"]);
+        assert_eq!(b.snapshot(tmp.path(), &vm, "s1").unwrap_err().number(), {
+            super::taken_snapshot("v", "s1").number()
+        });
+
+        b.restore(tmp.path(), &vm, "s1").unwrap();
+        assert!(holds(&disk, "0x11"), "s1 did not come back");
+        b.restore(tmp.path(), &vm, "s2").unwrap();
+        assert!(holds(&disk, "0x22"), "s2 did not survive restoring s1");
+
+        b.delete_snapshot(tmp.path(), &vm, "s1").unwrap();
+        assert_eq!(b.snapshots(tmp.path(), &vm).unwrap(), ["s2"]);
+        assert!(b.delete_snapshot(tmp.path(), &vm, "s1").is_err());
+        assert!(holds(&disk, "0x22"), "deleting a snapshot touched the disk");
+    }
+
+    /// A disk an older engine left with snapshots inside: they come out whole, and
+    /// the disk keeps what the guest last wrote.
+    #[test]
+    fn the_snapshots_inside_an_old_disk_come_out_and_none_is_lost() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some((vm, disk)) = vm_with_a_disk(tmp.path()) else {
+            return; // no qemu-img/qemu-io here
+        };
+        let b = CloudHypervisorBackend;
+        for (name, next) in [("s1", "0x22"), ("s2", "0x33"), ("s3", "0x44")] {
+            super::qemu_img_snapshot(&disk, "-c", name).unwrap();
+            assert!(write(&disk, next));
+        }
+        assert_eq!(b.snapshots(tmp.path(), &vm).unwrap(), ["s1", "s2", "s3"]);
+        // Deleting one does not need to move the others.
+        b.delete_snapshot(tmp.path(), &vm, "s3").unwrap();
+        assert_eq!(super::internal_snapshots(&disk).unwrap(), ["s1", "s2"]);
+
+        let dir = super::snapshot_dir(tmp.path(), "v");
+        super::move_snapshots_out(&disk, &dir).unwrap();
+        assert!(super::internal_snapshots(&disk).unwrap().is_empty());
+        assert!(holds(&disk, "0x44"), "the disk changed");
+        assert_eq!(b.snapshots(tmp.path(), &vm).unwrap(), ["s1", "s2"]);
+        for (name, byte) in [("s1", "0x11"), ("s2", "0x22")] {
+            let file = super::snapshot_file(&dir, name);
+            assert!(super::internal_snapshots(&file).unwrap().is_empty());
+            assert!(holds(&file, byte), "{name} is not the moment it was taken");
+        }
     }
     /// BUG-VM-001: a clean, freshly-created qcow2 must never read as
     /// corrupted — `disk_looks_corrupt` exists to add a diagnosis on top of a

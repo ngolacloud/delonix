@@ -21,6 +21,11 @@ use delonix_node::proc_starttime;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod shape;
+pub use shape::{
+    qcow2_virtual_size_of, ShapeChange, ShapeFailure, ShapeOutcome, ShapePath, ShapePlan,
+};
+
 /// Refuses `network` unless the node's `net` declares it — the refusal
 /// [`VmEngine::create_with`] makes before the overlay, public so a caller that
 /// must answer BEFORE it starts the create (the node API acknowledges an
@@ -178,6 +183,11 @@ where
     /// consumer of this API — `stack apply`/`cluster kubeadm` included — inherits
     /// it for free.
     pub fn create_with(&self, cfg: &VmConfig, on: &dyn Fn(CreateStage)) -> Result<Vm> {
+        self.create_admitted(cfg, on, true)
+    }
+    /// [`create_with`]; `admit: false` skips the host-memory check, for a guest
+    /// that ran at this size a moment ago and is only being put back.
+    fn create_admitted(&self, cfg: &VmConfig, on: &dyn Fn(CreateStage), admit: bool) -> Result<Vm> {
         if !valid_vm_name(&cfg.name) {
             return Err(Error::InvalidName(format!(
                 "invalid VM name '{}' — use letters, digits, '.', '_' or '-' (no '/', '..', or leading '-')",
@@ -242,7 +252,9 @@ where
 
         // Admission: refuses to boot if there is no RAM on the host (anti-overcommit).
         // Only the VMs that will REALLY boot (not the idempotent already-running one above).
-        admission_check(cfg)?;
+        if admit {
+            admission_check(cfg)?;
+        }
 
         // Namespace isolation is enforceable only where the VM is on OUR dataplane.
         // Refuse rather than accept-and-ignore — see `vm_namespace_supported`.
@@ -764,6 +776,17 @@ where
                 Error::from(e)
             }
         })
+    }
+    /// Where the serial console of a RUNNING VM is (see [`VmBackend::console`]).
+    pub fn console(&self, name: &str) -> Result<crate::vm_backend::ConsoleEndpoint> {
+        let vm = self.status(name)?;
+        if vm.status != Status::Running {
+            return Err(Error::NotRunningForOp(format!(
+                "VM '{name}' is not running (status: {:?}) — it has no console to attach to",
+                vm.status
+            )));
+        }
+        Ok(self.backends.for_vm(&vm)?.console(&self.vmdir(), &vm)?)
     }
     /// Suspends a RUNNING VM's vCPUs (see [`VmBackend::pause`]). Refuses a VM
     /// that is not currently `Running`, rather than a silent no-op — the caller
@@ -2429,6 +2452,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::rc::Rc;
 
+    mod shape;
+
     #[derive(Default)]
     struct MemRepo(RefCell<BTreeMap<String, Vm>>);
 
@@ -2494,6 +2519,19 @@ mod tests {
         fail_boot: bool,
         /// What `holds_saved_memory` answers; `None` = the hypervisor cannot say.
         saved: RefCell<Option<bool>>,
+        /// The capabilities this backend does NOT have (`require`).
+        lacks: RefCell<Vec<Capability>>,
+        /// What this backend declares it does (`declares`).
+        declared: RefCell<Vec<Capability>>,
+        /// The boot disk's size; `resize_disk` grows it.
+        disk_bytes: RefCell<Option<u64>>,
+        /// Makes `resize_cold`/`stop` fail.
+        fail_resize: RefCell<bool>,
+        fail_stop: RefCell<bool>,
+        /// Makes `hotplug_add_memory` fail whatever `hotplug_outcome` says.
+        fail_hot_memory: RefCell<bool>,
+        /// Makes `boot` fail for a VM with more vCPUs than this.
+        boots_up_to: RefCell<Option<u32>>,
     }
 
     struct FakeBackend(Rc<Seen>);
@@ -2529,7 +2567,8 @@ mod tests {
                     std::fs::write(vmdir.join(format!("{}.{ext}", cfg.name)), b"x").unwrap();
                 }
             }
-            if self.0.fail_boot {
+            let too_big = self.0.boots_up_to.borrow().is_some_and(|n| cfg.vcpus > n);
+            if self.0.fail_boot || too_big {
                 return Err(delonix_model::Error::Invalid(
                     "failed to start the domain".into(),
                 ));
@@ -2580,6 +2619,9 @@ mod tests {
         }
         fn stop(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
             self.0.calls.borrow_mut().push(format!("stop {}", vm.name));
+            if *self.0.fail_stop.borrow() {
+                return Err(delonix_model::Error::Invalid("the stop failed".into()));
+            }
             *self.0.running.borrow_mut() = false;
             *self.0.saved.borrow_mut() = None;
             Ok(())
@@ -2603,8 +2645,25 @@ mod tests {
                 .calls
                 .borrow_mut()
                 .push(format!("resize_cold {} {vcpus} {memory_mib}", vm.name));
+            if *self.0.fail_resize.borrow() {
+                return Err(delonix_model::Error::Invalid("the reshape failed".into()));
+            }
             *self.0.resized.borrow_mut() = Some(vm.clone());
             Ok(())
+        }
+        fn resize_disk(&self, _: &Path, vm: &Vm, new_bytes: u64) -> delonix_model::Result<()> {
+            self.0
+                .calls
+                .borrow_mut()
+                .push(format!("resize_disk {} {new_bytes}", vm.name));
+            *self.0.disk_bytes.borrow_mut() = Some(new_bytes);
+            Ok(())
+        }
+        fn boot_disk_bytes(&self, _: &Path, _: &Vm) -> delonix_model::Result<u64> {
+            self.0
+                .disk_bytes
+                .borrow()
+                .ok_or_else(|| delonix_model::Error::Invalid("no disk size on this fake".into()))
         }
         fn hotplug_add_disk(
             &self,
@@ -2729,6 +2788,9 @@ mod tests {
                 .calls
                 .borrow_mut()
                 .push(format!("hotplug_add_memory {} -> {target_mib}", vm.name));
+            if *self.0.fail_hot_memory.borrow() {
+                return Err(delonix_model::Error::Invalid("the DIMM was refused".into()));
+            }
             match self.0.hotplug_outcome.borrow().clone() {
                 Some(outcome) => Ok((target_mib, outcome)),
                 None => Err(delonix_model::Error::Invalid(
@@ -2752,11 +2814,17 @@ mod tests {
         ) -> delonix_model::Result<Box<dyn VmBackend>> {
             Ok(Box::new(FakeBackend(self.0.clone())))
         }
-        fn require(&self, _id: &str, _required: &[Capability]) -> delonix_model::Result<()> {
-            Ok(())
+        fn require(&self, id: &str, required: &[Capability]) -> delonix_model::Result<()> {
+            match required.iter().find(|c| self.0.lacks.borrow().contains(c)) {
+                Some(c) => Err(delonix_model::Error::Invalid(format!(
+                    "'{id}' lacks {}",
+                    c.name()
+                ))),
+                None => Ok(()),
+            }
         }
-        fn declares(&self, _id: &str, _cap: Capability) -> bool {
-            false
+        fn declares(&self, _id: &str, cap: Capability) -> bool {
+            self.0.declared.borrow().contains(&cap)
         }
         fn admit(&self, _id: &str, _cfg: &VmConfig) -> delonix_model::Result<()> {
             Ok(())

@@ -11,12 +11,62 @@ file is the categorized summary.
 
 ## [Unreleased]
 
-The **published line** (`main`) over the **6 commits** that landed there since
-`v0.2.1`: one behaviour break, three fixes and two of documentation. The version
-number, the date and the prose notes (`docs/releases/v<tag>.md`) belong to the
-release commit, which is why this section carries none of them yet.
+---
+
+## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
+
+A **minor** cut from `develop`. It breaks fourteen contracts, each listed below
+with its migration, and adds the macOS and Windows clients. The prose notes,
+with what was **not** measured, are in
+[docs/releases/v0.3.0.md](docs/releases/v0.3.0.md).
 
 ### BREAKING
+
+- **A `kind: Volume` is kept, with its data, by `stack destroy` and
+  `apply --prune`** (ADR-0123 D4, #1366). `reclaimPolicy` defaults to `Retain`,
+  and a volume applied before the field existed counts as `Retain` too. Both
+  commands name what they keep. **Migrating:** write `reclaimPolicy: Delete` for
+  a volume that should go with its stack, or run `delonix volume rm <name>`.
+
+- **`--replace all` no longer authorises destroying data no manifest can
+  rebuild** (ADR-0120, #1229/#1249): a `Volume`, a `VirtualMachine`, a
+  `SystemContainer`, or a `Snapshot` pointed at another target. **Migrating:**
+  name it, `--replace Volume/data`.
+
+- **A written `kind: Pod` restarts `Always` by default** (ADR-0123, #1352), as in
+  Kubernetes; it was `no`. A `kind: Container` keeps `no`. **Migrating:** a Pod
+  that runs once writes `restartPolicy: Never`.
+
+- **`cluster start` and `cluster stop` take the cluster with `--name`** (#1264).
+  The positional form is refused, and the error prints the command to type.
+  `cluster start` also waits for the cluster to be ready; `--no-wait` returns at
+  once.
+
+- **`kind: RuntimePolicy` can no longer lower the node's ceiling** (#1300). A
+  document that relaxes a field in force is refused with DX-7803, and so is any
+  apply over a `policy.json` that cannot be read, which used to be overwritten.
+  **Migrating:** `delonix policy unset`, then apply the new document.
+
+- **`vm create --allow-mac-spoofing` on libvirt needs the node policy to grant
+  it** (ADR-0121, #1296), as containers already did. **Migrating:** set
+  `allowSourceCheckOptOut: true` in the node's `RuntimePolicy`.
+
+- **A node's region and zone labels are checked** (ADR-0114/0117, #1183/#1191).
+  An invalid value is refused with DX-1001, and changing the region or zone of a
+  node that still holds local volume data is refused with DX-5004, which says how
+  to move the data first.
+
+- **A `serve node-enroll` token names the identity it enrolls** (#1113):
+  `--token worker-7=s3cret`. The authority does not start with a bare token.
+
+- **`install.sh` installs what running the engine needs, and nothing else**
+  (#1177). libvirt, the host tuning and the GPU tools are no longer installed by
+  default. **Migrating:** ask for them by flag (`install.sh --help`), or use
+  `scripts/install-dev.sh` on a machine that builds the engine.
+
+- **`delonix init` generates a project that comes up from `compose.yaml`**
+  (#1116), and no longer writes a `Delonixfile`, a `delonix-manifest.yaml` or a
+  `delonix-tunnel.yaml`. Projects already generated are not touched.
 
 - **`run` without `-i` no longer hands the operator's stdin to the
   container.** `-i` was accepted and ignored, and a foreground run always
@@ -74,6 +124,38 @@ release commit, which is why this section carries none of them yet.
 
 ### Added
 
+- **Delonix runs on macOS and Windows** (ADR-0036, ADR-0111, ADR-0148). A native
+  `delonix` keeps a Linux guest and forwards the engine's commands to it with
+  their exit codes: Virtualization.framework on macOS, WSL2 on Windows.
+  `delonix machine` manages the guest. See [docs/macos.md](docs/macos.md) and
+  [docs/windows.md](docs/windows.md).
+- **VM images built from packages** (ADR-0103, ADR-0110): `FROM scratch` with
+  `BOOTSTRAP` for Debian, Ubuntu, Fedora and Rocky, plus `SLIM`, `KERNEL`,
+  `INITRD`, `BOOT direct` and `BUDGET`. `Vmfile` is the new name; `VMfile` is
+  still read.
+- **VM images in layers** (ADR-0126): `vm image build --layered` and
+  `push --layered`; a pull fetches only the layers it lacks. `vm image pull
+  --verify` refuses an unsigned image.
+- **`vm create --publish`** forwards host ports to a VM on Cloud Hypervisor and
+  libvirt (ADR-0130).
+- **`delonix appliance`** brings a published product up in one command
+  (ADR-0144).
+- **`delonix app`** and `kind: Environment` deploy an application to a cluster,
+  to this node or to a VM (ADR-0127).
+- **`kind: Pipeline`** and `delonix pipeline` build, scan, admit and publish on
+  the node (ADR-0137).
+- **`kind: Telemetry`** and `delonix telemetry` say where logs, metrics and
+  traces come from and go to, and `probe` proves they arrive (ADR-0124).
+- **`kind: ComputePlacement`** decides where a workload may run (ADR-0141).
+- **A Pod closer to Kubernetes** (ADR-0123): `replicas`, `initContainers`,
+  `readinessProbe`, `strategy`, `nodeSelector`, `tolerations`, `ulimit`,
+  AppArmor, SELinux and seccomp. `manifest convert --to k8s` translates a file.
+- **`system finops`** measures what workloads use, says what they should have
+  been given and can reclaim it (ADR-0129).
+- **IPv6 prefixes per network** and an address for each workload (ADR-0112).
+- **`system support-bundle`** writes a redacted, offline support file (ADR-0119).
+- **`image scan`** reports whether a CVE is exploited and its fix, and
+  `-o json` prints the report.
 - **A VMfile stage can be a container: `FROM --container <image> AS <name>`
   (ADR-0113, phase P2).** It is built as `delonix build` builds a stage, with
   `RUN`, `COPY`, `ENV`, `USER` and the new `WORKDIR`, and a later stage takes
@@ -116,7 +198,29 @@ release commit, which is why this section carries none of them yet.
   same address. `vm ls` says `Suspended`. Meanwhile `vm stop` leaves it alone, `vm restart` discards
   the memory and boots, and whatever would change or copy the disk is refused (`DX-5509`).
 
+- **The node API changes the size of a VM: `UpdateVirtualMachine` (ADR-0152).** vCPUs, memory and the
+  boot disk, named by a field mask. What fits the ceilings the VM was created with is added to the
+  running guest; anything else is refused unless the request says `allow_restart`. The disk only
+  grows. RPCs that change the same VM now run one at a time. Not yet run against a real guest.
+
+- **The node API serves the serial console of a VM: `Console` (ADR-0153).** Raw bytes both ways over
+  gRPC, for libvirt and Cloud Hypervisor. One session per VM: a second one is refused unless it asks
+  to take over. Opening a console is audited. Not yet run against a real guest.
+
 ### Changed
+
+- **`backup create vm` carries the current disk and no longer the snapshots** of a
+  Cloud Hypervisor VM, and names the ones it leaves out (#1697). Each snapshot is
+  now a copy of the VM's own disk, so on ext4 it takes that much space; Btrfs and
+  XFS share the blocks.
+- **A TLS certificate the L7 proxy cannot load fails the `apply`** (#1694). It
+  used to be accepted, and the proxy died.
+- **A node carries several encrypted overlay networks, over one WireGuard tunnel (ADR-0154, first
+  step).** Each network had its own interface on the same port, so the second could not come up. A
+  peer now reaches only the networks that name it, and changing the peers of a network changes the
+  tunnel too. Refused at create: a subnet or VNI another network of the node uses, and, on a rootless
+  node, a peer without a key, which used to be accepted and never received anything. The frames on
+  the wire are the same, so nodes can be upgraded one at a time.
 
 - **`system finops` calls a workload idle only when it is idle now.** The verdict is the quiet hour
   that ends with the newest sample, where it used to be the longest stretch in the ledger, so a
@@ -164,6 +268,15 @@ release commit, which is why this section carries none of them yet.
 
 ### Fixed
 
+- **A restarted container answers its neighbours at once** (#1700). It came back
+  with the same address and another MAC, and peers kept sending to the old one:
+  measured, 19 s after a `restart`, now 67 ms. The MAC is derived from the
+  address, so it is predictable.
+- **Networks work on a kernel without the nftables `bridge` family** (#1699),
+  such as the WSL2 one, with the source-address check still enforced.
+- **A Cloud Hypervisor VM with a snapshot starts again** (#1697).
+- **`stack destroy` followed by `apply`, and a second `init --up`, no longer fail
+  or report drift that is not there** (#1694).
 - **A Kubernetes pod gets the devices it asked for.** `ContainerConfig.devices` and `CDI_devices`
   were received by the CRI and read by nobody, so a pod scheduled for a GPU ran without it and
   nothing said so. What the engine cannot give now fails the create with the reason: a missing node,

@@ -69,6 +69,10 @@ impl VmPort for EngineVms {
         self.0.vms().pause(name).map_err(Into::into)
     }
 
+    fn console(&self, name: &str) -> Result<delonix_compute::vm_backend::ConsoleEndpoint, Error> {
+        self.0.vms().console(name).map_err(Into::into)
+    }
+
     fn unpause(&self, name: &str) -> Result<(), Error> {
         self.0.vms().unpause(name).map_err(Into::into)
     }
@@ -99,6 +103,23 @@ impl VmPort for EngineVms {
 
     fn create(&self, cfg: &delonix_compute::vm_backend::VmConfig) -> Result<(), Error> {
         self.0.vms().create(cfg).map(|_| ()).map_err(Into::into)
+    }
+
+    fn plan_shape(
+        &self,
+        name: &str,
+        change: &delonix_compute::vm::ShapeChange,
+    ) -> Result<delonix_compute::vm::ShapePlan, Error> {
+        self.0.vms().plan_shape(name, change).map_err(Into::into)
+    }
+
+    fn apply_shape(
+        &self,
+        name: &str,
+        plan: &delonix_compute::vm::ShapePlan,
+        wait: std::time::Duration,
+    ) -> Result<delonix_compute::vm::ShapeOutcome, delonix_compute::vm::ShapeFailure> {
+        self.0.vms().apply_shape(name, plan, wait)
     }
 
     fn image_defaults(&self, reference: &str) -> Option<delonix_compute::ports::ImageDefaults> {

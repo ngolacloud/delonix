@@ -620,6 +620,17 @@ fn build_server_config(tls: &TlsMaterial) -> Result<Arc<tokio_rustls::rustls::Se
     Ok(Arc::new(cfg))
 }
 
+/// Whether the proxy will be able to serve TLS with `tls`.
+///
+/// Asked BEFORE anything is stored or published: the proxy only loads the pair once it
+/// is running, and one it cannot use killed it moments after the apply had reported
+/// success.
+pub(crate) fn check_tls(tls: &TlsMaterial) -> Result<()> {
+    // `ServerConfig::builder` panics without a process default; idempotent.
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+    build_server_config(tls).map(|_| ())
+}
+
 /// Async core: bind each listener + serve, with the route table hot-swappable via
 /// `SIGHUP` (re-reads `config_path`). The listeners and TLS material stay FIXED at
 /// startup (changing them requires a restart); only the ROUTES reload — which is
@@ -1377,6 +1388,10 @@ pub fn ensure_running(cfg: &ProxyConfig, w: Where) -> Result<()> {
     // Captures the CURRENT listeners BEFORE overwriting the config (else `prev`
     // would already be the new one).
     let prev_ports = prev_listener_ports(w);
+    if running_pid(w).is_none() {
+        // A proxy that died left its ports published; the new one publishes its own.
+        unpublish_recorded(w);
+    }
     write_config_in(&proxy_dir(w), cfg)?;
 
     // BUG FOUND: the running_pid(w)-check → spawn_proxy(w) decision used to
@@ -1423,7 +1438,11 @@ pub fn ensure_running(cfg: &ProxyConfig, w: Where) -> Result<()> {
         );
         return Ok(());
     }
-    spawn_proxy(w)?;
+    if let Err(e) = spawn_proxy(w) {
+        // Nothing was published for this config, and a recorded one means «published».
+        let _ = std::fs::remove_file(config_path(w));
+        return Err(e);
+    }
     if w == Where::Holder {
         publish_listeners(cfg)?;
     }
@@ -1674,18 +1693,27 @@ fn pinned_publish_addr(dir: &std::path::Path) -> String {
     addr
 }
 
+/// Takes back the host ports of the last config this instance was started with.
+///
+/// Read from the FILE, whether or not the proxy is alive: the shared slirp holds a port
+/// until it is told otherwise, so one published for a proxy that died stayed taken, and
+/// every later apply and destroy failed on it — blaming «slirp4netns (not a delonix
+/// container)» for our own publication.
+fn unpublish_recorded(w: Where) {
+    if w != Where::Holder {
+        return;
+    }
+    let sock = delonix_sdn::infra::slirp_sock_path();
+    for port in prev_listener_ports(w).unwrap_or_default() {
+        let _ = delonix_sdn::infra::slirp_remove_hostfwd(&sock, &port.to_string());
+    }
+}
+
 pub fn stop(w: Where) -> Result<()> {
     // Unpublishes the known ports (from the config, if it still exists). Only the
     // holder instance publishes through the slirp; the host one is a plain socket
     // that dies with the process.
-    if let (Where::Holder, Ok(bytes)) = (w, std::fs::read(config_path(w))) {
-        if let Ok(cfg) = serde_json::from_slice::<ProxyConfig>(&bytes) {
-            let sock = delonix_sdn::infra::slirp_sock_path();
-            for l in &cfg.listeners {
-                let _ = delonix_sdn::infra::slirp_remove_hostfwd(&sock, &l.port.to_string());
-            }
-        }
-    }
+    unpublish_recorded(w);
     if let Some(pid) = running_pid(w) {
         // SAFETY: SIGTERM to a pid confirmed alive and confirmed to be THIS
         // root's proxy (`proxy_argv_is_ours`).
@@ -1718,12 +1746,7 @@ pub fn stop(w: Where) -> Result<()> {
 /// different set: leaving the old `hostfwd` in place would keep a port answering
 /// on the host with nothing behind it.
 pub(crate) fn stop_keeping_sources(w: Where) -> Result<()> {
-    if let (Where::Holder, Some(cfg)) = (w, live_config(w)) {
-        let sock = delonix_sdn::infra::slirp_sock_path();
-        for l in &cfg.listeners {
-            let _ = delonix_sdn::infra::slirp_remove_hostfwd(&sock, &l.port.to_string());
-        }
-    }
+    unpublish_recorded(w);
     if let Some(pid) = running_pid(w) {
         // SAFETY: SIGTERM to a pid confirmed alive and confirmed to be THIS
         // root's proxy (`proxy_argv_is_ours`).
@@ -2141,6 +2164,25 @@ mod tests {
         // And rustls can build a ServerConfig from it.
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         assert!(build_server_config(&mat).is_ok());
+    }
+
+    /// A pair the proxy cannot load is refused up front, and says why.
+    #[test]
+    fn a_certificate_the_proxy_cannot_load_is_refused() {
+        let good = self_signed_pem(&["app.local".into()]).unwrap();
+        assert!(check_tls(&good).is_ok());
+        let placeholder = TlsMaterial {
+            cert_pem: "-----BEGIN CERTIFICATE-----\nplaceholder\n-----END CERTIFICATE-----".into(),
+            key_pem: "-----BEGIN PRIVATE KEY-----\nplaceholder\n-----END PRIVATE KEY-----".into(),
+            mode: "secretRef".into(),
+        };
+        assert!(check_tls(&placeholder).is_err());
+        let other = self_signed_pem(&["other.local".into()]).unwrap();
+        let mismatched = TlsMaterial {
+            key_pem: other.key_pem,
+            ..good
+        };
+        assert!(check_tls(&mismatched).is_err());
     }
 
     #[test]

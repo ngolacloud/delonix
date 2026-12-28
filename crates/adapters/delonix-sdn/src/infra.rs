@@ -20,6 +20,8 @@
 use crate::policy_nft::Family;
 use crate::{run, run_ok, Error, Result, SLIRP_IP};
 use delonix_host::peer_cred::peer_uid;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -840,7 +842,25 @@ fn fwguard_rules_for(allow_link_local: bool, ipv6: bool) -> Vec<String> {
 
 /// The rules of `dlxinput`, as the environment asks for them.
 fn dlxinput_rules() -> Vec<String> {
-    dlxinput_rules_for(allow_holder_ingress())
+    // No overlay peer yet: `apply_unconditional_guards` admits them right after
+    // the table is built, and until then none is.
+    dlxinput_rules_for(allow_holder_ingress(), &BTreeMap::new())
+}
+
+/// Who may send into each overlay, from this node's network records. A store
+/// that cannot be read admits nobody: the overlay stops, and nothing opens.
+fn overlay_members() -> BTreeMap<u32, BTreeSet<Ipv4Addr>> {
+    let root = base_root();
+    if !root.join("networks").is_dir() {
+        return BTreeMap::new();
+    }
+    match crate::NetworkStore::open(&root).and_then(|s| s.list()) {
+        Ok(networks) => crate::overlay::members(&networks),
+        Err(e) => {
+            tracing::warn!("no overlay peer is admitted: the network records are unreadable: {e}");
+            BTreeMap::new()
+        }
+    }
 }
 
 /// [`dlxinput_rules`] with the decision passed in. PURE, same reason as
@@ -864,28 +884,38 @@ fn dlxinput_rules() -> Vec<String> {
 /// dynamic (`kind: HTTPRoute` declares its own) and enumerating ports would have to be
 /// kept in sync with a moving target — and would leave every FUTURE holder-resident
 /// listener exposed by default, which is the same shape of gap this closes.
-fn dlxinput_rules_for(allow_holder_ingress: bool) -> Vec<String> {
-    let mut rules: Vec<String> = [
+fn dlxinput_rules_for(
+    allow_holder_ingress: bool,
+    members: &BTreeMap<u32, BTreeSet<Ipv4Addr>>,
+) -> Vec<String> {
+    // The encrypted overlays' VXLAN comes in over the node's one tunnel
+    // (ADR-0154): a peer may send only into the networks that name it.
+    // WireGuard has already tied the source address to the peer's key, so the
+    // pair (address, VNI) cannot be forged. `@th,96,24` is the VNI: 64 bits of
+    // UDP header, 32 of VXLAN flags, then its 24.
+    //
+    // FIRST, before the conntrack accept: no state may admit what this refuses.
+    // Then a refusal of its own, which the escape hatch below does not lift.
+    let mut rules: Vec<String> = members
+        .iter()
+        .map(|(vni, from)| {
+            let from: Vec<String> = from.iter().map(ToString::to_string).collect();
+            format!(
+                "iifname \"wgo*\" udp dport 4789 @th,96,24 {vni} ip saddr {{ {} }} accept",
+                from.join(", ")
+            )
+        })
+        .collect();
+    rules.push("iifname \"wgo*\" udp dport 4789 counter drop".into());
+    let rest = [
         "ct state established,related accept",
         "iifname \"lo\" accept",
         "iifname \"tap0\" accept",
-        // The encrypted overlay's VXLAN uplink: packets ride IN over the WireGuard
-        // interface (`wgo<vni>`), decapsulate here, and land on the overlay bridge.
-        // They arrive as a NEW inbound flow, so without this they hit the
-        // `ct state new drop` below and the overlay silently never forwards —
-        // measured on two real nodes: the frame reached `wgN` but the VXLAN device
-        // decapped nothing (RX=0), and `dlxinput`'s `ct state new drop` counter was
-        // what moved. Scoped to the `wgo*` interfaces (only WireGuard delivers to
-        // them, and only a peer with the key can) and to the VXLAN port — the same
-        // allowlist discipline as the rest of this chain, not a blanket open. See ADR-0084.
-        "iifname \"wgo*\" udp dport 4789 accept",
         "udp dport { 53, 67, 68 } accept",
         "tcp dport 53 accept",
         "meta l4proto icmp accept",
-    ]
-    .iter()
-    .map(|r| r.to_string())
-    .collect();
+    ];
+    rules.extend(rest.iter().map(|r| r.to_string()));
     if !allow_holder_ingress {
         rules.push("ct state new counter drop".to_string());
     }
@@ -907,7 +937,12 @@ fn indent_chain_body(rules: &[String]) -> String {
 /// twice changes nothing. Creating the chain with its hook and priority is what makes
 /// this safe to run against a table that predates either chain.
 pub fn unconditional_guards_script() -> String {
-    unconditional_guards_script_for(allow_link_local(), allow_holder_ingress(), ipv6_enabled())
+    unconditional_guards_script_for(
+        allow_link_local(),
+        allow_holder_ingress(),
+        ipv6_enabled(),
+        &overlay_members(),
+    )
 }
 
 /// [`unconditional_guards_script`] with all decisions passed in. PURE.
@@ -915,6 +950,7 @@ pub fn unconditional_guards_script_for(
     allow_link_local: bool,
     allow_holder_ingress: bool,
     ipv6: bool,
+    members: &BTreeMap<u32, BTreeSet<Ipv4Addr>>,
 ) -> String {
     let t = INGRESS_TABLE;
     let mut s = String::new();
@@ -929,7 +965,7 @@ pub fn unconditional_guards_script_for(
             DLXINPUT_CHAIN,
             DLXINPUT_PRIORITY,
             "input",
-            dlxinput_rules_for(allow_holder_ingress),
+            dlxinput_rules_for(allow_holder_ingress, members),
         ),
     ] {
         s.push_str(&format!(
@@ -3489,18 +3525,14 @@ fn control_count_ok(s: &str) -> bool {
 /// the WireGuard interface, in a FILE NAME. `SO_PEERCRED` limits who may speak
 /// on the socket, not what a value that came from a manifest or a flag is
 /// allowed to be. Before this, `attach`'s `ip`/`gateway`, `netrate`'s `burst`
-/// and every `wg-up`/`wg-peer` field reached their command unchecked:
+/// and every WireGuard field reached their command unchecked:
 ///
-/// * `wg-up`'s interface name also builds the path of the temp file that holds
-///   the node's PRIVATE KEY (`ensure_iface`). Only the order of operations kept
-///   a `../` in it harmless — `ip link add` runs first and iproute2 refuses a
-///   name with `/` (measured live 2026-09-27) — which is not a guarantee;
 /// * a token that starts with `-` is read by `ip`/`tc`/`wg` as an OPTION —
 ///   `sanitize` keeps `-` (it is a legal interface character), so even the
 ///   sanitized names were exposed.
 ///
 /// Two layers: a universal one (no argv-bound token may start with `-`; the
-/// only exception is the literal `-` placeholder of `vxlan`'s peer list) and a
+/// only exception is the literal `-` placeholder for «none») and a
 /// typed one per verb for the fields that are not names. Names keep going
 /// through `sanitize` at their `do_*`, as before.
 ///
@@ -3605,34 +3637,17 @@ fn validate_control_tokens(parts: &[&str]) -> Result<()> {
                 return refuse("l4guard max", max);
             }
         }
-        ["wg-up", iface, port, key, addr] => {
-            if !crate::wg::valid_iface_name(iface) {
-                return refuse("wg-up iface", iface);
-            }
+        ["wg-sync", port, key, addrs, peers] => {
             if !control_count_ok(port) || port.parse::<u16>().map_or(true, |p| p == 0) {
-                return refuse("wg-up port", port);
+                return refuse("wg-sync port", port);
             }
-            if !crate::wg::valid_wg_key(key) {
+            if *key != "-" && !crate::wg::valid_wg_key(key) {
                 // Never echo a private key back, not even a malformed one.
-                return refuse("wg-up private key", "<redacted>");
+                return refuse("wg-sync private key", "<redacted>");
             }
-            if !control_ipv4_cidr_ok(addr) {
-                return refuse("wg-up addr", addr);
+            if crate::overlay::Tunnel::decode(addrs, peers).is_none() {
+                return refuse("wg-sync tunnel", &format!("{addrs} {peers}"));
             }
-        }
-        ["wg-peer", iface, key, endpoint, allowed] => {
-            if !crate::wg::valid_iface_name(iface) {
-                return refuse("wg-peer iface", iface);
-            }
-            let peer = crate::wg::Peer {
-                public: key.to_string(),
-                endpoint: endpoint.to_string(),
-                allowed_ips: allowed.split(',').map(str::to_string).collect(),
-            };
-            crate::wg::validate_peer(&peer)?;
-        }
-        ["wg-peer-del", iface, _] if !crate::wg::valid_iface_name(iface) => {
-            return refuse("wg-peer-del iface", iface);
         }
         _ => {}
     }
@@ -3880,18 +3895,10 @@ fn handle_control(line: &str) -> String {
             clear_l4guard();
             Ok(())
         }
-        // WireGuard over the overlay (req #6): the interface lives in the infra netns.
-        ["wg-up", iface, port, priv_key, addr] => {
-            crate::wg::ensure_iface(iface, priv_key, port.parse().unwrap_or(51820), addr)
-        }
-        ["wg-peer", iface, pub_key, endpoint, allowed] => crate::wg::set_peer(
-            iface,
-            &crate::wg::Peer {
-                public: pub_key.to_string(),
-                endpoint: endpoint.to_string(),
-                allowed_ips: allowed.split(',').map(str::to_string).collect(),
-            },
-        ),
+        // The node's one tunnel, whole (ADR-0154): it lives in the infra netns.
+        ["wg-sync", port, key, addrs, peers] => crate::overlay::Tunnel::decode(addrs, peers)
+            .ok_or_else(|| Error::InvalidControlCommand("wg-sync: not a tunnel".to_string()))
+            .and_then(|want| crate::wg::sync(key, port.parse().unwrap_or(OVERLAY_WG_PORT), &want)),
         // VXLAN uplink of an overlay network (the L2 shared between nodes). `dsts` = the
         // FDB destinations (`wg_ip` if encrypted, otherwise `node_ip`; `-` = no peers).
         ["vxlan", dev, vni, bridge, gateway, dsts] => do_vxlan(dev, vni, bridge, gateway, dsts),
@@ -3900,7 +3907,6 @@ fn handle_control(line: &str) -> String {
         // silently a no-op. An OLD holder answers `err:` to both of these, and
         // the caller reports that rather than pretending the peer is gone.
         ["vxlan-peer-del", dev, dst] => do_vxlan_peer_del(dev, dst),
-        ["wg-peer-del", iface, key] => do_wg_peer_del(iface, key),
         _ => Err(Error::InvalidControlCommand(format!(
             "invalid control command: {line:?}"
         ))),
@@ -5050,6 +5056,26 @@ fn ns_set_join(ip: &str, ns: &str) {
     }
 }
 
+/// The MAC of the container that holds `ip`: `02:42:` and the four octets, as
+/// Docker does. The kernel would invent another one on every attach, and a peer
+/// keeps sending to the MAC it knows: measured, restarting a container cut it off
+/// from whoever was talking to it for 12 to 25 s. From the address and not from
+/// the container, so that one which inherits an address is reachable too.
+fn mac_of_ip(ip: &str) -> Option<String> {
+    let [a, b, c, d] = ip.parse::<std::net::Ipv4Addr>().ok()?.octets();
+    Some(format!("02:42:{a:02x}:{b:02x}:{c:02x}:{d:02x}"))
+}
+
+/// The veth of a container: `vh` stays with the bridge, `peer` goes inside.
+fn add_port(vh: &str, peer: &str, ip: &str) -> Result<()> {
+    let mac = mac_of_ip(ip);
+    let mut args = vec!["link", "add", vh, "type", "veth", "peer", "name", peer];
+    if let Some(mac) = &mac {
+        args.extend(["address", mac]);
+    }
+    run("ip", &args)
+}
+
 fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str) -> Result<()> {
     let netns = sanitize(netns);
     let bridge = sanitize(bridge);
@@ -5059,10 +5085,7 @@ fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str
     run_ok("ip", &["netns", "del", &netns]);
     run_ok("ip", &["link", "del", &vh]);
     run("ip", &["netns", "add", &netns])?;
-    run(
-        "ip",
-        &["link", "add", &vh, "type", "veth", "peer", "name", "eth0"],
-    )?;
+    add_port(&vh, "eth0", ip)?;
     run("ip", &["link", "set", &vh, "master", &bridge])?;
     crate::netlink::link_set_up(&vh)?; // KRN-0001: native netlink
     run("ip", &["link", "set", "eth0", "netns", &netns])?;
@@ -5188,10 +5211,7 @@ fn do_attach_extra(
     ensure_net_bridge(&bridge, gateway)?;
     let vh = vh_name_extra(&netns, &ifname);
     run_ok("ip", &["link", "del", &vh]); // clears leftovers
-    run(
-        "ip",
-        &["link", "add", &vh, "type", "veth", "peer", "name", &ifname],
-    )?;
+    add_port(&vh, &ifname, ip)?;
     run("ip", &["link", "set", &vh, "master", &bridge])?;
     crate::netlink::link_set_up(&vh)?; // KRN-0001: native netlink
     run("ip", &["link", "set", &ifname, "netns", &netns])?;
@@ -5359,7 +5379,63 @@ fn do_netrate_clear(vh: &str) {
 /// no address until our DHCP server gives it one. VLAN-tagged frames from a
 /// pinned port are dropped, so a spoofed source cannot ride inside a tag.
 /// IPv6 DAD from `::` stays allowed, for the same reason as v4 DHCP.
+///
+/// # A kernel without the `bridge` family
+///
+/// WSL2's has none (`CONFIG_NF_TABLES_BRIDGE is not set`, measured on 6.18), and
+/// no user network could be created there. The `netdev` family sees the same frame
+/// on the same port, one hook earlier: the rules are the same, in a chain that a
+/// small one per port jumps to ([`port_hook_script`]). It is only the second
+/// choice because that hook is tied to a device and has to be made with it.
 pub const SPOOF_TABLE: &str = "dlxspoof";
+
+/// The family of this holder's anti-spoofing table, fixed when it is made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SpoofFamily {
+    Bridge,
+    Netdev,
+}
+
+impl SpoofFamily {
+    fn nft(self) -> &'static str {
+        match self {
+            Self::Bridge => "bridge",
+            Self::Netdev => "netdev",
+        }
+    }
+}
+
+/// The family in use: the one whose table exists. A control plane that restarts
+/// finds the table its predecessor made.
+fn spoof_family() -> SpoofFamily {
+    if run("nft", &["list", "table", "netdev", SPOOF_TABLE]).is_ok() {
+        SpoofFamily::Netdev
+    } else {
+        SpoofFamily::Bridge
+    }
+}
+
+/// In the `netdev` family: the lines that hook `port` into the shared chain, or
+/// with `on: false` only take the hook out. The old one goes first, because one
+/// whose device is gone stays behind, tied to nothing, and a port name is reused.
+/// Empty for `bridge`, whose single hook sees every port.
+fn port_hook_script(family: SpoofFamily, port: &str, on: bool) -> String {
+    if family == SpoofFamily::Bridge {
+        return String::new();
+    }
+    let chain = format!(
+        "netdev {SPOOF_TABLE} in_{}",
+        port.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+    );
+    let mut script = format!("add chain {chain}\nflush chain {chain}\ndelete chain {chain}\n");
+    if on {
+        script.push_str(&format!(
+            "add chain {chain} {{ type filter hook ingress device \"{port}\" priority -300; \
+             policy accept; }}\nadd rule {chain} jump pre\n"
+        ));
+    }
+    script
+}
 
 /// Neighbour Discovery guard (RFC 6620/7513 SAVI, the OpenStack port-security
 /// rule): a pinned port may only ADVERTISE its own addresses. Without it a
@@ -5377,16 +5453,21 @@ const ND_GUARD_RULES: [&str; 2] = [
     "iifname @ports icmpv6 type nd-redirect counter drop",
 ];
 
-/// The whole `bridge dlxspoof` table, created once per holder (see
+/// The whole `dlxspoof` table, created once per holder (see
 /// [`ensure_spoof_table`]). A set lookup with `accept` ends only THIS chain,
 /// which is exactly the scope wanted: every other hook still runs.
-fn spoof_table_script() -> String {
+fn spoof_table_script(family: SpoofFamily) -> String {
+    let hook = match family {
+        SpoofFamily::Bridge => "type filter hook prerouting priority -300; policy accept;\n    ",
+        SpoofFamily::Netdev => "", // each port's own chain jumps here
+    };
+    let family = family.nft();
     let nd = ND_GUARD_RULES
         .iter()
         .map(|r| format!("    {r}\n"))
         .collect::<String>();
     format!(
-        "table bridge {SPOOF_TABLE} {{
+        "table {family} {SPOOF_TABLE} {{
   set ports {{ type ifname; }}
   set macports {{ type ifname; }}
   set macs {{ type ifname . ether_addr; }}
@@ -5396,8 +5477,7 @@ fn spoof_table_script() -> String {
   set srcpfx6 {{ type ifname . ipv6_addr; flags interval; }}
   set srcll6 {{ type ifname . ipv6_addr; }}
   chain pre {{
-    type filter hook prerouting priority -300; policy accept;
-    iifname @macports iifname . ether saddr != @macs counter drop
+    {hook}iifname @macports iifname . ether saddr != @macs counter drop
     iifname @macports ether type arp iifname . arp saddr ether != @macs counter drop
     iifname @ports ether type {{ 8021q, 8021ad }} counter drop
 {nd}    iifname @ports ip saddr 0.0.0.0 udp dport 67 accept
@@ -5424,12 +5504,22 @@ fn spoof_table_script() -> String {
 /// Creates the anti-spoofing table if this holder does not have it yet. A
 /// table block re-applied would APPEND its rules a second time, so this checks
 /// first and creates the whole thing in one `nft -f` transaction.
-fn ensure_spoof_table() -> Result<()> {
+fn ensure_spoof_table() -> Result<SpoofFamily> {
+    use SpoofFamily::{Bridge, Netdev};
     if run("nft", &["list", "table", "bridge", SPOOF_TABLE]).is_ok() {
         ensure_nd_guard();
-        return Ok(());
+        return Ok(Bridge);
     }
-    apply_nft_stdin(&spoof_table_script())
+    if spoof_family() == Netdev {
+        return Ok(Netdev);
+    }
+    let Err(e) = apply_nft_stdin(&spoof_table_script(Bridge)) else {
+        return Ok(Bridge);
+    };
+    // Never without a table: a kernel that takes neither refuses the port.
+    apply_nft_stdin(&spoof_table_script(Netdev)).map_err(|_| e)?;
+    tracing::info!("this kernel has no nftables bridge family; anti-spoofing uses netdev");
+    Ok(Netdev)
 }
 
 /// A spoof table built before [`ND_GUARD_RULES`] existed gets them inserted at
@@ -5533,14 +5623,15 @@ const SPOOF_SETS: &[&str] = &[
 /// matching adds in a SINGLE transaction — see [`spoof_bind`]. Each line targets
 /// only an element that was just LISTED, so applying the fragment never fails on
 /// a missing element.
-fn spoof_forget_script(port: &str, sets: &[&str]) -> String {
+fn spoof_forget_script(family: SpoofFamily, port: &str, sets: &[&str]) -> String {
+    let family = family.nft();
     let mut script = String::new();
     for set in sets {
-        let listed = crate::capture("nft", &["-j", "list", "set", "bridge", SPOOF_TABLE, set])
+        let listed = crate::capture("nft", &["-j", "list", "set", family, SPOOF_TABLE, set])
             .unwrap_or_default();
         for el in spoof_elements_of(&listed, port) {
             script.push_str(&format!(
-                "delete element bridge {SPOOF_TABLE} {set} {{ {el} }}\n"
+                "delete element {family} {SPOOF_TABLE} {set} {{ {el} }}\n"
             ));
         }
     }
@@ -5552,7 +5643,9 @@ fn spoof_forget_script(port: &str, sets: &[&str]) -> String {
 /// restarts, a netns hash), and an element left behind would pin the NEXT
 /// workload on that name to the previous one's address.
 fn spoof_forget(port: &str) {
-    let script = spoof_forget_script(port, SPOOF_SETS);
+    let family = spoof_family();
+    let mut script = spoof_forget_script(family, port, SPOOF_SETS);
+    script.push_str(&port_hook_script(family, port, false));
     if !script.is_empty() {
         // One transaction; the deletes only reference just-listed elements.
         let _ = apply_nft_stdin(&script);
@@ -5564,16 +5657,24 @@ fn spoof_forget(port: &str) {
 /// adds fused into ONE script — is covered by a unit test. The order matters: a
 /// `delete element` of the port's old pin followed by the `add` of the new one,
 /// applied atomically, keeps the port continuously present in `@ports`.
-fn spoof_rebind_script(port: &str, ip: &str, mac: Option<&str>, forget: &str) -> String {
+fn spoof_rebind_script(
+    family: SpoofFamily,
+    port: &str,
+    ip: &str,
+    mac: Option<&str>,
+    forget: &str,
+) -> String {
     let mut script = String::from(forget);
+    script.push_str(&port_hook_script(family, port, true));
+    let family = family.nft();
     script.push_str(&format!(
-        "add element bridge {SPOOF_TABLE} src {{ \"{port}\" . {ip} }}\n\
-         add element bridge {SPOOF_TABLE} ports {{ \"{port}\" }}\n"
+        "add element {family} {SPOOF_TABLE} src {{ \"{port}\" . {ip} }}\n\
+         add element {family} {SPOOF_TABLE} ports {{ \"{port}\" }}\n"
     ));
     if let Some(mac) = mac {
         script.push_str(&format!(
-            "add element bridge {SPOOF_TABLE} macs {{ \"{port}\" . {mac} }}\n\
-             add element bridge {SPOOF_TABLE} macports {{ \"{port}\" }}\n"
+            "add element {family} {SPOOF_TABLE} macs {{ \"{port}\" . {mac} }}\n\
+             add element {family} {SPOOF_TABLE} macports {{ \"{port}\" }}\n"
         ));
     }
     script
@@ -5584,7 +5685,7 @@ fn spoof_rebind_script(port: &str, ip: &str, mac: Option<&str>, forget: &str) ->
 /// was pinned to before; authorised prefixes ([`spoof_allow_port`]) are set
 /// separately and survive only through their own call.
 fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
-    ensure_spoof_table()?;
+    let family = ensure_spoof_table()?;
     // Forget + v4/MAC rebind fused into a SINGLE nft transaction. `spoof_bind`
     // used to call `spoof_forget` (its own deletes) and THEN apply the adds in a
     // separate transaction; between the two, a reused port left `@ports` while
@@ -5593,8 +5694,8 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
     // adds closes it: the port is never absent from `@ports`. The deletes also
     // clear any stale v6 pins (`src6`/`srcll6`); their re-add below is best-effort
     // and `drop`-policy, so that gap is fail-CLOSED.
-    let forget = spoof_forget_script(port, SPOOF_SETS);
-    let script = spoof_rebind_script(port, ip, mac, &forget);
+    let forget = spoof_forget_script(family, port, SPOOF_SETS);
+    let script = spoof_rebind_script(family, port, ip, mac, &forget);
     // One transaction: a port must never be in `ports` without its address
     // (would drop all of its traffic), nor out of `ports` under policy accept
     // (would pass a forged one).
@@ -5620,7 +5721,7 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
                 &[
                     "add",
                     "element",
-                    "bridge",
+                    family.nft(),
                     SPOOF_TABLE,
                     "src6",
                     &format!("{{ \"{port}\" . {ula} }}"),
@@ -5633,7 +5734,7 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
                 &[
                     "add",
                     "element",
-                    "bridge",
+                    family.nft(),
                     SPOOF_TABLE,
                     "srcll6",
                     &format!("{{ \"{port}\" . {ll} }}"),
@@ -5647,21 +5748,18 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
 /// Replaces the authorised source PREFIXES of `port` (none = `-`). The exact
 /// address and the MAC pinned by [`spoof_bind`] are left alone.
 fn spoof_allow_port(port: &str, cidrs: &[&str]) -> Result<()> {
-    ensure_spoof_table()?;
-    let listed = crate::capture(
-        "nft",
-        &["-j", "list", "set", "bridge", SPOOF_TABLE, "srcpfx"],
-    )
-    .unwrap_or_default();
+    let family = ensure_spoof_table()?.nft();
+    let listed = crate::capture("nft", &["-j", "list", "set", family, SPOOF_TABLE, "srcpfx"])
+        .unwrap_or_default();
     let mut script = String::new();
     for el in spoof_elements_of(&listed, port) {
         script.push_str(&format!(
-            "delete element bridge {SPOOF_TABLE} srcpfx {{ {el} }}\n"
+            "delete element {family} {SPOOF_TABLE} srcpfx {{ {el} }}\n"
         ));
     }
     for c in cidrs {
         script.push_str(&format!(
-            "add element bridge {SPOOF_TABLE} srcpfx {{ \"{port}\" . {c} }}\n"
+            "add element {family} {SPOOF_TABLE} srcpfx {{ \"{port}\" . {c} }}\n"
         ));
     }
     if script.is_empty() {
@@ -5674,13 +5772,14 @@ fn spoof_allow_port(port: &str, cidrs: &[&str]) -> Result<()> {
 /// is checked any more. Its address elements stay, harmless without the port in
 /// `ports`, and are cleared with the rest on detach.
 fn spoof_off_port(port: &str) {
+    let family = spoof_family().nft();
     for set in ["ports", "macports"] {
         run_ok(
             "nft",
             &[
                 "delete",
                 "element",
-                "bridge",
+                family,
                 SPOOF_TABLE,
                 set,
                 &format!("{{ \"{port}\" }}"),
@@ -5909,12 +6008,6 @@ fn do_vxlan_peer_del(dev: &str, dst: &str) -> Result<()> {
         "bridge",
         &["fdb", "del", "00:00:00:00:00:00", "dev", &dev, "dst", dst],
     )
-}
-
-/// Removes a WireGuard peer from an interface (runs in the holder, where the
-/// interface lives).
-fn do_wg_peer_del(iface: &str, key: &str) -> Result<()> {
-    crate::wg::remove_peer(&sanitize(iface), key)
 }
 
 /// Removes a private network's bridge from the infra netns (on `network rm`), and
@@ -9591,35 +9684,32 @@ pub fn l4_guard_status() -> Result<Vec<(String, u64, u64)>> {
     Ok(parse_fw_counters(&listing))
 }
 
-/// Brings up the WireGuard interface `<iface>` in the infra netns (req #6) with the node's
-/// private key and the listen port. The private key goes via the control socket (0600 + SO_PEERCRED
-/// = only the engine's uid). See [`crate::wg`].
-pub fn set_wg_iface(
-    iface: &str,
-    private_key: &str,
-    listen_port: u16,
-    addr_cidr: &str,
-) -> Result<()> {
-    control_send(&format!(
-        "wg-up {iface} {listen_port} {private_key} {addr_cidr}"
-    ))
-}
-
-/// Adds a WireGuard peer (another node) to the overlay interface.
-pub fn set_wg_peer(
-    iface: &str,
-    public_key: &str,
-    endpoint: &str,
-    allowed_ips: &[String],
-) -> Result<()> {
-    control_send(&format!(
-        "wg-peer {iface} {public_key} {endpoint} {}",
-        allowed_ips.join(",")
-    ))
+/// Brings the node's WireGuard tunnel to exactly `want`, in the infra netns
+/// (ADR-0154). The private key goes via the control socket (0600 +
+/// SO_PEERCRED = only the engine's uid). See [`crate::wg::sync`].
+pub fn sync_tunnel(private_key: &str, want: &crate::overlay::Tunnel) -> Result<()> {
+    let (addrs, peers) = want.encode();
+    let line = format!("wg-sync {OVERLAY_WG_PORT} {private_key} {addrs} {peers}");
+    if line.len() as u64 >= CONTROL_LINE_MAX {
+        return Err(Error::InvalidOverlayPeer(format!(
+            "{} peers do not fit in one request to the network holder",
+            want.peers.len()
+        )));
+    }
+    control_send(&line).map_err(|e| match e.to_string() {
+        old if old.contains("invalid control command") => Error::Command {
+            context: "overlay tunnel",
+            message: "the network control plane of this node was started by an older version: \
+                      find its pid with `delonix net netns status`, end it, and run \
+                      `delonix net netns up` — running workloads keep their network"
+                .into(),
+        },
+        _ => e,
+    })
 }
 
 /// The node-wide UDP port WireGuard listens on for every encrypted overlay (one
-/// WG interface per node — see `realize_overlay`). The VXLAN (4789) rides INSIDE
+/// WG interface per node, [`crate::overlay::TUNNEL_IFACE`]). The VXLAN (4789) rides INSIDE
 /// this tunnel, so only this one port needs to cross the real network.
 pub const OVERLAY_WG_PORT: u16 = 51820;
 
@@ -9692,20 +9782,6 @@ pub fn del_vxlan_peer(dev: &str, dst: &str) -> Result<()> {
         )));
     }
     control_send(&format!("vxlan-peer-del {dev} {dst}"))
-}
-
-/// **Drops a WireGuard peer** from the encrypted overlay's interface.
-///
-/// Without this, a node removed from the mesh keeps a working crypto channel to
-/// this one — the FDB entry is what stops the traffic, the peer is what stops
-/// the tunnel, and only removing both actually retires a node.
-pub fn del_wg_peer(iface: &str, public_key: &str) -> Result<()> {
-    if !crate::wg::valid_wg_key(public_key) {
-        return Err(Error::InvalidWgKey(format!(
-            "not a WireGuard public key: {public_key:?}"
-        )));
-    }
-    control_send(&format!("wg-peer-del {iface} {public_key}"))
 }
 
 /// Removes a container's firewall from the ingress (best-effort).
@@ -14075,10 +14151,8 @@ Inter-|   Receive                                                |  Transmit
             "ct state established,related accept",
             "iifname \"lo\" accept",
             "iifname \"tap0\" accept",
-            // The encrypted overlay's VXLAN uplink, in over the WireGuard iface
-            // (ADR-0084 #2B): a NEW inbound flow that would otherwise hit the
-            // terminal drop and the overlay would never forward across nodes.
-            "iifname \"wgo*\" udp dport 4789 accept",
+            // No network, so no peer to admit (ADR-0154 D2).
+            "iifname \"wgo*\" udp dport 4789 counter drop",
             "udp dport { 53, 67, 68 } accept",
             "tcp dport 53 accept",
             "meta l4proto icmp accept",
@@ -14161,7 +14235,7 @@ Inter-|   Receive                                                |  Transmit
         // The repairing direction: no hatch set → both denials come back. v6 off here,
         // so this stays a pure v4-shape assertion; the v6 denials are covered by their
         // own test (`the_guard_refuses_v6_metadata_and_loopback_when_v6_is_on`).
-        let strong = unconditional_guards_script_for(false, false, false);
+        let strong = unconditional_guards_script_for(false, false, false, &BTreeMap::new());
         for chain in [FWGUARD_CHAIN, DLXINPUT_CHAIN] {
             let add = strong
                 .find(&format!(
@@ -14208,14 +14282,14 @@ Inter-|   Receive                                                |  Transmit
         // The weakening direction, so the hatch is still a hatch: each one empties ONLY
         // its own chain, and the flush is still there — which is what lets the next
         // invocation without it put the denial back.
-        let no_link_local = unconditional_guards_script_for(true, false, false);
+        let no_link_local = unconditional_guards_script_for(true, false, false, &BTreeMap::new());
         assert!(!no_link_local.contains("169.254.0.0/16"), "{no_link_local}");
         assert!(
             no_link_local.contains("ct state new counter drop"),
             "DELONIX_ALLOW_LINK_LOCAL must not touch the holder's own-services denial: \
              {no_link_local}"
         );
-        let no_holder_input = unconditional_guards_script_for(false, true, false);
+        let no_holder_input = unconditional_guards_script_for(false, true, false, &BTreeMap::new());
         assert!(
             !no_holder_input.contains("ct state new counter drop"),
             "{no_holder_input}"
@@ -14239,7 +14313,10 @@ Inter-|   Receive                                                |  Transmit
         }
         // Idempotent in the sense the reconciler relies on: same inputs, same script,
         // so the per-pin stamp is stable and the common call does no `nft` work.
-        assert_eq!(strong, unconditional_guards_script_for(false, false, false));
+        assert_eq!(
+            strong,
+            unconditional_guards_script_for(false, false, false, &BTreeMap::new())
+        );
         assert_ne!(script_stamp(&strong), script_stamp(&no_link_local));
     }
 
@@ -14250,7 +14327,7 @@ Inter-|   Receive                                                |  Transmit
     /// So the guard must render the v6 drops when v6 is on, and ONLY then.
     #[test]
     fn the_guard_refuses_v6_metadata_and_loopback_when_v6_is_on() {
-        let v6_on = unconditional_guards_script_for(false, false, true);
+        let v6_on = unconditional_guards_script_for(false, false, true, &BTreeMap::new());
         for denial in [
             "ip6 daddr fd00:ec2::254 counter drop",
             "ip6 daddr ::1 counter drop",
@@ -14265,7 +14342,7 @@ Inter-|   Receive                                                |  Transmit
 
         // v6 off: no ip6 refusal is emitted (there is nothing to filter — the v6
         // refusal table + per-netns disable take over, see `ipv6_enabled`).
-        let v6_off = unconditional_guards_script_for(false, false, false);
+        let v6_off = unconditional_guards_script_for(false, false, false, &BTreeMap::new());
         assert!(
             !v6_off.contains("ip6 daddr"),
             "v6 off must emit no ip6 rule: {v6_off}"
@@ -14275,7 +14352,7 @@ Inter-|   Receive                                                |  Transmit
 
         // The escape hatch drops BOTH families: `DELONIX_ALLOW_LINK_LOCAL=1` is the
         // single switch for metadata/loopback, v4 and v6 alike.
-        let hatch = unconditional_guards_script_for(true, false, true);
+        let hatch = unconditional_guards_script_for(true, false, true, &BTreeMap::new());
         assert!(!hatch.contains("ip6 daddr"), "{hatch}");
         assert!(!hatch.contains("169.254.0.0/16"), "{hatch}");
     }
@@ -14297,6 +14374,8 @@ Inter-|   Receive                                                |  Transmit
         // `the_firewall_script_governs_both_families` and its two neighbours.
         let mut env = crate::testenv::lock();
         env.unset("DELONIX_DISABLE_IPV6"); // v6 on — the shipped default
+        let root = tempfile::tempdir().unwrap();
+        env.set("DELONIX_ROOT", root.path());
         let rs = ingress_table_ruleset();
         let script = unconditional_guards_script();
         for (chain, rules) in [
@@ -14594,7 +14673,7 @@ Inter-|   Receive                                                |  Transmit
         if !matches!(probe, Ok(ref o) if o.status.success()) {
             return;
         }
-        let script = spoof_table_script();
+        let script = spoof_table_script(SpoofFamily::Bridge);
         let mut child = std::process::Command::new("unshare")
             .args(["-rn", "nft", "--check", "-f", "-"])
             .stdin(std::process::Stdio::piped())
@@ -15677,7 +15756,13 @@ Inter-|   Receive                                                |  Transmit
         // `forget` as it would come back for a port that WAS pinned before.
         let forget = "delete element bridge dlxspoof src { \"vh1\" . 10.0.0.9 }\n\
                       delete element bridge dlxspoof ports { \"vh1\" }\n";
-        let s = super::spoof_rebind_script("vh1", "10.0.0.5", Some("02:00:00:00:00:01"), forget);
+        let s = super::spoof_rebind_script(
+            super::SpoofFamily::Bridge,
+            "vh1",
+            "10.0.0.5",
+            Some("02:00:00:00:00:01"),
+            forget,
+        );
         let first_delete = s.find("delete element").expect("a forget delete");
         let ports_add = s
             .find("add element bridge dlxspoof ports { \"vh1\" }")
@@ -15692,9 +15777,39 @@ Inter-|   Receive                                                |  Transmit
         assert!(s.contains("add element bridge dlxspoof macs { \"vh1\" . 02:00:00:00:00:01 }"));
         assert!(s.contains("add element bridge dlxspoof macports { \"vh1\" }"));
         // No MAC known => no mac lines, but still a complete v4 rebind.
-        let s2 = super::spoof_rebind_script("vh1", "10.0.0.5", None, "");
+        let s2 =
+            super::spoof_rebind_script(super::SpoofFamily::Bridge, "vh1", "10.0.0.5", None, "");
         assert!(!s2.contains("macports"));
         assert!(s2.contains("add element bridge dlxspoof ports { \"vh1\" }"));
+    }
+
+    /// The `netdev` table is the same policy: the same rules in the same order,
+    /// reached from a hook on each port instead of one on the bridge.
+    #[test]
+    fn a_kernel_without_the_bridge_family_gets_the_same_rules() {
+        use super::SpoofFamily::{Bridge, Netdev};
+        let rules = |f| {
+            super::spoof_table_script(f)
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.starts_with("iifname") || l.starts_with("set "))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert!(rules(Netdev).len() > 20);
+        assert_eq!(rules(Netdev), rules(Bridge));
+        let t = super::spoof_table_script(Netdev);
+        assert!(t.starts_with("table netdev dlxspoof"), "{t}");
+        assert!(!t.contains("hook"), "a hook needs a device: {t}");
+
+        let s = super::spoof_rebind_script(Netdev, "vh1", "10.0.0.5", None, "");
+        let hook = s.find("hook ingress device \"vh1\"").expect("no hook");
+        // A leftover of the last port with this name goes before the new one.
+        assert!(s.find("delete chain netdev dlxspoof in_vh1").unwrap() < hook);
+        assert!(s.contains("add rule netdev dlxspoof in_vh1 jump pre"));
+        assert!(!s.contains(" bridge "), "{s}");
+        assert!(!super::port_hook_script(Netdev, "vh1", false).contains("hook ingress"));
+        assert_eq!(super::port_hook_script(Bridge, "vh1", true), "");
     }
 
     /// The order IS the policy. The MAC checks come before the DHCP/ARP-probe
@@ -15703,7 +15818,7 @@ Inter-|   Receive                                                |  Transmit
     /// would be dropped before it is looked up.
     #[test]
     fn the_spoof_table_checks_the_mac_first_and_drops_last() {
-        let t = super::spoof_table_script();
+        let t = super::spoof_table_script(super::SpoofFamily::Bridge);
         let at = |needle: &str| {
             t.find(needle)
                 .unwrap_or_else(|| panic!("missing: {needle}"))
@@ -15732,7 +15847,7 @@ Inter-|   Receive                                                |  Transmit
     /// could accept it — so the open rule only ever serves ports with no known MAC.
     #[test]
     fn the_v6_antispoof_pins_link_local_per_port() {
-        let t = super::spoof_table_script();
+        let t = super::spoof_table_script(super::SpoofFamily::Bridge);
         let at = |needle: &str| {
             t.find(needle)
                 .unwrap_or_else(|| panic!("missing: {needle}"))
@@ -15757,6 +15872,18 @@ Inter-|   Receive                                                |  Transmit
         // port) must no longer be the FIRST fe80 rule — i.e. a MAC-pinned port can
         // never reach an unrestricted accept.
         assert!(macport_drop < open_ll, "{t}");
+    }
+
+    /// Same address, same MAC, whichever container holds it — and a unicast,
+    /// locally administered one, or no switch would forward to it.
+    #[test]
+    fn a_containers_mac_follows_its_address() {
+        let mac = super::mac_of_ip("10.202.19.14").unwrap();
+        assert_eq!(mac, "02:42:0a:ca:13:0e");
+        assert_ne!(super::mac_of_ip("10.202.19.15").unwrap(), mac);
+        assert!(super::control_mac_ok(&mac));
+        assert_eq!(u8::from_str_radix(&mac[..2], 16).unwrap() & 0b11, 0b10);
+        assert_eq!(super::mac_of_ip("not an address"), None);
     }
 
     /// S4 — the modified-EUI-64 derivation that anchors `@srcll6` to a port's MAC.
@@ -16854,6 +16981,7 @@ mod tests_netdel {
 #[cfg(test)]
 mod tests_control_tokens {
     use super::{handle_control, validate_control_tokens};
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn key() -> String {
         format!("{}=", "A".repeat(43))
@@ -16896,38 +17024,49 @@ mod tests_control_tokens {
     }
 
     #[test]
-    fn wg_up_iface_cannot_walk_the_private_key_out_of_the_wg_dir() {
+    fn a_tunnel_line_is_held_to_its_shape_and_never_echoes_the_key() {
         let k = key();
-        assert_refused(&format!("wg-up ../../../tmp/pwn 51820 {k} 10.99.0.1/24"));
-        assert_refused(&format!("wg-up wg0/../x 51820 {k} 10.99.0.1/24"));
-        assert_refused(&format!("wg-up wg0 99999 {k} 10.99.0.1/24"));
-        assert_refused(&format!("wg-up wg0 51820 {k} 10.99.0.1"));
-        assert_refused("wg-up wg0 51820 not-a-key 10.99.0.1/24");
-    }
-
-    #[test]
-    fn wg_up_never_echoes_a_private_key() {
+        let peer = format!("{k}@192.168.1.10:51820@10.99.0.2>10.99.0.1");
+        assert_refused(&format!("wg-sync 99999 {k} 10.99.0.1 {peer}"));
+        assert_refused(&format!("wg-sync 51820 not-a-key 10.99.0.1 {peer}"));
+        assert_refused(&format!("wg-sync 51820 {k} 10.99.0.1/24 {peer}"));
+        assert_refused(&format!(
+            "wg-sync 51820 {k} 10.99.0.1 {k}@evil.example:51820@10.99.0.2>10.99.0.1"
+        ));
         let secret = format!("{}!", "S".repeat(43));
-        let reply = handle_control(&format!("wg-up wg0 51820 {secret} 10.99.0.1/24"));
+        let reply = handle_control(&format!("wg-sync 51820 {secret} 10.99.0.1 {peer}"));
         assert!(reply.starts_with("err: control token refused"), "{reply:?}");
         assert!(!reply.contains(&secret), "the key leaked into {reply:?}");
     }
 
+    /// ADR-0154 D2: the order is the property. A peer's packet meets its pair or
+    /// the drop before any rule that could let it through on other grounds.
     #[test]
-    fn wg_peer_fields_are_a_key_an_ip_port_and_ipv4_prefixes() {
-        let k = key();
-        assert_refused(&format!("wg-peer ../x {k} 192.168.1.10:51820 10.99.0.2/32"));
-        assert_refused("wg-peer wg0 -private-key 192.168.1.10:51820 10.99.0.2/32");
-        let reply = handle_control(&format!("wg-peer wg0 {k} evil.example:51820 10.99.0.2/32"));
-        assert!(reply.contains("endpoint"), "{reply:?}");
-        let reply = handle_control(&format!("wg-peer wg0 {k} 192.168.1.10:51820 0/0,x"));
-        assert!(reply.contains("allowed-ips"), "{reply:?}");
+    fn a_peer_is_admitted_per_network_before_anything_else() {
+        let members = BTreeMap::from([
+            (
+                100,
+                BTreeSet::from(["10.99.0.2".parse().unwrap(), "10.99.0.3".parse().unwrap()]),
+            ),
+            (200, BTreeSet::from(["10.99.0.2".parse().unwrap()])),
+        ]);
+        for hatch in [false, true] {
+            let rules = super::dlxinput_rules_for(hatch, &members);
+            assert_eq!(
+                rules[..3],
+                [
+                    "iifname \"wgo*\" udp dport 4789 @th,96,24 100 ip saddr { 10.99.0.2, 10.99.0.3 } accept",
+                    "iifname \"wgo*\" udp dport 4789 @th,96,24 200 ip saddr { 10.99.0.2 } accept",
+                    "iifname \"wgo*\" udp dport 4789 counter drop",
+                ]
+            );
+        }
     }
 
     /// Compatibility: the wire format did not change, and every line a client
     /// of this build (or an older one) legitimately emits still passes. The
     /// shapes are those of the `format!`s in `attach_container`,
-    /// `attach_extra`, `set_net_rate`, `set_wg_iface`, `set_wg_peer`,
+    /// `attach_extra`, `set_net_rate`, `sync_tunnel`,
     /// `set_vxlan`, `vmtap_line`, `set_l4_guard`.
     #[test]
     fn every_legitimate_line_still_passes() {
@@ -16942,9 +17081,8 @@ mod tests_control_tokens {
             "attach-extra abc123def456 eth1 10.201.0.5 dlxnabc 10.201.0.1 team-a".into(),
             "netrate vh1a2b3c4d 1000000 12500".into(),
             "l4guard 50 200".into(),
-            format!("wg-up wgo000064 51820 {k} 10.99.0.1/24"),
-            format!("wg-peer wgo000064 {k} 192.168.1.10:51820 10.99.0.2/32"),
-            format!("wg-peer-del wgo000064 {k}"),
+            format!("wg-sync 51820 {k} 10.99.0.1 {k}@192.168.1.10:51820@10.99.0.2>10.99.0.1"),
+            "wg-sync 51820 - - -".into(),
             "vxlan dlxv000064 100 dlxnabc 10.201.0.1 -".into(),
             "vxlan dlxv000064 100 dlxnabc 10.201.0.1 192.168.1.10,192.168.1.11".into(),
             "vmtap dlxt1234 delonix0 10.200.0.1".into(),
@@ -17536,7 +17674,7 @@ mod holder_input_fuzz {
                 Just("attach"), Just("attach-extra"), Just("vmtap"), Just("vxlan"),
                 Just("spoofbind"), Just("spoofallow"), Just("spoofallowtap"),
                 Just("netrate"), Just("l4guard"),
-                Just("wg-up"), Just("wg-peer"), Just("wg-peer-del"), Just("firewall"),
+                Just("wg-sync"), Just("firewall"),
                 Just("publish"), Just("unpublish"), Just("detach"), Just("x"),
             ],
             rest in proptest::collection::vec("[ -~]{0,24}", 0..8),
@@ -17556,7 +17694,7 @@ mod tests_nd_guard {
 
     #[test]
     fn a_new_table_carries_the_guard_before_any_ipv6_accept() {
-        let t = spoof_table_script();
+        let t = spoof_table_script(SpoofFamily::Bridge);
         let guard = t.find("icmpv6 taddr").expect("the NA target guard");
         let first_v6_accept = t.find("ether type ip6").expect("the v6 rules");
         assert!(guard < first_v6_accept, "{t}");
@@ -17578,7 +17716,7 @@ mod tests_nd_guard {
             "{script}"
         );
         assert!(
-            nd_guard_migration(&spoof_table_script()).is_none(),
+            nd_guard_migration(&spoof_table_script(SpoofFamily::Bridge)).is_none(),
             "already there"
         );
         assert!(

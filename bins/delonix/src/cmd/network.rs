@@ -197,26 +197,6 @@ pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     remove_unchecked(&store, name)
 }
 
-/// The FDB destination of an overlay peer: its `wg_ip` when the overlay is
-/// encrypted, otherwise the plain `node_ip`.
-///
-/// **Extracted because two places need the SAME answer.** The rule used to live
-/// only inside `realize_overlay`; the removal path needs it too, and if the two
-/// ever disagreed the engine would delete the wrong FDB entry — leaving the
-/// removed peer receiving traffic while cutting off one that should stay.
-fn peer_fdb_dst(parsed: &(String, Option<(String, String)>)) -> String {
-    let (node_ip, wg) = parsed;
-    wg.as_ref()
-        .map(|(_pubkey, wgip)| wgip.clone())
-        .unwrap_or_else(|| node_ip.clone())
-}
-
-/// The encrypted overlay's WireGuard interface, derived from the VNI (<= 15 chars).
-/// Same reason as above: realize and remove must name the same device.
-fn wg_iface_name(vni: u32) -> String {
-    format!("wgo{vni:06x}")
-}
-
 /// Applies the hot part of a plan. Only an overlay's peer list converges
 /// without recreating the network; everything else defines the plane containers
 /// are already attached to.
@@ -234,26 +214,19 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
             "peers" => {
                 let (removed, added) =
                     super::reconcile::list_delta(d.from.as_deref(), d.to.as_deref());
-                for p in &added {
-                    store.add_overlay_peer(name, p)?;
-                }
-                for p in &removed {
-                    remove_peer_everywhere(&store, name, p)?;
-                }
-                // **The ADD side never touched the dataplane**, and it only
-                // showed up once the remove side was wired: `add_overlay_peer`
-                // writes the record and nothing else — the FDB is seeded by
-                // `realize_overlay`, which runs in `create`. Measured: adding
-                // peers via manifest left them in the record and OUT of the FDB,
-                // so the overlay could not reach them while `network inspect`
-                // swore it could.
-                //
-                // Re-seed with the FINAL list rather than only the `added`: `do_vxlan`
-                // adds only what is missing (exact-token comparison), so it is
-                // idempotent, and a complete list also restores whatever a holder
-                // respawn carried off.
-                if !added.is_empty() {
-                    reseed_overlay_fdb(&store, name)?;
+                let running =
+                    delonix_sdn::netops::change_overlay_peers(&store, name, &removed, &added)?;
+                // «Removed» and «removed from a network that is not running» are
+                // different facts.
+                for peer in removed.iter().filter(|_| !running) {
+                    println!(
+                        "{}",
+                        super::po::tf(
+                            "network/{name}: peer {peer} removed from the registry (the overlay is not \
+                             running, so its FDB entry is already gone)",
+                            &[("name", name), ("peer", peer)],
+                        )
+                    );
                 }
             }
             other => {
@@ -265,109 +238,6 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
         }
     }
     Ok(())
-}
-
-/// Re-seeds the VXLAN uplink's FDB from the registry's CURRENT peer list.
-///
-/// Uses the same `set_vxlan` the creation path uses, so there is one way to seed
-/// an FDB and not two. The WireGuard side is deliberately NOT redone here: a new
-/// peer's tunnel needs `ensure_node_key` and the interface, which is
-/// `realize_overlay`'s job — and a converge that quietly re-ran all of it would
-/// be recreating the network under the name of a field update.
-fn reseed_overlay_fdb(store: &NetworkStore, name: &str) -> Result<()> {
-    let net = store.get(name)?;
-    let (Some(dev), Some(vni)) = (net.vxlan_dev(), net.vni) else {
-        return Ok(());
-    };
-    let dsts: Vec<String> = net
-        .peers
-        .iter()
-        .map(|p| peer_fdb_dst(&delonix_sdn::parse_overlay_peer(p)))
-        .collect();
-    // `bridge_addr`: the uplink's bridge is a normal holder bridge, and this token
-    // only reaches `ensure_net_bridge` as its fallback address — never a route.
-    let plan = infra::resolve_net(name)?;
-    match infra::set_vxlan(&dev, vni, &plan.bridge, &plan.bridge_addr, &dsts) {
-        Err(e) if holder_is_down(&e) => {
-            // Nothing to seed into: the uplink lives in the holder's netns and
-            // died with it. The registry is the whole truth until it comes back.
-            Ok(())
-        }
-        r => r.map_err(Into::into),
-    }
-}
-
-/// Retires an overlay peer from ALL THREE places it lives.
-///
-/// The gap this closes was triple, and only the first was documented: the
-/// registry's `peers=` line, the VXLAN **FDB** entry that makes this node flood
-/// to it, and — on an encrypted overlay — the **WireGuard peer**, which left a
-/// node no longer in the mesh with a working crypto channel. That last one is
-/// the security-relevant leftover.
-///
-/// **Dataplane before registry, deliberately.** If the FDB removal fails, the
-/// registry still lists the peer and the next plan proposes the removal again.
-/// The other order loses the only record of what still had to be undone.
-///
-/// A holder that is DOWN is the one failure treated as success, and it is not a
-/// shortcut: the uplink and its FDB live in the holder's ephemeral netns, so if
-/// the holder is gone the entry is gone with it — removing it from the registry
-/// is then the whole truth. Said out loud rather than silently, because "peer
-/// removed" and "peer removed from a network that is not running" are different
-/// facts.
-fn remove_peer_everywhere(store: &NetworkStore, name: &str, peer: &str) -> Result<()> {
-    let net = store.get(name)?;
-    let parsed = delonix_sdn::parse_overlay_peer(peer);
-    // `vxlan_dev()` and not a second `format!`: the name is hex-encoded
-    // (`dlxvx0042`, not `dlxvx66`), and a private copy of the formula would send
-    // the deletion to a device that does not exist — reporting success while the
-    // peer keeps receiving traffic. The same «one formula, one owner» rule the
-    // bridge name already carries.
-    if let (Some(dev), Some(vni)) = (net.vxlan_dev(), net.vni) {
-        let dst = peer_fdb_dst(&parsed);
-        if let Err(e) = infra::del_vxlan_peer(&dev, &dst) {
-            if !holder_is_down(&e) {
-                return Err(e.into());
-            }
-            println!(
-                "{}",
-                super::po::tf(
-                    "network/{name}: peer {peer} removed from the registry (the overlay is not \
-                     running, so its FDB entry is already gone)",
-                    &[("name", name), ("peer", peer)],
-                )
-            );
-            return store
-                .remove_overlay_peer(name, peer)
-                .map(|_| ())
-                .map_err(Into::into);
-        }
-        // The tunnel only exists on an encrypted overlay, and only for a peer
-        // that carried a key.
-        if net.wg_ip.is_some() {
-            if let Some((pubkey, _)) = &parsed.1 {
-                if let Err(e) = infra::del_wg_peer(&wg_iface_name(vni), pubkey) {
-                    if !holder_is_down(&e) {
-                        return Err(e.into());
-                    }
-                }
-            }
-        }
-    }
-    store
-        .remove_overlay_peer(name, peer)
-        .map_err(delonix_model::Error::from)?;
-    Ok(())
-}
-
-/// Is this the holder being unreachable, rather than the operation failing?
-///
-/// Matched on the error the control socket produces, because the two mean
-/// opposite things here: one says the work is already done, the other says it
-/// was not done and nobody noticed.
-fn holder_is_down(e: &delonix_sdn::Error) -> bool {
-    let s = e.to_string();
-    s.contains("holder is down") || s.contains("control socket")
 }
 
 /// Records that this stack owns the network, and what it last applied.
@@ -1271,35 +1141,21 @@ pub(crate) fn create_network(
                     super::po::t("--vni is required for driver overlay").into(),
                 )
             })?;
-            let mut net =
-                store.create_overlay(name, vni, &peers, wg_ip.as_deref(), subnet.as_deref())?;
-            // Its IPv6 `/64`, recorded before the uplink exists (ADR-0112).
-            match store.assign_subnet6(name, subnet6.as_deref()) {
-                Ok(p) => net.subnet6 = Some(p),
-                Err(e) => {
-                    let _ = store.remove(name);
-                    return Err(e.into());
-                }
-            }
-            // Rootless physical plane (holder netns): bridge + VXLAN uplink + WG (if
-            // encrypted). Unlike macvlan/ipvlan, the overlay IS realizable without
-            // host privilege — it lives entirely in the holder netns.
-            // Same treatment as `bridge` above, and for the same reason — NOT the
-            // macvlan/ipvlan one. Those are warned-about because rootless genuinely
-            // cannot realize them, so the record preserves intent for a privileged
-            // host. The overlay CAN be realized here, so a record without an uplink
-            // is the orphan the bridge arm exists to prevent: `network ls` shows it,
-            // nothing attaches, and the retry hits `already exists` (exit 5).
-            //
-            // The message this replaces promised "reconciles on the next 'network
-            // create'" and that promise was false — `create_overlay` is not
-            // idempotent, so the second create conflicts instead of reconciling.
-            // Measured: `--wg-ip` with no `wg` on the host exited 0 and printed the
-            // network name, leaving a Realized=False record no command could fix.
-            if let Err(e) = realize_overlay(&net) {
-                let _ = store.remove(name);
-                return Err(e);
-            }
+            // Unlike macvlan/ipvlan, an overlay can be realized without host
+            // privilege (it lives in the holder's netns), so one that cannot be
+            // is refused and leaves no record: listed, impossible to attach to,
+            // and a retry would answer «already exists».
+            let net = delonix_sdn::netops::create_overlay(
+                store,
+                name,
+                delonix_sdn::netops::NewOverlay {
+                    vni,
+                    peers: &peers,
+                    wg_ip: wg_ip.as_deref(),
+                    subnet: subnet.as_deref(),
+                    subnet6: subnet6.as_deref(),
+                },
+            )?;
             Ok(net)
         }
         other => Err(delonix_model::Error::Invalid(super::po::tf(
@@ -1307,84 +1163,6 @@ pub(crate) fn create_network(
             &[("other", other)],
         ))),
     }
-}
-
-/// **Realizes the physical plane of an overlay network** in the rootless holder
-/// netns:
-/// (1) holder bridge aligned to the prefix the `NetworkStore` decided;
-/// (2) VXLAN uplink (`dlxvx<vni>`) mastering that bridge + FDB of the peers;
-/// (3) WireGuard, IF the overlay is encrypted (`wg_ip` present) — encrypts the
-///     VXLAN transport between nodes (the FDB then points to the `wg_ip` instead of
-///     the `node_ip`).
-///
-/// Mirrors `delonix_sdn::Net::ensure_vxlan`/`ensure_overlay_wg` (the old
-/// root/host-netns path), but driven through the holder's control socket — the only
-/// one with CAP_NET_ADMIN in the infra netns. Idempotent. Requires the holder up
-/// (`ensure_up`). It only makes sense to call when `net.driver == "overlay"`.
-fn realize_overlay(net: &Network) -> Result<()> {
-    const WG_PORT: u16 = 51820;
-    let Some(vni) = net.vni else { return Ok(()) };
-    let Some(dev) = net.vxlan_dev() else {
-        return Ok(());
-    };
-    // ENCRYPTED overlay (this node's wg_ip present) REQUIRES `wg` on the host. Fail
-    // BEFORE bringing up the VXLAN: otherwise the FDB would point to the peers'
-    // wg_ip (only reachable through the tunnel) with no tunnel coming up → uplink
-    // silently blackholed. An actionable error instead of an overlay that pretends
-    // to be up.
-    let encrypted = net.wg_ip.is_some();
-    if encrypted && !delonix_sdn::wg::available() {
-        return Err(delonix_model::Error::Invalid(
-            super::po::t(
-                "encrypted overlay (wg_ip) but 'wg' is unavailable on the host — install \
-                 wireguard-tools + the kernel module, or remove wg_ip for plain (unencrypted) \
-                 VXLAN transport",
-            )
-            .into(),
-        ));
-    }
-    // Parse the peers ONCE (reused in the FDB and in the WG loop).
-    let parsed: Vec<(String, Option<(String, String)>)> = net
-        .peers
-        .iter()
-        .map(|p| delonix_sdn::parse_overlay_peer(p))
-        .collect();
-    // Holder up (without incrementing the ref-count — the uplink is persistent
-    // infra, not a workload; it dies with `network rm` → `netdel`, not with a
-    // release).
-    infra::ensure_up()?;
-    // The bridge/gateway come from the physical plane aligned to the NetworkStore
-    // prefix.
-    infra::network_create_with(&net.name, &net.prefix)?;
-    let plan = infra::resolve_net(&net.name)?;
-    let bridge = plan.bridge.clone();
-    // FDB: `wg_ip` of each peer if encrypted, otherwise the plain `node_ip`.
-    let dsts: Vec<String> = parsed.iter().map(peer_fdb_dst).collect();
-    infra::set_vxlan(&dev, vni, &bridge, &plan.bridge_addr, &dsts)?;
-    // WireGuard only in the ENCRYPTED overlay (availability was already ensured
-    // above).
-    if let Some(my_wg_ip) = net.wg_ip.as_deref() {
-        let key = delonix_sdn::wg::ensure_node_key()?;
-        let iface = wg_iface_name(vni);
-        infra::set_wg_iface(&iface, &key.private, WG_PORT, &format!("{my_wg_ip}/24"))?;
-        for (node_ip, wg) in &parsed {
-            if let Some((pubkey, wgip)) = wg {
-                infra::set_wg_peer(
-                    &iface,
-                    pubkey,
-                    &format!("{node_ip}:{WG_PORT}"),
-                    &[format!("{wgip}/32")],
-                )?;
-            }
-        }
-        // Forward this node's WireGuard port INTO the holder, so the peer can
-        // reach our endpoint. The WG/VXLAN live in the rootless holder behind
-        // slirp4netns; without this the overlay realizes but never forwards
-        // (measured 100% loss between two real nodes — nothing answered on
-        // 51820). Idempotent + node-wide (one WG iface per node). ADR-0084.
-        infra::set_overlay_wg_hostfwd()?;
-    }
-    Ok(())
 }
 
 /// `network reload` — re-realizes a network's dataplane from its stored record,
@@ -1400,7 +1178,7 @@ fn cmd_reload(store: &NetworkStore, name: &str) -> Result<()> {
     let net = store.get(name)?;
     match net.driver.as_str() {
         "overlay" => {
-            realize_overlay(&net)?;
+            delonix_sdn::netops::realize_overlay(store, &net)?;
             println!(
                 "network/{name}: {}",
                 super::po::t("overlay dataplane re-applied (bridge, VXLAN FDB, WireGuard)")
@@ -2258,31 +2036,6 @@ mod tests {
             let have = super::normalized_gateway(effective, Some("10.42.0.0/16"));
             assert_eq!(want, have, "unchanged manifest proposed drift: {yaml}");
         }
-    }
-
-    /// **The FDB destination must be the SAME in realize and in removal.**
-    ///
-    /// The rule ("`wg_ip` if the overlay is encrypted, otherwise the `node_ip`")
-    /// used to live only inside `realize_overlay`. Duplicating it on the removal
-    /// path is how the two come to disagree — and the symptom would be the worst
-    /// possible: the WRONG entry gets deleted, the removed peer keeps receiving
-    /// traffic and one that should stay stops receiving it. Hence it is a function,
-    /// and this test exercises it with both forms a peer can take.
-    #[test]
-    fn the_fdb_dst_is_the_same_for_both_peer_forms() {
-        // Encrypted: sends the `wg_ip`, which is the address INSIDE the tunnel.
-        let encrypted = (
-            "10.0.0.7".to_string(),
-            Some(("key".to_string(), "10.9.0.7".to_string())),
-        );
-        assert_eq!(super::peer_fdb_dst(&encrypted), "10.9.0.7");
-        // Plain: sends the `node_ip`, the node's real address.
-        let plain = ("10.0.0.8".to_string(), None);
-        assert_eq!(super::peer_fdb_dst(&plain), "10.0.0.8");
-        // And what the function returns is what `parse_overlay_peer` produces from
-        // the registry string — the link that closes the add→remove cycle.
-        let from_registry = delonix_sdn::parse_overlay_peer("10.0.0.7=key=10.9.0.7");
-        assert_eq!(super::peer_fdb_dst(&from_registry), "10.9.0.7");
     }
 
     /// The VXLAN device name has ONE formula, and it is hex.

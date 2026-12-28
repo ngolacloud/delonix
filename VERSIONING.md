@@ -1,7 +1,7 @@
 # Versioning
 
 Delonix uses [Semantic Versioning](https://semver.org/). Release tags have the
-form `v<version>`, for example `v0.2.1`.
+form `v<version>`, for example `v0.3.0`.
 
 ## Before 1.0
 

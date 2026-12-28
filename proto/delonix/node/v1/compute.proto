@@ -539,7 +539,20 @@ service VirtualMachineService {
   rpc DeleteSnapshot(DeleteSnapshotRequest) returns (Operation) {
     option (google.api.http) = {delete: "/v1/namespaces/{namespace}/virtualmachines/{virtual_machine}/snapshots/{snapshot}"};
   }
-  // Serial console, bidirectional bytes.
+  // Changes the size of an existing VM: vCPUs, memory, boot disk. Only the paths in
+  // `update_mask` change. What the provider can add to the running guest is added live;
+  // anything else needs the guest to stop, and is refused with FAILED_PRECONDITION unless
+  // `allow_restart` is set — the caller never learns about a reboot afterwards.
+  rpc UpdateVirtualMachine(UpdateVirtualMachineRequest) returns (Operation) {
+    option (google.api.http) = {
+      patch: "/v1/namespaces/{namespace}/virtualmachines/{name}"
+      body: "*"
+    };
+  }
+  // Serial console: raw bytes, both ways, gRPC only. One session per VM. It ends when the
+  // guest's side closes, or when the client ends its request stream. A serial line keeps no
+  // history: a client that attaches late sees nothing until the guest writes, and sending a
+  // carriage return makes a login prompt appear again.
   rpc Console(stream ConsoleRequest) returns (stream ConsoleResponse);
 }
 
@@ -601,6 +614,24 @@ message CreateVirtualMachineRequest {
   VirtualMachineSpec spec = 5;
   string request_id = 6;
   bool wait_until_reachable = 7;
+}
+
+message UpdateVirtualMachineRequest {
+  string namespace = 1; // empty = default
+  string name = 2;
+  // The new values. Only the fields named in `update_mask` are read.
+  VirtualMachineSpec spec = 3;
+  // Required; an empty mask is INVALID_ARGUMENT. Paths are relative to `VirtualMachine`:
+  // "spec.vcpus", "spec.memory_bytes" (rounded up to a MiB) and "spec.disk_bytes" (rounded
+  // up to a GiB; it only grows). Another field of the spec is UNIMPLEMENTED by name. A
+  // value the VM already has is not a change.
+  google.protobuf.FieldMask update_mask = 4;
+  // `ResourceMeta.etag` as last read. Stale = FAILED_PRECONDITION, and nothing changes.
+  string etag = 5;
+  // Lets the engine stop a RUNNING guest and start it again when the change cannot be made
+  // live. A stopped VM is changed without being started; a paused one is refused.
+  bool allow_restart = 6;
+  string request_id = 7;
 }
 
 message ListVirtualMachinesResponse {
@@ -677,7 +708,10 @@ message ConsoleRequest {
 
 message ConsoleOpen {
   string name = 1;
-  string namespace = 2;
+  string namespace = 2; // empty = default
+  // Ends the session another client has open on this VM, whose stream closes with ABORTED.
+  // Without it a console already open is FAILED_PRECONDITION.
+  bool take_over = 3;
 }
 
 message ConsoleResponse {

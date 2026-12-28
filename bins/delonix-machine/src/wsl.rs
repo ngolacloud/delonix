@@ -244,6 +244,9 @@ impl Host {
         {
             return Err(Error::Invalid(format!("not a usable account: {user:?}")));
         }
+        // Before the download: `wsl.exe` also exists on a Windows without WSL,
+        // where listing answers "nothing" and only the import would fail.
+        self.wsl.version().map_err(from_wsl)?;
         let paths = Paths::new(&self.root, name);
         let d = distro(name);
         if paths.config().exists() || self.wsl.list(false).map_err(from_wsl)?.contains(&d) {
@@ -462,8 +465,7 @@ impl Host {
 
     fn forward(&self, name: &str, argv: &[String]) -> Result<i32> {
         let (_, cfg) = self.resolve(name)?;
-        let mut full = vec![engine_command(&cfg)];
-        full.extend(translate_volumes(argv));
+        let full = linux::engine_argv(&engine_command(&cfg), &translate_volumes(argv));
         self.run(name, &full)
     }
 
@@ -595,6 +597,40 @@ mod tests {
         assert!(s.contains("uidmap") && s.contains("slirp4netns"));
     }
 
+    /// A child another test forks while the file is being written holds it open for
+    /// writing until its own `exec`, and until then Linux refuses to run it
+    /// (`ETXTBSY`). Seen in CI, as an exit code of 1 where 69 was expected.
+    #[cfg(unix)]
+    fn wait_until_executable(script: &Path) {
+        for _ in 0..200 {
+            match Command::new(script).arg("--list").output() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => return,
+            }
+        }
+        panic!("{} is still busy after 2 s", script.display());
+    }
+
+    /// Measured on a Windows 11 without WSL: 394 MB were downloaded first.
+    #[cfg(unix)]
+    #[test]
+    fn init_without_wsl_is_refused_before_anything_is_downloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        // `false` answers like a `wsl.exe` with nothing behind it, and is not a
+        // file this test has just written (see `wait_until_executable`).
+        let h = Host {
+            wsl: Wsl::at("false"),
+            root: root.clone(),
+        };
+        let e = h.init("t", "delonix", true, Amd64::Off).unwrap_err();
+        assert_eq!(exit_code_for(&e), 69);
+        assert!(e.to_string().contains("asking WSL for its version"), "{e}");
+        assert!(!root.exists(), "something was written before the refusal");
+    }
+
     /// The life of a guest against a stand-in for `wsl.exe` that records what it
     /// was asked and remembers whether the guest is up.
     #[cfg(unix)]
@@ -616,6 +652,7 @@ mod tests {
         );
         std::fs::write(at("wsl"), script).unwrap();
         std::fs::set_permissions(at("wsl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&at("wsl"));
         let h = Host {
             wsl: Wsl::at(at("wsl")),
             root: dir.path().into(),
@@ -660,7 +697,6 @@ mod tests {
         let steps: Vec<&str> = [
             "useradd",
             "--terminate delonix-t",
-            "infinity",
             "install.sh",
             "exit-7",
             "--exec sync",
@@ -675,7 +711,11 @@ mod tests {
                 .find(s)
                 .unwrap_or_else(|| panic!("{s} is out of order in:\n{said}"));
         }
-        assert_eq!(steps.len(), 7, "{said}");
+        assert_eq!(steps.len(), 6, "{said}");
+        // The held session runs beside the rest, so all it owes is to start after
+        // the restart: before it, the restart would have ended it.
+        let first = |s: &str| said.find(s).unwrap_or_else(|| panic!("no {s} in:\n{said}"));
+        assert!(first("--terminate delonix-t") < first("infinity"), "{said}");
         // Never the operator's own distribution.
         assert!(!said.contains("Ubuntu"), "{said}");
     }

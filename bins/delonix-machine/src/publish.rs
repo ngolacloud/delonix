@@ -36,8 +36,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::guest;
 use crate::machine::{Config, Paths};
+use crate::{guest, linux};
 
 /// Ports of the guest itself, never of a workload: its ssh, its resolver, LLMNR.
 const GUEST_OWN: [u16; 3] = [22, 53, 5355];
@@ -349,6 +349,20 @@ fn relay(tcp: TcpStream, sock: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The shell that starts the API unit once and prints its socket. The unit needs
+/// what [`linux::engine_argv`] gives a forwarded command, for the same reasons.
+fn docker_api_script(engine: &str) -> String {
+    format!(
+        "u=delonix-docker-api; s=$XDG_RUNTIME_DIR/$u.sock; \
+         systemctl --user is-active -q $u || {{ systemctl --user reset-failed $u 2>/dev/null; \
+         systemd-run --user -q --collect --unit=$u --setenv=PATH={path} \
+           --property=Delegate=yes {engine} serve docker-api --addr unix://$s; }}; \
+         i=0; while [ ! -S $s ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; \
+         [ -S $s ] && echo $s",
+        path = linux::ENGINE_PATH
+    )
+}
+
 /// Serve the engine's Docker API slice in the guest and bring its socket here.
 ///
 /// `systemd-run --user` with a fixed unit name, so a reconnection finds the one
@@ -356,14 +370,7 @@ fn relay(tcp: TcpStream, sock: &Path) -> std::io::Result<()> {
 /// (`Config::docker_api`): it is a resident process, and the engine has none by
 /// default.
 fn docker_socket(paths: &Paths, cfg: &Config, ip: &str, ctl: &Path) -> bool {
-    let script = format!(
-        "u=delonix-docker-api; s=$XDG_RUNTIME_DIR/$u.sock; \
-         systemctl --user is-active -q $u || {{ systemctl --user reset-failed $u 2>/dev/null; \
-         systemd-run --user -q --collect --unit=$u {engine} serve docker-api --addr unix://$s; }}; \
-         i=0; while [ ! -S $s ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; \
-         [ -S $s ] && echo $s",
-        engine = crate::linux::engine_command(cfg)
-    );
+    let script = docker_api_script(&crate::linux::engine_command(cfg));
     let remote = match guest::capture_in_guest(paths, cfg, ip, &["sh", "-c", &script]) {
         Ok((true, path)) if !path.is_empty() => path,
         Ok(_) => {
@@ -393,6 +400,16 @@ fn docker_socket(paths: &Paths, cfg: &Config, ip: &str, ctl: &Path) -> bool {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn the_docker_api_unit_can_reach_nft_and_set_limits() {
+        let s = docker_api_script("/bin/dlx");
+        assert!(
+            s.contains(&format!("--setenv=PATH={}", linux::ENGINE_PATH)),
+            "{s}"
+        );
+        assert!(s.contains("--property=Delegate=yes /bin/dlx serve"), "{s}");
+    }
 
     #[test]
     fn the_guests_own_services_are_never_published() {

@@ -37,12 +37,12 @@
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
 | cli | **403** | 346 | 51 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
-| node-api | **72** | 18 | 31 | 22 | 1 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
+| node-api | **73** | 18 | 31 | 24 | 0 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **18** | 0 | 5 | 13 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
 | kinds | **185** | 40 | 100 | 8 | 33 | 4 | `kinds.rs` `FACTS` — 37 kinds × 5 verbs |
-| **total** | **744** | **429** | **196** | **67** | **42** | **10** | — |
+| **total** | **745** | **429** | **196** | **69** | **41** | **10** | — |
 
 <!-- folhas:counts:end -->
 
@@ -617,6 +617,7 @@ by hand.
    `Console` (`:1232`) is the one RPC left answering `unserved`. The question
    stood for two months because no check derived registration; `folhas_gate.py`
    now derives it and fails on a row that claims otherwise.
+   Since ADR-0153 `Console` is served too, so node-api's class D is **0**.
 2. **`delonix-mgmt` is marked for removal** by ADR-0042 D-E/F. Prove its 40
    operations or leave them as they are until the migration?
 3. **The CRI baseline contradicts itself** (79/24 published vs 82/21 with

@@ -372,8 +372,19 @@ pub fn replay(
 /// Ends `rec` with the outcome of its work and writes it.
 pub fn finish(
     root: &Path,
+    rec: Record,
+    outcome: Result<String, delonix_model::Error>,
+) -> Result<Record, Status> {
+    finish_noted(root, rec, outcome, "")
+}
+
+/// [`finish`], with what a FAILED work left behind added to its message: a
+/// change that stopped half-way is not described by its cause alone.
+pub fn finish_noted(
+    root: &Path,
     mut rec: Record,
     outcome: Result<String, delonix_model::Error>,
+    left: &str,
 ) -> Result<Record, Status> {
     rec.ended_ms = Some(now_ms());
     match outcome {
@@ -386,7 +397,11 @@ pub fn finish(
             rec.failure = Some(Failure {
                 reason: e.code().to_string(),
                 dx: delonix_model::codes::label(e.number()),
-                message: e.to_string(),
+                message: if left.is_empty() {
+                    e.to_string()
+                } else {
+                    format!("{e} — {left}")
+                },
             });
         }
     }

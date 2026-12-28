@@ -7284,6 +7284,11 @@ impl VmBackend for ProxmoxBackend {
         })?)
     }
 
+    /// The boot disk's size in the node's own config of this VM.
+    fn boot_disk_bytes(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<u64> {
+        Ok(self.on_owned_vm(vm, |c, vmid| c.boot_disk(vmid))?.1)
+    }
+
     /// `vm resize --disk-size` (`vm.disk.resize`): grows the VM's boot disk
     /// through the node's own `PUT …/resize` — [`Client::resize_disk`], the
     /// SAME call `boot()`'s import path already uses to grow a template

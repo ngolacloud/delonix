@@ -59,7 +59,8 @@ use crate::proto::v1::{
     ContainerStats, CreateContainerRequest, DeleteContainerRequest, ExecRequest, ExecResponse,
     GetContainerRequest, KillContainerRequest, ListContainersRequest, ListContainersResponse,
     LogChunk, LogsRequest, StartContainerRequest, StatsRequest, StopContainerRequest,
-    UpdateContainerRequest, WaitContainerRequest, WaitContainerResponse,
+    UpdateContainerRequest, UpdateVirtualMachineRequest, WaitContainerRequest,
+    WaitContainerResponse,
 };
 use crate::proto::v1::{
     CreatePodRequest, DeletePodRequest, GetPodRequest, ListPodsRequest, ListPodsResponse, Pod,
@@ -585,14 +586,6 @@ impl NodeService for NodeApi {
         .await??;
         Ok(Response::new(Box::pin(stream)))
     }
-}
-
-/// A served service's RPC that is not served yet — the same answer the REST
-/// encoding gives for a whole service that is not ([`crate::transcode::not_served`]).
-fn unserved(service: &str, rpc: &str) -> Status {
-    Status::unimplemented(format!(
-        "{service}.{rpc} is in the contract and this engine does not serve it yet"
-    ))
 }
 
 #[tonic::async_trait]
@@ -1139,6 +1132,19 @@ impl VirtualMachineService for NodeApi {
         .map(Response::new)
     }
 
+    async fn update_virtual_machine(
+        &self,
+        req: Request<UpdateVirtualMachineRequest>,
+    ) -> Result<Response<Operation>, Status> {
+        let req = req.into_inner();
+        let vms = Arc::clone(&self.vms);
+        blocking("virtual machine update", move || {
+            crate::vm_update::update_in(&node::state_root(), &*vms, &req)
+        })
+        .await?
+        .map(Response::new)
+    }
+
     async fn pause_virtual_machine(
         &self,
         req: Request<PauseVirtualMachineRequest>,
@@ -1146,7 +1152,7 @@ impl VirtualMachineService for NodeApi {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
         blocking("virtual machine pause", move || {
-            crate::vm_ops::pause_in(&*vms, &req)
+            crate::vm_ops::pause_in(&node::state_root(), &*vms, &req)
         })
         .await?
         .map(Response::new)
@@ -1159,7 +1165,7 @@ impl VirtualMachineService for NodeApi {
         let req = req.into_inner();
         let vms = Arc::clone(&self.vms);
         blocking("virtual machine resume", move || {
-            crate::vm_ops::resume_in(&*vms, &req)
+            crate::vm_ops::resume_in(&node::state_root(), &*vms, &req)
         })
         .await?
         .map(Response::new)
@@ -1222,14 +1228,11 @@ impl VirtualMachineService for NodeApi {
 
     async fn console(
         &self,
-        _req: Request<tonic::Streaming<ConsoleRequest>>,
+        req: Request<tonic::Streaming<ConsoleRequest>>,
     ) -> Result<Response<Self::ConsoleStream>, Status> {
-        // A serial console is a live byte pipe into a running guest — the
-        // same family as `ContainerService.Exec`, which this socket does not
-        // serve at all yet. Named so a caller does not read a generic
-        // "service not found": the method exists in the contract, this build
-        // has nowhere to plumb it to.
-        Err(unserved("VirtualMachineService", "Console"))
+        let vms = Arc::clone(&self.vms);
+        let stream = crate::vm_console::serve(node::state_root(), vms, req.into_inner()).await?;
+        Ok(Response::new(Box::pin(stream)))
     }
 }
 
@@ -1553,6 +1556,12 @@ impl crate::vms::VmPort for NoVms {
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
         Err(delonix_model::Error::VmNotFound(name.to_string()))
     }
+    fn console(
+        &self,
+        name: &str,
+    ) -> Result<delonix_compute::vm_backend::ConsoleEndpoint, delonix_model::Error> {
+        Err(delonix_model::Error::VmNotFound(name.to_string()))
+    }
     fn unpause(&self, name: &str) -> Result<(), delonix_model::Error> {
         Err(delonix_model::Error::VmNotFound(name.to_string()))
     }
@@ -1582,6 +1591,24 @@ impl crate::vms::VmPort for NoVms {
         Err(delonix_model::Error::Unavailable(
             "no VM engine is composed on this server (serve with an engine-backed port)".into(),
         ))
+    }
+    fn plan_shape(
+        &self,
+        name: &str,
+        _change: &delonix_compute::vm::ShapeChange,
+    ) -> Result<delonix_compute::vm::ShapePlan, delonix_model::Error> {
+        Err(delonix_model::Error::VmNotFound(name.to_string()))
+    }
+    fn apply_shape(
+        &self,
+        name: &str,
+        _plan: &delonix_compute::vm::ShapePlan,
+        _wait: std::time::Duration,
+    ) -> Result<delonix_compute::vm::ShapeOutcome, delonix_compute::vm::ShapeFailure> {
+        Err(delonix_compute::vm::ShapeFailure {
+            error: delonix_compute::vm_error::Error::VmNotFound(name.to_string()),
+            left: "nothing was changed".into(),
+        })
     }
     fn image_defaults(&self, _reference: &str) -> Option<delonix_compute::ports::ImageDefaults> {
         None
@@ -1797,6 +1824,7 @@ const MUTATIONS: &[&str] = &[
     "DeleteVirtualMachine",
     "StartVirtualMachine",
     "StopVirtualMachine",
+    "UpdateVirtualMachine",
     "CreateSnapshot",
     "RestoreSnapshot",
     "DeleteSnapshot",

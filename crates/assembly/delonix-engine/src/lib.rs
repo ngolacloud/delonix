@@ -651,6 +651,11 @@ impl VmService<'_> {
         delonix_vm::pause(self.engine.root(), name)
     }
 
+    /// Where the serial console of a running VM is (ADR-0153).
+    pub fn console(&self, name: &str) -> Result<delonix_compute::vm_backend::ConsoleEndpoint> {
+        delonix_vm::console(self.engine.root(), name)
+    }
+
     /// Resume a paused VM.
     pub fn unpause(&self, name: &str) -> Result<()> {
         delonix_vm::unpause(self.engine.root(), name)
@@ -669,6 +674,25 @@ impl VmService<'_> {
     /// Delete one of a VM's snapshots.
     pub fn delete_snapshot(&self, name: &str, snap: &str) -> Result<()> {
         delonix_vm::delete_snapshot(self.engine.root(), name, snap)
+    }
+
+    /// Decides how a change of size would be made, changing nothing (ADR-0152).
+    pub fn plan_shape(
+        &self,
+        name: &str,
+        change: &delonix_vm::ShapeChange,
+    ) -> Result<delonix_vm::ShapePlan> {
+        delonix_vm::plan_shape(self.engine.root(), name, change)
+    }
+
+    /// Makes a planned change of size (ADR-0152).
+    pub fn apply_shape(
+        &self,
+        name: &str,
+        plan: &delonix_vm::ShapePlan,
+        wait: std::time::Duration,
+    ) -> std::result::Result<delonix_vm::ShapeOutcome, delonix_vm::ShapeFailure> {
+        delonix_vm::apply_shape(self.engine.root(), name, plan, wait)
     }
 
     /// Create a VM from a resolved [`VmConfig`]; returns its first observed

@@ -369,7 +369,7 @@ node-api	ApplyStack	B	registada no router em service.rs:1684 (StackService) e im
 node-api	BuildImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	CancelOperation	C	implementada mas por desenho nunca cancela (DX-5002); so componente
 node-api	ConnectContainer	C	registada no router em service.rs:1652 (NetworkService) e implementada; exercitada pela suite por omissao em grpc_list_providers.rs:208, grpc_list_providers.rs:214, nunca contra um no real
-node-api	Console	D	registada no router e devolve service.rs:unserved (UNIMPLEMENTED)
+node-api	Console	C	registada no router e implementada (ADR-0153); exercitada com um soquete e um pseudo-terminal em vm_console/tests.rs e, sobre o soquete da API, em grpc_virtual_machine_service.rs; falta um hospede real
 node-api	CreateContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs, live_container_update.rs, live_watch_generation.rs)
 node-api	CreateNetwork	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	CreatePod	C	registada no router em service.rs:1680 (PodService) e implementada; exercitada pela suite por omissao em grpc_list_providers.rs:229, nunca contra um no real
@@ -421,6 +421,7 @@ node-api	Stats	B	registada no router em service.rs:1660 (ContainerService) e imp
 node-api	StopContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	StopVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	UpdateContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_update.rs, live_watch_generation.rs)
+node-api	UpdateVirtualMachine	C	so testes de componente (src/vm_update/tests.rs, tests/grpc_virtual_machine_service.rs); nunca contra um no real
 node-api	WaitContainer	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	WatchEvents	C	stream gRPC em componente; REST responde 501; recusa de namespace nao implementada
 node-api	WatchOperation	C	componente so no caminho negativo; REST 501 streams_over_grpc_only

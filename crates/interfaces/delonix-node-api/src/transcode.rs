@@ -235,7 +235,39 @@ pub fn bind(
             }
         }
     }
+    field_mask_from_text(&mut msg);
     Ok(Value::Object(msg))
+}
+
+/// `update_mask` as proto3 JSON writes it — one string, comma-separated paths
+/// in lowerCamelCase, what the published OpenAPI declares — into the message
+/// form the generated deserializer reads. snake_case paths pass unchanged; the
+/// contract publishes its field names that way.
+fn field_mask_from_text(msg: &mut Map<String, Value>) {
+    for key in ["update_mask", "updateMask"] {
+        let Some(mask) = msg.get_mut(key) else {
+            continue;
+        };
+        let Some(text) = mask.as_str() else {
+            continue;
+        };
+        let paths: Vec<Value> = text
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                let mut snake = String::with_capacity(p.len() + 4);
+                for c in p.chars() {
+                    if c.is_ascii_uppercase() {
+                        snake.push('_');
+                    }
+                    snake.push(c.to_ascii_lowercase());
+                }
+                Value::String(snake)
+            })
+            .collect();
+        *mask = Value::Object(Map::from_iter([("paths".to_string(), Value::Array(paths))]));
+    }
 }
 
 /// The JSON value at a dotted field path, creating the objects on the way.
@@ -316,6 +348,25 @@ mod tests {
             .iter()
             .find(|r| r.rpc == rpc)
             .unwrap_or_else(|| panic!("no route for {rpc}"))
+    }
+
+    #[test]
+    fn an_update_mask_is_read_as_proto3_json_writes_it() {
+        let vars = [("namespace", "default".to_string()), ("name", "db".into())];
+        for mask in [
+            "spec.vcpus,spec.memoryBytes",
+            "spec.vcpus, spec.memory_bytes",
+        ] {
+            let body = format!(r#"{{"spec":{{"vcpus":4}},"update_mask":"{mask}"}}"#);
+            let v = bind(route("UpdateVirtualMachine"), &vars, None, body.as_bytes()).unwrap();
+            let req: crate::proto::v1::UpdateVirtualMachineRequest =
+                serde_json::from_value(v).unwrap();
+            assert_eq!(req.name, "db");
+            assert_eq!(
+                req.update_mask.unwrap().paths,
+                ["spec.vcpus", "spec.memory_bytes"]
+            );
+        }
     }
 
     #[test]

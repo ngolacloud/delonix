@@ -19,7 +19,8 @@ use delonix_compute::vm::{scoped_vm_name, serial_log_path, valid_vm_name, vm_nam
 use delonix_compute::vm_backend::{
     guest_cpu_outcome as cpu_outcome, guest_memory_outcome as memory_outcome, guest_memory_state,
     guest_online_vcpus, libvirt_nic, mem_mib, names_a_declared_network, BackendRegistration, Boot,
-    CreateStage, GuestFilesystem, GuestInfo, HotplugOutcome, LibvirtNic, VmBackend, VmConfig,
+    ConsoleEndpoint, CreateStage, GuestFilesystem, GuestInfo, HotplugOutcome, LibvirtNic,
+    VmBackend, VmConfig,
 };
 use delonix_compute::vm_error::{Error, Result};
 use delonix_compute::vm_registry::mac_for;
@@ -1427,6 +1428,52 @@ fn parse_guest_fsinfo(v: &serde_json::Value) -> Vec<GuestFilesystem> {
 /// the offline snapshot path from undefining a domain a restore left paused.
 fn libvirt_domstate_is_alive(s: &str) -> bool {
     s == "running" || s == "paused"
+}
+
+/// Refuses a cold resize unless libvirt itself says the domain is down.
+///
+/// `is_running` answers `false` for a libvirt that did not answer at all, and
+/// the record takes that as «stopped». For a resize that is a guest reported
+/// with a size it does not have, so here a failed query is an error.
+fn prove_domain_is_down(vm: &Vm) -> delonix_model::Result<()> {
+    let uri = libvirt_uri_for(Some(vm.tap.as_str()));
+    match domain_is_down(&quiet("virsh", &["-c", uri, "domstate", "--", &vm.name])) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Error::ResizeNeedsStopped(format!(
+            "VM '{}' is running: stop it first (`delonix vm stop {}`)",
+            vm.name, vm.name
+        ))
+        .into()),
+        Err(message) => Err(Error::Command {
+            context: "virsh domstate",
+            message,
+        }
+        .into()),
+    }
+}
+
+/// `domstate`'s answer: down (`stop` undefines the domain, so «no such domain»
+/// is down too), alive, or — `Err` — unknown. Pure.
+///
+/// Only `shut off` is down. This is not [`libvirt_domstate_is_alive`]: a domain
+/// «in shutdown» is on its way out and still holds the disk about to be grown.
+fn domain_is_down(
+    answer: &std::result::Result<String, String>,
+) -> std::result::Result<bool, String> {
+    match answer {
+        Ok(state) => Ok(state == "shut off"),
+        Err(e) if e.contains("failed to get domain") || e.contains("Domain not found") => Ok(true),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+/// `virsh ttyconsole`'s answer as a device path. A domain whose console goes to
+/// a file or a socket answers with nothing, or with that path: neither is a
+/// terminal to open. Pure.
+fn console_terminal(answer: &str) -> Option<PathBuf> {
+    let path = answer.trim();
+    let n = path.strip_prefix("/dev/pts/")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| PathBuf::from(path))
 }
 
 /// `virsh dominfo`'s `Managed save:` line. `None` when there is none to read. Pure.
@@ -4687,11 +4734,19 @@ impl VmBackend for LibvirtBackend {
     fn resize_cold(
         &self,
         _vmdir: &Path,
-        _vm: &Vm,
+        vm: &Vm,
         _vcpus: u32,
         _memory_mib: u64,
     ) -> delonix_model::Result<()> {
-        Ok(())
+        prove_domain_is_down(vm)
+    }
+
+    /// The header of the overlay [`VmBackend::resize_disk`] grows, readable
+    /// while QEMU holds the file.
+    fn boot_disk_bytes(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<u64> {
+        Ok(delonix_compute::vm::qcow2_virtual_size_of(
+            &vmdir.join(format!("{}.qcow2", vm.name)),
+        )?)
     }
 
     /// `vm resize --disk-size` (`vm.disk.resize`): grows the overlay
@@ -4703,13 +4758,7 @@ impl VmBackend for LibvirtBackend {
     /// something else started the domain would otherwise let `qemu-img
     /// resize` run against a disk QEMU holds open.
     fn resize_disk(&self, vmdir: &Path, vm: &Vm, new_bytes: u64) -> delonix_model::Result<()> {
-        if self.is_running(vm) {
-            return Err(Error::ResizeNeedsStopped(format!(
-                "VM '{}' is running: stop it first (`delonix vm stop {}`)",
-                vm.name, vm.name
-            ))
-            .into());
-        }
+        prove_domain_is_down(vm)?;
         let overlay = vmdir.join(format!("{}.qcow2", vm.name));
         let current = qcow2_virtual_size(&overlay)?;
         if new_bytes <= current {
@@ -4830,6 +4879,23 @@ impl VmBackend for LibvirtBackend {
                 }
                 .into()
             })
+    }
+
+    /// The pseudo-terminal QEMU allocated, as libvirt names it.
+    fn console(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<ConsoleEndpoint> {
+        let uri = libvirt_domain_uri(&vm.name)
+            .ok_or_else(|| delonix_model::Error::from(Error::VmNotFound(vm.name.clone())))?;
+        let fail = |message| -> delonix_model::Error {
+            Error::Command {
+                context: "virsh ttyconsole",
+                message,
+            }
+            .into()
+        };
+        let tty = quiet("virsh", &["-c", uri, "ttyconsole", "--", &vm.name]).map_err(fail)?;
+        console_terminal(&tty)
+            .map(ConsoleEndpoint::Terminal)
+            .ok_or_else(|| fail(format!("VM '{}' has no console terminal", vm.name)))
     }
 
     fn unpause(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
@@ -5729,6 +5795,21 @@ mod tests {
         assert!(!x.contains("network='default'"), "{x}");
     }
 
+    #[test]
+    fn a_libvirt_that_does_not_answer_is_not_a_stopped_domain() {
+        let is_down = |r: std::result::Result<&str, &str>| {
+            super::domain_is_down(&r.map(str::to_string).map_err(str::to_string))
+        };
+        assert_eq!(is_down(Ok("shut off")), Ok(true));
+        // QEMU still holds the disk in every state but «shut off».
+        for alive in ["running", "paused", "in shutdown", "pmsuspended", "crashed"] {
+            assert_eq!(is_down(Ok(alive)), Ok(false), "{alive}");
+        }
+        assert_eq!(is_down(Err("failed to get domain 'web'")), Ok(true));
+        assert!(is_down(Err("failed to connect to the hypervisor")).is_err());
+        assert!(is_down(Err("virsh: No such file or directory (os error 2)")).is_err());
+    }
+
     /// REGRESSION: every tool whose OUTPUT this crate parses runs with a
     /// pinned locale. `virsh` is a gettext program, and with its catalogues
     /// installed and `LANG=pt_PT` a running domain would report as stopped.
@@ -6182,6 +6263,16 @@ mod tests {
         );
         for dead in ["shut off", "crashed", ""] {
             assert!(!libvirt_domstate_is_alive(dead), "{dead:?} is not alive");
+        }
+    }
+    #[test]
+    fn only_a_pseudo_terminal_is_a_console_to_open() {
+        assert_eq!(
+            super::console_terminal("/dev/pts/7\n"),
+            Some(std::path::PathBuf::from("/dev/pts/7"))
+        );
+        for no in ["", "/dev/pts/", "/dev/pts/../sda", "/var/lib/x.serial"] {
+            assert_eq!(super::console_terminal(no), None, "{no:?}");
         }
     }
     /// A domain has at most one balloon: ours, the overlay's, or libvirt's own.

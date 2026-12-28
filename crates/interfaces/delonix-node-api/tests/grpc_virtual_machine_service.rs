@@ -24,7 +24,7 @@ use delonix_node_api::proto::v1::{
     DeleteVirtualMachineRequest, GetVirtualMachineRequest, ListSnapshotsRequest,
     ListVirtualMachinesRequest, PauseVirtualMachineRequest, RestoreSnapshotRequest,
     ResumeVirtualMachineRequest, StartVirtualMachineRequest, StopVirtualMachineRequest,
-    VirtualMachineSpec,
+    UpdateVirtualMachineRequest, VirtualMachineSpec,
 };
 
 /// A SHORT socket path, same reasoning as `grpc_list_providers.rs`'s.
@@ -142,6 +142,29 @@ async fn virtual_machine_service_answers_over_grpc_without_touching_any_state() 
         .await
         .expect_err("no such virtual machine");
     assert_eq!(stop.code(), tonic::Code::NotFound);
+
+    // Update: the mask is judged first, then the VM is looked for.
+    let update = |paths: &[&str]| UpdateVirtualMachineRequest {
+        name: NOWHERE.into(),
+        spec: Some(VirtualMachineSpec {
+            vcpus: 2,
+            ..Default::default()
+        }),
+        update_mask: Some(pbjson_types::FieldMask {
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+        }),
+        ..Default::default()
+    };
+    let no_mask = vms
+        .update_virtual_machine(update(&[]))
+        .await
+        .expect_err("an empty mask");
+    assert_eq!(no_mask.code(), tonic::Code::InvalidArgument);
+    let gone = vms
+        .update_virtual_machine(update(&["spec.vcpus"]))
+        .await
+        .expect_err("no such virtual machine");
+    assert_eq!(gone.code(), tonic::Code::NotFound);
 
     // Pause/resume: synchronous (answer `VirtualMachine`, not `Operation`) —
     // still NotFound for a name that does not exist, never a default value.
@@ -261,6 +284,14 @@ async fn virtual_machine_service_routes_resolve_over_rest() {
     assert_eq!(status, 400, "a create with no spec.image: {v}");
     assert_eq!(v["grpc_status"], 3, "{v}");
 
+    let (status, v) = call(
+        "PATCH",
+        format!("/v1/namespaces/default/virtualmachines/{NOWHERE}"),
+        r#"{"spec":{"vcpus":2}}"#,
+    )
+    .await;
+    assert_eq!(status, 400, "an update with no mask: {v}");
+
     for (method, path, body) in [
         (
             "POST",
@@ -286,6 +317,12 @@ async fn virtual_machine_service_routes_resolve_over_rest() {
             "DELETE",
             format!("/v1/namespaces/default/virtualmachines/{NOWHERE}"),
             "",
+        ),
+        // The mask as the published OpenAPI writes it: one string.
+        (
+            "PATCH",
+            format!("/v1/namespaces/default/virtualmachines/{NOWHERE}"),
+            r#"{"spec":{"vcpus":2,"memory_bytes":"1073741824"},"update_mask":"spec.vcpus,spec.memoryBytes","allow_restart":true}"#,
         ),
         (
             "GET",
@@ -314,11 +351,9 @@ async fn virtual_machine_service_routes_resolve_over_rest() {
     }
 }
 
-/// `VirtualMachineService.Console` is in the contract and not served yet —
-/// the same "unserved RPC of a served service" answer every other
-/// not-yet-wired verb in this socket gives (`NetworkService.ConnectContainer`'s).
+/// `Console` over the socket: served, and what it refuses it refuses by reason.
 #[tokio::test]
-async fn console_is_not_served_yet() {
+async fn console_is_served_and_refuses_what_it_cannot_open() {
     let (_sock_dir, sock) = short_sock();
     let s = sock.clone();
     std::thread::spawn(move || {
@@ -349,11 +384,21 @@ async fn console_is_not_served_yet() {
         .await
         .expect("connect to the server's unix socket");
     let mut vms = VirtualMachineServiceClient::new(channel);
-    let (tx, rx) = tokio::sync::mpsc::channel(1);
-    drop(tx); // an empty stream is enough to reach the handler
-    let err = vms
-        .console(tokio_stream::wrappers::ReceiverStream::new(rx))
-        .await
-        .expect_err("Console is not served yet");
-    assert_eq!(err.code(), tonic::Code::Unimplemented);
+    use delonix_node_api::proto::v1::{console_request::Frame, ConsoleOpen, ConsoleRequest};
+    let open = ConsoleRequest {
+        frame: Some(Frame::Open(ConsoleOpen {
+            name: "no-such-vm-console".into(),
+            ..Default::default()
+        })),
+    };
+    for (frames, code) in [
+        (vec![], tonic::Code::InvalidArgument),
+        (vec![open], tonic::Code::NotFound),
+    ] {
+        let err = vms
+            .console(tokio_stream::iter(frames))
+            .await
+            .expect_err("there is nothing to open");
+        assert_eq!(err.code(), code, "{err}");
+    }
 }

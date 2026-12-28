@@ -481,6 +481,9 @@ msgstr "imagem '{img}' não está local — a puxar…"
 msgid "Conditions (attention — missing prerequisites):"
 msgstr "Conditions (atenção — pré-requisitos em falta):"
 
+msgid "Secret '{name}': the proxy cannot serve TLS with this pair — {why}"
+msgstr "Secret '{name}': o proxy não consegue servir TLS com este par — {why}"
+
 msgid "mismatched TLS cert/key"
 msgstr "cert/chave TLS incompatíveis"
 
@@ -3619,8 +3622,8 @@ msgstr "aviso: rede overlay '{name}' registada mas o uplink físico não subiu (
 msgid "unknown driver: '{other}' (use bridge|macvlan|ipvlan|overlay)"
 msgstr "driver desconhecido: '{other}' (use bridge|macvlan|ipvlan|overlay)"
 
-msgid "encrypted overlay (wg_ip) but 'wg' is unavailable on the host — install wireguard-tools + the kernel module, or remove wg_ip for plain (unencrypted) VXLAN transport"
-msgstr "overlay cifrado (wg_ip) mas 'wg' indisponível no host — instala wireguard-tools + o módulo do kernel, ou remove wg_ip para transporte VXLAN plano (não cifrado)"
+msgid "encrypted overlay (wg_ip) but 'wg' is unavailable on the host — install wireguard-tools + the kernel module"
+msgstr "overlay cifrado (wg_ip) mas 'wg' indisponível no host — instala wireguard-tools + o módulo do kernel"
 
 msgid "could not evaluate prerequisites: {err}"
 msgstr "não consegui avaliar os pré-requisitos: {err}"
@@ -18852,6 +18855,9 @@ msgstr "[{host}] já tem uma VM chamada '{name}' — migrar por cima dela manter
 msgid "warning: the archive of VM '{name}' carries only its boot disk — NOT {disks}; back those up separately"
 msgstr "aviso: o arquivo da VM '{name}' leva só o disco de arranque — NÃO {disks}; faz cópia desses à parte"
 
+msgid "warning: the archive of VM '{name}' carries its disk as it is now — NOT its snapshots {snapshots}"
+msgstr "aviso: o arquivo da VM '{name}' leva o disco como está agora — NÃO os snapshots {snapshots}"
+
 msgid "warning: this archive carries only the boot disk of VM '{name}' — {disks} must be in place before it starts"
 msgstr "aviso: este arquivo leva só o disco de arranque da VM '{name}' — {disks} têm de estar no lugar antes de ela arrancar"
 
@@ -21284,6 +21290,9 @@ msgstr "os dados do claim seguem o reclaimPolicy da StorageClass onde ele fica, 
 #: bins/delonix/src/cmd/stack.rs (destroy diz o que mantém)
 msgid "{kind}/{name}: kept — {reason}"
 msgstr "{kind}/{name}: mantido — {reason}"
+
+msgid "{kind}/{name}: goes with the workload it governs, and stays in force until then"
+msgstr "{kind}/{name}: sai com o workload que governa, e fica em vigor até lá"
 
 msgid "stack \"{stack}\": nothing to remove besides what is kept"
 msgstr "stack \"{stack}\": nada a remover além do que é mantido"
