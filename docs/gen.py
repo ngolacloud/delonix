@@ -210,6 +210,7 @@ SOURCE_FILES = {
     "cluster": "cluster.rs",
     "secret": "secret.rs",
     "policy": "policy.rs",
+    "plugin": "plugin.rs",
     "ingress": "firewall.rs",
     "egress": "firewall.rs",
     "httproute": "httproute.rs",
@@ -1187,6 +1188,28 @@ NUNCA são impressos por omissão (redigidos; <code>--reveal</code> é opt-in). 
             "ls": {"examples": [("Listar (valores redigidos)", "delonix secret ls")]},
             "inspect": {"examples": [("Revelar explicitamente", "delonix secret inspect db-pass --reveal")]},
             "rotate-key": {"examples": [("Rodar a chave-mestra (re-cifra tudo)", "delonix secret rotate-key")]},
+        },
+    },
+    "plugin": {
+        "title": "delonix plugin",
+        "tagline": "Kinds que um terceiro acrescenta a este motor: esquemas assinados, nunca código.",
+        "intro": """Um plugin é um documento JSON assinado que declara Kinds de fora do grupo
+<code>delonix.io</code>. Com ele instalado, <code>stack validate</code>, <code>explain</code> e
+<code>api-resources</code> conhecem esses Kinds. Nada dele é executado, e <strong>nenhum comando os
+cria neste nó</strong>: <code>apply</code> e <code>plan</code> recusam o ficheiro inteiro antes de
+tocar em seja o que for. O motor não traz nenhum índice: <code>plugin index add</code> diz em quem
+este nó confia, com a chave pública com que esse publicador assina
+(<a href="../adr/0159-a-plugin-is-a-signed-document-that-teaches-the-engine-a-kind-and-runs-nothing.md">ADR-0159</a>).""",
+        "subs": {
+            "install": {"examples": [
+                ("Pelo nome, a partir de um índice de confiança", "delonix plugin install acme"),
+                ("De um documento em disco, com a assinatura ao lado (.sig)", "delonix plugin install ./acme-1.0.0.json --key acme.pem")]},
+            "ls": {"examples": [("O que há, quem assinou, e porque é que algum é recusado", "delonix plugin ls")]},
+            "rm": {"examples": [("Os seus Kinds voltam a ser desconhecidos", "delonix plugin rm acme")]},
+            "index": {"examples": [
+                ("Confiar num publicador: o índice e a chave dele", "delonix plugin index add acme https://plugins.acme.example/index.json --key acme.pem"),
+                ("Os índices e as chaves", "delonix plugin index ls"),
+                ("Deixar de confiar para o futuro", "delonix plugin index rm acme")]},
         },
     },
     "policy": {
@@ -2240,6 +2263,16 @@ idempotent <em>with no state file</em> (every step has a <code>check</code> and 
 <code>cluster kubeadm</code> goes further: it provisions the VMs from the golden VM image, waits
 for SSH, and runs the SAME bootstrap — one command, from zero to a cluster running
 <code>delonix-cri</code> as its runtime (no containerd).""",
+    },
+    "plugin": {
+        "tagline": "Kinds a third party adds to this engine: signed schemas, never code.",
+        "intro": """A plugin is a signed JSON document that declares Kinds outside the
+<code>delonix.io</code> group. With it installed, <code>stack validate</code>, <code>explain</code>
+and <code>api-resources</code> know those Kinds. Nothing of it is executed, and <strong>no command
+creates them on this node</strong>: <code>apply</code> and <code>plan</code> refuse the whole file
+before touching anything. The engine ships with no index: <code>plugin index add</code> says whom
+this node trusts, with the public key that publisher signs with
+(<a href="../adr/0159-a-plugin-is-a-signed-document-that-teaches-the-engine-a-kind-and-runs-nothing.md">ADR-0159</a>).""",
     },
     "policy": {
         "tagline": "The node's admission ceiling (`kind: RuntimePolicy` / `<root>/policy.json`).",
@@ -3530,6 +3563,17 @@ EXAMPLES_EN = {
     ("cluster", "kubeconfig"): [
         "The only cluster there is — no name needed",
         "A specific one, redirected to a file",
+    ],
+    ("plugin", "install"): [
+        "By name, from a trusted index",
+        "From a document on disk, with its signature beside it (.sig)",
+    ],
+    ("plugin", "ls"): ["What is there, who signed it, and why any of it is refused"],
+    ("plugin", "rm"): ["Its Kinds are unknown again"],
+    ("plugin", "index"): [
+        "Trust a publisher: their index and their key",
+        "The indexes and the keys",
+        "Stop trusting it for what comes next",
     ],
     ("policy", "unset"): [
         "Remove the ceiling in a terminal — asks for confirmation first",

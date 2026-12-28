@@ -2594,6 +2594,75 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["policy", "get", "describe"],
     },
     Entry {
+        path: "plugin",
+        group: "Engine",
+        examples: &[
+            ("trust the plugins of one publisher: their index, and the key they sign with", "delonix plugin index add acme https://plugins.acme.example/index.json --key acme.pem"),
+            ("install one by name, then check a manifest that uses its Kind", "delonix plugin install acme && delonix stack validate -f widget.yaml"),
+            ("what is installed, who signed it, and why any of it is refused", "delonix plugin ls"),
+        ],
+        see_also: &["plugin index add", "plugin install", "api-resources", "explain", "stack validate"],
+    },
+    Entry {
+        path: "plugin install",
+        group: "Lifecycle",
+        examples: &[
+            ("the highest version the indexes list", "delonix plugin install acme"),
+            ("one version, also to go back to it", "delonix plugin install acme@1.0.0"),
+            ("a document on disk, with its signature in acme-1.0.0.json.sig", "delonix plugin install ./acme-1.0.0.json --key acme.pem"),
+        ],
+        see_also: &["plugin index add", "plugin ls", "plugin rm"],
+    },
+    Entry {
+        path: "plugin ls",
+        group: "Inspect",
+        examples: &[
+            ("what is installed, who signed it, and why any of it is refused", "delonix plugin ls"),
+            ("for a script: `refused` is null for a plugin that is used", "delonix plugin ls -o json"),
+        ],
+        see_also: &["plugin install", "plugin index ls", "api-resources"],
+    },
+    Entry {
+        path: "plugin rm",
+        group: "Lifecycle",
+        examples: &[
+            ("its Kinds are unknown again, and manifests that use them are refused", "delonix plugin rm acme"),
+        ],
+        see_also: &["plugin install", "plugin ls"],
+    },
+    Entry {
+        path: "plugin index",
+        group: "Engine",
+        examples: &[
+            ("whose plugins this node trusts", "delonix plugin index ls"),
+        ],
+        see_also: &["plugin index add", "plugin index rm", "plugin install"],
+    },
+    Entry {
+        path: "plugin index add",
+        group: "Lifecycle",
+        examples: &[
+            ("an index is a file: a path, or an https:// address", "delonix plugin index add acme https://plugins.acme.example/index.json --key acme.pem"),
+        ],
+        see_also: &["plugin index ls", "plugin install"],
+    },
+    Entry {
+        path: "plugin index ls",
+        group: "Inspect",
+        examples: &[
+            ("each index with its address and the fingerprint of its key", "delonix plugin index ls"),
+        ],
+        see_also: &["plugin index add", "plugin index rm"],
+    },
+    Entry {
+        path: "plugin index rm",
+        group: "Lifecycle",
+        examples: &[
+            ("stop looking names up in it; what came from it stays installed", "delonix plugin index rm acme"),
+        ],
+        see_also: &["plugin index add", "plugin rm"],
+    },
+    Entry {
         path: "secret",
         group: "Artifacts",
         examples: &[

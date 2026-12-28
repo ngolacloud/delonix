@@ -4755,6 +4755,7 @@ pub(crate) fn validate_as(cmd: &str, file: Option<PathBuf>, strict: bool) -> Res
                     &[("cmd", cmd), ("n", &docs.len().to_string())],
                 )
             );
+            super::plugin::note_not_applied(&docs);
             return Ok(());
         }
         println!(

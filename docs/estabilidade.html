@@ -485,6 +485,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <details><summary><span class='lang-pt'>Motor</span><span class='lang-en'>Engine</span><span class='chev' aria-hidden='true'></span></summary><a href="commands/init.html">delonix init</a>
 <a href="commands/version.html">delonix version</a>
 <a href="commands/policy.html">delonix policy</a>
+<a href="commands/plugin.html">delonix plugin</a>
 <a href="commands/config.html">delonix config</a>
 <a href="commands/system.html">delonix system</a>
 <a href="commands/boot.html" class="sub">delonix system boot</a>
@@ -1066,6 +1067,10 @@ in <code>delonix volume</code>.</p>
   session, never a daemon); a local HTTP transport, should it come to exist, would be
   loopback-only with a local token, as <code>serve api</code> is already local-only and without a
   published contract — do not build automation on it yet.</li>
+<li><strong><code>plugin</code></strong> — <code>delonix plugin install|ls|rm</code> and <code>plugin index add|ls|rm</code>
+  (ADR-0159). New surface, no promise yet, for the commands or for the plugin and
+  index formats, which carry a <code>formatVersion</code> and refuse any other. It was a
+  hidden word that refused <code>docker plugin</code>; that one is not implemented.</li>
 <li><strong><code>policy</code></strong> — <code>delonix policy unset</code>, the only imperative verb of
   <code>kind: RuntimePolicy</code>. New surface, no declared promise — the
   <code>policy.json</code> it removes is read by <code>container run</code>/

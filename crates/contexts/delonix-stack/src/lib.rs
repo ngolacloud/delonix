@@ -13,4 +13,4 @@ pub mod domain;
 // the condition vocabulary, Compose interpolation and the recreate decision;
 // `app` is the reconciler and the revision store.
 pub use app::{reconcile, revision};
-pub use domain::{condition, interpolate, kinds, recreate};
+pub use domain::{condition, interpolate, kinds, plugin, recreate};

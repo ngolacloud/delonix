@@ -9218,6 +9218,36 @@ for r in rows:
         sys.exit(f"{r['kind']}: `explain {name}` nao resolve — {p.stderr.strip()[:120]}")
 PYNAMES
 
+section "plugin: um Kind de terceiros existe só enquanto o plugin está instalado (ADR-0159)"
+########################################
+# O CICLO, e contra as mensagens: um rc=1 também é o que um binário sem plugins
+# dá a qualquer destes manifestos. As fixtures são as do teste unitário, copiadas
+# porque um dos casos as estraga.
+PLG="$OUT/plugins-fixtures"
+rm -rf "$PLG" && cp -r "$REPO/bins/delonix/src/cmd/plugin/fixtures" "$PLG"
+printf 'apiVersion: acme.example/v1\nkind: Widget\nmetadata: { name: w }\nspec: { size: small }\n' > "$PLG/w.yaml"
+printf 'apiVersion: acme.example/v1\nkind: Widget\nmetadata: { name: w }\nspec: { size: small, siez: 1 }\n' > "$PLG/typo.yaml"
+printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Network\nmetadata: { name: e2eplugnet }\nspec: {}\n---\n' | cat - "$PLG/w.yaml" > "$PLG/mixed.yaml"
+plugin_missing() { "$BIN" stack validate -f "$PLG/w.yaml" 2>&1 | grep -F 'no installed plugin provides `acme.example`' >/dev/null; }
+check "sem o plugin, o validate diz que falta um para o grupo" ok plugin_missing
+check "plugin install sem índice nenhum é um «não existe»" 4 "$BIN" plugin install acme
+check "plugin index add" ok "$BIN" plugin index add acme "$PLG/index-a.json" --key "$PLG/a.pem"
+check "plugin index ls mostra a chave" ok bash -c "'$BIN' plugin index ls -o json | grep -F '\"key\"' >/dev/null"
+check "plugin install recusa um plugin de outra versão do motor" ok bash -c "'$BIN' plugin install future 2>&1 | grep -F 'needs an engine' >/dev/null"
+check "plugin install" ok "$BIN" plugin install acme
+check "stack validate aceita o Kind do plugin" ok "$BIN" stack validate -f "$PLG/w.yaml"
+check "explain conhece um campo dele" ok "$BIN" explain Widget.door.open
+check "api-resources lista-o com o plugin que o traz" ok bash -c "'$BIN' api-resources -o json | grep -F '\"plugin\": \"acme\"' >/dev/null"
+check "um campo mal escrito é recusado pelo nome" ok bash -c "'$BIN' stack validate -f '$PLG/typo.yaml' 2>&1 | grep -F 'spec.siez: unknown field' >/dev/null"
+check "stack apply recusa o ficheiro inteiro" ok bash -c "'$BIN' stack apply -f '$PLG/mixed.yaml' 2>&1 | grep -F 'nothing was done' >/dev/null"
+check "e a rede ao lado dele não foi criada" 4 "$BIN" network inspect e2eplugnet
+sed -i 's/How big it is/How big it was/' "$DELONIX_ROOT/plugins/installed/acme.json"
+check "um registo adulterado aparece recusado no plugin ls" ok bash -c "'$BIN' plugin ls | grep -F 'does not match its digest' >/dev/null"
+check "e o seu Kind deixa de ser aceite" ok plugin_missing
+check "plugin rm" ok "$BIN" plugin rm acme
+check "depois do rm volta a faltar" ok plugin_missing
+check "plugin index rm" ok "$BIN" plugin index rm acme
+
 section "cancelamento: um terminal em modo raw não é nosso para deixar partido"
 ########################################
 # BUG MEDIDO a 2026-08-26, antes de haver correcção: um `SIGTERM` a um

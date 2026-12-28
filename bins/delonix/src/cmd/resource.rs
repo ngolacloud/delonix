@@ -75,6 +75,16 @@ pub(crate) fn resolve_kind(token: &str) -> Result<&'static KindFacts, Error> {
             "'{token}' is ambiguous: {}",
             hits.iter().map(|f| f.kind).collect::<Vec<_>>().join(", ")
         ))),
+        _ if matches!(
+            super::plugin::find_kind(&super::util::state_root(), token),
+            Ok(Some(_))
+        ) =>
+        {
+            Err(Error::Invalid(super::po::tf(
+                "'{token}' is a Kind a plugin adds: this engine validates its manifests and keeps no object of it (`delonix explain {token}` shows its fields)",
+                &[("token", token)],
+            )))
+        }
         _ => Err(Error::NotFound(format!(
             "resource kind '{token}' (see `delonix stack plan --fields` for the catalogue)"
         ))),
@@ -88,18 +98,21 @@ pub(crate) fn resolve_kind(token: &str) -> Result<&'static KindFacts, Error> {
 /// have to learn a second vocabulary to ask the same question.
 #[derive(serde::Serialize)]
 struct ApiResourceRow {
-    name: &'static str,
+    name: String,
     #[serde(rename = "shortNames")]
-    short_names: &'static [&'static str],
+    short_names: Vec<String>,
     #[serde(rename = "apiVersion")]
-    api_version: &'static str,
-    kind: &'static str,
+    api_version: String,
+    kind: String,
     namespaced: bool,
     domain: &'static str,
     /// What a document of this Kind BECOMES. Not in `kubectl`'s table, and the
     /// one column here that cannot be guessed: it is the answer to «why does my
     /// `kind: Egress` never show up in the plan under that name».
     form: String,
+    /// The plugin that adds it. Absent for the engine's own Kinds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugin: Option<String>,
 }
 
 /// `delonix api-resources` — what this engine serves, read from the registry
@@ -111,15 +124,29 @@ struct ApiResourceRow {
 /// start disagreeing about which Kinds exist — the defect that module was
 /// written to remove.
 pub(crate) fn api_resources(output: super::output::OutputFormat) -> Result<(), Error> {
-    let output = super::config::resolve_output(&super::util::state_root(), output);
+    let root = super::util::state_root();
+    let output = super::config::resolve_output(&root, output);
     use super::kinds::{Form, Namespaced};
 
+    let from_plugins = super::plugin::provided(&root)?
+        .into_iter()
+        .map(|p| ApiResourceRow {
+            name: p.kind.plural,
+            short_names: p.kind.short_names,
+            api_version: p.kind.api_version,
+            kind: p.kind.kind,
+            namespaced: false,
+            domain: "plugin",
+            form: format!("plugin → {} {}", p.plugin, p.version),
+            plugin: Some(p.plugin),
+        });
     let rows: Vec<ApiResourceRow> = kinds::all()
         .map(|f| ApiResourceRow {
-            name: f.plural,
-            short_names: f.short,
-            api_version: f.api_version,
-            kind: f.kind,
+            name: f.plural.to_string(),
+            short_names: f.short.iter().map(|s| s.to_string()).collect(),
+            api_version: f.api_version.to_string(),
+            kind: f.kind.to_string(),
+            plugin: None,
             // `PerDocument` answers `true`: a `Volume` with a `share:` block is
             // namespaced and a plain one is not, and the honest summary of «it
             // depends» is «yes, it can» — the same answer `honors_namespace`
@@ -134,6 +161,7 @@ pub(crate) fn api_resources(output: super::output::OutputFormat) -> Result<(), E
                 Form::Sunset(k) => format!("sunset → {k}"),
             },
         })
+        .chain(from_plugins)
         .collect();
 
     if matches!(output, super::output::OutputFormat::Json) {

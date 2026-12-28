@@ -940,6 +940,16 @@ pub fn explain(path: &str, json: bool) -> Result<()> {
     // and still have no typed schema — `Storage` is rewritten into `Volume`),
     // and «no such resource kind» would read as a defect in the manifest when
     // it is a property of the Kind.
+    if let Some(p) = super::plugin::find_kind(&super::util::state_root(), kind)? {
+        let mut d = super::output::Describe::new();
+        d.field(
+            super::po::t("Plugin"),
+            format!("{} {}", p.plugin, p.version),
+        );
+        d.field("apiVersion", &p.kind.api_version);
+        d.print();
+        return explain_at(p.kind.schema, &serde_json::json!({}), &p.kind.kind, rest);
+    }
     let asked = super::resource::resolve_kind(kind)
         .map(|f| f.kind)
         .unwrap_or(kind);
@@ -950,10 +960,21 @@ pub fn explain(path: &str, json: bool) -> Result<()> {
     let doc = manifest_schema(Some(canon))?;
     let defs = doc.get("$defs").cloned().unwrap_or(serde_json::json!({}));
     // The spec sits inside the `if/then` branch built above.
-    let mut node = doc["allOf"][0]["then"]["properties"]["spec"].clone();
-    let mut trail = vec![(*canon).to_string(), "spec".to_string()];
+    let node = doc["allOf"][0]["then"]["properties"]["spec"].clone();
+    explain_at(node, &defs, canon, rest)
+}
+
+/// Walks `rest` (`containers.image`) down from the schema of a Kind's `spec`,
+/// and prints what is there.
+fn explain_at(
+    mut node: serde_json::Value,
+    defs: &serde_json::Value,
+    kind: &str,
+    rest: Option<&str>,
+) -> Result<()> {
+    let mut trail = vec![kind.to_string(), "spec".to_string()];
     // `spec` itself is usually a `$ref` into `$defs`.
-    node = deref(node, &defs);
+    node = deref(node, defs);
     // `spec.containers.image` — a list segment steps THROUGH the item type, the
     // way the user thinks about it, rather than making them type `items`.
     let segs: Vec<&str> = rest
@@ -966,18 +987,18 @@ pub fn explain(path: &str, json: bool) -> Result<()> {
             .cloned()
             .ok_or_else(|| Error::Invalid(format!("no field '{seg}' in {}", trail.join("."))))?;
         trail.push((*seg).to_string());
-        node = deref(next, &defs);
+        node = deref(next, defs);
         // Step THROUGH a list only when there is more path to walk — the user
         // thinks `containers.image`, not `containers.items.image`. Doing it on
         // the LAST segment reported a list's ITEM type as the field's own type:
         // `explain Container.ports` answered `string` for an `array<string>`.
         if i + 1 < segs.len() {
             if let Some(items) = node.get("items").cloned() {
-                node = deref(items, &defs);
+                node = deref(items, defs);
             }
         }
     }
-    print_node(&trail.join("."), &node, &defs);
+    print_node(&trail.join("."), &node, defs);
     Ok(())
 }
 
