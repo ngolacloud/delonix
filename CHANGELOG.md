@@ -13,6 +13,10 @@ file is the categorized summary.
 
 ### Added
 
+- **`vcpus_max` and `memory_max_bytes` in the node API (ADR-0152).** A VM created through the contract
+  can declare how far it grows while it runs, and `UpdateVirtualMachine` can change that across a
+  restart. Until now such a VM restarted for every growth.
+
 - **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
   counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
   reports the memory its guest uses once it has been started again after the upgrade.

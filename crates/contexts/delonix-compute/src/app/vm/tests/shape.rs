@@ -51,6 +51,7 @@ fn growth_inside_the_ceiling_is_live_and_never_stops_the_guest() {
         vcpus: Some(3),
         memory_mib: Some(128),
         disk_bytes: None,
+        ..Default::default()
     };
     let plan = e.plan_shape("app", &change).unwrap();
     assert_eq!(plan.path, ShapePath::Live);
@@ -113,6 +114,7 @@ fn a_restart_stops_reshapes_and_starts_in_that_order() {
         vcpus: Some(2),
         memory_mib: Some(128),
         disk_bytes: Some(3 * GIB),
+        ..Default::default()
     };
     let plan = e.plan_shape("app", &change).unwrap();
     let out = e.apply_shape("app", &plan, NOW).unwrap();
@@ -234,6 +236,7 @@ fn a_reshape_that_fails_after_the_stop_starts_the_guest_again() {
         vcpus: Some(2),
         memory_mib: None,
         disk_bytes: Some(3 * GIB),
+        ..Default::default()
     };
     let plan = e.plan_shape("app", &change).unwrap();
     *seen.fail_resize.borrow_mut() = true;
@@ -277,6 +280,7 @@ fn a_live_change_that_fails_half_way_says_what_is_in() {
         vcpus: Some(2),
         memory_mib: Some(128),
         disk_bytes: None,
+        ..Default::default()
     };
     let plan = e.plan_shape("app", &change).unwrap();
     *seen.fail_hot_memory.borrow_mut() = true;
@@ -366,4 +370,81 @@ fn a_restart_that_needs_no_more_memory_is_not_refused_for_memory() {
     let f = e.apply_shape("app", &plan, NOW).unwrap_err();
     assert!(f.left.contains("started again"), "{}", f.left);
     assert_eq!(e.status("app").unwrap().status, Status::Running);
+}
+
+fn ceilings(vcpus: Option<u32>, memory_mib: Option<u64>) -> ShapeChange {
+    ShapeChange {
+        vcpus_max: Some(vcpus),
+        memory_max_mib: Some(memory_mib),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_ceiling_is_set_across_a_restart_and_the_next_growth_is_live() {
+    let root = tempfile::tempdir().unwrap();
+    let seen = Rc::new(Seen::default());
+    let e = running(root.path(), &seen, false);
+    hotplugs(&seen);
+    let set = ceilings(Some(4), Some(256));
+    let plan = e.plan_shape("app", &set).unwrap();
+    assert!(
+        matches!(&plan.path, ShapePath::Restart(why) if why.join("").contains("ceiling")),
+        "{plan:?}"
+    );
+    let vm = e.apply_shape("app", &plan, NOW).unwrap().vm;
+    assert_eq!((vm.vcpus_max, vm.memory_max_mib), (Some(4), Some(256)));
+    assert_eq!(
+        e.plan_shape("app", &set).unwrap().path,
+        ShapePath::Unchanged
+    );
+    assert_eq!(
+        e.plan_shape("app", &vcpus(3)).unwrap().path,
+        ShapePath::Live
+    );
+    // Removed again: the same growth needs the restart.
+    let plan = e.plan_shape("app", &ceilings(None, None)).unwrap();
+    e.apply_shape("app", &plan, NOW).unwrap();
+    assert!(matches!(
+        e.plan_shape("app", &vcpus(3)).unwrap().path,
+        ShapePath::Restart(_)
+    ));
+}
+
+#[test]
+fn a_ceiling_that_means_nothing_is_refused_before_the_stop() {
+    let root = tempfile::tempdir().unwrap();
+    let seen = Rc::new(Seen::default());
+    let e = running(root.path(), &seen, false);
+    let low = e.plan_shape("app", &ceilings(None, Some(32))).unwrap_err();
+    assert_eq!(low.number(), 1536, "{low}");
+    // Below the size asked for in the same request, too.
+    let both = ShapeChange {
+        vcpus: Some(6),
+        ..ceilings(Some(4), None)
+    };
+    assert_eq!(e.plan_shape("app", &both).unwrap_err().number(), 1536);
+    *seen.lacks.borrow_mut() = vec![Capability::VmHotplugCpuAdd];
+    let none = e.plan_shape("app", &ceilings(Some(4), None)).unwrap_err();
+    assert!(none.to_string().contains("vm.hotplug.cpu.add"), "{none}");
+    assert!(calls(&seen).is_empty());
+}
+
+#[test]
+fn a_ceiling_the_vm_does_not_start_with_is_taken_back() {
+    let root = tempfile::tempdir().unwrap();
+    let seen = Rc::new(Seen::default());
+    let e = running(root.path(), &seen, false);
+    *seen.boots_up_to.borrow_mut() = Some(1);
+    let change = ShapeChange {
+        vcpus: Some(2),
+        ..ceilings(Some(4), None)
+    };
+    let plan = e.plan_shape("app", &change).unwrap();
+    e.apply_shape("app", &plan, NOW).unwrap_err();
+    let vm = e.repo.get("app").unwrap();
+    assert_eq!(
+        (vm.vcpus, vm.vcpus_max, vm.status),
+        (1, None, Status::Running)
+    );
 }

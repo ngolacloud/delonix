@@ -23,6 +23,9 @@ pub struct ShapeChange {
     pub memory_mib: Option<u64>,
     /// The boot disk. Rounded UP to a whole GiB when it grows.
     pub disk_bytes: Option<u64>,
+    /// The hotplug ceilings (ADR-0068 D3); `Some(None)` removes one.
+    pub vcpus_max: Option<Option<u32>>,
+    pub memory_max_mib: Option<Option<u64>>,
 }
 
 /// How a planned change is made.
@@ -45,15 +48,26 @@ pub struct ShapePlan {
     pub vcpus: Option<u32>,
     pub memory_mib: Option<u64>,
     pub disk_gib: Option<u32>,
+    pub vcpus_max: Option<Option<u32>>,
+    pub memory_max_mib: Option<Option<u64>>,
 }
 
 impl ShapePlan {
+    /// Whether anything but the disk changes: what a failed restart has to undo.
+    fn sizes(&self) -> bool {
+        self.vcpus.is_some()
+            || self.memory_mib.is_some()
+            || self.vcpus_max.is_some()
+            || self.memory_max_mib.is_some()
+    }
+
     fn request(&self) -> ResizeRequest {
         ResizeRequest {
             vcpus: self.vcpus,
             memory: self.memory_mib.map(|m| format!("{m}M")),
             disk_size_gib: self.disk_gib,
-            ..ResizeRequest::default()
+            vcpus_max: self.vcpus_max,
+            memory_max_mib: self.memory_max_mib,
         }
     }
 }
@@ -120,14 +134,27 @@ where
                 Some(bytes) => self.disk_growth(&vm, bytes)?,
                 None => None,
             },
+            vcpus_max: change.vcpus_max.filter(|m| *m != vm.vcpus_max),
+            memory_max_mib: change.memory_max_mib.filter(|m| *m != vm.memory_max_mib),
         };
-        if plan.vcpus.is_none() && plan.memory_mib.is_none() && plan.disk_gib.is_none() {
+        if !plan.sizes() && plan.disk_gib.is_none() {
             return Ok(plan);
         }
         self.refuse_what_the_boot_ignores(&vm, &plan)?;
         // The rules of the cold path hold for every path: a ceiling a value
         // would pass is the same refusal live and across a restart.
-        check_shape(name, &vm, &plan.request())?;
+        let (vcpus, mib, _, _) = check_shape(name, &vm, &plan.request())?;
+        // A ceiling nothing can reach would be accepted and ignored.
+        let mut needed = Vec::new();
+        if matches!(plan.vcpus_max, Some(Some(max)) if max > vcpus) {
+            needed.push(Capability::VmHotplugCpuAdd);
+        }
+        if matches!(plan.memory_max_mib, Some(Some(max)) if max > mib) {
+            needed.push(Capability::VmHotplugMemoryAdd);
+        }
+        if !needed.is_empty() {
+            self.backends.require(&vm.backend, &needed)?;
+        }
         plan.path = match vm.status {
             Status::Paused => {
                 return Err(Error::ResizeNeedsStopped(format!(
@@ -174,17 +201,21 @@ where
     /// longer boots.
     fn refuse_what_the_boot_ignores(&self, vm: &Vm, plan: &ShapePlan) -> Result<()> {
         let name = &vm.name;
-        if vm.boot.libvirt_xml.is_some() && (plan.vcpus.is_some() || plan.memory_mib.is_some()) {
+        if vm.boot.libvirt_xml.is_some() && plan.sizes() {
             return Err(Error::InvalidResize(format!(
                 "VM '{name}' boots from a whole domain definition (libvirtXml), which sets its \
                  vCPUs and memory: change them there"
             )));
         }
-        if let (Some(target), Some(t)) = (plan.vcpus, &vm.boot.cpu_topology) {
+        let cpus_change = plan.vcpus.is_some() || plan.vcpus_max.is_some();
+        if let (true, Some(t)) = (cpus_change, &vm.boot.cpu_topology) {
             let cpus = [t.sockets, t.cores, t.threads]
                 .iter()
                 .fold(1u32, |n, v| n.saturating_mul((*v).max(1)));
-            let max = vm.vcpus_max.unwrap_or(target);
+            let max = plan
+                .vcpus_max
+                .unwrap_or(vm.vcpus_max)
+                .unwrap_or(plan.vcpus.unwrap_or(vm.vcpus));
             if cpus != max {
                 return Err(Error::InvalidResize(format!(
                     "VM '{name}' declares a CPU topology of {cpus} CPUs, which contradicts \
@@ -193,7 +224,8 @@ where
             }
         }
         // What cannot be read back as bytes is not a size, on a stopped VM too.
-        if plan.memory_mib.is_some_and(|m| m > (i64::MAX >> 20) as u64) {
+        let sizes = [plan.memory_mib, plan.memory_max_mib.flatten()];
+        if sizes.iter().flatten().any(|m| *m > (i64::MAX >> 20) as u64) {
             return Err(Error::InvalidResize(format!(
                 "VM '{name}': that memory size is larger than this engine can record"
             )));
@@ -263,6 +295,9 @@ where
                 ceiling,
                 Capability::VmHotplugMemoryAdd,
             );
+        }
+        if plan.vcpus_max.is_some() || plan.memory_max_mib.is_some() {
+            why.push("a hotplug ceiling is fixed when the VM boots".into());
         }
         if let Some(gib) = plan.disk_gib {
             why.push(format!(
@@ -361,11 +396,13 @@ where
             };
             return Err(ShapeFailure { error, left });
         }
-        let sized = plan.vcpus.is_some() || plan.memory_mib.is_some();
+        let sized = plan.sizes();
         let old_size = ResizeRequest {
             vcpus: Some(before.vcpus),
             memory: Some(before.memory.clone()),
-            ..ResizeRequest::default()
+            vcpus_max: Some(before.vcpus_max),
+            memory_max_mib: Some(before.memory_max_mib),
+            disk_size_gib: None,
         };
         if let Err(error) = self.resize_shape(name, &plan.request()) {
             // A backend with a definition of its own may have taken part of it
