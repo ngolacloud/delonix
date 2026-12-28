@@ -1,6 +1,6 @@
 # ADR-0157: The node API takes user-data, and the node keeps it in memory
 
-- **Status:** **Proposed** (2026-12-28), built and tested. Awaits the owner's decision. Measured
+- **Status:** **Accepted** (2026-12-28, by the owner), built and tested. Measured
   through the node API on libvirt 10.0, emulated without KVM: the content was found nowhere under the
   state root, `/tmp`, `/var`, `/root` or `/etc`, and cloud-init 26.2 read the seed and made the account.
   With the real Cloud Hypervisor v53.0 on aarch64, as an ordinary user: it opened the seed in memory,
