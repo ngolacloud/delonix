@@ -22,7 +22,7 @@ use delonix_model::{Error, Result};
 use delonix_storage::allowlist::{self, Entry};
 use delonix_storage::ownership::Owner;
 use delonix_storage::pool::{
-    PoolOp, PoolProbe, PoolRef, PoolUsage, StoragePoolDriver, VolumeRequest, VolumeShape,
+    PoolOp, PoolProbe, PoolRef, PoolUsage, StoragePoolDriver, VolumeId, VolumeRequest, VolumeShape,
 };
 use delonix_storage::Error as PoolError;
 use delonix_volume::VolumeStore;
@@ -700,13 +700,16 @@ fn check_capacity(
 /// stamping the object in the pool — and only then the volume's record is
 /// written. An apply that dies in between finds the stamped object again and
 /// takes it back instead of making a second.
+///
+/// `id` says the namespace, and `store` is that namespace's.
 pub(crate) fn ensure_volume(
     store: &VolumeStore,
-    name: &str,
+    id: &VolumeId,
     pool: &str,
     size: &str,
     alert_pct: Option<u8>,
 ) -> Result<delonix_volume::Volume> {
+    let (name, label) = (id.name(), id.to_string());
     let size_bytes = delonix_volume::parse_size_bytes(size)
         .filter(|b| *b > 0)
         .ok_or_else(|| {
@@ -747,7 +750,7 @@ pub(crate) fn ensure_volume(
     }
     let others: u64 = volumes_in(pool)?
         .into_iter()
-        .filter(|(n, _)| n != name)
+        .filter(|(n, _)| *n != label)
         .map(|(_, s)| s)
         .sum();
     let usage = r.driver.usage(&r.pool());
@@ -778,7 +781,7 @@ pub(crate) fn ensure_volume(
         .allocate(
             &r.pool(),
             &VolumeRequest {
-                name: name.to_string(),
+                volume: id.clone(),
                 shape: VolumeShape::Filesystem,
                 size_bytes,
             },
@@ -800,8 +803,8 @@ pub(crate) fn ensure_volume(
             &state_root(),
             "volume",
             "create",
-            &vol.name,
-            &vol.name,
+            &label,
+            &label,
             Some(&format!("pool={pool}")),
         );
     }
@@ -811,13 +814,13 @@ pub(crate) fn ensure_volume(
 /// Gives a volume's data back to its pool — the data and the stamp go. Called
 /// BEFORE the volume's record is removed: the record is what says which pool
 /// holds it.
-pub(crate) fn release_volume(vol: &delonix_volume::Volume) -> Result<()> {
+pub(crate) fn release_volume(vol: &delonix_volume::Volume, namespace: Option<&str>) -> Result<()> {
     let Some(pool) = vol.pool.as_deref() else {
         return Ok(());
     };
     let r = resolve(pool)?;
     r.driver
-        .release(&r.pool(), &vol.name, &owner())
+        .release(&r.pool(), &VolumeId::new(namespace, &vol.name), &owner())
         .map_err(pool_err)
 }
 

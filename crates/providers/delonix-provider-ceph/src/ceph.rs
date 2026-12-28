@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use delonix_storage::allowlist::Entry;
 use delonix_storage::exec::Output;
+use delonix_storage::ownership::Owner;
+use delonix_storage::pool::VolumeId;
 
 /// The cephx client the engine authenticates as when the allowlist names none.
 pub const DEFAULT_USER: &str = "admin";
@@ -138,6 +140,39 @@ pub fn run(run: &dyn delonix_storage::exec::Run, argv: &[String]) -> Answer {
 /// its stamp and never by its name alone (ADR-0067 D5).
 pub const META_OWNER: &str = "delonix.io/owner";
 pub const META_POOL: &str = "delonix.io/pool";
+/// `<namespace>/<name>`, on a volume outside the unscoped root only (ADR-0155
+/// D3): an object without it is a volume of the root.
+pub const META_VOLUME: &str = "delonix.io/volume";
+
+/// The stamp found on an object.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MetaStamp {
+    owner: Option<String>,
+    volume: Option<String>,
+}
+
+impl MetaStamp {
+    /// Reads the metadata map `rbd image-meta list` and `ceph fs subvolume
+    /// metadata ls` print as JSON. Anything else is an object with no stamp.
+    pub fn parse(json: &str) -> Self {
+        let map: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(json.trim()).unwrap_or_default();
+        let get = |key: &str| map.get(key).and_then(|v| v.as_str()).map(str::to_string);
+        Self {
+            owner: get(META_OWNER),
+            volume: get(META_VOLUME),
+        }
+    }
+
+    /// Is the object `volume`, made by `owner`?
+    pub fn is_for(&self, volume: &VolumeId, owner: &Owner) -> bool {
+        let same = match &self.volume {
+            Some(v) => *v == volume.to_string(),
+            None => volume.namespace().is_none(),
+        };
+        same && self.owner.as_deref() == Some(owner.id())
+    }
+}
 
 /// The conf a driver passes to a native tool, for a message.
 pub fn conf_label(conf: &Option<PathBuf>) -> String {

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use clap::Subcommand;
 use clap_complete::engine::ArgValueCandidates;
 use delonix_model::{Error, Result};
+use delonix_storage::pool::VolumeId;
 use delonix_volume::{parse_size_bytes, VolumeStore};
 use serde::{Deserialize, Serialize};
 
@@ -555,7 +556,13 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
                 "volume/{name}: a volume in a storage pool keeps a size"
             ))
         })?;
-        super::storage_pool::ensure_volume(&store, name, pool, &size.to_string(), alert)?;
+        super::storage_pool::ensure_volume(
+            &store,
+            &VolumeId::new(None, name),
+            pool,
+            &size.to_string(),
+            alert,
+        )?;
         return Ok(());
     }
     // `privileged: false`, the same as `create_volume`'s own call: the hard
@@ -892,8 +899,8 @@ pub enum VolumeCmd {
         /// `--driver`/`--opt`.
         #[arg(long, add = ArgValueCandidates::new(super::complete::volumes))]
         parent: Option<String>,
-        /// Namespace that will own the share (default: the unscoped root) — only with `--parent`.
-        #[arg(short = 'n', long, requires = "parent", add = clap_complete::engine::ArgValueCandidates::new(super::complete::namespaces))]
+        /// Namespace that will own the volume (default: the unscoped root).
+        #[arg(short = 'n', long, add = clap_complete::engine::ArgValueCandidates::new(super::complete::namespaces))]
         namespace: Option<String>,
         /// Allocate the volume in this storage pool (see `delonix get storagepools`).
         #[arg(
@@ -1038,6 +1045,9 @@ pub enum VolumeCmd {
     },
     /// Point-in-time snapshots of a volume (tar.gz under the volume; safe in rootless).
     Snapshot {
+        /// Namespace that owns the volume (default: the unscoped root).
+        #[arg(short = 'n', long, global = true, add = ArgValueCandidates::new(super::complete::namespaces))]
+        namespace: Option<String>,
         #[command(subcommand)]
         action: SnapshotCmd,
     },
@@ -1153,7 +1163,9 @@ pub fn run(action: VolumeCmd) -> Result<()> {
         VolumeCmd::Import { name, file } => cmd_import(&store, &name, &file),
         VolumeCmd::Mount { name } => cmd_mount(&store, &name),
         VolumeCmd::Unmount { name } => cmd_unmount(&store, &name),
-        VolumeCmd::Snapshot { action } => cmd_snapshot(&store, action),
+        VolumeCmd::Snapshot { namespace, action } => {
+            cmd_snapshot(&in_namespace(namespace.as_deref())?, action)
+        }
         VolumeCmd::Apply { file } => {
             let path = manifest::resolve_path(file)?;
             let docs = manifest::load(&path)?;
@@ -1213,7 +1225,13 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
         // one implementation is `storage_pool::ensure_volume`, which the CLI's
         // `--pool` calls too.
         if let (Some(pool), Some(size)) = (spec.pool.as_deref(), spec.size.as_deref()) {
-            super::storage_pool::ensure_volume(&store, name, pool, size, spec.alert_pct)?;
+            super::storage_pool::ensure_volume(
+                &store,
+                &VolumeId::new(None, name),
+                pool,
+                size,
+                spec.alert_pct,
+            )?;
             println!("volume/{name}: {}", super::po::t("ensured"));
             continue;
         }
@@ -1353,6 +1371,7 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
         };
         create_volume(
             &store,
+            None,
             name,
             &driver,
             device,
@@ -1407,8 +1426,18 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
     Ok(())
 }
 
+/// The store of the namespace a command names, or the unscoped root.
+fn in_namespace(namespace: Option<&str>) -> Result<VolumeStore> {
+    Ok(match namespace {
+        Some(ns) => VolumeStore::open_scoped(state_root(), ns)?,
+        None => VolumeStore::open(state_root())?,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn create_volume(
     store: &VolumeStore,
+    namespace: Option<&str>,
     name: &str,
     driver: &str,
     device: Option<String>,
@@ -1437,12 +1466,13 @@ fn create_volume(
         store.set_quota(name, quota_bytes, alert_pct, false)?;
     }
     if !existed {
+        let label = VolumeId::new(namespace, &vol.name).to_string();
         delonix_node::events::emit(
             &state_root(),
             "volume",
             "create",
-            &vol.name,
-            &vol.name,
+            &label,
+            &label,
             Some(&vol.driver),
         );
     }
@@ -1512,7 +1542,9 @@ fn cmd_create(store: &VolumeStore, name: &str, a: CreateArgs) -> Result<()> {
     // `clap` already requires the two together and keeps them apart from the
     // other shapes; the same function the manifest's `pool:` calls.
     if let (Some(pool), Some(size)) = (a.pool.as_deref(), a.size.as_deref()) {
-        let vol = super::storage_pool::ensure_volume(store, name, pool, size, a.alert_pct)?;
+        let id = VolumeId::new(a.namespace.as_deref(), name);
+        let store = &in_namespace(a.namespace.as_deref())?;
+        let vol = super::storage_pool::ensure_volume(store, &id, pool, size, a.alert_pct)?;
         println!("{}", vol.name);
         return Ok(());
     }
@@ -1543,7 +1575,17 @@ fn cmd_create(store: &VolumeStore, name: &str, a: CreateArgs) -> Result<()> {
                 &[("k", k)],
             )));
         }
-        let vol = create_volume(store, name, "local", None, None, a.quota, a.alert_pct)?;
+        let namespace = a.namespace.as_deref();
+        let vol = create_volume(
+            &in_namespace(namespace)?,
+            namespace,
+            name,
+            "local",
+            None,
+            None,
+            a.quota,
+            a.alert_pct,
+        )?;
         println!("{}", vol.name);
         return Ok(());
     }
@@ -1554,6 +1596,14 @@ fn cmd_create(store: &VolumeStore, name: &str, a: CreateArgs) -> Result<()> {
                 ("driver", &a.driver),
                 ("drivers", &NETWORK_DRIVERS.join(", ")),
             ],
+        )));
+    }
+    // Its credentials file is named after the volume alone, so two namespaces
+    // would share one.
+    if a.namespace.is_some() {
+        return Err(Error::Invalid(super::po::tf(
+            "--namespace does not go with --driver {driver} yet — create the network volume without it and give the namespace a share of it (--parent)",
+            &[("driver", &a.driver)],
         )));
     }
     let server = opts.get("server").cloned().ok_or_else(|| {
@@ -1581,6 +1631,7 @@ fn cmd_create(store: &VolumeStore, name: &str, a: CreateArgs) -> Result<()> {
     let m = super::storage::share_mount(name, &a.driver, &spec)?;
     let vol = create_volume(
         store,
+        None,
         name,
         &m.driver,
         Some(m.device.clone()),
@@ -2615,7 +2666,7 @@ pub(crate) fn cmd_rm_with(
     // which deletes only what carries this engine's stamp. BEFORE the record,
     // for the same reason as the remote above — the record is what says which
     // pool holds it, and a release that fails leaves the volume fully visible.
-    super::storage_pool::release_volume(&vol)?;
+    super::storage_pool::release_volume(&vol, namespace)?;
     store.remove_with(name, Some(&delonix_linux::remove_tree_mapped))?;
     // A network-storage volume's NAS username+password live in a sidecar file
     // this store never touches (see `storage::remove_credentials`) — a plain
@@ -2650,12 +2701,13 @@ pub(crate) fn cmd_rm_with(
             });
         }
     }
+    let label = VolumeId::new(namespace, &vol.name).to_string();
     delonix_node::events::emit(
         &state_root(),
         "volume",
         "remove",
-        &vol.name,
-        &vol.name,
+        &label,
+        &label,
         if force { Some("force") } else { None },
     );
     println!(

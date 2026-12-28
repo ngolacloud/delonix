@@ -743,8 +743,8 @@ fn volumes_of(root: &Path, mounts: &[delonix_compute::Mount]) -> Result<Vec<(Str
         eprintln!(
             "{}",
             po::tf(
-                "warning: this archive does NOT carry the namespaced share volume(s) {names} — \
-                 back them up with `delonix backup create volume`",
+                "warning: this archive does NOT carry the volume(s) {names}, which belong to a \
+                 namespace — copy each with `delonix volume snapshot create <name> --namespace <ns>`",
                 &[("names", &scoped.join(", "))],
             )
         );

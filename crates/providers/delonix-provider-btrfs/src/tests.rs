@@ -119,7 +119,7 @@ fn setup() -> Setup {
 
 fn req(name: &str) -> VolumeRequest {
     VolumeRequest {
-        name: name.into(),
+        volume: VolumeId::new(None, name),
         shape: VolumeShape::Filesystem,
         size_bytes: 5 << 30,
     }
@@ -256,7 +256,9 @@ fn a_volume_of_another_engine_is_refused_and_left_alone() {
     std::fs::write(st.root.join("db/_data/keep"), b"x").unwrap();
     let e = d.allocate(&st.pool(), &req("db"), &owner()).unwrap_err();
     assert!(matches!(e, Error::PoolConflict(_)), "{e}");
-    let e = d.release(&st.pool(), "db", &owner()).unwrap_err();
+    let e = d
+        .release(&st.pool(), &VolumeId::new(None, "db"), &owner())
+        .unwrap_err();
     assert!(matches!(e, Error::PoolConflict(_)), "{e}");
     assert!(st.root.join("db/_data/keep").exists());
 }
@@ -322,7 +324,10 @@ fn a_block_volume_and_a_path_like_name_are_refused_before_anything_runs() {
                 .is_err(),
             "{bad}"
         );
-        assert!(st.driver(false).release(&st.pool(), bad, &owner()).is_err());
+        assert!(st
+            .driver(false)
+            .release(&st.pool(), &VolumeId::new(None, bad), &owner())
+            .is_err());
     }
     assert!(st.run.calls().is_empty());
 }
@@ -334,7 +339,8 @@ fn a_release_removes_the_data_then_the_stamp_then_the_subvolume() {
     d.allocate(&st.pool(), &req("db"), &owner()).unwrap();
     std::fs::create_dir_all(st.root.join("db/_data/a/b")).unwrap();
     std::fs::write(st.root.join("db/_data/a/b/f"), b"x").unwrap();
-    d.release(&st.pool(), "db", &owner()).unwrap();
+    d.release(&st.pool(), &VolumeId::new(None, "db"), &owner())
+        .unwrap();
     assert!(!st.root.join("db").exists());
     // The empty subvolume went by `rmdir`: no `btrfs subvolume delete`.
     assert!(!st
@@ -343,7 +349,8 @@ fn a_release_removes_the_data_then_the_stamp_then_the_subvolume() {
         .iter()
         .any(|c| c.get(2).map(String::as_str) == Some("delete")));
     // Already gone is Ok.
-    d.release(&st.pool(), "db", &owner()).unwrap();
+    d.release(&st.pool(), &VolumeId::new(None, "db"), &owner())
+        .unwrap();
 }
 
 #[test]
@@ -477,7 +484,8 @@ fn destroy_pool_reads_the_devices_first_then_unmounts_and_wipes_them() {
     let e = destroy_guarded(&d, &pool).unwrap_err();
     assert!(matches!(e, Error::PoolConflict(_)), "{e}");
     assert!(st.run.calls_of("umount").is_empty());
-    d.release(&st.pool(), "db", &owner()).unwrap();
+    d.release(&st.pool(), &VolumeId::new(None, "db"), &owner())
+        .unwrap();
     destroy_guarded(&d, &pool).unwrap();
     let progs: Vec<String> = st.run.calls().iter().map(|c| c[0].clone()).collect();
     let i_show = st
@@ -493,4 +501,32 @@ fn destroy_pool_reads_the_devices_first_then_unmounts_and_wipes_them() {
         s(&st.run.calls_of("wipefs")[0]),
         ["wipefs", "--all", "--", "/dev/vdb"]
     );
+}
+
+#[test]
+fn one_name_in_two_namespaces_is_two_subvolumes_and_a_stamp_for_another_is_refused() {
+    let st = setup();
+    let d = st.driver(false);
+    let ask = |ns: Option<&str>, name: &str| VolumeRequest {
+        volume: VolumeId::new(ns, name),
+        ..req(name)
+    };
+    for ns in [None, Some("team-a"), Some("team-b")] {
+        let a = d.allocate(&st.pool(), &ask(ns, "db"), &owner()).unwrap();
+        assert!(!a.adopted, "{ns:?} was given somebody's volume");
+        std::fs::write(a.path.join("who"), format!("{ns:?}")).unwrap();
+    }
+    d.release(&st.pool(), &VolumeId::new(Some("team-a"), "db"), &owner())
+        .unwrap();
+    assert!(st.root.join("db/_data/who").exists());
+    let b = VolumeId::new(Some("team-b"), "db");
+    assert!(st.root.join(b.object()).join("_data/who").exists());
+    // A root volume that carries team-c's object name.
+    let c = VolumeId::new(Some("team-c"), "db");
+    d.allocate(&st.pool(), &req(&c.object()), &owner()).unwrap();
+    let err = d
+        .allocate(&st.pool(), &ask(Some("team-c"), "db"), &owner())
+        .unwrap_err();
+    assert_eq!(err.number(), 5201, "{err}");
+    assert!(d.release(&st.pool(), &c, &owner()).is_err());
 }

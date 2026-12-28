@@ -4066,6 +4066,7 @@ pub static ENTRIES: &[Entry] = &[
             ("with a size cap, so one workload cannot fill the whole disk", "delonix volume create pgdata --quota 20g"),
             ("a NAS export becomes a named volume any container can mount", "delonix volume create nas --driver nfs --opt server=10.0.0.5 --opt share=/mnt/pool/media"),
             ("an SMB share with the password read from the vault, never from the shell history", "delonix volume create backups --driver smb --opt server=nas.local --opt share=backups --opt username=delonix --opt password-secret=nas-creds"),
+            ("a volume of a namespace: another namespace can have its own with the same name", "delonix volume create pgdata --namespace team-a"),
             ("an isolated, individually-quota'd slice carved out of an already-mounted volume", "delonix volume create app-data --parent nas --quota 5g"),
         ],
         see_also: &["volume ls", "volume inspect", "secret create", "container run"],
@@ -4184,6 +4185,7 @@ pub static ENTRIES: &[Entry] = &[
         group: "Lifecycle",
         examples: &[
             ("a point-in-time copy, named with the UTC timestamp", "delonix volume snapshot create pgdata"),
+            ("of a namespace's volume", "delonix volume snapshot create pgdata --namespace team-a"),
             ("a name of your own, so the restore reads clearly months later", "delonix volume snapshot create pgdata --name before-upgrade"),
         ],
         see_also: &["volume snapshot ls", "volume snapshot restore", "volume inspect"],

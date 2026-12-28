@@ -545,6 +545,7 @@ pub fn create_in(
     store: &dyn crate::store::StorePort,
     resolver: &dyn crate::run_resolver::RunResolver,
     net: &dyn crate::net_ops::NetworkOps,
+    vols: &dyn crate::volume_store::VolumeStore,
     req: &CreateContainerRequest,
 ) -> Result<Operation, Status> {
     if !valid_container_name(&req.name) {
@@ -574,6 +575,7 @@ pub fn create_in(
     // above, so a create accepted before the cordon still replays, and before the name
     // is claimed, so a refused create leaves no trace.
     crate::node_meta::ensure_schedulable(root).map_err(|e| status_of(&e))?;
+    crate::volumes::check_mounts(vols, root, &req.namespace, spec.mounts.iter())?;
     // Claim the NAME for the whole check-then-create. The record store is keyed
     // by id, so without this two `run --name X` racing would each generate a
     // distinct id, each pass `name_taken`, and each persist a record sharing the
@@ -1051,6 +1053,7 @@ mod tests {
                 &store,
                 &resolver,
                 &NET,
+                &crate::volume_store::LocalVolumes,
                 &req(bad, spec("alpine")),
             )
             .unwrap_err();
@@ -1075,6 +1078,7 @@ mod tests {
             &crate::store::LocalStore(root.to_path_buf()),
             &crate::run_resolver::LocalResolver(root.to_path_buf()),
             &NET,
+            &crate::volume_store::LocalVolumes,
             &req("priv", s),
         )
         .unwrap_err();
@@ -1105,6 +1109,7 @@ mod tests {
             &crate::store::LocalStore(root.to_path_buf()),
             &crate::run_resolver::LocalResolver(root.to_path_buf()),
             &NET,
+            &crate::volume_store::LocalVolumes,
             &req("web", spec("alpine")),
         )
         .unwrap_err();
@@ -1226,5 +1231,37 @@ mod tests {
         let fp2 = create_fingerprint(&r2, r2.spec.as_ref().unwrap());
         let err = operations::replay(root, "create", "Container/web", "k-1", &fp2).unwrap_err();
         assert_eq!(err.code(), tonic::Code::AlreadyExists);
+    }
+
+    #[test]
+    fn a_volume_that_is_not_in_the_namespace_is_not_found_before_an_operation_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let volumes = delonix_volume::VolumeStore::open(root).unwrap();
+        volumes.create("data").unwrap();
+        volumes.scoped("team-b").unwrap().create("data").unwrap();
+        let mut s = spec("alpine");
+        s.mounts = vec![crate::proto::v1::Mount {
+            source: Some(crate::proto::v1::mount::Source::Volume("data".into())),
+            target: "/data".into(),
+            ..Default::default()
+        }];
+        let mut r = req("web", s);
+        r.namespace = "team-a".into();
+        let err = create_in(
+            root,
+            &crate::store::LocalStore(root.to_path_buf()),
+            &crate::run_resolver::LocalResolver(root.to_path_buf()),
+            &NET,
+            &crate::volume_store::LocalVolumes,
+            &r,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), tonic::Code::NotFound, "{err}");
+        assert!(err.message().contains("'team-a'"), "{err}");
+        // It does not say that somebody else has one.
+        assert!(!err.message().contains("team-b"), "{err}");
+        assert!(!root.join("operations").exists());
+        assert_eq!(volumes.namespaces(), ["team-b"]);
     }
 }
