@@ -1248,6 +1248,38 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
+    /v1/namespaces/{namespace}/virtualmachines/{name}/stats:
+        get:
+            tags:
+                - VirtualMachineService
+            description: |-
+                What the VM uses, as counters since it started: one sample, a read. A stopped VM is not
+                 an error; see `unmeasured`.
+            operationId: VirtualMachineService_GetVirtualMachineStats
+            parameters:
+                - name: namespace
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: name
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/delonix.node.v1.VirtualMachineStats'
+                default:
+                    description: An error, as an RFC 9457 problem document (ADR-0042 D2).
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
     /v1/namespaces/{namespace}/virtualmachines/{name}:pause:
         post:
             tags:
@@ -3790,6 +3822,50 @@ components:
                 restart:
                     type: integer
                     format: enum
+        delonix.node.v1.VirtualMachineStats:
+            type: object
+            properties:
+                time:
+                    type: string
+                    format: date-time
+                start_time:
+                    type: string
+                    description: When the hypervisor process started. May move by a second when the node's clock is adjusted.
+                    format: date-time
+                cpu_usage_nanos:
+                    type: string
+                    description: 'CPU time of the hypervisor process: the guest''s, and what emulating its devices costs.'
+                memory_assigned_bytes:
+                    type: string
+                memory_used_bytes:
+                    type: string
+                    description: What the guest reports as in use, page cache excluded. Needs its balloon driver.
+                memory_resident_bytes:
+                    type: string
+                    description: What the VM holds on this node now.
+                network_rx_bytes:
+                    type: string
+                    description: As the guest sees them, over all its interfaces.
+                network_tx_bytes:
+                    type: string
+                disk_read_bytes:
+                    type: string
+                    description: Over all its disks.
+                disk_write_bytes:
+                    type: string
+                disk_read_operations:
+                    type: string
+                disk_write_operations:
+                    type: string
+                unmeasured:
+                    type: array
+                    items:
+                        type: string
+                    description: 'The fields above that have no value, without their unit: "memory_used".'
+            description: |-
+                Every value that was not measured is absent, and named in `unmeasured`: never a zero.
+                 Counters are cumulative, and any of them going down is a reset, also with the same
+                 `start_time` (a guest that reboots, a disk removed).
         delonix.node.v1.VirtualMachineStatus:
             type: object
             properties:

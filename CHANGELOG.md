@@ -11,6 +11,12 @@ file is the categorized summary.
 
 ## [Unreleased]
 
+### Added
+
+- **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
+  counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
+  reports the memory its guest uses once it has been started again after the upgrade.
+
 ---
 
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
