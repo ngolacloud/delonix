@@ -350,7 +350,7 @@ delonix network create mesh --driver overlay --vni 42 \
 `--peer` accepts `<ip>` (plaintext VXLAN) or `<ip>=<pubkey>=<wg_ip>` (encrypted), and is
 repeatable.
 
-Three things worth knowing before putting this into production:
+Four things worth knowing before putting this into production:
 
 - **`--node-range` keeps the addresses apart.** Every container, VM and `--ip` of a node stays
   inside its ranges, so two nodes never give one address twice. With `--peer` it is required, at
@@ -360,9 +360,12 @@ Three things worth knowing before putting this into production:
   `wireguard-tools`/the module are not there, the command **fails before** bringing up the VXLAN. It
   is deliberate: without that the FDB would point at addresses only reachable through the tunnel
   that would never come up, and you'd have an overlay pretending to be up.
-- **MTU.** VXLAN eats 50 bytes, WireGuard another 60. An encrypted overlay over a
-  1500 MTU leaves ~1390 usable. If the applications exchange large payloads with
-  `DF` set, this shows up as unexplained slowness rather than an error.
+- **MTU.** An encrypted overlay has 1370: the 1420 of the tunnel less the 50 bytes of VXLAN.
+  Containers get it when they are attached and VMs by DHCP. A plaintext one keeps the default of
+  the kernel, so over a 1500 MTU set 1450 in the workloads that send large frames with `DF`.
+- **Each node serves its own workloads.** The gateway address, DHCP and router advertisements do not
+  cross between nodes: a workload always leaves through the node it runs on, and a port published on
+  one node reaches only the workloads of that node.
 
 ---
 

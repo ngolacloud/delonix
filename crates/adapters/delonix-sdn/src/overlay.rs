@@ -156,6 +156,18 @@ pub fn members(networks: &[Network]) -> BTreeMap<u32, BTreeSet<Ipv4Addr>> {
     out
 }
 
+/// The MTU of an encrypted overlay (ADR-0154 D6): what fits in one packet of the
+/// tunnel (1420) after the 50 bytes of VXLAN. Any larger and every full frame
+/// becomes two.
+pub const ENCRYPTED_MTU: u32 = 1370;
+
+/// The bridges with an MTU of their own.
+pub fn mtus(networks: &[Network]) -> BTreeMap<String, u32> {
+    encrypted(networks)
+        .map(|(net, _)| (net.bridge.clone(), ENCRYPTED_MTU))
+        .collect()
+}
+
 /// The FDB destination of a peer: its tunnel address when it has a key,
 /// otherwise the node's own. Seeding and removing an entry must agree on it.
 pub fn fdb_dst(entry: &str) -> String {
@@ -358,6 +370,8 @@ mod tests {
         let m = members(&nets);
         assert_eq!(m[&100], BTreeSet::from([ip("10.99.0.2"), ip("10.99.0.3")]));
         assert_eq!(m[&200], BTreeSet::from([ip("10.99.0.2")]));
+        assert_eq!(mtus(&nets)[&nets[0].bridge], 1370);
+        assert!(mtus(&[net("open", 7, "10.203.0.0/16", None, &[])]).is_empty());
         // Without the first network, its private peer is gone from the tunnel.
         assert!(!tunnel(&nets[1..]).unwrap().peers.contains_key(KB));
     }

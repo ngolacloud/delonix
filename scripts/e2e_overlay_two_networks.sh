@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Two rootless nodes in Docker containers, two encrypted overlay networks over one
-# tunnel (ADR-0154, first and second steps). Needs only Docker and a Linux `delonix`:
+# tunnel (ADR-0154). Needs only Docker and a Linux `delonix`:
 #
 #   scripts/e2e_overlay_two_networks.sh target/debug/delonix
 #
@@ -63,6 +63,7 @@ inh $A sh -ec "ip netns add guest; ip link add gv type veth peer name gp; ip lin
   ip link set gv address 52:55:0a:c9:07:07 netns guest; ip netns exec guest ip link set gv up"
 yes "the server gives the address of the MAC" inh $A sh -c 'ip netns exec guest busybox udhcpc -i gv -n -q -t 5 -s /bin/true 2>&1 | grep "lease of 10.201.7.7 obtained"'
 inh $A ip netns del guest
+yes "its broadcasts did not reach the other node" sh -c "inh_out='$(inh $A nft list chain bridge dlxuplink uplink | grep 'udp dport')'; echo \"\$inh_out\" | grep packets | grep -qv 'packets 0 '"
 inh $A wg show wgo0 | sed 's/^/    /'; inh $A ip -br link show type wireguard
 echo "== traffic"
 yes "blue A->B" png $A ab $BB
@@ -70,6 +71,28 @@ yes "blue B->A" png $B bb $AB
 c0(){ inh $A nft list chain ip dlxing dlxinput 2>/dev/null || inh $A nft list chain inet dlxing dlxinput; }
 no "red B->A: A does not name B" png $B br $AR
 c0 | grep 4789
+echo "== each node serves its own workloads"
+macs(){ d "$1" container exec "$2" busybox arping -c 3 -w 6 -I eth0 10.201.0.1 | grep -o '\[[0-9a-f:]*\]' | sort -u | wc -l; }
+unfilter(){ for n in $A $B; do inh $n nft flush chain bridge dlxuplink uplink; done; }
+unfilter; yes "without the filter both nodes answer for the gateway" [ "$(macs $B bb)" -eq 2 ]
+d $A network reload blue >/dev/null; d $B network reload blue >/dev/null
+yes "with it only its own node does" [ "$(macs $B bb)" -eq 1 ]
+yes "a workload of the other node still answers ARP" d $B container exec bb busybox arping -c 2 -w 4 -I eth0 $AB
+sleep 9 # a router advertisement leaves every 8 s
+drops(){ inh $A nft list chain bridge dlxuplink uplink; }
+drops | grep counter | sed 's/^/  /'
+yes "router advertisements were stopped" sh -c "echo '$(drops | grep nd-router)' | grep -qv 'packets 0 '"
+echo "== MTU"
+mtu(){ d "$1" container exec "$2" cat /sys/class/net/eth0/mtu | tr -d '\r\n'; }
+yes "containers have 1370" [ "$(mtu $A ab)$(mtu $B bb)$(mtu $A ar)" = 137013701370 ]
+yes "a bridge network keeps 1500" [ "$(mtu $A keeper)" = 1500 ]
+sent(){ inh $A ip -s link show wgo0 | awk '/TX:/{getline; print $2}'; }
+s0=$(sent); d $A container exec ab ping -c 20 -i 0.2 -s 1342 $BB >/dev/null; s1=$(sent); echo "    $((s1-s0)) tunnel packets for 20 full frames"
+yes "a full frame is one packet of the tunnel" [ $((s1-s0)) -ge 20 -a $((s1-s0)) -lt 26 ]
+inh $A sh -c 'for n in $(ip netns list | cut -d" " -f1); do ip -n $n link set eth0 mtu 1500 2>/dev/null; done; for v in $(ip -o link show type veth | sed "s/^[0-9]*: \([^@]*\)@.*/\1/"); do ip link set $v mtu 1500; done'
+yes "a container of an older version has 1500" [ "$(mtu $A ab)" = 1500 ]
+yes "reload" d $A network reload blue
+yes "reload gives it 1370 while it runs" [ "$(mtu $A ab)" = 1370 ]
 echo "== A names B in red (manifest converge)"
 man(){ printf 'apiVersion: networking.delonix.io/v1alpha1\nkind: Network\nmetadata: {name: red}\nspec:\n  driver: overlay\n  vni: 200\n  subnet: 10.202.0.0/16\n  nodeRanges: [%s]\n  wgIp: 10.99.0.1\n  peers: [%s]\n' "${2:-10.202.0.0/18}" "$1" | docker exec -i -u dlx $A sh -c 'cat > /home/dlx/red.yaml'; d $A stack apply -f /home/dlx/red.yaml; }
 yes "apply with the peer" man "\"$IB=$KB=10.99.0.2\""
