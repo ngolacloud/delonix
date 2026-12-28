@@ -1,0 +1,25 @@
+{
+  "suites": {
+    "cargo-test": {
+      "commit": "38dd4395ae88f8b012b06504aa9e474ca6222a7e",
+      "passed": true,
+      "when": "2026-12-28T19:33:47Z"
+    },
+    "chaos": {
+      "commit": "38dd4395ae88f8b012b06504aa9e474ca6222a7e",
+      "passed": true,
+      "when": "2026-12-28T19:52:32Z"
+    },
+    "critest": {
+      "commit": "38dd4395ae88f8b012b06504aa9e474ca6222a7e",
+      "passed": true,
+      "when": "2026-12-28T19:50:27Z"
+    },
+    "e2e": {
+      "commit": "38dd4395ae88f8b012b06504aa9e474ca6222a7e",
+      "passed": true,
+      "when": "2026-12-28T20:44:31Z"
+    }
+  },
+  "tag": "v0.3.0"
+}
