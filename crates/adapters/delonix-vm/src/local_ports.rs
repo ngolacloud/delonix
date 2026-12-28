@@ -250,6 +250,10 @@ pub struct CloudLocaldsSeed;
 
 impl SeedBuilder for CloudLocaldsSeed {
     fn seed(&self, root: &Path, cfg: &VmConfig) -> delonix_model::Result<PathBuf> {
+        if let Some(data) = &cfg.user_data {
+            return super::cloudinit::generate_memory_seed(root, cfg, data)
+                .map_err(|e| super::Error::from(e).into());
+        }
         super::cloudinit::generate_seed(
             root,
             cfg.namespace.as_deref().unwrap_or("default"),

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+delonix-host = { workspace = true }
 delonix-node = { workspace = true }
 delonix-model = { workspace = true }
 delonix-state = { workspace = true }
@@ -17,6 +18,7 @@ delonix-provider-cloud-hypervisor = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 libc = { workspace = true }
+base64 = { workspace = true }
 # For VmImageJsonDefaults (ADR-0076 D3): reads the 3 fields of an image's own
 # recorded defaults straight off its JSON sidecar, without depending on
 # bins/delonix's VmImageStore.

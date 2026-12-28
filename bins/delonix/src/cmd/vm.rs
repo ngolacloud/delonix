@@ -4000,6 +4000,8 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
             hostname: spec.hostname,
             ci_user: None,
             ssh_keys: resolved_keys,
+            // `userData` names a file here: it is in the seed already.
+            user_data: None,
             cloud_init: appliance.then_some(false),
             restart_policy: spec.restart_policy,
             hugepages: spec.hugepages,

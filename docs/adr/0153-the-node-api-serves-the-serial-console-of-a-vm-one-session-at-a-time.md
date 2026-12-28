@@ -1,8 +1,9 @@
 # ADR-0153: The node API serves the serial console of a VM, one session at a time
 
 - **Status:** **Proposed** (2026-12-27), built and tested against stand-ins for the hypervisor's
-  side (a UNIX socket and a pseudo-terminal). No real guest was attached to: that needs a node with
-  KVM. Awaits the owner's decision.
+  side (a UNIX socket and a pseudo-terminal). On the real Cloud Hypervisor v53.0 (aarch64) a session
+  read a guest kernel's boot, a second one was refused, and `take_over` ended the first. Not
+  measured: typing into a guest's login, and libvirt's real console. Awaits the owner's decision.
 - **Date:** 2026-12-27
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0040 and ADR-0042 (the contract), ADR-0098 (authorization and audit),
