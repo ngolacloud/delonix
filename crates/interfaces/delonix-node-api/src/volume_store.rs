@@ -110,7 +110,7 @@ pub trait VolumeStore: Send + Sync {
 
     // ---- writes ----
 
-    /// Create a `local` volume `name` in the unscoped store under `root`.
+    /// Create a `local` volume `name` in `namespace` (`None`: the unscoped root).
     fn create_local(&self, root: &Path, namespace: Option<&str>, name: &str) -> Result<(), Error>;
     /// Register a volume `name` whose data a storage pool allocated at
     /// `mountpoint`, stamping the pool so a delete releases it (ADR-0067).
