@@ -1,7 +1,6 @@
 # ADR-0155: A volume is created in a namespace, and its data is never found by name alone
 
-- **Status:** **Proposed** (2026-12-28). Nothing is built. Awaits the owner's decision, and D4 and D5
-  in particular.
+- **Status:** **Accepted** (2026-12-28, by the owner), the break of D5 included. Being built.
 - **Date:** 2026-12-28
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0086 D7 (a name is unique within its namespace), ADR-0040 and ADR-0042 (the
