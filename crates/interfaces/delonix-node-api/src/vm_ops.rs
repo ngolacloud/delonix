@@ -43,6 +43,7 @@ use crate::proto::v1::{
 };
 use crate::vm_lock::{turn, Request, Turn};
 use crate::vms::{find, reference};
+use delonix_compute::capability::Capability;
 use delonix_compute::vm_backend::VmConfig;
 
 /// `wait_until_reachable`'s budget. The contract has no per-request timeout
@@ -249,6 +250,44 @@ fn config_from_spec(
             .unwrap_or_else(|| "1G".to_string()),
     };
     let disk_size_gib = gib_ceil(spec.disk_bytes, "spec.disk_bytes")?;
+    let vcpus_max = match spec.vcpus_max {
+        0 => None,
+        n if n > 0 => Some(n as u32),
+        _ => {
+            return Err(Status::invalid_argument(
+                "spec.vcpus_max cannot be negative",
+            ))
+        }
+    };
+    let memory_max_mib = mib_ceil(spec.memory_max_bytes, "spec.memory_max_bytes")?;
+    let memory_mib = delonix_compute::vm_backend::mem_mib(&memory);
+    if vcpus_max.is_some_and(|max| max < vcpus) {
+        return Err(Status::invalid_argument(format!(
+            "spec.vcpus_max is below the {vcpus} vCPUs the VM boots with"
+        )));
+    }
+    if memory_max_mib.is_some_and(|max| max < memory_mib) {
+        return Err(Status::invalid_argument(format!(
+            "spec.memory_max_bytes is below the {memory_mib} MiB the VM boots with"
+        )));
+    }
+    // A ceiling is only worth something where the provider adds live; asked for
+    // as a requirement, one that does not is refused by name.
+    let mut required_capabilities = spec.required_capabilities.clone();
+    for (wanted, capability) in [
+        (
+            vcpus_max.is_some_and(|max| max > vcpus),
+            Capability::VmHotplugCpuAdd,
+        ),
+        (
+            memory_max_mib.is_some_and(|max| max > memory_mib),
+            Capability::VmHotplugMemoryAdd,
+        ),
+    ] {
+        if wanted {
+            required_capabilities.push(capability.name().to_string());
+        }
+    }
     let (hostname, ssh_keys, cloud_init) = cloud_init_of(spec.cloud_init.as_ref())?;
     let restart_policy = restart_policy_of(spec.restart)?;
     let backend = (!spec.provider.is_empty())
@@ -269,7 +308,9 @@ fn config_from_spec(
         cloud_init,
         restart_policy,
         backend,
-        required_capabilities: spec.required_capabilities.clone(),
+        required_capabilities,
+        vcpus_max,
+        memory_max_mib,
         ..Default::default()
     })
 }
@@ -311,12 +352,19 @@ fn create_fingerprint(
     let vcpus = cfg.vcpus.to_string();
     let disk_size_gib = cfg.disk_size_gib.map(|g| g.to_string()).unwrap_or_default();
     let cloud_init = cfg.cloud_init.map(|b| b.to_string()).unwrap_or_default();
+    let vcpus_max = cfg.vcpus_max.map(|n| n.to_string()).unwrap_or_default();
+    let memory_max = cfg
+        .memory_max_mib
+        .map(|n| n.to_string())
+        .unwrap_or_default();
     let ssh_keys = cfg.ssh_keys.join("\u{1f}");
     let required = cfg.required_capabilities.join("\u{1f}");
     operations::fingerprint_of(&[
         ("disk", &cfg.disk),
         ("vcpus", &vcpus),
         ("memory", &cfg.memory),
+        ("vcpus_max", &vcpus_max),
+        ("memory_max_mib", &memory_max),
         ("network", &cfg.network),
         ("namespace", cfg.namespace.as_deref().unwrap_or("")),
         ("static_ip", cfg.static_ip.as_deref().unwrap_or("")),
@@ -1616,6 +1664,42 @@ mod tests {
             )
             .expect_err(bad);
             assert_eq!(err.code(), tonic::Code::InvalidArgument, "{bad}: {err:?}");
+        }
+    }
+
+    #[test]
+    fn a_create_takes_its_ceilings_or_refuses_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = |vcpus_max: i32, memory_max_bytes: i64| {
+            config_from_spec(
+                dir.path(),
+                &crate::vms::LocalVmReads(dir.path().to_path_buf()),
+                &NET,
+                "web",
+                None,
+                &VirtualMachineSpec {
+                    image: "golden".into(),
+                    vcpus: 2,
+                    memory_bytes: 1 << 30,
+                    vcpus_max,
+                    memory_max_bytes,
+                    ..Default::default()
+                },
+            )
+        };
+        let c = cfg(4, (2 << 30) - 1).unwrap();
+        assert_eq!((c.vcpus_max, c.memory_max_mib), (Some(4), Some(2048)));
+        // A provider that adds nothing live is refused by name by the engine.
+        assert_eq!(
+            c.required_capabilities,
+            ["vm.hotplug.cpu.add", "vm.hotplug.memory.add"]
+        );
+        let c = cfg(0, 0).unwrap();
+        assert_eq!((c.vcpus_max, c.memory_max_mib), (None, None));
+        assert!(c.required_capabilities.is_empty());
+        for (v, m) in [(1, 0), (-1, 0), (0, 1 << 20), (0, -1)] {
+            let e = cfg(v, m).unwrap_err();
+            assert_eq!(e.code(), tonic::Code::InvalidArgument, "{v} {m}: {e}");
         }
     }
 }

@@ -52,6 +52,18 @@ fn change_of(paths: &[String], spec: &VirtualMachineSpec) -> Result<ShapeChange,
             path @ "spec.disk_bytes" => {
                 change.disk_bytes = Some(size(path, spec.disk_bytes)?);
             }
+            path @ "spec.vcpus_max" => {
+                change.vcpus_max = Some(match spec.vcpus_max {
+                    0 => None,
+                    n => Some(size(path, n.into())? as u32),
+                });
+            }
+            path @ "spec.memory_max_bytes" => {
+                change.memory_max_mib = Some(match spec.memory_max_bytes {
+                    0 => None,
+                    n => Some(size(path, n)?.div_ceil(1 << 20)),
+                });
+            }
             path @ ("spec"
             | "spec.image"
             | "spec.networks"
@@ -64,7 +76,8 @@ fn change_of(paths: &[String], spec: &VirtualMachineSpec) -> Result<ShapeChange,
             | "meta.annotations") => {
                 return Err(Status::unimplemented(format!(
                     "UpdateVirtualMachine: '{path}' cannot be changed here yet — this engine \
-                     serves spec.vcpus, spec.memory_bytes and spec.disk_bytes"
+                     serves spec.vcpus, spec.memory_bytes, spec.disk_bytes, spec.vcpus_max and \
+                     spec.memory_max_bytes"
                 )))
             }
             other => {
@@ -87,6 +100,15 @@ fn fingerprint(namespace: &str, change: &ShapeChange, allow_restart: bool) -> St
         ("vcpus", &text(change.vcpus.map(u64::from))),
         ("memory_mib", &text(change.memory_mib)),
         ("disk_bytes", &text(change.disk_bytes)),
+        // `0` is a change of its own here: it removes the ceiling.
+        (
+            "vcpus_max",
+            &text(change.vcpus_max.map(|m| m.unwrap_or(0).into())),
+        ),
+        (
+            "memory_max_mib",
+            &text(change.memory_max_mib.map(|m| m.unwrap_or(0))),
+        ),
         ("allow_restart", if allow_restart { "true" } else { "" }),
     ])
 }
