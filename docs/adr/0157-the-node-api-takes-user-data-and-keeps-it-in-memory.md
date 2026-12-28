@@ -3,9 +3,11 @@
 - **Status:** **Proposed** (2026-12-28), built and tested. Awaits the owner's decision. Measured
   through the node API on libvirt 10.0, emulated without KVM: the content was found nowhere under the
   state root, `/tmp`, `/var`, `/root` or `/etc`, and cloud-init 26.2 read the seed and made the account.
-  With Cloud Hypervisor only the engine's half was measured, against a stand-in that opens its disks
-  and answers its API, as root and as an ordinary user. Not measured: the real one, which needs KVM,
-  and a guest that boots to the end.
+  With the real Cloud Hypervisor v53.0 on aarch64, as an ordinary user: it opened the seed in memory,
+  the content was in no file of the state root or the journal, a stop replaced the seed and freed the
+  memory, a delete freed it too. Its kernel was loaded directly in some of those runs, not by the
+  firmware. **Not measured: a guest that boots to the end**, so the script running once, and not again
+  after a reboot, rests on cloud-init's own rule. The nested KVM of a busy Mac never got past the kernel.
 - **Date:** 2026-12-28
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0042 (operations and replays), ADR-0098 (authorization), ADR-0151 (suspend),
