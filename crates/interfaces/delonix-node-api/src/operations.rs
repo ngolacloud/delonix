@@ -176,7 +176,9 @@ fn hex(bytes: &[u8]) -> String {
 /// This user's key, made the first time. `None` where there is no memory to keep
 /// it in, or what is there is not ours.
 fn secret_key() -> Option<[u8; 32]> {
-    key_at(&delonix_host::memory_dir()?.join("delonix-request-key"))
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    key_at(&delonix_host::memory_dir()?.join(format!("delonix-request-key-{uid}")))
 }
 
 fn key_at(path: &Path) -> Option<[u8; 32]> {

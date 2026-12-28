@@ -23159,8 +23159,8 @@ msgstr "Arranca um pod e espera até servir, de forma idempotente.\n\nÉ o verbo
 msgid "no memory filesystem for the VM's user-data"
 msgstr "não há sistema de ficheiros em memória para os dados de arranque da VM"
 
-msgid "User-data received by the node API is only kept in memory, and none of /run/user/<uid>, /run (root) and /dev/shm is a tmpfs this user can write to."
-msgstr "Os dados de arranque recebidos pela API do nó só são guardados em memória, e nem /run/user/<uid>, nem /run (root), nem /dev/shm são um tmpfs onde este utilizador possa escrever."
+msgid "User-data received by the node API is only kept in memory, and /dev/shm is not a tmpfs this user can write to."
+msgstr "Os dados de arranque recebidos pela API do nó só são guardados em memória, e /dev/shm não é um tmpfs onde este utilizador possa escrever."
 
-msgid "Mount a tmpfs on /dev/shm, or enable lingering for the user (`loginctl enable-linger`)."
-msgstr "Monta um tmpfs em /dev/shm, ou activa o lingering do utilizador (`loginctl enable-linger`)."
+msgid "Mount a tmpfs on /dev/shm, open to every user (mode 1777)."
+msgstr "Monta um tmpfs em /dev/shm, aberto a todos os utilizadores (modo 1777)."

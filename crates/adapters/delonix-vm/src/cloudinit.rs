@@ -470,7 +470,7 @@ pub fn generate_memory_seed(
     let memory = delonix_host::memory_dir().ok_or_else(|| {
         Error::NoMemory(format!(
             "VM '{}' was given user-data, which is only kept in memory, and this node has no \
-             tmpfs at /run/user/<uid>, /run (as root) or /dev/shm to keep it in",
+             tmpfs at /dev/shm that this user can write to",
             cfg.name
         ))
     })?;

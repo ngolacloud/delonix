@@ -3,7 +3,9 @@
 - **Status:** **Proposed** (2026-12-28), built and tested. Awaits the owner's decision. Measured
   through the node API on libvirt 10.0, emulated without KVM: the content was found nowhere under the
   state root, `/tmp`, `/var`, `/root` or `/etc`, and cloud-init 26.2 read the seed and made the account.
-  Not measured: a guest that boots to the end, Cloud Hypervisor, and a node run by an ordinary user.
+  With Cloud Hypervisor only the engine's half was measured, against a stand-in that opens its disks
+  and answers its API, as root and as an ordinary user. Not measured: the real one, which needs KVM,
+  and a guest that boots to the end.
 - **Date:** 2026-12-28
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0042 (operations and replays), ADR-0098 (authorization), ADR-0151 (suspend),
@@ -31,9 +33,10 @@ line (`#cloud-config`, `#!`, `#cloud-boothook`, `#include`, `#cloud-config-archi
 client writes (`users`, `bootcmd`) replaces the engine's whole; everything else stays.
 
 **D3. On the node it exists only in memory.** The seed that carries it is built and kept in a new
-directory, readable by its owner, on a `tmpfs`: `/run/user/<uid>`, or `/run` for root, else
-`/dev/shm`. The filesystem is checked, not assumed, and with none the create fails (`DX-6516`):
-never on disk instead. What stays beside the VM is a link. Neither the record, the operation, a log
+directory, readable by its owner, on the `tmpfs` at `/dev/shm`. Not under `/run`: Cloud Hypervisor
+is started where the engine's network lives, and that place has an empty `/run` of its own. The
+filesystem is checked, not assumed, and without it the create fails (`DX-6516`): never on disk
+instead. What stays beside the VM is a link. Neither the record, the operation, a log
 nor a backup carries the content, and no read returns it.
 
 **D4. It is for the first boot.** When the VM stops, the memory is freed and the seed is rebuilt
@@ -57,8 +60,8 @@ cloud-init, refuse it.
   encrypted.
 - A node that loses power before the guest read its data has lost them: the VM starts without, and the
   client has to create it again.
-- `/run/user/<uid>` goes when the last session of the user ends, unless lingering is on, as running
-  VMs of a user need anyway.
+- systemd removes what a user has in `/dev/shm` when their last session ends, unless lingering is
+  on, as running VMs of a user need anyway.
 - `vm create --user-data` is unchanged: a file the operator already has on that disk.
 
 ## Left open

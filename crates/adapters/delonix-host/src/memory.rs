@@ -4,21 +4,15 @@ use std::io::Read;
 use std::path::PathBuf;
 
 /// A directory on a memory filesystem that this user can write to. Checked, not
-/// assumed: `/run` is an ordinary directory in many containers. Shared with
-/// other users where it is `/dev/shm`, so whoever creates something in it gives
-/// it a name nobody can guess and a mode of its own.
+/// assumed. Shared with other users, so whoever creates something in it gives it
+/// a name nobody can guess, or checks who owns what is there.
+///
+/// Never under `/run`: a microVM's hypervisor is started inside the network
+/// holder's mount namespace, which has an empty `/run` of its own (measured: the
+/// VM did not start).
 pub fn memory_dir() -> Option<PathBuf> {
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
-    let own = if uid == 0 {
-        "/run".to_string()
-    } else {
-        format!("/run/user/{uid}")
-    };
-    [own, "/dev/shm".to_string()]
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|d| in_memory(d) && writable(d))
+    let dir = PathBuf::from("/dev/shm");
+    (in_memory(&dir) && writable(&dir)).then_some(dir)
 }
 
 #[cfg(target_os = "linux")]
