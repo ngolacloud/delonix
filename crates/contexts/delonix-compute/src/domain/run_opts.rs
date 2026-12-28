@@ -317,6 +317,15 @@ pub struct RunOpts {
     pub log_file: Option<String>,
     #[serde(default)]
     pub log_cri: bool,
+    /// (internal, set only by the CRI) See `Container::attach`.
+    #[serde(default)]
+    pub attach: bool,
+    /// (internal, set only by the CRI) See `Container::attach_stdin`.
+    #[serde(default)]
+    pub attach_stdin: bool,
+    /// (internal, set only by the CRI) See `Container::attach_stdin_once`.
+    #[serde(default)]
+    pub attach_stdin_once: bool,
     /// Docker/Podman `--cidfile`: write the created container's full id to this
     /// path (refused if it already exists). CLI-only; a manifest has the id in
     /// the record already.
