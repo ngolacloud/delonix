@@ -341,7 +341,7 @@ pub fn check_provision(
 pub fn provision_allocate(
     ceph: &dyn CephStorage,
     root: &Path,
-    name: &str,
+    volume: VolumeId,
     size_bytes: u64,
     prov: &ProvisionRequest,
 ) -> delonix_model::Result<Allocation> {
@@ -351,7 +351,7 @@ pub fn provision_allocate(
         entry: &entry,
     };
     let req = VolumeRequest {
-        volume: VolumeId::new(None, name),
+        volume,
         shape,
         size_bytes,
     };
@@ -366,7 +366,7 @@ pub fn provision_release(
     ceph: &dyn CephStorage,
     root: &Path,
     pool: &str,
-    volume: &str,
+    volume: &VolumeId,
 ) -> delonix_model::Result<()> {
     let prov = ProvisionRequest {
         provider: pool.to_string(),
@@ -377,7 +377,7 @@ pub fn provision_release(
         name: &pool,
         entry: &entry,
     };
-    driver.release(&pool_ref, &VolumeId::new(None, volume), &owner(root))?;
+    driver.release(&pool_ref, volume, &owner(root))?;
     Ok(())
 }
 

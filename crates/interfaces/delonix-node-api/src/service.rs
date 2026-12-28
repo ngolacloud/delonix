@@ -950,8 +950,9 @@ impl PodService for NodeApi {
         req: Request<CreatePodRequest>,
     ) -> Result<Response<Operation>, Status> {
         let req = req.into_inner();
+        let volumes = Arc::clone(&self.volumes);
         blocking("pod create", move || {
-            crate::pod_ops::create_in(&node::state_root(), &req)
+            crate::pod_ops::create_in(&node::state_root(), volumes.as_ref(), &req)
         })
         .await?
         .map(Response::new)
@@ -1334,12 +1335,14 @@ impl ContainerService for NodeApi {
         let store = Arc::clone(&self.store);
         let run_resolver = Arc::clone(&self.run_resolver);
         let net = Arc::clone(&self.net);
+        let volumes = Arc::clone(&self.volumes);
         blocking("container create", move || {
             crate::container_launch::create_in(
                 &node::state_root(),
                 store.as_ref(),
                 run_resolver.as_ref(),
                 net.as_ref(),
+                volumes.as_ref(),
                 &req,
             )
         })

@@ -27,6 +27,19 @@ use std::path::{Path, PathBuf};
 pub struct HostVolumes {
     /// The state root the volume store lives under.
     pub root: PathBuf,
+    /// Outside `default`, resolve a name only in the workload's own namespace
+    /// ([`VolumeStore::resolve_spec_own`]). What the node API asks for; the CLI
+    /// takes it from [`own_namespace_only`].
+    pub own_only: bool,
+}
+
+/// Set by the node API on the CLI it runs, so the pod it creates is held to
+/// ADR-0155 D5 in the process that resolves the mounts.
+pub const OWN_NAMESPACE_ENV: &str = "DELONIX_OWN_NAMESPACE_VOLUMES";
+
+/// Did the process that started this one ask for own-namespace mounts?
+pub fn own_namespace_only() -> bool {
+    std::env::var_os(OWN_NAMESPACE_ENV).is_some_and(|v| v == "1")
 }
 
 impl delonix_compute::ports::WorkloadVolumes for HostVolumes {
@@ -40,11 +53,16 @@ impl delonix_compute::ports::WorkloadVolumes for HostVolumes {
             return Ok(Vec::new());
         }
         let store = VolumeStore::open(&self.root)?;
-        // Namespace-aware: a share declared in this workload's namespace wins over a
-        // global volume of the same name, and a name in BOTH is refused, not guessed.
         volumes
             .iter()
-            .map(|spec| store.resolve_spec_in(spec, namespace).map_err(Into::into))
+            .map(|spec| {
+                if self.own_only {
+                    store.resolve_spec_own(spec, namespace)
+                } else {
+                    store.resolve_spec_in(spec, namespace)
+                }
+                .map_err(Into::into)
+            })
             .collect()
     }
 }
@@ -292,14 +310,15 @@ impl VolumeStore {
 
     /// A store rooted at ONE namespace's sub-tree, so every existing method
     /// (`register_external`, `inspect`, `remove`, quotas) works on it unchanged.
+    ///
+    /// Creates nothing: the directory appears with the namespace's first volume,
+    /// so asking about a namespace is not what makes it exist. A namespace that
+    /// is not one is refused here, because here is where it becomes a path.
     pub fn open_scoped(base: impl Into<PathBuf>, namespace: &str) -> Result<Self> {
-        let root = base
-            .into()
-            .join("volumes")
-            .join(Self::NS_SUBTREE)
-            .join(namespace);
-        fs::create_dir_all(&root)?;
-        Ok(Self { root })
+        Self {
+            root: base.into().join("volumes"),
+        }
+        .scoped(namespace)
     }
 
     /// The namespaces that hold at least one scoped volume, from the UNSCOPED store.
@@ -331,9 +350,12 @@ impl VolumeStore {
     /// owner's sub-tree without re-deriving the base path (re-deriving it is
     /// how a caller ends up one directory off and reports an empty namespace).
     pub fn scoped(&self, namespace: &str) -> Result<Self> {
-        let root = self.root.join(Self::NS_SUBTREE).join(namespace);
-        fs::create_dir_all(&root)?;
-        Ok(Self { root })
+        if !delonix_storage::pool::valid_namespace(namespace) {
+            return Err(Error::InvalidNamespace(namespace.to_string()));
+        }
+        Ok(Self {
+            root: self.root.join(Self::NS_SUBTREE).join(namespace),
+        })
     }
 
     /// Every volume in this store INCLUDING the namespace-scoped sub-trees,
@@ -654,20 +676,22 @@ impl VolumeStore {
     ///   name is not this store's to move; the caller's own guard then refuses
     ///   to restore into it, exactly as it did before this method existed.
     ///
-    /// `previous_root` is a STATE root, and the previous location is rebuilt as
-    /// the UNSCOPED layout (`<previous_root>/volumes/<name>/_data`) — which is
-    /// the layout of the only caller: `system snapshot` lists through
-    /// [`Self::open`] and [`Self::list`], so a namespace-scoped volume never
-    /// reaches a snapshot or a restore. A scoped store would need the `.ns`
-    /// segment, and this method would have to be told the namespace; it is not,
-    /// so it is stated here rather than guessed there.
+    /// `previous_root` is a STATE root. This store's place under its own root is
+    /// what the previous location is rebuilt from, so a namespace's store
+    /// ([`Self::open_scoped`]) finds the namespace's directory there.
     pub fn rebase_managed_data_dir(&self, name: &str, previous_root: &Path) -> Result<bool> {
         let mut vol = self.inspect(name)?;
         let own = self.data_dir(name);
         if same_path(Path::new(&vol.mountpoint), &own) {
             return Ok(false);
         }
-        let previous = previous_root.join("volumes").join(name).join("_data");
+        let mut previous = previous_root.join("volumes");
+        if let Some((sub, ns)) = self.root.parent().zip(self.root.file_name()) {
+            if sub.file_name().is_some_and(|d| d == Self::NS_SUBTREE) {
+                previous = previous.join(Self::NS_SUBTREE).join(ns);
+            }
+        }
+        let previous = previous.join(name).join("_data");
         if !same_path(Path::new(&vol.mountpoint), &previous) {
             return Ok(false);
         }
@@ -760,7 +784,13 @@ impl VolumeStore {
     /// Lists the existing volumes.
     pub fn list(&self) -> Result<Vec<Volume>> {
         let mut out = Vec::new();
-        for entry in fs::read_dir(&self.root)? {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            // A namespace nobody has created a volume in ([`Self::scoped`]).
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
             let path = entry?.path();
             let meta = path.join("meta.json");
             if meta.exists() {
@@ -1144,17 +1174,15 @@ impl VolumeStore {
     ///
     /// A named volume resolves in this order, and the order is the whole point:
     ///
-    /// 1. the namespace's own volume (`.ns/<namespace>/<name>`) — what a `ShareVolume`
-    ///    declared in that namespace registers, so `-v db:/data` in `teamA` reaches
-    ///    `teamA`'s `db` and never `teamB`'s;
+    /// 1. the namespace's own volume (`.ns/<namespace>/<name>`), so `-v db:/data` in
+    ///    `teamA` reaches `teamA`'s `db` and never `teamB`'s — also when the root has a
+    ///    `db`: a name in the root must not stop every other namespace from using it
+    ///    (ADR-0155 D4);
     /// 2. the global volume (`<name>`) — every plain `delonix volume create`, and every
-    ///    share that predates the scoping. This is the "two read paths" the migration
-    ///    decision asked for: nothing that exists today stops resolving.
+    ///    share that predates the scoping: nothing that exists today stops resolving.
     ///
-    /// **If BOTH exist it REFUSES.** Two different volumes answer to the same `-v db` and
-    /// picking either one silently is how a workload ends up writing into another
-    /// namespace's data. That case is rare, always the result of a half-done migration, and
-    /// the error names the way out.
+    /// **In `default`, a name in BOTH places is refused.** The root and the `default`
+    /// sub-tree are both shown as `default`, so nothing tells which one was meant.
     ///
     /// On-demand creation (the Docker-like behaviour of `-v newname:/x`) stays GLOBAL: a
     /// name nobody declared is not a namespaced share, and creating it scoped would make
@@ -1162,19 +1190,53 @@ impl VolumeStore {
     pub fn resolve_spec_in(&self, spec: &str, namespace: &str) -> Result<Mount> {
         let src = spec.split(':').next().unwrap_or_default();
         let named = !src.is_empty() && !src.starts_with('/') && !src.starts_with('.');
-        if named && self.scoped_exists(namespace, src) {
-            if self.meta_path(src).exists() {
-                return Err(Error::Ambiguous {
-                    src: src.to_string(),
-                    namespace: namespace.to_string(),
-                });
-            }
-            let scoped = Self {
-                root: self.root.join(Self::NS_SUBTREE).join(namespace),
-            };
-            return scoped.resolve_spec(spec);
+        if named {
+            return self.store_for(src, namespace)?.resolve_spec(spec);
         }
         self.resolve_spec(spec)
+    }
+
+    /// The store a workload of `namespace` finds the volume `name` in, by the
+    /// order [`Self::resolve_spec_in`] documents. The root when neither has it.
+    pub fn store_for(&self, name: &str, namespace: &str) -> Result<Self> {
+        if !self.scoped_exists(namespace, name) {
+            return Ok(Self {
+                root: self.root.clone(),
+            });
+        }
+        if matches!(namespace, "" | "default") && self.meta_path(name).exists() {
+            return Err(Error::Ambiguous {
+                src: name.to_string(),
+                namespace: namespace.to_string(),
+            });
+        }
+        self.scoped(namespace)
+    }
+
+    /// [`Self::resolve_spec_in`] without its second step: outside `default`, a
+    /// name that is not in the workload's namespace is not found (ADR-0155 D5).
+    /// Never taken from the root, and never created. Checked where the mount is
+    /// resolved, so a volume deleted meanwhile cannot turn into another one.
+    pub fn resolve_spec_own(&self, spec: &str, namespace: &str) -> Result<Mount> {
+        let src = spec.split(':').next().unwrap_or_default();
+        let named = !src.is_empty() && !src.starts_with('/') && !src.starts_with('.');
+        if !named || matches!(namespace, "" | "default") {
+            return self.resolve_spec_in(spec, namespace);
+        }
+        let own = self.scoped(namespace)?;
+        if !own.meta_path(src).exists() {
+            return Err(Error::NoSuchVolume(format!(
+                "'{src}' in namespace '{namespace}': a workload created through the node API \
+                 mounts only the volumes of its own namespace"
+            )));
+        }
+        own.resolve_existing(spec, src)
+    }
+
+    /// [`Self::resolve_spec`] for a name that must already be here: `inspect`
+    /// where that one creates.
+    fn resolve_existing(&self, spec: &str, name: &str) -> Result<Mount> {
+        self.resolve_with(spec, &|_| self.inspect(name))
     }
 
     /// Translates a `-v` specification into a [`Mount`], with NO namespace scoping.
@@ -1185,6 +1247,11 @@ impl VolumeStore {
     /// Prefer [`Self::resolve_spec_in`] for anything that runs on behalf of a workload:
     /// this one cannot see a namespaced `ShareVolume`.
     pub fn resolve_spec(&self, spec: &str) -> Result<Mount> {
+        self.resolve_with(spec, &|name| self.create(name))
+    }
+
+    /// Reads the specification; `volume` answers for a named one.
+    fn resolve_with(&self, spec: &str, volume: &dyn Fn(&str) -> Result<Volume>) -> Result<Mount> {
         let parts: Vec<&str> = spec.split(':').collect();
         if parts.len() < 2 || parts.len() > 3 {
             return Err(Error::InvalidSpec(spec.to_string()));
@@ -1224,7 +1291,7 @@ impl VolumeStore {
             p.to_string_lossy().into_owned()
         } else {
             // named volume (creates on demand, like Docker; mounts the NFS if applicable)
-            let vol = self.create(src)?;
+            let vol = volume(src)?;
             self.ensure_mounted(&vol)?;
             vol.mountpoint
         };
@@ -2718,5 +2785,104 @@ mod tests {
             b"nas-payload",
             "the NAS data NEVER leaves via an `rm` of a share"
         );
+    }
+
+    /// A store with `db` in the root and in `team-a`, and `only-root` in the root.
+    fn two_namespaces() -> (tempfile::TempDir, VolumeStore) {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VolumeStore::open(tmp.path()).unwrap();
+        store.create("db").unwrap();
+        store.create("only-root").unwrap();
+        store.scoped("team-a").unwrap().create("db").unwrap();
+        (tmp, store)
+    }
+
+    #[test]
+    fn a_workloads_own_namespace_wins_over_the_root() {
+        let (_tmp, store) = two_namespaces();
+        let own = store.scoped("team-a").unwrap().inspect("db").unwrap();
+        let root = store.inspect("db").unwrap();
+        let source = |ns: &str, spec: &str| store.resolve_spec_in(spec, ns).unwrap().source;
+        assert_eq!(source("team-a", "db:/data"), own.mountpoint);
+        // Another namespace has none of its own, and the CLI keeps the fallback.
+        assert_eq!(source("team-b", "db:/data"), root.mountpoint);
+        assert_eq!(source("default", "db:/data"), root.mountpoint);
+        // `default` twice: nothing tells which one was meant.
+        store.scoped("default").unwrap().create("db").unwrap();
+        for ns in ["", "default"] {
+            // An empty namespace never had a sub-tree of its own to look in.
+            let got = store.resolve_spec_in("db:/data", ns);
+            assert_eq!(got.is_err(), ns == "default", "{ns:?}: {got:?}");
+        }
+        assert_eq!(source("team-a", "db:/data"), own.mountpoint);
+    }
+
+    #[test]
+    fn through_the_node_api_a_namespace_mounts_only_what_is_its_own() {
+        let (_tmp, store) = two_namespaces();
+        let own = store.scoped("team-a").unwrap().inspect("db").unwrap();
+        let got = store.resolve_spec_own("db:/data:ro", "team-a").unwrap();
+        assert_eq!((got.source, got.readonly), (own.mountpoint, true));
+        for (ns, name) in [("team-a", "only-root"), ("team-a", "new"), ("team-b", "db")] {
+            let err = store
+                .resolve_spec_own(&format!("{name}:/data"), ns)
+                .unwrap_err();
+            assert!(matches!(err, Error::NoSuchVolume(_)), "{ns}/{name}: {err}");
+        }
+        // Refused, and nothing was made on the way.
+        assert_eq!(store.namespaces(), ["team-a"]);
+        assert_eq!(store.list().unwrap().len(), 2);
+        // `default` is the root, creation on demand included.
+        store
+            .resolve_spec_own("only-root:/data", "default")
+            .unwrap();
+        store.resolve_spec_own("new:/data", "").unwrap();
+        assert!(store.inspect("new").is_ok());
+        // A host path is the admission policy's to judge, not this rule's.
+        assert!(store.resolve_spec_own("/tmp:/data", "team-a").is_ok());
+    }
+
+    #[test]
+    fn a_namespace_that_is_a_path_is_refused_and_asking_creates_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VolumeStore::open(tmp.path()).unwrap();
+        for bad in ["", "..", "../..", "a/b", "/etc", "*", "-a", ".a"] {
+            for got in [
+                store.scoped(bad).err(),
+                VolumeStore::open_scoped(tmp.path(), bad).err(),
+            ] {
+                assert!(
+                    matches!(got, Some(Error::InvalidNamespace(_))),
+                    "{bad:?}: {got:?}"
+                );
+            }
+        }
+        let empty = store.scoped("team-a").unwrap();
+        assert!(empty.list().unwrap().is_empty());
+        assert!(empty.inspect("db").is_err());
+        assert!(!tmp.path().join("volumes/.ns").exists());
+        empty.create("db").unwrap();
+        assert_eq!(store.namespaces(), ["team-a"]);
+    }
+
+    #[test]
+    fn a_namespaces_volume_is_repointed_to_the_same_namespace_only() {
+        let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let made = VolumeStore::open_scoped(old.path(), "team-a").unwrap();
+        made.create("db").unwrap();
+        // What a restore does: the record comes back, naming the old directory.
+        let bring = |ns: &str| {
+            let store = VolumeStore::open_scoped(new.path(), ns).unwrap();
+            fs::create_dir_all(store.volume_dir("db")).unwrap();
+            fs::copy(made.meta_path("db"), store.meta_path("db")).unwrap();
+            store
+        };
+        let same = bring("team-a");
+        assert!(same.rebase_managed_data_dir("db", old.path()).unwrap());
+        let own = same.volume_dir("db").join("_data");
+        assert_eq!(Path::new(&same.inspect("db").unwrap().mountpoint), own);
+        assert!(!bring("team-b")
+            .rebase_managed_data_dir("db", old.path())
+            .unwrap());
     }
 }

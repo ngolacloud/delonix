@@ -4829,6 +4829,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
         },
         &delonix_volume::HostVolumes {
             root: super::util::state_root(),
+            own_only: delonix_volume::own_namespace_only(),
         },
         &delonix_linux::cdi::HostDevices,
         &delonix_linux::run_host::HostRuntime {
@@ -9898,6 +9899,7 @@ fn cmd_update(store: &Store, id: &str, mut o: UpdateOpts) -> Result<()> {
         let mounts = delonix_compute::ports::WorkloadVolumes::resolve_mounts(
             &delonix_volume::HostVolumes {
                 root: super::util::state_root(),
+                own_only: delonix_volume::own_namespace_only(),
             },
             std::slice::from_ref(spec),
             &c.namespace,
