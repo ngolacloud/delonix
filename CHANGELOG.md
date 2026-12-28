@@ -11,6 +11,31 @@ file is the categorized summary.
 
 ## [Unreleased]
 
+### BREAKING
+
+- **Through the node API, a container or pod outside `default` mounts only the volumes of its own
+  namespace** (ADR-0155 D5). `CreateContainer` and `CreatePod` answer `NOT_FOUND` to any other name;
+  before, they took it from `default` or created it there. The CLI is unchanged. **Migrating:** create
+  the volume in the workload's namespace (`CreateVolume`, or `delonix volume create --namespace`).
+
+- **A name in `default` no longer stops another namespace from using its own** (ADR-0155 D4). With the
+  same volume name in both, a workload mounts its namespace's one; it was refused with DX-1208.
+
+### Added
+
+- **Volumes of a namespace** (ADR-0155): `CreateVolume` in any namespace, local or in a storage pool,
+  `delonix volume create --namespace`, and `delonix volume snapshot … --namespace`. Two namespaces can
+  have a volume with the same name.
+- `delonix system snapshot create --volumes` carries their data. Such an archive has format 2, which an
+  older engine refuses before restoring anything; every other archive stays at format 1.
+
+### Fixed
+
+- A volume namespace that is not a valid name is refused (DX-1222), and asking for one that does not
+  exist no longer creates its directory.
+- The warning of `delonix backup create` about volumes it leaves out named a command that does not
+  exist.
+
 ---
 
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows

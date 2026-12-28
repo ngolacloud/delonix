@@ -42,7 +42,7 @@ than `default`:
 - the object is called `n-` and 32 hexadecimal digits of the SHA-256 of `<namespace>/<name>`. Joining
   the two names is not enough: both may contain `.`, `_` and `-`, so `a.b` + `c` and `a` + `b.c`
   would be one object. The length also stays inside every driver's limit;
-- the stamp records `<namespace>/<name>`, and an object is adopted or released only when it matches.
+- the stamp's volume is `<namespace>/<name>`, and an object is adopted or released only when it matches.
   A stamp without that field is a volume of the root, so a root volume that happens to have the same
   object name is refused, not opened.
 
@@ -50,7 +50,8 @@ Volumes of the root keep their object name and their stamp.
 
 **D4. A workload's own namespace wins.** When the workload's namespace and the root both have the
 name, the mount uses its own, where today it is refused. The refusal guarded a half-done migration of
-shares; kept, it would let a name in `default` stop the workloads of every other namespace. A VM's
+shares; kept, it would let a name in `default` stop the workloads of every other namespace. In
+`default`, where the root and an old share are both its own, it stays refused (DX-1208). A VM's
 `spec.volumes` uses the same lookup.
 
 **D5. Through the node API, a workload outside `default` mounts only its own namespace's volumes.** A
@@ -58,17 +59,22 @@ name that is not there is `NOT_FOUND` before the operation exists; it is neither
 nor created there. Without this a namespace would name volumes without bounding who mounts them. The
 CLI keeps the fallback and the creation on demand: there the person typing owns the node.
 
+This covers `CreateContainer` and `CreatePod`. It does not cover `ApplyStack`, whose manifests still
+put their volumes in the root (see *Left open*), nor a path of the host given as a mount, which only
+the node policy `workloadSecurity: baseline` refuses.
+
 **D6. A node snapshot does not leave them out in silence.** With `--volumes`, a local volume of a
 namespace is packed and restored like any other. The archive's format number goes up only when it
 holds one, so an older engine refuses that archive with the reason, before restoring anything.
 
 **D7. The CLI has the same verb.** `volume create --namespace` works without `--parent`, and
-`volume snapshot` takes `--namespace`. Volume events name `<namespace>/<name>` outside `default`.
+`volume snapshot` takes `--namespace`. A network driver refuses `--namespace`: its credentials file is
+named after the volume alone. Volume events name `<namespace>/<name>` outside `default`.
 
 ## Consequences
 
 - D5 breaks a node API client that mounts a volume of the root from another namespace. The contract is
-  a draft, and the refusal says where the volume is. It goes in the changelog as a break.
+  a draft, and the refusal says the rule. It goes in the changelog as a break.
 - The operator of a pool sees `n-…` instead of a name. The stamp says which volume it is, and
   `volume ls -A` lists both.
 - A namespace separates names and, through the node API, access. It does not separate the files on the
@@ -94,6 +100,8 @@ holds one, so an older engine refuses that archive with the reason, before resto
 - **Two nodes and one Ceph cluster.** The owner in a stamp is the same on every node with the same uid
   and state root, so two nodes that create the same volume share one image. That is fencing, and needs
   its own decision before a VM starts from Ceph.
+- **`backup create` of a container or a pod.** Its archive names volumes without a namespace, so it
+  leaves these out. It says so and names the command that copies them.
 - Growing a volume, its snapshots over the node API, and giving one to a VM as a disk.
 - A limit on the sum of a namespace's volumes.
 
