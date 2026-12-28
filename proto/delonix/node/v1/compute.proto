@@ -577,6 +577,12 @@ message VirtualMachineSpec {
   repeated string required_capabilities = 8;
   ProviderExtensions extensions = 9;
   RestartMode restart = 10;
+  // How far vCPUs and memory can grow while the VM runs (ADR-0068). 0 = no further than what
+  // it boots with. Fixed at boot, so changing one on a running VM needs a restart. Below the
+  // size the VM boots with it is INVALID_ARGUMENT, and a provider that adds nothing live
+  // refuses it by name. It reserves nothing on the host.
+  int32 vcpus_max = 11;
+  int64 memory_max_bytes = 12; // rounded up to a MiB
 }
 
 message CloudInit {
@@ -628,9 +634,10 @@ message UpdateVirtualMachineRequest {
   // The new values. Only the fields named in `update_mask` are read.
   VirtualMachineSpec spec = 3;
   // Required; an empty mask is INVALID_ARGUMENT. Paths are relative to `VirtualMachine`:
-  // "spec.vcpus", "spec.memory_bytes" (rounded up to a MiB) and "spec.disk_bytes" (rounded
-  // up to a GiB; it only grows). Another field of the spec is UNIMPLEMENTED by name. A
-  // value the VM already has is not a change.
+  // "spec.vcpus", "spec.memory_bytes" (rounded up to a MiB), "spec.disk_bytes" (rounded
+  // up to a GiB; it only grows), and the ceilings "spec.vcpus_max" and
+  // "spec.memory_max_bytes", where 0 removes the ceiling. Another field of the spec is
+  // UNIMPLEMENTED by name. A value the VM already has is not a change.
   google.protobuf.FieldMask update_mask = 4;
   // `ResourceMeta.etag` as last read. Stale = FAILED_PRECONDITION, and nothing changes.
   string etag = 5;

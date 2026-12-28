@@ -689,3 +689,66 @@ fn a_queued_retry_of_a_delete_gets_the_same_operation() {
     let end = operations::get_in(n.dir.path(), "r-up-d1").unwrap();
     succeeded(&end);
 }
+
+/// ADR-0152, addendum: the ceilings over the contract, from create to a growth
+/// that needs no restart.
+#[test]
+fn ceilings_are_set_by_the_contract_and_make_growth_live() {
+    let n = node("up-ceil");
+    let mask = |paths: &[&str], spec: VirtualMachineSpec| UpdateVirtualMachineRequest {
+        name: "up-ceil".into(),
+        spec: Some(spec),
+        update_mask: Some(pbjson_types::FieldMask {
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+        }),
+        ..Default::default()
+    };
+    let max = |v: i32| {
+        mask(
+            &["spec.vcpus_max"],
+            VirtualMachineSpec {
+                vcpus_max: v,
+                ..Default::default()
+            },
+        )
+    };
+    let read = || {
+        let vm = crate::vms::message(&n.vms, &n.vm("up-ceil"));
+        vm.spec.unwrap()
+    };
+    assert_eq!((read().vcpus_max, read().memory_max_bytes), (4, 0));
+    // Fixed at boot: not without leave, and nothing changed.
+    let e = n.update(&max(8)).unwrap_err();
+    assert_eq!(dx(&e), "5505", "{e}");
+    let mut r = max(8);
+    r.allow_restart = true;
+    succeeded(&n.update(&r).unwrap());
+    assert_eq!(read().vcpus_max, 8);
+    guest("up-ceil", |g| g.calls.clear());
+    succeeded(&n.update(&req("up-ceil", Some(6), None, None)).unwrap());
+    assert!(
+        !calls("up-ceil").iter().any(|c| c.starts_with("stop")),
+        "{:?}",
+        calls("up-ceil")
+    );
+    // This provider adds no memory live, so a ceiling for it is refused by name.
+    let mut r = mask(
+        &["spec.memory_max_bytes"],
+        VirtualMachineSpec {
+            memory_max_bytes: GIB,
+            ..Default::default()
+        },
+    );
+    r.allow_restart = true;
+    let e = n.update(&r).unwrap_err();
+    assert!(e.message().contains("vm.hotplug.memory.add"), "{e}");
+    // 0 removes it; negative is not a ceiling.
+    assert_eq!(
+        n.update(&max(-1)).unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
+    let mut r = max(0);
+    r.allow_restart = true;
+    succeeded(&n.update(&r).unwrap());
+    assert_eq!(read().vcpus_max, 0);
+}
