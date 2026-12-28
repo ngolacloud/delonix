@@ -114,6 +114,7 @@ pub trait VolumeStore: Send + Sync {
     fn create_local(&self, root: &Path, namespace: Option<&str>, name: &str) -> Result<(), Error>;
     /// Register a volume `name` whose data a storage pool allocated at
     /// `mountpoint`, stamping the pool so a delete releases it (ADR-0067).
+    #[allow(clippy::too_many_arguments)]
     fn register_in_pool(
         &self,
         root: &Path,
