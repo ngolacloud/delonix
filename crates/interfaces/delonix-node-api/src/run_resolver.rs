@@ -112,6 +112,8 @@ impl RunResolver for LocalResolver {
             },
             &delonix_volume::HostVolumes {
                 root: root.to_path_buf(),
+                // ADR-0155 D5.
+                own_only: true,
             },
             &delonix_linux::cdi::HostDevices,
             &delonix_linux::run_host::HostRuntime {

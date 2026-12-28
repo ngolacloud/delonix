@@ -1890,12 +1890,13 @@ fn valid_mount_path(p: &str) -> bool {
 /// confirms the reference).
 fn resolve_vm_volumes(
     base: &std::path::Path,
+    namespace: &str,
     specs: &[VmVolumeSpec],
 ) -> Result<Vec<delonix_vm::VmVolume>> {
     if specs.is_empty() {
         return Ok(Vec::new());
     }
-    let store = VolumeStore::open(base)?;
+    let root = VolumeStore::open(base)?;
     let mut used_tags: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut out = Vec::with_capacity(specs.len());
     for v in specs {
@@ -1905,6 +1906,8 @@ fn resolve_vm_volumes(
                 &[("mount_path", &format!("{:?}", v.mount_path))],
             )));
         }
+        // The lookup a container's `-v` uses: the VM's own namespace, then the root.
+        let store = root.store_for(&v.name, namespace)?;
         let vol = store.inspect(&v.name).map_err(|_| {
             Error::Invalid(super::po::tf(
                 "spec.volumes: volume/storage '{name}' does not exist (create it before the VM)",
@@ -3880,7 +3883,11 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
 
         // Resolve each volume (Volume/Storage name → host directory) and
         // ensure a network Storage is mounted before sharing it.
-        let vm_volumes = resolve_vm_volumes(&base, &spec.volumes)?;
+        let vm_volumes = resolve_vm_volumes(
+            &base,
+            doc.metadata.namespace.as_deref().unwrap_or("default"),
+            &spec.volumes,
+        )?;
 
         // NB: the "volumes ⇒ libvirt" rule lives in the engine (`delonix_vm::create`),
         // so any API consumer inherits it — here the backend is passed as
@@ -9492,6 +9499,29 @@ delonix0         UNKNOWN        10.200.0.1/16";
         assert_eq!(super::vol_tag(&"x".repeat(40)).len(), 31);
         // `.` and `-` both collapse to `_` → same base (uniqueness is in resolve).
         assert_eq!(super::vol_tag("nas.creds"), super::vol_tag("nas-creds"));
+    }
+
+    #[test]
+    fn a_vm_shares_the_volume_of_its_own_namespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = delonix_volume::VolumeStore::open(dir.path()).unwrap();
+        for store in [&root, &root.scoped("team-a").unwrap()] {
+            store.create("data").unwrap();
+        }
+        let wanted = [super::VmVolumeSpec {
+            name: "data".into(),
+            mount_path: "/mnt/data".into(),
+            read_only: false,
+        }];
+        let source = |ns: &str| {
+            let got = super::resolve_vm_volumes(dir.path(), ns, &wanted).unwrap();
+            got[0].source.clone()
+        };
+        assert!(source("team-a").ends_with("volumes/.ns/team-a/data/_data"));
+        // A namespace without one keeps what it had: the root's.
+        for ns in ["default", "team-b"] {
+            assert!(source(ns).ends_with("volumes/data/_data"), "{ns}");
+        }
     }
 
     #[test]

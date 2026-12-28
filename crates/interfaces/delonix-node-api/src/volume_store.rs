@@ -110,13 +110,15 @@ pub trait VolumeStore: Send + Sync {
 
     // ---- writes ----
 
-    /// Create a `local` volume `name` in the unscoped store under `root`.
-    fn create_local(&self, root: &Path, name: &str) -> Result<(), Error>;
+    /// Create a `local` volume `name` in `namespace` (`None`: the unscoped root).
+    fn create_local(&self, root: &Path, namespace: Option<&str>, name: &str) -> Result<(), Error>;
     /// Register a volume `name` whose data a storage pool allocated at
     /// `mountpoint`, stamping the pool so a delete releases it (ADR-0067).
+    #[allow(clippy::too_many_arguments)]
     fn register_in_pool(
         &self,
         root: &Path,
+        namespace: Option<&str>,
         name: &str,
         mountpoint: &Path,
         size_bytes: u64,
@@ -127,6 +129,7 @@ pub trait VolumeStore: Send + Sync {
     fn set_quota(
         &self,
         root: &Path,
+        namespace: Option<&str>,
         name: &str,
         quota: Option<u64>,
         alert_pct: Option<u8>,
@@ -135,6 +138,7 @@ pub trait VolumeStore: Send + Sync {
     fn set_metadata(
         &self,
         root: &Path,
+        namespace: Option<&str>,
         name: &str,
         labels: &[(String, Option<String>)],
         annotations: &[(String, Option<String>)],
@@ -172,12 +176,18 @@ impl VolumeStore for NoVolumes {
     fn validate_name(&self, _name: &str) -> Result<(), Error> {
         Ok(())
     }
-    fn create_local(&self, _root: &Path, _name: &str) -> Result<(), Error> {
+    fn create_local(
+        &self,
+        _root: &Path,
+        _namespace: Option<&str>,
+        _name: &str,
+    ) -> Result<(), Error> {
         Ok(())
     }
     fn register_in_pool(
         &self,
         _root: &Path,
+        _namespace: Option<&str>,
         _name: &str,
         _mountpoint: &Path,
         _size_bytes: u64,
@@ -189,6 +199,7 @@ impl VolumeStore for NoVolumes {
     fn set_quota(
         &self,
         _root: &Path,
+        _namespace: Option<&str>,
         _name: &str,
         _quota: Option<u64>,
         _alert_pct: Option<u8>,
@@ -198,6 +209,7 @@ impl VolumeStore for NoVolumes {
     fn set_metadata(
         &self,
         _root: &Path,
+        _namespace: Option<&str>,
         _name: &str,
         _labels: &[(String, Option<String>)],
         _annotations: &[(String, Option<String>)],
@@ -237,6 +249,18 @@ fn to_record(v: &delonix_volume::Volume) -> VolumeRecord {
 }
 
 #[cfg(test)]
+/// The volume store of a namespace, or the node's unscoped root for `None`.
+fn volume_store(
+    root: &std::path::Path,
+    namespace: Option<&str>,
+) -> Result<delonix_volume::VolumeStore, delonix_volume::Error> {
+    match namespace {
+        Some(ns) => delonix_volume::VolumeStore::open_scoped(root, ns),
+        None => delonix_volume::VolumeStore::open(root),
+    }
+}
+
+#[cfg(test)]
 impl VolumeStore for LocalVolumes {
     fn list_all(&self, root: &Path) -> Result<Vec<OwnedVolumeRecord>, Error> {
         Ok(delonix_volume::VolumeStore::open(root)?
@@ -262,49 +286,48 @@ impl VolumeStore for LocalVolumes {
         delonix_volume::VolumeStore::validate_name(name)?;
         Ok(())
     }
-    fn create_local(&self, root: &Path, name: &str) -> Result<(), Error> {
-        delonix_volume::VolumeStore::open(root)?.create_with(name, "local", None, None)?;
+    fn create_local(&self, root: &Path, namespace: Option<&str>, name: &str) -> Result<(), Error> {
+        volume_store(root, namespace)?.create_with(name, "local", None, None)?;
         Ok(())
     }
     fn register_in_pool(
         &self,
         root: &Path,
+        namespace: Option<&str>,
         name: &str,
         mountpoint: &Path,
         size_bytes: u64,
         alert_pct: Option<u8>,
         pool: &str,
     ) -> Result<(), Error> {
-        delonix_volume::VolumeStore::open(root)?
+        volume_store(root, namespace)?
             .register_in_pool(name, mountpoint, size_bytes, alert_pct, pool)?;
         Ok(())
     }
     fn set_quota(
         &self,
         root: &Path,
+        namespace: Option<&str>,
         name: &str,
         quota: Option<u64>,
         alert_pct: Option<u8>,
     ) -> Result<(), Error> {
-        delonix_volume::VolumeStore::open(root)?.set_quota(name, quota, alert_pct, false)?;
+        volume_store(root, namespace)?.set_quota(name, quota, alert_pct, false)?;
         Ok(())
     }
     fn set_metadata(
         &self,
         root: &Path,
+        namespace: Option<&str>,
         name: &str,
         labels: &[(String, Option<String>)],
         annotations: &[(String, Option<String>)],
     ) -> Result<(), Error> {
-        delonix_volume::VolumeStore::open(root)?.set_metadata(name, labels, annotations)?;
+        volume_store(root, namespace)?.set_metadata(name, labels, annotations)?;
         Ok(())
     }
     fn remove(&self, root: &Path, namespace: Option<&str>, name: &str) -> Result<(), Error> {
-        let store = match namespace {
-            Some(ns) => delonix_volume::VolumeStore::open_scoped(root, ns),
-            None => delonix_volume::VolumeStore::open(root),
-        }?;
-        store.remove_with(name, None)?;
+        volume_store(root, namespace)?.remove_with(name, None)?;
         Ok(())
     }
 }
