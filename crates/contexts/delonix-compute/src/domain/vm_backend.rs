@@ -37,6 +37,55 @@ pub struct CloudInitIntent {
     pub ssh_keys: Vec<String>,
 }
 
+/// What a client gives the guest to run at its first boot (ADR-0157). It may
+/// hold secrets: it is not persisted, and `Debug` does not show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UserData(String);
+
+impl UserData {
+    pub const MAX_BYTES: usize = 64 * 1024;
+
+    /// The first lines by which cloud-init knows what it was given. It ignores
+    /// anything else, and only its log inside the guest says so.
+    const FORMS: [&'static str; 7] = [
+        "#cloud-config",
+        "#!",
+        "#cloud-boothook",
+        "#include",
+        "#part-handler",
+        "#cloud-config-archive",
+        "## template:",
+    ];
+
+    /// Refuses, without quoting it, what the guest would not run.
+    pub fn new(text: String) -> std::result::Result<Self, String> {
+        if text.len() > Self::MAX_BYTES {
+            return Err(format!(
+                "it has {} bytes, and at most {} are taken",
+                text.len(),
+                Self::MAX_BYTES
+            ));
+        }
+        if !Self::FORMS.iter().any(|f| text.starts_with(f)) {
+            return Err(format!(
+                "its first line is none cloud-init knows ({})",
+                Self::FORMS.join(", ")
+            ));
+        }
+        Ok(Self(text))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for UserData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "UserData({} bytes)", self.0.len())
+    }
+}
+
 /// Configuration to boot a microVM (flat fields, independent of the
 /// `orchestrator` — the CLI translates the `VmSpec` into this).
 #[derive(Debug, Clone, Default)]
@@ -109,6 +158,9 @@ pub struct VmConfig {
     /// Authorized SSH public keys, ALREADY RESOLVED (never `@file` forms — see
     /// [`cloudinit::generate_seed_iso`]).
     pub ssh_keys: Vec<String>,
+    /// The client's own data for the first boot, added to what the intent above
+    /// becomes. Local backends only.
+    pub user_data: Option<UserData>,
     /// Whether this guest runs cloud-init at all. `Some(false)` for an appliance
     /// (OPNsense, Proxmox, TrueNAS), which configures itself and for which a
     /// seed is an ISO nobody reads on a drive that changes the guest's device

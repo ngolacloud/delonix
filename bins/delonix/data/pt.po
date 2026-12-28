@@ -23184,3 +23184,13 @@ msgstr "a rede '{name}' não tem faixa do nó: outro nó pode dar a uma carga o 
 
 msgid "Part of the subnet this node hands out (`10.201.64.0/18`), repeatable (overlay with peers; a different one on each node)"
 msgstr "Parte da sub-rede que este nó distribui (`10.201.64.0/18`), repetível (overlay com pares; uma diferente em cada nó)"
+
+# DX-6516 — user-data só em memória (ADR-0157)
+msgid "no memory filesystem for the VM's user-data"
+msgstr "não há sistema de ficheiros em memória para os dados de arranque da VM"
+
+msgid "User-data received by the node API is only kept in memory, and /dev/shm is not a tmpfs this user can write to."
+msgstr "Os dados de arranque recebidos pela API do nó só são guardados em memória, e /dev/shm não é um tmpfs onde este utilizador possa escrever."
+
+msgid "Mount a tmpfs on /dev/shm, open to every user (mode 1777)."
+msgstr "Monta um tmpfs em /dev/shm, aberto a todos os utilizadores (modo 1777)."

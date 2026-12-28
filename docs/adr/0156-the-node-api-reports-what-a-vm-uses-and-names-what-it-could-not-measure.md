@@ -2,8 +2,9 @@
 
 - **Status:** **Accepted** (2026-12-28, by the owner), built and tested. The RPC was
   called against a Linux guest on libvirt 10.0, emulated without KVM: disk counts and memory in use
-  matched the guest's own. Cloud Hypervisor was only read in its source (v53.0): a real VM of it
-  needs a node with KVM.
+  matched the guest's own. On the real Cloud Hypervisor v53.0 (aarch64) the RPC answered with its
+  counters, and a reboot of the VM took the disk ones back to zero under the same `start_time`. They
+  were not compared with a guest's own: none got past its kernel there.
 - **Date:** 2026-12-28
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0042 (the contract; unknown is never zero), ADR-0044 (provider ports),

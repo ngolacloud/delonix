@@ -255,6 +255,10 @@ impl SeedBuilder for CloudLocaldsSeed {
             &delonix_compute::vm::scoped_vm_name(namespace, &cfg.name),
             &cfg.network,
         )?;
+        if let Some(data) = &cfg.user_data {
+            return super::cloudinit::generate_memory_seed(root, cfg, data, &mac)
+                .map_err(|e| super::Error::from(e).into());
+        }
         super::cloudinit::generate_seed(
             root,
             namespace,

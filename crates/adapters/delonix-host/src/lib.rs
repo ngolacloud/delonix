@@ -11,7 +11,9 @@
 mod atomic;
 pub mod dispatch;
 mod flock;
+mod memory;
 pub mod peer_cred;
 
 pub use atomic::{unique_tmp_suffix, write_atomic_mode};
 pub use flock::{flock_exclusive, flock_exclusive_until, FLOCK_DEADLINE};
+pub use memory::{memory_dir, random_bytes};
