@@ -427,6 +427,14 @@ pub fn message(vms: &dyn VmPort, vm: &delonix_compute::Vm) -> VirtualMachine {
                 .unwrap_or(i64::MAX)
                 .saturating_mul(1024 * 1024),
             disk_bytes: 0,
+            vcpus_max: vm
+                .vcpus_max
+                .map_or(0, |n| i32::try_from(n).unwrap_or(i32::MAX)),
+            memory_max_bytes: vm.memory_max_mib.map_or(0, |m| {
+                i64::try_from(m)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(1024 * 1024)
+            }),
             // The network the VM is ON, as `vm describe` shows it: a libvirt
             // VM created without one sits in libvirt's `default`, and was
             // reported on `ingress` (the engine-wide default it was asked for).

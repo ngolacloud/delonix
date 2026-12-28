@@ -27,6 +27,10 @@ file is the categorized summary.
   runs at its first boot, and the account of its keys. The node keeps the data in memory only, never on
   disk; the guest keeps a copy on its own disk. A node with no `tmpfs` on `/dev/shm` refuses it (`DX-6516`).
 
+- **`vcpus_max` and `memory_max_bytes` in the node API (ADR-0152).** A VM created through the contract
+  can declare how far it grows while it runs, and `UpdateVirtualMachine` can change that across a
+  restart. Until now such a VM restarted for every growth.
+
 - **Volumes of a namespace** (ADR-0155): `CreateVolume` in any namespace, local or in a storage pool,
   `delonix volume create --namespace`, and `delonix volume snapshot … --namespace`. Two namespaces can
   have a volume with the same name.
