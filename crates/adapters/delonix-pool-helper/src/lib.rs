@@ -40,8 +40,8 @@ use delonix_storage::allowlist::{Allowlist, Entry};
 use delonix_storage::helper::HELPER_REMEDY;
 use delonix_storage::ownership::Owner;
 use delonix_storage::pool::{
-    valid_volume_name, Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege,
-    StoragePoolDriver, VolumeRequest, VolumeShape,
+    valid_namespace, valid_volume_name, Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage,
+    Privilege, StoragePoolDriver, VolumeId, VolumeRequest, VolumeShape,
 };
 use delonix_storage::{Error, Result};
 
@@ -84,6 +84,11 @@ pub struct Request {
     pub pool: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<String>,
+    /// The namespace of `volume`, when it is not in the unscoped root (ADR-0155
+    /// D3). A helper that predates it refuses the request: it takes no field it
+    /// does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
     /// `filesystem` or `block`; `allocate` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<String>,
@@ -102,13 +107,13 @@ pub enum Op {
     Probe,
     Usage,
     Allocate {
-        volume: String,
+        volume: VolumeId,
         shape: VolumeShape,
         size_bytes: u64,
         root: String,
     },
     Release {
-        volume: String,
+        volume: VolumeId,
         root: String,
     },
 }
@@ -144,6 +149,7 @@ impl Request {
             op: op.into(),
             pool: pool.into(),
             volume: None,
+            namespace: None,
             shape: None,
             size_bytes: None,
             root: None,
@@ -192,12 +198,18 @@ impl Request {
                 Ok(())
             }
         };
-        let volume = |v: &Option<String>| -> Result<String> {
+        let volume = |v: &Option<String>| -> Result<VolumeId> {
             let v = v.as_deref().ok_or_else(|| invalid("`volume` is missing"))?;
             if !valid_volume_name(v) {
                 return Err(invalid(format!("'{}' is not a volume name", printable(v))));
             }
-            Ok(v.to_string())
+            // Refused, not read as the root: the engine never sends one of these.
+            if let Some(ns) = self.namespace.as_deref() {
+                if ns == "default" || !valid_namespace(ns) {
+                    return Err(invalid(format!("'{}' is not a namespace", printable(ns))));
+                }
+            }
+            Ok(VolumeId::new(self.namespace.as_deref(), v))
         };
         let root = |r: &Option<String>| -> Result<String> {
             let r = r.as_deref().ok_or_else(|| invalid("`root` is missing"))?;
@@ -212,6 +224,7 @@ impl Request {
         let op = match self.op.as_str() {
             "probe" | "usage" => {
                 given(self.volume.is_some(), "volume")?;
+                given(self.namespace.is_some(), "namespace")?;
                 given(self.shape.is_some(), "shape")?;
                 given(self.size_bytes.is_some(), "size_bytes")?;
                 given(self.root.is_some(), "root")?;
@@ -419,7 +432,7 @@ pub fn serve(bytes: &[u8], peer_uid: u32, ctx: &ServeContext) -> Result<Outcome>
             let allocation = driver.allocate(
                 &pool,
                 &VolumeRequest {
-                    name: volume,
+                    volume,
                     shape,
                     size_bytes,
                 },
@@ -608,7 +621,8 @@ impl StoragePoolDriver for Routed {
             return self.inner.allocate(pool, req, owner);
         };
         let mut r = Request::new("allocate", pool.name);
-        r.volume = Some(req.name.clone());
+        r.volume = Some(req.volume.name().into());
+        r.namespace = req.volume.namespace().map(Into::into);
         r.shape = Some(req.shape.label().into());
         r.size_bytes = Some(req.size_bytes);
         r.root = Some(Self::root_of(owner)?);
@@ -621,12 +635,13 @@ impl StoragePoolDriver for Routed {
         }
     }
 
-    fn release(&self, pool: &PoolRef, volume: &str, owner: &Owner) -> Result<()> {
+    fn release(&self, pool: &PoolRef, volume: &VolumeId, owner: &Owner) -> Result<()> {
         let Some(h) = self.helper(PoolOp::Release) else {
             return self.inner.release(pool, volume, owner);
         };
         let mut r = Request::new("release", pool.name);
-        r.volume = Some(volume.into());
+        r.volume = Some(volume.name().into());
+        r.namespace = volume.namespace().map(Into::into);
         r.root = Some(Self::root_of(owner)?);
         match h.call(&r)? {
             Outcome::Released => Ok(()),
@@ -710,7 +725,7 @@ impl StoragePoolDriver for NoHelper {
         self.inner.allocate(pool, req, owner)
     }
 
-    fn release(&self, pool: &PoolRef, volume: &str, owner: &Owner) -> Result<()> {
+    fn release(&self, pool: &PoolRef, volume: &VolumeId, owner: &Owner) -> Result<()> {
         if self.inner.required(PoolOp::Release) == Privilege::Helper {
             return Err(self.refuse(pool.name));
         }

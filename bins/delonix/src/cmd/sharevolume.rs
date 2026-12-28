@@ -179,11 +179,8 @@ fn apply_one(
     // answering to one name must never LOOK like one, so say it out loud rather
     // than adopt it silently — adopting would also de-scope a share someone
     // deliberately created with `--namespace default`, and on disk the two are
-    // the same record. `namespaces()` is checked first so the probe never
-    // CREATES an empty `default` sub-tree (`open_scoped` would), which would
-    // then show up as an owner that owns nothing.
+    // the same record.
     if namespace.is_none()
-        && vstore.namespaces().iter().any(|n| n == "default")
         && VolumeStore::open_scoped(root, "default")?
             .inspect(name)
             .is_ok()

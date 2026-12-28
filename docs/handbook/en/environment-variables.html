@@ -1335,6 +1335,13 @@ normal command behave like an internal pass.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>DELONIX_OWN_NAMESPACE_VOLUMES</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-volume/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-volume/<wbr>src/<wbr>lib.<wbr>rs:own_namespace_only</code></a></td>
+<td>A container or pod outside <code>default</code> mounts only the volumes of its own namespace (ADR-0155 D5).</td>
+<td>Set to <code>1</code> by <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-node-api/src/pod_ops.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-node-api/<wbr>src/<wbr>pod_ops.<wbr>rs:reexec</code></a>, for the CLI that creates the pod.</td>
+<td>Unset, as in a terminal: the namespace first, then the unscoped root, created there when missing.</td>
+</tr>
+<tr>
 <td><code>DELONIX_START_IO</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs:StartIo</code></a></td>
 <td>How <code>container start</code> is wired when it is not the plain detached start: in the foreground, with a terminal, with stdin, removing the container at the end.</td>

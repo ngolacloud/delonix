@@ -8028,6 +8028,12 @@ msgstr "o que foi guardado, e quando"
 msgid "a point-in-time copy, named with the UTC timestamp"
 msgstr "uma cópia de um instante, nomeada com o timestamp UTC"
 
+msgid "a volume of a namespace: another namespace can have its own with the same name"
+msgstr "um volume de um namespace: outro namespace pode ter o seu com o mesmo nome"
+
+msgid "of a namespace's volume"
+msgstr "do volume de um namespace"
+
 msgid "a name of your own, so the restore reads clearly months later"
 msgstr "um nome teu, para o restore se ler com clareza meses depois"
 
@@ -11784,8 +11790,14 @@ msgstr "Monta em leitura-apenas — com `--type`"
 msgid "Carve this volume out of an ALREADY-EXISTING one (a quota'd, isolated subdirectory — what `kind: ShareVolume` used to be a Kind of its own for). Mounts nothing of its own: exclusive with `--driver`/`--device`/`--options`/`--type`"
 msgstr "Talha este volume a partir de um JÁ EXISTENTE (um subdirectório isolado e com quota — o que `kind: ShareVolume` costumava ser uma Kind própria para). Não monta nada de seu: exclusivo com `--driver`/`--device`/`--options`/`--type`"
 
-msgid "Namespace that will own the share (default: the unscoped root) — only with `--parent`"
-msgstr "Namespace que vai possuir a partilha (por omissão: a raiz sem âmbito) — só com `--parent`"
+msgid "Namespace that will own the volume (default: the unscoped root)"
+msgstr "Namespace que vai possuir o volume (por omissão: a raiz sem âmbito)"
+
+msgid "Namespace that owns the volume (default: the unscoped root)"
+msgstr "Namespace que possui o volume (por omissão: a raiz sem âmbito)"
+
+msgid "--namespace does not go with --driver {driver} yet — create the network volume without it and give the namespace a share of it (--parent)"
+msgstr "--namespace ainda não vai com --driver {driver} — cria o volume de rede sem ele e dá ao namespace uma partilha dele (--parent)"
 
 msgid ""
 "a share named '{name}' also exists in namespace 'default' (`delonix volume ls "
@@ -12769,8 +12781,17 @@ msgstr "Pára os containers que o montam e depois muda a quota."
 msgid "ambiguous volume name"
 msgstr "nome de volume ambíguo"
 
-msgid "The name is both a volume in the workload's namespace and a global volume."
-msgstr "O nome é ao mesmo tempo um volume no namespace do workload e um volume global."
+msgid "The name is both a volume of the namespace `default` and one of the node's unscoped root. Both are shown as `default`, so nothing says which one was meant. In any other namespace the workload's own volume is used."
+msgstr "O nome é ao mesmo tempo um volume do namespace `default` e um da raiz sem âmbito do nó. Os dois aparecem como `default`, por isso nada diz qual se queria. Em qualquer outro namespace é usado o volume do próprio workload."
+
+msgid "invalid namespace for a volume"
+msgstr "namespace inválido para um volume"
+
+msgid "The namespace has characters a volume's namespace may not carry. It becomes a directory name on the node."
+msgstr "O namespace tem caracteres que o de um volume não pode ter. Torna-se o nome de um directório no nó."
+
+msgid "Use letters, digits, '.', '_' and '-', at most 64, not starting with '.' or '-'. `*` is only for listing."
+msgstr "Usa letras, algarismos, '.', '_' e '-', no máximo 64, sem começar por '.' nem '-'. `*` serve só para listar."
 
 msgid "Rename one of the two."
 msgstr "Muda o nome de um dos dois."
@@ -18888,8 +18909,8 @@ msgstr "o isolamento por namespace não está implementado na rede default rootf
 msgid "backup: volume '{name}' could not be mounted ({err}) — not writing the archive into its empty mountpoint, where the next mount would hide it"
 msgstr "backup: não foi possível montar o volume '{name}' ({err}) — o arquivo não é escrito no ponto de montagem vazio, onde a próxima montagem o esconderia"
 
-msgid "warning: this archive does NOT carry the namespaced share volume(s) {names} — back them up with `delonix backup create volume`"
-msgstr "aviso: este arquivo NÃO leva o(s) volume(s) partilhado(s) com namespace {names} — faz-lhes backup com `delonix backup create volume`"
+msgid "warning: this archive does NOT carry the volume(s) {names}, which belong to a namespace — copy each with `delonix volume snapshot create <name> --namespace <ns>`"
+msgstr "aviso: este arquivo NÃO leva o(s) volume(s) {names}, que pertencem a um namespace — copia cada um com `delonix volume snapshot create <nome> --namespace <ns>`"
 
 msgid "restore: the archive names a volume '{v}', which is not a valid volume name — refusing an archive this engine did not write"
 msgstr "restore: o arquivo nomeia um volume '{v}', que não é um nome de volume válido — recusado um arquivo que este motor não escreveu"

@@ -23,8 +23,8 @@ use delonix_storage::exec::{argv, Output, Run};
 use delonix_storage::mounts::{self, mountpoint};
 use delonix_storage::ownership::Owner;
 use delonix_storage::pool::{
-    valid_volume_name, Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege,
-    StoragePoolDriver, VolumeRequest, VolumeShape,
+    Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege, StoragePoolDriver, VolumeId,
+    VolumeRequest, VolumeShape,
 };
 use delonix_storage::{Error, Result};
 
@@ -210,16 +210,6 @@ impl ZfsDriver {
     }
 }
 
-fn check_volume(volume: &str) -> Result<()> {
-    if valid_volume_name(volume) {
-        Ok(())
-    } else {
-        Err(Error::InvalidPoolRequest(format!(
-            "'{volume}' is not a volume name a pool can hold"
-        )))
-    }
-}
-
 impl StoragePoolDriver for ZfsDriver {
     fn id(&self) -> &'static str {
         ID
@@ -283,14 +273,15 @@ impl StoragePoolDriver for ZfsDriver {
                 pool.name
             )));
         }
-        check_volume(&req.name)?;
+        req.volume.check()?;
+        let (id, object) = (req.volume.to_string(), req.volume.object());
         let parent = Self::dataset(pool)?;
         let (uid, _) = owner.parts().ok_or_else(|| {
             Error::InvalidPoolRequest(format!("owner '{}' is not <uid>:<root>", owner.id()))
         })?;
-        let ds = format!("{parent}/{}", req.name);
+        let ds = format!("{parent}/{object}");
         if let Some(props) = self.props_of(&ds)? {
-            if !Self::stamped_for(&props, pool.name, &req.name, owner) {
+            if !Self::stamped_for(&props, pool.name, &id, owner) {
                 return Err(Error::PoolConflict(format!(
                     "dataset {ds} exists and carries no stamp of this engine for this state root \
                      — it is never adopted by its name; pick another volume name"
@@ -299,7 +290,7 @@ impl StoragePoolDriver for ZfsDriver {
             let path = self.ready(&ds, &props, uid)?;
             return Ok(Allocation {
                 pool: pool.name.to_string(),
-                volume: req.name.clone(),
+                volume: id,
                 shape: VolumeShape::Filesystem,
                 path,
                 adopted: true,
@@ -314,7 +305,7 @@ impl StoragePoolDriver for ZfsDriver {
                 )));
             }
         }
-        let mp = mountpoint(&self.mount_root, pool.name, &req.name);
+        let mp = mountpoint(&self.mount_root, pool.name, &object);
         if let Some(parent_dir) = mp.parent() {
             mounts::ensure_dir(parent_dir)?;
         }
@@ -323,7 +314,7 @@ impl StoragePoolDriver for ZfsDriver {
         let o_engine = format!("{P_ENGINE}=delonix");
         let o_owner = format!("{P_OWNER}={}", owner.id());
         let o_pool = format!("{P_POOL}={}", pool.name);
-        let o_vol = format!("{P_VOLUME}={}", req.name);
+        let o_vol = format!("{P_VOLUME}={id}");
         self.must(&[
             "zfs",
             "create",
@@ -349,7 +340,7 @@ impl StoragePoolDriver for ZfsDriver {
         match self.ready(&ds, &props, uid) {
             Ok(path) => Ok(Allocation {
                 pool: pool.name.to_string(),
-                volume: req.name.clone(),
+                volume: id,
                 shape: VolumeShape::Filesystem,
                 path,
                 adopted: false,
@@ -361,15 +352,16 @@ impl StoragePoolDriver for ZfsDriver {
         }
     }
 
-    fn release(&self, pool: &PoolRef, volume: &str, owner: &Owner) -> Result<()> {
-        check_volume(volume)?;
-        let ds = format!("{}/{volume}", Self::dataset(pool)?);
-        let mp = mountpoint(&self.mount_root, pool.name, volume);
+    fn release(&self, pool: &PoolRef, volume: &VolumeId, owner: &Owner) -> Result<()> {
+        volume.check()?;
+        let object = volume.object();
+        let ds = format!("{}/{object}", Self::dataset(pool)?);
+        let mp = mountpoint(&self.mount_root, pool.name, &object);
         let Some(props) = self.props_of(&ds)? else {
             let _ = std::fs::remove_dir(&mp);
             return Ok(());
         };
-        if !Self::stamped_for(&props, pool.name, volume, owner) {
+        if !Self::stamped_for(&props, pool.name, &volume.to_string(), owner) {
             return Err(Error::PoolConflict(format!(
                 "dataset {ds} does not carry this engine's stamp for volume '{volume}' — it is \
                  not released; nothing was deleted"

@@ -303,6 +303,8 @@ impl RunResolver for HostResolver {
             },
             &delonix_volume::HostVolumes {
                 root: root.to_path_buf(),
+                // ADR-0155 D5.
+                own_only: true,
             },
             &delonix_linux::cdi::HostDevices,
             &delonix_linux::run_host::HostRuntime {
@@ -642,6 +644,17 @@ fn volume_record(v: &delonix_volume::Volume) -> VolumeRecord {
     }
 }
 
+/// The volume store of a namespace, or the node's unscoped root for `None`.
+fn volume_store(
+    root: &std::path::Path,
+    namespace: Option<&str>,
+) -> Result<delonix_volume::VolumeStore, delonix_volume::Error> {
+    match namespace {
+        Some(ns) => delonix_volume::VolumeStore::open_scoped(root, ns),
+        None => delonix_volume::VolumeStore::open(root),
+    }
+}
+
 impl VolumeStore for HostVolumes {
     fn list_all(&self, root: &std::path::Path) -> Result<Vec<OwnedVolumeRecord>, Error> {
         Ok(delonix_volume::VolumeStore::open(root)?
@@ -667,41 +680,49 @@ impl VolumeStore for HostVolumes {
         delonix_volume::VolumeStore::validate_name(name)?;
         Ok(())
     }
-    fn create_local(&self, root: &std::path::Path, name: &str) -> Result<(), Error> {
-        delonix_volume::VolumeStore::open(root)?.create_with(name, "local", None, None)?;
+    fn create_local(
+        &self,
+        root: &std::path::Path,
+        namespace: Option<&str>,
+        name: &str,
+    ) -> Result<(), Error> {
+        volume_store(root, namespace)?.create_with(name, "local", None, None)?;
         Ok(())
     }
     fn register_in_pool(
         &self,
         root: &std::path::Path,
+        namespace: Option<&str>,
         name: &str,
         mountpoint: &std::path::Path,
         size_bytes: u64,
         alert_pct: Option<u8>,
         pool: &str,
     ) -> Result<(), Error> {
-        delonix_volume::VolumeStore::open(root)?
+        volume_store(root, namespace)?
             .register_in_pool(name, mountpoint, size_bytes, alert_pct, pool)?;
         Ok(())
     }
     fn set_quota(
         &self,
         root: &std::path::Path,
+        namespace: Option<&str>,
         name: &str,
         quota: Option<u64>,
         alert_pct: Option<u8>,
     ) -> Result<(), Error> {
-        delonix_volume::VolumeStore::open(root)?.set_quota(name, quota, alert_pct, false)?;
+        volume_store(root, namespace)?.set_quota(name, quota, alert_pct, false)?;
         Ok(())
     }
     fn set_metadata(
         &self,
         root: &std::path::Path,
+        namespace: Option<&str>,
         name: &str,
         labels: &[(String, Option<String>)],
         annotations: &[(String, Option<String>)],
     ) -> Result<(), Error> {
-        delonix_volume::VolumeStore::open(root)?.set_metadata(name, labels, annotations)?;
+        volume_store(root, namespace)?.set_metadata(name, labels, annotations)?;
         Ok(())
     }
     fn remove(
@@ -710,11 +731,7 @@ impl VolumeStore for HostVolumes {
         namespace: Option<&str>,
         name: &str,
     ) -> Result<(), Error> {
-        let store = match namespace {
-            Some(ns) => delonix_volume::VolumeStore::open_scoped(root, ns),
-            None => delonix_volume::VolumeStore::open(root),
-        }?;
-        store.remove_with(name, None)?;
+        volume_store(root, namespace)?.remove_with(name, None)?;
         Ok(())
     }
 }
