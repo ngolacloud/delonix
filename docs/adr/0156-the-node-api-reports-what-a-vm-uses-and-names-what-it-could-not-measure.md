@@ -1,6 +1,6 @@
 # ADR-0156: The node API reports what a VM uses, and names what it could not measure
 
-- **Status:** **Proposed** (2026-12-28), built and tested. Awaits the owner's decision. The RPC was
+- **Status:** **Accepted** (2026-12-28, by the owner), built and tested. The RPC was
   called against a Linux guest on libvirt 10.0, emulated without KVM: disk counts and memory in use
   matched the guest's own. Cloud Hypervisor was only read in its source (v53.0): a real VM of it
   needs a node with KVM.
