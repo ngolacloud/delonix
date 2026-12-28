@@ -1290,8 +1290,8 @@ if mkdir -p "$SPD" 2>/dev/null; then
   check "volume rm liberta o volume do pool; delete deixa de usar o pool e o directório do pool fica" ok bash -c \
     "$sp_fns; sp volume rm 'spv-$PFX' >/dev/null 2>&1 && [[ ! -e '$SPD/spv-$PFX' ]] && sp delete storagepools 'media-$PFX' >/dev/null 2>&1 && [[ -d '$SPD' && -f '$SPD/spalheio-$PFX/keep' ]]"
   printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: StoragePool\nmetadata: { name: media-%s }\nspec: {}\n---\napiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: spm-%s }\nspec: { pool: media-%s, size: 32M, reclaimPolicy: Delete }\n' "$PFX" "$PFX" "$PFX" >"$SPW/stack.yaml"
-  check "por manifesto: pool e volume aplicam, o plano não vê deriva, e o destroy leva o volume, deixa de usar o pool e deixa o directório do pool" ok bash -c \
-    "$sp_fns; sp stack apply -f '$SPW/stack.yaml' >/dev/null 2>&1 && [[ -d '$SPD/spm-$PFX/_data' ]] && sp stack plan -f '$SPW/stack.yaml' --detailed-exitcode >/dev/null 2>&1 && sp stack destroy -f '$SPW/stack.yaml' >/dev/null 2>&1 && [[ ! -e '$SPD/spm-$PFX' && -d '$SPD' ]] && sp get storagepools | grep 'media-$PFX ' | grep -qw no"
+  check "por manifesto: pool e volume aplicam, o plano não vê deriva, e o destroy leva o volume, tira a posse do pool à stack e deixa o directório do pool" ok bash -c \
+    "$sp_fns; sp stack apply -f '$SPW/stack.yaml' >/dev/null 2>&1 && [[ -d '$SPD/spm-$PFX/_data' ]] && sp stack plan -f '$SPW/stack.yaml' --detailed-exitcode >/dev/null 2>&1 && sp stack destroy -f '$SPW/stack.yaml' >/dev/null 2>&1 && [[ ! -e '$SPD/spm-$PFX' && -d '$SPD' ]] && [[ \$(sp get storagepools | awk '\$1==\"media-$PFX\"{print \$(NF-1), \$NF}') == '0 -' ]]"
   rm -rf "$SPD"
 else
   skip "storage pools" "não foi possível criar um directório em /dev/shm para o pool"
@@ -7090,14 +7090,21 @@ if libvirt_system_usable && [[ -n "$LVIMG" ]]; then
     # will hand back for this MAC.
     check "static-ip: the libvirt network holds the DHCP reservation for $LVIP" ok bash -c \
       "virsh -c qemu:///system net-dumpxml default 2>/dev/null | grep -q \"ip='$LVIP'\""
-    sleep 100  # let the guest DHCP and claim its lease
+    # Let the guest DHCP and claim its lease. A fixed 100 s was a guess about
+    # the host: polled, and the check below says what it read.
+    for _ in $(seq 1 48); do
+      virsh -c qemu:///system domifaddr "$LVVM" 2>/dev/null | grep -q ipv4 && break
+      sleep 5
+    done
     # OBSERVED: the engine's reported IP equals the address libvirt's OWN lease
     # table shows for the running domain (`domifaddr`), and both equal what was
     # reserved — a read of reality, not a prediction.
     check "ip.observed: the engine reports the guest's leased IP and it matches domifaddr and the reservation" ok bash -c \
       "eng=\$('$BIN' describe vm '$LVVM' 2>/dev/null | sed -n 's/.*IP: *//p' | head -1 | tr -d ' '); \
        lease=\$(virsh -c qemu:///system domifaddr '$LVVM' 2>/dev/null | awk '/ipv4/{print \$4}' | cut -d/ -f1 | head -1); \
-       [ \"\$eng\" = '$LVIP' ] && [ \"\$lease\" = '$LVIP' ]"
+       echo \"engine=[\$eng] lease=[\$lease] reserved=$LVIP\"; \
+       [ \"\$eng\" = '$LVIP' ] && [ \"\$lease\" = '$LVIP' ] && exit 0; \
+       virsh -c qemu:///system net-dhcp-leases default; virsh -c qemu:///system domiflist '$LVVM'; exit 1"
     # DESTROY tears everything down — each effect named.
     check_then "vm destroy: the command succeeds" ok "$BIN" vm destroy "$LVVM"
     check "vm destroy: the domain is undefined (libvirt no longer knows it)" fail \
