@@ -474,13 +474,13 @@ impl RuntimeService for DelonixRuntime {
     }
     async fn attach(&self, r: Request<AttachRequest>) -> Result<Response<AttachResponse>, Status> {
         let req = r.into_inner();
-        // Attach = streams the container's output (stdout/stderr) live. The
-        // stdio of a detached container's main process goes to the log, so the
-        // streaming server runs `delonix logs -f`. (Sending stdin to PID 1 of a
-        // detached container is not supported — use `exec`.)
+        // Live stdio of the container's main process, served by its log shim
+        // (`delonix-linux::attach`). A container created without `stdin` has
+        // nowhere to send it, so the client only gets output, as in containerd.
+        let stdin = req.stdin && lifecycle::takes_stdin(&self.base, &req.container_id);
         let url = self
             .streamer
-            .prepare_attach(req.container_id, req.tty, req.stdin, req.stdout, req.stderr)
+            .prepare_attach(req.container_id, req.tty, stdin, req.stdout, req.stderr)
             .map_err(|e| Status::internal(format!("streaming token: {e}")))?;
         Ok(Response::new(AttachResponse { url }))
     }

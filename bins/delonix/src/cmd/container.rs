@@ -2811,6 +2811,9 @@ fn run_opts_from_args(args: RunArgs, no_start: bool) -> Result<RunOpts> {
         log_driver,
         log_file,
         log_cri,
+        attach: false,
+        attach_stdin: false,
+        attach_stdin_once: false,
     })
 }
 
@@ -10672,17 +10675,17 @@ pub(crate) fn cmd_logs(
     }
 }
 
-/// `docker attach` — OUTPUT-ONLY re-attach to a running container's log
-/// stream (this engine keeps no live stdin conduit to an already-started
-/// detached container, unlike a persistent per-container shim; see the
-/// command's own `--help`). Reuses `cmd_logs`'s exact follow mechanism.
+/// `docker attach`. A container the CRI started serves its live stdio
+/// (`delonix_linux::attach`), stdin included when it was created with one. Any
+/// other is OUTPUT-ONLY and reuses `cmd_logs`'s follow mechanism.
 pub(crate) fn cmd_attach(
     images: &ImageStore,
     store: &Store,
     id: &str,
     interactive: bool,
 ) -> Result<()> {
-    if interactive {
+    let c = find(store, id)?;
+    if interactive && !c.attach_stdin {
         return Err(Error::Invalid(
             "attach -i/--interactive: stdin forwarding isn't supported — this engine keeps no \
              live conduit to an already-started detached container's stdin (no persistent shim). \
@@ -10690,12 +10693,18 @@ pub(crate) fn cmd_attach(
                 .into(),
         ));
     }
-    let c = find(store, id)?;
     if !matches!(
         c.status,
         delonix_model::records::Status::Running | delonix_model::records::Status::Paused
     ) {
         return Err(Error::NotRunning(short_id(&c.id).to_string()));
+    }
+    if c.attach {
+        let dir = store.base().join("containers").join(&c.id);
+        let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+        if delonix_linux::attach::attach(&dir, interactive, &mut out, &mut err)? {
+            return Ok(());
+        }
     }
     cmd_logs(images, store, id, true, None, None, false)
 }

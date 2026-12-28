@@ -550,7 +550,7 @@ fn spawn_and_pump(
         cmd.env("DELONIX_ROOT", base)
             .env("DELONIX_INTERNAL", "1")
             .args(crate::streaming::subprocess_args(
-                p.attach, &p.cmd, name, true,
+                p.attach, p.stdin, &p.cmd, name, true,
             ));
         let spawned = crate::streaming::pty_stdio(&slave)
             .and_then(|(i, o, e)| cmd.stdin(i).stdout(o).stderr(e).spawn());
@@ -603,7 +603,7 @@ fn spawn_and_pump(
         cmd.env("DELONIX_ROOT", base)
             .env("DELONIX_INTERNAL", "1")
             .args(crate::streaming::subprocess_args(
-                p.attach, &p.cmd, name, false,
+                p.attach, p.stdin, &p.cmd, name, false,
             ))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
