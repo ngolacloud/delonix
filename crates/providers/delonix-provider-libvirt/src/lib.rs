@@ -19,8 +19,8 @@ use delonix_compute::vm::{scoped_vm_name, serial_log_path, valid_vm_name, vm_nam
 use delonix_compute::vm_backend::{
     guest_cpu_outcome as cpu_outcome, guest_memory_outcome as memory_outcome, guest_memory_state,
     guest_online_vcpus, libvirt_nic, mem_mib, names_a_declared_network, BackendRegistration, Boot,
-    ConsoleEndpoint, CreateStage, GuestFilesystem, GuestInfo, HotplugOutcome, LibvirtNic,
-    VmBackend, VmConfig,
+    ConsoleEndpoint, CreateStage, DiskCounters, GuestFilesystem, GuestInfo, HotplugOutcome,
+    LibvirtNic, NetworkCounters, VmBackend, VmConfig, VmCounters,
 };
 use delonix_compute::vm_error::{Error, Result};
 use delonix_compute::vm_registry::mac_for;
@@ -1488,6 +1488,66 @@ fn has_managed_save(dominfo: &str) -> Option<bool> {
     }
 }
 
+/// `virsh domstats` of one domain (`  <key>=<value>` lines). Pure.
+fn domain_counters(domstats: &str) -> VmCounters {
+    let values: std::collections::HashMap<&str, u64> = domstats
+        .lines()
+        .filter_map(|l| l.trim().split_once('='))
+        .filter_map(|(k, v)| Some((k, v.parse().ok()?)))
+        .collect();
+    let get = |key: &str| values.get(key).copied();
+    // One device without the counter, and there is no total to give.
+    let total = |kind: &str, what: &str| -> Option<u64> {
+        (0..get(&format!("{kind}.count"))?).try_fold(0u64, |sum, i| {
+            sum.checked_add(get(&format!("{kind}.{i}.{what}"))?)
+        })
+    };
+    let disk = || {
+        Some(DiskCounters {
+            read_bytes: total("block", "rd.bytes")?,
+            write_bytes: total("block", "wr.bytes")?,
+            read_operations: total("block", "rd.reqs")?,
+            write_operations: total("block", "wr.reqs")?,
+        })
+    };
+    let network = || {
+        Some(NetworkCounters {
+            rx_bytes: total("net", "rx.bytes")?,
+            tx_bytes: total("net", "tx.bytes")?,
+        })
+    };
+    // `last-update` is 0 until the guest's driver has reported once.
+    let used = || {
+        get("balloon.last-update").filter(|t| *t > 0)?;
+        get("balloon.available")?
+            .checked_sub(get("balloon.usable")?)?
+            .checked_mul(1024)
+    };
+    VmCounters {
+        pid: None,
+        memory_used_bytes: used(),
+        network: network(),
+        disk: disk(),
+    }
+}
+
+/// The QEMU process of the domain `uuid`, by its `-uuid` argument: libvirt has no
+/// command that names it, and its pid files are in a different place per
+/// connection.
+fn domain_pid(proc_root: &Path, uuid: &str) -> Option<i32> {
+    std::fs::read_dir(proc_root)
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse().ok()?;
+            let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
+            let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
+            args.windows(2)
+                .any(|w| w[0] == b"-uuid" && w[1] == uuid.as_bytes())
+                .then_some(pid)
+        })
+}
+
 /// Memory the domain's process holds on the host, from `virsh dommemstat`
 /// (`rss <KiB>`). Pure.
 fn resident_bytes(dommemstat: &str) -> Option<u64> {
@@ -1767,8 +1827,8 @@ fn iotune_xml_from(bps: Option<u64>, iops: Option<u64>) -> String {
     s
 }
 
-/// The `<memballoon>` that lets the guest hand free pages back to the host, or `""`
-/// to leave the plain balloon libvirt adds on its own. PURE.
+/// The `<memballoon>`: the guest reports what it uses every 10 s (ADR-0156), and hands
+/// free pages back to the host where `cfg` allows it. `""` when an overlay has one. PURE.
 ///
 /// The device is not new, only the attribute is (libvirt 6.9, QEMU 5.1). Nothing is
 /// taken from the guest: ADR-0068 measured that resizing one through the balloon does
@@ -1781,10 +1841,13 @@ fn memballoon_xml(cfg: &VmConfig, setting: Option<&str>) -> &'static str {
         .libvirt_xml_overlay
         .iter()
         .any(|f| f.contains("<memballoon"));
-    if overlay_has_one || !cfg.reports_free_pages(setting) {
-        return "";
+    if overlay_has_one {
+        ""
+    } else if cfg.reports_free_pages(setting) {
+        "    <memballoon model='virtio' freePageReporting='on'><stats period='10'/></memballoon>\n"
+    } else {
+        "    <memballoon model='virtio'><stats period='10'/></memballoon>\n"
     }
-    "    <memballoon model='virtio' freePageReporting='on'/>\n"
 }
 
 /// The `<memtune><hard_limit>` for a guest of `guest_kib`, in KiB — the host-side
@@ -4881,6 +4944,29 @@ impl VmBackend for LibvirtBackend {
             })
     }
 
+    /// `virsh domstats`. `--nowait`, so that a backup in progress costs a few
+    /// values and not the answer.
+    fn counters(&self, _vmdir: &Path, vm: &Vm) -> VmCounters {
+        let Some(uri) = libvirt_domain_uri(&vm.name) else {
+            return VmCounters::default();
+        };
+        let args = [
+            "-c",
+            uri,
+            "domstats",
+            "--nowait",
+            "--balloon",
+            "--block",
+            "--interface",
+        ];
+        let mut c = capture("virsh", &[&args[..], &[vm.name.as_str()]].concat())
+            .map(|out| domain_counters(&out))
+            .unwrap_or_default();
+        c.pid = capture("virsh", &["-c", uri, "domuuid", "--", &vm.name])
+            .and_then(|uuid| domain_pid(Path::new("/proc"), &uuid));
+        c
+    }
+
     /// The pseudo-terminal QEMU allocated, as libvirt names it.
     fn console(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<ConsoleEndpoint> {
         let uri = libvirt_domain_uri(&vm.name)
@@ -6242,6 +6328,52 @@ mod tests {
         assert_eq!(has_managed_save(""), None);
     }
 
+    /// The output of libvirt 10.0 for two domains, trimmed: `probe` with a disk, an
+    /// empty CD-ROM and a bridged interface; `probe2` with a user-mode one too,
+    /// which libvirt lists and does not count.
+    #[test]
+    fn a_domain_is_read_whole_or_not_at_all() {
+        let probe = "Domain: 'probe'\n  balloon.current=262144\n  balloon.last-update=0\n  balloon.rss=41028\n  net.count=1\n  net.0.name=vnet0\n  net.0.rx.bytes=110\n  net.0.tx.bytes=7\n  block.count=2\n  block.0.name=vda\n  block.0.rd.reqs=3\n  block.0.rd.bytes=4096\n  block.0.wr.reqs=2\n  block.0.wr.bytes=512\n  block.1.name=sda\n  block.1.rd.reqs=1\n  block.1.rd.bytes=1\n  block.1.wr.reqs=0\n  block.1.wr.bytes=0\n";
+        let c = super::domain_counters(probe);
+        assert_eq!(
+            c.disk,
+            Some(super::DiskCounters {
+                read_bytes: 4097,
+                write_bytes: 512,
+                read_operations: 4,
+                write_operations: 2,
+            })
+        );
+        let net = c.network.unwrap();
+        assert_eq!((net.rx_bytes, net.tx_bytes), (110, 7));
+        assert_eq!(c.memory_used_bytes, None, "the guest has not reported yet");
+
+        let probe2 = probe.replace("net.count=1", "net.count=2");
+        assert_eq!(super::domain_counters(&probe2).network, None);
+        assert_eq!(super::domain_counters(""), super::VmCounters::default());
+
+        let report = "balloon.last-update=1766900000\nballoon.available=1000\nballoon.usable=600\nballoon.unused=100";
+        let used = super::domain_counters(report).memory_used_bytes;
+        assert_eq!(used, Some(400 * 1024));
+    }
+
+    #[test]
+    fn the_process_of_a_domain_is_found_by_its_uuid() {
+        let proc_root = tempfile::tempdir().unwrap();
+        for (pid, args) in [
+            ("7", &b"virsh\0domuuid\0u-1\0"[..]),
+            ("8", b"qemu\0-uuid\0u-11\0"),
+            ("9", b"qemu\0-name\0guest=a\0-uuid\0u-1\0-x\0"),
+            ("self", b"qemu\0-uuid\0u-1\0"),
+        ] {
+            let dir = proc_root.path().join(pid);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("cmdline"), args).unwrap();
+        }
+        assert_eq!(super::domain_pid(proc_root.path(), "u-1"), Some(9));
+        assert_eq!(super::domain_pid(proc_root.path(), "u-2"), None);
+    }
+
     #[test]
     fn the_resident_memory_is_read_from_dommemstat() {
         assert_eq!(
@@ -6286,14 +6418,16 @@ mod tests {
         };
         let xml = |c: &VmConfig| super::libvirt_domain_xml(c, "/x.qcow2", "52:54:00:aa:bb:cc");
         assert_eq!(xml(&base).matches("freePageReporting='on'").count(), 1);
-        assert_eq!(super::memballoon_xml(&base, Some("off")), "");
+        let off = super::memballoon_xml(&base, Some("off"));
+        assert!(!off.contains("freePageReporting"), "{off}");
+        assert!(off.contains("<stats period='10'/>"), "{off}");
 
         let mut c = base.clone();
         c.hugepages = true;
-        assert!(!xml(&c).contains("<memballoon"));
+        assert!(!xml(&c).contains("freePageReporting"));
         let mut c = base.clone();
         c.devices = vec!["0000:01:00.0".into()];
-        assert!(!xml(&c).contains("<memballoon"));
+        assert!(!xml(&c).contains("freePageReporting"));
         let mut c = base.clone();
         c.libvirt_xml_overlay = vec!["<memballoon model='none'/>".into()];
         assert_eq!(xml(&c).matches("<memballoon").count(), 1);

@@ -69,7 +69,7 @@ destroy() {
 cleanup() { destroy; }
 trap cleanup EXIT
 
-die()    { echo "$*"; exit 1; }    # defeito (repro de #736)
+die()    { echo "$*"; exit 1; }    # defeito (#736 ou #1334)
 cannot() { echo "$*"; exit 77; }   # o host não deixa medir
 
 # --- bring-up ----------------------------------------------------------------
@@ -84,6 +84,15 @@ out=$(timeout 400 "$BIN" cluster create --name "$CLUSTER" --workers 0 2>&1); rc=
 nodes=$(k get nodes --no-headers 2>&1) || cannot "kubectl get nodes falhou pelo kubeconfig cacheado: $nodes"
 grep -qw Ready <<<"$nodes" || cannot "o control-plane não está Ready: $nodes"
 echo "READY: $(tr -s ' ' <<<"$nodes" | tr '\n' ';')"
+
+# #1334: the kubelet has to be able to read `imageFs`, or its eviction manager
+# fails on every sync and image GC never runs. In rootless the snapshotter is
+# `fuse-overlayfs` and the directory containerd announced did not exist.
+node=$(k get nodes -o jsonpath='{.items[0].metadata.name}')
+stats=$(k get --raw "/api/v1/nodes/$node/proxy/stats/summary" 2>&1) \
+  || die "#1334: o kubelet não dá /stats/summary: $stats"
+grep -A4 '"imageFs"' <<<"$stats" | grep -q '"capacityBytes": *[1-9]' \
+  || die "#1334: /stats/summary não traz a capacidade de imageFs"
 
 # A imagem do cliente no nó, sem registry (arranque sem pull -> o tempo até
 # Ready é quase só o CNI). Se o load falhar, IfNotPresent deixa o nó puxar.

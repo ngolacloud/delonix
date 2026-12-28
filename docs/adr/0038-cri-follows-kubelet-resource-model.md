@@ -11,9 +11,9 @@
 | 5. the stats the eviction manager reads | `runtime_svc.rs:500` (`container_stats`), `:510` (`ListContainerStats`) |
 
 Decision 2 («an unspecified limit is no limit, only when (1) holds») rides on (1) and is not
-measured separately here. The kind-mode eviction gap of issue #1334 is a DIFFERENT defect: the
-kubelet documents of `cmd/kindmode.rs` set neither `evictionHard` nor
-`imageGCHighThresholdPercent`, and that one is open.
+measured separately here. The kind-mode eviction gap of issue #1334 was a DIFFERENT defect,
+in `cmd/kindmode.rs` and not on this path: the thresholds measured the host's disk, and under
+`fuse-overlayfs` the kubelet could not read `imageFs` at all. Both are closed there.
 
 ## Context
 

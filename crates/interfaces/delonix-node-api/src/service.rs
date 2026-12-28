@@ -50,16 +50,16 @@ use crate::proto::v1::{
 use crate::proto::v1::{
     ConsoleRequest, ConsoleResponse, CreateSnapshotRequest, CreateVirtualMachineRequest,
     DeleteSnapshotRequest, DeleteVirtualMachineRequest, GetVirtualMachineRequest,
-    ListSnapshotsRequest, ListSnapshotsResponse, ListVirtualMachinesRequest,
-    ListVirtualMachinesResponse, PauseVirtualMachineRequest, RestoreSnapshotRequest,
-    ResumeVirtualMachineRequest, StartVirtualMachineRequest, StopVirtualMachineRequest,
-    VirtualMachine,
+    GetVirtualMachineStatsRequest, ListSnapshotsRequest, ListSnapshotsResponse,
+    ListVirtualMachinesRequest, ListVirtualMachinesResponse, PauseVirtualMachineRequest,
+    RestoreSnapshotRequest, ResumeVirtualMachineRequest, StartVirtualMachineRequest,
+    StopVirtualMachineRequest, VirtualMachine,
 };
 use crate::proto::v1::{
     ContainerStats, CreateContainerRequest, DeleteContainerRequest, ExecRequest, ExecResponse,
     GetContainerRequest, KillContainerRequest, ListContainersRequest, ListContainersResponse,
     LogChunk, LogsRequest, StartContainerRequest, StatsRequest, StopContainerRequest,
-    UpdateContainerRequest, UpdateVirtualMachineRequest, WaitContainerRequest,
+    UpdateContainerRequest, UpdateVirtualMachineRequest, VirtualMachineStats, WaitContainerRequest,
     WaitContainerResponse,
 };
 use crate::proto::v1::{
@@ -1145,6 +1145,19 @@ impl VirtualMachineService for NodeApi {
         .map(Response::new)
     }
 
+    async fn get_virtual_machine_stats(
+        &self,
+        req: Request<GetVirtualMachineStatsRequest>,
+    ) -> Result<Response<VirtualMachineStats>, Status> {
+        let req = req.into_inner();
+        let vms = Arc::clone(&self.vms);
+        blocking("virtual machine stats", move || {
+            crate::vm_stats::stats_in(&*vms, &req)
+        })
+        .await?
+        .map(Response::new)
+    }
+
     async fn pause_virtual_machine(
         &self,
         req: Request<PauseVirtualMachineRequest>,
@@ -1554,6 +1567,12 @@ impl crate::vms::VmPort for NoVms {
         Err(delonix_model::Error::VmNotFound(name.to_string()))
     }
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
+        Err(delonix_model::Error::VmNotFound(name.to_string()))
+    }
+    fn stats(
+        &self,
+        name: &str,
+    ) -> Result<delonix_compute::vm_backend::VmStats, delonix_model::Error> {
         Err(delonix_model::Error::VmNotFound(name.to_string()))
     }
     fn console(

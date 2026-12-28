@@ -10,13 +10,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
-| context | 6 | 36,400 |
-| adapter | 11 | 110,900 |
-| provider | 12 | 58,800 |
-| interface | 4 | 46,000 |
+| context | 6 | 36,500 |
+| adapter | 11 | 111,000 |
+| provider | 12 | 59,000 |
+| interface | 4 | 46,200 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 258,500 |
-| **total** | **44** | **520,800** |
+| bin | 7 | 258,600 |
+| **total** | **44** | **521,400** |
 
 ## Lines per crate
 
@@ -32,7 +32,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 18,300 |
+| delonix-compute | 18,400 |
 | delonix-networking | 5,600 |
 | delonix-stack | 5,100 |
 | delonix-security | 3,900 |
@@ -60,7 +60,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-provider-proxmox ⚠️ >20k | 32,000 |
-| delonix-provider-libvirt | 8,900 |
+| delonix-provider-libvirt | 9,000 |
 | delonix-provider-opnsense | 5,200 |
 | delonix-provider-cloud-hypervisor | 4,200 |
 | delonix-provider-ceph | 2,100 |
@@ -76,7 +76,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 27,000 |
+| delonix-node-api ⚠️ >20k | 27,200 |
 | delonix-cri | 11,900 |
 | delonix-mcp | 4,100 |
 | delonix-mgmt | 3,000 |
@@ -91,7 +91,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 249,600 |
+| delonix-bin ⚠️ >20k | 249,700 |
 | delonix-machine | 5,300 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -110,7 +110,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-compute | 38,600 | 13 | ✓ |
 | delonix-artifact | 33,900 | 17 | ✓ |
 | delonix-networking | 21,400 | 27 | ✓ |
-| delonix-cluster | 20,600 | 11 | ✓ |
+| delonix-cluster | 20,700 | 11 | ✓ |
 | delonix-storage | 11,500 | 9 | ✓ |
 | delonix-node | 9,600 | 4 | ✓ |
 | delonix-gateway | 6,900 | 3 | ✓ |

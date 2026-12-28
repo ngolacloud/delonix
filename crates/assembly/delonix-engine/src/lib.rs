@@ -651,6 +651,22 @@ impl VmService<'_> {
         delonix_vm::pause(self.engine.root(), name)
     }
 
+    /// What a VM uses (ADR-0156): its hypervisor's counters, and the host's own
+    /// reading of that process.
+    pub fn stats(&self, name: &str) -> Result<delonix_compute::vm_backend::VmStats> {
+        let (vm, counters) = delonix_vm::counters(self.engine.root(), name)?;
+        let process = counters.pid.map(delonix_linux::usage::process_sample);
+        Ok(delonix_compute::vm_backend::VmStats {
+            memory_assigned_bytes: delonix_compute::vm_backend::mem_mib(&vm.memory) << 20,
+            started_at_unix: counters
+                .pid
+                .and_then(delonix_linux::usage::process_started_at_unix),
+            cpu_usage_usec: process.as_ref().and_then(|p| p.cpu_usage_usec),
+            memory_resident_bytes: process.as_ref().and_then(|p| p.memory_bytes),
+            counters,
+        })
+    }
+
     /// Where the serial console of a running VM is (ADR-0153).
     pub fn console(&self, name: &str) -> Result<delonix_compute::vm_backend::ConsoleEndpoint> {
         delonix_vm::console(self.engine.root(), name)
