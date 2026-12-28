@@ -19,12 +19,13 @@ use delonix_compute::cgroup_leaf::{leaf_dir_name, LeafLimits, ProcessLeaf};
 use delonix_compute::vm::{console_socket, serial_log_path, vm_namespace_of};
 use delonix_compute::vm_backend::{
     mem_mib, names_a_declared_network, BackendRegistration, Boot, ConsoleEndpoint, CreateStage,
-    HotplugOutcome, VmBackend, VmConfig,
+    DiskCounters, HotplugOutcome, NetworkCounters, VmBackend, VmConfig, VmCounters,
 };
 use delonix_compute::vm_error::{Error, Result};
 use delonix_compute::vm_registry::mac_for;
 use delonix_compute::{ExtraDisk, ExtraNic, Vm};
 use delonix_node::{proc_starttime, safe_to_signal};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -1185,6 +1186,27 @@ impl VmBackend for CloudHypervisorBackend {
 
     fn pause(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         Ok(ch_api_put(&vm.api_socket, "/api/v1/vm.pause")?)
+    }
+
+    /// The VMM's own `vm.counters`, over the socket `pause` uses.
+    fn counters(&self, _vmdir: &Path, vm: &Vm) -> VmCounters {
+        let (disk, network) = ch_api_call(
+            &vm.api_socket,
+            "GET",
+            "/api/v1/vm.counters",
+            Duration::from_secs(2),
+        )
+        .ok()
+        .filter(|(status, _)| http_status_is_2xx(status))
+        .and_then(|(_, body)| device_totals(&body))
+        .map_or((None, None), |(d, n)| (Some(d), Some(n)));
+        VmCounters {
+            // A recycled pid is another process: its numbers are not this VM's.
+            pid: vm.pid.filter(|_| vm.is_live()),
+            memory_used_bytes: None, // its balloon reports no statistics
+            network,
+            disk,
+        }
     }
 
     /// The socket `--serial` was given (see [`ch_serial_dest`]).
@@ -2596,6 +2618,28 @@ fn vm_info_says_running(body: &[u8]) -> bool {
     compact.contains("\"state\":\"Running\"")
 }
 
+/// Pure: the disks and the interfaces of a `vm.counters` body, each summed. A
+/// device is told by what it counts, and `rx` is what the guest received.
+/// `None` when the body is not that, or a device lacks one of its counters: a
+/// sum that misses a device is a wrong number that looks right.
+fn device_totals(body: &[u8]) -> Option<(DiskCounters, NetworkCounters)> {
+    let devices: BTreeMap<String, BTreeMap<String, u64>> = serde_json::from_slice(body).ok()?;
+    let (mut disk, mut net) = (DiskCounters::default(), NetworkCounters::default());
+    for counted in devices.values() {
+        let get = |key: &str| counted.get(key).copied();
+        if get("read_bytes").is_some() {
+            disk.read_bytes += get("read_bytes")?;
+            disk.write_bytes += get("write_bytes")?;
+            disk.read_operations += get("read_ops")?;
+            disk.write_operations += get("write_ops")?;
+        } else if get("rx_bytes").is_some() {
+            net.rx_bytes += get("rx_bytes")?;
+            net.tx_bytes += get("tx_bytes")?;
+        }
+    }
+    Some((disk, net))
+}
+
 /// Pure: the `memory_actual_size` of a `vm.info` body, in bytes — ADR-0068
 /// D5's read-back for memory, never `config.memory.*` (measured, Annex A
 /// finding 4, to answer "plugged" even when nothing plugged: ACPI reported a
@@ -3795,6 +3839,33 @@ mod tests_boot_confirms_the_vmm {
             Some(42)
         );
         assert_eq!(http_content_length("HTTP/1.1 204 No Content"), None);
+    }
+
+    /// The shape of v53.0 (`virtio-devices/src/{block,net}.rs`), latencies that
+    /// were never set included.
+    #[test]
+    fn the_devices_of_a_vm_are_summed_by_kind() {
+        let body = br#"{"_disk0":{"read_bytes":100,"write_bytes":20,"read_ops":3,"write_ops":4,"read_latency_min":18446744073709551615,"read_latency_max":9,"read_latency_avg":1,"write_latency_min":18446744073709551615,"write_latency_max":0,"write_latency_avg":0},"_disk1":{"read_bytes":1,"write_bytes":0,"read_ops":1,"write_ops":0},"_net2":{"rx_bytes":7,"rx_frames":1,"tx_bytes":9,"tx_frames":2}}"#;
+        let (disk, net) = device_totals(body).unwrap();
+        assert_eq!(
+            disk,
+            DiskCounters {
+                read_bytes: 101,
+                write_bytes: 20,
+                read_operations: 4,
+                write_operations: 4
+            }
+        );
+        assert_eq!((net.rx_bytes, net.tx_bytes), (7, 9));
+        // A VM with no interface has moved nothing, and that is known.
+        let (_, none) = device_totals(
+            br#"{"_disk0":{"read_bytes":1,"write_bytes":1,"read_ops":1,"write_ops":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(none, NetworkCounters::default());
+        assert!(device_totals(br#"{"_disk0":{"read_bytes":1}}"#).is_none());
+        assert!(device_totals(b"").is_none());
+        assert!(device_totals(b"[]").is_none());
     }
 
     #[test]
