@@ -473,12 +473,20 @@ mod tests {
         a
     }
 
-    fn free_port() -> u16 {
-        TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
+    /// One forward to `guest`, bound on a port the kernel picks, and that port.
+    ///
+    /// Never ask for a free port and bind it afterwards: between the two, another
+    /// test takes it, and the bind fails with `Address already in use`.
+    fn bound_on_any_port(guest: u16, udp: bool) -> (Vec<Bound>, u16) {
+        let listen = "127.0.0.1:0".parse().unwrap();
+        let b = bind_all(&[Forward { listen, guest, udp }]).unwrap();
+        let port = match &b[0] {
+            Bound::Tcp(l, _) => l.local_addr(),
+            Bound::Udp(s, _) => s.local_addr(),
+        }
+        .unwrap()
+        .port();
+        (b, port)
     }
 
     fn fixed(ip: &str) -> Arc<Address> {
@@ -519,9 +527,7 @@ mod tests {
     #[test]
     fn a_tcp_connection_reaches_the_guest_port() {
         let guest = echo_tcp();
-        let host = free_port();
-        let b = bind_all(&forwards(&[format!("127.0.0.1:{host}:{}/tcp", guest.port())]).unwrap())
-            .unwrap();
+        let (b, host) = bound_on_any_port(guest.port(), false);
         std::thread::spawn(move || serve(b, fixed("127.0.0.1")));
         let mut c = TcpStream::connect(("127.0.0.1", host)).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -541,12 +547,7 @@ mod tests {
                 let _ = guest.send_to(&b[..n], from);
             }
         });
-        let host = UdpSocket::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let b = bind_all(&forwards(&[format!("127.0.0.1:{host}:{gport}/udp")]).unwrap()).unwrap();
+        let (b, host) = bound_on_any_port(gport, true);
         std::thread::spawn(move || serve(b, fixed("127.0.0.1")));
         let c = UdpSocket::bind("127.0.0.1:0").unwrap();
         c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -558,12 +559,12 @@ mod tests {
 
     #[test]
     fn a_taken_port_binds_none_and_is_named() {
-        let free = free_port();
         let taken = TcpListener::bind("127.0.0.1:0").unwrap();
         let tport = taken.local_addr().unwrap().port();
+        // The same number on another loopback address: no other test binds there.
         let e = bind_all(
             &forwards(&[
-                format!("127.0.0.1:{free}:80/tcp"),
+                format!("127.0.0.2:{tport}:80/tcp"),
                 format!("127.0.0.1:{tport}:81/tcp"),
             ])
             .unwrap(),
@@ -572,13 +573,12 @@ mod tests {
         .unwrap();
         assert!(e.starts_with(&format!("127.0.0.1:{tport}/tcp:")), "{e}");
         // The port bound before the failure was let go.
-        TcpListener::bind(("127.0.0.1", free)).expect("the first port is free again");
+        TcpListener::bind(("127.0.0.2", tport)).expect("the first port is free again");
     }
 
     #[test]
     fn a_connection_after_the_address_moved_reads_it_again() {
         let guest = echo_tcp();
-        let host = free_port();
         // First read: an address nothing listens on (the old lease); the
         // second read gives the current one.
         let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -591,8 +591,7 @@ mod tests {
                     .unwrap(),
             )
         })));
-        let b = bind_all(&forwards(&[format!("127.0.0.1:{host}:{}/tcp", guest.port())]).unwrap())
-            .unwrap();
+        let (b, host) = bound_on_any_port(guest.port(), false);
         std::thread::spawn(move || serve(b, addr));
         let mut c = TcpStream::connect(("127.0.0.1", host)).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

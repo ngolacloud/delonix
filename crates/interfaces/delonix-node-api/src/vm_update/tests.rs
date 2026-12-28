@@ -222,7 +222,7 @@ impl Node {
             name: name.into(),
             namespace: String::new(),
         };
-        crate::vms::get_in(&self.vms, &req)
+        crate::vms::get_in(self.dir.path(), &self.vms, &req)
             .unwrap()
             .meta
             .unwrap()
@@ -614,6 +614,10 @@ fn a_vm_is_found_in_its_own_namespace_only() {
     assert_eq!(n.update(&r).unwrap_err().code(), tonic::Code::NotFound);
     r.namespace = "team-a".into();
     succeeded(&n.update(&r).unwrap());
+    // One nobody created is not there, and asking does not create it.
+    r.namespace = "team-b".into();
+    assert_eq!(n.update(&r).unwrap_err().code(), tonic::Code::NotFound);
+    assert!(!n.dir.path().join("vms/team-b").exists());
     // A namespace is a directory: one that is a path is refused, not opened.
     for bad in ["../..", "*", "a/b"] {
         r.namespace = bad.into();

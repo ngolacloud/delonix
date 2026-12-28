@@ -10,13 +10,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
-| context | 6 | 36,400 |
-| adapter | 11 | 111,000 |
-| provider | 12 | 58,800 |
-| interface | 4 | 46,000 |
+| context | 6 | 36,500 |
+| adapter | 11 | 111,600 |
+| provider | 12 | 59,000 |
+| interface | 4 | 46,700 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 258,600 |
-| **total** | **44** | **520,900** |
+| **total** | **44** | **522,600** |
 
 ## Lines per crate
 
@@ -32,7 +32,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 18,300 |
+| delonix-compute | 18,400 |
 | delonix-networking | 5,600 |
 | delonix-stack | 5,100 |
 | delonix-security | 3,900 |
@@ -44,7 +44,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-sdn ⚠️ >20k | 35,300 |
-| delonix-linux ⚠️ >20k | 31,100 |
+| delonix-linux ⚠️ >20k | 31,700 |
 | delonix-oci | 19,500 |
 | delonix-scanner | 6,900 |
 | delonix-vm | 6,000 |
@@ -60,7 +60,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-provider-proxmox ⚠️ >20k | 32,000 |
-| delonix-provider-libvirt | 8,900 |
+| delonix-provider-libvirt | 9,000 |
 | delonix-provider-opnsense | 5,200 |
 | delonix-provider-cloud-hypervisor | 4,200 |
 | delonix-provider-ceph | 2,100 |
@@ -76,8 +76,8 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 27,000 |
-| delonix-cri | 11,900 |
+| delonix-node-api ⚠️ >20k | 27,700 |
+| delonix-cri | 12,000 |
 | delonix-mcp | 4,100 |
 | delonix-mgmt | 3,000 |
 

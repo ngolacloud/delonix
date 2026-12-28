@@ -9,20 +9,6 @@ file is the categorized summary.
 
 ---
 
-## [Unreleased]
-
-### Fixed
-
-- **The kubelet of a rootless kind node can read its image filesystem.** With the
-  `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
-  the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
-  500. The node now has that path, leading to where the snapshotter keeps its layers (#1334). Disk
-  pressure still evicts nothing in kind mode, by design: the thresholds are upstream kind's `0%`,
-  because the disk is the host's. A cluster created before this keeps the defect until it is
-  created again.
-
----
-
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
 
 A **minor** cut from `develop`. It breaks fourteen contracts, each listed below
@@ -134,6 +120,10 @@ with what was **not** measured, are in
 
 ### Added
 
+- **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
+  counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
+  reports the memory its guest uses once it has been started again after the upgrade.
+
 - **Delonix runs on macOS and Windows** (ADR-0036, ADR-0111, ADR-0148). A native
   `delonix` keeps a Linux guest and forwards the engine's commands to it with
   their exit codes: Virtualization.framework on macOS, WSL2 on Windows.
@@ -211,7 +201,8 @@ with what was **not** measured, are in
 - **The node API changes the size of a VM: `UpdateVirtualMachine` (ADR-0152).** vCPUs, memory and the
   boot disk, named by a field mask. What fits the ceilings the VM was created with is added to the
   running guest; anything else is refused unless the request says `allow_restart`. The disk only
-  grows. RPCs that change the same VM now run one at a time. Not yet run against a real guest.
+  grows. RPCs that change the same VM now run one at a time. Run on libvirt under emulation, never
+  against a guest that boots.
 
 - **The node API serves the serial console of a VM: `Console` (ADR-0153).** Raw bytes both ways over
   gRPC, for libvirt and Cloud Hypervisor. One session per VM: a second one is refused unless it asks
@@ -277,6 +268,30 @@ with what was **not** measured, are in
   `/dev/null` no longer ships in rpm images.
 
 ### Fixed
+
+- **The node API reaches a VM outside `default`.** `CreateVirtualMachine` put it in its namespace,
+  and get, start, stop, pause, resume, snapshots and delete then answered `NOT_FOUND`; a create with
+  labels failed and left the VM running. A network used only by such a VM no longer reads as unused.
+  A `request_id` used for one namespace is refused for another.
+- **A container that just exited no longer reads as crashed for a moment.** Its
+  process was collected before its exit code was recorded, and a read in between
+  answered exit 137 for a container that had exited 0. A kubelet polling then saw
+  a failure that did not happen.
+
+- **The kubelet of a rootless kind node can read its image filesystem.** With the
+  `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
+  the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
+  500. The node now has that path, leading to where the snapshotter keeps its layers (#1334). Disk
+  pressure still evicts nothing in kind mode, by design: the thresholds are upstream kind's `0%`,
+  because the disk is the host's. A cluster created before this keeps the defect until it is
+  created again.
+
+- **`kubectl attach` reaches the live stdio of a pod container.** On a node
+  served by `delonix-cri` it printed the log file, each line with its timestamp
+  and stream tag, and dropped what `-i` sent. A container created with `stdin`
+  now reads it, and `stdinOnce` closes it with the first client. It was the one
+  spec of the full `critest` suite that failed. Containers already running keep
+  the old behaviour until they are recreated.
 
 - **A restarted container answers its neighbours at once** (#1700). It came back
   with the same address and another MAC, and peers kept sending to the old one:

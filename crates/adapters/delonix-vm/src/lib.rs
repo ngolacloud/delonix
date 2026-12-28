@@ -695,6 +695,13 @@ pub fn stop(base: &Path, name: &str) -> Result<()> {
     engine(base, ns)?.stop(name)
 }
 
+/// The VM and what its hypervisor has counted (ADR-0156); see
+/// [`delonix_compute::vm::VmEngine::counters`].
+pub fn counters(base: &Path, name: &str) -> Result<(Vm, delonix_compute::vm_backend::VmCounters)> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.counters(name)
+}
+
 /// Where the serial console of a RUNNING VM is (ADR-0153); see
 /// [`delonix_compute::vm::VmEngine::console`].
 pub fn console(base: &Path, name: &str) -> Result<delonix_compute::vm_backend::ConsoleEndpoint> {
