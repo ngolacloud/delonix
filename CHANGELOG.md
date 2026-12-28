@@ -19,6 +19,10 @@ file is the categorized summary.
 
 ### Fixed
 
+- **The node API reaches a VM outside `default`.** `CreateVirtualMachine` put it in its namespace,
+  and get, start, stop, pause, resume, snapshots and delete then answered `NOT_FOUND`; a create with
+  labels failed and left the VM running. A network used only by such a VM no longer reads as unused.
+  A `request_id` used for one namespace is refused for another.
 - **A container that just exited no longer reads as crashed for a moment.** Its
   process was collected before its exit code was recorded, and a read in between
   answered exit 137 for a container that had exited 0. A kubelet polling then saw
@@ -222,7 +226,8 @@ with what was **not** measured, are in
 - **The node API changes the size of a VM: `UpdateVirtualMachine` (ADR-0152).** vCPUs, memory and the
   boot disk, named by a field mask. What fits the ceilings the VM was created with is added to the
   running guest; anything else is refused unless the request says `allow_restart`. The disk only
-  grows. RPCs that change the same VM now run one at a time. Not yet run against a real guest.
+  grows. RPCs that change the same VM now run one at a time. Run on libvirt under emulation, never
+  against a guest that boots.
 
 - **The node API serves the serial console of a VM: `Console` (ADR-0153).** Raw bytes both ways over
   gRPC, for libvirt and Cloud Hypervisor. One session per VM: a second one is refused unless it asks
