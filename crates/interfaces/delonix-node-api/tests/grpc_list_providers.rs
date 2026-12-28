@@ -742,11 +742,15 @@ async fn contract_routes_resolve_and_say_what_is_not_served() {
         assert_eq!(status, 400, "{method} {path}: {v}");
         assert_eq!(v["grpc_status"], 3, "{v}");
     }
-    // A volume of another namespace is a share, which CreateVolume does not
-    // create yet: 501, refused before anything is written.
-    let (status, _, v) = call("POST", "/v1/namespaces/outro/volumes", r#"{"name":"x"}"#).await;
+    // A remote share is in the contract and CreateVolume does not create one
+    // yet: 501, refused before anything is written.
+    let share = r#"{"name":"x","spec":{"remote":{"server":"nas","share":"/x"}}}"#;
+    let (status, _, v) = call("POST", "/v1/namespaces/outro/volumes", share).await;
     assert_eq!(status, 501, "{v}");
     assert_eq!(v["dx"], "DX-6001", "{v}");
+    // A namespace that is not one is refused before it becomes a directory.
+    let (status, _, v) = call("POST", "/v1/namespaces/.ns/volumes", r#"{"name":"x"}"#).await;
+    assert_eq!((status, v["grpc_status"].as_i64()), (400, Some(3)), "{v}");
     // CancelOperation and DeleteVolume are served: what nothing was ever
     // given is 404, decided before anything is written.
     for (method, path) in [

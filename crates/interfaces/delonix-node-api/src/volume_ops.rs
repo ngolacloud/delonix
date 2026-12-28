@@ -8,15 +8,14 @@
 //! does not match, a volume something still uses.
 //!
 //! **What is served, and what is refused by name.** A LOCAL volume is created
-//! in the node's unscoped store — where `delonix volume create` puts it, and
-//! which the read half reports in `default` — with its quota (measured, the
+//! in the namespace asked for (ADR-0155) — for `default`, the node's unscoped
+//! store, where `delonix volume create` puts it — with its quota (measured, the
 //! rootless model), alert threshold, labels and annotations. A PROVISIONED
 //! volume (`spec.provision`) is carved out of a Ceph storage pool the
 //! administrator declared: the pool name is resolved in the allowlist, its
 //! driver (`ceph-rbd`, `cephfs`) allocates and maps the backing object, and
 //! the record names the pool (ADR-0067, ADR-0081; see [`crate::storage`]).
-//! A remote share, a share of another volume, and any namespace but `default`
-//! answer `UNIMPLEMENTED` with the CLI command that does it: each needs a piece
+//! A remote share and a share of another volume answer `UNIMPLEMENTED` with the CLI command that does it: each needs a piece
 //! (a credentials file, the share's carving rules) that lives in the CLI's
 //! composition today.
 //!
@@ -32,6 +31,7 @@
 
 use std::path::Path;
 
+use delonix_storage::pool::{valid_namespace, VolumeId};
 use tonic::Status;
 
 use crate::network_ops::{stale_etag, status_of};
@@ -60,6 +60,12 @@ fn target_href(namespace: &str, name: &str) -> String {
         crate::page::escape(namespace),
         crate::page::escape(name)
     )
+}
+
+/// The namespace a request names, as the store takes it: `default` and none are
+/// the node's unscoped root.
+fn store_of(namespace: &str) -> Option<&str> {
+    (!matches!(namespace, "" | DEFAULT_NAMESPACE)).then_some(namespace)
 }
 
 /// `(label, Some(value))` pairs, the shape `VolumeStore::set_metadata` takes.
@@ -127,6 +133,9 @@ pub fn create_work(
     req: &CreateVolumeRequest,
 ) -> delonix_model::Result<()> {
     let spec = req.spec.clone().unwrap_or_default();
+    let namespace = store_of(&req.namespace);
+    let id = VolumeId::new(namespace, &req.name);
+    let label = id.to_string();
     // Validated before the operation was acknowledged.
     let (quota, alert) = quota_of(&spec).unwrap_or_default();
     // A provisioned volume: the pool driver allocates its data (resolved and
@@ -134,11 +143,20 @@ pub fn create_work(
     // releases it and the reader reports where it lives.
     if let Some(prov) = &spec.provision {
         let size = quota.unwrap_or_default();
-        let alloc = crate::storage::provision_allocate(ceph, root, &req.name, size, prov)?;
-        vols.register_in_pool(root, &req.name, &alloc.path, size, alert, &prov.provider)?;
+        let alloc = crate::storage::provision_allocate(ceph, root, id, size, prov)?;
+        vols.register_in_pool(
+            root,
+            namespace,
+            &req.name,
+            &alloc.path,
+            size,
+            alert,
+            &prov.provider,
+        )?;
         if !req.labels.is_empty() || !req.annotations.is_empty() {
             vols.set_metadata(
                 root,
+                namespace,
                 &req.name,
                 &pairs(&req.labels),
                 &pairs(&req.annotations),
@@ -148,20 +166,21 @@ pub fn create_work(
             root,
             "volume",
             "create",
-            &req.name,
-            &req.name,
+            &label,
+            &label,
             Some(&format!("pool={}", prov.provider)),
         );
         return Ok(());
     }
-    vols.create_local(root, &req.name)?;
+    vols.create_local(root, namespace, &req.name)?;
     let rest = || -> delonix_model::Result<()> {
         if quota.is_some() || alert.is_some() {
-            vols.set_quota(root, &req.name, quota, alert)?;
+            vols.set_quota(root, namespace, &req.name, quota, alert)?;
         }
         if !req.labels.is_empty() || !req.annotations.is_empty() {
             vols.set_metadata(
                 root,
+                namespace,
                 &req.name,
                 &pairs(&req.labels),
                 &pairs(&req.annotations),
@@ -170,10 +189,10 @@ pub fn create_work(
         Ok(())
     };
     if let Err(e) = rest() {
-        let _ = vols.remove(root, None, &req.name);
+        let _ = vols.remove(root, namespace, &req.name);
         return Err(e);
     }
-    delonix_node::events::emit(root, "volume", "create", &req.name, &req.name, None);
+    delonix_node::events::emit(root, "volume", "create", &label, &label, None);
     Ok(())
 }
 
@@ -186,16 +205,18 @@ pub(crate) fn delete_work(
     entry: &Entry,
 ) -> delonix_model::Result<()> {
     let name = &entry.volume.name;
+    let namespace = entry.scoped.then_some(entry.namespace.as_str());
+    let id = VolumeId::new(namespace, name);
+    let label = id.to_string();
     // A pool volume's data is given back to its pool FIRST — the record is what
     // says which pool holds it, so it goes last (ADR-0067). A release that
     // fails stops the delete: a record removed with the object still in the
     // pool would orphan it.
     if let Some(pool) = entry.volume.pool.as_deref() {
-        crate::storage::provision_release(ceph, root, pool, name)?;
+        crate::storage::provision_release(ceph, root, pool, &id)?;
     }
-    let namespace = entry.scoped.then_some(entry.namespace.as_str());
     vols.remove(root, namespace, name)?;
-    delonix_node::events::emit(root, "volume", "remove", name, name, None);
+    delonix_node::events::emit(root, "volume", "remove", &label, &label, None);
     Ok(())
 }
 
@@ -257,6 +278,12 @@ pub fn create_with(
         return Err(Status::invalid_argument("CreateVolume: name is required"));
     }
     vols.validate_name(&req.name).map_err(|e| status_of(&e))?;
+    let namespace = store_of(&req.namespace);
+    if let Some(ns) = namespace.filter(|ns| !valid_namespace(ns)) {
+        return Err(Status::invalid_argument(format!(
+            "CreateVolume: '{ns}' is not a namespace a volume can be in"
+        )));
+    }
     let spec = req.spec.clone().unwrap_or_default();
     match &spec.source {
         None | Some(volume_spec::Source::Local(_)) => {}
@@ -279,15 +306,10 @@ pub fn create_with(
     // declared (ADR-0067, ADR-0081): resolved and sized here, before an
     // operation exists; allocated by `create_work` once it does.
     if let Some(prov) = &spec.provision {
+        VolumeId::new(namespace, &req.name)
+            .check()
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
         crate::storage::check_provision(ceph, prov, spec.quota_bytes)?;
-    }
-    if !matches!(req.namespace.as_str(), "" | DEFAULT_NAMESPACE) {
-        return Err(Status::unimplemented(format!(
-            "CreateVolume: namespace '{}': a local volume lives in the node's unscoped store, \
-             reported in '{DEFAULT_NAMESPACE}'; a volume of another namespace is a share, \
-             which this engine does not create on the node API yet",
-            req.namespace
-        )));
     }
     let (quota, alert) = quota_of(&spec)?;
     let provider = spec
@@ -295,22 +317,23 @@ pub fn create_with(
         .as_ref()
         .map(|p| p.provider.as_str())
         .unwrap_or_default();
-    let target = format!("Volume/{DEFAULT_NAMESPACE}/{}", req.name);
+    let namespace = namespace.unwrap_or(DEFAULT_NAMESPACE);
+    let target = format!("Volume/{namespace}/{}", req.name);
     let fp = create_fingerprint(quota, alert, provider, &req.labels, &req.annotations);
     // The same request sent again is answered with the first answer — before
     // the "already exists" check, which the first request itself made true.
     if let Some(found) = operations::replay(root, "create", &target, &req.request_id, &fp)? {
         return Ok(operations::message(&found));
     }
-    // Any volume reported under this name in `default` — the unscoped root or
-    // the namespace's own sub-tree — makes the name taken: a second one would
-    // be the "exists twice" state every reader refuses.
+    // Any volume reported under this name in the namespace makes it taken. For
+    // `default` that is the unscoped root or the namespace's own sub-tree: a
+    // second one would be the "exists twice" state every reader refuses.
     if volumes::entries(vols, root)?
         .iter()
-        .any(|e| e.namespace == DEFAULT_NAMESPACE && e.volume.name == req.name)
+        .any(|e| e.namespace == namespace && e.volume.name == req.name)
     {
         return Err(Status::already_exists(format!(
-            "volume '{}' already exists in namespace '{DEFAULT_NAMESPACE}'",
+            "volume '{}' already exists in namespace '{namespace}'",
             req.name
         )));
     }
@@ -318,7 +341,7 @@ pub fn create_with(
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
     };
-    let outcome = work(vols, ceph, root, req).map(|()| target_href(DEFAULT_NAMESPACE, &req.name));
+    let outcome = work(vols, ceph, root, req).map(|()| target_href(namespace, &req.name));
     Ok(operations::message(&operations::finish(
         root, rec, outcome,
     )?))
@@ -550,10 +573,14 @@ mod tests {
             with(&|r| r.spec.as_mut().unwrap().alert_percent = 150),
             Code::InvalidArgument
         );
-        assert_eq!(
-            with(&|r| r.namespace = "team-a".into()),
-            Code::Unimplemented
-        );
+        for bad in ["*", "..", "a/b", "-a", ".ns", "a b"] {
+            assert_eq!(
+                with(&|r| r.namespace = bad.into()),
+                Code::InvalidArgument,
+                "{bad}"
+            );
+        }
+        assert!(!root.join("volumes/.ns").exists());
         assert_eq!(
             with(&|r| {
                 r.spec.as_mut().unwrap().source =
@@ -993,5 +1020,63 @@ mod tests {
             !image_exists(name),
             "the RBD image was released from the cluster"
         );
+    }
+
+    #[test]
+    fn one_name_in_two_namespaces_is_two_volumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let read = |ns: &str| {
+            let req = GetVolumeRequest {
+                namespace: ns.into(),
+                name: "data".into(),
+            };
+            volumes::get_in(V, root, &req)
+        };
+        let namespaces = ["default", "team-a", "team-b"];
+        for ns in namespaces {
+            let mut r = create_req("data", "");
+            r.namespace = ns.into();
+            r.labels.insert("of".into(), ns.into());
+            let op = create_in(V, C, root, &r).unwrap();
+            assert_eq!(op.state, OperationState::Succeeded as i32, "{op:?}");
+            assert_eq!(op.target, format!("Volume/{ns}/data"));
+            let link = op.links.iter().find(|l| l.rel == "target").unwrap();
+            assert_eq!(link.href, format!("/v1/namespaces/{ns}/volumes/data"));
+            let taken = create_in(V, C, root, &r).unwrap_err();
+            assert_eq!(taken.code(), tonic::Code::AlreadyExists);
+        }
+        // `default` stays where every volume made before this is.
+        assert!(root.join("volumes/data/_data").is_dir());
+        let file = |ns: &str| {
+            let all = V.list_all(root).unwrap();
+            let own = all.into_iter().find(|o| o.namespace.as_deref() == Some(ns));
+            Path::new(&own.unwrap().volume.mountpoint).join("f")
+        };
+        std::fs::write(file("team-a"), b"a").unwrap();
+        std::fs::write(file("team-b"), b"b").unwrap();
+        for ns in namespaces {
+            let v = read(ns).unwrap();
+            assert_eq!(v.spec.unwrap().quota_bytes, 1 << 30, "{ns}");
+            assert_eq!(v.meta.unwrap().labels["of"], ns);
+        }
+        assert_eq!(read("team-c").unwrap_err().code(), tonic::Code::NotFound);
+
+        let mut gone = delete_req("data");
+        gone.namespace = "team-a".into();
+        let store = crate::store::LocalStore(root.to_path_buf());
+        let op = delete_in(V, C, root, &store, &gone).unwrap();
+        assert_eq!(op.state, OperationState::Succeeded as i32, "{op:?}");
+        assert_eq!(read("team-a").unwrap_err().code(), tonic::Code::NotFound);
+        assert_eq!(std::fs::read(file("team-b")).unwrap(), b"b");
+        assert!(read("default").is_ok());
+        // The events say which volume.
+        let named: Vec<_> = delonix_node::events::read(root)
+            .into_iter()
+            .map(|e| format!("{} {}", e.action, e.name))
+            .collect();
+        for want in ["create data", "create team-b/data", "remove team-a/data"] {
+            assert!(named.iter().any(|n| n == want), "{want}: {named:?}");
+        }
     }
 }

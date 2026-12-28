@@ -567,7 +567,7 @@ SEE ALSO:
   delonix › volume</code></pre></div>
 <h2 id='snapshot'><code>volume snapshot</code></h2>
 <p class='intro'>Point-in-time snapshots of a volume (tar.gz under the volume; safe in rootless)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume snapshot &lt;COMMAND&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume snapshot [OPTIONS] &lt;COMMAND&gt;
 
 Lifecycle Commands:
   create   Create a snapshot NOW (default name: UTC timestamp)
@@ -580,6 +580,9 @@ Maintenance Commands:
   restore  Restore a snapshot INTO the volume (replaces the current data — stop the consumers first)
 
 Options:
+  -n, --namespace &lt;NAMESPACE&gt;
+          Namespace that owns the volume (default: the unscoped root)
+
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 
@@ -656,7 +659,7 @@ Options:
           Carve this volume out of an ALREADY-EXISTING one (a quota&#x27;d, isolated subdirectory — what `kind: ShareVolume` used to be a Kind of its own for). Mounts nothing of its own: exclusive with `--driver`/`--opt`
 
   -n, --namespace &lt;NAMESPACE&gt;
-          Namespace that will own the share (default: the unscoped root) — only with `--parent`
+          Namespace that will own the volume (default: the unscoped root)
 
       --pool &lt;POOL&gt;
           Allocate the volume in this storage pool (see `delonix get storagepools`)
@@ -680,6 +683,10 @@ EXAMPLES:
   # an SMB share with the password read from the vault, never from the shell
   # history
   delonix volume create backups --driver smb --opt server=nas.local --opt share=backups --opt username=delonix --opt password-secret=nas-creds
+
+  # a volume of a namespace: another namespace can have its own with the same
+  # name
+  delonix volume create pgdata --namespace team-a
 
   # an isolated, individually-quota&#x27;d slice carved out of an already-mounted
   # volume

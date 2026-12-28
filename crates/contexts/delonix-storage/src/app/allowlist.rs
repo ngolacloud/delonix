@@ -303,13 +303,23 @@ impl Entry {
             ("vg", self.vg.is_some()),
             ("thinPool", self.thin_pool.is_some()),
             ("dataset", self.dataset.is_some()),
+            ("cephPool", self.ceph_pool.is_some()),
+            ("cephFs", self.ceph_fs.is_some()),
+            ("cephUser", self.ceph_user.is_some()),
+            ("cephConf", self.ceph_conf.is_some()),
         ];
-        let wanted: &[&str] = match self.driver.as_str() {
-            "dir" | "btrfs" => &["path"],
-            "zfs" => &["dataset"],
-            _ => &["vg", "thinPool"],
+        // What each driver needs, and what it takes besides.
+        let (wanted, optional): (&[&str], &[&str]) = match self.driver.as_str() {
+            "dir" | "btrfs" => (&["path"], &[]),
+            "zfs" => (&["dataset"], &[]),
+            "ceph-rbd" => (&["cephPool"], &["cephUser", "cephConf"]),
+            "cephfs" => (&["cephFs"], &["cephPool", "cephUser", "cephConf"]),
+            _ => (&["vg", "thinPool"], &[]),
         };
         for (field, present) in given {
+            if optional.contains(&field) {
+                continue;
+            }
             match (wanted.contains(&field), present) {
                 (true, false) => return Err(format!("driver '{}' needs `{field}`", self.driver)),
                 (false, true) => {
@@ -456,6 +466,33 @@ mod tests {
             parse_err(&format!("{base}    overcommit:\n      ratio: 2\n"))
                 .contains("unknown field `ratio`")
         );
+    }
+
+    #[test]
+    fn a_ceph_pool_is_declared_with_the_clusters_fields_and_no_others() {
+        let entry = |fields: &str| format!("pools:\n  c:\n{fields}");
+        let rbd = "    driver: ceph-rbd\n    cephPool: rbdpool\n";
+        let fs = "    driver: cephfs\n    cephFs: files\n";
+        let who = "    cephUser: delonix\n    cephConf: /etc/ceph/ceph.conf\n";
+        assert!(parse_ok(&entry(rbd)).pools["c"].ceph_user.is_none());
+        parse_ok(&entry(&format!("{rbd}{who}")));
+        parse_ok(&entry(&format!("{fs}    cephPool: data\n{who}")));
+        for (fields, why) in [
+            ("    driver: ceph-rbd\n".to_string(), "needs `cephPool`"),
+            ("    driver: cephfs\n".to_string(), "needs `cephFs`"),
+            (
+                format!("{rbd}    cephFs: files\n"),
+                "`cephFs` does not belong",
+            ),
+            (format!("{rbd}    vg: vg0\n"), "`vg` does not belong"),
+            (
+                format!("    driver: dir\n    path: /srv/x\n{who}"),
+                "`cephUser` does not belong",
+            ),
+        ] {
+            let said = parse_err(&entry(&fields));
+            assert!(said.contains(why), "{said}");
+        }
     }
 
     #[test]

@@ -244,6 +244,36 @@ pub(crate) fn find(
     found.pop().ok_or_else(missing)
 }
 
+/// Refuses a workload of `namespace` that names a volume its namespace does not
+/// have (ADR-0155 D5), before an operation exists. In `default` a name is
+/// created on demand, so nothing is asked. What mounts it holds to the same rule
+/// again: this is the early answer, not the boundary.
+pub(crate) fn check_mounts<'a>(
+    vols: &dyn VolumeStore,
+    root: &Path,
+    namespace: &str,
+    mounts: impl Iterator<Item = &'a crate::proto::v1::Mount>,
+) -> Result<(), Status> {
+    if matches!(namespace, "" | DEFAULT_NAMESPACE) {
+        return Ok(());
+    }
+    for mount in mounts {
+        if let Some(crate::proto::v1::mount::Source::Volume(name)) = &mount.source {
+            find(vols, root, namespace, name).map_err(|e| {
+                Status::new(
+                    e.code(),
+                    format!(
+                        "{}: a workload outside '{DEFAULT_NAMESPACE}' mounts only the volumes of \
+                         its own namespace",
+                        e.message()
+                    ),
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// `GetVolume` under `root`, with its usage measured.
 pub fn get_in(
     vols: &dyn VolumeStore,

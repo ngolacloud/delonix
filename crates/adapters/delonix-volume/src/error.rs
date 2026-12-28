@@ -16,6 +16,14 @@ pub enum Error {
     #[error("invalid volume name: {0:?}")]
     InvalidName(String),
 
+    /// A namespace outside the characters one may carry (ADR-0155 D2). It
+    /// becomes a directory name.
+    #[error(
+        "invalid namespace for a volume: {0:?} (letters, digits, '.', '_' and '-', at most 64, \
+         not starting with '.' or '-')"
+    )]
+    InvalidNamespace(String),
+
     /// A network driver asked for with no device to mount.
     #[error("{0} volume requires a device (the mount target)")]
     MissingDevice(String),
@@ -157,6 +165,7 @@ impl Error {
             Error::UnsupportedBindOption(_) => 1210,
             Error::RelativeTarget(_) => 1211,
             Error::UsageUnmeasurable => 1220,
+            Error::InvalidNamespace(_) => 1222,
             Error::NoSuchVolume(_) => 4201,
             Error::NoSuchSnapshot { .. } => 4202,
             Error::Command { .. } => 9201,
@@ -188,6 +197,7 @@ mod tests {
     fn every_variant() -> Vec<Error> {
         vec![
             Error::InvalidName("a/b".into()),
+            Error::InvalidNamespace("..".into()),
             Error::MissingDevice("nfs".into()),
             Error::NoDevice {
                 driver: "nfs".into(),
