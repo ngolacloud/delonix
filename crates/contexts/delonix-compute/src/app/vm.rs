@@ -99,6 +99,33 @@ pub fn vms_root(root: &Path, namespace: &str) -> PathBuf {
     }
 }
 
+/// Every directory of `root` that may hold VM records: `default`'s first, then
+/// one per other namespace. A VM's own seed directory sits beside them and holds
+/// no record, so reading it as a namespace finds nothing.
+pub fn vm_record_roots(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let flat = vms_root(root, "default");
+    let mut out = vec![flat.clone()];
+    match std::fs::read_dir(&flat) {
+        Ok(dir) => {
+            for entry in dir {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    out.push(entry.path());
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// `[<namespace>/]<name>` as `(namespace, name)`; a bare name is in `default`.
+pub fn split_vm_ref(reference: &str) -> (&str, &str) {
+    reference.split_once('/').unwrap_or(("default", reference))
+}
+
 /// The node-wide IDENTITY of a VM — `<namespace>/<name>`, or the bare name in
 /// `default`. Everything that must be unique per VM across the node and not
 /// just per namespace is keyed by this: the deterministic MAC ([`crate::vm_registry::mac_for`]),

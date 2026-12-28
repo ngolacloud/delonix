@@ -1,7 +1,8 @@
 # ADR-0152: The node API changes the size of a VM, and never restarts it unasked
 
-- **Status:** **Proposed** (2026-12-27), built and tested against fake hypervisors. No real guest
-  was resized: that needs a node with KVM. Awaits the owner's decision.
+- **Status:** **Proposed** (2026-12-27), built, tested against fake hypervisors, and run once on
+  libvirt under emulation with an empty disk for a guest. No guest that boots was resized, and
+  nothing ran with KVM, on Cloud Hypervisor or on Proxmox. Awaits the owner's decision.
 - **Date:** 2026-12-27
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0040 and ADR-0042 (the contract, operations, etags), ADR-0068 (hotplug, its
@@ -51,10 +52,28 @@ it. The same size asked again is «already so» (D1) and succeeds: that answers 
 for the guest.
 
 **D6. One change per VM at a time.** Every RPC that changes a VM takes a `flock` under
-`<root>/locks/vm`, waits 30 s for the one before it, then answers `UNAVAILABLE`. The etag is
+`<root>/locks/vm`, waits 30 s for the one before it, then answers `UNAVAILABLE` (503 on REST). The etag is
 compared under the lock, so of two updates from one version exactly one is made. A retry with the
 same `request_id` gets the same operation, even one still running. The lock covers the wait for the
 guest to confirm a live addition (60 s a field), so a stop sent then may have to be sent again.
+
+## Measured (2026-12-27, libvirt 10.0, QEMU 8.2 emulating x86-64, `qemu:///system`, one node)
+
+The served binary over its unix socket. That host has no KVM and refused the memory lock, so the
+domain was rewritten to `type='qemu'` without its `<memtune>` before libvirt saw it.
+
+- The qcow2 header is readable while the VM runs, with the file owned by `libvirt-qemu`, mode 0644, and
+  the server running as root. A server of another user was not tried.
+- Refused with the VM still running: no mask, a disk growth without `allow_restart`, a stale etag (412).
+- Disk 1 to 2 GiB and memory 256 to 384 MiB in one request: 3.5 s, one new QEMU, both read back.
+  The same `Idempotency-Key` again: the same operation, 30 ms.
+- Live, 1 to 2 vCPUs and 384 to 512 MiB: assigned in the same QEMU, and `FAILED` with `DX-8504` after
+  60 s each, since no guest was there to confirm. A stop sent meanwhile was refused after 30 s.
+- A start made to fail once: the VM was running again with the vCPUs it had. The server killed after
+  the stop: `Interrupted`, the VM stopped, and a later start brought it up.
+
+Two defects came out of it and are fixed: the refusal of a busy VM was a 500 on REST, and asking about
+a namespace that does not exist created its directory.
 
 ## Consequences
 
