@@ -19,6 +19,11 @@ file is the categorized summary.
 
 ### Fixed
 
+- **The node API reaches a VM outside `default`.** `CreateVirtualMachine` put it in its namespace,
+  and get, start, stop, pause, resume, snapshots and delete then answered `NOT_FOUND`; a create with
+  labels failed and left the VM running. A network used only by such a VM no longer reads as unused.
+  A `request_id` used for one namespace is refused for another.
+
 - **The kubelet of a rootless kind node can read its image filesystem.** With the
   `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
   the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered

@@ -10,6 +10,7 @@ use crate::proto::v1::{GetVirtualMachineStatsRequest, VirtualMachineStats};
 
 /// `GetVirtualMachineStats` over the VMs of `vms`.
 pub fn stats_in(
+    root: &std::path::Path,
     vms: &dyn crate::vms::VmPort,
     req: &GetVirtualMachineStatsRequest,
 ) -> Result<VirtualMachineStats, Status> {
@@ -27,9 +28,9 @@ pub fn stats_in(
             req.name
         )));
     }
-    // Qualified: a VM's name is unique in its namespace, not on the node.
+    crate::vms::find(vms, root, namespace, &req.name)?;
     let stats = vms
-        .stats(&format!("{namespace}/{}", req.name))
+        .stats(&crate::vms::reference(namespace, &req.name))
         .map_err(|e| {
             if e.is_not_found() {
                 Status::not_found(format!(

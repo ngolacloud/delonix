@@ -211,12 +211,17 @@ impl StorePort for StateStore {
             .map_err(Into::into)
     }
     fn vm_list(&self) -> Result<Vec<Vm>, Error> {
-        delonix_state::JsonStore::<Vm>::open(self.0.join("vms"))
-            .and_then(|s| s.list())
-            .map_err(Into::into)
+        // Every namespace, not the flat root alone: a network used only by a VM
+        // of another namespace is in use.
+        let mut all = Vec::new();
+        for dir in delonix_compute::vm::vm_record_roots(&self.0)? {
+            all.extend(delonix_state::JsonStore::<Vm>::open(dir)?.list()?);
+        }
+        Ok(all)
     }
     fn vm_update(&self, name: &str, f: &mut dyn FnMut(&mut Vm) -> bool) -> Result<Vm, Error> {
-        delonix_state::JsonStore::<Vm>::open(self.0.join("vms"))
+        let (ns, name) = delonix_compute::vm::split_vm_ref(name);
+        delonix_state::JsonStore::<Vm>::open(delonix_compute::vm::vms_root(&self.0, ns))
             .and_then(|s| s.update(name, |vm| f(vm)))
             .map_err(Into::into)
     }

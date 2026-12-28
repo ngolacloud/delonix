@@ -123,28 +123,37 @@ pub trait VmPort: Send + Sync {
     fn declared_vm_reports(&self) -> Vec<delonix_compute::capability::ProviderReport>;
 }
 
-/// The VM `<namespace>/<name>`, or `NOT_FOUND`. Both must have been checked
-/// against their alphabet: they become part of a path here.
+/// How the engine names one VM: a name is unique in its namespace, not on the
+/// node, and a bare one is read in `default`.
+pub(crate) fn reference(namespace: &str, name: &str) -> String {
+    format!("{}/{name}", requested_namespace(namespace))
+}
+
+/// The VM `<namespace>/<name>`, or `NOT_FOUND`.
 pub(crate) fn find(
     vms: &dyn VmPort,
     root: &Path,
     namespace: &str,
     name: &str,
 ) -> Result<delonix_compute::Vm, Status> {
+    let namespace = requested_namespace(namespace);
     let missing = || {
         Status::not_found(format!(
             "virtual machine '{name}' in namespace '{namespace}'"
         ))
     };
-    // The engine opens a namespace by creating its directory, so a VM with no
+    // Both become part of a path, so they are held to their alphabet first. And
+    // the engine opens a namespace by creating its directory, so a VM with no
     // record is answered without asking it.
-    if !delonix_compute::vm::vms_root(root, namespace)
-        .join(format!("{name}.json"))
-        .is_file()
+    if !delonix_compute::vm::valid_vm_name(name)
+        || !delonix_compute::vm::valid_vm_namespace(namespace)
+        || !delonix_compute::vm::vms_root(root, namespace)
+            .join(format!("{name}.json"))
+            .is_file()
     {
         return Err(missing());
     }
-    vms.status(&format!("{namespace}/{name}")).map_err(|e| {
+    vms.status(&reference(namespace, name)).map_err(|e| {
         if e.is_not_found() {
             missing()
         } else {
@@ -165,24 +174,14 @@ impl VmPort for LocalVmReads {
     fn list(&self) -> Result<Vec<delonix_compute::Vm>, delonix_model::Error> {
         delonix_vm::list(&self.0).map_err(Into::into)
     }
-    // `status`/`exists` are derived from `list` so the test backing names the
-    // `delonix-vm` adapter once for the reads: the engine does the per-VM
-    // reconciliation in production; for a seeded test store the record from
-    // `list` is the same. The mutations reach the adapter directly so the tests
-    // still exercise the seeded fake backend (e.g. a fake with no `pause`).
+    // Every call is the one `delonix-node-api-bin` makes. `status` used to be
+    // looked up in `list`, which walks every namespace, and that hid that the
+    // real one reads a bare name in `default` only.
     fn status(&self, name: &str) -> Result<delonix_compute::Vm, delonix_model::Error> {
-        // `<namespace>/<name>` is the adapter's to answer, with what asking
-        // does to the disk; a bare name is looked for everywhere.
-        if name.contains('/') {
-            return delonix_vm::status(&self.0, name).map_err(Into::into);
-        }
-        self.list()?
-            .into_iter()
-            .find(|v| v.name == name)
-            .ok_or_else(|| delonix_model::Error::VmNotFound(name.to_string()))
+        delonix_vm::status(&self.0, name).map_err(Into::into)
     }
     fn exists(&self, name: &str) -> bool {
-        self.status(name).is_ok()
+        delonix_vm::exists(&self.0, name)
     }
     fn start(&self, name: &str) -> Result<(), delonix_model::Error> {
         delonix_vm::start(&self.0, name)
@@ -319,7 +318,7 @@ fn records(root: &Path, vms: &dyn VmPort) -> Result<Vec<delonix_compute::Vm>, St
         return Ok(Vec::new());
     }
     let mut all = vms.list().map_err(|e| crate::network_ops::status_of(&e))?;
-    all.sort_by(|a, b| a.name.cmp(&b.name));
+    all.sort_by(|a, b| (&a.name, &a.namespace).cmp(&(&b.name, &b.namespace)));
     Ok(all)
 }
 
@@ -456,29 +455,13 @@ pub fn message(vms: &dyn VmPort, vm: &delonix_compute::Vm) -> VirtualMachine {
     }
 }
 
-/// `GetVirtualMachine` through the VM port.
-pub fn get_in(vms: &dyn VmPort, req: &GetVirtualMachineRequest) -> Result<VirtualMachine, Status> {
-    let wanted = requested_namespace(&req.namespace);
-    let missing = || {
-        Status::not_found(format!(
-            "virtual machine '{}' in namespace '{wanted}'",
-            req.name
-        ))
-    };
-    if wanted == "*" {
-        return Err(missing());
-    }
-    let vm = vms.status(&req.name).map_err(|e| {
-        if e.is_not_found() {
-            missing()
-        } else {
-            crate::network_ops::status_of(&e)
-        }
-    })?;
-    if vm.namespace != wanted {
-        return Err(missing());
-    }
-    Ok(message(vms, &vm))
+/// `GetVirtualMachine` under `root`.
+pub fn get_in(
+    root: &Path,
+    vms: &dyn VmPort,
+    req: &GetVirtualMachineRequest,
+) -> Result<VirtualMachine, Status> {
+    find(vms, root, &req.namespace, &req.name).map(|vm| message(vms, &vm))
 }
 
 /// `ListVirtualMachines` under `root`: filtered by `label_selector` and the
@@ -498,7 +481,14 @@ pub fn list_in(
         .iter()
         .filter(|v| ns == "*" || v.namespace == ns)
         .filter(|v| selector.matches(&v.labels))
-        .filter(|v| after.as_ref().is_none_or(|a| v.name.as_str() > a.as_str()));
+        .filter(|v| {
+            // Two namespaces may hold the same name, so the name alone would
+            // skip the second when a page ends between them.
+            after.as_ref().is_none_or(|a| {
+                let last = a.split_once('/').unwrap_or((a, ""));
+                (v.name.as_str(), v.namespace.as_str()) > last
+            })
+        });
     let virtual_machines: Vec<VirtualMachine> = matching
         .by_ref()
         .take(size)
@@ -506,9 +496,10 @@ pub fn list_in(
         .collect();
     let next = match (matching.next(), virtual_machines.last()) {
         (Some(_), Some(last)) => crate::page::encode_token(
-            last.meta
+            &last
+                .meta
                 .as_ref()
-                .map(|m| m.name.as_str())
+                .map(|m| format!("{}/{}", m.name, m.namespace))
                 .unwrap_or_default(),
         ),
         _ => String::new(),
@@ -696,6 +687,7 @@ mod tests {
         let (dir, _backend) = root();
         let vms = LocalVmReads(dir.path().to_path_buf());
         let vm = get_in(
+            dir.path(),
             &vms,
             &GetVirtualMachineRequest {
                 name: "web-a".into(),
@@ -727,6 +719,7 @@ mod tests {
         );
 
         let other_ns = get_in(
+            dir.path(),
             &vms,
             &GetVirtualMachineRequest {
                 name: "web-a".into(),
@@ -737,6 +730,7 @@ mod tests {
         assert_eq!(other_ns.code(), tonic::Code::NotFound);
 
         let db = get_in(
+            dir.path(),
             &vms,
             &GetVirtualMachineRequest {
                 name: "db".into(),

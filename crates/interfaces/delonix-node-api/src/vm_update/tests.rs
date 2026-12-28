@@ -222,7 +222,7 @@ impl Node {
             name: name.into(),
             namespace: String::new(),
         };
-        crate::vms::get_in(&self.vms, &req)
+        crate::vms::get_in(self.dir.path(), &self.vms, &req)
             .unwrap()
             .meta
             .unwrap()
