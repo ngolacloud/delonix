@@ -80,7 +80,10 @@ use serde::{Deserialize, Serialize};
 use super::po;
 
 /// Archive format. The restore REFUSES anything else — see [`check_format`].
-pub const FORMAT: u32 = 1;
+///
+/// 2 added the data of a namespace's volumes (ADR-0155 D6). An archive without
+/// any is still written as 1, so an engine that knows only that restores it.
+pub const FORMAT: u32 = 2;
 
 /// The heavy areas, each opt-in. `master_key` is not about size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,7 +254,8 @@ pub struct Manifest {
     pub scope: Scope,
     pub files: usize,
     pub bytes: u64,
-    /// Volumes whose DATA travels, as `volumes/<name>.tar.gz` members.
+    /// Volumes whose DATA travels, as `volumes/<name>.tar.gz` members (or
+    /// `volumes/.ns/<namespace>/<name>.tar.gz`).
     #[serde(default)]
     pub volume_data: Vec<String>,
     /// Included files per top-level area, for the summary.
@@ -312,7 +316,7 @@ fn stale_entries(
 /// error names both numbers so the answer ("use the version that wrote it") is
 /// in the message rather than in someone's head.
 pub fn check_format(m: &Manifest) -> Result<()> {
-    if m.format == FORMAT {
+    if (1..=FORMAT).contains(&m.format) {
         return Ok(());
     }
     Err(Error::Invalid(po::tf(
@@ -320,7 +324,7 @@ pub fn check_format(m: &Manifest) -> Result<()> {
          the delonix version that wrote it ({ver})",
         &[
             ("got", &m.format.to_string()),
-            ("want", &FORMAT.to_string()),
+            ("want", &format!("1..{FORMAT}")),
             ("ver", &m.delonix_version),
         ],
     )))
@@ -360,7 +364,33 @@ pub fn safe_rel(base: &Path, rel: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
-/// A `volumes/<name>.tar.gz` member's name, as the archive spells it.
+/// The directory of the namespaces' volumes in an archive, as in the state root.
+const NS_MEMBERS: &str = ".ns";
+
+/// How the archive names a volume's data, without `volumes/` and `.tar.gz`.
+fn volume_member(namespace: Option<&str>, name: &str) -> String {
+    match namespace {
+        Some(ns) => format!("{NS_MEMBERS}/{ns}/{name}"),
+        None => name.to_string(),
+    }
+}
+
+/// The volume a member names: the inverse of [`volume_member`], or `None` for
+/// what no volume can be called. Both halves become path components.
+fn parse_volume_member(member: &str) -> Option<(Option<&str>, &str)> {
+    let (namespace, name) = match member.strip_prefix(".ns/") {
+        Some(rest) => {
+            let (ns, name) = rest.split_once('/')?;
+            (Some(ns), name)
+        }
+        None => (None, member),
+    };
+    let ok =
+        valid_volume_member(name) && namespace.is_none_or(delonix_storage::pool::valid_namespace);
+    ok.then_some((namespace, name))
+}
+
+/// A volume's name, as the archive spells it.
 ///
 /// `safe_rel` already keeps the extraction inside the staging dir, but the name
 /// ALSO becomes an argument to `VolumeStore::inspect` and, through it, a path
@@ -563,7 +593,15 @@ pub fn cmd_backup(out: Option<String>, scope: Scope, root: &Path) -> Result<()> 
     if scope.volumes {
         std::fs::create_dir_all(&staging).map_err(io_err("system snapshot create"))?;
         let store = delonix_volume::VolumeStore::open(root)?;
-        for v in store.list()? {
+        for owned in store.list_all()? {
+            let (namespace, v) = (owned.namespace, owned.volume);
+            // A namespace's share lives inside its parent, which carries it, and
+            // a pool's volume has its data in the pool.
+            if let Some(ns) = &namespace {
+                if !is_own_data_dir(&store.scoped(ns)?.volume_dir(&v.name), &v.mountpoint) {
+                    continue;
+                }
+            }
             if delonix_volume::is_network_driver(&v.driver) {
                 println!(
                     "{}",
@@ -575,14 +613,22 @@ pub fn cmd_backup(out: Option<String>, scope: Scope, root: &Path) -> Result<()> 
                 );
                 continue;
             }
-            let tarball = staging.join(format!("{}.tar.gz", v.name));
+            let member = volume_member(namespace.as_deref(), &v.name);
+            let tarball = staging.join(format!("{member}.tar.gz"));
+            if let Some(dir) = tarball.parent() {
+                std::fs::create_dir_all(dir).map_err(io_err("system snapshot create"))?;
+            }
             super::volume::volsnap_run("create", Path::new(&v.mountpoint), &tarball)?;
-            vol_snaps.push((v.name.clone(), tarball));
+            vol_snaps.push((member, tarball));
         }
     }
 
     let manifest = Manifest {
-        format: FORMAT,
+        format: if vol_snaps.iter().any(|(m, _)| m.starts_with(NS_MEMBERS)) {
+            FORMAT
+        } else {
+            1
+        },
         delonix_version: env!("CARGO_PKG_VERSION").to_string(),
         created_unix: now(),
         hostname: hostname(),
@@ -854,7 +900,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
         safe_rel(root, rel)?;
     }
     for v in &s.volumes {
-        if !valid_volume_member(v) {
+        if parse_volume_member(v).is_none() {
             return Err(Error::Invalid(po::tf(
                 "backup: invalid volume name '{name}' in the archive",
                 &[("name", v)],
@@ -970,9 +1016,16 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
     //    verifies each archive before clearing the live data.
     let mut vol_err: Option<Error> = None;
     if !s.volumes.is_empty() {
-        let store = delonix_volume::VolumeStore::open(root)?;
-        for v in &s.volumes {
-            let tarball = staging.join("volumes").join(format!("{v}.tar.gz"));
+        for member in &s.volumes {
+            // Checked with the rest of the archive, before anything was written.
+            let Some((namespace, v)) = parse_volume_member(member) else {
+                continue;
+            };
+            let store = match namespace {
+                Some(ns) => delonix_volume::VolumeStore::open_scoped(root, ns)?,
+                None => delonix_volume::VolumeStore::open(root)?,
+            };
+            let tarball = staging.join("volumes").join(format!("{member}.tar.gz"));
             // The `meta.json` this restore just put back carries the mountpoint
             // of the node the archive was TAKEN from, as an absolute path. On a
             // restore into another root that directory belongs to the source
@@ -987,7 +1040,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
                     "{}",
                     po::tf(
                         "volume {name}: data directory repointed at this state root",
-                        &[("name", v)],
+                        &[("name", member)],
                     )
                 ),
                 Ok(false) => {}
@@ -997,7 +1050,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
                         message: po::tf(
                             "volume '{name}': could not repoint its data directory at this root: \
                              {err}",
-                            &[("name", v), ("err", &e.to_string())],
+                            &[("name", member), ("err", &e.to_string())],
                         ),
                     });
                     continue;
@@ -1013,7 +1066,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
                     vol_err.get_or_insert(Error::Invalid(po::tf(
                         "volume '{name}' names {path} as its data, which is not its own data \
                          directory — not restoring into it",
-                        &[("name", v), ("path", &vol.mountpoint)],
+                        &[("name", member), ("path", &vol.mountpoint)],
                     )));
                 }
                 Ok(vol) => {
@@ -1022,7 +1075,10 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
                     {
                         vol_err.get_or_insert(e);
                     } else {
-                        println!("{}", po::tf("volume {name}: data restored", &[("name", v)]));
+                        println!(
+                            "{}",
+                            po::tf("volume {name}: data restored", &[("name", member)])
+                        );
                     }
                 }
                 Err(e) => {
@@ -1030,7 +1086,7 @@ pub fn cmd_restore(archive: &str, force: bool, dry_run: bool, root: &Path) -> Re
                         context: "system snapshot restore",
                         message: po::tf(
                             "volume '{name}' has data in the backup but no registry entry: {err}",
-                            &[("name", v), ("err", &e.to_string())],
+                            &[("name", member), ("err", &e.to_string())],
                         ),
                     });
                 }
@@ -1514,6 +1570,31 @@ mod tests {
         let s = survey(&a).unwrap();
         assert_eq!(s.state, vec!["networks/dev"]);
         assert_eq!(s.volumes, vec!["pgdata"]);
+    }
+
+    #[test]
+    fn a_volume_member_names_a_volume_or_nothing() {
+        for (ns, name) in [(None, "db"), (Some("team-a"), "db"), (None, "team-a")] {
+            let member = volume_member(ns, name);
+            assert_eq!(parse_volume_member(&member), Some((ns, name)));
+        }
+        for bad in [
+            "",
+            ".ns",
+            ".ns/",
+            ".ns/a",
+            ".ns//db",
+            ".ns/../db",
+            ".ns/a/",
+            ".ns/a/..",
+            ".ns/a/b/c",
+            ".ns/-a/db",
+            "a/b",
+            "../db",
+            "/db",
+        ] {
+            assert_eq!(parse_volume_member(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
