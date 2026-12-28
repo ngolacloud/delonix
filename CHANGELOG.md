@@ -9,35 +9,6 @@ file is the categorized summary.
 
 ---
 
-## [Unreleased]
-
-### Added
-
-- **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
-  counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
-  reports the memory its guest uses once it has been started again after the upgrade.
-
-### Fixed
-
-- **The node API reaches a VM outside `default`.** `CreateVirtualMachine` put it in its namespace,
-  and get, start, stop, pause, resume, snapshots and delete then answered `NOT_FOUND`; a create with
-  labels failed and left the VM running. A network used only by such a VM no longer reads as unused.
-  A `request_id` used for one namespace is refused for another.
-- **A container that just exited no longer reads as crashed for a moment.** Its
-  process was collected before its exit code was recorded, and a read in between
-  answered exit 137 for a container that had exited 0. A kubelet polling then saw
-  a failure that did not happen.
-
-- **The kubelet of a rootless kind node can read its image filesystem.** With the
-  `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
-  the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
-  500. The node now has that path, leading to where the snapshotter keeps its layers (#1334). Disk
-  pressure still evicts nothing in kind mode, by design: the thresholds are upstream kind's `0%`,
-  because the disk is the host's. A cluster created before this keeps the defect until it is
-  created again.
-
----
-
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
 
 A **minor** cut from `develop`. It breaks fourteen contracts, each listed below
@@ -148,6 +119,10 @@ with what was **not** measured, are in
   `DELONIX_SCAN_ACCEPT_UNCOVERED`.
 
 ### Added
+
+- **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
+  counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
+  reports the memory its guest uses once it has been started again after the upgrade.
 
 - **Delonix runs on macOS and Windows** (ADR-0036, ADR-0111, ADR-0148). A native
   `delonix` keeps a Linux guest and forwards the engine's commands to it with
@@ -293,6 +268,23 @@ with what was **not** measured, are in
   `/dev/null` no longer ships in rpm images.
 
 ### Fixed
+
+- **The node API reaches a VM outside `default`.** `CreateVirtualMachine` put it in its namespace,
+  and get, start, stop, pause, resume, snapshots and delete then answered `NOT_FOUND`; a create with
+  labels failed and left the VM running. A network used only by such a VM no longer reads as unused.
+  A `request_id` used for one namespace is refused for another.
+- **A container that just exited no longer reads as crashed for a moment.** Its
+  process was collected before its exit code was recorded, and a read in between
+  answered exit 137 for a container that had exited 0. A kubelet polling then saw
+  a failure that did not happen.
+
+- **The kubelet of a rootless kind node can read its image filesystem.** With the
+  `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
+  the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
+  500. The node now has that path, leading to where the snapshotter keeps its layers (#1334). Disk
+  pressure still evicts nothing in kind mode, by design: the thresholds are upstream kind's `0%`,
+  because the disk is the host's. A cluster created before this keeps the defect until it is
+  created again.
 
 - **`kubectl attach` reaches the live stdio of a pod container.** On a node
   served by `delonix-cri` it printed the log file, each line with its timestamp
