@@ -16,7 +16,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | interface | 4 | 46,200 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 258,900 |
-| **total** | **44** | **522,300** |
+| **total** | **44** | **522,400** |
 
 ## Lines per crate
 
@@ -36,7 +36,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-networking | 5,600 |
 | delonix-stack | 5,100 |
 | delonix-security | 3,900 |
-| delonix-storage | 2,300 |
+| delonix-storage | 2,400 |
 | delonix-node | 1,300 |
 
 ### adapter
@@ -64,7 +64,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-provider-opnsense | 5,200 |
 | delonix-provider-cloud-hypervisor | 4,200 |
 | delonix-provider-ceph | 2,300 |
-| delonix-provider-lvm | 1,300 |
+| delonix-provider-lvm | 1,400 |
 | delonix-provider-truenas | 1,200 |
 | delonix-provider-powerdns | 1,100 |
 | delonix-provider-btrfs | 1,000 |

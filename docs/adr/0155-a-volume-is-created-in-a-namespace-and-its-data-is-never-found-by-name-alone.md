@@ -1,10 +1,11 @@
 # ADR-0155: A volume is created in a namespace, and its data is never found by name alone
 
 - **Status:** **Accepted** (2026-12-28, by the owner), the break of D5 included. Built 2026-12-28.
-  Measured on Linux with the tests of the crates and the real CLI binary: local volumes, a `dir` pool,
-  and a node snapshot restored on the same node and on an empty one. Not measured: Ceph, LVM, ZFS and
-  btrfs on real pools (their drivers ran against fakes), and a container or pod started with a mount
-  through the node API (its refusal and the lookup were).
+  Measured on a Debian 13 VM (kernel 6.12, arm64) with the real CLI and node API: `default` and two
+  other namespaces with one volume name each, on btrfs, LVM-thin, ZFS, CephFS and Ceph RBD (Ceph 18.2,
+  one monitor and one OSD); containers and a pod started through the node API, rootless on local
+  volumes and as root on CephFS. In each, the data stayed apart, deleting one left the others, and a
+  root volume named like another's object was refused. Not measured: more than one node.
 - **Date:** 2026-12-28
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0086 D7 (a name is unique within its namespace), ADR-0040 and ADR-0042 (the
