@@ -1229,7 +1229,41 @@ fn boot_node(
         "systemctl is-active containerd",
         Duration::from_secs(90),
     )?;
+    // Before kubeadm: the kubelet reads this directory from its first sync.
+    node_must(
+        &c,
+        "containerd snapshotter",
+        &link_fuse_overlayfs_root_script(NODE_CONTAINERD_CONFIG, "/var/lib"),
+    )?;
     Ok(c)
+}
+
+/// containerd's configuration in the kind node image.
+const NODE_CONTAINERD_CONFIG: &str = "/etc/containerd/config.toml";
+
+/// In-node script that makes the `imageFs` directory containerd announces exist
+/// when the node uses `fuse-overlayfs`. PURE.
+///
+/// `fuse-overlayfs` is a PROXY plugin: a separate daemon keeps the layers, and
+/// the node image runs it over `/var/lib/containerd-fuse-overlayfs`. containerd
+/// does not know that path — the proxy exports no `root` — and answers
+/// `ImageFsInfo` with the name a built-in snapshotter would use,
+/// `io.containerd.snapshotter.v1.fuse-overlayfs`, which nobody creates. The
+/// kubelet's `stat` of it failed on every sync, so node-pressure eviction and
+/// image GC never ran and `/stats/summary` answered 500 (#1334).
+///
+/// A symlink and not `proxy_plugins.….exports`: the kubelet's `stat` follows it
+/// to the filesystem that holds the layers, containerd needs no restart, and it
+/// does not depend on the containerd version of the node image.
+///
+/// Does nothing on `overlayfs`/`native`, whose directory is containerd's own,
+/// nor over an entry that already exists.
+fn link_fuse_overlayfs_root_script(config: &str, var_lib: &str) -> String {
+    format!(
+        "grep -q '^[[:space:]]*snapshotter = \"fuse-overlayfs\"' {config} || exit 0; \
+         d={var_lib}/containerd/io.containerd.snapshotter.v1.fuse-overlayfs; \
+         [ -e \"$d\" ] || [ -L \"$d\" ] || ln -s {var_lib}/containerd-fuse-overlayfs \"$d\""
+    )
 }
 
 /// Refuses early when the cgroup controllers a Kubernetes node needs are not
@@ -3284,11 +3318,9 @@ fn k8s_version_from_image(image: &str) -> Option<String> {
 /// the config outright. Parity with kind is worth more here than a nicety that
 /// breaks an older node image.
 ///
-/// This does NOT claim the kubelet's image GC and eviction then WORK: with the
-/// `fuse-overlayfs` snapshotter the `imageFs` stats have been measured absent,
-/// so those loops have nothing to read. That is a separate finding needing a
-/// live cluster to re-measure; what this closes is the half where the
-/// thresholds, once they do read, would measure the wrong disk.
+/// These values need the kubelet to READ the disk to mean anything, and with the
+/// `fuse-overlayfs` snapshotter it could not: see
+/// [`link_fuse_overlayfs_root_script`] (#1334).
 ///
 /// `vm/ssh` is NOT this path, and its `KubeletConfiguration`
 /// ([`super::kubeadm_config`]) omits `evictionHard` on purpose, with a test
@@ -3911,6 +3943,48 @@ mod tests {
             ran,
             std::fs::read_to_string(&applied).unwrap_or_default(),
         )
+    }
+
+    /// #1334: on `fuse-overlayfs` the directory containerd announces as `imageFs`
+    /// has to lead to the one the snapshotter writes to. Runs the script against
+    /// a fake node tree, twice, because a second run must change nothing.
+    #[test]
+    fn the_announced_image_fs_leads_to_the_fuse_overlayfs_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(lib.join("containerd")).unwrap();
+        std::fs::create_dir_all(lib.join("containerd-fuse-overlayfs/snapshots")).unwrap();
+        let config = dir.path().join("config.toml");
+        let announced = lib.join("containerd/io.containerd.snapshotter.v1.fuse-overlayfs");
+        let run = |snapshotter: &str| {
+            std::fs::write(
+                &config,
+                format!(
+                    "[proxy_plugins.\"fuse-overlayfs\"]\n  type = \"snapshot\"\n\
+                     [plugins.\"io.containerd.grpc.v1.cri\".containerd]\n  \
+                     snapshotter = \"{snapshotter}\"\n"
+                ),
+            )
+            .unwrap();
+            let script =
+                link_fuse_overlayfs_root_script(config.to_str().unwrap(), lib.to_str().unwrap());
+            assert!(std::process::Command::new("sh")
+                .args(["-c", &script])
+                .status()
+                .unwrap()
+                .success());
+        };
+        // The proxy plugin is always declared; what decides is the snapshotter.
+        run("overlayfs");
+        assert!(announced.symlink_metadata().is_err(), "nothing to link");
+        run("fuse-overlayfs");
+        assert!(announced.join("snapshots").is_dir(), "it must be followed");
+        run("fuse-overlayfs");
+        assert!(
+            !lib.join("containerd-fuse-overlayfs/containerd-fuse-overlayfs")
+                .exists(),
+            "a second run linked inside the directory"
+        );
     }
 
     /// B11: the storage manifest reaches `kubectl apply` exactly as the node
