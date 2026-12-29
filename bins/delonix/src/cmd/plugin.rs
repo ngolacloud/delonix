@@ -322,14 +322,15 @@ pub(crate) fn provided(root: &Path) -> Result<Vec<Provided>> {
         .collect())
 }
 
-/// The plugin Kind a token names, when it is not one of the engine's.
-pub(crate) fn find_kind(root: &Path, token: &str) -> Result<Option<Provided>> {
+/// The plugin Kind a token names, once per version it has and in the order its
+/// author wrote them. Empty for a name of the engine's, and for one nobody has.
+pub(crate) fn find_kind(root: &Path, token: &str) -> Result<Vec<Provided>> {
     if engine_owns(token) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    Ok(provided(root)?
-        .into_iter()
-        .find(|p| p.kind.answers_to(token)))
+    let mut found = provided(root)?;
+    found.retain(|p| p.kind.answers_to(token));
+    Ok(found)
 }
 
 /// Whether a document belongs to a plugin's group, and so not to this engine.

@@ -94,11 +94,11 @@ fn a_kind_is_known_only_while_its_plugin_is_installed() {
     node.install("acme").unwrap();
     assert_eq!(node.version().as_deref(), Some("1.1.0"));
     node.check_document("{ size: small }").unwrap();
-    assert!(find_kind(node.root.path(), "widgets").unwrap().is_some());
+    assert_eq!(find_kind(node.root.path(), "widgets").unwrap().len(), 1);
 
     std::fs::remove_file(node.record()).unwrap();
     assert!(node.check_document("{ size: small }").is_err());
-    assert!(find_kind(node.root.path(), "widgets").unwrap().is_none());
+    assert!(find_kind(node.root.path(), "widgets").unwrap().is_empty());
 }
 
 #[test]
@@ -325,4 +325,40 @@ fn a_file_with_a_plugin_kind_is_refused_whole_by_the_commands_that_act() {
         &refuse(&[own, doc], "t").unwrap_err().to_string(),
         "nothing was done",
     );
+}
+
+#[test]
+fn each_version_of_a_kind_is_checked_with_its_own_schema() {
+    let node = Node::new();
+    let path = node.file("two-1.0.0.json");
+    let text = std::fs::read_to_string(node.file("acme-1.0.0.json")).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut v2 = doc["kinds"][0].clone();
+    v2["apiVersion"] = "acme.example/v2".into();
+    v2["schema"] =
+        serde_json::json!({ "type": "object", "properties": { "litres": { "type": "integer" } } });
+    doc["kinds"].as_array_mut().unwrap().insert(0, v2);
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let root = node.root.path();
+    install(root, &path, None, None, true).unwrap();
+
+    let check = |version: &str, spec: &str| {
+        check_document(root, &widget(&format!("acme.example/{version}"), spec))
+    };
+    check("v1", "{ size: small }").unwrap();
+    check("v2", "{ litres: 3 }").unwrap();
+    says(
+        &check("v2", "{ size: small }").unwrap_err().to_string(),
+        "spec.size: unknown field",
+    );
+    says(
+        &check("v3", "{}").unwrap_err().to_string(),
+        "acme.example/v2 Widget",
+    );
+    let versions: Vec<String> = find_kind(root, "widget")
+        .unwrap()
+        .into_iter()
+        .map(|p| p.kind.api_version)
+        .collect();
+    assert_eq!(versions, ["acme.example/v2", "acme.example/v1"]);
 }

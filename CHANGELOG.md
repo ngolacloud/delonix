@@ -20,6 +20,7 @@ file is the categorized summary.
   --key <pem>` says whose plugins this node trusts; the engine ships with none.
   Nothing of a plugin is executed, and `apply`, `plan` and every other command
   that acts refuse a file with such a Kind before touching anything.
+  A Kind may have several versions in one plugin; `explain --api-version` chooses.
   `docs/plugins.md` shows how to write one, and `examples/plugin/` is one to copy.
 
 ### Changed

@@ -68,6 +68,11 @@ plugin uses, removed Kinds included. Checked at install and at load, because a n
 a name. A document under `delonix.io` never consults a plugin, so a broken one cannot break the
 engine's own manifests.
 
+One Kind may have several versions of its group in one plugin (`v1alpha1` beside `v1`), when every
+name of it is the same. Each document is checked with the schema of the version it names, and nothing
+converts between them. Without this, moving a Kind to a new version would refuse every manifest of the
+old one on the day of the upgrade (owner's decision, 2026-12-29).
+
 **D7. Versions.** `formatVersion` is 1 and any other is refused. `engine.min` is required and
 `engine.before` is optional; both are compared as `X.Y.Z`, at install and at load, so upgrading the
 engine past a plugin turns it off with a message instead of misreading it.
@@ -95,8 +100,6 @@ daemon and no automatic update. Without a plugin installed, the engine reads one
 
 ## Left open
 
-- One Kind in two versions of its group (`v1alpha1` beside `v1`). A plugin declares each name once, so
-  moving a Kind to a new version refuses the manifests of the old one on the day of the upgrade.
 - Applying: a translation into engine Kinds, or a call to the owner's API. Either needs its own ADR,
   because both end D1.
 - The published editor schema (`docs/schema/v1/delonix.json`) does not include plugin Kinds.

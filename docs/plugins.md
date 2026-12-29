@@ -36,8 +36,7 @@ Each Kind:
 | `plural`, `shortNames` | lowercase; the other names `explain` takes |
 | `schema` | the schema of `spec`, an object with at least one field |
 
-No name may be one the engine or another installed plugin already uses. A Kind
-has one `apiVersion` in a plugin.
+No name may be one the engine or another installed plugin already uses.
 
 ### The schema
 
@@ -182,6 +181,12 @@ versions stay in the index, and `library@1.0.0` goes back to one.
 
 - **Adding an optional field** breaks nobody. A new required field, a removed
   one or a narrower limit makes manifests that passed fail.
+- **A new `apiVersion` of a Kind** goes beside the old one, not in its place.
+  Add another entry to `kinds[]` with the same group, `kind`, `plural` and
+  `shortNames`, and its own schema. Each manifest is checked with the schema of
+  the version it names, so the old ones pass until you remove the old entry. Put
+  the one to use first: `explain` shows it, and `explain --api-version` the
+  others.
 - **A new `engine.before`** is how a plugin stops loading on an engine it was
   not made for. It is then refused with that reason, never misread.
 - **Another key** is refused over an installed version. Users have to run

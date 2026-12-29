@@ -36,7 +36,8 @@ pub struct PluginDocument {
     pub description: String,
     /// The engine versions it accepts.
     pub engine: EngineRange,
-    /// The Kinds it teaches.
+    /// The Kinds it teaches. One in several versions appears once per version,
+    /// and the first is the one `explain` shows.
     pub kinds: Vec<PluginKind>,
 }
 
@@ -74,6 +75,13 @@ impl PluginKind {
         [self.kind.as_str(), self.plural.as_str()]
             .into_iter()
             .chain(self.short_names.iter().map(String::as_str))
+    }
+
+    /// The same Kind, whatever the version: its group and every name are equal.
+    /// Anything less would be two Kinds answering to one name.
+    fn is_another_version_of(&self, other: &PluginKind) -> bool {
+        foreign_group(&self.api_version) == foreign_group(&other.api_version)
+            && self.names().eq(other.names())
     }
 
     /// Whether `token` is one of them, in any case.
@@ -222,12 +230,27 @@ impl PluginDocument {
         if doc.kinds.is_empty() || doc.kinds.len() > MAX_KINDS {
             return Err(format!("it must declare between 1 and {MAX_KINDS} Kinds"));
         }
-        let mut seen: Vec<String> = Vec::new();
-        for kind in &doc.kinds {
+        for (i, kind) in doc.kinds.iter().enumerate() {
             kind.check()?;
-            for name in kind.names().map(str::to_ascii_lowercase) {
-                if seen.contains(&name) {
-                    return Err(format!("the name `{name}` is declared twice"));
+            let earlier = &doc.kinds[..i];
+            if earlier.iter().any(|k| k.is_another_version_of(kind)) {
+                if earlier
+                    .iter()
+                    .any(|k| k.kind == kind.kind && k.api_version == kind.api_version)
+                {
+                    return Err(format!(
+                        "{} {} is declared twice",
+                        kind.api_version, kind.kind
+                    ));
+                }
+                continue;
+            }
+            let mut seen: Vec<&str> = earlier.iter().flat_map(PluginKind::names).collect();
+            for name in kind.names() {
+                if seen.iter().any(|s| s.eq_ignore_ascii_case(name)) {
+                    return Err(format!(
+                        "the name `{name}` is declared twice (one Kind may have several versions: same group, same names)"
+                    ));
                 }
                 seen.push(name);
             }
@@ -708,6 +731,34 @@ mod tests {
         ] {
             let e = parse(&with(pointer, value)).expect_err(pointer);
             assert!(e.contains(says), "{pointer}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_kind_may_have_several_versions_and_no_two_kinds_share_a_name() {
+        let second = |edits: &[(&str, Value)]| {
+            let mut doc = plugin();
+            let mut kind = doc["kinds"][0].clone();
+            for (field, value) in edits {
+                kind[*field] = value.clone();
+            }
+            doc["kinds"].as_array_mut().unwrap().push(kind);
+            parse(&doc)
+        };
+        let v2 = ("apiVersion", json!("acme.example/v2"));
+        assert_eq!(second(std::slice::from_ref(&v2)).unwrap().kinds.len(), 2);
+        for edits in [
+            // The same version twice.
+            vec![],
+            // Another group, with the same names.
+            vec![("apiVersion", json!("other.example/v2"))],
+            // The names of the two versions differ, and one is shared.
+            vec![v2.clone(), ("plural", json!("widgetses"))],
+            vec![v2.clone(), ("shortNames", json!([]))],
+            vec![v2, ("kind", json!("Gadget"))],
+        ] {
+            let e = second(&edits).expect_err(&format!("{edits:?}"));
+            assert!(e.contains("declared twice"), "{edits:?}: {e}");
         }
     }
 

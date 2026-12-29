@@ -23406,3 +23406,15 @@ msgstr "deixa de procurar nomes nele; o que veio dele fica instalado"
 
 msgid "Output format: `table` (default) or `json` (stable, for scripts)"
 msgstr "Formato da saída: `table` (por omissão) ou `json` (estável, para scripts)"
+
+msgid "Which version of a plugin's Kind to show, when it has more than one"
+msgstr "Que versão do Kind de um plugin mostrar, quando tem mais de uma"
+
+msgid "--api-version chooses among the versions of a Kind a plugin adds"
+msgstr "--api-version escolhe entre as versões de um Kind que um plugin acrescenta"
+
+msgid "no installed plugin has {kind} in '{version}' — there is: {known}"
+msgstr "nenhum plugin instalado tem {kind} em '{version}' — há: {known}"
+
+msgid "Also in"
+msgstr "Também em"

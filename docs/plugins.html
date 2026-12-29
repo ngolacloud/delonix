@@ -584,8 +584,7 @@ and <code>release.py</code>, which signs it. This page follows it from start to 
 </tr>
 </tbody>
 </table>
-<p>No name may be one the engine or another installed plugin already uses. A Kind
-has one <code>apiVersion</code> in a plugin.</p>
+<p>No name may be one the engine or another installed plugin already uses.</p>
 <h3 id="the-schema">The schema</h3>
 <p>It is a small part of JSON Schema. <strong>Any other keyword refuses the plugin</strong>, so
 that no rule looks checked and is not:</p>
@@ -716,6 +715,12 @@ versions stay in the index, and <code>library@1.0.0</code> goes back to one.</p>
 <ul>
 <li><strong>Adding an optional field</strong> breaks nobody. A new required field, a removed
   one or a narrower limit makes manifests that passed fail.</li>
+<li><strong>A new <code>apiVersion</code> of a Kind</strong> goes beside the old one, not in its place.
+  Add another entry to <code>kinds[]</code> with the same group, <code>kind</code>, <code>plural</code> and
+  <code>shortNames</code>, and its own schema. Each manifest is checked with the schema of
+  the version it names, so the old ones pass until you remove the old entry. Put
+  the one to use first: <code>explain</code> shows it, and <code>explain --api-version</code> the
+  others.</li>
 <li><strong>A new <code>engine.before</code></strong> is how a plugin stops loading on an engine it was
   not made for. It is then refused with that reason, never misread.</li>
 <li><strong>Another key</strong> is refused over an installed version. Users have to run

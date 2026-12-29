@@ -9256,6 +9256,24 @@ check "o release.py do exemplo assina e publica" ok bash -c "cd '$AUT' && openss
 check "o índice que ele escreve é aceite" ok "$BIN" plugin index add library "$AUT/dist/index.json" --key "$AUT/dist/publisher.pem"
 check "e o plugin dele instala-se pelo nome" ok "$BIN" plugin install library
 check "o manifesto do guia é válido" ok "$BIN" stack validate -f "$AUT/shelf.yaml"
+# Uma versão nova ao lado da antiga: cada manifesto contra o esquema da sua.
+python3 - "$AUT/plugin.json" <<'PYV2'
+import copy, json, sys
+doc = json.load(open(sys.argv[1]))
+v2 = copy.deepcopy(doc["kinds"][0])
+v2["apiVersion"] = "library.example/v2"
+v2["schema"]["properties"]["floor"] = {"type": "integer"}
+v2["schema"]["required"].append("floor")
+doc["kinds"].insert(0, v2)
+doc["version"] = "1.1.0"
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+PYV2
+sed 's#example/v1#example/v2#; s/room: study/room: study\n  floor: 2/' "$AUT/shelf.yaml" > "$AUT/shelf2.yaml"
+check "um Kind em duas versões publica-se e instala-se" ok bash -c "cd '$AUT' && ./release.py k && '$BIN' plugin install library"
+check "o manifesto da versão antiga continua válido" ok "$BIN" stack validate -f "$AUT/shelf.yaml"
+check "e o da nova também" ok "$BIN" stack validate -f "$AUT/shelf2.yaml"
+check "um campo só da nova é desconhecido na antiga" ok bash -c "sed 's#example/v2#example/v1#' '$AUT/shelf2.yaml' > '$AUT/x.yaml'; '$BIN' stack validate -f '$AUT/x.yaml' 2>&1 | grep -F 'spec.floor: unknown field' >/dev/null"
+check "explain mostra a versão pedida" ok bash -c "'$BIN' explain Bookshelf | grep -F 'floor' >/dev/null && ! '$BIN' explain Bookshelf --api-version library.example/v1 | grep -F 'floor' >/dev/null"
 sed -i 's/"minItems": 1/"minItems": 2, "maxItems": 1/' "$AUT/plugin.json"
 check "um esquema que nada satisfaz é recusado ao autor" ok bash -c "'$BIN' plugin install '$AUT/plugin.json' --allow-unsigned 2>&1 | grep -F 'accepts nothing' >/dev/null"
 "$BIN" plugin rm library >/dev/null 2>&1; "$BIN" plugin index rm library >/dev/null 2>&1

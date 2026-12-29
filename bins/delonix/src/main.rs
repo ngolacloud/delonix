@@ -471,6 +471,9 @@ enum Cmd {
     Explain {
         /// `<Kind>[.field[.field…]]`, a code (`DX-4501`), or `codes`.
         path: String,
+        /// Which version of a plugin's Kind to show, when it has more than one.
+        #[arg(long, value_name = "GROUP/VERSION")]
+        api_version: Option<String>,
         /// With a code or `codes`: print JSON, in the chosen language.
         #[arg(long)]
         json: bool,
@@ -2225,7 +2228,11 @@ fn run() -> Result<()> {
         Cmd::Secret { action } => cmd::secret::run(action),
         Cmd::Policy { action } => cmd::policy::run(action),
         Cmd::Plugin { action } => cmd::plugin::run(action),
-        Cmd::Explain { path, json } => cmd::schema::explain(&path, json),
+        Cmd::Explain {
+            path,
+            api_version,
+            json,
+        } => cmd::schema::explain(&path, api_version.as_deref(), json),
         Cmd::ApiResources { output } => cmd::resource::api_resources(output),
         Cmd::Apply {
             file,

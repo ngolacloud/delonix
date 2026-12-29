@@ -77,7 +77,7 @@ pub(crate) fn resolve_kind(token: &str) -> Result<&'static KindFacts, Error> {
         ))),
         _ if matches!(
             super::plugin::find_kind(&super::util::state_root(), token),
-            Ok(Some(_))
+            Ok(found) if !found.is_empty()
         ) =>
         {
             Err(Error::Invalid(super::po::tf(
