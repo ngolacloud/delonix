@@ -317,6 +317,10 @@ RAW_CURRENT_EXE_ALLOWED = {
         "the macOS machine binary checks its own code-signing entitlement; there is "
         "no `(deleted)` marker on that kernel"
     ),
+    "bins/delonix-machine/src/plugin_login.rs": (
+        "the same macOS and Windows binary, running itself again within one command; "
+        "it has no dependency on delonix-node, and no `(deleted)` marker there either"
+    ),
 }
 
 

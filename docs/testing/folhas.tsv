@@ -770,3 +770,4 @@ cli	plugin index rm	B	driven live on a Linux arm64 guest (2026-12-28), rootless:
 cli	plugin install	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
 cli	plugin ls	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
 cli	plugin rm	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
+cli	plugin push	B	driven live on a Linux arm64 guest (2026-12-29), rootless: the `plugin` section of scripts/e2e.sh, against a private registry of its own

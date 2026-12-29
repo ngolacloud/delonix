@@ -57,14 +57,16 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     document = out / f"{name}-{version}.json"
     document.write_bytes(data)
-    signature = openssl("dgst", "-sha256", "-sign", key, str(document))
+    signature = base64.b64encode(openssl("dgst", "-sha256", "-sign", key, str(document))).decode()
+    # Beside the document too: `plugin push` and `plugin install <path>` read it there.
+    pathlib.Path(f"{document}.sig").write_text(signature + "\n")
     public_file.write_bytes(public)
     entry["versions"].append(
         {
             "version": version,
             "document": document.name,
             "digest": digest,
-            "signature": base64.b64encode(signature).decode(),
+            "signature": signature,
         }
     )
     index_file.write_text(json.dumps(index, indent=2) + "\n")

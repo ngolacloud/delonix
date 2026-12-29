@@ -1,6 +1,6 @@
 # ADR-0159: A plugin is a signed document that teaches the engine a Kind, and runs nothing
 
-- **Status:** **Accepted** (2026-12-29, by the owner), built, and driven end to end on a Linux arm64
+- **Status:** **Accepted** (2026-12-29, by the owner; D9 added the same day), built, and driven end to end on a Linux arm64
   guest. **Not measured: installing from a real `https://` index**, because none is published yet.
 - **Date:** 2026-12-28
 - **Deciders:** Walter Angolar (owner)
@@ -41,8 +41,7 @@ delonix plugin install <PLUGIN>[@<VERSION>]
 ```
 
 The index is a JSON file, local or `https://`, that names plugins, versions, digests and signatures;
-the documents sit next to it. The engine ships with **no index and no key**, because either would be
-the name of a consumer. A name that two indexes carry is refused until `--index` says which.
+the documents sit next to it. It can also be a path in an OCI registry (D9). A name that two indexes carry is refused until `--index` says which.
 
 **D4. Nothing unsigned is installed by name.** The signature is ECDSA P-256 over the bytes of the
 document, what `cosign sign-blob --key` writes, checked with the key given to `index add`. Also
@@ -81,15 +80,29 @@ engine past a plugin turns it off with a message instead of misreading it.
 **D8. Plugins belong to a state root**, in `<root>/plugins/`, one file each, mode 0600. There is no
 daemon and no automatic update. Without a plugin installed, the engine reads one absent directory.
 
+**D9. An index can be a registry, and one is known from the start** (owner's decision, 2026-12-29).
+
+- `oci://<registry>/<path>` is an index: the plugin `x` is the repository `<path>/x`, and each version
+  is a tag. The artifact has one layer, the document, and the signature in an annotation of it. The
+  checks are the same as for a file: the signature decides, not the registry.
+- **`official`, at `oci://ghcr.io/ngolacloud/delonix-plugins`, is known without `index add`**, with its
+  public key in the binary. It is where the official images already are. It is asked only when no index
+  of the operator has the name. A registry of the operator that refuses to answer is an error, never a
+  reason to go on to the next: that would let another publisher answer for a private name.
+- **A private plugin needs a login, and the engine does not keep it.** The login of `delonix image
+  login` is used when there is one. Otherwise, at a terminal, the engine offers the GitHub login of
+  `gh` for that one download; in a script, `--token-stdin` reads a token. On macOS and Windows the
+  client offers it, because `gh` is on that side.
+- `plugin push <document> <location> --key <pem>` publishes. It checks the signature first, never
+  replaces a version with other content, and never sees the private key.
+
+Private stops people reading a plugin. What stops them changing it is the signature.
+
 ## Alternatives rejected
 
 - **An executable on the `PATH`, like `kubectl`.** Third-party code with the user's rights, for a
   need that is reading a schema.
 - **WebAssembly.** A runtime in the engine's supply chain, for the same need.
-- **An OCI artifact.** Registry, credentials and media types for a file of a few KiB. The index can
-  gain an OCI location later without changing the document.
-- **A default index hosted beside the engine.** It would make `install` work with no `index add`, and
-  would make this repository the one that vouches for third parties. The owner's call, not taken here.
 - **Letting the apply record the document.** See D5.
 
 ## Consequences

@@ -38,7 +38,7 @@ impl Node {
     }
 
     fn install(&self, plugin: &str) -> Result<()> {
-        install(self.root.path(), plugin, None, None, false)
+        install(self.root.path(), plugin, None, None, false, None)
     }
 
     /// The error of an install, and the proof that it left nothing behind.
@@ -170,10 +170,10 @@ fn an_incompatible_plugin_and_one_that_takes_a_name_are_refused() {
         &node.install_refused("twin"),
         "already used by the plugin 'acme'",
     );
-    says(
-        &node.install_refused("nothing"),
-        "plugin 'nothing' in the index",
-    );
+    // In a named index, because a name nobody here has goes on to the official
+    // one, which is on the network.
+    let e = install(node.root.path(), "nothing", Some("a"), None, false, None).unwrap_err();
+    says(&e.to_string(), "plugin 'nothing' in the index");
     says(&node.install_refused("acme@3.0.0"), "version '3.0.0'");
 }
 
@@ -253,7 +253,7 @@ fn going_back_or_changing_publisher_is_never_silent() {
     // Two indexes with the same name: neither is chosen for the operator.
     node.trust("b").unwrap();
     says(&node.install_refused("acme"), "more than one index");
-    let e = install(node.root.path(), "acme", Some("b"), None, false).unwrap_err();
+    let e = install(node.root.path(), "acme", Some("b"), None, false, None).unwrap_err();
     says(&e.to_string(), "signed with another key");
     assert_eq!(node.version().as_deref(), Some("1.1.0"));
 }
@@ -272,19 +272,19 @@ fn a_local_document_says_who_signed_it_or_that_nobody_did() {
         PathBuf::from(node.file("a.pub")),
         PathBuf::from(node.file("b.pub")),
     );
-    let e = install(root, &path, None, Some(&b), false).unwrap_err();
+    let e = install(root, &path, None, Some(&b), false, None).unwrap_err();
     says(&e.to_string(), "signature does not verify");
-    install(root, &path, None, Some(&a), false).unwrap();
+    install(root, &path, None, Some(&a), false, None).unwrap();
     assert!(rows(root).unwrap()[0].signed_by.is_some());
 
     // Signed to unsigned is a change of publisher.
-    let e = install(root, &path, None, None, true).unwrap_err();
+    let e = install(root, &path, None, None, true, None).unwrap_err();
     says(&e.to_string(), "signed with another key");
     std::fs::remove_file(node.record()).unwrap();
-    install(root, &path, None, None, true).unwrap();
+    install(root, &path, None, None, true, None).unwrap();
     assert!(rows(root).unwrap()[0].signed_by.is_none());
     // And a name never takes the flag that skips the signature.
-    assert!(install(root, "acme", None, None, true).is_err());
+    assert!(install(root, "acme", None, None, true, None).is_err());
 }
 
 #[test]
@@ -340,7 +340,7 @@ fn each_version_of_a_kind_is_checked_with_its_own_schema() {
     doc["kinds"].as_array_mut().unwrap().insert(0, v2);
     std::fs::write(&path, doc.to_string()).unwrap();
     let root = node.root.path();
-    install(root, &path, None, None, true).unwrap();
+    install(root, &path, None, None, true, None).unwrap();
 
     let check = |version: &str, spec: &str| {
         check_document(root, &widget(&format!("acme.example/{version}"), spec))

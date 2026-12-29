@@ -1865,7 +1865,55 @@ pub fn registry_client_at(root: &std::path::Path, reference: &str) -> Result<Reg
     })
 }
 
+/// The user name sent with a bare token. ghcr.io reads only the token; a
+/// registry that reads both needs `delonix image login`.
+const TOKEN_USER: &str = "token";
+
 impl RegistryClient {
+    /// Uses `token` for this client only, in place of what `image login` stored.
+    /// Nothing of it is written anywhere.
+    pub fn with_token(mut self, token: &str) -> Self {
+        self.inner.creds = Some((TOKEN_USER.to_string(), token.to_string()));
+        self
+    }
+
+    /// The one layer of a small artifact, and that layer's annotations — what
+    /// [`push_signature`](Self::push_signature) writes. `tag` may be a digest,
+    /// and then the manifest is checked against it; the layer always is against
+    /// the manifest.
+    pub fn small_artifact(
+        &mut self,
+        tag: &str,
+        media_type: &str,
+        max: u64,
+    ) -> Result<(Vec<u8>, BTreeMap<String, String>)> {
+        let bytes = self.get_manifest(tag)?;
+        verify_manifest_digest(tag, &bytes)?;
+        let manifest: ImageManifest = serde_json::from_slice(&bytes)
+            .map_err(|e| Error::Registry(format!("invalid artifact manifest: {e}")))?;
+        let [layer] = manifest.layers().as_slice() else {
+            return Err(Error::Registry(format!(
+                "{tag} has {} layers, and this artifact has one",
+                manifest.layers().len()
+            )));
+        };
+        if layer.media_type().to_string() != media_type {
+            return Err(Error::Registry(format!(
+                "{tag} is a {}, not a {media_type}",
+                layer.media_type()
+            )));
+        }
+        let digest = layer.digest().to_string();
+        let data = self.inner.blob_with_progress_capped(&digest, None, max)?;
+        if with_prefix(&sha256_hex(&data)) != digest {
+            return Err(Error::DigestMismatch(format!(
+                "{tag}: the content does not match {digest}"
+            )));
+        }
+        let annotations = layer.annotations().clone().unwrap_or_default();
+        Ok((data, annotations.into_iter().collect()))
+    }
+
     /// The tag/digest with which the client was created.
     pub fn reference(&self) -> String {
         self.reference.clone()
@@ -6622,6 +6670,28 @@ mod tests {
     /// `blob_with_progress_capped` closes both: the reservation is capped by `max_bytes`, and
     /// the read loop aborts as soon as ACTUAL bytes read exceed it — proven here with a tiny
     /// fake `max_bytes` instead of streaming gigabytes of real data.
+    #[test]
+    fn a_small_artifact_comes_back_with_its_annotations_and_nothing_else_does() {
+        let (port, _gets, _handle) = serve_anon_registry();
+        let root = tempfile::tempdir().unwrap();
+        let open = || registry_client_at(root.path(), &format!("127.0.0.1:{port}/a/b")).unwrap();
+        let notes = std::collections::BTreeMap::from([("k".to_string(), "v".to_string())]);
+        open()
+            .push_signature("1.0.0", "application/x.one", b"text", &notes)
+            .unwrap();
+        let got = open()
+            .small_artifact("1.0.0", "application/x.one", 10)
+            .unwrap();
+        assert_eq!(got, (b"text".to_vec(), notes));
+        let mut refused = |media: &str, max| open().small_artifact("1.0.0", media, max).is_err();
+        assert!(refused("application/x.two", 10), "another media type");
+        assert!(refused("application/x.one", 3), "over the limit");
+        assert!(open()
+            .small_artifact("2.0.0", "application/x.one", 10)
+            .unwrap_err()
+            .is_not_found());
+    }
+
     #[test]
     fn blob_with_progress_capped_aborts_above_the_limit() {
         let (port, _blob_gets, _handle) = serve_anon_registry();
