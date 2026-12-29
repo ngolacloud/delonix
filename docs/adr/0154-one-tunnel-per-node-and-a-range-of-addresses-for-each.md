@@ -57,10 +57,14 @@ keeps the address and MAC its name gives it. A backend that is not on the engine
 is refused on a network with ranges: its VM would be on a local network of the same name.
 
 **D5. ARP for the gateway, DHCP and router advertisements do not cross the uplink**, in either
-direction. Each node serves its own workloads.
+direction. Each node serves its own workloads. On a kernel without the nftables `bridge` family only
+the way in is filtered, which is enough between nodes of this version. A kernel that takes neither
+form is refused the overlay.
 
 **D6. The MTU of an encrypted overlay is 1370**, the tunnel's 1420 less the 50 bytes of VXLAN, on
-the uplink, the bridge, the workloads' interfaces and in the DHCP answer.
+the uplink, the bridge, the workloads' interfaces and in the DHCP answer and the router
+advertisement. `network reload` gives it to the containers that are running. A running VM learns it
+when it starts again or asks for its address again.
 
 **D7. Refused at create:** an overlay whose subnet overlaps another network of the node or whose VNI
 is already used there; a peer without a key in an encrypted network, whose traffic would leave in the
@@ -101,7 +105,8 @@ on it.
    added and removed, and a node still on the old interface. Not proven: separate machines, VMs.
 2. Ranges, VM addresses and MACs (D3, D4). **Built (2026-12-27)** and covered by the same script, the
    DHCP answer included. Not proven: a real VM on it.
-3. The uplink filter and the MTU (D5, D6).
+3. The uplink filter and the MTU (D5, D6). **Built (2026-12-28)** and covered by the same script. Not
+   proven: a real VM. The `netdev` form was checked by itself on a real kernel, not under the engine.
 4. Only then the node API: `CreateNetwork` with the overlay topology, the node's public key, and
    changing the peers of a network that exists. A separate ADR.
 

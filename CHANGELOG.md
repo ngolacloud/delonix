@@ -50,6 +50,13 @@ file is the categorized summary.
   was «not a Kind this engine knows».
 - **`delonix plugin` is a real command.** It was a hidden word that refused
   `docker plugin`, which is still not implemented.
+- **Each node of an overlay is the gateway, the DHCP server and the IPv6 router of its own workloads
+  only** (ADR-0154, third step). Those answers used to cross between nodes, and a workload could send
+  its traffic out through another one. As a result a node no longer reaches the workloads of another
+  from its own gateway address, only from a workload.
+- **The MTU of an encrypted overlay is 1370**, so a full frame is one packet of the tunnel and not two.
+  Containers get it when attached, VMs by DHCP. Run `delonix network reload <name>` on each node after
+  the upgrade: it sets the containers that are running too.
 
 ### Security
 

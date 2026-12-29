@@ -850,17 +850,26 @@ fn dlxinput_rules() -> Vec<String> {
 /// Who may send into each overlay, from this node's network records. A store
 /// that cannot be read admits nobody: the overlay stops, and nothing opens.
 fn overlay_members() -> BTreeMap<u32, BTreeSet<Ipv4Addr>> {
+    crate::overlay::members(&recorded_networks())
+}
+
+/// The MTU of every bridge that has one of its own (ADR-0154 D6).
+fn overlay_mtus() -> BTreeMap<String, u32> {
+    crate::overlay::mtus(&recorded_networks())
+}
+
+/// This node's network records; none, said aloud, when they cannot be read.
+fn recorded_networks() -> Vec<crate::Network> {
     let root = base_root();
     if !root.join("networks").is_dir() {
-        return BTreeMap::new();
+        return Vec::new();
     }
-    match crate::NetworkStore::open(&root).and_then(|s| s.list()) {
-        Ok(networks) => crate::overlay::members(&networks),
-        Err(e) => {
+    crate::NetworkStore::open(&root)
+        .and_then(|s| s.list())
+        .unwrap_or_else(|e| {
             tracing::warn!("no overlay peer is admitted: the network records are unreadable: {e}");
-            BTreeMap::new()
-        }
-    }
+            Vec::new()
+        })
 }
 
 /// [`dlxinput_rules`] with the decision passed in. PURE, same reason as
@@ -4214,7 +4223,8 @@ fn dhcp_serve(bridge: String, prefix: String, stop: std::sync::Arc<std::sync::at
                 continue;
             }
         };
-        if let Some(r) = dhcp_reply(&prefix, &buf[..n]) {
+        let mtu = overlay_mtus().get(&bridge).copied();
+        if let Some(r) = dhcp_reply(&prefix, &buf[..n], mtu) {
             let _ = sock.send_to(&r, "255.255.255.255:68");
         }
     }
@@ -4227,7 +4237,7 @@ fn dhcp_serve(bridge: String, prefix: String, stop: std::sync::Arc<std::sync::at
 /// Address, mask and router all come from the network itself. They used to be
 /// `<a>.<b>.254.<h>`, `255.255.0.0` and `<a>.<b>.0.1` whatever the network was,
 /// which is only right on a `/16`.
-fn dhcp_reply(prefix: &str, req: &[u8]) -> Option<Vec<u8>> {
+fn dhcp_reply(prefix: &str, req: &[u8], mtu: Option<u32>) -> Option<Vec<u8>> {
     let net = crate::Cidr::parse(prefix)?;
     if req.len() < 240 || req[236..240] != [99, 130, 83, 99] {
         return None; // BOOTP + magic cookie
@@ -4273,6 +4283,10 @@ fn dhcp_reply(prefix: &str, req: &[u8]) -> Option<Vec<u8>> {
     r.extend_from_slice(&gw); // router
     r.extend_from_slice(&[6, 4]);
     r.extend_from_slice(&gw); // DNS (our server)
+    if let Some(mtu) = mtu.and_then(|m| u16::try_from(m).ok()) {
+        r.extend_from_slice(&[26, 2]);
+        r.extend_from_slice(&mtu.to_be_bytes()); // interface MTU
+    }
     r.push(255); // end
     Some(r)
 }
@@ -5069,14 +5083,20 @@ fn mac_of_ip(ip: &str) -> Option<String> {
     Some(format!("02:42:{a:02x}:{b:02x}:{c:02x}:{d:02x}"))
 }
 
-/// The veth of a container: `vh` stays with the bridge, `peer` goes inside.
-fn add_port(vh: &str, peer: &str, ip: &str) -> Result<()> {
+/// The veth of a container: `vh` stays with `bridge`, `peer` goes inside.
+fn add_port(vh: &str, peer: &str, ip: &str, bridge: &str) -> Result<()> {
     let mac = mac_of_ip(ip);
     let mut args = vec!["link", "add", vh, "type", "veth", "peer", "name", peer];
     if let Some(mac) = &mac {
         args.extend(["address", mac]);
     }
-    run("ip", &args)
+    run("ip", &args)?;
+    if let Some(mtu) = overlay_mtus().get(bridge) {
+        for end in [vh, peer] {
+            run("ip", &["link", "set", end, "mtu", &mtu.to_string()])?;
+        }
+    }
+    Ok(())
 }
 
 fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str) -> Result<()> {
@@ -5088,7 +5108,7 @@ fn do_attach(netns: &str, ip: &str, bridge: &str, gateway: &str, namespace: &str
     run_ok("ip", &["netns", "del", &netns]);
     run_ok("ip", &["link", "del", &vh]);
     run("ip", &["netns", "add", &netns])?;
-    add_port(&vh, "eth0", ip)?;
+    add_port(&vh, "eth0", ip, &bridge)?;
     run("ip", &["link", "set", &vh, "master", &bridge])?;
     crate::netlink::link_set_up(&vh)?; // KRN-0001: native netlink
     run("ip", &["link", "set", "eth0", "netns", &netns])?;
@@ -5214,7 +5234,7 @@ fn do_attach_extra(
     ensure_net_bridge(&bridge, gateway)?;
     let vh = vh_name_extra(&netns, &ifname);
     run_ok("ip", &["link", "del", &vh]); // clears leftovers
-    add_port(&vh, &ifname, ip)?;
+    add_port(&vh, &ifname, ip, &bridge)?;
     run("ip", &["link", "set", &vh, "master", &bridge])?;
     crate::netlink::link_set_up(&vh)?; // KRN-0001: native netlink
     run("ip", &["link", "set", &ifname, "netns", &netns])?;
@@ -5875,6 +5895,9 @@ fn do_vmtap(
     ensure_net_bridge(&bridge, gateway)?;
     run_ok("ip", &["link", "del", &tap]); // clears leftovers
     run("ip", &["tuntap", "add", "dev", &tap, "mode", "tap"])?;
+    if let Some(mtu) = overlay_mtus().get(&bridge) {
+        run("ip", &["link", "set", &tap, "mtu", &mtu.to_string()])?;
+    }
     run("ip", &["link", "set", &tap, "master", &bridge])?;
     crate::netlink::link_set_up(&tap)?; // KRN-0001: native netlink
     if let (Some(ip), Some(ns)) = (ip, namespace) {
@@ -5953,6 +5976,14 @@ fn do_vxlan(dev: &str, vni: &str, bridge: &str, gateway: &str, dsts_csv: &str) -
                 "nolearning",
             ],
         )?;
+    }
+    // Before it joins the bridge, or the first frames would cross unfiltered.
+    // On one that is there already too: an older version left it without.
+    filter_uplink(&dev, &bridge, gateway)?;
+    if let Some(mtu) = overlay_mtus().get(&bridge) {
+        set_bridge_mtu(&bridge, &dev, *mtu)?;
+    }
+    if !exists {
         run_ok("ip", &["link", "set", &dev, "master", &bridge]);
         let _ = crate::netlink::link_set_up(&dev); // KRN-0001: native netlink (best-effort)
     }
@@ -5983,6 +6014,119 @@ fn do_vxlan(dev: &str, vni: &str, bridge: &str, gateway: &str, dsts_csv: &str) -
         }
     }
     Ok(())
+}
+
+/// The table that keeps each node's own services on that node.
+const UPLINK_TABLE: &str = "dlxuplink";
+
+/// What must not cross between the nodes of an overlay (ADR-0154 D5). Every node
+/// has the gateway address, a DHCP server and router advertisements of its own:
+/// crossing, they answer the workloads of another node, and whichever answer
+/// comes last takes their traffic.
+const UPLINK_RULES: [&str; 4] = [
+    "ether type arp arp daddr ip @gateways counter drop",
+    "ether type arp arp saddr ip @gateways counter drop",
+    "udp dport { 67, 68, 546, 547 } counter drop",
+    "icmpv6 type nd-router-advert counter drop",
+];
+
+/// One transaction that puts [`UPLINK_RULES`] on the uplink `dev`, whatever was
+/// there. Pure.
+///
+/// Both directions, so that a node also protects a peer of an older version.
+/// The `netdev` family, for a kernel with no `bridge` one, has the way in only:
+/// its hook on the way out needs Linux 5.16. There each node still filters all
+/// that reaches it.
+fn uplink_filter_script(family: SpoofFamily, dev: &str, gateway: Ipv4Addr) -> String {
+    let t = format!("{} {UPLINK_TABLE}", family.nft());
+    let mut s = format!(
+        "add table {t}\nadd set {t} gateways {{ type ipv4_addr; }}\n\
+         add element {t} gateways {{ {gateway} }}\n\
+         add chain {t} uplink\nflush chain {t} uplink\n"
+    );
+    for r in UPLINK_RULES {
+        s.push_str(&format!("add rule {t} uplink {r}\n"));
+    }
+    match family {
+        SpoofFamily::Bridge => {
+            for (chain, hook, side) in [
+                ("in", "prerouting", "iifname"),
+                ("out", "postrouting", "oifname"),
+            ] {
+                s.push_str(&format!(
+                    "add chain {t} {chain} {{ type filter hook {hook} priority 0; policy accept; }}\n\
+                     flush chain {t} {chain}\n\
+                     add rule {t} {chain} {side} \"dlxvx*\" jump uplink\n"
+                ));
+            }
+        }
+        // Tied to a device: remade, because one whose device is gone stays.
+        SpoofFamily::Netdev => s.push_str(&format!(
+            "add chain {t} in_{dev}\nflush chain {t} in_{dev}\ndelete chain {t} in_{dev}\n\
+             add chain {t} in_{dev} {{ type filter hook ingress device \"{dev}\" priority 0; policy accept; }}\n\
+             add rule {t} in_{dev} jump uplink\n"
+        )),
+    }
+    s
+}
+
+/// Refuses the uplink when the kernel takes neither form: without the filter a
+/// workload can lose its gateway to another node, at random.
+fn filter_uplink(dev: &str, bridge: &str, fallback: &str) -> Result<()> {
+    let gateway = cidr_of_bridge(bridge)
+        .and_then(|c| c.gateway())
+        .unwrap_or_else(|| fallback.to_string());
+    let gateway = gateway
+        .parse()
+        .map_err(|_| Error::InvalidControlCommand(format!("not a gateway: {gateway:?}")))?;
+    let apply = |family| apply_nft_stdin(&uplink_filter_script(family, dev, gateway));
+    apply(SpoofFamily::Bridge).or_else(|e| apply(SpoofFamily::Netdev).map_err(|_| e))
+}
+
+/// Gives `bridge`, its uplink and every port already on it one MTU, both ends of
+/// each veth included: a workload left with a larger one would send frames that
+/// the uplink drops without a word.
+fn set_bridge_mtu(bridge: &str, uplink: &str, mtu: u32) -> Result<()> {
+    let mtu = mtu.to_string();
+    run("ip", &["link", "set", uplink, "mtu", &mtu])?;
+    let shown = crate::capture("ip", &["-o", "link", "show", "master", bridge])?;
+    for port in shown.lines().filter_map(BridgePort::parse) {
+        if port.mtu == mtu {
+            continue;
+        }
+        if let Some((netns, end)) = port.inside {
+            run_ok(
+                "ip",
+                &["-n", netns, "link", "set", "dev", &end, "mtu", &mtu],
+            );
+        }
+        run_ok("ip", &["link", "set", port.name, "mtu", &mtu]);
+    }
+    run("ip", &["link", "set", bridge, "mtu", &mtu])
+}
+
+/// One line of `ip -o link show master <bridge>`.
+struct BridgePort<'a> {
+    name: &'a str,
+    mtu: &'a str,
+    /// The other end of a veth: its named netns, and `if<index>` there.
+    inside: Option<(&'a str, String)>,
+}
+
+impl<'a> BridgePort<'a> {
+    fn parse(line: &'a str) -> Option<Self> {
+        let mut words = line.split_whitespace();
+        let (name, peer) = match words.nth(1)?.trim_end_matches(':').split_once('@') {
+            Some((name, peer)) => (name, Some(peer)),
+            None => (line.split_whitespace().nth(1)?.trim_end_matches(':'), None),
+        };
+        let after = |key: &str| line.split_whitespace().skip_while(|w| *w != key).nth(1);
+        Some(Self {
+            name,
+            mtu: after("mtu")?,
+            inside: after("link-netns").zip(peer.map(String::from)),
+        })
+    }
 }
 
 /// Removes ONE peer's FDB entry from a VXLAN uplink (runs in the holder).
@@ -12520,6 +12664,7 @@ fn ra_sender_main() {
         // holder runs, and the next RA (8 s) carries the change.
         let lifetime =
             ra_router_lifetime(std::fs::read_to_string(HOST_IPV6_ROUTES).ok().as_deref());
+        let mtus = overlay_mtus();
         for (br, prefix) in ra_bridges() {
             let cname = match std::ffi::CString::new(br.clone()) {
                 Ok(c) => c,
@@ -12540,7 +12685,7 @@ fn ra_sender_main() {
                     4,
                 );
             }
-            let pkt = build_ra(&prefix, lifetime);
+            let pkt = build_ra(&prefix, lifetime, mtus.get(&br).copied());
             // sockaddr_in6 for ff02::1 (all-nodes).
             // SAFETY: zeroes and fills a valid sockaddr_in6; sendto with correct sizes.
             unsafe {
@@ -12654,7 +12799,7 @@ fn has_default_v6_route(table: &str) -> bool {
 /// (A+L → SLAAC on-link). The ICMPv6 checksum is filled in by the kernel (raw socket).
 /// `router_lifetime` 0 announces the prefix without offering a default route
 /// ([`ra_router_lifetime`]).
-fn build_ra(prefix: &[u8; 16], router_lifetime: u16) -> Vec<u8> {
+fn build_ra(prefix: &[u8; 16], router_lifetime: u16, mtu: Option<u32>) -> Vec<u8> {
     let mut p = vec![134u8, 0, 0, 0]; // type=RA, code=0, checksum=0 (kernel)
     p.push(64); // cur hop limit
     p.push(0); // flags M/O = 0 (SLAAC, no DHCPv6)
@@ -12670,6 +12815,10 @@ fn build_ra(prefix: &[u8; 16], router_lifetime: u16) -> Vec<u8> {
     p.extend_from_slice(&14400u32.to_be_bytes()); // preferred lifetime
     p.extend_from_slice(&0u32.to_be_bytes()); // reserved
     p.extend_from_slice(prefix); // 16 bytes of the prefix
+    if let Some(mtu) = mtu {
+        p.extend_from_slice(&[5, 1, 0, 0]); // MTU option (8 bytes)
+        p.extend_from_slice(&mtu.to_be_bytes());
+    }
     p
 }
 
@@ -16904,7 +17053,7 @@ mod tests_dhcp_reply {
     #[test]
     fn a_slash24_reply_is_all_on_the_network() {
         let mac = [0x52, 0x54, 0, 0xc4, 0xb1, 0xe4];
-        let r = dhcp_reply("172.20.9.0/24", &discover(mac)).unwrap();
+        let r = dhcp_reply("172.20.9.0/24", &discover(mac), None).unwrap();
         let yi = std::net::Ipv4Addr::new(r[16], r[17], r[18], r[19]);
         assert_eq!(&r[16..19], &[172, 20, 9], "yiaddr {yi} off the network");
         assert_eq!(
@@ -16922,7 +17071,7 @@ mod tests_dhcp_reply {
     fn a_slash16_reply_is_unchanged() {
         let mac = [0x52, 0x54, 0, 0x72, 0x00, 0xce];
         for net in ["10.210", "10.210.0.0/16"] {
-            let r = dhcp_reply(net, &discover(mac)).unwrap();
+            let r = dhcp_reply(net, &discover(mac), None).unwrap();
             assert_eq!(&r[16..19], &[10, 210, 254]);
             assert!((10..250).contains(&r[19]));
             assert_eq!(opt(&r, 1), vec![255, 255, 0, 0]);
@@ -16941,17 +17090,30 @@ mod tests_dhcp_reply {
         let r = dhcp_reply(
             &super::dhcp_network(c, "172.20.9.1"),
             &discover([0x52, 0x54, 0, 0xc4, 0xb1, 0xe4]),
+            None,
         )
         .unwrap();
         assert_eq!(&r[16..19], &[172, 20, 9]);
+    }
+
+    /// ADR-0154 D6: a guest learns the MTU of an encrypted overlay, and hears
+    /// nothing about it anywhere else.
+    #[test]
+    fn the_reply_names_the_mtu_only_where_there_is_one() {
+        let d = discover([0x52, 0x54, 0, 0xc4, 0xb1, 0xe4]);
+        let with = dhcp_reply("10.201", &d, Some(1370)).unwrap();
+        assert_eq!(opt(&with, 26), 1370u16.to_be_bytes());
+        assert_eq!(opt(&with, 6), vec![10, 201, 0, 1], "the rest still reads");
+        let without = dhcp_reply("10.201", &d, None).unwrap();
+        assert!(super::dhcp_opt(&without[240..], 26).is_none());
     }
 
     #[test]
     fn what_is_not_a_request_gets_no_reply() {
         let mut p = discover([0x52, 0x54, 0, 1, 2, 3]);
         p[242] = 7; // RELEASE
-        assert!(dhcp_reply("10.210", &p).is_none());
-        assert!(dhcp_reply("10.210", &[0u8; 100]).is_none());
+        assert!(dhcp_reply("10.210", &p, None).is_none());
+        assert!(dhcp_reply("10.210", &[0u8; 100], None).is_none());
     }
 }
 
@@ -17113,6 +17275,37 @@ mod tests_control_tokens {
 
     /// ADR-0154 D2: the order is the property. A peer's packet meets its pair or
     /// the drop before any rule that could let it through on other grounds.
+    #[test]
+    fn a_port_of_the_bridge_is_read_with_its_other_end() {
+        use super::BridgePort;
+        let veth = "9: vh1a2b@if8: <BROADCAST,UP> mtu 1500 qdisc noqueue master dlxnab state UP \\    link/ether 02:00:00:00:00:01 brd ff:ff:ff:ff:ff:ff link-netns dlx1a2b";
+        let p = BridgePort::parse(veth).unwrap();
+        assert_eq!((p.name, p.mtu), ("vh1a2b", "1500"));
+        assert_eq!(p.inside, Some(("dlx1a2b", "if8".to_string())));
+        let tap = "12: dlxt9: <BROADCAST,UP> mtu 1370 qdisc fq_codel master dlxnab \\    link/ether 02:00:00:00:00:02";
+        let p = BridgePort::parse(tap).unwrap();
+        assert_eq!((p.name, p.mtu, p.inside), ("dlxt9", "1370", None));
+        assert!(BridgePort::parse("").is_none());
+    }
+
+    /// ADR-0154 D5: the same four refusals in either family, and applying them
+    /// again leaves one copy.
+    #[test]
+    fn the_uplink_filter_is_whole_in_both_families() {
+        use super::{uplink_filter_script, SpoofFamily, UPLINK_RULES};
+        let gw = "10.201.0.1".parse().unwrap();
+        for (family, hooks) in [(SpoofFamily::Bridge, 2), (SpoofFamily::Netdev, 1)] {
+            let s = uplink_filter_script(family, "dlxvx0064", gw);
+            for rule in UPLINK_RULES {
+                assert_eq!(s.matches(rule).count(), 1, "{rule}");
+            }
+            assert!(s.contains("gateways { 10.201.0.1 }"), "{s}");
+            assert_eq!(s.matches("type filter hook").count(), hooks, "{s}");
+            assert_eq!(s.matches("jump uplink").count(), hooks, "{s}");
+            assert!(s.find("flush chain") < s.find("add rule"), "{s}");
+        }
+    }
+
     #[test]
     fn a_peer_is_admitted_per_network_before_anything_else() {
         let members = BTreeMap::from([
@@ -17730,7 +17923,7 @@ mod holder_input_fuzz {
                 "[0-9./]{0,20}",
             ],
         ) {
-            if let Some(r) = dhcp_reply(&prefix, &req) {
+            if let Some(r) = dhcp_reply(&prefix, &req, None) {
                 prop_assert!(r.len() > 240);
                 prop_assert_eq!(&r[236..240], &[99u8, 130, 83, 99][..]);
                 prop_assert_eq!(&r[4..8], &req[4..8]);
@@ -18256,14 +18449,14 @@ fc00f8530ccde7930000000000000000 40 00000000000000000000000000000000 00 00000000
         let prefix = [0xfd, 0, 0, 0x2a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let lifetime = |ra: &[u8]| u16::from_be_bytes([ra[6], ra[7]]);
 
-        let ra = build_ra(&prefix, ra_router_lifetime(Some(NO_V6)));
+        let ra = build_ra(&prefix, ra_router_lifetime(Some(NO_V6)), None);
         assert_eq!(lifetime(&ra), 0, "no host uplink: not a default router");
         // The prefix is still announced, on-link and autonomous: SLAAC and
         // east-west v6 are untouched.
         assert_eq!(&ra[16..20], &[3, 4, 64, 0xc0]);
         assert_eq!(&ra[ra.len() - 16..], &prefix);
 
-        let ra = build_ra(&prefix, ra_router_lifetime(Some(WITH_V6)));
+        let ra = build_ra(&prefix, ra_router_lifetime(Some(WITH_V6)), None);
         assert_eq!(lifetime(&ra), 1800);
 
         // An unreadable table changes nothing.
