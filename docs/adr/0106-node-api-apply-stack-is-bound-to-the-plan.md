@@ -112,6 +112,20 @@ digest to the CLI and reads a distinct exit status for `stale_plan` instead of p
   partial filter now refuses. This is a behaviour change documented under `BREAKING` in the
   CHANGELOG under the 0.x policy (`VERSIONING.md`).
 
+## Amendment (2026-12-28, Proposed): what the digest must also cover
+
+Two things were measured with the real server and CLI (`develop` at `a571758e` plus ADR-0155). Without
+them, D1 and D2 would not bind an approval to what runs.
+
+- **The digest of a `Create` does not depend on the document.** It covers the kind, the name and the
+  differences, and a `Create` has none. A volume of 1 GiB and one of 500 GiB gave the same `planDigest`
+  (`73b8b649…`). The same holds for a Kind that is not compared, such as `Secret`.
+- **The node API ignored the stack's name.** Decided and built on its own: D7, in the next amendment.
+
+**D6. `StackPlan.digest` also covers the manifest and the stack's name.** SHA-256 of the manifest's bytes
+and the name join the list in D1. Another manifest is another plan, even when each change looks the same.
+An image tag that moves on its registry between the plan and the apply is not covered: pin the digest.
+
 ## Amendment (2026-12-29, Accepted and built): the node API passes the stack's name
 
 Measured with the real server and CLI. `plan_in`, `apply_in` and `destroy_in` never passed `stack` to
@@ -131,4 +145,4 @@ change it needs. `DestroyStack` removes the ones its manifest names. The rest ke
 **What this leaves open.** A resource applied before and no longer in any manifest is not pruned; remove
 it by name. A stack applied with the CLI from a directory called `manifests` carries the same mark.
 
-D1 to D5 are still a proposal.
+D1 to D6 are still a proposal.
