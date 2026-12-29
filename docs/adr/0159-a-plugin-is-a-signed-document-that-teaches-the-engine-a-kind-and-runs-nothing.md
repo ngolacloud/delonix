@@ -1,8 +1,7 @@
 # ADR-0159: A plugin is a signed document that teaches the engine a Kind, and runs nothing
 
-- **Status:** **Proposed** (2026-12-28), built, and driven end to end on a Linux arm64 guest. The owner
-  decided D5 (validate, never apply) and where the first plugin's source lives; the rest is open to
-  review.
+- **Status:** **Accepted** (2026-12-29, by the owner), built, and driven end to end on a Linux arm64
+  guest. **Not measured: installing from a real `https://` index**, because none is published yet.
 - **Date:** 2026-12-28
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0007 (the schema is generated from the code), ADR-0017 (cosign keys), ADR-0020
