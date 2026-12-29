@@ -633,6 +633,10 @@ pub struct Container {
     /// That stdin ends with the first client that attached to it (CRI `stdin_once`).
     #[serde(default)]
     pub attach_stdin_once: bool,
+    /// The cgroup's OOM-kill counter before the command could run. Never saved: only
+    /// the process that started this incarnation compares against it.
+    #[serde(skip)]
+    pub oom_kills_at_start: Option<u64>,
     /// `true` if the container has a user namespace (container root ≠ host root).
     #[serde(default)]
     pub userns: bool,
@@ -1063,6 +1067,7 @@ impl Container {
             attach: false,
             attach_stdin: false,
             attach_stdin_once: false,
+            oom_kills_at_start: None,
             userns: false,
             ip: None,
             network: None,

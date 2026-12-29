@@ -44,7 +44,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-sdn ⚠️ >20k | 35,700 |
-| delonix-linux ⚠️ >20k | 31,700 |
+| delonix-linux ⚠️ >20k | 31,800 |
 | delonix-oci | 19,500 |
 | delonix-scanner | 6,900 |
 | delonix-vm | 6,200 |
