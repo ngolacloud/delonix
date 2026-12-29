@@ -164,6 +164,13 @@ with what was **not** measured, are in
 
 ### Added
 
+- **The macOS and Windows clients are published and installable.** A release now
+  carries `delonix-aarch64-macos`, `delonix-x86_64-windows.exe` and
+  `delonix-aarch64-windows.exe` inside the signed `SHA256SUMS`. `install.sh`
+  installs the first on a Mac, and the new `install.ps1` installs the others.
+  Until now a release had Linux binaries only, and a client had to be built from
+  source.
+
 - **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
   counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
   reports the memory its guest uses once it has been started again after the upgrade.

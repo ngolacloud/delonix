@@ -40,3 +40,4 @@ lab.env
 *.pem
 *.p12
 *.pfx
+/dist-client/

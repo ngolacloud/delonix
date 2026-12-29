@@ -9,6 +9,12 @@
 # source checkout is the Makefile's job (`make bootstrap`, `make build`,
 # `make install`).
 #
+# ON A MAC this same command installs the signed macOS client instead: one binary,
+# with no package manager and no host configuration, because the engine runs in a
+# Linux guest there (ADR-0036). Only --user, --version, --uninstall, --print-plan
+# and --insecure-skip-signature mean anything on it; the others are refused by
+# name. Windows has its own installer, install.ps1.
+#
 # RUNTIME ONLY: this installer no longer touches editors. The VS Code extension
 # (developer convenience, not a runtime dependency) has its own installer:
 #   curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install-vscode.sh | bash
@@ -354,6 +360,121 @@ spin() {
   return $rc
 }
 
+# ---------------------------------------------------------------------- macOS
+# The host client, not the engine: one signed binary, nothing else touched.
+MACOS_ASSET="delonix-aarch64-macos"
+# macOS ships no minisign. The official build, pinned by digest: the same one the
+# release workflow signs with, only for this platform.
+MINISIGN_MAC_URL="https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-macos.zip"
+MINISIGN_MAC_SHA="89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63"
+
+# Refused by name BEFORE anything happens: these flags configure a Linux host, and
+# accepting one here would report success for something never done.
+macos_check_flags() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) [ $# -gt 1 ] && shift ;;
+      --user|--uninstall|--print-plan|--insecure-skip-signature|-h|--help) ;;
+      --purge) die "--purge does not apply on macOS: the state lives in the guest. Delete it with \`delonix machine rm\` BEFORE uninstalling" ;;
+      *) die "$1 configures a Linux host and does nothing on macOS (see --help)" ;;
+    esac
+    shift
+  done
+}
+
+macos_minisign() { # prints the path of a usable minisign
+  if command -v minisign >/dev/null 2>&1; then
+    command -v minisign
+    return 0
+  fi
+  mkdir -p "$TMP/minisign" || return 1
+  curl -fsSL -o "$TMP/minisign.zip" "$MINISIGN_MAC_URL" || return 1
+  echo "$MINISIGN_MAC_SHA  $TMP/minisign.zip" | shasum -a 256 -c - >/dev/null 2>&1 || return 1
+  unzip -q -o "$TMP/minisign.zip" minisign -d "$TMP/minisign" || return 1
+  chmod 0755 "$TMP/minisign/minisign"
+  echo "$TMP/minisign/minisign"
+}
+
+install_macos() {
+  local bin_dir priv="" base ms want got
+  # `uname -m` answers x86_64 to a process translated by Rosetta, on a Mac that
+  # can run the client perfectly well.
+  if [ "$(uname -m)" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
+    die "the macOS client is published for Apple Silicon only. On an Intel Mac, build it from a source checkout: make build && make install"
+  fi
+  if [ "$USER_INSTALL" = 1 ]; then bin_dir="$HOME/.local/bin"; else bin_dir="/usr/local/bin"; fi
+
+  if [ "$PRINT_PLAN" = 1 ]; then
+    echo "macOS: would download $MACOS_ASSET ($VERSION), verify its signature and install it as $bin_dir/delonix"
+    return 0
+  fi
+  if [ "$USER_INSTALL" != 1 ] && [ "$(id -u)" -ne 0 ]; then
+    command -v sudo >/dev/null 2>&1 || die "writing to $bin_dir needs root — use --user to install in ~/.local/bin"
+    priv="sudo"
+  fi
+
+  if [ "$UNINSTALL" = 1 ]; then
+    [ -e "$bin_dir/delonix" ] || die "no delonix in $bin_dir (installed with --user? pass --user here too)"
+    $priv rm -f "$bin_dir/delonix" || die "could not remove $bin_dir/delonix"
+    stepok uninstall "removed $bin_dir/delonix"
+    msg "guests and their data were kept in ~/.local/share/delonix/machines"
+    return 0
+  fi
+
+  if [ "$VERSION" = latest ]; then
+    base="https://github.com/$REPO/releases/latest/download"
+  else
+    base="https://github.com/$REPO/releases/download/$VERSION"
+  fi
+  TMP=$(mktemp -d) || die "could not create a temporary directory"
+  CLEANUP_TMP="$TMP"
+  step binary delonix "downloading ($VERSION, macOS arm64)..."
+  curl -fsSL -o "$TMP/SHA256SUMS" "$base/SHA256SUMS" \
+    || die "could not download SHA256SUMS — check the network and that the release exists"
+
+  if [ "$SKIP_SIG" = 1 ]; then
+    warn "signature verification SKIPPED (--insecure-skip-signature) — you are trusting whatever the network served"
+  else
+    curl -fsSL -o "$TMP/SHA256SUMS.minisig" "$base/SHA256SUMS.minisig" \
+      || die "this release has no signature (SHA256SUMS.minisig) — nothing was installed"
+    ms=$(macos_minisign) || die "could not get minisign to verify the release signature — nothing was installed"
+    "$ms" -V -P "$MINISIGN_PUBKEY" -m "$TMP/SHA256SUMS" >/dev/null 2>&1 \
+      || die "SIGNATURE verification FAILED for SHA256SUMS — this release was NOT signed by the delonix key. Do not install. Report it at https://github.com/$REPO/security"
+    step binary signature "minisign verified (SHA256SUMS)"
+  fi
+
+  want=$(awk -v f="$MACOS_ASSET" '$2 == f { print $1 }' "$TMP/SHA256SUMS")
+  [ -n "$want" ] || die "release $VERSION has no macOS client (the first one that has it is v0.3.0)"
+  curl -fL --progress-bar -o "$TMP/delonix" "$base/$MACOS_ASSET" || die "could not download $MACOS_ASSET"
+  got=$(shasum -a 256 "$TMP/delonix" | awk '{ print $1 }')
+  [ "$got" = "$want" ] || die "SHA256 verification FAILED for $MACOS_ASSET — corrupted or tampered download, nothing was installed"
+  step binary delonix "sha256 verified ($MACOS_ASSET)"
+
+  chmod 0755 "$TMP/delonix"
+  "$TMP/delonix" --version >/dev/null 2>&1 \
+    || die "the downloaded client does not start on this Mac (macOS 13 or newer is needed) — nothing was installed"
+  # Beside the destination and then renamed: writing over a signed Mach-O in place
+  # leaves the kernel's cached signature behind and the next run is killed. A
+  # running guest keeps the old file.
+  $priv mkdir -p "$bin_dir" \
+    && $priv cp "$TMP/delonix" "$bin_dir/.delonix.new" \
+    && $priv chmod 0755 "$bin_dir/.delonix.new" \
+    && $priv mv -f "$bin_dir/.delonix.new" "$bin_dir/delonix" \
+    || die "could not write to $bin_dir (use --user to install in ~/.local/bin without root)"
+  stepok binary "delonix -> $bin_dir/delonix"
+
+  case ":$PATH:" in
+    *":$bin_dir:"*)
+      got=$(command -v delonix || true)
+      [ "$got" = "$bin_dir/delonix" ] || warn "another delonix comes first in PATH: $got"
+      ;;
+    *) warn "$bin_dir is not in PATH. Add it: echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.zprofile" ;;
+  esac
+  msg "next: delonix machine doctor, then delonix machine init"
+}
+
+[ "$(uname -s)" != Darwin ] || macos_check_flags "$@"
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-vm)      WITH_VM=0 ;;
@@ -398,6 +519,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+if [ "$(uname -s)" = Darwin ]; then
+  install_macos
+  exit 0
+fi
+
 # Refused here, before anything on the host is touched: a typo must not leave
 # a providers.yaml naming a provider that does not exist. Empty = no --vm-provider
 # was given, so no defaultProvider gets pinned (auto-detection); that is allowed.
@@ -409,7 +535,11 @@ case "$VM_PROVIDER" in
 esac
 
 # ---------------------------------------------------------------- pré-condições
-[ "$(uname -s)" = Linux ] || die "Delonix Runtime is Linux-only."
+case "$(uname -s)" in
+  Linux) ;;
+  MINGW*|MSYS*|CYGWIN*) die "on Windows, install from PowerShell: irm https://github.com/$REPO/releases/latest/download/install.ps1 | iex" ;;
+  *) die "there is no Delonix build for $(uname -s) (only Linux, macOS and Windows)" ;;
+esac
 ARCH=$(uname -m)
 case "$ARCH" in
   x86_64|aarch64) ;;
