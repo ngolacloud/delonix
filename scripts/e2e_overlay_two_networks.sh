@@ -116,6 +116,8 @@ d $A container stop -t 0 keeper ab ar >/dev/null; yes "A infra down" d $A net ne
 yes "a workload of blue starts" d $A container start ab
 yes "blue A->B, with no network reload" png $A ab $BB
 yes "blue B->A" png $B bb $AB
+yes "the container and the uplink are back at 1370" [ "$(mtu $A ab)$(inh $A ip -o link show dlxvx0064 | sed 's/.* mtu \([0-9]*\).*/\1/')" = 13701370 ]
+yes "the uplink filter is back" [ "$(drops | grep -c 'counter packets')" = 4 ]
 for c in keeper ar; do yes "$c starts" d $A container start $c; done
 echo "== B as an older version leaves it: one interface per network"
 on $B cat /home/dlx/.local/share/delonix/wg/node.key | docker exec -i -u dlx $B sh -c 'umask 077; cat > /tmp/k'
