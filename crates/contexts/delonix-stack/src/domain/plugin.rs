@@ -215,6 +215,10 @@ impl PluginDocument {
                 return Err(format!("`{field}` is not a version of the form X.Y.Z"));
             }
         }
+        let before = doc.engine.before.as_deref().and_then(parse_version);
+        if before.is_some_and(|b| Some(b) <= parse_version(&doc.engine.min)) {
+            return Err("no engine version fits: `engine.before` is not after `engine.min`".into());
+        }
         if doc.kinds.is_empty() || doc.kinds.len() > MAX_KINDS {
             return Err(format!("it must declare between 1 and {MAX_KINDS} Kinds"));
         }
@@ -315,13 +319,9 @@ fn check_schema(schema: &Value, path: &str, depth: usize) -> Result<(), String> 
             "properties" => value
                 .as_object()
                 .is_some_and(|p| p.keys().all(|k| !k.is_empty() && printable(k))),
-            "required" => value.as_array().is_some_and(|names| {
-                let declared = map.get("properties").and_then(Value::as_object);
-                names.iter().all(|n| {
-                    n.as_str()
-                        .is_some_and(|n| declared.is_some_and(|d| d.contains_key(n)))
-                })
-            }),
+            "required" => value
+                .as_array()
+                .is_some_and(|names| names.iter().all(Value::is_string)),
             "additionalProperties" => value.is_object() || value == &Value::Bool(false),
             "enum" => value.as_array().is_some_and(|options| {
                 !options.is_empty()
@@ -337,8 +337,39 @@ fn check_schema(schema: &Value, path: &str, depth: usize) -> Result<(), String> 
             return bad(format!("has an invalid `{key}`"));
         }
     }
+    // A schema nothing can satisfy would install, and then refuse every manifest
+    // of whoever uses the plugin. The author is the one who can fix it.
+    for (min, max) in [
+        ("minimum", "maximum"),
+        ("minLength", "maxLength"),
+        ("minItems", "maxItems"),
+    ] {
+        let edge = |key: &str| map.get(key).and_then(Value::as_f64);
+        if edge(min).zip(edge(max)).is_some_and(|(a, b)| a > b) {
+            return bad(format!("accepts nothing: `{min}` is above `{max}`"));
+        }
+    }
     match kind {
         "object" => {
+            let declared = map.get("properties").and_then(Value::as_object);
+            let is_map = map
+                .get("additionalProperties")
+                .is_some_and(Value::is_object);
+            if !is_map && declared.is_none_or(Map::is_empty) {
+                return bad(
+                    "declares no fields, so every field would be refused: it needs `properties`, or `additionalProperties` for a map".into(),
+                );
+            }
+            let undeclared = map
+                .get("required")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|n| !declared.is_some_and(|d| d.contains_key(*n)));
+            if let Some(name) = undeclared {
+                return bad(format!("requires `{name}`, which it does not declare"));
+            }
             for (name, sub) in map
                 .get("properties")
                 .and_then(Value::as_object)
@@ -652,7 +683,12 @@ mod tests {
                 json!(true),
                 "additionalProperties",
             ),
-            ("/kinds/0/schema/required", json!(["siez"]), "`required`"),
+            (
+                "/kinds/0/schema/required",
+                json!(["siez"]),
+                "requires `siez`",
+            ),
+            ("/kinds/0/schema/required", json!([1]), "invalid `required`"),
             (
                 "/kinds/0/schema/properties/on/type",
                 json!("bool"),
@@ -673,6 +709,47 @@ mod tests {
             let e = parse(&with(pointer, value)).expect_err(pointer);
             assert!(e.contains(says), "{pointer}: {e}");
         }
+    }
+
+    #[test]
+    fn a_document_nothing_could_satisfy_is_refused_when_it_is_read() {
+        for (pointer, value, says) in [
+            (
+                "/engine/before",
+                json!("0.3.0"),
+                "`engine.before` is not after",
+            ),
+            (
+                "/kinds/0/schema/properties/on",
+                json!({ "type": "object" }),
+                "`spec.on` declares no fields",
+            ),
+            (
+                "/kinds/0/schema/properties/on",
+                json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+                "`spec.on` declares no fields",
+            ),
+            (
+                "/kinds/0/schema/properties/count/minimum",
+                json!(3.5),
+                "`minimum` is above `maximum`",
+            ),
+            (
+                "/kinds/0/schema/properties/tags/maxItems",
+                json!(0),
+                "`minItems` is above `maxItems`",
+            ),
+            (
+                "/kinds/0/schema/properties/tags/items/minLength",
+                json!(4),
+                "`minLength` is above `maxLength`",
+            ),
+        ] {
+            let e = parse(&with(pointer, value)).expect_err(pointer);
+            assert!(e.contains(says), "{pointer}: {e}");
+        }
+        // One value is still a range.
+        assert!(parse(&with("/kinds/0/schema/properties/count/minimum", json!(3))).is_ok());
     }
 
     #[test]

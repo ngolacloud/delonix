@@ -1199,7 +1199,8 @@ NUNCA são impressos por omissão (redigidos; <code>--reveal</code> é opt-in). 
 cria neste nó</strong>: <code>apply</code> e <code>plan</code> recusam o ficheiro inteiro antes de
 tocar em seja o que for. O motor não traz nenhum índice: <code>plugin index add</code> diz em quem
 este nó confia, com a chave pública com que esse publicador assina
-(<a href="../adr/0159-a-plugin-is-a-signed-document-that-teaches-the-engine-a-kind-and-runs-nothing.md">ADR-0159</a>).""",
+(<a href="../adr/0159-a-plugin-is-a-signed-document-that-teaches-the-engine-a-kind-and-runs-nothing.md">ADR-0159</a>).
+Para escrever o teu: <a href="../plugins.html">Escrever um plugin</a>.""",
         "subs": {
             "install": {"examples": [
                 ("Pelo nome, a partir de um índice de confiança", "delonix plugin install acme"),
@@ -2272,7 +2273,8 @@ and <code>api-resources</code> know those Kinds. Nothing of it is executed, and 
 creates them on this node</strong>: <code>apply</code> and <code>plan</code> refuse the whole file
 before touching anything. The engine ships with no index: <code>plugin index add</code> says whom
 this node trusts, with the public key that publisher signs with
-(<a href="../adr/0159-a-plugin-is-a-signed-document-that-teaches-the-engine-a-kind-and-runs-nothing.md">ADR-0159</a>).""",
+(<a href="../adr/0159-a-plugin-is-a-signed-document-that-teaches-the-engine-a-kind-and-runs-nothing.md">ADR-0159</a>).
+To write your own: <a href="../plugins.html">Writing a plugin</a>.""",
     },
     "policy": {
         "tagline": "The node's admission ceiling (`kind: RuntimePolicy` / `<root>/policy.json`).",
@@ -4238,6 +4240,7 @@ DOC_GROUPS = [
         ]),
         ("Guias", "Guides", [
             ("gitops.html", "GitOps e CI", "GitOps & CI"),
+            ("plugins.html", "Escrever um plugin", "Writing a plugin"),
             ("cloud.html", "cloud-init, cloud-img e CH", "cloud-init, cloud-img & CH"),
             ("labs.html", "Laboratórios", "Labs"),
         ]),
@@ -4258,7 +4261,7 @@ def topbar(active, depth=0):
     `.theme-toggle` e `.nav-toggle` são as mesmas a que o `SITE_JS` já se liga —
     só mudou o SÍTIO (da sidebar para o topo), não o contrato de JS."""
     p = "../" * depth
-    guias = {"gitops.html", "cloud.html"}
+    guias = {"gitops.html", "cloud.html", "plugins.html"}
     ref = {"cheatsheet.html", "kinds.html", "estrutura.html", "glossario.html",
            "estabilidade.html", "codigos.html", "comparacao.html", "cri.html"}
     labs = {"labs.html", "tutorial-delonix-temp.html"}
@@ -9080,6 +9083,7 @@ def main():
     page("cloud.html", "cloud-init, cloud image e Cloud Hypervisor", bi("div", CLOUD, CLOUD_EN))
     labs_page()
     md_page("gitops.md", "gitops.html", "GitOps & CI")
+    md_page("plugins.md", "plugins.html", "Writing a plugin")
     md_page("estrutura.md", "estrutura.html", "Resource structure")
     md_page("cli-stability.md", "estabilidade.html", "Stability promise")
     codes_page()

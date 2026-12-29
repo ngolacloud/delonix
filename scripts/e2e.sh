@@ -9247,6 +9247,18 @@ check "e o seu Kind deixa de ser aceite" ok plugin_missing
 check "plugin rm" ok "$BIN" plugin rm acme
 check "depois do rm volta a faltar" ok plugin_missing
 check "plugin index rm" ok "$BIN" plugin index rm acme
+# O exemplo que o docs/plugins.md manda copiar, assinado pela ferramenta dele e
+# contra o manifesto que o guia mostra: é o caminho de quem escreve um plugin.
+AUT="$OUT/plugin-author"
+rm -rf "$AUT" && cp -r "$REPO/examples/plugin" "$AUT"
+awk '/^```yaml/{p=1;next} /^```/{p=0} p' "$REPO/docs/plugins.md" > "$AUT/shelf.yaml"
+check "o release.py do exemplo assina e publica" ok bash -c "cd '$AUT' && openssl ecparam -genkey -name prime256v1 -noout -out k && ./release.py k"
+check "o índice que ele escreve é aceite" ok "$BIN" plugin index add library "$AUT/dist/index.json" --key "$AUT/dist/publisher.pem"
+check "e o plugin dele instala-se pelo nome" ok "$BIN" plugin install library
+check "o manifesto do guia é válido" ok "$BIN" stack validate -f "$AUT/shelf.yaml"
+sed -i 's/"minItems": 1/"minItems": 2, "maxItems": 1/' "$AUT/plugin.json"
+check "um esquema que nada satisfaz é recusado ao autor" ok bash -c "'$BIN' plugin install '$AUT/plugin.json' --allow-unsigned 2>&1 | grep -F 'accepts nothing' >/dev/null"
+"$BIN" plugin rm library >/dev/null 2>&1; "$BIN" plugin index rm library >/dev/null 2>&1
 
 section "cancelamento: um terminal em modo raw não é nosso para deixar partido"
 ########################################

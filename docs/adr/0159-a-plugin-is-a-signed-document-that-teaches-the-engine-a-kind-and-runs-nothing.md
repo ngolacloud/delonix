@@ -29,7 +29,9 @@ unpack either: one document has no paths to escape through.
 `minLength`, `maxLength`, `minItems`, `maxItems`, `minimum`, `maximum`, `description`. **Any other
 keyword refuses the plugin**: a constraint the engine would not check must not look checked. An
 object is closed unless it says it is a map, so a misspelt field is always refused, also with
-`DELONIX_MANIFEST_LENIENT=1`.
+`DELONIX_MANIFEST_LENIENT=1`. A schema nothing could satisfy (an object with no fields, a minimum
+above its maximum) is refused too, so that its author meets it and not whoever installs the plugin.
+How to write one is in [`docs/plugins.md`](../plugins.md).
 
 **D3. A short name is resolved by an index the operator adds.**
 
@@ -93,6 +95,8 @@ daemon and no automatic update. Without a plugin installed, the engine reads one
 
 ## Left open
 
+- One Kind in two versions of its group (`v1alpha1` beside `v1`). A plugin declares each name once, so
+  moving a Kind to a new version refuses the manifests of the old one on the day of the upgrade.
 - Applying: a translation into engine Kinds, or a call to the owner's API. Either needs its own ADR,
   because both end D1.
 - The published editor schema (`docs/schema/v1/delonix.json`) does not include plugin Kinds.
