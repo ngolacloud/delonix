@@ -1,24 +1,24 @@
 {
   "suites": {
     "cargo-test": {
-      "commit": "38dd4395ae88f8b012b06504aa9e474ca6222a7e",
+      "commit": "720fc574bf3753b94a36ff9623592e6b873eed6f",
       "passed": true,
-      "when": "2026-12-28T19:33:47Z"
+      "when": "2026-12-29T16:49:59Z"
     },
     "chaos": {
-      "commit": "38dd4395ae88f8b012b06504aa9e474ca6222a7e",
+      "commit": "720fc574bf3753b94a36ff9623592e6b873eed6f",
       "passed": true,
-      "when": "2026-12-28T19:52:32Z"
+      "when": "2026-12-29T17:05:46Z"
     },
     "critest": {
-      "commit": "38dd4395ae88f8b012b06504aa9e474ca6222a7e",
+      "commit": "720fc574bf3753b94a36ff9623592e6b873eed6f",
       "passed": true,
-      "when": "2026-12-28T19:50:27Z"
+      "when": "2026-12-29T17:01:37Z"
     },
     "e2e": {
-      "commit": "38dd4395ae88f8b012b06504aa9e474ca6222a7e",
+      "commit": "720fc574bf3753b94a36ff9623592e6b873eed6f",
       "passed": true,
-      "when": "2026-12-28T20:44:31Z"
+      "when": "2026-12-29T17:57:03Z"
     }
   },
   "tag": "v0.3.0"
