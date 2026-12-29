@@ -106,6 +106,24 @@ fn verify_ecdsa_p256(point: &[u8], msg: &[u8], sig_der: &[u8]) -> bool {
     key.verify(msg, sig_der).is_ok()
 }
 
+/// Whether `signature` (base64 of a DER ECDSA signature, what `cosign sign-blob
+/// --key` prints) is `pubkey_pem`'s over exactly `blob`. An unreadable signature
+/// is one that does not verify; an unreadable key is an error.
+pub fn verify_blob(pubkey_pem: &str, blob: &[u8], signature: &str) -> Result<bool> {
+    let point = p256_point_from_pem(pubkey_pem)?;
+    Ok(base64::engine::general_purpose::STANDARD
+        .decode(signature.trim())
+        .is_ok_and(|der| verify_ecdsa_p256(&point, blob, &der)))
+}
+
+/// A short name for a public key, equal for two PEM files of the same key.
+/// Fails when the PEM holds no P-256 public key.
+pub fn public_key_fingerprint(pubkey_pem: &str) -> Result<String> {
+    let mut hex = sha256_hex(&p256_point_from_pem(pubkey_pem)?);
+    hex.truncate(16);
+    Ok(hex)
+}
+
 /// Verifies the cosign signature of `reference` with the public key `pubkey_pem`.
 /// Returns the digest of the verified manifest, or an instructive error if the image
 /// is not signed or the signature does not check out.
@@ -397,7 +415,8 @@ the registry did not answer for {sig_tag}: {}",
 mod tests {
     use super::{
         default_signing_key_path, ensure_signing_key, p256_point_from_pem, p256_point_to_pem,
-        pem_wrap, sign_image, verify_ecdsa_p256, verify_signature, verify_signature_at, Error,
+        pem_wrap, public_key_fingerprint, sign_image, verify_blob, verify_ecdsa_p256,
+        verify_signature, verify_signature_at, Error,
     };
 
     #[test]
@@ -414,6 +433,25 @@ mod tests {
                                               // genuine signature checks out; tampered message does not.
         assert!(verify_ecdsa_p256(point, msg, sig.as_ref()));
         assert!(!verify_ecdsa_p256(point, b"tampered", sig.as_ref()));
+    }
+
+    /// A signature of OpenSSL's, over a P-256 key of OpenSSL's: the format is
+    /// `cosign sign-blob`'s and not merely one this module agrees with itself on.
+    #[test]
+    fn a_detached_blob_signature_binds_the_key_and_every_byte() {
+        const PEM: &str = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvF5UTjBlDcsX2g0zkEToYhIzgZIX\nlqrXmT+Ub/x0pSGJcdB+dAYD5ZxxmS9+kMNsdRxcX7qxeOSGpT+5opxf+A==\n-----END PUBLIC KEY-----\n";
+        const SIG: &str = "MEQCIBSxJBuC866+YewiCejy/g8q2OgVsOi9gH9UAjEwbcNMAiBlqxsGe+EfByY/NLvT1CM5Xqn6ugkhz9EfgwjE0xqzoQ==";
+        assert!(verify_blob(PEM, b"a plugin\n", &format!("{SIG}\n")).unwrap());
+        assert!(!verify_blob(PEM, b"a plugim\n", SIG).unwrap());
+        assert!(!verify_blob(PEM, b"a plugin\n", "not base64!").unwrap());
+        assert!(verify_blob("not a key", b"a plugin\n", SIG).is_err());
+
+        let other = p256_point_to_pem(&[&[4u8][..], &[7u8; 64]].concat()).unwrap();
+        assert!(!verify_blob(&other, b"a plugin\n", SIG).unwrap());
+        assert_ne!(
+            public_key_fingerprint(&other).unwrap(),
+            public_key_fingerprint(PEM).unwrap()
+        );
     }
 
     #[test]

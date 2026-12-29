@@ -231,6 +231,12 @@
 ~	pipeline status
 ~	pipeline suspend
 ~	plan
+~	plugin index add
+~	plugin index ls
+~	plugin index rm
+~	plugin install
+~	plugin ls
+~	plugin rm
 =	pod activate
 ~	pod attach
 ~	pod cp

@@ -9236,6 +9236,66 @@ for r in rows:
         sys.exit(f"{r['kind']}: `explain {name}` nao resolve — {p.stderr.strip()[:120]}")
 PYNAMES
 
+section "plugin: um Kind de terceiros existe só enquanto o plugin está instalado (ADR-0159)"
+########################################
+# O CICLO, e contra as mensagens: um rc=1 também é o que um binário sem plugins
+# dá a qualquer destes manifestos. As fixtures são as do teste unitário, copiadas
+# porque um dos casos as estraga.
+PLG="$OUT/plugins-fixtures"
+rm -rf "$PLG" && cp -r "$REPO/bins/delonix/src/cmd/plugin/fixtures" "$PLG"
+printf 'apiVersion: acme.example/v1\nkind: Widget\nmetadata: { name: w }\nspec: { size: small }\n' > "$PLG/w.yaml"
+printf 'apiVersion: acme.example/v1\nkind: Widget\nmetadata: { name: w }\nspec: { size: small, siez: 1 }\n' > "$PLG/typo.yaml"
+printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Network\nmetadata: { name: e2eplugnet }\nspec: {}\n---\n' | cat - "$PLG/w.yaml" > "$PLG/mixed.yaml"
+plugin_missing() { "$BIN" stack validate -f "$PLG/w.yaml" 2>&1 | grep -F 'no installed plugin provides `acme.example`' >/dev/null; }
+check "sem o plugin, o validate diz que falta um para o grupo" ok plugin_missing
+check "plugin install sem índice nenhum é um «não existe»" 4 "$BIN" plugin install acme
+check "plugin index add" ok "$BIN" plugin index add acme "$PLG/index-a.json" --key "$PLG/a.pub"
+check "plugin index ls mostra a chave" ok bash -c "'$BIN' plugin index ls -o json | grep -F '\"key\"' >/dev/null"
+check "plugin install recusa um plugin de outra versão do motor" ok bash -c "'$BIN' plugin install future 2>&1 | grep -F 'needs an engine' >/dev/null"
+check "plugin install" ok "$BIN" plugin install acme
+check "stack validate aceita o Kind do plugin" ok "$BIN" stack validate -f "$PLG/w.yaml"
+check "explain conhece um campo dele" ok "$BIN" explain Widget.door.open
+check "api-resources lista-o com o plugin que o traz" ok bash -c "'$BIN' api-resources -o json | grep -F '\"plugin\": \"acme\"' >/dev/null"
+check "um campo mal escrito é recusado pelo nome" ok bash -c "'$BIN' stack validate -f '$PLG/typo.yaml' 2>&1 | grep -F 'spec.siez: unknown field' >/dev/null"
+check "stack apply recusa o ficheiro inteiro" ok bash -c "'$BIN' stack apply -f '$PLG/mixed.yaml' 2>&1 | grep -F 'nothing was done' >/dev/null"
+check "e a rede ao lado dele não foi criada" 4 "$BIN" network inspect e2eplugnet
+sed -i 's/How big it is/How big it was/' "$DELONIX_ROOT/plugins/installed/acme.json"
+check "um registo adulterado aparece recusado no plugin ls" ok bash -c "'$BIN' plugin ls | grep -F 'does not match its digest' >/dev/null"
+check "e o seu Kind deixa de ser aceite" ok plugin_missing
+check "plugin rm" ok "$BIN" plugin rm acme
+check "depois do rm volta a faltar" ok plugin_missing
+check "plugin index rm" ok "$BIN" plugin index rm acme
+# O exemplo que o docs/plugins.md manda copiar, assinado pela ferramenta dele e
+# contra o manifesto que o guia mostra: é o caminho de quem escreve um plugin.
+AUT="$OUT/plugin-author"
+rm -rf "$AUT" && cp -r "$REPO/examples/plugin" "$AUT"
+awk '/^```yaml/{p=1;next} /^```/{p=0} p' "$REPO/docs/plugins.md" > "$AUT/shelf.yaml"
+check "o release.py do exemplo assina e publica" ok bash -c "cd '$AUT' && openssl ecparam -genkey -name prime256v1 -noout -out k && ./release.py k"
+check "o índice que ele escreve é aceite" ok "$BIN" plugin index add library "$AUT/dist/index.json" --key "$AUT/dist/publisher.pem"
+check "e o plugin dele instala-se pelo nome" ok "$BIN" plugin install library
+check "o manifesto do guia é válido" ok "$BIN" stack validate -f "$AUT/shelf.yaml"
+# Uma versão nova ao lado da antiga: cada manifesto contra o esquema da sua.
+python3 - "$AUT/plugin.json" <<'PYV2'
+import copy, json, sys
+doc = json.load(open(sys.argv[1]))
+v2 = copy.deepcopy(doc["kinds"][0])
+v2["apiVersion"] = "library.example/v2"
+v2["schema"]["properties"]["floor"] = {"type": "integer"}
+v2["schema"]["required"].append("floor")
+doc["kinds"].insert(0, v2)
+doc["version"] = "1.1.0"
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+PYV2
+sed 's#example/v1#example/v2#; s/room: study/room: study\n  floor: 2/' "$AUT/shelf.yaml" > "$AUT/shelf2.yaml"
+check "um Kind em duas versões publica-se e instala-se" ok bash -c "cd '$AUT' && ./release.py k && '$BIN' plugin install library"
+check "o manifesto da versão antiga continua válido" ok "$BIN" stack validate -f "$AUT/shelf.yaml"
+check "e o da nova também" ok "$BIN" stack validate -f "$AUT/shelf2.yaml"
+check "um campo só da nova é desconhecido na antiga" ok bash -c "sed 's#example/v2#example/v1#' '$AUT/shelf2.yaml' > '$AUT/x.yaml'; '$BIN' stack validate -f '$AUT/x.yaml' 2>&1 | grep -F 'spec.floor: unknown field' >/dev/null"
+check "explain mostra a versão pedida" ok bash -c "'$BIN' explain Bookshelf | grep -F 'floor' >/dev/null && ! '$BIN' explain Bookshelf --api-version library.example/v1 | grep -F 'floor' >/dev/null"
+sed -i 's/"minItems": 1/"minItems": 2, "maxItems": 1/' "$AUT/plugin.json"
+check "um esquema que nada satisfaz é recusado ao autor" ok bash -c "'$BIN' plugin install '$AUT/plugin.json' --allow-unsigned 2>&1 | grep -F 'accepts nothing' >/dev/null"
+"$BIN" plugin rm library >/dev/null 2>&1; "$BIN" plugin index rm library >/dev/null 2>&1
+
 section "cancelamento: um terminal em modo raw não é nosso para deixar partido"
 ########################################
 # BUG MEDIDO a 2026-08-26, antes de haver correcção: um `SIGTERM` a um

@@ -1,0 +1,16 @@
+{
+  "formatVersion": 1,
+  "plugins": [
+    {
+      "name": "acme",
+      "versions": [
+        {
+          "version": "1.2.0",
+          "document": "acme-1.2.0.json",
+          "digest": "sha256:8dbfa7a77faecf9308c4f27fa878a8d1d17725fe09d6690aff5fc09ab6aba2bb",
+          "signature": "MEUCIAP2i8FPTAqNZHJmKIdNe0rh7tHvMSKFWbuhQrTsu9V0AiEAh66vaL8UUZAHN7wV7LjbgVrwX+l0mN1spdTtkD4DfVM="
+        }
+      ]
+    }
+  ]
+}

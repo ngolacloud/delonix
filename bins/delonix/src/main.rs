@@ -451,6 +451,14 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::policy::PolicyCmd,
     },
+    /// Kinds a third party adds to this engine: signed schemas, never code.
+    ///
+    /// With a plugin installed, `validate`, `explain` and `api-resources` know its
+    /// Kinds. No command creates them on this node (ADR-0159).
+    Plugin {
+        #[command(subcommand)]
+        action: cmd::plugin::PluginCmd,
+    },
     /// Field reference for a Kind, `kubectl explain` style.
     ///
     /// From the SAME generated schema, so it cannot drift from the code.
@@ -463,6 +471,9 @@ enum Cmd {
     Explain {
         /// `<Kind>[.field[.field…]]`, a code (`DX-4501`), or `codes`.
         path: String,
+        /// Which version of a plugin's Kind to show, when it has more than one.
+        #[arg(long, value_name = "GROUP/VERSION")]
+        api_version: Option<String>,
         /// With a code or `codes`: print JSON, in the chosen language.
         #[arg(long)]
         json: bool,
@@ -975,12 +986,6 @@ enum Cmd {
     /// Docker/Podman daemon/orchestration feature not run by this daemonless engine — see `serve docker-api`.
     #[command(hide = true)]
     Context {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// Docker/Podman daemon/orchestration feature not run by this daemonless engine — see `serve docker-api`.
-    #[command(hide = true)]
-    Plugin {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -1710,7 +1715,6 @@ mod run_interactive_flag_parity_tests {
         assert!(matches!(parse("service"), super::Cmd::Service { .. }));
         assert!(matches!(parse("machine"), super::Cmd::Machine { .. }));
         assert!(matches!(parse("context"), super::Cmd::Context { .. }));
-        assert!(matches!(parse("plugin"), super::Cmd::Plugin { .. }));
         assert!(matches!(parse("buildx"), super::Cmd::Buildx { .. }));
         // `builder` is no longer a shim: it is a real group with a working
         // `prune` (see `cmd::builder`). The BuildKit pointer is still there,
@@ -2223,7 +2227,12 @@ fn run() -> Result<()> {
         Cmd::Network { action } => cmd::network::run(action),
         Cmd::Secret { action } => cmd::secret::run(action),
         Cmd::Policy { action } => cmd::policy::run(action),
-        Cmd::Explain { path, json } => cmd::schema::explain(&path, json),
+        Cmd::Plugin { action } => cmd::plugin::run(action),
+        Cmd::Explain {
+            path,
+            api_version,
+            json,
+        } => cmd::schema::explain(&path, api_version.as_deref(), json),
         Cmd::ApiResources { output } => cmd::resource::api_resources(output),
         Cmd::Apply {
             file,
@@ -2364,7 +2373,6 @@ fn run() -> Result<()> {
         Cmd::Service { .. } => docker_api_shim("service"),
         Cmd::Machine { .. } => docker_api_shim("machine"),
         Cmd::Context { .. } => docker_api_shim("context"),
-        Cmd::Plugin { .. } => docker_api_shim("plugin"),
         Cmd::Buildx { .. } => buildkit_shim("buildx"),
         Cmd::Bake { .. } => buildkit_shim("bake"),
         Cmd::Checkpoint { .. } => criu_shim("checkpoint"),
@@ -2385,7 +2393,7 @@ fn run() -> Result<()> {
 /// in real time, from the SAME `Cli` definition used for parsing — it never
 /// goes out of date by hand.
 /// The Docker/Podman compatibility-shim verbs (`swarm`/`node`/`service`/
-/// `machine`/`context`/`plugin`): features of a daemon, an orchestrator or a VM
+/// `machine`/`context`): features of a daemon, an orchestrator or a VM
 /// manager this engine does not run. Refuse with the actionable path — the real
 /// `docker` CLI can drive delonix through `serve docker-api` — instead of the
 /// bare `unrecognized subcommand` a ported script would otherwise hit.
@@ -3113,6 +3121,7 @@ mod cli_stability_classification_tests {
         "oci-runtime",
         "pipeline",
         "plan",
+        "plugin",
         "pod",
         "policy",
         "provider",
@@ -3150,7 +3159,6 @@ mod cli_stability_classification_tests {
         "service",
         "machine",
         "context",
-        "plugin",
         "buildx",
         "builder",
         "bake",

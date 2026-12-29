@@ -1,0 +1,46 @@
+{
+  "formatVersion": 1,
+  "name": "library",
+  "version": "1.0.0",
+  "description": "Bookshelves for Delonix manifests.",
+  "engine": { "min": "0.3.0" },
+  "kinds": [
+    {
+      "apiVersion": "library.example/v1",
+      "kind": "Bookshelf",
+      "plural": "bookshelves",
+      "shortNames": ["shelf"],
+      "schema": {
+        "type": "object",
+        "description": "A shelf of books and who may read them.",
+        "required": ["room", "books"],
+        "properties": {
+          "room": {
+            "type": "string",
+            "description": "Where it stands.",
+            "enum": ["hall", "study"]
+          },
+          "books": {
+            "type": "array",
+            "description": "What is on it.",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["title"],
+              "properties": {
+                "title": { "type": "string", "description": "As printed.", "minLength": 1 },
+                "copies": { "type": "integer", "description": "How many there are.", "minimum": 1 }
+              }
+            }
+          },
+          "labels": {
+            "type": "object",
+            "description": "Any names you want, each with a text.",
+            "additionalProperties": { "type": "string", "maxLength": 63 }
+          },
+          "locked": { "type": "boolean", "description": "Whether it needs a key." }
+        }
+      }
+    }
+  ]
+}
