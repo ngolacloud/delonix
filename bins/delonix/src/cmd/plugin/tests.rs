@@ -32,7 +32,7 @@ impl Node {
             IndexCmd::Add {
                 name: index.into(),
                 location: self.file(&format!("index-{index}.json")),
-                key: self.file(&format!("{index}.pem")).into(),
+                key: self.file(&format!("{index}.pub")).into(),
             },
         )
     }
@@ -269,8 +269,8 @@ fn a_local_document_says_who_signed_it_or_that_nobody_did() {
     let signature = &listed.pick("acme", Some("1.0.0")).unwrap().signature;
     std::fs::write(format!("{path}.sig"), signature).unwrap();
     let (a, b) = (
-        PathBuf::from(node.file("a.pem")),
-        PathBuf::from(node.file("b.pem")),
+        PathBuf::from(node.file("a.pub")),
+        PathBuf::from(node.file("b.pub")),
     );
     let e = install(root, &path, None, Some(&b), false).unwrap_err();
     says(&e.to_string(), "signature does not verify");
@@ -302,11 +302,11 @@ fn an_index_needs_a_real_key_and_an_address_that_cannot_be_read_in_transit() {
     };
     add(&node.file("index-a.json"), "index-a.json");
     says(
-        &add("http://plugins.example/index.json", "a.pem"),
+        &add("http://plugins.example/index.json", "a.pub"),
         "https://",
     );
-    says(&add("https://plugins.example/i.json?x=1", "a.pem"), "`?`");
-    says(&add(&node.file("acme-1.0.0.json"), "a.pem"), "not usable");
+    says(&add("https://plugins.example/i.json?x=1", "a.pub"), "`?`");
+    says(&add(&node.file("acme-1.0.0.json"), "a.pub"), "not usable");
     says(&node.trust("a").unwrap_err().to_string(), "exists");
     assert!(record_path(node.root.path(), "../x").is_err());
 }

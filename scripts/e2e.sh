@@ -9231,7 +9231,7 @@ printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Network\nmetadata: { na
 plugin_missing() { "$BIN" stack validate -f "$PLG/w.yaml" 2>&1 | grep -F 'no installed plugin provides `acme.example`' >/dev/null; }
 check "sem o plugin, o validate diz que falta um para o grupo" ok plugin_missing
 check "plugin install sem índice nenhum é um «não existe»" 4 "$BIN" plugin install acme
-check "plugin index add" ok "$BIN" plugin index add acme "$PLG/index-a.json" --key "$PLG/a.pem"
+check "plugin index add" ok "$BIN" plugin index add acme "$PLG/index-a.json" --key "$PLG/a.pub"
 check "plugin index ls mostra a chave" ok bash -c "'$BIN' plugin index ls -o json | grep -F '\"key\"' >/dev/null"
 check "plugin install recusa um plugin de outra versão do motor" ok bash -c "'$BIN' plugin install future 2>&1 | grep -F 'needs an engine' >/dev/null"
 check "plugin install" ok "$BIN" plugin install acme

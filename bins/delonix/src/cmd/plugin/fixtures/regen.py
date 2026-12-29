@@ -66,7 +66,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for index, documents in INDEXES.items():
         key = f"{tmp}/{index}.key"
         openssl("ecparam", "-genkey", "-name", "prime256v1", "-noout", "-out", key)
-        (HERE / f"{index}.pem").write_bytes(openssl("ec", "-in", key, "-pubout"))
+        # Not `.pem`: .gitignore keeps those out, and a clean checkout would lack the keys.
+        (HERE / f"{index}.pub").write_bytes(openssl("ec", "-in", key, "-pubout"))
         plugins: dict[str, list] = {}
         for name, version, kind, plural, engine in documents:
             file = HERE / f"{name}-{version}.json"
