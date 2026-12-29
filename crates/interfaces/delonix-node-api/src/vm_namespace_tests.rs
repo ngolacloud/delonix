@@ -342,6 +342,7 @@ fn a_request_id_does_not_cross_namespaces() {
                 name: "web".into(),
                 namespace: ns.into(),
                 request_id: "r1".into(),
+                ..Default::default()
             },
         )
     };

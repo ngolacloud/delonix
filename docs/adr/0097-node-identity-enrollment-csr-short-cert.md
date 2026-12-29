@@ -135,9 +135,15 @@ material for the authority ⇒ it refuses to start.
    with `WebPkiClientVerifier::builder(roots).with_crls(...)`. A revoked — or
    naturally expired — client certificate is then refused **at the handshake**,
    before the contract is reached, exactly where A1 refuses an untrusted one.
-   Because the server is daemonless and idle-exits (ADR-0040/0041), a freshly
-   written CRL takes effect on the next cold start, bounded by `--idle-timeout`;
-   no running process is restarted by hand. (Issuing a certificate whose serial a
+   The server reads its certificate, key, client CA and CRL again for every new
+   connection, as one set: a set that does not load leaves the one in force, and
+   the failure is logged. So a freshly written CRL applies to the next connection
+   and nothing is restarted by hand. (Until #1706 this said «on the next cold
+   start, bounded by `--idle-timeout`». That bound does not hold for a node with
+   a control plane: its open `WatchEvents` stream keeps the process from going
+   idle.) **A connection that is already open is left alone** until it ends, also
+   when its certificate is the one revoked; restarting the service ends it at
+   once. (Issuing a certificate whose serial a
    verifier can match requires an **explicit serial** on the leaf; the authority
    sets one per issuance and returns it, so an operator can revoke by it.)
 

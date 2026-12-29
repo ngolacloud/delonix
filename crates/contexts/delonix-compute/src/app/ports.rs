@@ -131,6 +131,12 @@ pub struct TapSourceGrant {
     pub prefixes: Vec<String>,
 }
 
+/// The network owner of a VM's extra NIC: `<vm>~<mac-without-colons>`. Keyed on
+/// the MAC the record keeps, so a `stop` finds exactly what the add attached.
+pub fn extra_nic_owner(vm: &str, mac: &str) -> String {
+    format!("{vm}~{}", mac.replace(':', ""))
+}
+
 /// The node's network as a Cloud Hypervisor VM sees it: a `tap` on a network's
 /// bridge inside the rootless infra, with a DHCP lease computable from the MAC.
 /// Its home is the networking context (ADR-0040); it lives here until that
@@ -155,6 +161,15 @@ pub trait VmNetwork: Send + Sync {
         namespace: &str,
         grant: &TapSourceGrant,
     ) -> Result<String>;
+    /// The MAC a NIC of `vm` must carry on `network`, when the network decides it
+    /// (ADR-0154 D4): the primary NIC's, always the same, or a new `extra` one.
+    /// `None`: the caller derives it from the VM's name.
+    fn guest_mac(&self, _vm: &str, _network: &str, _extra: bool) -> Result<Option<String>> {
+        Ok(None)
+    }
+    /// Gives back what [`Self::guest_mac`] reserved, for a VM (or the
+    /// [`extra_nic_owner`] of one NIC) that is gone for good. Best-effort.
+    fn forget(&self, _vm: &str) {}
     /// The address the network's DHCP gives `mac` — computed, not observed.
     fn lease_ip(&self, network: &str, mac: &str) -> Option<String>;
     /// Removes `vm`'s tap and forgets its lease.

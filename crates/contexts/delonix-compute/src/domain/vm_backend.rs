@@ -690,6 +690,26 @@ pub enum ConsoleEndpoint {
     Terminal(std::path::PathBuf),
 }
 
+/// How long a stop waits for the guest to power off when the caller does not
+/// say. Below the 60 s that boot units written before this existed give
+/// `vm stop`, with room for the power cut that follows.
+pub const DEFAULT_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The longest grace period a caller may ask for.
+pub const MAX_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// How a VM came to be stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopOutcome {
+    /// Nothing was running.
+    NotRunning,
+    /// The guest shut down by itself, within the grace period.
+    GuestShutDown,
+    /// The power was cut: the guest did not shut down in time, could not be
+    /// asked, or the caller gave it no time. What it had not written is lost.
+    PowerCut,
+}
+
 /// The virtualization mechanism behind a microVM. Allows having Cloud
 /// Hypervisor and libvirt/KVM side by side (chosen per VM).
 pub trait VmBackend {
@@ -759,6 +779,24 @@ pub trait VmBackend {
     /// delete the local record of a VM that is still defined in the hypervisor) or
     /// to ignore it (`vm rm --force`).
     fn stop(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()>;
+
+    /// Asks the GUEST to power off, as its ACPI power button would, and waits up
+    /// to `grace` for it. `Ok(true)` only when the guest is off by itself.
+    ///
+    /// `Ok(false)` is every other answer — the guest ignored the request, the
+    /// hypervisor could not deliver it — and is not an error: the caller goes on
+    /// to [`Self::stop`], which cuts the power. [`Self::stop`] is called after a
+    /// `true` as well, because it is what releases the network.
+    ///
+    /// Default: this backend has no way to ask.
+    fn shutdown_guest(
+        &self,
+        _vmdir: &Path,
+        _vm: &Vm,
+        _grace: std::time::Duration,
+    ) -> delonix_model::Result<bool> {
+        Ok(false)
+    }
 
     /// Releases everything the VM owns, because its record is going away
     /// (`vm rm`). Default: [`Self::stop`] — which is exactly right for the two

@@ -248,7 +248,7 @@ th:first-child,td:first-child{white-space:nowrap}
 <a href="glossary.html"><span class="n">27</span><span>Glossário</span></a></div></nav>
 <main><div class="content">
 <p class="kicker">Referência</p>
-<h1 id="environment-variables-delonix_">Variáveis de ambiente (<code>DELONIX_*</code>)</h1>
+<div class="notice" role="note"><span>Esta tradução pode estar atrás da página inglesa, que mudou depois de ser traduzida. <a href="../en/environment-variables.html">Ler a página em inglês</a></span></div><h1 id="environment-variables-delonix_">Variáveis de ambiente (<code>DELONIX_*</code>)</h1>
 <p><strong>Antes de leres:</strong> <a href="build-and-test.html#isolating-the-engines-state">Isolar o estado do motor</a> em Clonar, construir e testar.</p>
 <p>Esta página lista todos os nomes <code>DELONIX_*</code> que aparecem no código do motor, com o sítio onde são
 lidos, o que mudam e se alguma vez os deves definir. É uma referência: lê a secção que corresponde
@@ -1223,6 +1223,13 @@ normal comportar-se como uma passagem interna.</p>
 <td>Um container ou pod fora de <code>default</code> monta só os volumes do seu próprio namespace (ADR-0155 D5).</td>
 <td>Posta a <code>1</code> por <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-node-api/src/pod_ops.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-node-api/<wbr>src/<wbr>pod_ops.<wbr>rs:reexec</code></a>, para a CLI que cria o pod.</td>
 <td>Sem valor, como num terminal: primeiro o namespace, depois a raiz sem âmbito, onde é criado se faltar.</td>
+</tr>
+<tr>
+<td><code>DELONIX_STACK_TAKES_OVER_SHARED</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/contexts/delonix-stack/src/app/reconcile.rs" target="_blank" rel="noopener"><code>crates/<wbr>contexts/<wbr>delonix-stack/<wbr>src/<wbr>app/<wbr>reconcile.<wbr>rs:take_over</code></a></td>
+<td>Uma stack toma conta dos recursos que o seu manifesto nomeia, entre os que uma API do nó anterior marcava <code>manifests</code> (ADR-0106 D7).</td>
+<td>Posta a <code>1</code> por <a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/interfaces/delonix-node-api/src/stacks.rs" target="_blank" rel="noopener"><code>crates/<wbr>interfaces/<wbr>delonix-node-api/<wbr>src/<wbr>stacks.<wbr>rs:run</code></a>, para a CLI que essa chamada corre.</td>
+<td>Sem valor, como num terminal: essa marca é de outra stack, e dá conflito.</td>
 </tr>
 <tr>
 <td><code>DELONIX_START_IO</code></td>

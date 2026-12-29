@@ -45,6 +45,9 @@ impl VmNetwork for HostVmNetwork {
             }
             return Err(e.into());
         }
+        if net.driver == "overlay" {
+            crate::netops::realize_overlay(&store, &net)?;
+        }
         Ok(())
     }
 
@@ -80,6 +83,14 @@ impl VmNetwork for HostVmNetwork {
 
     fn lease_ip(&self, network: &str, mac: &str) -> Option<String> {
         crate::infra::dhcp_ip_for_mac(network, mac)
+    }
+
+    fn guest_mac(&self, vm: &str, network: &str, extra: bool) -> Result<Option<String>> {
+        crate::infra::vm_guest_mac(vm, network, extra).map_err(Into::into)
+    }
+
+    fn forget(&self, vm: &str) {
+        crate::infra::vm_forget(vm)
     }
 
     fn detach_tap(&self, vm: &str, lease: Option<&str>) {

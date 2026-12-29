@@ -93,6 +93,8 @@ pub struct NewOverlay<'a> {
     pub wg_ip: Option<&'a str>,
     pub subnet: Option<&'a str>,
     pub subnet6: Option<&'a str>,
+    /// The parts of the subnet this node hands out; needed with peers.
+    pub node_ranges: &'a [String],
 }
 
 /// Creates an `overlay` network: refused before anything is realized when it
@@ -100,8 +102,10 @@ pub struct NewOverlay<'a> {
 /// leaving nothing behind when it cannot be realized.
 pub fn create_overlay(store: &NetworkStore, name: &str, new: NewOverlay<'_>) -> Result<Network> {
     let mut net = store.create_overlay(name, new.vni, new.peers, new.wg_ip, new.subnet)?;
+    net.node_ranges = new.node_ranges.to_vec();
     let recorded = store
-        .list()
+        .set_node_ranges(name, new.node_ranges)
+        .and_then(|_| store.list())
         .and_then(|all| overlay::check_new(&net, &all, delonix_node::is_rootless()))
         // Its IPv6 `/64`, recorded before the uplink exists (ADR-0112).
         .and_then(|()| store.assign_subnet6(name, new.subnet6));
@@ -142,6 +146,47 @@ pub fn realize_overlay(store: &NetworkStore, net: &Network) -> Result<()> {
     match net.wg_ip {
         Some(_) => sync_tunnel(store),
         None => Ok(()),
+    }
+}
+
+/// Brings the dataplane of network `name` back to its record (`network reload`,
+/// `ReloadNetwork`).
+pub fn reload(store: &NetworkStore, name: &str) -> Result<Network> {
+    let net = store.get(name)?;
+    match net.driver.as_str() {
+        "overlay" => realize_overlay(store, &net)?,
+        "bridge" => {
+            infra::network_create_with(&net.name, &net.prefix)?;
+        }
+        other => {
+            return Err(Error::UnknownDriver(format!(
+                "network '{name}' (driver {other}) is not realized in the rootless model, so \
+                 there is no dataplane to reload — macvlan/ipvlan need CAP_NET_ADMIN in the \
+                 host init-netns"
+            )))
+        }
+    }
+    Ok(net)
+}
+
+/// Before a workload joins network `name`: when it is an overlay, its uplink
+/// and tunnel are built again. They live in the holder's netns, so a node that
+/// restarted has lost them while the record stayed, and joining only restores
+/// the bridge — a workload that starts, gets its address and reaches nobody.
+///
+/// Every other network, and one with no record, is left to the attach.
+pub fn ensure_uplink(name: &str) -> Result<()> {
+    let root = infra::base_root();
+    // Opening the store creates its directory; a read must not.
+    if !root.join("networks").is_dir() {
+        return Ok(());
+    }
+    let store = NetworkStore::open(&root)?;
+    match store.get(name) {
+        Ok(net) if net.driver == "overlay" => realize_overlay(&store, &net),
+        Ok(_) => Ok(()),
+        Err(e) if e.is_not_found() => Ok(()),
+        Err(e) => Err(e),
     }
 }
 
@@ -201,6 +246,11 @@ pub fn change_overlay_peers(
     after.peers.extend(added.iter().cloned());
     if !added.is_empty() {
         overlay::check_peers(&after, &store.list()?, delonix_node::is_rootless())?;
+        // The first peer makes it a shared network. One that was shared before
+        // ranges existed keeps working, and `network reload` says so.
+        if before.peers.is_empty() {
+            overlay::check_ranges(&after)?;
+        }
     }
     let up = holder_is_up();
     // Out of the FDB before out of the record: if this fails, the record still
@@ -232,6 +282,28 @@ pub fn change_overlay_peers(
         return Err(e);
     }
     Ok(true)
+}
+
+/// Changes the parts of the subnet this node hands out. Refused when an address
+/// already given would be left outside, and on a network that has none: the VMs
+/// it holds have addresses computed from their names, not leased.
+pub fn change_node_ranges(store: &NetworkStore, name: &str, ranges: &[String]) -> Result<()> {
+    let mut net = store.get(name)?;
+    if net.node_ranges.is_empty() || ranges.is_empty() {
+        return Err(Error::SubnetNotSupported(format!(
+            "network '{name}': node ranges can be changed, and neither added to a network \
+             created without them nor taken away — recreate it"
+        )));
+    }
+    net.node_ranges = ranges.to_vec();
+    overlay::check_ranges(&net)?;
+    let parsed: Vec<Cidr> = ranges.iter().filter_map(|r| Cidr::parse(r)).collect();
+    if let Some((owner, ip)) = crate::ipam::lease_outside(&net.prefix, &parsed) {
+        return Err(Error::IpInUse(format!(
+            "network '{name}': {ip} belongs to '{owner}' and is outside the new node ranges"
+        )));
+    }
+    store.set_node_ranges(name, ranges).map(|_| ())
 }
 
 /// What [`ensure_node_network`] found or made.
@@ -434,6 +506,8 @@ mod overlay_tests {
             ..NewOverlay::default()
         };
         let stolen = [format!("192.168.1.9={KA}=10.99.0.9")];
+        let known = [format!("192.168.1.2={KA}=10.99.0.2")];
+        let range = ["10.202.0.0/18".to_string()];
         for bad in [
             NewOverlay { vni: 100, ..ok },
             NewOverlay {
@@ -442,6 +516,12 @@ mod overlay_tests {
             },
             NewOverlay {
                 peers: &stolen,
+                node_ranges: &range,
+                ..ok
+            },
+            // Shared, and no part of its own.
+            NewOverlay {
+                peers: &known,
                 ..ok
             },
         ] {
@@ -470,5 +550,111 @@ mod overlay_tests {
 
         change_overlay_peers(&store, "blue", &[new], &[]).unwrap();
         assert!(store.get("blue").unwrap().peers.is_empty());
+    }
+
+    /// `blue`, shared with one node, where this one hands out `ranges`.
+    fn shared(root: &std::path::Path, ranges: &[&str]) -> NetworkStore {
+        let store = node(root);
+        let ranges: Vec<String> = ranges.iter().map(|r| r.to_string()).collect();
+        store.set_node_ranges("blue", &ranges).unwrap();
+        store
+    }
+
+    #[test]
+    fn two_nodes_never_give_one_address_twice() {
+        let mut env = crate::testenv::lock();
+        let mut seen = std::collections::HashSet::new();
+        for range in ["10.201.0.0/28", "10.201.0.16/28"] {
+            let root = tempfile::tempdir().unwrap();
+            env.set("DELONIX_ROOT", root.path());
+            shared(root.path(), &[range]);
+            let r = Cidr::parse(range).unwrap();
+            // The network address and the gateway are nobody's to give.
+            let room = if r.base & 0xff == 0 { 14 } else { 16 };
+            for i in 0..room {
+                // The same names on both nodes, containers and VMs.
+                let ip = if i % 2 == 0 {
+                    crate::ipam::allocate("10.201", &format!("c{i}")).unwrap()
+                } else {
+                    let mac = infra::vm_guest_mac(&format!("v{i}"), "blue", false);
+                    crate::vm_dhcp_lease_ip("10.201", &mac.unwrap().unwrap()).unwrap()
+                };
+                assert!(r.contains(Cidr::parse_addr(&ip).unwrap()), "{ip}");
+                assert!(seen.insert(ip.clone()), "{ip} given twice");
+            }
+            let full = crate::ipam::allocate("10.201", "one-more").unwrap_err();
+            assert!(full.to_string().contains("another range"), "{full}");
+        }
+    }
+
+    #[test]
+    fn a_chosen_address_stays_in_the_range_of_the_node() {
+        let root = tempfile::tempdir().unwrap();
+        let mut env = crate::testenv::lock();
+        env.set("DELONIX_ROOT", root.path());
+        shared(root.path(), &["10.201.64.0/18"]);
+        crate::ipam::reserve("10.201", "c1", "10.201.64.9").unwrap();
+        let e = crate::ipam::reserve("10.201", "c2", "10.201.0.9").unwrap_err();
+        assert!(e.to_string().contains("another node"), "{e}");
+        // A VM whose MAC is not the engine's would get an address of the pool,
+        // which here is another node's.
+        assert!(crate::ipam::reserve_vm_dhcp("10.201", "vm-x", "10.201.254.20").is_err());
+    }
+
+    #[test]
+    fn a_vm_keeps_its_mac_until_it_is_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let mut env = crate::testenv::lock();
+        env.set("DELONIX_ROOT", root.path());
+        shared(root.path(), &["10.201.64.0/18"]);
+        let mac = |extra| infra::vm_guest_mac("web", "blue", extra).unwrap().unwrap();
+        let first = mac(false);
+        assert_eq!(mac(false), first);
+        let (nic1, nic2) = (mac(true), mac(true));
+        assert!(nic1 != nic2 && nic1 != first && nic2 != first);
+
+        // One NIC goes, then the VM with the rest; a VM named alike stays.
+        let other = infra::vm_guest_mac("web2", "blue", false).unwrap();
+        infra::vm_forget(&delonix_compute::ports::extra_nic_owner("web", &nic1));
+        assert_eq!(crate::ipam::all_leases().len(), 3);
+        infra::vm_forget("web");
+        assert_eq!(crate::ipam::all_leases().len(), 1);
+        assert_eq!(infra::vm_guest_mac("web2", "blue", false).unwrap(), other);
+    }
+
+    #[test]
+    fn a_network_of_this_node_alone_names_no_mac() {
+        let root = tempfile::tempdir().unwrap();
+        let mut env = crate::testenv::lock();
+        env.set("DELONIX_ROOT", root.path());
+        node(root.path());
+        for net in ["blue", "ingress", "nowhere"] {
+            assert_eq!(
+                infra::vm_guest_mac("web", net, false).unwrap(),
+                None,
+                "{net}"
+            );
+        }
+        assert!(crate::ipam::all_leases().is_empty());
+    }
+
+    #[test]
+    fn ranges_change_only_around_the_addresses_in_use() {
+        let root = tempfile::tempdir().unwrap();
+        let mut env = crate::testenv::lock();
+        env.set("DELONIX_ROOT", root.path());
+        let store = shared(root.path(), &["10.201.64.0/28"]);
+        let ip = crate::ipam::allocate("10.201", "c1").unwrap();
+        let change = |r: &[&str]| {
+            let r: Vec<String> = r.iter().map(|r| r.to_string()).collect();
+            change_node_ranges(&store, "blue", &r)
+        };
+        change(&["10.201.64.0/28", "10.201.65.0/24"]).unwrap();
+        let e = change(&["10.201.65.0/24"]).unwrap_err().to_string();
+        assert!(e.contains(&ip), "{e}");
+        assert!(change(&[]).is_err());
+        assert_eq!(store.get("blue").unwrap().node_ranges.len(), 2);
+        // The record keeps what it had beside them.
+        assert_eq!(store.get("blue").unwrap().peers.len(), 1);
     }
 }

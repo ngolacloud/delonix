@@ -41,7 +41,8 @@ pub use delonix_compute::{CpuTopology, ExtraDisk, ExtraNic, VmVolume};
 pub use delonix_compute::vm_backend::{
     mem_mib, parse_disk_gib, parse_mem_mib, BackendFactory, BackendRegistration, Boot,
     CloudInitIntent, CreateStage, DestroyStage, GuestFilesystem, GuestInfo, HotplugOutcome,
-    MoveOptions, ReportFactory, VmBackend, VmConfig,
+    MoveOptions, ReportFactory, StopOutcome, VmBackend, VmConfig, DEFAULT_STOP_GRACE,
+    MAX_STOP_GRACE,
 };
 
 pub mod capabilities;
@@ -695,6 +696,13 @@ pub fn stop(base: &Path, name: &str) -> Result<()> {
     engine(base, ns)?.stop(name)
 }
 
+/// [`stop`] with the guest's time to shut down, and how it ended; see
+/// [`delonix_compute::vm::VmEngine::stop_within`].
+pub fn stop_within(base: &Path, name: &str, grace: std::time::Duration) -> Result<StopOutcome> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.stop_within(name, grace)
+}
+
 /// The VM and what its hypervisor has counted (ADR-0156); see
 /// [`delonix_compute::vm::VmEngine::counters`].
 pub fn counters(base: &Path, name: &str) -> Result<(Vm, delonix_compute::vm_backend::VmCounters)> {
@@ -1036,6 +1044,9 @@ pub fn move_namespace(base: &Path, reference: &str, new_namespace: &str) -> Resu
     }
 
     old_store.remove(name).map_err(state_err)?;
+    if let Ok(net) = delonix_compute::vm_registry::network() {
+        net.forget(&delonix_compute::vm::scoped_vm_name(old_ns, name));
+    }
     // Remove an emptied non-default source dir (never the shared `default` `vms/`).
     if old_ns != "default" {
         let _ = std::fs::remove_dir(&old_vmdir);
@@ -1157,6 +1168,16 @@ pub fn start(base: &Path, name: &str) -> Result<Vm> {
 pub fn restart(base: &Path, name: &str) -> Result<Vm> {
     let (ns, name) = split_ns(name);
     engine(base, ns)?.restart(name)
+}
+
+/// [`restart`] with the guest's time to shut down, and how it ended.
+pub fn restart_within(
+    base: &Path,
+    name: &str,
+    grace: std::time::Duration,
+) -> Result<(Vm, StopOutcome)> {
+    let (ns, name) = split_ns(name);
+    engine(base, ns)?.restart_within(name, grace)
 }
 
 /// Clones `source` into a brand-new, INDEPENDENT VM `new_name` and boots it —

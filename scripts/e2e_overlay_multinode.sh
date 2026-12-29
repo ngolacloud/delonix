@@ -68,6 +68,7 @@ VNI="42"
 IMAGE="busybox:1.36"
 WGA="10.42.0.1"; WGB="10.42.0.2"      # IPs do túnel WireGuard de cada nó
 SUBNET="10.244.0.0/16"                 # /16 L2 partilhado do overlay
+RANGEA="10.244.0.0/18"; RANGEB="10.244.64.0/18"   # a parte que cada nó distribui (ADR-0154)
 NET="g4mesh"
 KEEP=0
 BIN_LOCAL="$(cd "$(dirname "$0")/.." && pwd)/target/release/delonix"
@@ -113,12 +114,12 @@ RUNBOOK manual equivalente (o que o harness faz em cada nó):
 
   # --- nó A (IP de A = IPA, de B = IPB) ---
   A\$ delonix network create $NET --driver overlay --vni $VNI \\
-        --wg-ip $WGA --peer "IPB=PB=$WGB" --subnet $SUBNET
+        --wg-ip $WGA --node-range $RANGEA --peer "IPB=PB=$WGB" --subnet $SUBNET
   A\$ delonix run -d --net $NET --name $CA $IMAGE sleep 86400
 
   # --- nó B ---
   B\$ delonix network create $NET --driver overlay --vni $VNI \\
-        --wg-ip $WGB --peer "IPA=PA=$WGA" --subnet $SUBNET
+        --wg-ip $WGB --node-range $RANGEB --peer "IPA=PA=$WGA" --subnet $SUBNET
   B\$ delonix run -d --net $NET --name $CB $IMAGE sleep 86400
 
   # --- prova de forwarding (do A para o IP-overlay de B, e vice-versa) ---
@@ -182,9 +183,9 @@ IPB="$(node_ip "$NB" | tr -d '\r\n')"
 
 # ---- 2. criar o MESMO overlay em cada nó, apontando ao outro -----------------
 say "criar o overlay $NET nos dois nós"
-run_on "$NA" network create "$NET" --driver overlay --vni "$VNI" --wg-ip "$WGA" --subnet "$SUBNET" --peer "$IPB=$PB=$WGB" >/dev/null 2>&1 \
+run_on "$NA" network create "$NET" --driver overlay --vni "$VNI" --wg-ip "$WGA" --node-range "$RANGEA" --subnet "$SUBNET" --peer "$IPB=$PB=$WGB" >/dev/null 2>&1 \
   && ok "nó A: overlay criado (peer B)" || bad "nó A: falha a criar o overlay"
-run_on "$NB" network create "$NET" --driver overlay --vni "$VNI" --wg-ip "$WGB" --subnet "$SUBNET" --peer "$IPA=$PA=$WGA" >/dev/null 2>&1 \
+run_on "$NB" network create "$NET" --driver overlay --vni "$VNI" --wg-ip "$WGB" --node-range "$RANGEB" --subnet "$SUBNET" --peer "$IPA=$PA=$WGA" >/dev/null 2>&1 \
   && ok "nó B: overlay criado (peer A)" || bad "nó B: falha a criar o overlay"
 
 # ---- 3. um container em cada nó, na rede overlay -----------------------------

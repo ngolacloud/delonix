@@ -18529,8 +18529,8 @@ msgstr "Inscreve este host como membro da frota: token de uso único → CSR →
 
 # ---- help: args — node-api CRL + enrollment authority / member --------------
 
-msgid "TLS: an OPTIONAL CRL (PEM path) the node consults — a client whose certificate serial is listed, or one past its validity, is refused at the handshake (ADR-0097). Overrides `$DELONIX_NODE_API_TLS_CLIENT_CRL`. Only meaningful with a `tcp://` address"
-msgstr "TLS: uma CRL OPCIONAL (caminho PEM) que o nó consulta — um cliente cujo número de série do certificado esteja listado, ou um já fora de validade, é recusado no handshake (ADR-0097). Sobrepõe-se a `$DELONIX_NODE_API_TLS_CLIENT_CRL`. Só faz sentido com um endereço `tcp://`"
+msgid "TLS: an OPTIONAL CRL (PEM path) the node consults — a client whose certificate serial is listed, or one past its validity, is refused at the handshake (ADR-0097). A new file applies to the next connection; one already open stays. Overrides `$DELONIX_NODE_API_TLS_CLIENT_CRL`. Only meaningful with a `tcp://` address"
+msgstr "TLS: uma CRL OPCIONAL (caminho PEM) que o nó consulta — um cliente cujo número de série do certificado esteja listado, ou um já fora de validade, é recusado no handshake (ADR-0097). Um ficheiro novo vale para a ligação seguinte; uma já aberta fica. Sobrepõe-se a `$DELONIX_NODE_API_TLS_CLIENT_CRL`. Só faz sentido com um endereço `tcp://`"
 
 msgid "Authorization: a JSON policy (ADR-0098) granting client-cert identities operations per namespace. Absent, every authenticated client is authorized for all operations. Overrides `$DELONIX_NODE_API_AUTHZ_POLICY`. Only meaningful with a `tcp://` address"
 msgstr "Autorização: uma política JSON (ADR-0098) que concede a identidades de certificado de cliente operações por espaço de nomes. Ausente, todo o cliente autenticado fica autorizado para todas as operações. Sobrepõe-se a `$DELONIX_NODE_API_AUTHZ_POLICY`. Só faz sentido com um endereço `tcp://`"
@@ -23176,6 +23176,15 @@ msgstr "deixa de as segurar: o pod volta a publicar as suas portas"
 msgid "Start a pod and wait until it serves, idempotently.\n\nThe verb a systemd socket unit calls on the first packet, so an idle pod can be STOPPED and its memory given back while its ports stay up (ADR-0150). It answers 0 only once every member with a readinessProbe passes it.\n\nWhen the memory it held is taken, it first puts other idle workloads that opted in to sleep, then waits up to `--timeout`, then fails and says how much is missing. A workload that is working is never stopped for another one.\n\n`--install-units` puts one socket in front of EVERY tcp port the pod publishes and moves the pod to private ones. That is the opt-in: `system finops --reclaim --apply` stops the whole pod once every member is idle, and a packet on any of the ports starts all of them. What a member kept in memory is lost, as in any stop. Only those ports wake it: traffic that reaches the pod by its address, a Service or an Ingress does not."
 msgstr "Arranca um pod e espera até servir, de forma idempotente.\n\nÉ o verbo que uma unidade socket do systemd chama no primeiro pacote, para que um pod parado possa ser DESLIGADO e devolver a memória enquanto as suas portas continuam de pé (ADR-0150). Só responde 0 quando todos os membros com readinessProbe passam nela.\n\nQuando a memória que tinha está ocupada, primeiro adormece outras cargas paradas que aderiram, depois espera até `--timeout`, e por fim falha e diz quanto falta. Uma carga que está a trabalhar nunca é parada por causa de outra.\n\n`--install-units` põe um socket à frente de CADA porta tcp que o pod publica e muda o pod para portas privadas. É essa a adesão: `system finops --reclaim --apply` pára o pod inteiro quando todos os membros estão parados, e um pacote em qualquer das portas arranca-os todos. O que um membro tinha em memória perde-se, como em qualquer paragem. Só essas portas o acordam: o tráfego que chega ao pod pelo seu endereço, por um Service ou por um Ingress não o faz."
 
+msgid "a node range applies to overlay networks; a {driver} network is this node's alone"
+msgstr "uma faixa do nó aplica-se a redes overlay; uma rede {driver} é só deste nó"
+
+msgid "network '{name}' has no node range: another node can give a workload the same address as one here. Recreate it with --node-range, a different one on each node"
+msgstr "a rede '{name}' não tem faixa do nó: outro nó pode dar a uma carga o mesmo endereço de uma daqui. Recria-a com --node-range, uma diferente em cada nó"
+
+msgid "Part of the subnet this node hands out (`10.201.64.0/18`), repeatable (overlay with peers; a different one on each node)"
+msgstr "Parte da sub-rede que este nó distribui (`10.201.64.0/18`), repetível (overlay com pares; uma diferente em cada nó)"
+
 # DX-6516 — user-data só em memória (ADR-0157)
 msgid "no memory filesystem for the VM's user-data"
 msgstr "não há sistema de ficheiros em memória para os dados de arranque da VM"
@@ -23185,3 +23194,245 @@ msgstr "Os dados de arranque recebidos pela API do nó só são guardados em mem
 
 msgid "Mount a tmpfs on /dev/shm, open to every user (mode 1777)."
 msgstr "Monta um tmpfs em /dev/shm, aberto a todos os utilizadores (modo 1777)."
+
+msgid "Stop the VM (preserves disk, record and snapshots).\n\nThe guest is asked to shut down, as its power button would, and has `--time` seconds for it. After that its power is cut, and the command says so."
+msgstr "Pára a VM (preserva disco, registo e snapshots).\n\nPede-se ao convidado que se desligue, como faria o botão de energia, e ele tem `--time` segundos para isso. Depois corta-se-lhe a energia, e o comando di-lo."
+
+msgid "Seconds the guest has to shut down before its power is cut (0 = cut it now)"
+msgstr "Segundos que o convidado tem para se desligar antes de lhe ser cortada a energia (0 = cortar já)"
+
+msgid "the power of VM '{name}' was cut: its guest did not shut down (it has {secs}s; a paused one cannot answer), and what it had not written to disk is lost"
+msgstr "foi cortada a energia à VM '{name}': o convidado não se desligou (tem {secs}s; um pausado não pode responder), e o que não tinha escrito no disco perdeu-se"
+
+# ---- delonix plugin (ADR-0159) ----------------------------------------------
+
+msgid "Kinds a third party adds to this engine: signed schemas, never code"
+msgstr "Kinds que um terceiro acrescenta a este motor: esquemas assinados, nunca código"
+
+msgid "Kinds a third party adds to this engine: signed schemas, never code.\n\nWith a plugin installed, `validate`, `explain` and `api-resources` know its Kinds. No command creates them on this node (ADR-0159)."
+msgstr "Kinds que um terceiro acrescenta a este motor: esquemas assinados, nunca código.\n\nCom um plugin instalado, o `validate`, o `explain` e o `api-resources` conhecem os seus Kinds. Nenhum comando os cria neste nó (ADR-0159)."
+
+msgid "Install a plugin by name, from an index, or from a local document"
+msgstr "Instala um plugin pelo nome, a partir de um índice, ou de um documento local"
+
+msgid "Install a plugin by name, from an index, or from a local document.\n\nA name is looked up in the indexes added with `plugin index add`, and its signature is checked with the key given there. Nothing of a plugin is ever executed: it is a schema this engine validates manifests with."
+msgstr "Instala um plugin pelo nome, a partir de um índice, ou de um documento local.\n\nO nome é procurado nos índices acrescentados com `plugin index add`, e a assinatura é verificada com a chave indicada aí. Nada de um plugin é executado: é um esquema com que este motor valida manifestos."
+
+msgid "`<name>`, `<name>@<version>`, or the path of a plugin document"
+msgstr "`<nome>`, `<nome>@<versão>`, ou o caminho de um documento de plugin"
+
+msgid "Look the name up in this index only"
+msgstr "Procura o nome só neste índice"
+
+msgid "Public key (PEM) that signed a local document; the signature is read from `<path>.sig`"
+msgstr "Chave pública (PEM) que assinou um documento local; a assinatura é lida de `<caminho>.sig`"
+
+msgid "Install a local document nobody signed"
+msgstr "Instala um documento local que ninguém assinou"
+
+msgid "List the installed plugins, the Kinds they add, and any that is refused"
+msgstr "Lista os plugins instalados, os Kinds que acrescentam, e os que são recusados"
+
+msgid "Remove an installed plugin; its Kinds stop being known"
+msgstr "Remove um plugin instalado; os seus Kinds deixam de ser conhecidos"
+
+msgid "The plugin's name"
+msgstr "O nome do plugin"
+
+msgid "The indexes a plugin name is looked up in"
+msgstr "Os índices onde se procura o nome de um plugin"
+
+msgid "Add an index, and the public key every plugin it lists must be signed with"
+msgstr "Acrescenta um índice, e a chave pública com que todos os plugins que lista têm de estar assinados"
+
+msgid "Add an index, and the public key every plugin it lists must be signed with.\n\nThe engine ships with no index: whose plugins to trust is this node's choice."
+msgstr "Acrescenta um índice, e a chave pública com que todos os plugins que lista têm de estar assinados.\n\nO motor não traz nenhum índice: em que plugins confiar é uma escolha deste nó."
+
+msgid "What to call it here"
+msgstr "O nome que tem aqui"
+
+msgid "The path or `https://` address of the index file"
+msgstr "O caminho ou endereço `https://` do ficheiro do índice"
+
+msgid "Public key (PEM, ECDSA P-256) of whoever publishes the plugins"
+msgstr "Chave pública (PEM, ECDSA P-256) de quem publica os plugins"
+
+msgid "List the indexes and the fingerprint of each key"
+msgstr "Lista os índices e a impressão digital de cada chave"
+
+msgid "Remove an index. The plugins installed from it stay"
+msgstr "Remove um índice. Os plugins instalados a partir dele ficam"
+
+msgid "The index's name"
+msgstr "O nome do índice"
+
+msgid "Plugin"
+msgstr "Plugin"
+
+msgid "nobody"
+msgstr "ninguém"
+
+msgid "'{name}' is not a name: lowercase letters, digits and `-`"
+msgstr "'{name}' não é um nome: letras minúsculas, algarismos e `-`"
+
+msgid "plugin '{name}' refused: {why}"
+msgstr "plugin '{name}' recusado: {why}"
+
+msgid "its content does not match its digest — it was changed or damaged"
+msgstr "o conteúdo não corresponde ao digest — foi alterado ou danificado"
+
+msgid "its signature does not verify with the trusted key"
+msgstr "a assinatura não se verifica com a chave de confiança"
+
+msgid "the document is of the plugin '{other}'"
+msgstr "o documento é do plugin '{other}'"
+
+msgid "version {version} needs an engine {range}, and this one is {engine}"
+msgstr "a versão {version} precisa de um motor {range}, e este é o {engine}"
+
+msgid "the name '{token}' belongs to a Kind of this engine"
+msgstr "o nome '{token}' pertence a um Kind deste motor"
+
+msgid "the name '{token}' is already used by the plugin '{other}'"
+msgstr "o nome '{token}' já é usado pelo plugin '{other}'"
+
+msgid "its record is unreadable: {e}"
+msgstr "o registo não se consegue ler: {e}"
+
+msgid "{kind} '{name}': no installed plugin provides `{group}` — this Kind is not part of the engine; install the plugin of whoever publishes it (`delonix plugin install <name>`, and `delonix plugin ls` for what is here)"
+msgstr "{kind} '{name}': nenhum plugin instalado fornece `{group}` — este Kind não faz parte do motor; instala o plugin de quem o publica (`delonix plugin install <nome>`, e `delonix plugin ls` para ver o que há aqui)"
+
+msgid "{kind} '{name}': no installed plugin provides `kind: {kind}` with apiVersion '{version}' — for `{group}` there is: {known}"
+msgstr "{kind} '{name}': nenhum plugin instalado fornece `kind: {kind}` com apiVersion '{version}' — para `{group}` há: {known}"
+
+msgid "{kind} '{name}': {problems}"
+msgstr "{kind} '{name}': {problems}"
+
+msgid "{path}: nothing was done — {kind} '{name}' ({version}) comes from a plugin, and this engine only validates it: it does not create it on a node. Use the tool of whoever publishes the plugin, and keep it out of the files this node applies"
+msgstr "{path}: nada foi feito — {kind} '{name}' ({version}) vem de um plugin, e este motor só o valida: não o cria num nó. Usa a ferramenta de quem publica o plugin, e deixa-o fora dos ficheiros que este nó aplica"
+
+msgid "{n} document(s) are of a plugin's Kind: valid, and not something this node applies"
+msgstr "{n} documento(s) são de um Kind de um plugin: válidos, e não são algo que este nó aplique"
+
+msgid "cannot read {path}: {e}"
+msgstr "não consegui ler {path}: {e}"
+
+msgid "the plugin index at {location} is not usable: {why}"
+msgstr "o índice de plugins em {location} não se pode usar: {why}"
+
+msgid "the document is not UTF-8 text"
+msgstr "o documento não é texto UTF-8"
+
+msgid "plugin index, so the name '{name}' leads nowhere — add the one of whoever publishes it: `delonix plugin index add <name> <location> --key <public-key.pem>`"
+msgstr "índice de plugins, por isso o nome '{name}' não leva a lado nenhum — acrescenta o de quem o publica: `delonix plugin index add <nome> <localização> --key <chave-pública.pem>`"
+
+msgid "plugin '{name}' in the index(es) {indexes}"
+msgstr "plugin '{name}' no(s) índice(s) {indexes}"
+
+msgid "the plugin '{name}' is in more than one index ({indexes}) — say which with --index"
+msgstr "o plugin '{name}' está em mais de um índice ({indexes}) — diz qual com --index"
+
+msgid "version '{version}' of the plugin '{name}' in the index {index}"
+msgstr "versão '{version}' do plugin '{name}' no índice {index}"
+
+msgid "the index lists it as version {listed}, and the document is version {version}"
+msgstr "o índice lista-o como versão {listed}, e o documento é a versão {version}"
+
+msgid "a local document needs --key <public-key.pem>, or --allow-unsigned"
+msgstr "um documento local precisa de --key <chave-pública.pem>, ou de --allow-unsigned"
+
+msgid "the installed version was signed with another key"
+msgstr "a versão instalada foi assinada com outra chave"
+
+msgid "the same version is installed with another content"
+msgstr "a mesma versão está instalada com outro conteúdo"
+
+msgid "a newer version is installed — name the older one with `<name>@<version>` to go back"
+msgstr "está instalada uma versão mais recente — nomeia a mais antiga com `<nome>@<versão>` para voltar atrás"
+
+msgid "plugin '{name}': {why} (`delonix plugin rm {name}` first, if this is intended)"
+msgstr "plugin '{name}': {why} (`delonix plugin rm {name}` primeiro, se for essa a intenção)"
+
+msgid "--key and --allow-unsigned are for a local document; a name is checked with the key of its index"
+msgstr "--key e --allow-unsigned são para um documento local; um nome é verificado com a chave do seu índice"
+
+msgid "plugin '{name}' is installed and refused (see `delonix plugin ls`) — remove it first: `delonix plugin rm {name}`"
+msgstr "o plugin '{name}' está instalado e recusado (vê `delonix plugin ls`) — remove-o primeiro: `delonix plugin rm {name}`"
+
+msgid "plugin '{name}' is not signed: nothing says who wrote it"
+msgstr "o plugin '{name}' não está assinado: nada diz quem o escreveu"
+
+msgid "plugin '{name}' {version} installed — it adds: {kinds}"
+msgstr "plugin '{name}' {version} instalado — acrescenta: {kinds}"
+
+msgid "plugin '{name}' removed"
+msgstr "plugin '{name}' removido"
+
+msgid "the address of an index has no `?` or `#`"
+msgstr "o endereço de um índice não tem `?` nem `#`"
+
+msgid "'{location}': an index is a local path or an https:// address"
+msgstr "'{location}': um índice é um caminho local ou um endereço https://"
+
+msgid "the plugin index '{name}' exists — `delonix plugin index rm {name}` first, to change its address or key"
+msgstr "o índice de plugins '{name}' existe — `delonix plugin index rm {name}` primeiro, para mudar o endereço ou a chave"
+
+msgid "index '{name}' added: {n} plugin(s), trusted key {key}"
+msgstr "índice '{name}' acrescentado: {n} plugin(s), chave de confiança {key}"
+
+msgid "index '{name}' removed"
+msgstr "índice '{name}' removido"
+
+msgid "'{token}' is a Kind a plugin adds: this engine validates its manifests and keeps no object of it (`delonix explain {token}` shows its fields)"
+msgstr "'{token}' é um Kind que um plugin acrescenta: este motor valida os seus manifestos e não guarda nenhum objecto dele (`delonix explain {token}` mostra os campos)"
+
+msgid "trust the plugins of one publisher: their index, and the key they sign with"
+msgstr "confia nos plugins de um publicador: o índice dele, e a chave com que assina"
+
+msgid "install one by name, then check a manifest that uses its Kind"
+msgstr "instala um pelo nome, e depois verifica um manifesto que usa o seu Kind"
+
+msgid "what is installed, who signed it, and why any of it is refused"
+msgstr "o que está instalado, quem o assinou, e porque é que algum é recusado"
+
+msgid "the highest version the indexes list"
+msgstr "a versão mais alta que os índices listam"
+
+msgid "one version, also to go back to it"
+msgstr "uma versão, também para voltar a ela"
+
+msgid "a document on disk, with its signature in acme-1.0.0.json.sig"
+msgstr "um documento em disco, com a assinatura em acme-1.0.0.json.sig"
+
+msgid "for a script: `refused` is null for a plugin that is used"
+msgstr "para um script: `refused` é null num plugin que é usado"
+
+msgid "its Kinds are unknown again, and manifests that use them are refused"
+msgstr "os seus Kinds voltam a ser desconhecidos, e os manifestos que os usam são recusados"
+
+msgid "whose plugins this node trusts"
+msgstr "em que plugins este nó confia"
+
+msgid "an index is a file: a path, or an https:// address"
+msgstr "um índice é um ficheiro: um caminho, ou um endereço https://"
+
+msgid "each index with its address and the fingerprint of its key"
+msgstr "cada índice com o endereço e a impressão digital da chave"
+
+msgid "stop looking names up in it; what came from it stays installed"
+msgstr "deixa de procurar nomes nele; o que veio dele fica instalado"
+
+msgid "Output format: `table` (default) or `json` (stable, for scripts)"
+msgstr "Formato da saída: `table` (por omissão) ou `json` (estável, para scripts)"
+
+msgid "Which version of a plugin's Kind to show, when it has more than one"
+msgstr "Que versão do Kind de um plugin mostrar, quando tem mais de uma"
+
+msgid "--api-version chooses among the versions of a Kind a plugin adds"
+msgstr "--api-version escolhe entre as versões de um Kind que um plugin acrescenta"
+
+msgid "no installed plugin has {kind} in '{version}' — there is: {known}"
+msgstr "nenhum plugin instalado tem {kind} em '{version}' — há: {known}"
+
+msgid "Also in"
+msgstr "Também em"

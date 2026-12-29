@@ -9,14 +9,14 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
-| foundation | 3 | 8,900 |
-| context | 6 | 37,100 |
-| adapter | 11 | 112,300 |
-| provider | 12 | 59,400 |
-| interface | 4 | 47,200 |
+| foundation | 3 | 9,000 |
+| context | 6 | 38,300 |
+| adapter | 11 | 113,100 |
+| provider | 12 | 59,500 |
+| interface | 4 | 47,700 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 258,900 |
-| **total** | **44** | **525,200** |
+| bin | 7 | 260,500 |
+| **total** | **44** | **529,500** |
 
 ## Lines per crate
 
@@ -25,16 +25,16 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-model | 6,800 |
-| delonix-net-rules | 1,100 |
+| delonix-net-rules | 1,200 |
 | delonix-spiffe | 1,000 |
 
 ### context
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-compute | 18,800 |
+| delonix-compute | 19,100 |
+| delonix-stack | 6,100 |
 | delonix-networking | 5,600 |
-| delonix-stack | 5,100 |
 | delonix-security | 3,900 |
 | delonix-storage | 2,400 |
 | delonix-node | 1,300 |
@@ -43,11 +43,11 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-sdn ⚠️ >20k | 35,300 |
+| delonix-sdn ⚠️ >20k | 36,000 |
 | delonix-linux ⚠️ >20k | 31,800 |
 | delonix-oci | 19,500 |
 | delonix-scanner | 6,900 |
-| delonix-vm | 6,200 |
+| delonix-vm | 6,300 |
 | delonix-state | 4,600 |
 | delonix-volume | 4,200 |
 | delonix-pool-helper | 1,300 |
@@ -59,10 +59,10 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-provider-proxmox ⚠️ >20k | 32,000 |
-| delonix-provider-libvirt | 9,000 |
+| delonix-provider-proxmox ⚠️ >20k | 32,100 |
+| delonix-provider-libvirt | 9,100 |
 | delonix-provider-opnsense | 5,200 |
-| delonix-provider-cloud-hypervisor | 4,200 |
+| delonix-provider-cloud-hypervisor | 4,300 |
 | delonix-provider-ceph | 2,300 |
 | delonix-provider-lvm | 1,400 |
 | delonix-provider-truenas | 1,200 |
@@ -76,7 +76,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 28,200 |
+| delonix-node-api ⚠️ >20k | 28,700 |
 | delonix-cri | 12,000 |
 | delonix-mcp | 4,100 |
 | delonix-mgmt | 3,000 |
@@ -91,7 +91,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 250,000 |
+| delonix-bin ⚠️ >20k | 251,700 |
 | delonix-machine | 5,300 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -106,13 +106,13 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 
 | Destination | Lines | Modules | Context? |
 | --- | ---: | ---: | :---: |
-| delonix-stack | 54,200 | 23 | ✓ |
+| delonix-stack | 55,600 | 24 | ✓ |
 | delonix-compute | 38,600 | 13 | ✓ |
 | delonix-artifact | 33,900 | 17 | ✓ |
-| delonix-networking | 21,400 | 27 | ✓ |
+| delonix-networking | 21,500 | 27 | ✓ |
 | delonix-cluster | 20,700 | 11 | ✓ |
 | delonix-storage | 11,500 | 9 | ✓ |
-| delonix-node | 9,600 | 4 | ✓ |
+| delonix-node | 9,700 | 4 | ✓ |
 | delonix-gateway | 6,900 | 3 | ✓ |
 | delonix-security | 4,000 | 4 | ✓ |
 | delonix-cli | 27,700 | 24 |  |
@@ -126,7 +126,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **200,900** | | |
+| **context total** | **202,500** | | |
 
 ## Ratchets
 
@@ -147,7 +147,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 200,900 | 201,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 202,500 | 203,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
@@ -327,6 +327,7 @@ graph LR
   delonix_node_api --> delonix_node
   delonix_node_api --> delonix_pool_helper
   delonix_node_api --> delonix_security
+  delonix_node_api --> delonix_stack
   delonix_node_api --> delonix_storage
   delonix_node_api_bin --> delonix_compute
   delonix_node_api_bin --> delonix_engine

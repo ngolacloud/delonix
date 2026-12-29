@@ -2194,7 +2194,7 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("a bridge network — the default driver, and the one rootless really realizes", "delonix network create app"),
             ("pin the address space instead of letting the engine pick a free octet", "delonix network create backend --subnet 10.220.0.0/16"),
-            ("an encrypted VXLAN overlay across nodes, realized in the rootless holder", "delonix network create mesh --driver overlay --vni 42 --peer 10.0.0.7 --wg-ip 10.42.0.1"),
+            ("an encrypted VXLAN overlay across nodes, realized in the rootless holder", "delonix network create mesh --driver overlay --vni 42 --subnet 10.201.0.0/16 --node-range 10.201.0.0/18 --wg-ip 10.42.0.1 --peer 10.0.0.7=<pubkey>=10.42.0.2"),
             ("macvlan is registered but NOT realized without privilege — the warning says so instead of pretending", "delonix network create lan --driver macvlan --parent eth0 --subnet 192.168.1.0/24"),
         ],
         see_also: &["network ls", "network rm", "network node init", "container run"],
@@ -2592,6 +2592,75 @@ pub static ENTRIES: &[Entry] = &[
             ("in a script, where nobody can answer the prompt", "delonix policy unset --force"),
         ],
         see_also: &["policy", "get", "describe"],
+    },
+    Entry {
+        path: "plugin",
+        group: "Engine",
+        examples: &[
+            ("trust the plugins of one publisher: their index, and the key they sign with", "delonix plugin index add acme https://plugins.acme.example/index.json --key acme.pem"),
+            ("install one by name, then check a manifest that uses its Kind", "delonix plugin install acme && delonix stack validate -f widget.yaml"),
+            ("what is installed, who signed it, and why any of it is refused", "delonix plugin ls"),
+        ],
+        see_also: &["plugin index add", "plugin install", "api-resources", "explain", "stack validate"],
+    },
+    Entry {
+        path: "plugin install",
+        group: "Lifecycle",
+        examples: &[
+            ("the highest version the indexes list", "delonix plugin install acme"),
+            ("one version, also to go back to it", "delonix plugin install acme@1.0.0"),
+            ("a document on disk, with its signature in acme-1.0.0.json.sig", "delonix plugin install ./acme-1.0.0.json --key acme.pem"),
+        ],
+        see_also: &["plugin index add", "plugin ls", "plugin rm"],
+    },
+    Entry {
+        path: "plugin ls",
+        group: "Inspect",
+        examples: &[
+            ("what is installed, who signed it, and why any of it is refused", "delonix plugin ls"),
+            ("for a script: `refused` is null for a plugin that is used", "delonix plugin ls -o json"),
+        ],
+        see_also: &["plugin install", "plugin index ls", "api-resources"],
+    },
+    Entry {
+        path: "plugin rm",
+        group: "Lifecycle",
+        examples: &[
+            ("its Kinds are unknown again, and manifests that use them are refused", "delonix plugin rm acme"),
+        ],
+        see_also: &["plugin install", "plugin ls"],
+    },
+    Entry {
+        path: "plugin index",
+        group: "Engine",
+        examples: &[
+            ("whose plugins this node trusts", "delonix plugin index ls"),
+        ],
+        see_also: &["plugin index add", "plugin index rm", "plugin install"],
+    },
+    Entry {
+        path: "plugin index add",
+        group: "Lifecycle",
+        examples: &[
+            ("an index is a file: a path, or an https:// address", "delonix plugin index add acme https://plugins.acme.example/index.json --key acme.pem"),
+        ],
+        see_also: &["plugin index ls", "plugin install"],
+    },
+    Entry {
+        path: "plugin index ls",
+        group: "Inspect",
+        examples: &[
+            ("each index with its address and the fingerprint of its key", "delonix plugin index ls"),
+        ],
+        see_also: &["plugin index add", "plugin index rm"],
+    },
+    Entry {
+        path: "plugin index rm",
+        group: "Lifecycle",
+        examples: &[
+            ("stop looking names up in it; what came from it stays installed", "delonix plugin index rm acme"),
+        ],
+        see_also: &["plugin index add", "plugin rm"],
     },
     Entry {
         path: "secret",

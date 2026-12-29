@@ -2805,6 +2805,15 @@
           "type": "string",
           "x-delonix-update": "replace"
         },
+        "nodeRanges": {
+          "default": [],
+          "description": "The parts of the subnet this node hands out, on an overlay shared with\nother nodes (ADR-0154): `[10.201.64.0/18]`. Each node gets a different\none. Needed when there are `peers`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-delonix-update": "live"
+        },
         "parent": {
           "type": [
             "string",

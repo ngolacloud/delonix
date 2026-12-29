@@ -1,0 +1,62 @@
+name: Platform live
+
+# Runs what `host client` in ci.yml says it does not: a real guest on a real
+# Windows (docs/windows.md), and the VM verbs on a Linux host with /dev/kvm.
+# The guest gets the PUBLISHED engine of this client's version, so this measures
+# the client of this commit against that engine.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # The guest installs the published engine. This one is of THIS commit, so an
+  # engine fix is measured on the WSL kernel before it is released.
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/protoc
+      - run: |
+          rustup toolchain install --no-self-update
+          cargo build --locked -p delonix-bin
+          mkdir out && cp target/debug/delonix out/ && strip out/delonix
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: engine, path: out/delonix }
+
+  windows:
+    needs: engine
+    name: windows live (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The hosted arm64 image has no WSL and cannot get it: it measures the refusals.
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: What this Windows offers
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+          wsl --version
+          wsl --status
+          wsl --list --verbose
+      - name: Build the client
+        run: |
+          rustup toolchain install --no-self-update
+          cargo build --locked --release -p delonix-machine
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh run download ${{ github.run_id }} -n engine -D engine
+      - name: Lifecycle, containers, ports, volumes
+        shell: pwsh
+        run: ./scripts/windows_live.ps1 -Bin target/release/delonix-machine.exe -Engine engine/delonix
+

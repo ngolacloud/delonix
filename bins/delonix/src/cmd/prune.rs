@@ -316,7 +316,27 @@ pub(crate) fn lease_owners(store: &Store) -> Result<std::collections::HashMap<St
         .collect();
     add_service_owners(&mut owners, &services);
     add_ipaddress_owners(&mut owners);
+    add_vm_owners(&mut owners, &delonix_vm::list(&super::util::state_root())?);
     Ok(owners)
+}
+
+/// A recorded VM owns the lease of each of its NICs, stopped included: on a
+/// network shared with other nodes the address is held until the VM is removed
+/// (ADR-0154 D4), and no ref marker says so while it is stopped.
+fn add_vm_owners(
+    owners: &mut std::collections::HashMap<String, String>,
+    vms: &[delonix_compute::Vm],
+) {
+    for vm in vms {
+        let id = delonix_compute::vm::scoped_vm_name(&vm.namespace, &vm.name);
+        let nics = vm.boot.extra_nics.iter().filter_map(|n| n.mac.as_deref());
+        for owner in nics
+            .map(|mac| delonix_compute::ports::extra_nic_owner(&id, mac))
+            .chain([id.clone()])
+        {
+            owners.insert(format!("vm-{owner}"), format!("vm {id}"));
+        }
+    }
 }
 
 /// A declared `IPAddress` owns its lease (`IPAddress/<name>`, ADR-0086 D4c).
@@ -2773,6 +2793,33 @@ mod tests {
         ));
     }
     use super::*;
+
+    /// ADR-0154 D4: a stopped VM holds its addresses and no ref marker, so its
+    /// record has to speak for them, extra NICs and namespace included.
+    #[test]
+    fn a_recorded_vm_owns_the_leases_of_all_its_nics() {
+        let mut vm = delonix_compute::Vm::new(
+            "web".into(),
+            "/i.qcow2".into(),
+            "/o.qcow2".into(),
+            1,
+            "1G".into(),
+            "blue".into(),
+            String::new(),
+            "52:55:0a:c9:40:07".into(),
+            String::new(),
+        );
+        vm.namespace = "team-a".into();
+        vm.boot.extra_nics.push(delonix_compute::ExtraNic {
+            mac: Some("52:55:0a:c9:40:08".into()),
+            ..Default::default()
+        });
+        let mut owners = std::collections::HashMap::new();
+        add_vm_owners(&mut owners, &[vm]);
+        let mut ids: Vec<_> = owners.into_keys().collect();
+        ids.sort();
+        assert_eq!(ids, ["vm-team-a/web", "vm-team-a/web~52550ac94008"]);
+    }
 
     /// A layer tree with three layers and a containers/ directory beside it.
     fn layer_root() -> (tempfile::TempDir, std::path::PathBuf, [String; 3]) {

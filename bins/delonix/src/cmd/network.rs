@@ -53,6 +53,11 @@ pub(crate) struct NetworkSpec {
     /// node's ULA `/48`. `bridge` and `overlay` only. Changing it recreates the
     /// network.
     subnet6: Option<String>,
+    /// The parts of the subnet this node hands out, on an overlay shared with
+    /// other nodes (ADR-0154): `[10.201.64.0/18]`. Each node gets a different
+    /// one. Needed when there are `peers`.
+    #[serde(default, rename = "nodeRanges")]
+    node_ranges: Vec<String>,
 }
 
 fn default_driver() -> String {
@@ -62,7 +67,17 @@ fn default_driver() -> String {
 /// Names accepted in the `spec` of `kind: Network` (canonical + aliases), for the
 /// unknown-fields warning.
 pub(crate) const NETWORK_SPEC_FIELDS: &[&str] = &[
-    "driver", "parent", "subnet", "gateway", "vni", "peers", "wgIp", "wg_ip", "provider", "subnet6",
+    "driver",
+    "parent",
+    "subnet",
+    "gateway",
+    "vni",
+    "peers",
+    "wgIp",
+    "wg_ip",
+    "provider",
+    "subnet6",
+    "nodeRanges",
 ];
 
 /// Fields the reconciler compares for a `kind: Network`. Only `peers` converges
@@ -81,7 +96,15 @@ pub(crate) const NETWORK_SPEC_FIELDS: &[&str] = &[
 /// equal to the derived one away ([`normalized_gateway`]), which is what keeps an
 /// unchanged manifest at zero differences.
 pub(crate) const RECONCILED_NETWORK_FIELDS: &[&str] = &[
-    "driver", "parent", "subnet", "gateway", "vni", "peers", "labels", "subnet6",
+    "driver",
+    "parent",
+    "subnet",
+    "gateway",
+    "vni",
+    "peers",
+    "labels",
+    "subnet6",
+    "nodeRanges",
 ];
 
 /// A gateway worth recording: `None` when absent or equal to the one derived from
@@ -155,6 +178,11 @@ fn desired_network_fields(spec: &NetworkSpec) -> std::collections::BTreeMap<Stri
         peers.sort();
         f.insert("peers".into(), peers.join(","));
     }
+    if !spec.node_ranges.is_empty() {
+        let mut ranges = spec.node_ranges.clone();
+        ranges.sort();
+        f.insert("nodeRanges".into(), ranges.join(","));
+    }
     f
 }
 
@@ -186,6 +214,11 @@ fn actual_network_fields(
         peers.sort();
         f.insert("peers".into(), peers.join(","));
     }
+    if !n.node_ranges.is_empty() {
+        let mut ranges = n.node_ranges.clone();
+        ranges.sort();
+        f.insert("nodeRanges".into(), ranges.join(","));
+    }
     f
 }
 
@@ -197,7 +230,7 @@ pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     remove_unchecked(&store, name)
 }
 
-/// Applies the hot part of a plan. Only an overlay's peer list converges
+/// Applies the hot part of a plan. Only an overlay's peers and node ranges converge
 /// without recreating the network; everything else defines the plane containers
 /// are already attached to.
 pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Result<()> {
@@ -228,6 +261,15 @@ pub(crate) fn converge(name: &str, diffs: &[super::reconcile::FieldDiff]) -> Res
                         )
                     );
                 }
+            }
+            "nodeRanges" => {
+                let to = d.to.as_deref().unwrap_or_default();
+                let ranges: Vec<String> = to
+                    .split(',')
+                    .filter(|r| !r.is_empty())
+                    .map(String::from)
+                    .collect();
+                delonix_sdn::netops::change_node_ranges(&store, name, &ranges)?;
             }
             other => {
                 return Err(delonix_model::Error::Invalid(format!(
@@ -473,6 +515,9 @@ pub enum NetworkCmd {
         /// WireGuard tunnel IP of this node (encrypted overlay).
         #[arg(long)]
         wg_ip: Option<String>,
+        /// Part of the subnet this node hands out (`10.201.64.0/18`), repeatable (overlay with peers; a different one on each node).
+        #[arg(long = "node-range", value_name = "CIDR")]
+        node_ranges: Vec<String>,
     },
     /// Detail of a network.
     Inspect {
@@ -590,9 +635,20 @@ pub fn run(action: NetworkCmd) -> Result<()> {
             vni,
             peers,
             wg_ip,
+            node_ranges,
         } => {
             let net = create_network(
-                &store, &name, &driver, parent, subnet, &gateway, vni, peers, wg_ip, None,
+                &store,
+                &name,
+                &driver,
+                parent,
+                subnet,
+                &gateway,
+                vni,
+                peers,
+                wg_ip,
+                None,
+                &node_ranges,
             )?;
             println!("{}", net.name);
             Ok(())
@@ -737,6 +793,7 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
             spec.peers,
             spec.wg_ip,
             spec.subnet6,
+            &spec.node_ranges,
         )?;
         println!("network/{name}: {}", super::po::t("created"));
     }
@@ -1046,7 +1103,14 @@ pub(crate) fn create_network(
     peers: Vec<String>,
     wg_ip: Option<String>,
     subnet6: Option<String>,
+    node_ranges: &[String],
 ) -> Result<Network> {
+    if !node_ranges.is_empty() && driver != "overlay" {
+        return Err(delonix_model::Error::Invalid(super::po::tf(
+            "a node range applies to overlay networks; a {driver} network is this node's alone",
+            &[("driver", driver)],
+        )));
+    }
     if subnet6.is_some() && !matches!(driver, "bridge" | "overlay") {
         return Err(delonix_model::Error::Invalid(super::po::tf(
             "subnet6 applies to bridge and overlay networks; a {driver} network's IPv6 is its LAN's",
@@ -1154,6 +1218,7 @@ pub(crate) fn create_network(
                     wg_ip: wg_ip.as_deref(),
                     subnet: subnet.as_deref(),
                     subnet6: subnet6.as_deref(),
+                    node_ranges,
                 },
             )?;
             Ok(net)
@@ -1178,14 +1243,20 @@ fn cmd_reload(store: &NetworkStore, name: &str) -> Result<()> {
     let net = store.get(name)?;
     match net.driver.as_str() {
         "overlay" => {
-            delonix_sdn::netops::realize_overlay(store, &net)?;
+            delonix_sdn::netops::reload(store, name)?;
+            if !net.peers.is_empty() && net.node_ranges.is_empty() {
+                super::output::warn(&super::po::tf(
+                    "network '{name}' has no node range: another node can give a workload the same address as one here. Recreate it with --node-range, a different one on each node",
+                    &[("name", name)],
+                ));
+            }
             println!(
                 "network/{name}: {}",
                 super::po::t("overlay dataplane re-applied (bridge, VXLAN FDB, WireGuard)")
             );
         }
         "bridge" => {
-            infra::network_create_with(&net.name, &net.prefix)?;
+            delonix_sdn::netops::reload(store, name)?;
             println!(
                 "network/{name}: {}",
                 super::po::t("bridge record re-aligned in the holder")
@@ -1223,6 +1294,8 @@ struct NetworkInspect<'a> {
     peers: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     subnet6: Option<&'a str>,
+    #[serde(rename = "nodeRanges", skip_serializing_if = "<[String]>::is_empty")]
+    node_ranges: &'a [String],
 }
 
 /// The default route actually in force on a network — the holder's registry, which
@@ -1259,6 +1332,7 @@ fn cmd_inspect(
             vni: n.vni,
             peers: &n.peers,
             subnet6: n.subnet6.as_deref(),
+            node_ranges: &n.node_ranges,
         }]);
     }
     println!("{}:     {}", super::po::t("name"), n.name);
@@ -1274,6 +1348,9 @@ fn cmd_inspect(
     }
     if !n.peers.is_empty() {
         println!("peers:    {}", n.peers.join(", "));
+    }
+    if !n.node_ranges.is_empty() {
+        println!("node:     {}", n.node_ranges.join(", "));
     }
     Ok(())
 }
@@ -1402,6 +1479,9 @@ fn describe_one(n: &Network) {
     d.field_opt("WireGuard IP", n.wg_ip.as_deref());
     if !n.peers.is_empty() {
         d.list("Peers", &n.peers);
+    }
+    if !n.node_ranges.is_empty() {
+        d.list("Node ranges", &n.node_ranges);
     }
     // The same block `container describe` prints: without it a label on this
     // record — the stack that owns it included — was visible nowhere.
@@ -1952,7 +2032,7 @@ mod tests {
     #[test]
     fn the_compared_fields_are_the_documented_ones() {
         let spec: super::NetworkSpec = serde_yaml::from_str(
-            "driver: overlay\nsubnet: 10.42.0.0/16\nvni: 42\npeers: [10.0.0.7]\n",
+            "driver: overlay\nsubnet: 10.42.0.0/16\nvni: 42\npeers: [10.0.0.7]\nnodeRanges: [10.42.0.0/18]\n",
         )
         .unwrap();
         let f = super::desired_network_fields(&spec);

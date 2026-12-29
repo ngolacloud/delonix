@@ -27,4 +27,5 @@ scenarios as `---`-separated YAML documents under a numbered bilingual header
 | `security/` | `policy.delonix.io/v1beta1` | runtimepolicy |
 | `gitops/` | `core.delonix.io/v1beta1` | gitopssource |
 | `cluster/` | `cluster.delonix.io/v1beta1` | kubernetescluster (kind/ssh/vm modes + CNI profile + external etcd) |
+| `plugin/` | — | a plugin to copy: its document, and `release.py`, which signs it ([`docs/plugins.md`](../docs/plugins.md)) — not a manifest |
 | `_labs/` | — | lab & helper apps (lab-rede, compose-webapp, delonix-temp) — not manifests of this engine |

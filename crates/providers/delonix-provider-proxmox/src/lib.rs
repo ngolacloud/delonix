@@ -6958,6 +6958,29 @@ impl VmBackend for ProxmoxBackend {
         })?)
     }
 
+    /// The node's `…/status/shutdown`, whose task waits for the guest itself.
+    fn shutdown_guest(
+        &self,
+        vmdir: &Path,
+        vm: &Vm,
+        grace: Duration,
+    ) -> delonix_model::Result<bool> {
+        let ledger = Ledger::at(vmdir);
+        Ok(self.on_owned_vm(vm, |c, vmid| {
+            c.settle_pending(&ledger, vmid)?;
+            // The node's task has to end before this client stops waiting for it.
+            let grace = grace.min(c.task_timeout.saturating_sub(Duration::from_secs(5)));
+            match c.shutdown(&ledger, vmid, Some(grace), false) {
+                Ok(()) => Ok(true),
+                // A guest that ignores the request is a FAILED task on the node.
+                Err(e) => {
+                    tracing::warn!(vm = %vm.name, "the guest did not shut down when asked: {e}");
+                    Ok(matches!(c.status_current(vmid).as_deref(), Ok("stopped")))
+                }
+            }
+        })?)
+    }
+
     /// Powers off AND removes the VM from the node — the record is going away,
     /// so nothing may be left behind for nobody to find.
     ///

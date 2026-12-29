@@ -36,13 +36,13 @@
 
 | surface | leaves | A | B | C | D | E | denominator source |
 |---|---:|---:|---:|---:|---:|---:|---|
-| cli | **403** | 346 | 51 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
-| node-api | **74** | 18 | 31 | 25 | 0 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
+| cli | **409** | 346 | 57 | 0 | 0 | 6 | `scripts/cli_baseline.tsv` (gate `rc=0`) |
+| node-api | **75** | 22 | 28 | 25 | 0 | 0 | `proto/delonix/node/v1/*.proto` (`rpc <Name>`) |
 | mgmt-api | **32** | 1 | 6 | 19 | 6 | 0 | `delonix-mgmt/src/lib.rs` (`.route("…"`) |
 | mcp | **18** | 0 | 5 | 13 | 0 | 0 | `delonix-mcp/src/lib.rs` (`name = "<tool>"`) |
 | cri | **34** | 24 | 3 | 5 | 2 | 0 | `delonix-cri/proto/api.proto` (`rpc <Name>`) |
 | kinds | **185** | 40 | 100 | 8 | 33 | 4 | `kinds.rs` `FACTS` — 37 kinds × 5 verbs |
-| **total** | **746** | **429** | **196** | **70** | **41** | **10** | — |
+| **total** | **753** | **433** | **199** | **70** | **41** | **10** | — |
 
 <!-- folhas:counts:end -->
 
@@ -102,9 +102,9 @@ are legitimate different readings:
 
 | CLI leaves | n |
 |---|---:|
-| all | **403** |
+| all | **409** |
 | class `=` (keeps its spelling) | 103 |
-| class `~` (changes spelling) | 281 |
+| class `~` (changes spelling) | 287 |
 | class `→` (moves elsewhere) | 17 |
 | class `!` (removed) | 2 |
 | invoked under assertion | **346** |

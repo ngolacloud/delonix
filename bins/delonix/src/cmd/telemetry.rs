@@ -4002,6 +4002,7 @@ fn cmd_stack_up(
             Vec::new(),
             None,
             None,
+            &[],
         )?;
         println!("created network '{STACK_NETWORK}'");
     }

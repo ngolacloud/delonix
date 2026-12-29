@@ -74,6 +74,7 @@ One question each. Nothing here is built before the answer is written into the A
 | 0137 F7 | whose image is the default runner of `mode: native` |
 | 0127 F5 | where an application deployed from git takes its `env_file` from |
 | 0124 D3 | how a workload names its metrics port: a field, a named port or a label |
+| 0158 | accept or reject: growing a volume, and snapshots that restore beside; **D4** refuse a snapshot of a local volume in use, **D7** refuse deleting a volume that has snapshots |
 | 0104, 0105, 0106, 0107, 0108 | accept or reject: five designs about gateways, plan digests, the contract's promise and certificate renewal |
 | 0091 | make `baseline: cloud-v1` the default of the shipped Debian and Ubuntu recipes |
 | 0118 | accept or reject the site as the unit of recovery (D5 is already built) |

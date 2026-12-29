@@ -91,6 +91,7 @@ pub mod node_enroll;
 pub mod objectstorage;
 pub mod output;
 pub mod pki;
+pub mod plugin;
 pub mod po;
 pub mod pod;
 pub mod policy;

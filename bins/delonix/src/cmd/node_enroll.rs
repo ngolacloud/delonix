@@ -432,7 +432,7 @@ pub fn run_node_ca(cmd: NodeCaCmd) -> Result<()> {
             write_file(&sidecar, &format!("{}\n", all.join("\n")), false, true)?;
             write_file(&out, &crl, false, true)?;
             println!(
-                "CRL written: {out} ({} serial(s) revoked)\n  Point `serve node-api --tls-client-crl {out}` at it; it takes effect on the node's next (socket-activated) start.",
+                "CRL written: {out} ({} serial(s) revoked)\n  Point `serve node-api --tls-client-crl {out}` at it. A node already using this file refuses the certificate from its next connection on; a connection that is open stays open until it ends (restart the service to end it now).",
                 decoded.len()
             );
             Ok(())
