@@ -324,6 +324,20 @@ fn died_of_oom(status: &Status, before: Option<u64>, after: Option<u64>) -> bool
     }
 }
 
+/// The counter to compare with once the container has ended: the one read while
+/// its command was still held back.
+///
+/// Reading it when the wait begins is too late for a command that dies at once. The
+/// kill can come first, the counter then reads the same on both sides, and a death
+/// by OOM is recorded as a plain error (measured 2026-12-29, the CRI conformance
+/// spec: `dd bs=20M` under 15 MiB was dead within 35 ms of the start). That late
+/// reading only serves a container this process did not place in its cgroup.
+fn oom_kills_before(container: &Container, cgroup: &str) -> Option<u64> {
+    container
+        .oom_kills_at_start
+        .or_else(|| oom_kill_count(cgroup))
+}
+
 use delonix_node::now_unix;
 
 fn wait_to_code(status: WaitStatus) -> i32 {
@@ -10256,7 +10270,7 @@ fn clone_init(
 /// runs the network hook and only THEN releases it via the pipe. `Ok` means all
 /// four happened; on any failure the child is discarded ([`discard_child`]).
 fn userns_handshake(
-    container: &Container,
+    container: &mut Container,
     pid: Pid,
     sync: (i32, i32),
     spec: &RunSpec<'_>,
@@ -10319,6 +10333,9 @@ fn userns_handshake(
         discard_child(container, pid);
         return Err(e);
     }
+    // The command is still held back, so nothing has been killed yet. By pid: the
+    // record does not name the process at this point on every path.
+    container.oom_kills_at_start = cgroup_of_pid(pid.as_raw()).and_then(|g| oom_kill_count(&g));
     spawn_profile::mark("cgroup");
     let net_err = spec.on_started.and_then(|hook| hook(pid.as_raw()).err());
     // Network hook (CNI/slirp). `None` for `--net host` — the phase is then ~0,
@@ -10524,7 +10541,7 @@ fn mark_running(container: &mut Container, pid: Pid) {
 /// The cgroup and the network hook for a child cloned WITHOUT a user namespace,
 /// which has no sync point to block it on: it is already running here.
 fn place_without_userns(
-    container: &Container,
+    container: &mut Container,
     pid: Pid,
     spec: &RunSpec<'_>,
     io_dev: Option<&str>,
@@ -10567,6 +10584,9 @@ fn place_without_userns(
         abort(cg_sync);
         return Err(e);
     }
+    // The command is still held back, so nothing has been killed yet. By pid: the
+    // record does not name the process at this point on every path.
+    container.oom_kills_at_start = cgroup_of_pid(pid.as_raw()).and_then(|g| oom_kill_count(&g));
     spawn_profile::mark("cgroup");
     // Configures the network (or other startup) BEFORE releasing the child — with
     // the barrier in place, the hook now runs with the entrypoint STILL stopped, so
@@ -10728,7 +10748,7 @@ fn publish_or_discard(
 /// run through this path saw success on failure.
 fn wait_foreground(store: &Store, container: &mut Container, pid: Pid) -> Result<Status> {
     let cgroup = live_cgroup(container);
-    let oom_before = oom_kill_count(&cgroup);
+    let oom_before = oom_kills_before(container, &cgroup);
     // Not reaped until the record says how it ended: see `wait_exit`.
     let st = wait_exit(pid)?;
     let status = wait_to_status(st);
@@ -10906,7 +10926,7 @@ pub fn wait_and_record(
     // Resolved while the init is still alive: `live_cgroup` reads
     // `/proc/<pid>/cgroup`, which is gone once the wait reaps it.
     let cgroup = live_cgroup(container);
-    let oom_before = oom_kill_count(&cgroup);
+    let oom_before = oom_kills_before(container, &cgroup);
     // Not reaped until the record says how it ended: see `wait_exit`.
     let st = wait_exit(Pid::from_raw(pid))?;
     let status = wait_to_status(st);
@@ -13876,14 +13896,17 @@ fn remove_container_cgroup(container: &Container) {
 /// the rootless delegated leaf (`.../dlx-<id>`), where `Container::cgroup()` (the
 /// static root-mode path) does not point. Fallback: `cgroup()`.
 pub fn live_cgroup(container: &Container) -> String {
-    if let Some(pid) = container.pid {
-        if let Ok(s) = std::fs::read_to_string(format!("/proc/{pid}/cgroup")) {
-            if let Some(rel) = s.lines().find_map(|l| l.strip_prefix("0::")) {
-                return format!("/sys/fs/cgroup{}", rel.trim());
-            }
-        }
-    }
-    container.cgroup()
+    container
+        .pid
+        .and_then(cgroup_of_pid)
+        .unwrap_or_else(|| container.cgroup())
+}
+
+/// The cgroup v2 directory a process is in, from `/proc/<pid>/cgroup`.
+fn cgroup_of_pid(pid: i32) -> Option<String> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let rel = s.lines().find_map(|l| l.strip_prefix("0::"))?;
+    Some(format!("/sys/fs/cgroup{}", rel.trim()))
 }
 
 /// Whether the kernel enforces this container's recorded limits
@@ -17882,6 +17905,36 @@ mod oom_tests {
     #[test]
     fn a_stale_counter_from_an_earlier_run_is_not_an_oom() {
         assert!(!died_of_oom(&Status::Crashed, Some(3), Some(3)));
+    }
+
+    /// The kill that comes before anyone waits: the counter is already up when the
+    /// wait begins, and only the reading taken at the start tells it from an old one.
+    #[test]
+    fn a_kill_before_the_wait_began_is_still_an_oom() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cgroup = tmp.path().to_string_lossy();
+        std::fs::write(tmp.path().join("memory.events.local"), "oom_kill 1\n").unwrap();
+        let mut c = Container::new(
+            "0000000000000001".into(),
+            "fast".into(),
+            "/nonexistent".into(),
+            vec!["dd".into()],
+            "15M".into(),
+        );
+        let after = oom_kill_count(&cgroup);
+        c.oom_kills_at_start = Some(0);
+        assert!(died_of_oom(
+            &Status::Crashed,
+            oom_kills_before(&c, &cgroup),
+            after
+        ));
+        // The same counter, brought along by a reused leaf.
+        c.oom_kills_at_start = Some(1);
+        assert!(!died_of_oom(
+            &Status::Crashed,
+            oom_kills_before(&c, &cgroup),
+            after
+        ));
     }
 
     /// A child OOM-killed under an init that still exited 0 is not a death by OOM.
