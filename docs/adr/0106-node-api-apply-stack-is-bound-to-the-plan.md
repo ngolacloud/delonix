@@ -1,7 +1,7 @@
 # ADR-0106: `ApplyStack` is bound to the plan it executes — `PlanStack` returns the plan's digests, `ApplyStack` takes them and refuses a different plan
 
-- **Status:** Proposed (2026-11-27) — design only, nothing implemented; awaiting the owner's
-  decision.
+- **Status:** Proposed (2026-11-27) — D1 to D5 are design only, awaiting the owner's decision. D7 is
+  accepted and built (2026-12-29, amendment below).
 - **Date:** 2026-11-27
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0088 A5 (`stack plan -o json` + `stack apply --plan`/`--plan-digest`),
@@ -111,3 +111,24 @@ digest to the CLI and reads a distinct exit status for `stale_plan` instead of p
 - The CLI's `--plan` becomes stricter (set equality); a saved plan that was relied on as a
   partial filter now refuses. This is a behaviour change documented under `BREAKING` in the
   CHANGELOG under the 0.x policy (`VERSIONING.md`).
+
+## Amendment (2026-12-29, Accepted and built): the node API passes the stack's name
+
+Measured with the real server and CLI. `plan_in`, `apply_in` and `destroy_in` never passed `stack` to
+the CLI, which takes the name of the manifest's directory. That was always `<root>/node-api/manifests`,
+so every stack without a `kind: Stack` document was called `manifests`. Applying `project-b` with `prune`
+deleted the volume of `project-a`, with its data, and `DestroyStack` of one removed what all had applied.
+
+**D7. The name in the request is the owner.** An empty name is `INVALID_ARGUMENT`. So is an invalid one,
+`manifests`, one that starts with `gitops.` (the stacks of ADR-0021's passes), and one that differs from
+the name in a `kind: Stack` document.
+
+What was applied before carries the mark `manifests`, and nothing says which project it belongs to. A
+stack that names such a resource in its manifest takes it over: `PlanStack` shows it as `ADOPT`, or as the
+change it needs. `DestroyStack` removes the ones its manifest names. The rest keeps the mark, and no
+`prune` or `destroy` through the API reaches it. `PlannedChange.reason` now carries the engine's reason.
+
+**What this leaves open.** A resource applied before and no longer in any manifest is not pruned; remove
+it by name. A stack applied with the CLI from a directory called `manifests` carries the same mark.
+
+D1 to D5 are still a proposal.

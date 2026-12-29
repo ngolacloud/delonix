@@ -570,6 +570,22 @@ pub(crate) fn actual_of(docs: &[manifest::ManifestDoc]) -> Result<Vec<reconcile:
     Ok(out)
 }
 
+/// [`actual_of`], with what the node API used to stamp for every project handed
+/// to `owner` where `docs` name it (ADR-0106 D7). Only the node API asks.
+fn actual_for(
+    docs: &[manifest::ManifestDoc],
+    owner: Option<&str>,
+) -> Result<Vec<reconcile::Actual>> {
+    let mut actual = actual_of(docs)?;
+    if std::env::var_os(reconcile::TAKE_OVER_ENV).is_some() {
+        reconcile::take_over(&mut actual, owner, |kind, name| {
+            docs.iter()
+                .any(|d| d.kind == kind && manifest::plan_name(d) == name)
+        });
+    }
+    Ok(actual)
+}
+
 /// The registered SystemContainers, for [`actual_of`].
 ///
 /// Read back from the provider, as every converging Kind is. When the provider
@@ -664,13 +680,9 @@ fn reboot_for_converge(changes: &[Change]) -> Result<()> {
 /// [`reconcile::plan`] — pure, and tested as data.
 pub(crate) fn build_plan(docs: &[manifest::ManifestDoc], stack: &str) -> Result<Vec<Change>> {
     let (desired, ignore) = desired_of(docs)?;
-    let mut changes = reconcile::plan_with_facts(
-        &desired,
-        &actual_of(docs)?,
-        stack,
-        &facts_of(docs)?,
-        &ignore,
-    );
+    let actual = actual_for(docs, None)?;
+    let mut changes =
+        reconcile::plan_with_facts(&desired, &actual, stack, &facts_of(docs)?, &ignore);
     // Attach the prerequisites the host does not meet — the difference between
     // «will exist» and «will work». They were already computed before this, but
     // only the END of an `apply` printed them: a user learned that their NFS
@@ -3902,7 +3914,7 @@ fn destroy(file: Option<PathBuf>, name: Option<String>, dry_run: bool) -> Result
     let docs = manifest::load(&path)?;
     let stack = stack_name(&path, name.as_deref());
     let (changes, kept): (Vec<Change>, Vec<Change>) =
-        reconcile::plan(&[], &actual_of(&docs)?, &stack)
+        reconcile::plan(&[], &actual_for(&docs, Some(&stack))?, &stack)
             .into_iter()
             .filter(|c| c.action == Action::Delete || c.action == Action::NoOp)
             .partition(|c| c.action == Action::Delete);

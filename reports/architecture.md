@@ -10,13 +10,13 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Layer | Crates | Lines |
 | --- | ---: | ---: |
 | foundation | 3 | 8,900 |
-| context | 6 | 38,100 |
+| context | 6 | 38,200 |
 | adapter | 11 | 112,500 |
 | provider | 12 | 59,500 |
-| interface | 4 | 47,600 |
+| interface | 4 | 47,700 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 260,400 |
-| **total** | **44** | **528,300** |
+| **total** | **44** | **528,500** |
 
 ## Lines per crate
 
@@ -33,7 +33,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | Crate | Lines |
 | --- | ---: |
 | delonix-compute | 18,900 |
-| delonix-stack | 6,000 |
+| delonix-stack | 6,100 |
 | delonix-networking | 5,600 |
 | delonix-security | 3,900 |
 | delonix-storage | 2,400 |
@@ -76,7 +76,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-node-api ⚠️ >20k | 28,600 |
+| delonix-node-api ⚠️ >20k | 28,700 |
 | delonix-cri | 12,000 |
 | delonix-mcp | 4,100 |
 | delonix-mgmt | 3,000 |
@@ -327,6 +327,7 @@ graph LR
   delonix_node_api --> delonix_node
   delonix_node_api --> delonix_pool_helper
   delonix_node_api --> delonix_security
+  delonix_node_api --> delonix_stack
   delonix_node_api --> delonix_storage
   delonix_node_api_bin --> delonix_compute
   delonix_node_api_bin --> delonix_engine

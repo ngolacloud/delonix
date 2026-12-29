@@ -11,6 +11,15 @@ file is the categorized summary.
 
 ## [Unreleased]
 
+### BREAKING
+
+- **A stack applied through the node API has the name in the request** (ADR-0106 D7). Every stack without a
+  `kind: Stack` was called `manifests`, so `ApplyStack` with `prune`, and `DestroyStack`, deleted what other
+  stacks had applied, volumes and their data included. **v0.3.0 has this defect.** An empty, invalid or reserved name is now
+  `INVALID_ARGUMENT`, and so is one that differs from the manifest's `kind: Stack`. **Migrating:** send each
+  stack's own name. It takes over the resources its manifest names; one that no manifest names any more is
+  not pruned, and has to be removed by name.
+
 ### Added
 
 - **Plugins: a third party can teach the engine a Kind** (ADR-0159).
@@ -44,6 +53,8 @@ file is the categorized summary.
 
 ### Fixed
 
+- `PlanStack` reports an unchanged resource as `NO_OP`; it said `UNSPECIFIED`. Each change now carries its
+  reason.
 - **Stopping a VM asks its guest to shut down first** (#1707). `vm stop` and
   `vm restart` cut the power, on every backend, and the boot units did it to every
   VM at each planned restart of a host: services in the guest did not stop, and

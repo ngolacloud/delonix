@@ -1115,6 +1115,12 @@ code,new=get("-H","If-None-Match: "+etag); assert code=="200" and new!=etag, (co
   check "a Operation lê-se por id e na lista; a de um processo que já não existe lê-se FAILED/Interrupted" ok netops operations
   check "overlay (501), outro namespace, subnet inválida e um nome com '..' são recusados sem criar nada" ok netops refused
   check "DELETE com If-Match antigo é 412 e a rede fica; com o ETag actual remove-a do motor e do dataplane" ok netops delete
+  # ADR-0106 D7: the stack's name reaches the CLI, so a prune or a destroy
+  # through the API never touches what another stack applied.
+  stackops() { env BIN="$BIN" NODESOCK="$NODESOCK" DELONIX_ROOT="$DELONIX_ROOT" python3 "$(dirname "$NETOPS")/e2e_node_stack_ops.py" "$1"; }
+  check "ApplyStack with prune and DestroyStack leave another stack's volume and data alone" ok stackops prune
+  check "what an older node API applied is taken over only by the stack that names it" ok stackops takeover
+  check "a stack name that is reserved, invalid or contradicts the manifest is 400" ok stackops refused
   check "POST …/networks/{nome}:reload é uma Operation SUCCEEDED; uma rede que não existe é 404" ok netops reload
   # ADR-0042 passo E: as leituras de volumes pelo contrato. Um volume criado
   # pela CLI, com dados e uma quota, lê-se pelo socket como o motor o tem.

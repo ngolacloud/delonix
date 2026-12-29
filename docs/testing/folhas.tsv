@@ -365,7 +365,7 @@ cli	container create	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-
 node-api	DeleteApp	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
 node-api	GetApp	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
 node-api	ListApps	C	ADR-0127 D7 (preview); list_in/get_in/delete_in proved by unit tests over a temporary root (paging, not-found, a bad name, the directory kept, the request_id replayed); no gRPC or REST run exercises it yet
-node-api	ApplyStack	B	registada no router em service.rs:1684 (StackService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	ApplyStack	A	e2e.sh + e2e_node_stack_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	BuildImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	CancelOperation	C	implementada mas por desenho nunca cancela (DX-5002); so componente
 node-api	ConnectContainer	C	registada no router em service.rs:1652 (NetworkService) e implementada; exercitada pela suite por omissao em grpc_list_providers.rs:208, grpc_list_providers.rs:214, nunca contra um no real
@@ -383,7 +383,7 @@ node-api	DeletePod	C	registada no router em service.rs:1680 (PodService) e imple
 node-api	DeleteSnapshot	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	DeleteVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
 node-api	DeleteVolume	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
-node-api	DestroyStack	B	registada no router em service.rs:1684 (StackService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	DestroyStack	A	e2e.sh + e2e_node_stack_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	DisconnectContainer	B	registada no router em service.rs:1652 (NetworkService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	Exec	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs, live_pod_mounts.rs)
 node-api	GetApiRoot	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
@@ -409,7 +409,7 @@ node-api	ListVirtualMachines	C	so testes de componente (tests/grpc_virtual_machi
 node-api	ListVolumes	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	Logs	B	registada no router em service.rs:1660 (ContainerService) e implementada; nenhuma corrida a exercita: so a chamam testes #[ignore] (live_container_lifecycle.rs)
 node-api	PauseVirtualMachine	C	so testes de componente (tests/grpc_virtual_machine_service.rs); nunca na bateria real
-node-api	PlanStack	B	registada no router em service.rs:1684 (StackService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
+node-api	PlanStack	A	e2e.sh + e2e_node_stack_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)
 node-api	PullImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	PushImage	B	registada no router em service.rs:1676 (ImageService) e implementada; nenhuma corrida a exercita: nenhum teste a chama
 node-api	ReloadNetwork	A	e2e.sh + e2e_node_network_ops.py sobre 'delonix serve node-api' (so REST; a perna gRPC falta)

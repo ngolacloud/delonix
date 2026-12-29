@@ -14,6 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use delonix_stack::reconcile::{API_SHARED_STACK, TAKE_OVER_ENV};
 use tonic::Status;
 
 use crate::operations::{self, Begun};
@@ -71,6 +72,53 @@ pub(crate) fn write_private_manifest(
     Err(Status::internal("preparing the manifest: no free name"))
 }
 
+/// The stack this request acts on. It decides what `prune` and `destroy` may
+/// delete (ADR-0106 D7), so it is never guessed and never contradicts the
+/// manifest.
+fn checked_stack<'a>(what: &str, stack: &'a str, manifest: &[u8]) -> Result<&'a str, Status> {
+    let refuse = |why: String| Err(Status::invalid_argument(format!("{what}: {why}")));
+    if stack.is_empty() {
+        return refuse("stack is required".into());
+    }
+    let ok = stack.len() <= 63
+        && stack.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && stack
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !ok {
+        return refuse(format!(
+            "stack '{}' is not a valid name: up to 63 letters, digits, '.', '_' or '-', \
+             starting with a letter or a digit",
+            stack.escape_debug()
+        ));
+    }
+    // One is the mark of what every project applied before; the other names the
+    // stacks of the GitOps passes.
+    if stack == API_SHARED_STACK || stack.starts_with("gitops.") {
+        return refuse(format!("the stack name '{stack}' is reserved"));
+    }
+    match stack_kind_name(manifest) {
+        Some(n) if n != stack => refuse(format!(
+            "the request names the stack '{stack}' and the manifest's `kind: Stack` names '{n}'"
+        )),
+        _ => Ok(stack),
+    }
+}
+
+/// The name of the manifest's `kind: Stack`, if it has one. A manifest that does
+/// not parse is left to the CLI, which says where.
+fn stack_kind_name(manifest: &[u8]) -> Option<String> {
+    use serde::Deserialize;
+    serde_yaml::Deserializer::from_slice(manifest)
+        .map_while(|d| serde_yaml::Value::deserialize(d).ok())
+        .find(|v| {
+            v.get("kind")
+                .and_then(|k| k.as_str())
+                .is_some_and(|k| k.eq_ignore_ascii_case("Stack"))
+        })
+        .and_then(|v| v.get("metadata")?.get("name")?.as_str().map(String::from))
+}
+
 /// Runs `delonix <args>` to completion, capturing stdout and stderr. The store
 /// root and the grouped-commands barrier are set the same way the other
 /// re-execs do.
@@ -79,6 +127,7 @@ fn run(root: &Path, args: &[String]) -> std::io::Result<std::process::Output> {
         .env("DELONIX_ROOT", root)
         .env("DELONIX_INTERNAL", "1")
         .env("NO_COLOR", "1")
+        .env(TAKE_OVER_ENV, "1")
         .args(args)
         .output()
 }
@@ -91,7 +140,7 @@ fn action_of(s: &str) -> ChangeAction {
         "delete" => ChangeAction::Delete,
         "adopt" => ChangeAction::Adopt,
         "conflict" => ChangeAction::Conflict,
-        "noop" | "no-op" | "none" | "unchanged" => ChangeAction::NoOp,
+        "no_op" => ChangeAction::NoOp,
         _ => ChangeAction::Unspecified,
     }
 }
@@ -117,7 +166,7 @@ fn to_change(v: &serde_json::Value) -> PlannedChange {
         target: format!("{}/{}", s("kind"), s("name")),
         action: action_of(s("action")) as i32,
         fields,
-        reason: String::new(),
+        reason: s("reason").to_string(),
     }
 }
 
@@ -126,10 +175,12 @@ pub fn plan_in(root: &Path, req: &PlanStackRequest) -> Result<StackPlan, Status>
     if req.manifest.is_empty() {
         return Err(Status::invalid_argument("PlanStack: manifest is required"));
     }
+    let stack = checked_stack("PlanStack", &req.stack, &req.manifest)?;
     let manifest = write_manifest(root, &req.manifest)?;
     let mut args = vec![
         "stack".to_string(),
         "plan".to_string(),
+        format!("--name={stack}"),
         "-f".to_string(),
         manifest.display().to_string(),
         "-o".to_string(),
@@ -171,14 +222,7 @@ fn mutation_fp(manifest: &[u8], extra: &[(&str, &str)]) -> String {
 }
 
 fn stack_target(stack: &str) -> String {
-    format!(
-        "Stack/{}",
-        if stack.is_empty() {
-            "(manifest)"
-        } else {
-            stack
-        }
-    )
+    format!("Stack/{stack}")
 }
 
 fn stack_href(stack: &str) -> String {
@@ -190,6 +234,7 @@ pub fn apply_in(root: &Path, req: &ApplyStackRequest) -> Result<Operation, Statu
     if req.manifest.is_empty() {
         return Err(Status::invalid_argument("ApplyStack: manifest is required"));
     }
+    checked_stack("ApplyStack", &req.stack, &req.manifest)?;
     let target = stack_target(&req.stack);
     let replace = req.replace.join(",");
     let fp = mutation_fp(
@@ -218,6 +263,7 @@ fn apply_work(root: &Path, req: &ApplyStackRequest) -> delonix_model::Result<()>
     let mut args = vec![
         "stack".to_string(),
         "apply".to_string(),
+        format!("--name={}", req.stack),
         "-f".to_string(),
         manifest.display().to_string(),
     ];
@@ -242,6 +288,7 @@ pub fn destroy_in(root: &Path, req: &DestroyStackRequest) -> Result<Operation, S
             "DestroyStack: manifest is required",
         ));
     }
+    checked_stack("DestroyStack", &req.stack, &req.manifest)?;
     let target = stack_target(&req.stack);
     let fp = mutation_fp(&req.manifest, &[("verb", "destroy")]);
     if let Some(found) = operations::replay(root, "destroy", &target, &req.request_id, &fp)? {
@@ -263,6 +310,7 @@ fn destroy_work(root: &Path, req: &DestroyStackRequest) -> delonix_model::Result
     let args = vec![
         "stack".to_string(),
         "destroy".to_string(),
+        format!("--name={}", req.stack),
         "-f".to_string(),
         manifest.display().to_string(),
     ];
@@ -290,5 +338,79 @@ fn finish_status(root: &Path, args: &[String], what: &str) -> delonix_model::Res
         Err(e) => Err(delonix_model::Error::Invalid(format!(
             "could not run `delonix {what}`: {e}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STACK: &[u8] =
+        b"kind: Volume\nmetadata: {name: v}\n---\nkind: Stack\nmetadata: {name: web}\n";
+
+    #[test]
+    fn a_stack_name_is_refused_before_anything_is_written() {
+        let root = tempfile::tempdir().unwrap();
+        let long = "a".repeat(64);
+        for bad in [
+            "",
+            "manifests",
+            "gitops.default.web",
+            "-x",
+            "../x",
+            "a b",
+            &long,
+        ] {
+            let plan = PlanStackRequest {
+                stack: bad.into(),
+                manifest: b"kind: Volume".to_vec(),
+                ..Default::default()
+            };
+            let apply = ApplyStackRequest {
+                stack: bad.into(),
+                manifest: b"kind: Volume".to_vec(),
+                ..Default::default()
+            };
+            let destroy = DestroyStackRequest {
+                stack: bad.into(),
+                manifest: b"kind: Volume".to_vec(),
+                ..Default::default()
+            };
+            for err in [
+                plan_in(root.path(), &plan).unwrap_err(),
+                apply_in(root.path(), &apply).unwrap_err(),
+                destroy_in(root.path(), &destroy).unwrap_err(),
+            ] {
+                assert_eq!(err.code(), tonic::Code::InvalidArgument, "{bad}: {err}");
+            }
+        }
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    /// The CLI writes the plan and this reads it: one spelling.
+    #[test]
+    fn the_plans_actions_are_read_as_the_cli_writes_them() {
+        use delonix_stack::reconcile::Action;
+        for (cli, ours) in [
+            (Action::NoOp, ChangeAction::NoOp),
+            (Action::Create, ChangeAction::Create),
+            (Action::Update, ChangeAction::Update),
+            (Action::Replace, ChangeAction::Replace),
+            (Action::Delete, ChangeAction::Delete),
+            (Action::Adopt, ChangeAction::Adopt),
+            (Action::Conflict, ChangeAction::Conflict),
+        ] {
+            let written = serde_json::to_value(cli).unwrap();
+            assert_eq!(action_of(written.as_str().unwrap()), ours, "{written}");
+        }
+    }
+
+    #[test]
+    fn the_manifests_own_stack_name_has_to_agree() {
+        assert_eq!(checked_stack("t", "web", STACK).unwrap(), "web");
+        assert!(checked_stack("t", "other", STACK).is_err());
+        assert!(checked_stack("t", "other", b"kind: Volume").is_ok());
+        // Not YAML: the CLI is the one that says where.
+        assert!(checked_stack("t", "other", b"a: [").is_ok());
     }
 }
