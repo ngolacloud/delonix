@@ -15,7 +15,7 @@ file is the categorized summary.
 
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
 
-A **minor** cut from `develop`. It breaks sixteen contracts, each listed below
+A **minor** cut from `develop`. It breaks seventeen contracts, each listed below
 with its migration, and adds the macOS and Windows clients. The prose notes,
 with what was **not** measured, are in
 [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md).
@@ -129,6 +129,13 @@ with what was **not** measured, are in
 
 - **A name in `default` no longer stops another namespace from using its own** (ADR-0155 D4). With the
   same volume name in both, a workload mounts its namespace's one; it was refused with DX-1208.
+
+- **A stack applied through the node API has the name in the request** (ADR-0106 D7). Every stack without a
+  `kind: Stack` was called `manifests`, so `ApplyStack` with `prune`, and `DestroyStack`, deleted what other
+  stacks had applied, volumes and their data included. An empty, invalid or reserved name is now
+  `INVALID_ARGUMENT`, and so is one that differs from the manifest's `kind: Stack`. **Migrating:** send each
+  stack's own name. It takes over the resources its manifest names; one that no manifest names any more is
+  not pruned, and has to be removed by name.
 
 ### Added
 
@@ -302,6 +309,8 @@ with what was **not** measured, are in
 
 ### Fixed
 
+- `PlanStack` reports an unchanged resource as `NO_OP`; it said `UNSPECIFIED`. Each change now carries its
+  reason.
 - A volume namespace that is not a valid name is refused (DX-1222), and asking for one that does not
   exist no longer creates its directory.
 - The warning of `delonix backup create` about volumes it leaves out named a command that does not
