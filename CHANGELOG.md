@@ -15,7 +15,7 @@ file is the categorized summary.
 
 - **A stack applied through the node API has the name in the request** (ADR-0106 D7). Every stack without a
   `kind: Stack` was called `manifests`, so `ApplyStack` with `prune`, and `DestroyStack`, deleted what other
-  stacks had applied, volumes and their data included. An empty, invalid or reserved name is now
+  stacks had applied, volumes and their data included. **v0.3.0 has this defect.** An empty, invalid or reserved name is now
   `INVALID_ARGUMENT`, and so is one that differs from the manifest's `kind: Stack`. **Migrating:** send each
   stack's own name. It takes over the resources its manifest names; one that no manifest names any more is
   not pruned, and has to be removed by name.
