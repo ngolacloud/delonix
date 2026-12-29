@@ -145,6 +145,47 @@ pub fn realize_overlay(store: &NetworkStore, net: &Network) -> Result<()> {
     }
 }
 
+/// Brings the dataplane of network `name` back to its record (`network reload`,
+/// `ReloadNetwork`).
+pub fn reload(store: &NetworkStore, name: &str) -> Result<Network> {
+    let net = store.get(name)?;
+    match net.driver.as_str() {
+        "overlay" => realize_overlay(store, &net)?,
+        "bridge" => {
+            infra::network_create_with(&net.name, &net.prefix)?;
+        }
+        other => {
+            return Err(Error::UnknownDriver(format!(
+                "network '{name}' (driver {other}) is not realized in the rootless model, so \
+                 there is no dataplane to reload — macvlan/ipvlan need CAP_NET_ADMIN in the \
+                 host init-netns"
+            )))
+        }
+    }
+    Ok(net)
+}
+
+/// Before a workload joins network `name`: when it is an overlay, its uplink
+/// and tunnel are built again. They live in the holder's netns, so a node that
+/// restarted has lost them while the record stayed, and joining only restores
+/// the bridge — a workload that starts, gets its address and reaches nobody.
+///
+/// Every other network, and one with no record, is left to the attach.
+pub fn ensure_uplink(name: &str) -> Result<()> {
+    let root = infra::base_root();
+    // Opening the store creates its directory; a read must not.
+    if !root.join("networks").is_dir() {
+        return Ok(());
+    }
+    let store = NetworkStore::open(&root)?;
+    match store.get(name) {
+        Ok(net) if net.driver == "overlay" => realize_overlay(&store, &net),
+        Ok(_) => Ok(()),
+        Err(e) if e.is_not_found() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 fn seed_uplink(net: &Network, vni: u32, dev: &str) -> Result<()> {
     let plan = infra::resolve_net(&net.name)?;
     let dsts: Vec<String> = net.peers.iter().map(|p| overlay::fdb_dst(p)).collect();

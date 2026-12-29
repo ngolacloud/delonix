@@ -18529,8 +18529,8 @@ msgstr "Inscreve este host como membro da frota: token de uso único → CSR →
 
 # ---- help: args — node-api CRL + enrollment authority / member --------------
 
-msgid "TLS: an OPTIONAL CRL (PEM path) the node consults — a client whose certificate serial is listed, or one past its validity, is refused at the handshake (ADR-0097). Overrides `$DELONIX_NODE_API_TLS_CLIENT_CRL`. Only meaningful with a `tcp://` address"
-msgstr "TLS: uma CRL OPCIONAL (caminho PEM) que o nó consulta — um cliente cujo número de série do certificado esteja listado, ou um já fora de validade, é recusado no handshake (ADR-0097). Sobrepõe-se a `$DELONIX_NODE_API_TLS_CLIENT_CRL`. Só faz sentido com um endereço `tcp://`"
+msgid "TLS: an OPTIONAL CRL (PEM path) the node consults — a client whose certificate serial is listed, or one past its validity, is refused at the handshake (ADR-0097). A new file applies to the next connection; one already open stays. Overrides `$DELONIX_NODE_API_TLS_CLIENT_CRL`. Only meaningful with a `tcp://` address"
+msgstr "TLS: uma CRL OPCIONAL (caminho PEM) que o nó consulta — um cliente cujo número de série do certificado esteja listado, ou um já fora de validade, é recusado no handshake (ADR-0097). Um ficheiro novo vale para a ligação seguinte; uma já aberta fica. Sobrepõe-se a `$DELONIX_NODE_API_TLS_CLIENT_CRL`. Só faz sentido com um endereço `tcp://`"
 
 msgid "Authorization: a JSON policy (ADR-0098) granting client-cert identities operations per namespace. Absent, every authenticated client is authorized for all operations. Overrides `$DELONIX_NODE_API_AUTHZ_POLICY`. Only meaningful with a `tcp://` address"
 msgstr "Autorização: uma política JSON (ADR-0098) que concede a identidades de certificado de cliente operações por espaço de nomes. Ausente, todo o cliente autenticado fica autorizado para todas as operações. Sobrepõe-se a `$DELONIX_NODE_API_AUTHZ_POLICY`. Só faz sentido com um endereço `tcp://`"
@@ -23185,3 +23185,12 @@ msgstr "Os dados de arranque recebidos pela API do nó só são guardados em mem
 
 msgid "Mount a tmpfs on /dev/shm, open to every user (mode 1777)."
 msgstr "Monta um tmpfs em /dev/shm, aberto a todos os utilizadores (modo 1777)."
+
+msgid "Stop the VM (preserves disk, record and snapshots).\n\nThe guest is asked to shut down, as its power button would, and has `--time` seconds for it. After that its power is cut, and the command says so."
+msgstr "Pára a VM (preserva disco, registo e snapshots).\n\nPede-se ao convidado que se desligue, como faria o botão de energia, e ele tem `--time` segundos para isso. Depois corta-se-lhe a energia, e o comando di-lo."
+
+msgid "Seconds the guest has to shut down before its power is cut (0 = cut it now)"
+msgstr "Segundos que o convidado tem para se desligar antes de lhe ser cortada a energia (0 = cortar já)"
+
+msgid "the power of VM '{name}' was cut: its guest did not shut down (it has {secs}s; a paused one cannot answer), and what it had not written to disk is lost"
+msgstr "foi cortada a energia à VM '{name}': o convidado não se desligou (tem {secs}s; um pausado não pode responder), e o que não tinha escrito no disco perdeu-se"

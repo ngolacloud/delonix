@@ -119,6 +119,7 @@ pub mod stacks;
 pub mod storage;
 pub mod storage_backend;
 pub mod store;
+mod tls_reload;
 pub mod transcode;
 pub mod versioning;
 mod vm_console;
@@ -204,6 +205,39 @@ pub struct Tls {
     /// A1's behaviour: chain-to-CA is the only check. The CRL is produced by the
     /// node CA (`delonix node-ca revoke`), external to this server.
     pub client_crl_pem: Option<String>,
+    /// Where the PEM above was read from. With it, every handshake uses the
+    /// files as they are then; without it, what is above serves for good.
+    pub files: Option<TlsFiles>,
+}
+
+/// The paths of [`Tls`]'s material.
+#[derive(Clone, Debug)]
+pub struct TlsFiles {
+    pub cert: String,
+    pub key: String,
+    pub client_ca: String,
+    pub client_crl: Option<String>,
+}
+
+impl TlsFiles {
+    /// Reads all of them. The error names the option and the path.
+    pub fn read(&self) -> Result<Tls, Error> {
+        let read = |what: &str, path: &str| -> Result<String, Error> {
+            std::fs::read_to_string(path).map_err(|e| {
+                Error::Invalid(format!("node API TLS: cannot read {what} '{path}': {e}"))
+            })
+        };
+        Ok(Tls {
+            cert_pem: read("--tls-cert", &self.cert)?,
+            key_pem: read("--tls-key", &self.key)?,
+            client_ca_pem: read("--tls-client-ca", &self.client_ca)?,
+            client_crl_pem: match &self.client_crl {
+                Some(path) => Some(read("--tls-client-crl", path)?),
+                None => None,
+            },
+            files: Some(self.clone()),
+        })
+    }
 }
 
 impl std::fmt::Debug for Tls {
@@ -386,10 +420,7 @@ pub fn serve(
 /// with the mutual-TLS acceptor's config.
 enum Prepared {
     Unix(std::os::unix::net::UnixListener),
-    Tcp(
-        std::net::TcpListener,
-        std::sync::Arc<tokio_rustls::rustls::ServerConfig>,
-    ),
+    Tcp(std::net::TcpListener, std::sync::Arc<tls_reload::ServerTls>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -469,7 +500,7 @@ fn serve_with(
                 }
                 activation::ActivatedKind::Tcp => {
                     let tls = tls.ok_or_else(|| tcp_without_tls("the inherited socket is TCP"))?;
-                    let cfg = build_server_config(&tls)?;
+                    let cfg = tls_reload::ServerTls::new(tls)?;
                     // SAFETY: as above, just classified as a listening TCP
                     // socket, owned by nothing else in this process.
                     let l = unsafe { std::net::TcpListener::from_raw_fd(fd) };
@@ -483,7 +514,7 @@ fn serve_with(
             if let Some(hostport) = addr.strip_prefix("tcp://") {
                 let tls =
                     tls.ok_or_else(|| tcp_without_tls(&format!("the address {addr} is TCP")))?;
-                let cfg = build_server_config(&tls)?;
+                let cfg = tls_reload::ServerTls::new(tls)?;
                 let l = std::net::TcpListener::bind(hostport).map_err(runtime_err("bind"))?;
                 l.set_nonblocking(true).map_err(runtime_err("bind"))?;
                 Prepared::Tcp(l, cfg)
@@ -547,14 +578,13 @@ fn serve_with(
             }
             Prepared::Tcp(l, cfg) => {
                 let tcp = tokio::net::TcpListener::from_std(l).map_err(runtime_err("listener"))?;
-                let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
                 tracing::info!(
                     addr = ?tcp.local_addr().ok().map(|a| a.to_string()),
                     idle_timeout = ?idle.as_ref().map(|i| i.timeout),
                     authz = authz.is_some(),
                     "delonix-node-api (node API) listening (tcp, mutual TLS)"
                 );
-                serve_tls_listener(tcp, acceptor, router, idle, authz.map(std::sync::Arc::new)).await
+                serve_tls_listener(tcp, cfg, router, idle, authz.map(std::sync::Arc::new)).await
             }
         }
     })
@@ -682,7 +712,7 @@ fn idle_reached(
 /// under one.
 pub async fn serve_tls_listener(
     tcp: tokio::net::TcpListener,
-    acceptor: tokio_rustls::TlsAcceptor,
+    server_tls: std::sync::Arc<tls_reload::ServerTls>,
     app: axum::Router,
     idle: Option<activation::IdleExit>,
     authz: Option<std::sync::Arc<authz::Authz>>,
@@ -737,9 +767,14 @@ pub async fn serve_tls_listener(
             Err(never) => match never {},
         };
         open.fetch_add(1, Ordering::SeqCst);
-        let (open, last, acceptor, authz) =
-            (open.clone(), last.clone(), acceptor.clone(), authz.clone());
+        let (open, last, server_tls, authz) = (
+            open.clone(),
+            last.clone(),
+            server_tls.clone(),
+            authz.clone(),
+        );
         tokio::spawn(async move {
+            let acceptor = tokio_rustls::TlsAcceptor::from(server_tls.for_handshake().await);
             match acceptor.accept(socket).await {
                 Ok(tls) => {
                     // The caller's identity, read once per connection from the

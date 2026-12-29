@@ -11,6 +11,42 @@ file is the categorized summary.
 
 ## [Unreleased]
 
+### Added
+
+- **`ReloadNetwork` on the node API** (`POST …/networks/{name}:reload`), the
+  `delonix network reload` a control plane could not ask for (#1701).
+- **`grace_period` on `StopVirtualMachine`, `--time` on `vm stop` and
+  `vm restart`** (#1707): how long the guest has to shut down. Zero cuts the power
+  at once.
+
+### Security
+
+- **The node's WireGuard private key is no longer printed in an error.** The network
+  control plane answered a line it did not know with the whole line, and the one
+  that sets up the tunnel carries the key. It happened when a client and a running
+  control plane were of different versions; it now names the verb only.
+
+### Fixed
+
+- **Stopping a VM asks its guest to shut down first** (#1707). `vm stop` and
+  `vm restart` cut the power, on every backend, and the boot units did it to every
+  VM at each planned restart of a host: services in the guest did not stop, and
+  what was not on disk was lost. The guest now has 30 s (60 s in a boot unit)
+  before its power is cut, and the command, or the operation's
+  `progress_message`, says when that happened. A guest that ignores its power
+  button makes the stop take that long; `--time 0` is the old behaviour. **Run
+  `delonix system boot enable` again** to write the new units.
+- **The node API reads its certificate, key, client CA and CRL for each new
+  connection** (#1706). It read them once, at start, and a control plane's open
+  `WatchEvents` stream kept it from ever restarting, so a revoked client went on
+  being accepted. A set of files that does not load leaves the one in force and is
+  logged. Connections already open are left alone.
+- **A workload that starts on an overlay brings the overlay's uplink and tunnel
+  back** (#1701). They die with the node's network infra, and starting a VM or a
+  container after a reboot restored only the local bridge: it got its address and
+  reached no other node, with no error. If the overlay cannot be brought up, the
+  start fails and says why.
+
 ---
 
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
