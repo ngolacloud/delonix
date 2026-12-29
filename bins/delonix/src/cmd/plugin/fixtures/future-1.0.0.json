@@ -1,0 +1,39 @@
+{
+  "formatVersion": 1,
+  "name": "future",
+  "version": "1.0.0",
+  "engine": {
+    "min": "9999.0.0"
+  },
+  "kinds": [
+    {
+      "apiVersion": "future.example/v1",
+      "kind": "Rocket",
+      "plural": "rockets",
+      "schema": {
+        "type": "object",
+        "required": [
+          "size"
+        ],
+        "properties": {
+          "size": {
+            "type": "string",
+            "description": "How big it is.",
+            "enum": [
+              "small",
+              "large"
+            ]
+          },
+          "door": {
+            "type": "object",
+            "properties": {
+              "open": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

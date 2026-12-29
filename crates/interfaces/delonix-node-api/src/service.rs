@@ -52,8 +52,8 @@ use crate::proto::v1::{
     DeleteSnapshotRequest, DeleteVirtualMachineRequest, GetVirtualMachineRequest,
     GetVirtualMachineStatsRequest, ListSnapshotsRequest, ListSnapshotsResponse,
     ListVirtualMachinesRequest, ListVirtualMachinesResponse, PauseVirtualMachineRequest,
-    RestoreSnapshotRequest, ResumeVirtualMachineRequest, StartVirtualMachineRequest,
-    StopVirtualMachineRequest, VirtualMachine,
+    ReloadNetworkRequest, RestoreSnapshotRequest, ResumeVirtualMachineRequest,
+    StartVirtualMachineRequest, StopVirtualMachineRequest, VirtualMachine,
 };
 use crate::proto::v1::{
     ContainerStats, CreateContainerRequest, DeleteContainerRequest, ExecRequest, ExecResponse,
@@ -638,6 +638,19 @@ impl NetworkService for NodeApi {
         let net = Arc::clone(&self.net);
         blocking("network delete", move || {
             crate::network_ops::delete_in(&node::state_root(), store.as_ref(), net.as_ref(), &req)
+        })
+        .await?
+        .map(Response::new)
+    }
+
+    async fn reload_network(
+        &self,
+        req: Request<ReloadNetworkRequest>,
+    ) -> Result<Response<Operation>, Status> {
+        let req = req.into_inner();
+        let net = Arc::clone(&self.net);
+        blocking("network reload", move || {
+            crate::network_ops::reload_in(&node::state_root(), net.as_ref(), &req)
         })
         .await?
         .map(Response::new)
@@ -1568,7 +1581,11 @@ impl crate::vms::VmPort for NoVms {
     fn start(&self, name: &str) -> Result<(), delonix_model::Error> {
         Err(delonix_model::Error::VmNotFound(name.to_string()))
     }
-    fn stop(&self, name: &str) -> Result<(), delonix_model::Error> {
+    fn stop(
+        &self,
+        name: &str,
+        _grace: std::time::Duration,
+    ) -> Result<delonix_compute::vm_backend::StopOutcome, delonix_model::Error> {
         Err(delonix_model::Error::VmNotFound(name.to_string()))
     }
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
@@ -1842,6 +1859,7 @@ async fn rest(
 const MUTATIONS: &[&str] = &[
     "CreateNetwork",
     "DeleteNetwork",
+    "ReloadNetwork",
     "CreateVolume",
     "DeleteVolume",
     "CreateVirtualMachine",

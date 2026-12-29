@@ -45,6 +45,9 @@ impl VmNetwork for HostVmNetwork {
             }
             return Err(e.into());
         }
+        if net.driver == "overlay" {
+            crate::netops::realize_overlay(&store, &net)?;
+        }
         Ok(())
     }
 

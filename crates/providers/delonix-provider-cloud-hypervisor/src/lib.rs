@@ -1076,6 +1076,33 @@ impl VmBackend for CloudHypervisorBackend {
         })
     }
 
+    /// `PUT /api/v1/vm.power-button`, then the VMM's own exit: Cloud Hypervisor
+    /// leaves when the guest powers off.
+    fn shutdown_guest(
+        &self,
+        _vmdir: &Path,
+        vm: &Vm,
+        grace: Duration,
+    ) -> delonix_model::Result<bool> {
+        let Some(pid) = vmm_to_signal(vm) else {
+            return Ok(false);
+        };
+        // Read before the VMM goes, as `stop` does and for the same reason:
+        // after a guest's own exit `stop` finds no process to ask.
+        let leaf = ProcessLeaf::of_pid(pid).filter(|l| is_vmm_leaf(l, &vm.name));
+        if let Err(e) = ch_api_put(&vm.api_socket, "/api/v1/vm.power-button") {
+            tracing::warn!(vm = %vm.name, "the guest could not be asked to shut down: {e}");
+            return Ok(false);
+        }
+        if !wait_vmm_left(pid, vm.pid_starttime, grace) {
+            return Ok(false);
+        }
+        if let Some(l) = leaf {
+            l.remove();
+        }
+        Ok(true)
+    }
+
     fn stop(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         // `pid > 0` was the ONLY condition here, which is not an identity: a
         // record left behind by a VMM that died — or by a reboot — names a

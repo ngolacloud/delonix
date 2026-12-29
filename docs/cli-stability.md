@@ -531,6 +531,10 @@ networkDefaults:
   session, never a daemon); a local HTTP transport, should it come to exist, would be
   loopback-only with a local token, as `serve api` is already local-only and without a
   published contract — do not build automation on it yet.
+* **`plugin`** — `delonix plugin install|ls|rm` and `plugin index add|ls|rm`
+  (ADR-0159). New surface, no promise yet, for the commands or for the plugin and
+  index formats, which carry a `formatVersion` and refuse any other. It was a
+  hidden word that refused `docker plugin`; that one is not implemented.
 * **`policy`** — `delonix policy unset`, the only imperative verb of
   `kind: RuntimePolicy`. New surface, no declared promise — the
   `policy.json` it removes is read by `container run`/

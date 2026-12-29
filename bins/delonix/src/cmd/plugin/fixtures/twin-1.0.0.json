@@ -1,0 +1,39 @@
+{
+  "formatVersion": 1,
+  "name": "twin",
+  "version": "1.0.0",
+  "engine": {
+    "min": "0.3.0"
+  },
+  "kinds": [
+    {
+      "apiVersion": "twin.example/v1",
+      "kind": "Gadget",
+      "plural": "widgets",
+      "schema": {
+        "type": "object",
+        "required": [
+          "size"
+        ],
+        "properties": {
+          "size": {
+            "type": "string",
+            "description": "How big it is.",
+            "enum": [
+              "small",
+              "large"
+            ]
+          },
+          "door": {
+            "type": "object",
+            "properties": {
+              "open": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

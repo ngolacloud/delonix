@@ -1178,14 +1178,14 @@ fn cmd_reload(store: &NetworkStore, name: &str) -> Result<()> {
     let net = store.get(name)?;
     match net.driver.as_str() {
         "overlay" => {
-            delonix_sdn::netops::realize_overlay(store, &net)?;
+            delonix_sdn::netops::reload(store, name)?;
             println!(
                 "network/{name}: {}",
                 super::po::t("overlay dataplane re-applied (bridge, VXLAN FDB, WireGuard)")
             );
         }
         "bridge" => {
-            infra::network_create_with(&net.name, &net.prefix)?;
+            delonix_sdn::netops::reload(store, name)?;
             println!(
                 "network/{name}: {}",
                 super::po::t("bridge record re-aligned in the holder")

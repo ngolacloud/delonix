@@ -309,7 +309,7 @@ help for every command, the Kinds and their fields, and a cheatsheet.
      - Resources
    * - ``compatibility`` · ``serve`` · ``mcp``
      - Serve
-   * - ``init`` · ``version`` · ``policy`` · ``config`` · ``system`` · ``backup`` · ``provider`` · ``dashboard`` · ``completion`` · ``man``
+   * - ``init`` · ``version`` · ``policy`` · ``plugin`` · ``config`` · ``system`` · ``backup`` · ``provider`` · ``dashboard`` · ``completion`` · ``man``
      - Engine
    * - ``info`` · ``events``
      - System

@@ -11,11 +11,74 @@ file is the categorized summary.
 
 ## [Unreleased]
 
+### BREAKING
+
+- **A stack applied through the node API has the name in the request** (ADR-0106 D7). Every stack without a
+  `kind: Stack` was called `manifests`, so `ApplyStack` with `prune`, and `DestroyStack`, deleted what other
+  stacks had applied, volumes and their data included. An empty, invalid or reserved name is now
+  `INVALID_ARGUMENT`, and so is one that differs from the manifest's `kind: Stack`. **Migrating:** send each
+  stack's own name. It takes over the resources its manifest names; one that no manifest names any more is
+  not pruned, and has to be removed by name.
+
+### Added
+
+- **Plugins: a third party can teach the engine a Kind** (ADR-0159).
+  `delonix plugin install <name>` installs a signed document that declares Kinds
+  outside `delonix.io`; `stack validate`, `api-resources` and `explain` then know
+  them, and a misspelt field is refused. `plugin index add <name> <location>
+  --key <pem>` says whose plugins this node trusts; the engine ships with none.
+  Nothing of a plugin is executed, and `apply`, `plan` and every other command
+  that acts refuse a file with such a Kind before touching anything.
+  A Kind may have several versions in one plugin; `explain --api-version` chooses.
+  `docs/plugins.md` shows how to write one, and `examples/plugin/` is one to copy.
+- **`ReloadNetwork` on the node API** (`POST …/networks/{name}:reload`), the
+  `delonix network reload` a control plane could not ask for (#1701).
+- **`grace_period` on `StopVirtualMachine`, `--time` on `vm stop` and
+  `vm restart`** (#1707): how long the guest has to shut down. Zero cuts the power
+  at once.
+
+### Changed
+
+- **A Kind outside `delonix.io` is refused naming the missing plugin**, where it
+  was «not a Kind this engine knows».
+- **`delonix plugin` is a real command.** It was a hidden word that refused
+  `docker plugin`, which is still not implemented.
+
+### Security
+
+- **The node's WireGuard private key is no longer printed in an error.** The network
+  control plane answered a line it did not know with the whole line, and the one
+  that sets up the tunnel carries the key. It happened when a client and a running
+  control plane were of different versions; it now names the verb only.
+
+### Fixed
+
+- `PlanStack` reports an unchanged resource as `NO_OP`; it said `UNSPECIFIED`. Each change now carries its
+  reason.
+- **Stopping a VM asks its guest to shut down first** (#1707). `vm stop` and
+  `vm restart` cut the power, on every backend, and the boot units did it to every
+  VM at each planned restart of a host: services in the guest did not stop, and
+  what was not on disk was lost. The guest now has 30 s (60 s in a boot unit)
+  before its power is cut, and the command, or the operation's
+  `progress_message`, says when that happened. A guest that ignores its power
+  button makes the stop take that long; `--time 0` is the old behaviour. **Run
+  `delonix system boot enable` again** to write the new units.
+- **The node API reads its certificate, key, client CA and CRL for each new
+  connection** (#1706). It read them once, at start, and a control plane's open
+  `WatchEvents` stream kept it from ever restarting, so a revoked client went on
+  being accepted. A set of files that does not load leaves the one in force and is
+  logged. Connections already open are left alone.
+- **A workload that starts on an overlay brings the overlay's uplink and tunnel
+  back** (#1701). They die with the node's network infra, and starting a VM or a
+  container after a reboot restored only the local bridge: it got its address and
+  reached no other node, with no error. If the overlay cannot be brought up, the
+  start fails and says why.
+
 ---
 
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
 
-A **minor** cut from `develop`. It breaks seventeen contracts, each listed below
+A **minor** cut from `develop`. It breaks sixteen contracts, each listed below
 with its migration, and adds the macOS and Windows clients. The prose notes,
 with what was **not** measured, are in
 [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md).
@@ -129,13 +192,6 @@ with what was **not** measured, are in
 
 - **A name in `default` no longer stops another namespace from using its own** (ADR-0155 D4). With the
   same volume name in both, a workload mounts its namespace's one; it was refused with DX-1208.
-
-- **A stack applied through the node API has the name in the request** (ADR-0106 D7). Every stack without a
-  `kind: Stack` was called `manifests`, so `ApplyStack` with `prune`, and `DestroyStack`, deleted what other
-  stacks had applied, volumes and their data included. An empty, invalid or reserved name is now
-  `INVALID_ARGUMENT`, and so is one that differs from the manifest's `kind: Stack`. **Migrating:** send each
-  stack's own name. It takes over the resources its manifest names; one that no manifest names any more is
-  not pruned, and has to be removed by name.
 
 ### Added
 
@@ -309,8 +365,6 @@ with what was **not** measured, are in
 
 ### Fixed
 
-- `PlanStack` reports an unchanged resource as `NO_OP`; it said `UNSPECIFIED`. Each change now carries its
-  reason.
 - A volume namespace that is not a valid name is refused (DX-1222), and asking for one that does not
   exist no longer creates its directory.
 - The warning of `delonix backup create` about volumes it leaves out named a command that does not
@@ -331,6 +385,10 @@ with what was **not** measured, are in
   process was collected before its exit code was recorded, and a read in between
   answered exit 137 for a container that had exited 0. A kubelet polling then saw
   a failure that did not happen.
+
+- **A container that runs out of memory as it starts is reported as `OOMKilled`.** The kernel could
+  kill it before the engine read the counter it compares with, and the death was recorded as a plain
+  error: `reason: Error` for a kubelet, and no cause in `container inspect`.
 
 - **The kubelet of a rootless kind node can read its image filesystem.** With the
   `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so

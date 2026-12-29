@@ -393,7 +393,7 @@ fn a_partial_live_addition_is_a_failed_operation_with_its_own_number() {
 #[test]
 fn a_stopped_vm_changes_without_permission_and_is_not_started() {
     let n = node("up-cold");
-    n.vms.stop("up-cold").unwrap();
+    n.vms.stop("up-cold", std::time::Duration::ZERO).unwrap();
     guest("up-cold", |g| g.calls.clear());
     succeeded(&n.update(&req("up-cold", Some(2), None, None)).unwrap());
     assert_eq!(calls("up-cold"), ["reshape 2 64"]);
@@ -462,7 +462,7 @@ fn the_same_request_id_is_one_operation_and_a_different_request_is_refused() {
 fn a_failure_half_way_restores_the_guest_and_replays_as_the_same_failure() {
     let n = node("up-fail");
     guest("up-fail", |g| g.boots_up_to = Some(4));
-    n.vms.stop("up-fail").unwrap();
+    n.vms.stop("up-fail", std::time::Duration::ZERO).unwrap();
     let big = req("up-fail", Some(3), None, None);
     succeeded(&n.update(&big).unwrap());
     n.vms.start("up-fail").unwrap();

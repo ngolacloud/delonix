@@ -70,6 +70,9 @@ pub struct Record {
     pub ended_ms: Option<u64>,
     #[serde(default)]
     pub failure: Option<Failure>,
+    /// What a success did, where «done» does not say enough.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
     #[serde(default)]
     pub request_id: String,
     /// [`fingerprint_of`] of the request this record answers. Empty for a
@@ -391,6 +394,7 @@ pub fn begin(
         failure: None,
         request_id: request_id.to_string(),
         fingerprint: fingerprint.to_string(),
+        note: String::new(),
         owner_pid: pid,
         owner_starttime: delonix_node::proc_starttime(pid).unwrap_or_default(),
     };
@@ -528,6 +532,7 @@ pub fn message(rec: &Record) -> Operation {
         verb: rec.verb.clone(),
         progress_message: match (&rec.state, &rec.failure) {
             (_, Some(f)) => f.message.clone(),
+            (State::Succeeded, _) if !rec.note.is_empty() => rec.note.clone(),
             (State::Succeeded, _) => "done".into(),
             _ => String::new(),
         },
