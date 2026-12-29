@@ -9,6 +9,10 @@ file is the categorized summary.
 
 ---
 
+## [Unreleased]
+
+---
+
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
 
 A **minor** cut from `develop`. It breaks sixteen contracts, each listed below
@@ -309,6 +313,7 @@ with what was **not** measured, are in
   its JSON report and not on stderr. The engine read that as a failure and created nothing.
 - A name taken in a `dir` or `btrfs` pool is refused naming the volume that holds it; it always blamed
   another engine state root.
+
 - **The node API reaches a VM outside `default`.** `CreateVirtualMachine` put it in its namespace,
   and get, start, stop, pause, resume, snapshots and delete then answered `NOT_FOUND`; a create with
   labels failed and left the VM running. A network used only by such a VM no longer reads as unused.
