@@ -70,7 +70,8 @@ engine's own manifests.
 
 One Kind may have several versions of its group in one plugin (`v1alpha1` beside `v1`), when every
 name of it is the same. Each document is checked with the schema of the version it names, and nothing
-converts between them. Without this, moving a Kind to a new version would refuse every manifest of the
+converts between them. `explain` shows the first one the author wrote and names the others, and
+`explain --api-version` chooses; `api-resources` lists each. Without this, moving a Kind to a new version would refuse every manifest of the
 old one on the day of the upgrade (owner's decision, 2026-12-29).
 
 **D7. Versions.** `formatVersion` is 1 and any other is refused. `engine.min` is required and
