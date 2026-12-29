@@ -268,14 +268,15 @@ fn build_meta_data(instance_id: &str, hostname: &str) -> String {
 /// and `enp1s0` stayed down forever.
 ///
 /// A MAC is the one thing about the NIC that IS known before the guest exists
-/// ([`crate::mac_for`], stamped by both backends), so there is nothing to guess.
+/// ([`delonix_compute::vm_registry::guest_mac`], what the backends stamp), so
+/// there is nothing to guess.
 ///
 /// **Scope: the primary NIC only** — that is the interface everything else in
 /// this engine depends on (DNS, namespace isolation, `vm ssh`).
-pub fn build_network_config(vm_name: &str) -> String {
+pub fn build_network_config(mac: &str) -> String {
     format!(
         "version: 2\nethernets:\n  nic0:\n    match:\n      macaddress: \"{}\"\n    dhcp4: true\n",
-        mac_for(vm_name)
+        mac
     )
 }
 
@@ -309,6 +310,7 @@ pub fn generate_seed_iso(
         user_data_override,
         volumes,
         SeedFs::Iso9660,
+        &mac_for(&delonix_compute::vm::scoped_vm_name(namespace, vm_name)),
     )
 }
 
@@ -359,6 +361,7 @@ pub fn generate_seed(
     user_data_override: Option<&Path>,
     volumes: &[VmVolume],
     fs: SeedFs,
+    mac: &str,
 ) -> Result<PathBuf> {
     // SECURITY: this runs BEFORE `create()` — which is where `valid_vm_name` is
     // enforced — so a `../../../home/<u>/.ssh` name reached `create_dir_all`/
@@ -394,14 +397,7 @@ pub fn generate_seed(
 
     // network-config (NoCloud v2): DHCP on the primary NIC, matched by MAC.
     let net_cfg_path = work_dir.join("network-config");
-    // The guest matches its NIC by the MAC the backend stamped, which is derived
-    // from the VM's node-wide identity (`<ns>/<name>`, bare in `default`) — not
-    // the bare name — so the network-config of a namespaced VM matches its own
-    // NIC and not a homonym's (ADR-0086 D7).
-    std::fs::write(
-        &net_cfg_path,
-        build_network_config(&delonix_compute::vm::scoped_vm_name(namespace, vm_name)),
-    )?;
+    std::fs::write(&net_cfg_path, build_network_config(mac))?;
 
     let iso_path = work_dir.join(fs.file_name());
     // What is there may be a link to a seed in memory: written through, it would
@@ -466,6 +462,7 @@ pub fn generate_memory_seed(
     base: &Path,
     cfg: &delonix_compute::vm_backend::VmConfig,
     user_data: &UserData,
+    mac: &str,
 ) -> Result<PathBuf> {
     let memory = delonix_host::memory_dir().ok_or_else(|| {
         Error::NoMemory(format!(
@@ -474,7 +471,7 @@ pub fn generate_memory_seed(
             cfg.name
         ))
     })?;
-    memory_seed_in(&memory, base, cfg, user_data)
+    memory_seed_in(&memory, base, cfg, user_data, mac)
 }
 
 fn memory_seed_in(
@@ -482,6 +479,7 @@ fn memory_seed_in(
     base: &Path,
     cfg: &delonix_compute::vm_backend::VmConfig,
     user_data: &UserData,
+    mac: &str,
 ) -> Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if !valid_vm_name(&cfg.name) {
@@ -523,8 +521,7 @@ fn memory_seed_in(
         );
         write("user-data", &with_client_data(&engine, user_data))?;
         write("meta-data", &build_meta_data(&cfg.name, hostname))?;
-        let nic = delonix_compute::vm::scoped_vm_name(namespace, &cfg.name);
-        write("network-config", &build_network_config(&nic))?;
+        write("network-config", &build_network_config(mac))?;
         // Created first, for its mode: the tool copies over what is there.
         write(fs.file_name(), "")?;
         let seed = dir.join(fs.file_name());
@@ -787,7 +784,7 @@ mod tests {
     /// the same file serve netplan and NetworkManager (see the doc-comment).
     #[test]
     fn the_network_matches_by_mac_and_never_by_name() {
-        let nc = build_network_config("no1");
+        let nc = build_network_config(&mac_for("no1"));
         assert!(nc.contains("macaddress:"), "{nc}");
         assert!(
             !nc.contains("name:"),
@@ -892,6 +889,7 @@ mod tests {
             state.path(),
             &cfg,
             &client("#!/bin/sh\necho hunter2\n"),
+            "52:55:0a:c9:40:07",
         );
         let link = match made {
             Err(Error::ToolMissing(_)) => {
@@ -910,7 +908,10 @@ mod tests {
         assert_eq!(held.len(), 1, "{held:?}");
         let mode = std::fs::metadata(&seed).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        assert!(std::fs::metadata(&seed).unwrap().len() > 0);
+        // The guest brings up the NIC that has this MAC, and no other.
+        let image = std::fs::read(&seed).unwrap();
+        let mac = b"macaddress: \"52:55:0a:c9:40:07\"";
+        assert!(image.windows(mac.len()).any(|w| w == mac));
         let beside: Vec<_> = std::fs::read_dir(link.parent().unwrap()).unwrap().collect();
         assert_eq!(beside.len(), 1, "{beside:?}");
 
@@ -971,6 +972,7 @@ mod tests {
             None,
             &[],
             SeedFs::Vfat,
+            &mac_for("kf"),
         )
         .unwrap();
         assert_eq!(p.file_name().unwrap(), "seed.img");

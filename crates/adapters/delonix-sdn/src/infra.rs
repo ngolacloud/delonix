@@ -10107,11 +10107,51 @@ pub fn vm_detach(vm: &str, ip: Option<&str>) {
     }
     let _ = control_send(&format!("vmtapdel {}", vm_tap_name(vm)));
     match ip {
-        Some(ip) => crate::ipam::release(&crate::ipam::key_for_ip(ip), &owner),
+        Some(ip) => {
+            let key = crate::ipam::key_for_ip(ip);
+            // Held until the VM is removed ([`vm_forget`]).
+            if !crate::ipam::has_node_ranges(&key) {
+                crate::ipam::release(&key, &owner);
+            }
+        }
         // No address to find the network by (the orphan cleanup): every registry.
         None => crate::ipam::release_everywhere(&owner),
     }
     release(&owner);
+}
+
+/// The MAC the NIC of VM `vm` must carry on network `net`, when that network is
+/// shared with other nodes: its address is leased here, before the guest exists,
+/// and the MAC comes from the address (ADR-0154 D4). `None` on any other network.
+/// The primary NIC of a VM always gets the same answer; an `extra` one a new one.
+pub fn vm_guest_mac(vm: &str, net: &str, extra: bool) -> Result<Option<String>> {
+    let root = base_root();
+    if !root.join("networks").is_dir() {
+        return Ok(None);
+    }
+    let prefix = match crate::NetworkStore::open(&root)?.get(net) {
+        Ok(n) if !n.node_ranges.is_empty() => n.prefix,
+        Ok(_) => return Ok(None),
+        Err(e) if e.is_not_found() => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mac = |ip: &str| crate::vm_mac_of_ip(ip).unwrap_or_default();
+    let ip = if extra {
+        crate::ipam::allocate_named(&prefix, |ip| {
+            format!(
+                "vm-{}",
+                delonix_compute::ports::extra_nic_owner(vm, &mac(ip))
+            )
+        })?
+    } else {
+        crate::ipam::allocate(&prefix, &format!("vm-{vm}"))?
+    };
+    Ok(Some(mac(&ip)))
+}
+
+/// Gives back every address the removed VM (or NIC) `vm` still holds.
+pub fn vm_forget(vm: &str) {
+    crate::ipam::release_vm(&format!("vm-{vm}"));
 }
 
 /// `argv` to run a process (QEMU) INSIDE the holder's infra netns

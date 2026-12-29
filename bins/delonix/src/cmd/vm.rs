@@ -3955,6 +3955,7 @@ pub fn apply(docs: &[ManifestDoc], base_dir: &std::path::Path) -> Result<()> {
                         boot_kernel.as_deref(),
                         boot_initrd.as_deref(),
                     ),
+                    &spec.network,
                 )?
                 .to_string_lossy()
                 .into_owned(),
@@ -4547,6 +4548,7 @@ pub fn run(action: VmCmd) -> Result<()> {
                             kernel.as_deref(),
                             initrd.as_deref(),
                         ),
+                        &network,
                     )?;
                     Some(iso.to_string_lossy().into_owned())
                 }
@@ -7575,6 +7577,7 @@ pub(crate) fn resolve_ssh_key(spec: &str) -> Result<String> {
 /// local-only in the first place.
 ///
 /// `pub(crate)` because `cmd::vmfile` still packages an author's own document.
+#[allow(clippy::too_many_arguments)] // the seed's fields, one to one
 pub(crate) fn generate_seed_iso(
     namespace: &str,
     vm_name: &str,
@@ -7583,7 +7586,12 @@ pub(crate) fn generate_seed_iso(
     user_data_override: Option<&std::path::Path>,
     volumes: &[delonix_vm::VmVolume],
     fs: delonix_vm::cloudinit::SeedFs,
+    network: &str,
 ) -> Result<PathBuf> {
+    let mac = delonix_compute::vm_registry::guest_mac(
+        &delonix_compute::vm::scoped_vm_name(namespace, vm_name),
+        network,
+    )?;
     // The user's own user-data replaces EVERYTHING — there is nowhere to inject
     // the volume mounts without merging them. Warn instead of losing them
     // silently (the `<filesystem>` stays in the XML, but the guest will not
@@ -7615,6 +7623,7 @@ pub(crate) fn generate_seed_iso(
         user_data_override,
         volumes,
         fs,
+        &mac,
     )?)
 }
 

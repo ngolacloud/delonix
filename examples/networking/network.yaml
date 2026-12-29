@@ -10,7 +10,7 @@
 # runtime has configured).
 #
 # Native spec fields: driver, subnet, gateway, parent, vni, peers, wgIp
-# (alias wg_ip). No field is invented — these are NETWORK_SPEC_FIELDS.
+# (alias wg_ip), nodeRanges. No field is invented — these are NETWORK_SPEC_FIELDS.
 #
 # Apply:    delonix stack apply -f examples/networking/network.yaml
 # ============================================================================
@@ -47,6 +47,8 @@ metadata:
 spec:
   driver: overlay
   vni: 42                     # VXLAN network identifier
+  subnet: 10.242.0.0/16       # the SAME on every node
+  nodeRanges: [10.242.0.0/18] # what THIS node hands out: different on each node
   peers:                      # other nodes of the overlay, by underlay IP
     - 192.168.1.11
     - 192.168.1.12
@@ -60,6 +62,8 @@ metadata:
 spec:
   driver: overlay
   vni: 77
+  subnet: 10.243.0.0/16
+  nodeRanges: [10.243.0.0/18]
   wgIp: 10.250.0.1            # this node's WireGuard tunnel IP (alias: wg_ip)
   peers:
     - "192.168.1.11=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==10.250.0.2"

@@ -332,23 +332,30 @@ delonix network node init     # idempotent; prints the public key
 delonix network node key      # just the public one, to compose into a script
 ```
 
-On each node, the same network with the same VNI:
+On each node, the same network with the same VNI and subnet, and a different part of that
+subnet to hand out:
 
 ```bash
 # node A (10.0.0.1)
 delonix network create mesh --driver overlay --vni 42 \
+  --subnet 10.201.0.0/16 --node-range 10.201.0.0/18 \
   --peer 10.0.0.2=<pub_B>=10.42.0.2 --wg-ip 10.42.0.1
 
 # node B (10.0.0.2)
 delonix network create mesh --driver overlay --vni 42 \
+  --subnet 10.201.0.0/16 --node-range 10.201.64.0/18 \
   --peer 10.0.0.1=<pub_A>=10.42.0.1 --wg-ip 10.42.0.2
 ```
 
 `--peer` accepts `<ip>` (plaintext VXLAN) or `<ip>=<pubkey>=<wg_ip>` (encrypted), and is
 repeatable.
 
-Two things worth knowing before putting this into production:
+Three things worth knowing before putting this into production:
 
+- **`--node-range` keeps the addresses apart.** Every container, VM and `--ip` of a node stays
+  inside its ranges, so two nodes never give one address twice. With `--peer` it is required, at
+  least a `/28`, and repeatable. No node can see that another was given the same range: that is
+  yours to get right. A VM there gets its MAC from its address, and keeps both until it is removed.
 - **encrypted requires `wg` on the host.** If you declare `--wg-ip` and
   `wireguard-tools`/the module are not there, the command **fails before** bringing up the VXLAN. It
   is deliberate: without that the FDB would point at addresses only reachable through the tunnel
@@ -512,7 +519,7 @@ invalid rules is also done by the CLI, so it already protects a node with an old
 
 | command | what it does |
 |---|---|
-| `create <name>` | creates; `--driver`, `--subnet`, `--parent`, `--gateway`, `--vni`, `--peer`, `--wg-ip` |
+| `create <name>` | creates; `--driver`, `--subnet`, `--parent`, `--gateway`, `--vni`, `--peer`, `--wg-ip`, `--node-range` |
 | `ls` | lists; `-o table\|json` |
 | `inspect <name>` | detail; `-o table\|json` |
 | `describe <names>...` | readable block, several networks |

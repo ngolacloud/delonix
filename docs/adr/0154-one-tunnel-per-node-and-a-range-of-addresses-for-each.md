@@ -45,11 +45,16 @@ drops the rest. WireGuard already guarantees the source address, so the pair can
 **D3. An overlay with peers has a `node_range`: the part of the subnet this node hands out.** The
 IPAM, the VM addresses and explicit addresses all stay inside it. The caller gives each node a
 different range; one node cannot verify that, and only a control plane sees them all. Minimum `/28`.
-Creating an overlay with peers and no range is refused.
+Creating an overlay with peers and no range is refused, and so is giving the first peer to one without.
+Ranges can change later as long as no address in use is left outside; a network created without them
+is recreated, because its VMs have computed addresses.
 
-**D4. In a node range, a VM's address is allocated, not computed.** The attach takes a free lease
-and the DHCP server answers from the registry. The VM's MAC on that network comes from the address,
-so both are unique wherever the ranges are. A VM that exists keeps its address and MAC.
+**D4. In a node range, a VM's address is allocated, not computed.** The engine
+takes a free lease before the guest exists and holds it until the VM is removed, stopped included.
+The MAC is `52:55` and the four bytes of the address, so both are unique wherever the ranges are, and
+the DHCP server reads the address out of the MAC with no table to consult. A VM on any other network
+keeps the address and MAC its name gives it. A backend that is not on the engine's dataplane (libvirt)
+is refused on a network with ranges: its VM would be on a local network of the same name.
 
 **D5. ARP for the gateway, DHCP and router advertisements do not cross the uplink**, in either
 direction. Each node serves its own workloads.
@@ -94,7 +99,8 @@ on it.
 1. The shared tunnel, the filter and the refusals (D1, D2, D7). **Built (2026-12-27)** and proven by
    `scripts/e2e_overlay_two_networks.sh`: two rootless nodes in containers, two networks, a peer
    added and removed, and a node still on the old interface. Not proven: separate machines, VMs.
-2. Ranges, VM addresses and MACs (D3, D4).
+2. Ranges, VM addresses and MACs (D3, D4). **Built (2026-12-27)** and covered by the same script, the
+   DHCP answer included. Not proven: a real VM on it.
 3. The uplink filter and the MTU (D5, D6).
 4. Only then the node API: `CreateNetwork` with the overlay topology, the node's public key, and
    changing the peers of a network that exists. A separate ADR.

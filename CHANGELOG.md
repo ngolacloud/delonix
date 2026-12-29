@@ -19,6 +19,13 @@ file is the categorized summary.
   `INVALID_ARGUMENT`, and so is one that differs from the manifest's `kind: Stack`. **Migrating:** send each
   stack's own name. It takes over the resources its manifest names; one that no manifest names any more is
   not pruned, and has to be removed by name.
+- **An overlay shared between nodes needs `--node-range`, the part of the subnet
+  this node hands out** (ADR-0154, second step). Two nodes used to give one
+  address to two workloads. Containers, VMs and `--ip` now stay inside the node's
+  ranges, and a VM there leases its address and gets its MAC from it.
+  **Migrating:** add `--node-range` (`nodeRanges` in `kind: Network`) to a create
+  with `--peer`, a different one on each node. An existing overlay keeps working,
+  and `network reload` warns that it has no range.
 
 ### Added
 

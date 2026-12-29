@@ -185,6 +185,79 @@ fn store(key: &str, map: &BTreeMap<String, String>) -> Result<()> {
     })
 }
 
+/// The parts of the network `key` this node may hand out (ADR-0154 D3), from its
+/// overlay record. Empty for every network that is this node's alone.
+fn node_ranges(key: &str) -> Vec<crate::Cidr> {
+    let root = base_root();
+    if !root.join("networks").is_dir() {
+        return Vec::new();
+    }
+    let networks = crate::NetworkStore::open(&root).and_then(|s| s.list());
+    networks
+        .unwrap_or_default()
+        .iter()
+        .filter(|n| !n.node_ranges.is_empty() && registry_key(&n.prefix) == key)
+        .flat_map(|n| n.node_ranges.iter().filter_map(|r| crate::Cidr::parse(r)))
+        .collect()
+}
+
+fn in_ranges(ranges: &[crate::Cidr], ip: &str) -> bool {
+    crate::Cidr::parse_addr(ip).is_some_and(|a| ranges.iter().any(|r| r.contains(a)))
+}
+
+/// Whether network `prefix` is shared with other nodes, each with its range.
+/// There a VM's address is a lease like any other, and is held while it is
+/// stopped: nothing else would keep it from being handed out again.
+pub(crate) fn has_node_ranges(prefix: &str) -> bool {
+    !node_ranges(&registry_key(prefix)).is_empty()
+}
+
+/// Whether every lease of `prefix` that lives in the subnet fits in `ranges`;
+/// the first that does not, otherwise.
+pub(crate) fn lease_outside(prefix: &str, ranges: &[crate::Cidr]) -> Option<(String, String)> {
+    load(&registry_key(prefix))?
+        .into_iter()
+        .find(|(_, ip)| !in_ranges(ranges, ip))
+}
+
+/// The first free address of `ranges`, starting where `id` hashes.
+fn free_in_ranges(
+    prefix: &str,
+    ranges: &[crate::Cidr],
+    id: &str,
+    used: &std::collections::HashSet<&str>,
+) -> Option<String> {
+    ranges.iter().find_map(|r| {
+        let start = delonix_net_rules::fnv32(id) % r.size();
+        (0..r.size())
+            .map(|k| crate::Cidr::fmt_u32(r.base + (start + k) % r.size()))
+            .find(|ip| crate::valid_ip_in_subnet(prefix, ip) && !used.contains(ip.as_str()))
+    })
+}
+
+/// A new lease in this node's ranges under an owner that NAMES the address
+/// (`owner`), for a VM's extra NIC. Returns the address.
+pub(crate) fn allocate_named(prefix: &str, owner: impl Fn(&str) -> String) -> Result<String> {
+    let _lock = IpamLock::acquire().ok_or_else(IpamLock::unavailable)?;
+    let key = registry_key(prefix);
+    let mut map = load(&key).unwrap_or_default();
+    let used = map.values().map(String::as_str).collect();
+    let ip = free_in_ranges(&key, &node_ranges(&key), &owner(""), &used)
+        .ok_or_else(|| ranges_full(&key))?;
+    map.insert(owner(&ip), ip.clone());
+    store(&key, &map)?;
+    Ok(ip)
+}
+
+fn ranges_full(key: &str) -> Error {
+    Error::Command {
+        context: "ipam",
+        message: format!(
+            "no free address in this node's ranges of {key} — give the node another range"
+        ),
+    }
+}
+
 /// Allocates (or returns the existing lease of) a unique IP in `prefix`'s `/16` for
 /// `id`. Idempotent: an already-registered id always returns the SAME IP. For a new id,
 /// it starts from the preferred hash IP and, if held by another id, linearly probes the
@@ -198,10 +271,20 @@ pub fn allocate(prefix: &str, id: &str) -> Result<String> {
     // linear probe (`.0.2`, `.0.3`, …) and no id kept a stable preferred one.
     let prefix = &registry_key(prefix);
     let mut map = load(prefix).unwrap_or_default();
+    let ranges = node_ranges(prefix);
     if let Some(ip) = map.get(id) {
-        return Ok(ip.clone());
+        // One from outside this node's ranges may be another node's by now.
+        if ranges.is_empty() || in_ranges(&ranges, ip) {
+            return Ok(ip.clone());
+        }
     }
     let used: std::collections::HashSet<&str> = map.values().map(String::as_str).collect();
+    if !ranges.is_empty() {
+        let ip = free_in_ranges(prefix, &ranges, id, &used).ok_or_else(|| ranges_full(prefix))?;
+        map.insert(id.to_string(), ip.clone());
+        store(prefix, &map)?;
+        return Ok(ip);
+    }
     let preferred = crate::derive_ip_in(prefix, id);
     let ip = if crate::valid_ip_in_subnet(prefix, &preferred)
         && !crate::in_vm_dhcp_pool(prefix, &preferred)
@@ -272,6 +355,9 @@ fn probe_free(
 /// Each of those is now an error, and the attach does not happen.
 pub fn reserve(prefix: &str, id: &str, ip: &str) -> Result<()> {
     let key = registry_key(prefix);
+    if refuse_outside_ranges(&key, ip)? {
+        return reserve_in(&key, id, ip, "pick another address");
+    }
     if crate::in_vm_dhcp_pool(&key, ip) {
         return Err(Error::IpInUse(format!(
             "IP {ip} is in the VM DHCP pool of {prefix} (.254.10–.254.249) — the \
@@ -291,6 +377,9 @@ pub fn reserve(prefix: &str, id: &str, ip: &str) -> Result<()> {
 /// the containers'.
 pub fn reserve_vm_dhcp(prefix: &str, id: &str, ip: &str) -> Result<()> {
     let key = registry_key(prefix);
+    if refuse_outside_ranges(&key, ip)? {
+        return reserve_in(&key, id, ip, "leave the NIC's MAC to the engine");
+    }
     if !crate::in_vm_dhcp_pool(&key, ip) {
         return Err(Error::IpNotInSubnet(format!(
             "IP {ip} is not in the VM DHCP pool of {prefix}"
@@ -306,6 +395,20 @@ pub fn reserve_vm_dhcp(prefix: &str, id: &str, ip: &str) -> Result<()> {
         "a VM's DHCP address comes from its MAC, which comes from its NAME — create it \
          under another name",
     )
+}
+
+/// `true` when the network has node ranges and `ip` is in one; an error when it
+/// has them and `ip` is not, because that address is another node's to give.
+fn refuse_outside_ranges(key: &str, ip: &str) -> Result<bool> {
+    let ranges = node_ranges(key);
+    if ranges.is_empty() || in_ranges(&ranges, ip) {
+        return Ok(!ranges.is_empty());
+    }
+    let own: Vec<String> = ranges.iter().map(crate::Cidr::to_string_cidr).collect();
+    Err(Error::IpNotInSubnet(format!(
+        "IP {ip} is not in this node's part of the network ({}) — another node may hand it out",
+        own.join(", ")
+    )))
 }
 
 /// `remedy` is the one thing the refused caller can actually do about it.
@@ -376,13 +479,26 @@ pub fn release(prefix: &str, id: &str) {
 /// longer knows on which network it was (a VM detached from its orphan
 /// cleanup, with no record to read the address from). Best-effort, under `flock`.
 pub fn release_everywhere(id: &str) {
+    release_where(id, |o| o == id);
+}
+
+/// Frees what the removed VM `owner` still holds: its own address and those of
+/// its extra NICs (`<owner>~<mac>`).
+pub(crate) fn release_vm(owner: &str) {
+    let nics = format!("{owner}~");
+    release_where(owner, |o| o == owner || o.starts_with(&nics));
+}
+
+fn release_where(id: &str, gone: impl Fn(&str) -> bool) {
     let Some(_lock) = IpamLock::acquire() else {
         tracing::error!(container_id = %id, "{}", IpamLock::unavailable());
         return;
     };
     for key in registry_keys() {
         if let Some(mut map) = load(&key) {
-            if map.remove(id).is_some() {
+            let before = map.len();
+            map.retain(|o, _| !gone(o));
+            if map.len() != before {
                 let _ = store(&key, &map);
             }
         }

@@ -2194,7 +2194,7 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("a bridge network — the default driver, and the one rootless really realizes", "delonix network create app"),
             ("pin the address space instead of letting the engine pick a free octet", "delonix network create backend --subnet 10.220.0.0/16"),
-            ("an encrypted VXLAN overlay across nodes, realized in the rootless holder", "delonix network create mesh --driver overlay --vni 42 --peer 10.0.0.7 --wg-ip 10.42.0.1"),
+            ("an encrypted VXLAN overlay across nodes, realized in the rootless holder", "delonix network create mesh --driver overlay --vni 42 --subnet 10.201.0.0/16 --node-range 10.201.0.0/18 --wg-ip 10.42.0.1 --peer 10.0.0.7=<pubkey>=10.42.0.2"),
             ("macvlan is registered but NOT realized without privilege — the warning says so instead of pretending", "delonix network create lan --driver macvlan --parent eth0 --subnet 192.168.1.0/24"),
         ],
         see_also: &["network ls", "network rm", "network node init", "container run"],

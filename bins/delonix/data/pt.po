@@ -23176,6 +23176,15 @@ msgstr "deixa de as segurar: o pod volta a publicar as suas portas"
 msgid "Start a pod and wait until it serves, idempotently.\n\nThe verb a systemd socket unit calls on the first packet, so an idle pod can be STOPPED and its memory given back while its ports stay up (ADR-0150). It answers 0 only once every member with a readinessProbe passes it.\n\nWhen the memory it held is taken, it first puts other idle workloads that opted in to sleep, then waits up to `--timeout`, then fails and says how much is missing. A workload that is working is never stopped for another one.\n\n`--install-units` puts one socket in front of EVERY tcp port the pod publishes and moves the pod to private ones. That is the opt-in: `system finops --reclaim --apply` stops the whole pod once every member is idle, and a packet on any of the ports starts all of them. What a member kept in memory is lost, as in any stop. Only those ports wake it: traffic that reaches the pod by its address, a Service or an Ingress does not."
 msgstr "Arranca um pod e espera até servir, de forma idempotente.\n\nÉ o verbo que uma unidade socket do systemd chama no primeiro pacote, para que um pod parado possa ser DESLIGADO e devolver a memória enquanto as suas portas continuam de pé (ADR-0150). Só responde 0 quando todos os membros com readinessProbe passam nela.\n\nQuando a memória que tinha está ocupada, primeiro adormece outras cargas paradas que aderiram, depois espera até `--timeout`, e por fim falha e diz quanto falta. Uma carga que está a trabalhar nunca é parada por causa de outra.\n\n`--install-units` põe um socket à frente de CADA porta tcp que o pod publica e muda o pod para portas privadas. É essa a adesão: `system finops --reclaim --apply` pára o pod inteiro quando todos os membros estão parados, e um pacote em qualquer das portas arranca-os todos. O que um membro tinha em memória perde-se, como em qualquer paragem. Só essas portas o acordam: o tráfego que chega ao pod pelo seu endereço, por um Service ou por um Ingress não o faz."
 
+msgid "a node range applies to overlay networks; a {driver} network is this node's alone"
+msgstr "uma faixa do nó aplica-se a redes overlay; uma rede {driver} é só deste nó"
+
+msgid "network '{name}' has no node range: another node can give a workload the same address as one here. Recreate it with --node-range, a different one on each node"
+msgstr "a rede '{name}' não tem faixa do nó: outro nó pode dar a uma carga o mesmo endereço de uma daqui. Recria-a com --node-range, uma diferente em cada nó"
+
+msgid "Part of the subnet this node hands out (`10.201.64.0/18`), repeatable (overlay with peers; a different one on each node)"
+msgstr "Parte da sub-rede que este nó distribui (`10.201.64.0/18`), repetível (overlay com pares; uma diferente em cada nó)"
+
 # DX-6516 — user-data só em memória (ADR-0157)
 msgid "no memory filesystem for the VM's user-data"
 msgstr "não há sistema de ficheiros em memória para os dados de arranque da VM"

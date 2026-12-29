@@ -1044,6 +1044,9 @@ pub fn move_namespace(base: &Path, reference: &str, new_namespace: &str) -> Resu
     }
 
     old_store.remove(name).map_err(state_err)?;
+    if let Ok(net) = delonix_compute::vm_registry::network() {
+        net.forget(&delonix_compute::vm::scoped_vm_name(old_ns, name));
+    }
     // Remove an emptied non-default source dir (never the shared `default` `vms/`).
     if old_ns != "default" {
         let _ = std::fs::remove_dir(&old_vmdir);
