@@ -47,6 +47,7 @@ const MANAGEMENT: &[&str] = &[
     "system",
     "provider",
     "policy",
+    "plugin",
     "systemcontainer",
     "oci-runtime",
 ];

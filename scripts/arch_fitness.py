@@ -581,6 +581,9 @@ CLI_DESTINATION = {
     # so that «zero writes» is a property of one file a reviewer can read whole.
     "compute_placement_offers": "delonix-stack",
     # delonix-security (renamed from delonix-security in R1)
+    # `plugin` (ADR-0159) is Kinds a third party adds: the model is in
+    # `delonix_stack::plugin`, beside the Kinds table it extends.
+    "plugin": "delonix-stack",
     "secret": "delonix-security", "policy": "delonix-security", "credentials": "delonix-security",
     # `config_kind` is the `kind: Config` surface — the cleartext sibling of
     # `secret`, so it extracts to the same context as `secret`.

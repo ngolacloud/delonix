@@ -1,0 +1,55 @@
+{
+  "formatVersion": 1,
+  "plugins": [
+    {
+      "name": "acme",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "document": "acme-1.0.0.json",
+          "digest": "sha256:c54cce800200cf9b975607f675acf0a3a8bd16c1baf480eb3d8e9db27560093a",
+          "signature": "MEUCICv1aBn9cWLbp9VRwukL2CXonG5pNCbc9Pg5EH1T1US2AiEA82eYhWd1vrJ4vpF55nRzZ1Z9dziTpeuIlEq364GKFXg="
+        },
+        {
+          "version": "1.1.0",
+          "document": "acme-1.1.0.json",
+          "digest": "sha256:27680a13c760c1e8d21ed48cc03beadfcefdbc86fc089e337aa55d07a857a26d",
+          "signature": "MEUCICgE3E4Y0D7hyVyMwYadGd0BYXEe0ii5JGX6oH9X9jhdAiEAuZC5HwDM/i5IZHSPs6PwpwlEtbn9OVl71VIaNX1YX/o="
+        }
+      ]
+    },
+    {
+      "name": "future",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "document": "future-1.0.0.json",
+          "digest": "sha256:a1511f6f65bd650189c6981e9c21e62ed77842417791a3da1c57eb6f4ee1be2c",
+          "signature": "MEUCIDfQaeV+YRncCmXDVnFrb2mXJALesbSfOgaI3boHgqheAiEAmKIRJ8kzz58hdZzbrhGf3gdiAKodx0ij8awlwIEnL8k="
+        }
+      ]
+    },
+    {
+      "name": "greedy",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "document": "greedy-1.0.0.json",
+          "digest": "sha256:e14856514aef09a7c30cad4b47ed114eed1eb95f3191136893a2d08c258a41eb",
+          "signature": "MEYCIQCWrNkGtAsxRix1VaPyMxtEpMpkiy51VvJ4x16oUZ2IVAIhAMM2fO5Z/1KnztWeSU0VDjVHGLUo6xvIoNFQeFY2Nkg5"
+        }
+      ]
+    },
+    {
+      "name": "twin",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "document": "twin-1.0.0.json",
+          "digest": "sha256:5554a81c7968f51b537c23a7dee6c5c808454b03fe4aff3a1307476c319a9cf7",
+          "signature": "MEUCICvINVFw3SqRs0Ysfcpk1WepfmNptPNDrIJJNoMz010iAiEAijk7CTYT+XSscGNIUgSueSAqAHg0j6yA6cEdrCVNDbM="
+        }
+      ]
+    }
+  ]
+}

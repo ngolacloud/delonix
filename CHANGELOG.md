@@ -13,11 +13,27 @@ file is the categorized summary.
 
 ### Added
 
+- **Plugins: a third party can teach the engine a Kind** (ADR-0159).
+  `delonix plugin install <name>` installs a signed document that declares Kinds
+  outside `delonix.io`; `stack validate`, `api-resources` and `explain` then know
+  them, and a misspelt field is refused. `plugin index add <name> <location>
+  --key <pem>` says whose plugins this node trusts; the engine ships with none.
+  Nothing of a plugin is executed, and `apply`, `plan` and every other command
+  that acts refuse a file with such a Kind before touching anything.
+  A Kind may have several versions in one plugin; `explain --api-version` chooses.
+  `docs/plugins.md` shows how to write one, and `examples/plugin/` is one to copy.
 - **`ReloadNetwork` on the node API** (`POST …/networks/{name}:reload`), the
   `delonix network reload` a control plane could not ask for (#1701).
 - **`grace_period` on `StopVirtualMachine`, `--time` on `vm stop` and
   `vm restart`** (#1707): how long the guest has to shut down. Zero cuts the power
   at once.
+
+### Changed
+
+- **A Kind outside `delonix.io` is refused naming the missing plugin**, where it
+  was «not a Kind this engine knows».
+- **`delonix plugin` is a real command.** It was a hidden word that refused
+  `docker plugin`, which is still not implemented.
 
 ### Security
 

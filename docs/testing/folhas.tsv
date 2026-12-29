@@ -765,3 +765,9 @@ cli	volume mount	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp:
 cli	volume unmount	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
 cli	manifest convert	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
 cli	builder prune	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
+cli	plugin index add	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
+cli	plugin index ls	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
+cli	plugin index rm	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
+cli	plugin install	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
+cli	plugin ls	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace
+cli	plugin rm	B	driven live on a Linux arm64 guest (2026-12-28), rootless: the new `plugin` section of scripts/e2e.sh and the full cycle with a real plugin. Not in scripts/cli_exec_trace.tsv, and the CLI's A is derived from that trace

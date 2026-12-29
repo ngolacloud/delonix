@@ -229,6 +229,16 @@ pub fn configs() -> Vec<CompletionCandidate> {
     }
 }
 
+/// Names of the installed plugins, the refused ones included: `rm` takes them.
+pub fn plugins() -> Vec<CompletionCandidate> {
+    cands(super::plugin::installed_names(&state_root()))
+}
+
+/// Names of the plugin indexes.
+pub fn plugin_indexes() -> Vec<CompletionCandidate> {
+    cands(super::plugin::index_names(&state_root()))
+}
+
 /// Pods — derived from the `delonix.io/pod` label on their members, which is
 /// where pod membership lives (there is no pod registry; see `cmd::pod`).
 /// Deduped, because a pod of N containers carries the label N times.
