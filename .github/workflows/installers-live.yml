@@ -1,0 +1,88 @@
+# Installs the PUBLISHED release the way the README says, on each system. Run by hand
+# after a release: gh workflow run installers-live.yml -f version=0.3.0
+name: installers live
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The latest published release, without the v
+        required: true
+permissions:
+  contents: read
+env:
+  WANT: ${{ inputs.version }}
+jobs:
+  unix:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Install with the README command
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash
+      - name: The installed command is this release
+        run: |
+          set -euo pipefail
+          command -v delonix
+          V=$(delonix --version); echo "$V"
+          case "$V" in *"$WANT"*) ;; *) echo "::error::installed: $V"; exit 1 ;; esac
+          delonix --help > /dev/null
+      - name: The engine runs a container (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          OUT=$(delonix container run --rm alpine:3.20 echo installed-ok); echo "$OUT"
+          case "$OUT" in *installed-ok*) ;; *) exit 1 ;; esac
+      - name: The client reads its machines (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          codesign --verify --strict "$(command -v delonix)"
+          delonix machine ls
+          delonix machine doctor || echo "doctor rc=$? (a hosted Mac has no nested virtualization)"
+      - name: Install a named version, then uninstall
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/ngolacloud/delonix/releases/download/v$WANT/install.sh -o install.sh
+          bash install.sh --version v$WANT
+          delonix --version
+          BIN=$(command -v delonix)
+          bash install.sh --uninstall
+          test ! -e "$BIN"
+  windows:
+    name: ${{ matrix.os }} (${{ matrix.shell }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        shell: [powershell, pwsh]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - name: Install with the README command
+        run: |
+          $ErrorActionPreference = 'Stop'
+          irm https://github.com/ngolacloud/delonix/releases/latest/download/install.ps1 | iex
+          $v = (delonix --version | Out-String); $v
+          if ($LASTEXITCODE -ne 0 -or $v -notmatch [regex]::Escape($env:WANT)) { throw "installed: $v" }
+      - name: A new terminal finds it, then a named version and uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')
+          $bin = (Get-Command delonix).Source; $bin
+          delonix machine ls; "machine ls rc=$LASTEXITCODE"
+          $s = [scriptblock]::Create((irm https://github.com/ngolacloud/delonix/releases/download/v$env:WANT/install.ps1))
+          & $s -Version "v$env:WANT"
+          delonix --version
+          if ($LASTEXITCODE -ne 0) { throw 'named version does not start' }
+          & $s -Uninstall
+          if (Test-Path $bin) { throw "$bin is still there" }
+          exit 0
