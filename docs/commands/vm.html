@@ -714,6 +714,11 @@ Options:
           
           [default: 120]
 
+  -t, --time &lt;TIME&gt;
+          Seconds the guest has to shut down before its power is cut (0 = cut it now)
+          
+          [default: 30]
+
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 
@@ -1228,14 +1233,20 @@ SEE ALSO:
   delonix › vm › ls</code></pre></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix vm ls</code></pre></div>
 <h2 id='stop'><code>vm stop</code></h2>
-<p class='intro'>Stop the VM (preserves disk, record and snapshots)</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm stop &lt;NAME&gt;
+<p class='intro'>Stop the VM (preserves disk, record and snapshots).</p>
+<p class='intro'>The guest is asked to shut down, as its power button would, and has <code>--time</code> seconds for it. After that its power is cut, and the command says so.</p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix vm stop [OPTIONS] &lt;NAME&gt;
 
 Arguments:
   &lt;NAME&gt;
           
 
 Options:
+  -t, --time &lt;TIME&gt;
+          Seconds the guest has to shut down before its power is cut (0 = cut it now)
+          
+          [default: 30]
+
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 

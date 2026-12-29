@@ -44,7 +44,9 @@ use crate::proto::v1::{
 use crate::vm_lock::{turn, Request, Turn};
 use crate::vms::{find, reference};
 use delonix_compute::capability::Capability;
-use delonix_compute::vm_backend::{UserData, VmConfig};
+use delonix_compute::vm_backend::{
+    StopOutcome, UserData, VmConfig, DEFAULT_STOP_GRACE, MAX_STOP_GRACE,
+};
 
 /// `wait_until_reachable`'s budget. The contract has no per-request timeout
 /// field; this matches `vm create --wait`'s own default (`--boot-timeout
@@ -635,13 +637,15 @@ pub fn delete_with_fn(
     )?))
 }
 
-type SimpleWork<'a> = &'a dyn Fn(&str) -> delonix_model::Result<()>;
+/// What it did, for the operation's message when «done» is not enough.
+type SimpleWork<'a> = &'a dyn Fn(&str) -> delonix_model::Result<&'static str>;
 
 /// A verb common to `Start`/`Stop`: validate the VM exists and is in the
 /// requested namespace, then run the SAME idempotent-operation machinery
 /// `create`/`delete` use. `req` only ever carries `name`/`namespace`/
-/// `request_id` for these two verbs, so it is read generically here instead
+/// `request_id` for these two verbs (what else is in it goes in `fp`), so it is read generically here instead
 /// of by four near-identical functions.
+#[allow(clippy::too_many_arguments)]
 fn verb_in(
     root: &Path,
     vms: &dyn crate::vms::VmPort,
@@ -649,10 +653,10 @@ fn verb_in(
     name: &str,
     namespace: &str,
     request_id: &str,
+    fp: String,
     work: SimpleWork<'_>,
 ) -> Result<Operation, Status> {
     let target = format!("VirtualMachine/{name}");
-    let fp = named_fingerprint(namespace);
     if let Some(found) = operations::replay(root, verb, &target, request_id, &fp)? {
         return Ok(operations::message(&found));
     }
@@ -671,11 +675,14 @@ fn verb_in(
         Turn::Mine(lock) => lock,
         Turn::Answered(found) => return Ok(operations::message(&found)),
     };
-    let rec = match operations::begin(root, verb, &target, request_id, &fp)? {
+    let mut rec = match operations::begin(root, verb, &target, request_id, &fp)? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
     };
-    let outcome = work(&reference(namespace, name)).map(|()| target_href(namespace, name));
+    let outcome = work(&reference(namespace, name)).map(|note| {
+        rec.note = note.to_string();
+        target_href(namespace, name)
+    });
     Ok(operations::message(&operations::finish(
         root, rec, outcome,
     )?))
@@ -694,7 +701,8 @@ pub fn start_in(
         &req.name,
         &req.namespace,
         &req.request_id,
-        &|n| vms.start(n),
+        named_fingerprint(&req.namespace),
+        &|n| vms.start(n).map(|()| ""),
     )
 }
 
@@ -706,6 +714,16 @@ pub fn stop_in(
     vms: &dyn crate::vms::VmPort,
     req: &StopVirtualMachineRequest,
 ) -> Result<Operation, Status> {
+    let grace = stop_grace(req.grace_period.as_ref())?;
+    // Only a request that says how long is told apart by it: one that does not
+    // keeps the fingerprint it had before the field existed.
+    let fp = match &req.grace_period {
+        None => named_fingerprint(&req.namespace),
+        Some(_) => operations::fingerprint_of(&[
+            ("base", &named_fingerprint(&req.namespace)),
+            ("grace_ms", &grace.as_millis().to_string()),
+        ]),
+    };
     verb_in(
         root,
         vms,
@@ -713,8 +731,33 @@ pub fn stop_in(
         &req.name,
         &req.namespace,
         &req.request_id,
-        &|n| vms.stop(n),
+        fp,
+        &|n| {
+            vms.stop(n, grace).map(|outcome| match outcome {
+                StopOutcome::NotRunning => "",
+                StopOutcome::GuestShutDown => "the guest shut down",
+                StopOutcome::PowerCut => "the power was cut: the guest did not shut down",
+            })
+        },
     )
+}
+
+/// The request's grace period: absent is the engine's default, zero is no time.
+fn stop_grace(asked: Option<&pbjson_types::Duration>) -> Result<std::time::Duration, Status> {
+    let Some(d) = asked else {
+        return Ok(DEFAULT_STOP_GRACE);
+    };
+    match (u64::try_from(d.seconds), u32::try_from(d.nanos)) {
+        (Ok(s), Ok(n)) if n < 1_000_000_000 => Some(std::time::Duration::new(s, n)),
+        _ => None,
+    }
+    .filter(|g| *g <= MAX_STOP_GRACE)
+    .ok_or_else(|| {
+        Status::invalid_argument(format!(
+            "StopVirtualMachine: grace_period has to be between 0 and {}s",
+            MAX_STOP_GRACE.as_secs()
+        ))
+    })
 }
 
 /// `PauseVirtualMachine`/`ResumeVirtualMachine`: synchronous (the contract
@@ -944,6 +987,15 @@ mod tests {
         }
         fn ip(&self, _vm: &delonix_compute::Vm) -> Option<String> {
             Some("203.0.113.9".into())
+        }
+        /// A guest that needs two seconds.
+        fn shutdown_guest(
+            &self,
+            _vmdir: &Path,
+            _vm: &delonix_compute::Vm,
+            grace: Duration,
+        ) -> delonix_model::Result<bool> {
+            Ok(grace >= Duration::from_secs(2))
         }
         fn stop(&self, _vmdir: &Path, vm: &delonix_compute::Vm) -> delonix_model::Result<()> {
             self.running.lock().unwrap().remove(&vm.name);
@@ -1386,6 +1438,44 @@ mod tests {
         assert!(!fp(&cfg).contains(";secret="));
     }
 
+    /// #1707: the client says how long the guest has, and the operation how it
+    /// ended — also when the same request is replayed.
+    #[test]
+    fn a_stop_reads_the_grace_period_and_says_how_the_vm_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        seeded();
+        let vms = crate::vms::LocalVmReads(dir.path().to_path_buf());
+        create_in(
+            dir.path(),
+            &crate::store::LocalStore(dir.path().to_path_buf()),
+            &vms,
+            &NET,
+            &create_req("web-g", ""),
+        )
+        .unwrap();
+        let req = |seconds, nanos| StopVirtualMachineRequest {
+            name: "web-g".into(),
+            request_id: "r1".into(),
+            grace_period: Some(pbjson_types::Duration { seconds, nanos }),
+            ..Default::default()
+        };
+        for bad in [req(-1, 0), req(0, -1), req(3601, 0), req(0, 1_000_000_000)] {
+            let e = stop_in(dir.path(), &vms, &bad).unwrap_err();
+            assert_eq!(e.code(), tonic::Code::InvalidArgument, "{bad:?}");
+        }
+        for _ in 0..2 {
+            let op = stop_in(dir.path(), &vms, &req(0, 0)).unwrap();
+            assert_eq!(
+                op.progress_message,
+                "the power was cut: the guest did not shut down"
+            );
+        }
+        assert!(
+            stop_in(dir.path(), &vms, &req(9, 0)).is_err(),
+            "the same request_id with another grace period is another request"
+        );
+    }
+
     #[test]
     fn stop_keeps_the_record_and_delete_removes_it() {
         seeded();
@@ -1408,6 +1498,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stop.state, OperationState::Succeeded as i32);
+        assert_eq!(stop.progress_message, "the guest shut down");
         assert!(delonix_vm::exists(dir.path(), "web-7"));
 
         let delete = delete_in(

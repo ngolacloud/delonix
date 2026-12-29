@@ -94,6 +94,9 @@ pub trait NetworkOps: Send + Sync {
     fn create_bridge(&self, root: &Path, name: &str, subnet: Option<&str>) -> Result<(), Error>;
     /// Remove the network `name` under `root` — its record and its dataplane.
     fn remove(&self, root: &Path, name: &str) -> Result<(), Error>;
+    /// Bring the dataplane of the network `name` back to its record: what a
+    /// node that restarted has lost. Idempotent.
+    fn reload(&self, root: &Path, name: &str) -> Result<(), Error>;
     /// Who, among these container and `(vm name, its network)` records, is on
     /// network `name`/`subnet`, as `container <n>`/`vm <n>` labels.
     fn dependents_of(
@@ -175,6 +178,9 @@ impl NetworkOps for NoNet {
         Ok(())
     }
     fn remove(&self, _root: &Path, _name: &str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn reload(&self, _root: &Path, _name: &str) -> Result<(), Error> {
         Ok(())
     }
     fn dependents_of(
@@ -283,6 +289,11 @@ impl NetworkOps for LocalNet {
     fn remove(&self, root: &Path, name: &str) -> Result<(), Error> {
         let store = delonix_sdn::NetworkStore::open(root)?;
         delonix_sdn::netops::remove(&store, name)?;
+        Ok(())
+    }
+    fn reload(&self, root: &Path, name: &str) -> Result<(), Error> {
+        let store = delonix_sdn::NetworkStore::open(root)?;
+        delonix_sdn::netops::reload(&store, name)?;
         Ok(())
     }
     fn dependents_of(

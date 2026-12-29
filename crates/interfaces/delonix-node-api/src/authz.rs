@@ -389,6 +389,7 @@ pub fn is_mutating(operation: &str) -> bool {
     const MUTATIONS: &[&str] = &[
         "NetworkService.CreateNetwork",
         "NetworkService.DeleteNetwork",
+        "NetworkService.ReloadNetwork",
         "NetworkService.ConnectContainer",
         "NetworkService.DisconnectContainer",
         "VolumeService.CreateVolume",

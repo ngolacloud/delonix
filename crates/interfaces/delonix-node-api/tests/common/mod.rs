@@ -550,6 +550,11 @@ impl NetworkOps for AdapterNet {
         delonix_sdn::netops::remove(&store, name)?;
         Ok(())
     }
+    fn reload(&self, root: &std::path::Path, name: &str) -> Result<(), delonix_model::Error> {
+        let store = delonix_sdn::NetworkStore::open(root)?;
+        delonix_sdn::netops::reload(&store, name)?;
+        Ok(())
+    }
     fn dependents_of(
         &self,
         name: &str,
@@ -754,8 +759,12 @@ impl VmPort for AdapterVms {
             .map(|_| ())
             .map_err(Into::into)
     }
-    fn stop(&self, name: &str) -> Result<(), delonix_model::Error> {
-        delonix_vm::stop(&self.0, name).map_err(Into::into)
+    fn stop(
+        &self,
+        name: &str,
+        grace: std::time::Duration,
+    ) -> Result<delonix_compute::vm_backend::StopOutcome, delonix_model::Error> {
+        delonix_vm::stop_within(&self.0, name, grace).map_err(Into::into)
     }
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
         delonix_vm::pause(&self.0, name).map_err(Into::into)
