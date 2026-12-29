@@ -5083,14 +5083,20 @@ são bem-vindos nas
 <a href="https://github.com/ngolacloud/delonix/issues">issues</a>.</p>
 
 <h2 id="instalar">Instalar</h2>
-<p>Um comando instala os binários assinados e as dependências de runtime, em Debian/Ubuntu,
+<p>Em Linux, um comando instala os binários assinados e as dependências de runtime, em Debian/Ubuntu,
 Fedora/RHEL, openSUSE e Arch:</p>
 <pre><code>curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash</code></pre>
+<p>Num Mac com Apple Silicon (macOS 13 ou mais recente), o mesmo comando instala o cliente de macOS.</p>
+<p>Em Windows com WSL2, no PowerShell e sem administrador:</p>
+<pre><code>irm https://github.com/ngolacloud/delonix/releases/latest/download/install.ps1 | iex</code></pre>
+<p>Nos dois, o motor corre num guest Linux, que se cria uma vez:</p>
+<pre><code>delonix machine init</code></pre>
 <p>Confirmar:</p>
 <pre><code>delonix version
 delonix system doctor    # verifica o host e diz como corrigir o que falta; não muda nada</code></pre>
 <p>O instalador verifica a assinatura minisign do <code>SHA256SUMS</code> e cada binário contra o
-<code>SHA256SUMS</code> antes de instalar os binários. As opções vão depois de <code>bash -s --</code>:</p>
+<code>SHA256SUMS</code> antes de instalar os binários. As opções vão depois de <code>bash -s --</code>;
+em macOS só existem <code>--user</code>, <code>--version</code> e <code>--uninstall</code>:</p>
 <table>
 <tr><th>Opção</th><th>Efeito</th></tr>
 <tr><td><code>--user</code></td><td>Instala os binários em <code>~/.local/bin</code> em vez de <code>/usr/local/bin</code>.</td></tr>
@@ -5226,14 +5232,20 @@ questions are welcome in the
 <a href="https://github.com/ngolacloud/delonix/issues">issue tracker</a>.</p>
 
 <h2 id="instalar">Install</h2>
-<p>One command installs the signed binaries and the runtime dependencies, on Debian/Ubuntu,
+<p>On Linux, one command installs the signed binaries and the runtime dependencies, on Debian/Ubuntu,
 Fedora/RHEL, openSUSE and Arch:</p>
 <pre><code>curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash</code></pre>
+<p>On a Mac with Apple Silicon (macOS 13 or newer), the same command installs the macOS client.</p>
+<p>On Windows with WSL2, in PowerShell and without an administrator:</p>
+<pre><code>irm https://github.com/ngolacloud/delonix/releases/latest/download/install.ps1 | iex</code></pre>
+<p>On both, the engine runs in a Linux guest, created once:</p>
+<pre><code>delonix machine init</code></pre>
 <p>Check the result:</p>
 <pre><code>delonix version
 delonix system doctor    # checks the host and prints the fix for what is missing; changes nothing</code></pre>
 <p>The installer checks the minisign signature of <code>SHA256SUMS</code>, and each binary against
-<code>SHA256SUMS</code>, before it installs the binaries. Options go after <code>bash -s --</code>:</p>
+<code>SHA256SUMS</code>, before it installs the binaries. Options go after <code>bash -s --</code>;
+on macOS only <code>--user</code>, <code>--version</code> and <code>--uninstall</code> exist:</p>
 <table>
 <tr><th>Option</th><th>Effect</th></tr>
 <tr><td><code>--user</code></td><td>Install the binaries to <code>~/.local/bin</code> instead of <code>/usr/local/bin</code>.</td></tr>

@@ -91,6 +91,8 @@ class VmProviderFlag(unittest.TestCase):
             env={**os.environ, "NO_COLOR": "1"},
         )
 
+    # On a Mac the flag itself is refused: there is no Linux host to configure.
+    @unittest.skipIf(os.uname().sysname == "Darwin", "--vm-provider configures a Linux host")
     def test_an_unknown_provider_is_refused_before_anything_runs(self):
         r = self.run_install("--vm-provider", "hyperv")
         self.assertNotEqual(r.returncode, 0)

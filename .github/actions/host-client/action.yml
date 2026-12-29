@@ -1,0 +1,71 @@
+name: Build and prove the host client
+description: >-
+  Builds the macOS or Windows client exactly as a release ships it, checks what
+  only the finished file can show, and installs it with the published installer.
+
+# One action for `ci.yml` and `release.yml`, for the reason `actions/protoc`
+# gives: a release job nothing else exercises is only found broken while
+# publishing. Here the pull request builds the same file, with the same flags.
+
+inputs:
+  asset:
+    description: The release asset name, e.g. delonix-aarch64-macos.
+    required: true
+
+outputs:
+  path:
+    description: The finished file.
+    value: ${{ steps.stage.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build (release)
+      shell: bash
+      env:
+        # The floor docs/macos.md promises; without it the linker writes its own.
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
+      run: |
+        set -euo pipefail
+        # A Windows without the Visual C++ runtime has no VCRUNTIME140.dll, and the
+        # client would not start there: link it in.
+        if [ "$RUNNER_OS" = Windows ]; then export RUSTFLAGS="-C target-feature=+crt-static"; fi
+        cargo build --release --locked -p delonix-machine
+    - name: Stage and check the file
+      id: stage
+      shell: bash
+      env:
+        ASSET: ${{ inputs.asset }}
+      run: |
+        set -euo pipefail
+        mkdir -p dist-client
+        OUT="dist-client/$ASSET"
+        case "$ASSET" in
+          *-macos)
+            cp target/release/delonix-machine "$OUT"
+            strip "$OUT"
+            codesign --force --sign - --entitlements dist/macos-virtualization.entitlements "$OUT"
+            codesign --verify --strict "$OUT"
+            # Without this entitlement the hypervisor refuses the process.
+            codesign -d --entitlements - "$OUT" 2>&1 | grep -c com.apple.security.virtualization
+            test "$(lipo -archs "$OUT")" = arm64
+            otool -l "$OUT" | grep -A4 LC_BUILD_VERSION | grep -cE 'minos 13\.0'
+            ;;
+          *-windows.exe)
+            cp target/release/delonix-machine.exe "$OUT"
+            # 0x8664 is x86-64 and 0xaa64 is ARM64, in the PE header.
+            case "$ASSET" in delonix-x86_64-*) WANT=0x8664 ;; *) WANT=0xaa64 ;; esac
+            python scripts/client_install_check.py pe "$OUT" --machine "$WANT"
+            ;;
+          *) echo "::error::not a host client asset: $ASSET"; exit 1 ;;
+        esac
+        "$OUT" --version
+        echo "path=$OUT" >> "$GITHUB_OUTPUT"
+    - name: Install it with the published installer
+      shell: bash
+      env:
+        ASSET: ${{ inputs.asset }}
+      run: |
+        set -euo pipefail
+        PY=python3; if [ "$RUNNER_OS" = Windows ]; then PY=python; fi
+        "$PY" scripts/client_install_check.py install "dist-client/$ASSET"

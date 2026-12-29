@@ -33,14 +33,16 @@ Project status
 Delonix is at version ``0.2`` and has a single maintainer. It has not been
 used in production yet, and a minor release may still change commands, flags
 and manifest fields (see `VERSIONING.md <VERSIONING.md>`_). It is a good fit
-today for a development machine, CI and experiments on one Linux host. Bug
+today for a development machine, CI and experiments on one host. Bug
 reports and questions are welcome in the
 `issue tracker <https://github.com/ngolacloud/delonix/issues>`_.
 
 Requirements
 ============
 
-- Linux on ``x86_64`` or ``aarch64``. Releases ship binaries for both.
+- Linux on ``x86_64`` or ``aarch64``. Releases ship binaries for both. The rest
+  of this list is about Linux; macOS and Windows have `their own section
+  <macOS and Windows_>`_.
 - A distribution in the Debian/Ubuntu, Fedora/RHEL, openSUSE or Arch family:
   the installer uses its package manager.
 - cgroup v2, unprivileged user namespaces, and a ``/etc/subuid`` +
@@ -55,7 +57,7 @@ item. It changes nothing.
 Install
 =======
 
-One command installs the signed binaries and the runtime dependencies:
+On Linux, one command installs the signed binaries and the runtime dependencies:
 
 .. code-block:: bash
 
@@ -97,6 +99,32 @@ binary against ``SHA256SUMS``, before it installs the binaries. Options go after
        named, and the uninstall exits with an error.
 
 The comment block at the top of ``install.sh`` documents every option.
+
+macOS and Windows
+-----------------
+
+There the engine runs in a Linux guest, and ``delonix`` is a native client that
+drives it. On a Mac with Apple Silicon and macOS 13 or newer, the same command
+installs the client; only ``--user``, ``--version`` and ``--uninstall`` apply:
+
+.. code-block:: bash
+
+   curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash
+
+On Windows (x86-64 or ARM64) with WSL2, in PowerShell, without an administrator:
+
+.. code-block:: powershell
+
+   irm https://github.com/ngolacloud/delonix/releases/latest/download/install.ps1 | iex
+
+Both check the same signature as on Linux. Then create the guest, once:
+
+.. code-block:: bash
+
+   delonix machine doctor
+   delonix machine init
+
+See `docs/macos.md <docs/macos.md>`_ and `docs/windows.md <docs/windows.md>`_.
 
 Verifying a download by hand
 ----------------------------
