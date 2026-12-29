@@ -3743,6 +3743,24 @@ if [ -n "${IMG:-}" ] && [ "$_ils_rc" -eq 0 ] && grep -q . <<<"$_ils"; then
              dd if=/dev/zero of=/dev/null bs=256M count=1'
 
 
+  # And the death says why. A command that exceeds its limit at once can be killed
+  # before anyone waits for it: the kill counter was read too late and the record
+  # said nothing (2026-12-29, 10 of 20 here). Ten at once: a single one passed half
+  # the time on the engine with the defect.
+  check "-m: um comando morto logo ao arrancar fica registado como OOMKilled (10 vezes)" ok bash -c '
+    bad=0
+    for i in 0 1 2 3 4 5 6 7 8 9; do
+      timeout 60 "$BIN" container run -d --name dlxoom$i --net none -m 15M "$IMG" \
+        dd if=/dev/zero of=/dev/null bs=20M >/dev/null || exit 1
+    done
+    for i in 0 1 2 3 4 5 6 7 8 9; do
+      timeout 60 "$BIN" container wait dlxoom$i >/dev/null
+      "$BIN" container inspect dlxoom$i | grep -q "\"crash_reason\": \"oom_killed\"" || bad=$((bad+1))
+      "$BIN" container rm -f dlxoom$i >/dev/null
+    done
+    [ $bad = 0 ] || { echo "$bad de 10 sem a causa da morte"; exit 1; }
+  '
+
   # --- ACH-016 (CORRIGIDO): os filhos do workload também levam com o tecto ---
   #
   # O tecto de memória chegou a aplicar-se ao PID 1 do container e a MAIS

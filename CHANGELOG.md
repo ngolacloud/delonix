@@ -323,6 +323,10 @@ with what was **not** measured, are in
   answered exit 137 for a container that had exited 0. A kubelet polling then saw
   a failure that did not happen.
 
+- **A container that runs out of memory as it starts is reported as `OOMKilled`.** The kernel could
+  kill it before the engine read the counter it compares with, and the death was recorded as a plain
+  error: `reason: Error` for a kubelet, and no cause in `container inspect`.
+
 - **The kubelet of a rootless kind node can read its image filesystem.** With the
   `fuse-overlayfs` snapshotter, containerd announced an `imageFs` directory that did not exist, so
   the kubelet's eviction manager and image GC failed on every pass and `/stats/summary` answered
