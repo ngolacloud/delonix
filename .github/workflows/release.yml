@@ -12,6 +12,10 @@
 #   plus the aarch64 twins (delonix[-cri|-mcp|-mgmt]-aarch64-linux), built on a
 #   native arm64 runner by the `build-arm64` job. There is no -v3 variant on
 #   arm64: one binary per component.
+#   The host client for the two systems the engine cannot run on (ADR-0036):
+#   delonix-aarch64-macos, delonix-x86_64-windows.exe, delonix-aarch64-windows.exe
+#   and install.ps1, built natively by the `build-host-client` job. install.sh
+#   installs the macOS one.
 #
 # SIGNATURE (why): the SHA256SUMS alone proves TRANSFER INTEGRITY, not ORIGIN
 # AUTHENTICITY — it comes from the same URL as the binary, so anyone who can
@@ -169,9 +173,45 @@ jobs:
           path: dist-arm64/
           if-no-files-found: error
 
+  # The macOS and Windows clients. The same action runs in ci.yml on every pull
+  # request, so this job is not first exercised while publishing.
+  build-host-client:
+    name: build (${{ matrix.asset }})
+    needs: guard
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, asset: delonix-aarch64-macos }
+          - { os: windows-latest, asset: delonix-x86_64-windows.exe }
+          - { os: windows-11-arm, asset: delonix-aarch64-windows.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Install the pinned toolchain
+        run: rustup toolchain install --no-self-update
+      - uses: ./.github/actions/host-client
+        id: client
+        with:
+          asset: ${{ matrix.asset }}
+      - name: The client reports the tag's version
+        shell: bash
+        env:
+          CLIENT: ${{ steps.client.outputs.path }}
+        run: |
+          V=$("$CLIENT" --version)
+          echo "$V"
+          echo "$V" | grep -q "${TAG#v}" || { echo "::error::client version ($V) != tag ($TAG)"; exit 1; }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-client-${{ matrix.asset }}
+          path: dist-client/
+          if-no-files-found: error
+
   release:
     name: build & publish
-    needs: build-arm64
+    needs: [build-arm64, build-host-client]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -239,6 +279,12 @@ jobs:
         with:
           name: dist-arm64
           path: dist-arm64
+      - name: Fetch the macOS and Windows clients
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: dist-client-*
+          merge-multiple: true
+          path: dist-client
       - name: Prepare assets
         run: |
           cp target/release/delonix     dist-release/delonix-x86_64-v3-linux
@@ -250,8 +296,10 @@ jobs:
           cp scripts/install.sh dist-release/install.sh
           cp scripts/install-dev.sh dist-release/install-dev.sh
           cp scripts/install-vscode.sh dist-release/install-vscode.sh
+          cp scripts/install.ps1 dist-release/install.ps1
           cp dist-arm64/* dist-release/
-          cd dist-release && sha256sum delonix-aarch64-linux delonix-cri-aarch64-linux delonix-mcp-aarch64-linux delonix-mgmt-aarch64-linux delonix-x86_64-linux delonix-x86_64-v3-linux delonix-cri-x86_64-linux delonix-cri-x86_64-v3-linux delonix-mcp-x86_64-linux delonix-mcp-x86_64-v3-linux delonix-mgmt-x86_64-linux delonix-mgmt-x86_64-v3-linux delonix-node-api-aarch64-linux delonix-node-api-x86_64-linux delonix-node-api-x86_64-v3-linux install.sh install-dev.sh install-vscode.sh > SHA256SUMS
+          cp dist-client/* dist-release/
+          cd dist-release && sha256sum delonix-aarch64-linux delonix-cri-aarch64-linux delonix-mcp-aarch64-linux delonix-mgmt-aarch64-linux delonix-x86_64-linux delonix-x86_64-v3-linux delonix-cri-x86_64-linux delonix-cri-x86_64-v3-linux delonix-mcp-x86_64-linux delonix-mcp-x86_64-v3-linux delonix-mgmt-x86_64-linux delonix-mgmt-x86_64-v3-linux delonix-node-api-aarch64-linux delonix-node-api-x86_64-linux delonix-node-api-x86_64-v3-linux delonix-aarch64-macos delonix-x86_64-windows.exe delonix-aarch64-windows.exe install.sh install.ps1 install-dev.sh install-vscode.sh > SHA256SUMS
       - name: SBOM (SPDX 2.3, from Cargo.lock)
         run: |
           python3 scripts/sbom.py --version "${TAG#v}" > dist-release/delonix-sbom.spdx.json
@@ -372,6 +420,9 @@ jobs:
             dist-release/delonix-mcp-aarch64-linux
             dist-release/delonix-mgmt-aarch64-linux
             dist-release/delonix-node-api-aarch64-linux
+            dist-release/delonix-aarch64-macos
+            dist-release/delonix-x86_64-windows.exe
+            dist-release/delonix-aarch64-windows.exe
             dist-release/delonix-sbom.spdx.json
       - name: Publish the release
         env:
