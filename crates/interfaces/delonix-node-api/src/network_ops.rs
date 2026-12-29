@@ -22,6 +22,7 @@ use crate::operations::{self, Begun};
 use crate::proto::v1::{
     ConnectContainerRequest, Container, CreateNetworkRequest, DeleteNetworkRequest,
     DisconnectContainerRequest, GetContainerRequest, NetworkTopology, Operation,
+    ReloadNetworkRequest,
 };
 
 /// The gRPC metadata key that carries a failure's dictionary number, so the
@@ -274,6 +275,36 @@ pub fn create_with(
     };
     let outcome =
         work(root, req).map(|()| format!("/v1/namespaces/{NAMESPACE}/networks/{}", req.name));
+    Ok(operations::message(&operations::finish(
+        root, rec, outcome,
+    )?))
+}
+
+/// `ReloadNetwork` under `root`: the node's `delonix network reload`. A node that
+/// restarted keeps an overlay's record and has lost its uplink and its tunnel.
+pub fn reload_in(
+    root: &Path,
+    net: &dyn NetworkOps,
+    req: &ReloadNetworkRequest,
+) -> Result<Operation, Status> {
+    check_namespace(&req.namespace)?;
+    let target = format!("Network/{}", req.name);
+    if let Some(found) = operations::replay(root, "reload", &target, &req.request_id, "")? {
+        return Ok(operations::message(&found));
+    }
+    if req.name.is_empty() || !declared(root, &req.name) {
+        return Err(Status::not_found(format!(
+            "network '{}' in namespace '{NAMESPACE}'",
+            req.name
+        )));
+    }
+    let rec = match operations::begin(root, "reload", &target, &req.request_id, "")? {
+        Begun::Replay(found) => return Ok(operations::message(&found)),
+        Begun::New(rec) => rec,
+    };
+    let outcome = net
+        .reload(root, &req.name)
+        .map(|()| format!("/v1/namespaces/{NAMESPACE}/networks/{}", req.name));
     Ok(operations::message(&operations::finish(
         root, rec, outcome,
     )?))

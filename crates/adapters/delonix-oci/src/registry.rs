@@ -2101,7 +2101,12 @@ impl Referrer {
 /// Simple GET that returns the body as bytes — a small JSON answer (the
 /// Docker Hub search). A feed goes through [`http_get_feed`].
 pub fn http_get(url: &str) -> Result<Vec<u8>> {
-    get_capped(url, Duration::from_secs(60))
+    get_capped(url, Duration::from_secs(60), MAX_FEED_BYTES)
+}
+
+/// [`http_get`] that gives up past `max` bytes.
+pub fn http_get_at_most(url: &str, max: u64) -> Result<Vec<u8>> {
+    get_capped(url, Duration::from_secs(60), max)
 }
 
 /// GET of a CVE feed (`scan --update`). The live OSV Debian export is 92 MB:
@@ -2109,10 +2114,10 @@ pub fn http_get(url: &str) -> Result<Vec<u8>> {
 /// slower link failed the sync half way. A feed gets 15 minutes, and the
 /// connection itself still 30 s.
 pub fn http_get_feed(url: &str) -> Result<Vec<u8>> {
-    get_capped(url, Duration::from_secs(15 * 60))
+    get_capped(url, Duration::from_secs(15 * 60), MAX_FEED_BYTES)
 }
 
-fn get_capped(url: &str, budget: Duration) -> Result<Vec<u8>> {
+fn get_capped(url: &str, budget: Duration, max: u64) -> Result<Vec<u8>> {
     let client = reqwest::blocking::Client::builder()
         .user_agent("delonix/0.1")
         .connect_timeout(Duration::from_secs(30))
@@ -2123,7 +2128,7 @@ fn get_capped(url: &str, budget: Duration) -> Result<Vec<u8>> {
     if !resp.status().is_success() {
         return Err(Error::Registry(format!("HTTP {} at {url}", resp.status())));
     }
-    read_capped(resp, MAX_FEED_BYTES, "feed")
+    read_capped(resp, max, "feed")
 }
 
 /// A local image, or the image pulled from its registry when there is none.

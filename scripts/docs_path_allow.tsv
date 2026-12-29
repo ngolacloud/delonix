@@ -58,3 +58,5 @@ docs/dev/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que
 docs/dev/fr-FR/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
 docs/dev/pt-AO/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
 docs/dev/zh-CN/start-here.md	crates/providers/NAME	placeholder: NAME é o provider que se está a criar, no guia de como acrescentar um
+docs/plugins.md	dist/index.json	o que o `release.py` escreve na pasta do autor do plugin, não um ficheiro deste repo
+docs/plugins.html	dist/index.json	a página gerada de docs/plugins.md

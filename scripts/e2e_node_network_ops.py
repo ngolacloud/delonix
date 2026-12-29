@@ -247,5 +247,21 @@ def scenario_inuse():
     ok(code == 200 and op["state"] == "OPERATION_STATE_SUCCEEDED", (code, op))
 
 
+def scenario_reload():
+    """POST …:reload brings a network back to its record and is an operation;
+    a network that does not exist is 404 and writes none."""
+    cleanup("e2op-r")
+    code, _, op = create("e2op-r")
+    ok(code == 200 and op["state"] == "OPERATION_STATE_SUCCEEDED", (code, op))
+    code, _, op = call("POST", NETS + "/e2op-r:reload", {})
+    ok(code == 200 and op["state"] == "OPERATION_STATE_SUCCEEDED", (code, op))
+    ok((op["verb"], op["target"]) == ("reload", "Network/e2op-r"), op)
+    cleanup("e2op-r")
+    before = len(os.listdir(os.path.join(ROOT, "operations")))
+    code, _, doc = call("POST", NETS + "/e2op-r:reload", {})
+    ok(code == 404, (code, doc))
+    ok(len(os.listdir(os.path.join(ROOT, "operations"))) == before, "a refused reload wrote an operation")
+
+
 if __name__ == "__main__":
     globals()["scenario_" + sys.argv[1]]()

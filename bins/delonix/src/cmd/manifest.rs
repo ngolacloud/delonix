@@ -1131,6 +1131,7 @@ fn check_pod_members(doc: &ManifestDoc) {
 pub fn load(path: &Path) -> Result<Vec<ManifestDoc>> {
     let before = thread_unknown_len();
     let docs = load_lenient(path)?;
+    super::plugin::refuse(&docs, &path.display().to_string())?;
     let unknown = take_thread_unknown_from(before);
     if unknown.is_empty() {
         return Ok(docs);
@@ -1273,7 +1274,9 @@ fn take_thread_unknown_from(from: usize) -> Vec<String> {
     })
 }
 
-/// [`load`] without the refusal: unknown fields are warned about and counted.
+/// [`load`] without the refusals: unknown fields are warned about and counted,
+/// and a valid document of a plugin's Kind is returned. For the commands that
+/// JUDGE a manifest and change nothing.
 pub fn load_lenient(path: &Path) -> Result<Vec<ManifestDoc>> {
     let text = std::fs::read_to_string(path).map_err(|e| {
         Error::Invalid(format!(
@@ -1289,7 +1292,7 @@ pub fn load_lenient(path: &Path) -> Result<Vec<ManifestDoc>> {
             p
         }
     });
-    load_str_in(&text, &path.display().to_string(), base)
+    parse_docs(&text, &path.display().to_string(), base)
 }
 
 /// The same load, from text already in hand.
@@ -1310,6 +1313,14 @@ pub(crate) fn load_str_in(
     label: &str,
     base: Option<&Path>,
 ) -> Result<Vec<ManifestDoc>> {
+    let docs = parse_docs(text, label, base)?;
+    super::plugin::refuse(&docs, label)?;
+    Ok(docs)
+}
+
+/// The loader itself. It returns the documents of a plugin's Kind too, checked
+/// against their schema: every caller but [`load_lenient`] refuses them next.
+fn parse_docs(text: &str, label: &str, base: Option<&Path>) -> Result<Vec<ManifestDoc>> {
     if text.trim().is_empty() {
         return Err(Error::Invalid(super::po::tf(
             "{path} is empty (no YAML documents)",
@@ -1340,6 +1351,14 @@ pub(crate) fn load_str_in(
         })?;
         if let Some(raw) = &raw {
             warn_unknown_document_fields(raw, &doc);
+        }
+        // Outside `delonix.io`, a Kind can only come from a plugin (ADR-0159).
+        // An engine Kind under such a group (`networking.k8s.io/v1` Ingress) goes
+        // on, to the message that names the apiVersion it needs.
+        if super::plugin::is_foreign(&doc) && !kind_is_known(&doc.kind) {
+            super::plugin::check_document(&super::util::state_root(), &doc)?;
+            docs.push(doc);
+            continue;
         }
         // Canonicalize early: everything else (of_kind, stack::KINDS, describe) speaks
         // only the canonical form, and a `kind: VirtualMachine` becomes a `Vm`.
@@ -1738,22 +1757,31 @@ fn edit_distance(a: &str, b: &str) -> usize {
 /// asked by the load and by the guard over the published examples, and two
 /// copies drift the day a fourth Kind goes.
 fn removed_kind_hint(kind: &str) -> Option<(&'static str, &'static str)> {
-    match kind {
-        "Storage" => Some((
-            "`kind: Volume` with an `nfs:`/`cifs:`/`webdav:` block",
-            "the same VolumeStore, described once instead of twice",
-        )),
-        "ShareVolume" => Some((
-            "`kind: Volume` with a `share:` block",
-            "a share always was a volume with a parent",
-        )),
-        "Egress" => Some((
-            "`kind: NetworkPolicy` with `direction: egress`",
-            "one struct, one validator, one apply — the direction is a field",
-        )),
-        _ => None,
-    }
+    REMOVED_KINDS
+        .iter()
+        .find(|(removed, ..)| *removed == kind)
+        .map(|(_, write, why)| (*write, *why))
 }
+
+/// The Kinds that were removed: name, what to write instead, and why. A table,
+/// because a plugin may not take these names either (`cmd::plugin`).
+pub(crate) const REMOVED_KINDS: &[(&str, &str, &str)] = &[
+    (
+        "Storage",
+        "`kind: Volume` with an `nfs:`/`cifs:`/`webdav:` block",
+        "the same VolumeStore, described once instead of twice",
+    ),
+    (
+        "ShareVolume",
+        "`kind: Volume` with a `share:` block",
+        "a share always was a volume with a parent",
+    ),
+    (
+        "Egress",
+        "`kind: NetworkPolicy` with `direction: egress`",
+        "one struct, one validator, one apply — the direction is a field",
+    ),
+];
 
 /// Filters the documents of a specific `kind` (exact comparison, e.g. `k::CONTAINER`).
 pub fn of_kind<'a>(docs: &'a [ManifestDoc], kind: &str) -> Vec<&'a ManifestDoc> {

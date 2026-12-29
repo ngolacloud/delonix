@@ -1243,7 +1243,7 @@ fn cmd_reload(store: &NetworkStore, name: &str) -> Result<()> {
     let net = store.get(name)?;
     match net.driver.as_str() {
         "overlay" => {
-            delonix_sdn::netops::realize_overlay(store, &net)?;
+            delonix_sdn::netops::reload(store, name)?;
             if !net.peers.is_empty() && net.node_ranges.is_empty() {
                 super::output::warn(&super::po::tf(
                     "network '{name}' has no node range: another node can give a workload the same address as one here. Recreate it with --node-range, a different one on each node",
@@ -1256,7 +1256,7 @@ fn cmd_reload(store: &NetworkStore, name: &str) -> Result<()> {
             );
         }
         "bridge" => {
-            infra::network_create_with(&net.name, &net.prefix)?;
+            delonix_sdn::netops::reload(store, name)?;
             println!(
                 "network/{name}: {}",
                 super::po::t("bridge record re-aligned in the holder")

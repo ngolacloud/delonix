@@ -12,6 +12,7 @@ use crate::vm_backend::{
     libvirt_nic, mem_mib, names_a_declared_network, parse_mem_mib, CloudInitIntent, CreateStage,
     DestroyStage, GuestInfo, HotplugOutcome, LibvirtNic, MoveOptions, VmBackend, VmConfig,
 };
+use crate::vm_backend::{StopOutcome, DEFAULT_STOP_GRACE};
 use crate::vm_error::{Error, Result};
 use crate::vm_firewall as firewall;
 use crate::{Vm, VmBootSpec};
@@ -793,7 +794,14 @@ where
     /// (resumable). Unlike `remove`, it deletes nothing. Fixes the case where
     /// the CLI's `vm stop` (direct-QEMU scheme) did not know how to stop a declarative
     /// libvirt VM (pid null → the domain stayed alive, orphaned).
+    ///
+    /// The guest is asked to shut down first; see [`Self::stop_within`].
     pub fn stop(&self, name: &str) -> Result<()> {
+        self.stop_within(name, DEFAULT_STOP_GRACE).map(|_| ())
+    }
+    /// [`Self::stop`], giving the guest up to `grace` to shut down before its
+    /// power is cut, and saying which of the two happened. Zero cuts it at once.
+    pub fn stop_within(&self, name: &str, grace: std::time::Duration) -> Result<StopOutcome> {
         let st = &self.repo;
         let vm = match st.get(name) {
             Ok(vm) => vm,
@@ -805,7 +813,7 @@ where
                     .backends
                     .stop_unrecorded(name, &self.identity_mac(name))?
                 {
-                    Ok(())
+                    Ok(StopOutcome::PowerCut)
                 } else {
                     Err(Error::VmNotFound(name.to_string()))
                 };
@@ -817,12 +825,17 @@ where
         // the boot unit's `ExecStop` calls this on every host shutdown. `restart`
         // and `rm` are the verbs that discard it.
         if !backend.is_running(&vm) && saved_memory(backend.as_ref(), &vm) {
-            return Ok(());
+            return Ok(StopOutcome::NotRunning);
         }
-        self.power_off(vm, backend.as_ref())
+        self.power_off(vm, backend.as_ref(), grace)
     }
     /// The stop itself, whatever the VM was doing. Saved memory goes with it.
-    fn power_off(&self, mut vm: Vm, backend: &dyn VmBackend) -> Result<()> {
+    fn power_off(
+        &self,
+        mut vm: Vm,
+        backend: &dyn VmBackend,
+        grace: std::time::Duration,
+    ) -> Result<StopOutcome> {
         let vmdir = self.vmdir();
         let st = &self.repo;
         let name = vm.name.clone();
@@ -831,6 +844,17 @@ where
         // `remove` deliberately does NOT come through here — there the whole
         // per-VM directory goes anyway.
         backend.preserve_snapshots(&vmdir, &vm)?;
+        let outcome = if !backend.is_running(&vm) {
+            StopOutcome::NotRunning
+        // A paused guest has no running vCPU to answer the button with.
+        } else if !grace.is_zero()
+            && vm.status != Status::Paused
+            && backend.shutdown_guest(&vmdir, &vm, grace)?
+        {
+            StopOutcome::GuestShutDown
+        } else {
+            StopOutcome::PowerCut
+        };
         backend.stop(&vmdir, &vm)?;
         vm.status = Status::Stopped;
         vm.pid = None;
@@ -842,7 +866,8 @@ where
         // so correctly either way — an `Err` from here is a diagnosis on top of a
         // stop that already happened, never a reason to leave the record lying
         // about a dead vmm being `Running`. See `VmBackend::disk_health`.
-        Ok(backend.disk_health(&vmdir, &vm)?)
+        backend.disk_health(&vmdir, &vm)?;
+        Ok(outcome)
     }
     /// Puts an ordinary seed in the place of one that was kept in memory, once
     /// nothing reads it (ADR-0157 D4). Best effort: the next boot does the same.
@@ -1602,6 +1627,16 @@ where
     /// (which no-ops when already running). Same recovered-fields caveat as
     /// `start`/[`config_from`].
     pub fn restart(&self, name: &str) -> Result<Vm> {
+        self.restart_within(name, DEFAULT_STOP_GRACE)
+            .map(|(vm, _)| vm)
+    }
+    /// [`Self::restart`], with the guest's time to shut down and how it ended
+    /// (see [`Self::stop_within`]).
+    pub fn restart_within(
+        &self,
+        name: &str,
+        grace: std::time::Duration,
+    ) -> Result<(Vm, StopOutcome)> {
         let st = &self.repo;
         let vm = st.get(name).map_err(|e| {
             if e.is_not_found() {
@@ -1613,12 +1648,13 @@ where
         refuse_template_start(&vm)?;
         let backend = self.backends.for_vm(&vm)?;
         let mut vm = vm;
+        let mut outcome = StopOutcome::NotRunning;
         if backend.is_running(&vm) || saved_memory(backend.as_ref(), &vm) {
             // Not `stop`, which keeps a suspended guest: a restart is a boot.
-            self.power_off(vm, backend.as_ref())?;
+            outcome = self.power_off(vm, backend.as_ref(), grace)?;
             vm = self.load_vm(name)?;
         }
-        self.create(&self.restart_config(&vm))
+        Ok((self.create(&self.restart_config(&vm))?, outcome))
     }
 
     /// Marks VM `name` as a TEMPLATE: a frozen base `clone_vm` copies from,
@@ -2638,6 +2674,8 @@ mod tests {
     /// hands out.
     #[derive(Default)]
     struct Seen {
+        /// Whether the guest shuts down when asked; `None`: it cannot be asked.
+        guest_obeys: RefCell<Option<bool>>,
         calls: RefCell<Vec<String>>,
         running: RefCell<bool>,
         own_storage: bool,
@@ -2762,6 +2800,21 @@ mod tests {
                 ip: None,
                 lease_floor: vm.dhcp_lease_floor.clone(),
             })
+        }
+        fn shutdown_guest(
+            &self,
+            _vmdir: &Path,
+            vm: &Vm,
+            grace: Duration,
+        ) -> delonix_model::Result<bool> {
+            let Some(obeys) = *self.0.guest_obeys.borrow() else {
+                return Ok(false);
+            };
+            self.0
+                .calls
+                .borrow_mut()
+                .push(format!("shutdown {} {}s", vm.name, grace.as_secs()));
+            Ok(obeys)
         }
         fn stop(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
             self.0.calls.borrow_mut().push(format!("stop {}", vm.name));
@@ -3598,6 +3651,57 @@ mod tests {
         );
         assert!(!vms.join("web.pid").exists());
         assert!(!vms.join("web.sock").exists());
+    }
+
+    /// #1707: the guest is asked first, and the answer says whether it went by
+    /// itself. The backend's `stop` runs either way: it releases the network.
+    #[test]
+    fn a_stop_asks_the_guest_before_it_cuts_the_power() {
+        let stopped = |obeys, grace, status: Status| {
+            let dir = tempfile::tempdir().unwrap();
+            let seen = Rc::new(Seen::default());
+            *seen.guest_obeys.borrow_mut() = Some(obeys);
+            let e = engine(dir.path(), seen.clone());
+            let mut vm = e.create(&cfg("web")).unwrap();
+            vm.status = status;
+            e.repo.set("web", &vm).unwrap();
+            seen.calls.borrow_mut().clear();
+            let outcome = e.stop_within("web", Duration::from_secs(grace)).unwrap();
+            let calls = seen.calls.borrow().clone();
+            let of_stop: Vec<String> = calls
+                .into_iter()
+                .filter(|c| c.starts_with("shutdown") || c.starts_with("stop"))
+                .collect();
+            (outcome, of_stop)
+        };
+        let both = vec!["shutdown web 7s".to_string(), "stop web".to_string()];
+        assert_eq!(
+            stopped(true, 7, Status::Running),
+            (StopOutcome::GuestShutDown, both.clone())
+        );
+        assert_eq!(
+            stopped(false, 7, Status::Running),
+            (StopOutcome::PowerCut, both)
+        );
+        let cut = (StopOutcome::PowerCut, vec!["stop web".to_string()]);
+        assert_eq!(stopped(true, 0, Status::Running), cut, "zero is no time");
+        assert_eq!(stopped(true, 7, Status::Paused), cut, "no vCPU to answer");
+    }
+
+    /// Removing a VM throws its disk away: there is nothing for the guest to save.
+    #[test]
+    fn a_remove_does_not_wait_for_the_guest() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        *seen.guest_obeys.borrow_mut() = Some(true);
+        let e = engine(dir.path(), seen.clone());
+        e.create(&cfg("web")).unwrap();
+        e.destroy("web", false, false).unwrap();
+        assert!(!seen
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c.starts_with("shutdown")));
     }
 
     /// ADR-0157 D3 and D4: the client's data is in memory until the VM stops, and

@@ -88,6 +88,12 @@ yes "blue A->B after reload" png $A ab $BB
 old=$(on $A pgrep -f 'netns control'); on $A kill $old; yes "a new control plane" d $A net netns up
 lacks "the old control plane is gone" "^$old$" on $A pgrep -f 'netns control'
 yes "blue A->B after the control plane" png $A ab $BB
+echo "== the node's network infra is gone, as after a reboot (#1701)"
+d $A container stop -t 0 keeper ab ar >/dev/null; yes "A infra down" d $A net netns down
+yes "a workload of blue starts" d $A container start ab
+yes "blue A->B, with no network reload" png $A ab $BB
+yes "blue B->A" png $B bb $AB
+for c in keeper ar; do yes "$c starts" d $A container start $c; done
 echo "== B as an older version leaves it: one interface per network"
 on $B cat /home/dlx/.local/share/delonix/wg/node.key | docker exec -i -u dlx $B sh -c 'umask 077; cat > /tmp/k'
 yes "B rebuilt the old way" inh $B sh -c "ip link del wgo0; ip link add wgo000064 type wireguard; wg set wgo000064 private-key /tmp/k listen-port 51820 peer $KA endpoint $IA:51820 allowed-ips 10.99.0.1/32 persistent-keepalive 25; ip addr add 10.99.0.2/24 dev wgo000064; ip link set wgo000064 up"

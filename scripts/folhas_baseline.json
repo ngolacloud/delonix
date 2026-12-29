@@ -3,18 +3,18 @@
   "surfaces": {
     "cli": {
       "proved": 346,
-      "leaves": 403,
+      "leaves": 409,
       "A": 346,
-      "B": 51,
+      "B": 57,
       "C": 0,
       "D": 0,
       "E": 6
     },
     "node-api": {
-      "proved": 18,
-      "leaves": 74,
-      "A": 18,
-      "B": 31,
+      "proved": 22,
+      "leaves": 75,
+      "A": 22,
+      "B": 28,
       "C": 25,
       "D": 0,
       "E": 0

@@ -1487,10 +1487,17 @@ pub enum VmCmd {
         if_stopped: bool,
     },
     /// Stop the VM (preserves disk, record and snapshots).
+    ///
+    /// The guest is asked to shut down, as its power button would, and has
+    /// `--time` seconds for it. After that its power is cut, and the command says so.
     #[command(alias = "down")]
     Stop {
         #[arg(add = ArgValueCandidates::new(super::complete::vms))]
         name: String,
+        /// Seconds the guest has to shut down before its power is cut (0 = cut it now).
+        #[arg(short = 't', long, default_value_t = delonix_vm::DEFAULT_STOP_GRACE.as_secs(),
+              value_parser = clap::value_parser!(u64).range(0..=delonix_vm::MAX_STOP_GRACE.as_secs()))]
+        time: u64,
     },
     /// Start an existing, stopped VM — idempotent (already running = no-op).
     ///
@@ -1524,6 +1531,10 @@ pub enum VmCmd {
         /// Seconds to wait with --wait (default 120).
         #[arg(long = "boot-timeout", default_value_t = 120)]
         boot_timeout: u64,
+        /// Seconds the guest has to shut down before its power is cut (0 = cut it now).
+        #[arg(short = 't', long, default_value_t = delonix_vm::DEFAULT_STOP_GRACE.as_secs(),
+              value_parser = clap::value_parser!(u64).range(0..=delonix_vm::MAX_STOP_GRACE.as_secs()))]
+        time: u64,
     },
     /// Clone a VM into a new, independent one — its own disk, MAC and UUID (libvirt).
     Clone {
@@ -4990,9 +5001,11 @@ pub fn run(action: VmCmd) -> Result<()> {
             }
             cmd_destroy(&base, &names, force, purge_disks)
         }
-        VmCmd::Stop { name } => {
-            delonix_vm::stop(&base, &name)?;
+        VmCmd::Stop { name, time } => {
+            let grace = std::time::Duration::from_secs(time);
+            let outcome = delonix_vm::stop_within(&base, &name, grace)?;
             println!("{name}");
+            say_power_cut(&name, outcome, grace);
             if delonix_vm::status(&base, &name).is_ok_and(|v| v.is_suspended()) {
                 eprintln!(
                     "{}",
@@ -5022,8 +5035,11 @@ pub fn run(action: VmCmd) -> Result<()> {
             name,
             wait,
             boot_timeout,
+            time,
         } => {
-            let vm = delonix_vm::restart(&base, &name)?;
+            let grace = std::time::Duration::from_secs(time);
+            let (vm, outcome) = delonix_vm::restart_within(&base, &name, grace)?;
+            say_power_cut(&name, outcome, grace);
             announce_source_grants(&base, &vm);
             println!("{name}");
             if wait {
@@ -5721,8 +5737,24 @@ pub(crate) fn workload_owns(name: &str) -> Result<bool> {
         .any(|v| v.name == name))
 }
 
+/// Says that a guest lost its power instead of shutting down. Not when the
+/// caller asked for exactly that.
+fn say_power_cut(name: &str, outcome: delonix_vm::StopOutcome, grace: std::time::Duration) {
+    if outcome == delonix_vm::StopOutcome::PowerCut && !grace.is_zero() {
+        eprintln!(
+            "{}",
+            super::po::tf(
+                "the power of VM '{name}' was cut: its guest did not shut down (it has {secs}s; a paused one cannot answer), and what it had not written to disk is lost",
+                &[("name", name), ("secs", &grace.as_secs().to_string())],
+            )
+        );
+    }
+}
+
 pub(crate) fn workload_stop(name: &str) -> Result<()> {
-    delonix_vm::stop(&state_root(), name)?;
+    let grace = delonix_vm::DEFAULT_STOP_GRACE;
+    let outcome = delonix_vm::stop_within(&state_root(), name, grace)?;
+    say_power_cut(name, outcome, grace);
     // Echo the name on success, mirroring the native `vm stop` (whose CLI arm
     // prints it — `delonix_vm::stop` itself is silent).
     println!("{name}");

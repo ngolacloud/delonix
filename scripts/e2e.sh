@@ -1115,6 +1115,13 @@ code,new=get("-H","If-None-Match: "+etag); assert code=="200" and new!=etag, (co
   check "a Operation lê-se por id e na lista; a de um processo que já não existe lê-se FAILED/Interrupted" ok netops operations
   check "overlay (501), outro namespace, subnet inválida e um nome com '..' são recusados sem criar nada" ok netops refused
   check "DELETE com If-Match antigo é 412 e a rede fica; com o ETag actual remove-a do motor e do dataplane" ok netops delete
+  # ADR-0106 D7: the stack's name reaches the CLI, so a prune or a destroy
+  # through the API never touches what another stack applied.
+  stackops() { env BIN="$BIN" NODESOCK="$NODESOCK" DELONIX_ROOT="$DELONIX_ROOT" python3 "$(dirname "$NETOPS")/e2e_node_stack_ops.py" "$1"; }
+  check "ApplyStack with prune and DestroyStack leave another stack's volume and data alone" ok stackops prune
+  check "what an older node API applied is taken over only by the stack that names it" ok stackops takeover
+  check "a stack name that is reserved, invalid or contradicts the manifest is 400" ok stackops refused
+  check "POST …/networks/{nome}:reload é uma Operation SUCCEEDED; uma rede que não existe é 404" ok netops reload
   # ADR-0042 passo E: as leituras de volumes pelo contrato. Um volume criado
   # pela CLI, com dados e uma quota, lê-se pelo socket como o motor o tem.
   E3V="e3vol-$$"
@@ -5394,7 +5401,7 @@ if libvirt_system_usable; then
     check "vm snapshot create" ok "$BIN" vm snapshot create "$SVM" s1
     check "vm snapshot ls nomeia-o com a VM a correr" ok bash -c \
       "'$BIN' vm snapshot ls '$SVM' | grep -qx s1"
-    check "vm stop" ok "$BIN" vm stop "$SVM"
+    check "vm stop" ok "$BIN" vm stop --time 5 "$SVM"
     check "o snapshot sobrevive ao stop" ok bash -c \
       "'$BIN' vm snapshot ls '$SVM' | grep -qx s1"
     check "vm start" ok "$BIN" vm start "$SVM"
@@ -5444,13 +5451,13 @@ if libvirt_system_usable; then
       "virsh -c qemu:///system dominfo '$SVM' | grep -q '^Managed save: *yes'"
     check "o vm ls diz Suspended" ok vm_status_is "$SVM" Suspended
     check "um vm stop não deita fora a memória guardada" ok bash -c \
-      "'$BIN' vm stop '$SVM' && virsh -c qemu:///system dominfo '$SVM' | grep -q '^Managed save: *yes'"
+      "'$BIN' vm stop --time 5 '$SVM' && virsh -c qemu:///system dominfo '$SVM' | grep -q '^Managed save: *yes'"
     check "um snapshot de uma VM suspensa é recusado" fail "$BIN" vm snapshot create "$SVM" sx
     check "vm start continua a VM suspensa" ok "$BIN" vm start "$SVM"
     check "e o vm ls volta a dizer Running" ok vm_status_is "$SVM" Running
     # Parar uma VM PAUSADA: o domínio tem de ir embora e o registo dizer Stopped.
     check "vm pause (antes do stop)" ok "$BIN" vm pause "$SVM"
-    check "vm stop de uma VM pausada" ok "$BIN" vm stop "$SVM"
+    check "vm stop de uma VM pausada" ok "$BIN" vm stop --time 5 "$SVM"
     check "o domínio pausado foi desfeito" ok bash -c \
       "! virsh -c qemu:///system domstate '$SVM' >/dev/null 2>&1"
     check "e o vm ls diz Stopped" ok vm_status_is "$SVM" Stopped
@@ -5458,7 +5465,7 @@ if libvirt_system_usable; then
 
     # Com a VM PARADA os três verbos continuam a funcionar — o domínio libvirt
     # não existe nesse estado, e é definido só o tempo do comando.
-    check "vm stop (2.ª vez)" ok "$BIN" vm stop "$SVM"
+    check "vm stop (2.ª vez)" ok "$BIN" vm stop --time 5 "$SVM"
     check "snapshot create com a VM parada" ok "$BIN" vm snapshot create "$SVM" s2
     check "e a VM CONTINUA parada" ok bash -c \
       "! virsh -c qemu:///system domstate '$SVM' >/dev/null 2>&1"
@@ -5488,7 +5495,7 @@ if libvirt_system_usable; then
     # ter mudado — um resize aceite com a VM viva só tomaria efeito no reinício.
     check "vm resize com a VM a correr recusa (5)" 5 "$BIN" vm resize "$SVM" --vcpus 2
     check "vm resize com memória ilegível recusa (1)" 1 "$BIN" vm resize "$SVM" --memory 2GB
-    check "vm stop (resize)" ok "$BIN" vm stop "$SVM"
+    check "vm stop (resize)" ok "$BIN" vm stop --time 5 "$SVM"
     check "vm resize de uma VM parada" ok "$BIN" vm resize "$SVM" --vcpus 2 --memory 384M
     check "o registo diz 2 vCPU e 384M" ok bash -c \
       "'$BIN' vm ls -A -o json | python3 -c \"import json,sys; sys.exit(0 if any(v['name']=='$SVM' and v['vcpus']==2 and v['memory']=='384M' for v in json.load(sys.stdin)) else 1)\""
@@ -5553,7 +5560,7 @@ GF
   elif check_then "vm create libvirt (data-recovery)" ok \
        "$BIN" vm create "$DVM" --disk "$DDISK" --backend libvirt --memory 256M --require vm.snapshot.memory; then
     DQCOW="$SROOT/vms/$DVM.qcow2"
-    check "vm stop (data-recovery)" ok "$BIN" vm stop "$DVM"
+    check "vm stop (data-recovery)" ok "$BIN" vm stop --time 5 "$DVM"
     # vm.snapshot-disk: o snapshot offline CAPTURA o dado para recuperação.
     check "the disk snapshot captures the data for recovery" ok \
       "$BIN" vm snapshot create "$DVM" sdata
@@ -5633,7 +5640,7 @@ YAML
     # pronta (package_update:false), por isso ~2min bastam com folga.
     sleep 120
     # Parar a VM: só com o qcow2 livre é que o guestfish lê o disco de arranque.
-    "$BIN" vm stop "$CIVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$CIVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 12); do
       virsh -c qemu:///system domstate "$CIVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$CIVM" 2>/dev/null)" ]] && break
@@ -5750,7 +5757,7 @@ POLL
     # Dar tempo ao poller in-guest de detectar + R/W.
     sleep 40
     # Parar a VM: só com o qcow2 livre é que o guestfish lê o disco de arranque.
-    "$BIN" vm stop "$HPVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$HPVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$HPVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$HPVM" 2>/dev/null)" ]] && break
@@ -5885,7 +5892,7 @@ POLL
     # Dar tempo ao poller in-guest de detectar + configurar + gerar tráfego.
     sleep 40
     # Parar a VM: só com o qcow2 livre é que o guestfish lê o disco de arranque.
-    "$BIN" vm stop "$NICVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$NICVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$NICVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$NICVM" 2>/dev/null)" ]] && break
@@ -5982,7 +5989,7 @@ YAML
       "[ '$HG_DROP' -ge '$HG_NEED' ]"
     # Dar tempo ao cloud-init do guest e parar a VM para o guestfish ler o disco.
     sleep 90
-    "$BIN" vm stop "$HGVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$HGVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$HGVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$HGVM" 2>/dev/null)" ]] && break
@@ -6110,7 +6117,7 @@ POLL
     # Dar tempo ao poller (FASE B) de ver o bloco desaparecer e gravar RESULT.
     sleep 25
     # Parar a VM: só com o qcow2 livre é que o guestfish lê o disco de arranque.
-    "$BIN" vm stop "$HRVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$HRVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$HRVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$HRVM" 2>/dev/null)" ]] && break
@@ -6223,7 +6230,7 @@ POLL
     check "nivel 2: a NIC quente SAI do domiflist do dominio" ok bash -c \
       "[ -n '$NRMAC' ] && ! virsh -c qemu:///system domiflist '$NRVM' | grep -qiw '$NRMAC'"
     sleep 20
-    "$BIN" vm stop "$NRVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$NRVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$NRVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$NRVM" 2>/dev/null)" ]] && break
@@ -6342,7 +6349,7 @@ POLL
     # Dar tempo ao poller in-guest de detectar + pôr online.
     sleep 40
     # Parar a VM: só com o qcow2 livre é que o guestfish lê o disco de arranque.
-    "$BIN" vm stop "$CPUVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$CPUVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$CPUVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$CPUVM" 2>/dev/null)" ]] && break
@@ -6461,7 +6468,7 @@ POLL
     # Dar tempo ao poller in-guest de detectar + pôr online.
     sleep 40
     # Parar a VM: só com o qcow2 livre é que o guestfish lê o disco de arranque.
-    "$BIN" vm stop "$MEMVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$MEMVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$MEMVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$MEMVM" 2>/dev/null)" ]] && break
@@ -6557,7 +6564,7 @@ YAML
     # APPLIED: the extra disk is on the live domain, on a new target.
     check "the extra disk is in the domain's domblklist" ok bash -c \
       "virsh -c qemu:///system domblklist '$XDVM' | grep -q '$XDVM-extra.qcow2'"
-    "$BIN" vm stop "$XDVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$XDVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$XDVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$XDVM" 2>/dev/null)" ]] && break
@@ -6660,7 +6667,7 @@ YAML
     # APPLIED: the extra interface is on the live domain, on the ingress network.
     check "the extra NIC is in the domain's domiflist (ingress network)" ok bash -c \
       "virsh -c qemu:///system domiflist '$XNVM' | grep -qw ingress"
-    "$BIN" vm stop "$XNVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$XNVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$XNVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$XNVM" 2>/dev/null)" ]] && break
@@ -6745,7 +6752,7 @@ YAML
     # APPLIED: the live domain counts 4 active vCPUs.
     check "the domain counts 4 live vCPUs (vcpucount)" ok bash -c \
       "[ \"\$(virsh -c qemu:///system vcpucount '$XCVM' --live --active 2>/dev/null | tr -d '[:space:]')\" = 4 ]"
-    "$BIN" vm stop "$XCVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$XCVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$XCVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$XCVM" 2>/dev/null)" ]] && break
@@ -6800,9 +6807,9 @@ YAML
     XROVL="$SROOT/vms/$XRVM.qcow2"
     sleep 100
     # The real reboot under test.
-    check "vm restart returns ok" ok "$BIN" vm restart "$XRVM"
+    check "vm restart returns ok" ok "$BIN" vm restart --time 5 "$XRVM"
     sleep 70
-    "$BIN" vm stop "$XRVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$XRVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$XRVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$XRVM" 2>/dev/null)" ]] && break
@@ -6878,7 +6885,7 @@ YAML
   if check_then "vm apply libvirt (cold-migrate source)" ok "$BIN" vm apply -f "$XMMAN"; then
     XMSOVL="$SROOT/vms/$XMSRC.qcow2"
     sleep 100
-    "$BIN" vm stop "$XMSRC" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$XMSRC" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$XMSRC" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$XMSRC" 2>/dev/null)" ]] && break
@@ -6894,7 +6901,7 @@ YAML
       "$BIN" vm create "$XMDST" --disk "$XMTAG" --vcpus 2 --memory 1G --network ingress --backend libvirt
     sleep 100
     XMDOVL="$SROOT/vms/$XMDST.qcow2"
-    "$BIN" vm stop "$XMDST" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$XMDST" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$XMDST" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$XMDST" 2>/dev/null)" ]] && break
@@ -6972,7 +6979,7 @@ WantedBy=multi-user.target'
        "$BIN" vm create "$CMSRC" --backend cloud-hypervisor --disk "$CMIMG" \
          --vcpus 1 --vcpus-max 4 --memory 512M --memory-max 1536M --hostname dlx-mig-proof; then
     sleep 100  # cloud-init bakes the hostname (config stage; needs no guest network)
-    "$BIN" vm stop "$CMSRC" >/dev/null 2>&1 || true; ch_wait_stopped "$CMSRC"; sleep 3
+    "$BIN" vm stop --time 5 "$CMSRC" >/dev/null 2>&1 || true; ch_wait_stopped "$CMSRC"; sleep 3
     # Bake the boot logger ON DISK (not via cloud-init): survives the seedless
     # appliance import and runs on the target's own boot.
     guestfish --rw -a "$CMSOVL" -i \
@@ -6983,7 +6990,7 @@ WantedBy=multi-user.target'
     # Boot the source once more so it logs ITS OWN id before we carry the disk.
     "$BIN" vm start "$CMSRC" >/dev/null 2>&1 || true
     sleep 100
-    "$BIN" vm stop "$CMSRC" >/dev/null 2>&1 || true; ch_wait_stopped "$CMSRC"; sleep 3
+    "$BIN" vm stop --time 5 "$CMSRC" >/dev/null 2>&1 || true; ch_wait_stopped "$CMSRC"; sleep 3
     check "cold-migrate CH: the source logged a boot id (baked unit ran)" ok bash -c \
       "[ \"\$(guestfish --ro -a '$CMSOVL' -i cat /var/lib/delonix-mig-BOOTLOG 2>/dev/null | sort -u | grep -c '[0-9a-f]')\" -ge 1 ]"
     # STEP 1: flatten — the standalone disk carries no backing dependency.
@@ -6995,7 +7002,7 @@ WantedBy=multi-user.target'
     check "cold-migrate CH: the target VM creates+boots from the migrated disk" ok \
       "$BIN" vm create "$CMDST" --disk "$CMTAG" --vcpus 1 --vcpus-max 4 --memory 512M --memory-max 1536M --network ingress --backend cloud-hypervisor
     sleep 100
-    "$BIN" vm stop "$CMDST" >/dev/null 2>&1 || true; ch_wait_stopped "$CMDST"; sleep 3
+    "$BIN" vm stop --time 5 "$CMDST" >/dev/null 2>&1 || true; ch_wait_stopped "$CMDST"; sleep 3
     # PROOF: the target's bootlog carries the source's id AND a second, distinct
     # one — state crossed intact and the target booted the migrated disk.
     check "cold-migrate CH: the target booted the migrated disk with state intact (two distinct boot ids)" ok bash -c \
@@ -7305,7 +7312,7 @@ YAML
       [ \"\$(virsh -c qemu:///system domstate '$BVVM' 2>/dev/null)\" = running ] || exit 1
       [ -n '$BVPID' ] && [ \"\$(pgrep -f 'guest=$BVVM' | head -1)\" = '$BVPID' ]"
     # Stop the guest so the qcow2 is free for guestfish.
-    "$BIN" vm stop "$BVVM" >/dev/null 2>&1 || true
+    "$BIN" vm stop --time 5 "$BVVM" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
       virsh -c qemu:///system domstate "$BVVM" 2>/dev/null | grep -q 'shut off' && break
       [[ -z "$(virsh -c qemu:///system domstate "$BVVM" 2>/dev/null)" ]] && break
@@ -7426,7 +7433,7 @@ elif ch_usable; then
     ch_live "CH: create com a VM a correr RECUSA" fail "$BIN" vm snapshot create "$CVM" s1
     ch_live "CH: e a recusa diz o que fazer" ok bash -c \
       "'$BIN' vm snapshot create '$CVM' s1 2>&1 | grep -q 'vm stop'"
-    check "CH: vm stop" ok "$BIN" vm stop "$CVM"
+    check "CH: vm stop" ok "$BIN" vm stop --time 5 "$CVM"
     check "CH: create with the VM stopped" ok "$BIN" vm snapshot create "$CVM" s1
     check "CH: ls names it" ok bash -c "'$BIN' vm snapshot ls '$CVM' | grep -qx s1"
     check "CH: restore" ok "$BIN" vm snapshot restore "$CVM" s1
@@ -7444,7 +7451,7 @@ elif ch_usable; then
     ch_live "CH: o ls responde com a VM a correr" ok bash -c \
       "'$BIN' vm snapshot ls '$CVM' | grep -qx s1"
     ch_live "CH: rm com a VM a correr RECUSA" fail "$BIN" vm snapshot rm "$CVM" s1
-    "$BIN" vm stop "$CVM" >/dev/null 2>&1
+    "$BIN" vm stop --time 5 "$CVM" >/dev/null 2>&1
     # ESPERA PELA CONDIÇÃO, e a condição é o lock do qcow2 — não o `stop`.
     #
     # `CloudHypervisor::stop` (delonix-vm/src/lib.rs) manda SIGTERM e devolve
@@ -7522,12 +7529,12 @@ elif ch_usable; then
     check "CH: vm resume" ok "$BIN" vm unpause "$LVM"
     check "CH: o VMM continua vivo depois do resume" ok bash -c "pgrep -f -- '--api-socket $LSOCK( |\$)' >/dev/null"
     # restart: stop-then-start — reboot real; o VMM sai e volta a subir
-    check "CH: vm restart" ok "$BIN" vm restart "$LVM"
+    check "CH: vm restart" ok "$BIN" vm restart --time 5 "$LVM"
     check "CH: o VMM está de pé depois do restart" ok bash -c "pgrep -f -- '--api-socket $LSOCK( |\$)' >/dev/null"
     # resize.cold: `vm resize` reescreve os vcpus no record e `vm start`
     # reconstrói a linha de comando do VMM a partir dele — a testemunha
     # independente é o argv do processo CH (boot=2)
-    check "CH: vm stop (resize.cold)" ok "$BIN" vm stop "$LVM"
+    check "CH: vm stop (resize.cold)" ok "$BIN" vm stop --time 5 "$LVM"
     check "CH: vm resize --vcpus 2 with the VM stopped" ok "$BIN" vm resize "$LVM" --vcpus 2
     check "CH: vm start depois do resize" ok "$BIN" vm start "$LVM"
     check "CH: o VMM arranca com boot=2 vCPUs" ok bash -c \
@@ -7565,7 +7572,7 @@ if libvirt_system_usable; then
   if check_then "vm create libvirt (disk resize)" ok \
        "$BIN" vm create "$RVM" --disk "$RDISK" --backend libvirt --memory 256M; then
     check "vm resize --disk-size com a VM a correr recusa (5)" 5 "$BIN" vm resize "$RVM" --disk-size 1
-    check "vm stop (disk resize)" ok "$BIN" vm stop "$RVM"
+    check "vm stop (disk resize)" ok "$BIN" vm stop --time 5 "$RVM"
     # 2 and not 1: a flag's VALUE is clap's to refuse, and `parse_disk_gib`
     # rejects 0 on purpose, with its own test
     # (`delonix-compute`, domain::vm_backend, `parse_disk_gib("0") == None`).
@@ -7684,7 +7691,7 @@ elif ch_usable; then
       sleep 0.2
     done
     check "CH: --disk-size com a VM a correr recusa (5)" 5 "$BIN" vm resize "$RCVM" --disk-size 1
-    check "CH: vm stop (disk resize)" ok "$BIN" vm stop "$RCVM"
+    check "CH: vm stop (disk resize)" ok "$BIN" vm stop --time 5 "$RCVM"
     check "CH: --disk-size 0 recusa (2, o clap)" 2 "$BIN" vm resize "$RCVM" --disk-size 0
     check "CH: --disk-size de uma VM parada" ok "$BIN" vm resize "$RCVM" --disk-size 1
     check "CH: the overlay grew to exactly 1 GiB" ok bash -c \
@@ -7770,8 +7777,8 @@ if libvirt_system_usable; then
     check "uma segunda VM na mesma rede declarada" ok lv_create "$LV2" "$LNET"
     check "uma terceira VM na mesma rede, por --bridge" ok bash -c \
       "'$BIN' vm create '$LV5' --disk '$OUT/$LV5.qcow2' --backend libvirt --memory 256M --net-mode nat --bridge '$LNET' >/dev/null && virsh -c qemu:///system domiflist '$LV5' | grep -q ' $LNET '"
-    check "vm stop (posse)" ok "$BIN" vm stop "$LV1"
-    check "vm stop (posse, --bridge)" ok "$BIN" vm stop "$LV5"
+    check "vm stop (posse)" ok "$BIN" vm stop --time 5 "$LV1"
+    check "vm stop (posse, --bridge)" ok "$BIN" vm stop --time 5 "$LV5"
     check "vm rm com outra VM (parada) na mesma rede deixa a rede libvirt" ok bash -c \
       "'$BIN' vm rm '$LV2' >/dev/null && virsh -c qemu:///system net-info '$LNET' >/dev/null"
     check "vm rm com uma VM (parada) na rede por --bridge deixa a rede libvirt" ok bash -c \
@@ -7780,7 +7787,7 @@ if libvirt_system_usable; then
       "'$BIN' vm start '$LV5' >/dev/null && virsh -c qemu:///system domiflist '$LV5' | grep -q ' $LNET '"
     # A rede desapareceu entretanto (o último `rm` de OUTRO root a tirou, ou à
     # mão): o `start` resolve a sub-rede declarada e define-a outra vez.
-    "$BIN" vm stop "$LV5" >/dev/null 2>&1
+    "$BIN" vm stop --time 5 "$LV5" >/dev/null 2>&1
     lv_undefine_net "$LNET"
     check "vm start define outra vez a rede que desapareceu, com a marca e a sub-rede declarada" ok bash -c \
       "$(declare -f lv_net_has); '$BIN' vm start '$LV5' >/dev/null && lv_net_has '$LNET' '$LMARK' && lv_net_has '$LNET' \"address='10.231.91.1'\""
@@ -9235,6 +9242,66 @@ for r in rows:
             continue
         sys.exit(f"{r['kind']}: `explain {name}` nao resolve — {p.stderr.strip()[:120]}")
 PYNAMES
+
+section "plugin: um Kind de terceiros existe só enquanto o plugin está instalado (ADR-0159)"
+########################################
+# O CICLO, e contra as mensagens: um rc=1 também é o que um binário sem plugins
+# dá a qualquer destes manifestos. As fixtures são as do teste unitário, copiadas
+# porque um dos casos as estraga.
+PLG="$OUT/plugins-fixtures"
+rm -rf "$PLG" && cp -r "$REPO/bins/delonix/src/cmd/plugin/fixtures" "$PLG"
+printf 'apiVersion: acme.example/v1\nkind: Widget\nmetadata: { name: w }\nspec: { size: small }\n' > "$PLG/w.yaml"
+printf 'apiVersion: acme.example/v1\nkind: Widget\nmetadata: { name: w }\nspec: { size: small, siez: 1 }\n' > "$PLG/typo.yaml"
+printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Network\nmetadata: { name: e2eplugnet }\nspec: {}\n---\n' | cat - "$PLG/w.yaml" > "$PLG/mixed.yaml"
+plugin_missing() { "$BIN" stack validate -f "$PLG/w.yaml" 2>&1 | grep -F 'no installed plugin provides `acme.example`' >/dev/null; }
+check "sem o plugin, o validate diz que falta um para o grupo" ok plugin_missing
+check "plugin install sem índice nenhum é um «não existe»" 4 "$BIN" plugin install acme
+check "plugin index add" ok "$BIN" plugin index add acme "$PLG/index-a.json" --key "$PLG/a.pub"
+check "plugin index ls mostra a chave" ok bash -c "'$BIN' plugin index ls -o json | grep -F '\"key\"' >/dev/null"
+check "plugin install recusa um plugin de outra versão do motor" ok bash -c "'$BIN' plugin install future 2>&1 | grep -F 'needs an engine' >/dev/null"
+check "plugin install" ok "$BIN" plugin install acme
+check "stack validate aceita o Kind do plugin" ok "$BIN" stack validate -f "$PLG/w.yaml"
+check "explain conhece um campo dele" ok "$BIN" explain Widget.door.open
+check "api-resources lista-o com o plugin que o traz" ok bash -c "'$BIN' api-resources -o json | grep -F '\"plugin\": \"acme\"' >/dev/null"
+check "um campo mal escrito é recusado pelo nome" ok bash -c "'$BIN' stack validate -f '$PLG/typo.yaml' 2>&1 | grep -F 'spec.siez: unknown field' >/dev/null"
+check "stack apply recusa o ficheiro inteiro" ok bash -c "'$BIN' stack apply -f '$PLG/mixed.yaml' 2>&1 | grep -F 'nothing was done' >/dev/null"
+check "e a rede ao lado dele não foi criada" 4 "$BIN" network inspect e2eplugnet
+sed -i 's/How big it is/How big it was/' "$DELONIX_ROOT/plugins/installed/acme.json"
+check "um registo adulterado aparece recusado no plugin ls" ok bash -c "'$BIN' plugin ls | grep -F 'does not match its digest' >/dev/null"
+check "e o seu Kind deixa de ser aceite" ok plugin_missing
+check "plugin rm" ok "$BIN" plugin rm acme
+check "depois do rm volta a faltar" ok plugin_missing
+check "plugin index rm" ok "$BIN" plugin index rm acme
+# O exemplo que o docs/plugins.md manda copiar, assinado pela ferramenta dele e
+# contra o manifesto que o guia mostra: é o caminho de quem escreve um plugin.
+AUT="$OUT/plugin-author"
+rm -rf "$AUT" && cp -r "$REPO/examples/plugin" "$AUT"
+awk '/^```yaml/{p=1;next} /^```/{p=0} p' "$REPO/docs/plugins.md" > "$AUT/shelf.yaml"
+check "o release.py do exemplo assina e publica" ok bash -c "cd '$AUT' && openssl ecparam -genkey -name prime256v1 -noout -out k && ./release.py k"
+check "o índice que ele escreve é aceite" ok "$BIN" plugin index add library "$AUT/dist/index.json" --key "$AUT/dist/publisher.pem"
+check "e o plugin dele instala-se pelo nome" ok "$BIN" plugin install library
+check "o manifesto do guia é válido" ok "$BIN" stack validate -f "$AUT/shelf.yaml"
+# Uma versão nova ao lado da antiga: cada manifesto contra o esquema da sua.
+python3 - "$AUT/plugin.json" <<'PYV2'
+import copy, json, sys
+doc = json.load(open(sys.argv[1]))
+v2 = copy.deepcopy(doc["kinds"][0])
+v2["apiVersion"] = "library.example/v2"
+v2["schema"]["properties"]["floor"] = {"type": "integer"}
+v2["schema"]["required"].append("floor")
+doc["kinds"].insert(0, v2)
+doc["version"] = "1.1.0"
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+PYV2
+sed 's#example/v1#example/v2#; s/room: study/room: study\n  floor: 2/' "$AUT/shelf.yaml" > "$AUT/shelf2.yaml"
+check "um Kind em duas versões publica-se e instala-se" ok bash -c "cd '$AUT' && ./release.py k && '$BIN' plugin install library"
+check "o manifesto da versão antiga continua válido" ok "$BIN" stack validate -f "$AUT/shelf.yaml"
+check "e o da nova também" ok "$BIN" stack validate -f "$AUT/shelf2.yaml"
+check "um campo só da nova é desconhecido na antiga" ok bash -c "sed 's#example/v2#example/v1#' '$AUT/shelf2.yaml' > '$AUT/x.yaml'; '$BIN' stack validate -f '$AUT/x.yaml' 2>&1 | grep -F 'spec.floor: unknown field' >/dev/null"
+check "explain mostra a versão pedida" ok bash -c "'$BIN' explain Bookshelf | grep -F 'floor' >/dev/null && ! '$BIN' explain Bookshelf --api-version library.example/v1 | grep -F 'floor' >/dev/null"
+sed -i 's/"minItems": 1/"minItems": 2, "maxItems": 1/' "$AUT/plugin.json"
+check "um esquema que nada satisfaz é recusado ao autor" ok bash -c "'$BIN' plugin install '$AUT/plugin.json' --allow-unsigned 2>&1 | grep -F 'accepts nothing' >/dev/null"
+"$BIN" plugin rm library >/dev/null 2>&1; "$BIN" plugin index rm library >/dev/null 2>&1
 
 section "cancelamento: um terminal em modo raw não é nosso para deixar partido"
 ########################################

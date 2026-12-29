@@ -3907,8 +3907,11 @@ fn handle_control(line: &str) -> String {
         // silently a no-op. An OLD holder answers `err:` to both of these, and
         // the caller reports that rather than pretending the peer is gone.
         ["vxlan-peer-del", dev, dst] => do_vxlan_peer_del(dev, dst),
+        // The verb only: a tunnel's line carries the node's private key, and this
+        // text reaches the caller's terminal and its log.
         _ => Err(Error::InvalidControlCommand(format!(
-            "invalid control command: {line:?}"
+            "invalid control command: {:?}",
+            line.split_whitespace().next().unwrap_or_default()
         ))),
     };
     match res {
@@ -9237,6 +9240,21 @@ fn attach_lan(id: &str, plan: &crate::lan::LanPlan) -> Result<(String, String)> 
     Ok((netns, ip))
 }
 
+/// [`crate::netops::ensure_uplink`] for a workload that already took its ref and
+/// its lease: after the ref, so that no other workload's exit takes the holder
+/// and the uplink with it, and giving both back when it fails.
+fn ensure_uplink_or_undo(
+    id: &str,
+    net: &str,
+    prefix: &str,
+    previous_lease: Option<String>,
+) -> Result<()> {
+    crate::netops::ensure_uplink(net).inspect_err(|_| {
+        release(id);
+        restore_lease(prefix, id, previous_lease);
+    })
+}
+
 pub fn attach_container(id: &str, net: &str, namespace: &str) -> Result<(String, String)> {
     // macvlan/ipvlan is a WHOLLY different realization — a sub-interface
     // enslaved to a physical NIC and moved into the container's netns — that
@@ -9263,6 +9281,7 @@ pub fn attach_container(id: &str, net: &str, namespace: &str) -> Result<(String,
         restore_lease(&prefix, id, previous_lease);
         return Err(e);
     }
+    ensure_uplink_or_undo(id, net, &prefix, previous_lease.clone())?;
     let netns = netns_name(id);
     // `namespace_isolation_key`, NOT `sanitize` — the latter's 12-char cap is
     // for netns/interface names (IFNAMSIZ), and truncating a logical
@@ -9425,6 +9444,7 @@ pub fn attach_container_on_ip(
         restore_lease(&prefix, id, previous_lease);
         return Err(e);
     }
+    ensure_uplink_or_undo(id, net, &prefix, previous_lease.clone())?;
     let netns = netns_name(id);
     // See the sibling `attach_container` for why this must be
     // `namespace_isolation_key` and not `sanitize` (the isolation-set hash,
@@ -9468,6 +9488,8 @@ pub fn attach_extra_container(
         default_route: gateway,
         ..
     } = resolve_net(net)?;
+    // The primary attach already holds the infra, so nothing to undo.
+    crate::netops::ensure_uplink(net)?;
     let previous_lease = crate::ipam::lookup(&prefix, id);
     let ip = crate::ipam::allocate(&prefix, id)?; // unique lease on the additional network
     let ifname = format!("eth{idx}");
@@ -16706,6 +16728,16 @@ mod tests_restore_lease {
         let out = f();
         root.close();
         out
+    }
+
+    /// A client of another version sends a verb this holder does not know, and
+    /// `wg-up` carried the node's private key.
+    #[test]
+    fn an_unknown_control_line_is_not_echoed_back() {
+        let answer = super::handle_control("wg-up wgo000064 51820 c2VjcmV0LWtleQ== 10.99.0.1/24");
+        assert!(answer.contains("invalid control command"), "{answer}");
+        assert!(answer.contains("wg-up"), "{answer}");
+        assert!(!answer.contains("c2VjcmV0"), "{answer}");
     }
 
     /// A lease the failed attach CREATED is freed — the leak the reaper was

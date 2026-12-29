@@ -911,7 +911,7 @@ pub fn run(action: SchemaCmd) -> Result<()> {
 ///
 /// Resolves `$ref`s as it walks, so a nested type reads like the YAML the user
 /// is going to write rather than like the JSON Schema it comes from.
-pub fn explain(path: &str, json: bool) -> Result<()> {
+pub fn explain(path: &str, api_version: Option<&str>, json: bool) -> Result<()> {
     // A numbered code (ADR-0043) never parses as a Kind — no Kind is four digits —,
     // so one verb answers both «what is this field» and «what is this code».
     if let Some(number) = delonix_model::codes::parse(path) {
@@ -940,6 +940,43 @@ pub fn explain(path: &str, json: bool) -> Result<()> {
     // and still have no typed schema — `Storage` is rewritten into `Volume`),
     // and «no such resource kind» would read as a defect in the manifest when
     // it is a property of the Kind.
+    let versions = super::plugin::find_kind(&super::util::state_root(), kind)?;
+    let of_kind = |p: &super::plugin::Provided| p.kind.api_version.clone();
+    let known: Vec<String> = versions.iter().map(of_kind).collect();
+    if let Some(wanted) = api_version.filter(|v| !known.iter().any(|k| k == v)) {
+        return Err(Error::Invalid(if known.is_empty() {
+            super::po::t("--api-version chooses among the versions of a Kind a plugin adds").into()
+        } else {
+            super::po::tf(
+                "no installed plugin has {kind} in '{version}' — there is: {known}",
+                &[
+                    ("kind", kind),
+                    ("version", wanted),
+                    ("known", &known.join(", ")),
+                ],
+            )
+        }));
+    }
+    let chosen = versions
+        .into_iter()
+        .find(|p| api_version.is_none_or(|v| p.kind.api_version == v));
+    if let Some(p) = chosen {
+        let mut d = super::output::Describe::new();
+        d.field(
+            super::po::t("Plugin"),
+            format!("{} {}", p.plugin, p.version),
+        );
+        d.field("apiVersion", &p.kind.api_version);
+        let others: Vec<String> = known
+            .into_iter()
+            .filter(|v| *v != p.kind.api_version)
+            .collect();
+        if !others.is_empty() {
+            d.field(super::po::t("Also in"), others.join(", "));
+        }
+        d.print();
+        return explain_at(p.kind.schema, &serde_json::json!({}), &p.kind.kind, rest);
+    }
     let asked = super::resource::resolve_kind(kind)
         .map(|f| f.kind)
         .unwrap_or(kind);
@@ -950,10 +987,21 @@ pub fn explain(path: &str, json: bool) -> Result<()> {
     let doc = manifest_schema(Some(canon))?;
     let defs = doc.get("$defs").cloned().unwrap_or(serde_json::json!({}));
     // The spec sits inside the `if/then` branch built above.
-    let mut node = doc["allOf"][0]["then"]["properties"]["spec"].clone();
-    let mut trail = vec![(*canon).to_string(), "spec".to_string()];
+    let node = doc["allOf"][0]["then"]["properties"]["spec"].clone();
+    explain_at(node, &defs, canon, rest)
+}
+
+/// Walks `rest` (`containers.image`) down from the schema of a Kind's `spec`,
+/// and prints what is there.
+fn explain_at(
+    mut node: serde_json::Value,
+    defs: &serde_json::Value,
+    kind: &str,
+    rest: Option<&str>,
+) -> Result<()> {
+    let mut trail = vec![kind.to_string(), "spec".to_string()];
     // `spec` itself is usually a `$ref` into `$defs`.
-    node = deref(node, &defs);
+    node = deref(node, defs);
     // `spec.containers.image` — a list segment steps THROUGH the item type, the
     // way the user thinks about it, rather than making them type `items`.
     let segs: Vec<&str> = rest
@@ -966,18 +1014,18 @@ pub fn explain(path: &str, json: bool) -> Result<()> {
             .cloned()
             .ok_or_else(|| Error::Invalid(format!("no field '{seg}' in {}", trail.join("."))))?;
         trail.push((*seg).to_string());
-        node = deref(next, &defs);
+        node = deref(next, defs);
         // Step THROUGH a list only when there is more path to walk — the user
         // thinks `containers.image`, not `containers.items.image`. Doing it on
         // the LAST segment reported a list's ITEM type as the field's own type:
         // `explain Container.ports` answered `string` for an `array<string>`.
         if i + 1 < segs.len() {
             if let Some(items) = node.get("items").cloned() {
-                node = deref(items, &defs);
+                node = deref(items, defs);
             }
         }
     }
-    print_node(&trail.join("."), &node, &defs);
+    print_node(&trail.join("."), &node, defs);
     Ok(())
 }
 
@@ -1173,8 +1221,8 @@ mod tests {
             e.contains("kind: Volume"),
             "without the directed alternative: {e}"
         );
-        assert!(explain("Storage", false).is_err());
-        assert!(explain("Container.naoexiste", false).is_err());
+        assert!(explain("Storage", None, false).is_err());
+        assert!(explain("Container.naoexiste", None, false).is_err());
     }
 
     /// The inverse of the test above, and the one that was missing: that one
@@ -1609,15 +1657,15 @@ mod tests {
         );
         // And the shape the `anyOf` REALLY describes — two spellings of a
         // `kind: Container` spec — is still walked through.
-        assert!(explain("Container.ports", false).is_ok());
+        assert!(explain("Container.ports", None, false).is_ok());
     }
 
     /// Walking into a list steps THROUGH the item type: the user thinks
     /// `containers.image`, not `containers.items.image`.
     #[test]
     fn explain_walks_a_list_without_requiring_items() {
-        assert!(explain("Pod.containers", false).is_ok());
-        assert!(explain("Pod.containers.image", false).is_ok());
+        assert!(explain("Pod.containers", None, false).is_ok());
+        assert!(explain("Pod.containers.image", None, false).is_ok());
     }
 
     #[test]
@@ -2077,9 +2125,9 @@ mod tests {
     /// work, when `kind: Container` gained the Pod spelling.
     #[test]
     fn explain_walks_an_anyof_by_the_canonical_shape() {
-        assert!(explain("Container", false).is_ok());
-        assert!(explain("Container.ports", false).is_ok());
-        assert!(explain("Container.image", false).is_ok());
+        assert!(explain("Container", None, false).is_ok());
+        assert!(explain("Container.ports", None, false).is_ok());
+        assert!(explain("Container.image", None, false).is_ok());
     }
 
     /// Walking into a list only makes sense when there is more path to walk.
