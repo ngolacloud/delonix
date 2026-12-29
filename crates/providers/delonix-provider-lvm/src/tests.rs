@@ -91,7 +91,7 @@ fn pool(e: &Entry) -> PoolRef<'_> {
 
 fn fs_req(size: u64) -> VolumeRequest {
     VolumeRequest {
-        name: "db".into(),
+        volume: VolumeId::new(None, "db"),
         shape: VolumeShape::Filesystem,
         size_bytes: size,
     }
@@ -416,7 +416,9 @@ fn release_unmounts_then_removes_and_only_its_own_volume() {
         .on(&["umount"], 0, "", "")
         .on(&["lvremove"], 0, "", "");
     let e = entry();
-    s.driver.release(&pool(&e), "db", &owner()).unwrap();
+    s.driver
+        .release(&pool(&e), &VolumeId::new(None, "db"), &owner())
+        .unwrap();
     let calls: Vec<String> = s.run.calls().iter().map(|c| c[0].clone()).collect();
     let um = calls.iter().position(|c| c == "umount").unwrap();
     let rm = calls.iter().position(|c| c == "lvremove").unwrap();
@@ -428,14 +430,19 @@ fn release_unmounts_then_removes_and_only_its_own_volume() {
     let theirs = stamp_tags("fast", "db", &Owner::of(me() + 1, "/r")).unwrap();
     s.run
         .on(&lvs("vg0/dlx-db"), 0, &lv_row("dlx-db", &theirs), "");
-    let err = s.driver.release(&pool(&e), "db", &owner()).unwrap_err();
+    let err = s
+        .driver
+        .release(&pool(&e), &VolumeId::new(None, "db"), &owner())
+        .unwrap_err();
     assert_eq!(err.number(), 5201);
     assert!(s.run.calls_of("lvremove").is_empty());
 
     // Already gone: fine.
     let s = setup();
     s.run.on(&lvs("vg0/dlx-db"), 5, "", MISSING_LV);
-    s.driver.release(&pool(&e), "db", &owner()).unwrap();
+    s.driver
+        .release(&pool(&e), &VolumeId::new(None, "db"), &owner())
+        .unwrap();
 }
 
 #[test]
@@ -447,7 +454,10 @@ fn a_busy_mount_stops_the_release_before_the_volume_goes() {
         .on(&["findmnt"], 0, "", "")
         .on(&["umount"], 32, "", "umount: /x: target is busy.");
     let e = entry();
-    assert!(s.driver.release(&pool(&e), "db", &owner()).is_err());
+    assert!(s
+        .driver
+        .release(&pool(&e), &VolumeId::new(None, "db"), &owner())
+        .is_err());
     assert!(s.run.calls_of("lvremove").is_empty());
 }
 
@@ -456,7 +466,7 @@ fn names_lvm_reserves_and_block_volumes_are_refused_by_name() {
     let s = setup();
     let e = entry();
     let mut r = fs_req(1);
-    r.name = "x_tdata".into();
+    r.volume = VolumeId::new(None, "x_tdata");
     assert_eq!(
         s.driver
             .allocate(&pool(&e), &r, &owner())
@@ -464,7 +474,7 @@ fn names_lvm_reserves_and_block_volumes_are_refused_by_name() {
             .number(),
         1217
     );
-    r.name = "db".into();
+    r.volume = VolumeId::new(None, "db");
     r.shape = VolumeShape::Block;
     let err = s.driver.allocate(&pool(&e), &r, &owner()).unwrap_err();
     assert!(err.to_string().contains("P5"), "{err}");
@@ -647,4 +657,83 @@ fn the_guarded_destroy_refuses_a_thin_pool_with_a_volume() {
     assert_eq!(err.number(), 5201);
     assert!(s.run.calls_of("lvremove").is_empty());
     assert!(s.run.calls_of("vgremove").is_empty());
+}
+
+#[test]
+fn a_namespaced_volume_is_its_own_lv_and_only_its_stamp_opens_it() {
+    let id = VolumeId::new(Some("team-a"), "db");
+    let lv = lv_name(&id.object());
+    let target = format!("vg0/{lv}");
+    let ask = VolumeRequest {
+        volume: id.clone(),
+        ..fs_req(1 << 30)
+    };
+    let e = entry();
+    for (volume, ours) in [
+        ("team-a/db".to_string(), true),
+        ("team-b/db".into(), false),
+        (id.object(), false),
+        ("db".into(), false),
+    ] {
+        let s = setup();
+        let tags = stamp_tags("fast", &volume, &owner()).unwrap();
+        s.run
+            .on(&lvs(&target), 0, &lv_row(&lv, &tags), "")
+            .on(&["blkid"], 0, "TYPE=ext4\n", "")
+            .on(&["findmnt"], 0, "/x\n", "")
+            .on(&["umount"], 0, "", "")
+            .on(&["lvremove"], 0, "", "");
+        let made = s.driver.allocate(&pool(&e), &ask, &owner());
+        // The scripted `umount` takes nothing away.
+        let _ = std::fs::remove_dir(s.root.join("fast").join(id.object()).join("_data"));
+        let gone = s.driver.release(&pool(&e), &id, &owner());
+        if ours {
+            assert!(made.unwrap().adopted);
+            gone.unwrap();
+        } else {
+            assert_eq!(made.unwrap_err().number(), 5201, "{volume}");
+            assert_eq!(gone.unwrap_err().number(), 5201, "{volume}");
+            assert!(s.run.calls_of("lvremove").is_empty());
+        }
+    }
+    // Made new, its tags say which volume it is.
+    let s = setup();
+    s.run
+        .on(&lvs(&target), 5, "", MISSING_LV)
+        .on(&lvs("vg0/dlx"), 0, &thin_row("0", "0"), "")
+        .on(&["lvcreate"], 0, "", "")
+        .on(&["mkfs.ext4"], 0, "", "")
+        .on(&["findmnt"], 1, "", "")
+        .on(&["mount"], 0, "", "");
+    assert!(
+        !s.driver
+            .allocate(&pool(&e), &ask, &owner())
+            .unwrap()
+            .adopted
+    );
+    let create = &s.run.calls_of("lvcreate")[0];
+    assert!(create.contains(&lv), "{create:?}");
+    assert!(
+        create.contains(&"delonix.io_volume=team-a/db".to_string()),
+        "{create:?}"
+    );
+}
+
+/// Copied from LVM 2.03.31 (Debian 13), where stderr is empty.
+#[test]
+fn a_missing_volume_said_in_the_reports_log_is_missing() {
+    let said = |message: &str| Output {
+        code: Some(5),
+        stdout: format!(
+            r#"  {{ "report": [ {{ "lv": [ ] }} ] , "log": [
+            {{"log_seq_num":"1", "log_type":"error", "log_message":"{message}", "log_ret_code":"0"}},
+            {{"log_seq_num":"2", "log_type":"status", "log_message":"failure", "log_ret_code":"5"}} ] }}"#
+        ),
+        stderr: "\n".into(),
+    };
+    let missing = classify(&said(r#"Failed to find logical volume \"vg/dlx-db\""#));
+    assert!(matches!(missing, Answer::Missing(w) if w.contains("dlx-db")));
+    // Any other failure still decides nothing, and says what LVM said.
+    let other = classify(&said("Can't lock vg"));
+    assert!(matches!(other, Answer::Undetermined(w) if w.contains("Can't lock vg")));
 }

@@ -89,9 +89,6 @@ a namespace that does not exist created its directory.
 
 ## Left open
 
-- **Ceilings on the contract.** A VM created through the node API has none, so growing it always
-  needs a restart; only one created by the CLI or a manifest with ceilings grows live. Additive
-  fields `vcpus_max` and `memory_max_bytes` would close it.
 - Networks and data disks in the same RPC.
 - Whether the CLI should take the lock of D6.
 
@@ -102,3 +99,19 @@ a namespace that does not exist created its directory.
 - **Restart whenever needed and report it.** Rejected: the caller learns of the downtime afterwards.
 - **An optimistic etag check with no lock.** Rejected: the engine's verbs write the whole record at the
   end, so two that both passed the check still lose one write.
+
+## Addendum (2026-12-28): the ceilings are on the contract
+
+Approved by the owner. `VirtualMachineSpec` gains `vcpus_max` and `memory_max_bytes`, additive, and
+0 means no headroom.
+
+- **Create** takes them. One below the size the VM boots with is `INVALID_ARGUMENT`. One above it makes
+  live growth a requirement, so a provider without it refuses the create by name.
+- **Update** serves `spec.vcpus_max` and `spec.memory_max_bytes`, where 0 removes the ceiling. A ceiling
+  is fixed at boot (ADR-0068 D3), so on a running VM this needs `allow_restart`. A failed restart
+  takes it back with the rest.
+- **Get** reports them. A VM created before this has none, and one update gives it some.
+
+Run on libvirt under emulation, as in «Measured»: a VM created over the socket with `vcpus_max: 3` took
+its second vCPU in the same QEMU, and a memory ceiling given with one restart is in the domain's
+`<maxMemory>`. Not run with KVM, nor with a guest that boots.

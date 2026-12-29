@@ -2522,6 +2522,13 @@ components:
                         type: string
                 user_data:
                     type: string
+                    description: |-
+                        Run by the guest at its first boot only: text of at most 64 KiB, in a form cloud-init
+                         knows by its first line ("#cloud-config", "#!/bin/sh"). It is added to what the engine
+                         writes, and its top-level keys replace the engine's. The node keeps it in memory only and
+                         no read returns it, but the guest keeps a copy on its own disk.
+                user:
+                    type: string
         delonix.node.v1.Condition:
             type: object
             properties:
@@ -3764,9 +3771,10 @@ components:
                     type: string
                     description: |-
                         Required; an empty mask is INVALID_ARGUMENT. Paths are relative to `VirtualMachine`:
-                         "spec.vcpus", "spec.memory_bytes" (rounded up to a MiB) and "spec.disk_bytes" (rounded
-                         up to a GiB; it only grows). Another field of the spec is UNIMPLEMENTED by name. A
-                         value the VM already has is not a change.
+                         "spec.vcpus", "spec.memory_bytes" (rounded up to a MiB), "spec.disk_bytes" (rounded
+                         up to a GiB; it only grows), and the ceilings "spec.vcpus_max" and
+                         "spec.memory_max_bytes", where 0 removes the ceiling. Another field of the spec is
+                         UNIMPLEMENTED by name. A value the VM already has is not a change.
                     format: field-mask
                 etag:
                     type: string
@@ -3822,6 +3830,16 @@ components:
                 restart:
                     type: integer
                     format: enum
+                vcpus_max:
+                    type: integer
+                    description: |-
+                        How far vCPUs and memory can grow while the VM runs (ADR-0068). 0 = no further than what
+                         it boots with. Fixed at boot, so changing one on a running VM needs a restart. Below the
+                         size the VM boots with it is INVALID_ARGUMENT, and a provider that adds nothing live
+                         refuses it by name. It reserves nothing on the host.
+                    format: int32
+                memory_max_bytes:
+                    type: string
         delonix.node.v1.VirtualMachineStats:
             type: object
             properties:

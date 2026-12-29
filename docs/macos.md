@@ -24,6 +24,18 @@ The consequence, stated plainly so nothing surprises you later:
 | Disk | ~3 GiB for the cached base image, plus whatever you give the guest |
 | Guest kernel | 6.5+, with 16 KiB pages (Debian 13 / 6.12 — see below) |
 
+## Install
+
+```bash
+curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash
+```
+
+It installs one signed file, `/usr/local/bin/delonix`, and asks for your password to
+write there. `… | bash -s -- --user` installs it in `~/.local/bin` instead, without
+root. It verifies the release's signature first and refuses an Intel Mac.
+`--uninstall` removes the client and keeps the guests; delete those before it with
+`delonix machine rm`. From a source checkout, `make build && make install` does the same.
+
 Check the host before anything else. It changes nothing:
 
 ```bash
@@ -119,7 +131,8 @@ Code=2` naming the entitlement; with an **ad-hoc** signature carrying it, the
 same configuration validates and the machine starts.
 
 So an **ad-hoc signature is enough** — no Apple Developer account, no
-provisioning profile, no notarisation. `make install` signs the binary for you.
+provisioning profile, no notarisation. The published client is already
+signed, and `make install` signs the one you build.
 
 What `make install` does here, since it differs from Linux: it installs exactly
 two binaries — `delonix` (the client, under the name you type) and

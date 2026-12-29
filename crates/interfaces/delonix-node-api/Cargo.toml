@@ -37,6 +37,7 @@ hyper = { workspace = true, features = ["server", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["tokio", "server", "http1", "http2"] }
 tower = { workspace = true, features = ["util"] }
 libc = { workspace = true }
+sha2 = { workspace = true }
 tracing = { workspace = true }
 # The TCP transport's mutual TLS (ADR-0096): a TCP listener is wrapped in a
 # rustls `ServerConfig` with require-and-verify client auth. The provider is

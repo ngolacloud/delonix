@@ -63,12 +63,14 @@ DEFAULT_REPO = "ngolacloud/delonix"
 
 # Assets that ride in SHA256SUMS but are NOT build-provenance subjects: the
 # signed manifest cannot attest itself, its own signature, the installer scripts,
-# or the editor extension (built in a separate repo). Everything else named
+# or the editor extension (no compiled code). Everything else named
 # `delonix-*` is a subject the release workflow fed to attest-build-provenance.
 NOT_PROVENANCE_SUBJECTS = {
     SUMS_NAME,
     SIG_NAME,
     "install.sh",
+    "install.ps1",
+    "install-dev.sh",
     "install-vscode.sh",
     "delonix-vscode",
 }

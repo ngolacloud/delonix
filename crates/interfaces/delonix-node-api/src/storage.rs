@@ -13,7 +13,9 @@ use std::sync::Arc;
 use delonix_pool_helper as helper;
 use delonix_storage::allowlist::{self, Allowlist, Entry};
 use delonix_storage::ownership::Owner;
-use delonix_storage::pool::{Allocation, PoolRef, StoragePoolDriver, VolumeRequest, VolumeShape};
+use delonix_storage::pool::{
+    Allocation, PoolRef, StoragePoolDriver, VolumeId, VolumeRequest, VolumeShape,
+};
 use delonix_storage::registry;
 use tonic::Status;
 
@@ -339,7 +341,7 @@ pub fn check_provision(
 pub fn provision_allocate(
     ceph: &dyn CephStorage,
     root: &Path,
-    name: &str,
+    volume: VolumeId,
     size_bytes: u64,
     prov: &ProvisionRequest,
 ) -> delonix_model::Result<Allocation> {
@@ -349,7 +351,7 @@ pub fn provision_allocate(
         entry: &entry,
     };
     let req = VolumeRequest {
-        name: name.to_string(),
+        volume,
         shape,
         size_bytes,
     };
@@ -364,7 +366,7 @@ pub fn provision_release(
     ceph: &dyn CephStorage,
     root: &Path,
     pool: &str,
-    volume: &str,
+    volume: &VolumeId,
 ) -> delonix_model::Result<()> {
     let prov = ProvisionRequest {
         provider: pool.to_string(),

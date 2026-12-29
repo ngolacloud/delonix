@@ -9,9 +9,13 @@ file is the categorized summary.
 
 ---
 
+## [Unreleased]
+
+---
+
 ## [0.3.0] - 2026-12-27 — one `delonix` command on Linux, macOS and Windows
 
-A **minor** cut from `develop`. It breaks fourteen contracts, each listed below
+A **minor** cut from `develop`. It breaks sixteen contracts, each listed below
 with its migration, and adds the macOS and Windows clients. The prose notes,
 with what was **not** measured, are in
 [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md).
@@ -118,7 +122,36 @@ with what was **not** measured, are in
   --update`), or list the images you accept in
   `DELONIX_SCAN_ACCEPT_UNCOVERED`.
 
+- **Through the node API, a container or pod outside `default` mounts only the volumes of its own
+  namespace** (ADR-0155 D5). `CreateContainer` and `CreatePod` answer `NOT_FOUND` to any other name;
+  before, they took it from `default` or created it there. The CLI is unchanged. **Migrating:** create
+  the volume in the workload's namespace (`CreateVolume`, or `delonix volume create --namespace`).
+
+- **A name in `default` no longer stops another namespace from using its own** (ADR-0155 D4). With the
+  same volume name in both, a workload mounts its namespace's one; it was refused with DX-1208.
+
 ### Added
+
+- **`cloud_init.user_data` and `cloud_init.user` in `CreateVirtualMachine`** (ADR-0157): what the guest
+  runs at its first boot, and the account of its keys. The node keeps the data in memory only, never on
+  disk; the guest keeps a copy on its own disk. A node with no `tmpfs` on `/dev/shm` refuses it (`DX-6516`).
+
+- **`vcpus_max` and `memory_max_bytes` in the node API (ADR-0152).** A VM created through the contract
+  can declare how far it grows while it runs, and `UpdateVirtualMachine` can change that across a
+  restart. Until now such a VM restarted for every growth.
+
+- **Volumes of a namespace** (ADR-0155): `CreateVolume` in any namespace, local or in a storage pool,
+  `delonix volume create --namespace`, and `delonix volume snapshot … --namespace`. Two namespaces can
+  have a volume with the same name.
+- `delonix system snapshot create --volumes` carries their data. Such an archive has format 2, which an
+  older engine refuses before restoring anything; every other archive stays at format 1.
+
+- **The macOS and Windows clients are published and installable.** A release now
+  carries `delonix-aarch64-macos`, `delonix-x86_64-windows.exe` and
+  `delonix-aarch64-windows.exe` inside the signed `SHA256SUMS`. `install.sh`
+  installs the first on a Mac, and the new `install.ps1` installs the others.
+  Until now a release had Linux binaries only, and a client had to be built from
+  source.
 
 - **`GetVirtualMachineStats` in the node API** (ADR-0156): CPU, memory, network and disk of a VM, as
   counters since it started. A value nobody measured is absent and named in `unmeasured`. A libvirt VM
@@ -268,6 +301,18 @@ with what was **not** measured, are in
   `/dev/null` no longer ships in rpm images.
 
 ### Fixed
+
+- A volume namespace that is not a valid name is refused (DX-1222), and asking for one that does not
+  exist no longer creates its directory.
+- The warning of `delonix backup create` about volumes it leaves out named a command that does not
+  exist.
+- **A Ceph storage pool can be declared.** The allowlist asked every `ceph-rbd` and `cephfs` pool for
+  LVM's `vg` and `thinPool`, so none was accepted. They take `cephPool`, `cephFs`, `cephUser` and
+  `cephConf`, and those are refused on other drivers.
+- **A volume in an LVM pool is created again with LVM 2.03.31** (Debian 13), which says «not found» in
+  its JSON report and not on stderr. The engine read that as a failure and created nothing.
+- A name taken in a `dir` or `btrfs` pool is refused naming the volume that holds it; it always blamed
+  another engine state root.
 
 - **The node API reaches a VM outside `default`.** `CreateVirtualMachine` put it in its namespace,
   and get, start, stop, pause, resume, snapshots and delete then answered `NOT_FOUND`; a create with

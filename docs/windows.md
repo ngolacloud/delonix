@@ -19,6 +19,28 @@ other distributions are not touched.
 - A WSL kernel of 6.5 or newer, which the engine's overlay mount needs (ADR-0037).
   `wsl --update` brings the current one.
 
+## Install
+
+In PowerShell, without an administrator:
+
+```powershell
+irm https://github.com/ngolacloud/delonix/releases/latest/download/install.ps1 | iex
+```
+
+It verifies the release's signature, installs `delonix.exe` in
+`%LOCALAPPDATA%\Programs\delonix` and adds that directory to your PATH. To pass an
+option, run the script as a block:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/ngolacloud/delonix/releases/latest/download/install.ps1))) -Uninstall
+```
+
+`-Version v0.3.0` installs a named release. `-Uninstall` removes the client and keeps the
+guests; `delonix machine rm` deletes those, and has to run before it.
+
+`delonix.exe` carries no Authenticode signature. The installer checks the release's own
+one; a copy downloaded with a browser instead may be stopped by SmartScreen.
+
 Check the host first. It changes nothing:
 
 ```bash

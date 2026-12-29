@@ -890,6 +890,7 @@ flowchart TB
   delonix_storage_helper --> delonix_storage
   delonix_storage_helper --> delonix_volume
   delonix_vm --> delonix_compute
+  delonix_vm --> delonix_host
   delonix_vm --> delonix_model
   delonix_vm --> delonix_node
   delonix_vm --> delonix_provider_cloud_hypervisor

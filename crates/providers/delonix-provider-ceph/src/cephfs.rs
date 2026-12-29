@@ -19,12 +19,12 @@ use delonix_storage::exec::Run;
 use delonix_storage::mounts::{self, mountpoint};
 use delonix_storage::ownership::Owner;
 use delonix_storage::pool::{
-    valid_volume_name, Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege,
-    StoragePoolDriver, VolumeRequest, VolumeShape,
+    Allocation, PoolOp, PoolProbe, PoolRef, PoolUsage, Privilege, StoragePoolDriver, VolumeId,
+    VolumeRequest, VolumeShape,
 };
 use delonix_storage::{Error, Result};
 
-use crate::ceph::{self, Answer, CephCtx, META_OWNER, META_POOL};
+use crate::ceph::{self, Answer, CephCtx, MetaStamp, META_OWNER, META_POOL, META_VOLUME};
 
 /// The driver's id in the allowlist.
 pub const ID: &str = "cephfs";
@@ -61,7 +61,7 @@ impl CephFsDriver {
 
     /// The owner stamp on a subvolume, if it exists. `Ok(None)` is «no such
     /// subvolume».
-    fn stamp_of(&self, ctx: &CephCtx, fs: &str, name: &str) -> Result<Option<Option<String>>> {
+    fn stamp_of(&self, ctx: &CephCtx, fs: &str, name: &str) -> Result<Option<MetaStamp>> {
         match self.ceph(
             ctx,
             &["fs", "subvolume", "info", fs, name, "--format", "json"],
@@ -84,17 +84,9 @@ impl CephFsDriver {
                 "json",
             ],
         ) {
-            Answer::Ok(out) => {
-                let map: serde_json::Map<String, serde_json::Value> =
-                    serde_json::from_str(out.stdout.trim()).unwrap_or_default();
-                Ok(Some(
-                    map.get(META_OWNER)
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
-                ))
-            }
+            Answer::Ok(out) => Ok(Some(MetaStamp::parse(&out.stdout))),
             // The subvolume is there but carries no metadata yet.
-            Answer::Missing(_) => Ok(Some(None)),
+            Answer::Missing(_) => Ok(Some(MetaStamp::default())),
             Answer::Unavailable(m) => Err(Error::PoolUnavailable(m)),
             Answer::Undetermined(m) => Err(Error::PoolUndetermined(m)),
         }
@@ -170,16 +162,6 @@ fn is_mounted(path: &std::path::Path) -> bool {
 /// `CEPH_SUPER_MAGIC` from the kernel (`include/uapi/linux/magic.h`).
 const CEPH_SUPER_MAGIC: i64 = 0x00c3_6400;
 
-fn check_volume(volume: &str) -> Result<()> {
-    if valid_volume_name(volume) {
-        Ok(())
-    } else {
-        Err(Error::InvalidPoolRequest(format!(
-            "'{volume}' is not a volume name a pool can hold"
-        )))
-    }
-}
-
 impl StoragePoolDriver for CephFsDriver {
     fn id(&self) -> &'static str {
         ID
@@ -234,7 +216,8 @@ impl StoragePoolDriver for CephFsDriver {
                 pool.name
             )));
         }
-        check_volume(&req.name)?;
+        req.volume.check()?;
+        let (id, object) = (req.volume.to_string(), req.volume.object());
         let fs = Self::fs_name(pool)?;
         let ctx = Self::ctx(pool);
         let (uid, _) = owner.parts().ok_or_else(|| {
@@ -242,19 +225,19 @@ impl StoragePoolDriver for CephFsDriver {
         })?;
 
         // Already there? Adopt only on this owner's stamp.
-        if let Some(stamp) = self.stamp_of(&ctx, fs, &req.name)? {
-            if stamp.as_deref() != Some(owner.id()) {
+        if let Some(stamp) = self.stamp_of(&ctx, fs, &object)? {
+            if !stamp.is_for(&req.volume, owner) {
                 return Err(Error::PoolConflict(format!(
-                    "CephFS subvolume '{}' exists in '{fs}' and carries no stamp of this engine \
-                     — it is never adopted by its name; pick another volume name",
-                    req.name
+                    "CephFS subvolume '{object}' exists in '{fs}' and carries no stamp of this \
+                     engine for volume '{id}' — it is never adopted by its name; pick another \
+                     volume name"
                 )));
             }
-            let subpath = self.getpath(&ctx, fs, &req.name)?;
-            let path = self.mount_and_ready(&ctx, pool, fs, &req.name, &subpath, uid)?;
+            let subpath = self.getpath(&ctx, fs, &object)?;
+            let path = self.mount_and_ready(&ctx, pool, fs, &object, &subpath, uid)?;
             return Ok(Allocation {
                 pool: pool.name.to_string(),
-                volume: req.name.clone(),
+                volume: id,
                 shape: VolumeShape::Filesystem,
                 path,
                 adopted: true,
@@ -264,7 +247,7 @@ impl StoragePoolDriver for CephFsDriver {
         // Make it. A size caps the subvolume with a quota; a `cephPool` places
         // its data on a named pool.
         let size = req.size_bytes.to_string();
-        let mut parts = vec!["fs", "subvolume", "create", fs, req.name.as_str()];
+        let mut parts = vec!["fs", "subvolume", "create", fs, object.as_str()];
         if req.size_bytes > 0 {
             parts.push("--size");
             parts.push(&size);
@@ -278,59 +261,61 @@ impl StoragePoolDriver for CephFsDriver {
             Answer::Unavailable(m) => return Err(Error::PoolUnavailable(m)),
             Answer::Missing(m) | Answer::Undetermined(m) => return Err(Error::PoolUndetermined(m)),
         }
-        let _ = self.ceph(
-            &ctx,
-            &[
-                "fs",
-                "subvolume",
-                "metadata",
-                "set",
-                fs,
-                &req.name,
-                META_POOL,
-                pool.name,
-            ],
-        );
-        match self.ceph(
-            &ctx,
-            &[
-                "fs",
-                "subvolume",
-                "metadata",
-                "set",
-                fs,
-                &req.name,
-                META_OWNER,
-                owner.id(),
-            ],
-        ) {
+        let set = |key: &str, value: &str| {
+            self.ceph(
+                &ctx,
+                &[
+                    "fs",
+                    "subvolume",
+                    "metadata",
+                    "set",
+                    fs,
+                    &object,
+                    key,
+                    value,
+                ],
+            )
+        };
+        let _ = set(META_POOL, pool.name);
+        // Which volume it is goes before the owner, and has to be there: without
+        // it the subvolume would read as a volume of the root.
+        let stamped = match req.volume.namespace() {
+            Some(_) => set(META_VOLUME, &id),
+            None => Answer::Ok(Default::default()),
+        };
+        let stamped = match stamped {
+            Answer::Ok(_) => set(META_OWNER, owner.id()),
+            failed => failed,
+        };
+        match stamped {
             Answer::Ok(_) => {}
             other => {
-                let _ = self.ceph(&ctx, &["fs", "subvolume", "rm", fs, &req.name]);
+                let _ = self.ceph(&ctx, &["fs", "subvolume", "rm", fs, &object]);
                 return Err(Error::PoolUndetermined(format!(
-                    "created subvolume '{}' but could not stamp it ({other:?}); it was removed",
-                    req.name
+                    "created subvolume '{object}' but could not stamp it ({other:?}); it was \
+                     removed"
                 )));
             }
         }
-        let subpath = self.getpath(&ctx, fs, &req.name)?;
-        let path = self.mount_and_ready(&ctx, pool, fs, &req.name, &subpath, uid)?;
+        let subpath = self.getpath(&ctx, fs, &object)?;
+        let path = self.mount_and_ready(&ctx, pool, fs, &object, &subpath, uid)?;
         Ok(Allocation {
             pool: pool.name.to_string(),
-            volume: req.name.clone(),
+            volume: id,
             shape: VolumeShape::Filesystem,
             path,
             adopted: false,
         })
     }
 
-    fn release(&self, pool: &PoolRef, volume: &str, owner: &Owner) -> Result<()> {
-        check_volume(volume)?;
+    fn release(&self, pool: &PoolRef, volume: &VolumeId, owner: &Owner) -> Result<()> {
+        volume.check()?;
+        let object = volume.object();
         let fs = Self::fs_name(pool)?;
         let ctx = Self::ctx(pool);
-        match self.stamp_of(&ctx, fs, volume)? {
+        match self.stamp_of(&ctx, fs, &object)? {
             None => return Ok(()),
-            Some(stamp) if stamp.as_deref() != Some(owner.id()) => {
+            Some(stamp) if !stamp.is_for(volume, owner) => {
                 return Err(Error::PoolConflict(format!(
                     "CephFS subvolume '{volume}' carries no stamp of this engine — it is not \
                      released by its name"
@@ -339,14 +324,14 @@ impl StoragePoolDriver for CephFsDriver {
             Some(_) => {}
         }
         // Unmount the fixed mountpoint if it is still mounted.
-        let mnt = mountpoint(&self.mount_root, pool.name, volume);
+        let mnt = mountpoint(&self.mount_root, pool.name, &object);
         if is_mounted(&mnt) {
             let _ = ceph::run(
                 &*self.run,
                 &["umount".to_string(), mnt.display().to_string()],
             );
         }
-        match self.ceph(&ctx, &["fs", "subvolume", "rm", fs, volume]) {
+        match self.ceph(&ctx, &["fs", "subvolume", "rm", fs, &object]) {
             Answer::Ok(_) | Answer::Missing(_) => Ok(()),
             Answer::Unavailable(m) => Err(Error::PoolUnavailable(m)),
             Answer::Undetermined(m) => Err(Error::PoolUndetermined(m)),
@@ -397,6 +382,8 @@ pub fn list_subvolumes(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
     use delonix_storage::allowlist::Entry;
     use delonix_storage::exec::testing::Script;
@@ -450,7 +437,7 @@ mod tests {
             entry: &entry,
         };
         let req = VolumeRequest {
-            name: "db".into(),
+            volume: VolumeId::new(None, "db"),
             shape: VolumeShape::Block,
             size_bytes: 1 << 30,
         };
@@ -503,7 +490,7 @@ mod tests {
             entry: &entry,
         };
         let req = VolumeRequest {
-            name: "db".into(),
+            volume: VolumeId::new(None, "db"),
             shape: VolumeShape::Filesystem,
             size_bytes: 0,
         };
@@ -528,6 +515,103 @@ mod tests {
             name: "shared",
             entry: &entry,
         };
-        assert!(d.release(&pool, "db", &owner()).is_ok());
+        assert!(d
+            .release(&pool, &VolumeId::new(None, "db"), &owner())
+            .is_ok());
+    }
+
+    #[test]
+    fn only_the_stamp_of_the_same_volume_opens_a_namespaced_subvolume() {
+        let id = VolumeId::new(Some("team-a"), "db");
+        let me = owner();
+        let entry = pool_entry();
+        let pool = PoolRef {
+            name: "p",
+            entry: &entry,
+        };
+        let ask = |volume: &VolumeId| VolumeRequest {
+            volume: volume.clone(),
+            shape: VolumeShape::Filesystem,
+            size_bytes: 1 << 20,
+        };
+        let stamp = |volume: Option<&str>| {
+            let mut m = serde_json::json!({ "delonix.io/owner": me.id() });
+            if let Some(v) = volume {
+                m["delonix.io/volume"] = v.into();
+            }
+            m.to_string()
+        };
+        let refused = |found: Option<&str>, asked: &VolumeId| {
+            let script = Arc::new(Script::new());
+            script.on(&["ceph"], 0, &stamp(found), "");
+            let d = CephFsDriver::new(script.clone(), "/tmp/m".into());
+            assert!(
+                matches!(
+                    d.allocate(&pool, &ask(asked), &me),
+                    Err(Error::PoolConflict(_))
+                ),
+                "{found:?} opened {asked}"
+            );
+            assert!(
+                matches!(d.release(&pool, asked, &me), Err(Error::PoolConflict(_))),
+                "{found:?} released {asked}"
+            );
+            let touched = |c: &Vec<String>| c.iter().any(|a| a == "rm" || a == "create");
+            assert!(!script.calls().iter().any(touched));
+        };
+        // No volume in the stamp is a volume of the root.
+        refused(None, &id);
+        refused(Some("team-b/db"), &id);
+        refused(Some("team-a/db"), &VolumeId::new(None, &id.object()));
+
+        let script = Arc::new(Script::new());
+        script.on(&["ceph"], 0, &stamp(Some("team-a/db")), "");
+        let d = CephFsDriver::new(script.clone(), "/tmp/m".into());
+        d.release(&pool, &id, &me).unwrap();
+        let rm = script
+            .calls()
+            .into_iter()
+            .find(|c| c.iter().any(|a| a == "rm"))
+            .unwrap();
+        assert!(rm.last().unwrap().ends_with(&id.object()), "{rm:?}");
+    }
+
+    #[test]
+    fn a_new_namespaced_subvolume_that_cannot_be_named_in_its_stamp_is_removed() {
+        let entry = pool_entry();
+        let pool = PoolRef {
+            name: "p",
+            entry: &entry,
+        };
+        let id = VolumeId::new(Some("team-a"), "db");
+        struct Fails(Mutex<Vec<Vec<String>>>);
+        impl Run for Fails {
+            fn run(&self, argv: &[String]) -> std::io::Result<delonix_storage::exec::Output> {
+                self.0.lock().unwrap().push(argv.to_vec());
+                let has = |w: &str| argv.iter().any(|a| a == w);
+                let ok = has("create") || has("rm") || (has("set") && !has(META_VOLUME));
+                Ok(delonix_storage::exec::Output {
+                    code: Some(if ok { 0 } else { 2 }),
+                    stdout: String::new(),
+                    stderr: if ok {
+                        ""
+                    } else {
+                        "ENOENT: No such file or directory"
+                    }
+                    .into(),
+                })
+            }
+        }
+        let script = Arc::new(Fails(Mutex::default()));
+        let d = CephFsDriver::new(script.clone(), "/tmp/m".into());
+        let ask = VolumeRequest {
+            volume: id.clone(),
+            shape: VolumeShape::Filesystem,
+            size_bytes: 1 << 20,
+        };
+        assert!(d.allocate(&pool, &ask, &owner()).is_err());
+        let calls = script.0.lock().unwrap();
+        assert!(calls.last().unwrap().iter().any(|a| a == "rm"), "{calls:?}");
+        assert!(!calls.iter().any(|c| c.iter().any(|a| a == META_OWNER)));
     }
 }

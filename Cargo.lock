@@ -1545,6 +1545,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_norway",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -1584,7 +1585,9 @@ dependencies = [
 name = "delonix-vm"
 version = "0.3.0"
 dependencies = [
+ "base64 0.22.1",
  "delonix-compute",
+ "delonix-host",
  "delonix-model",
  "delonix-node",
  "delonix-provider-cloud-hypervisor",

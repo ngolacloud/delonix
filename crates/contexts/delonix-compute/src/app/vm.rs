@@ -311,6 +311,22 @@ where
         // same string the caller wrote — this engine does not get to reinterpret a
         // name that means something on the far node.
         let own_storage = backend.manages_own_storage();
+        if cfg.user_data.is_some() {
+            if own_storage {
+                return Err(Error::UnsupportedByBackend(format!(
+                    "the '{}' backend does not take user-data: only a local backend gives a guest \
+                     more than a hostname, a user and SSH keys",
+                    backend.id()
+                )));
+            }
+            if cfg.seed.is_some() || cfg.cloud_init == Some(false) {
+                return Err(Error::InvalidCloudInitChange(format!(
+                    "VM '{}' cannot take user-data: it has a seed of its own, or its image does \
+                     not run cloud-init",
+                    cfg.name
+                )));
+            }
+        }
 
         // A VM on a network nobody declared is refused here, before the
         // overlay — the first thing that leaves something on disk. Measured
@@ -377,6 +393,7 @@ where
             if !own_storage {
                 let _ = std::fs::remove_file(overlay);
             }
+            forget_memory_seeds(&seed_dir);
             if seed_dir_is_ours {
                 let _ = std::fs::remove_dir_all(&seed_dir);
             }
@@ -409,20 +426,25 @@ where
         // An explicit `seed` always wins: someone who built their own is not asking
         // us to guess. An appliance (`cloud_init: Some(false)`) gets nothing — an
         // ISO nobody reads, on a drive that changes the guest's device list.
+        //
+        // A seed kept in memory was for the first boot, and this is another one.
+        let spent = |seed: &String| memory_seed(Path::new(seed)).is_some();
         let realized;
-        let cfg = if cfg.seed.is_none() && cfg.cloud_init != Some(false) && !own_storage {
-            let iso = self
-                .seed
-                .seed(self.root, cfg)
-                .inspect_err(|_| undo(&overlay))?;
-            realized = VmConfig {
-                seed: Some(iso.to_string_lossy().into_owned()),
-                ..cfg.clone()
+        let cfg =
+            if cfg.seed.as_ref().is_none_or(spent) && cfg.cloud_init != Some(false) && !own_storage
+            {
+                let iso = self
+                    .seed
+                    .seed(self.root, cfg)
+                    .inspect_err(|_| undo(&overlay))?;
+                realized = VmConfig {
+                    seed: Some(iso.to_string_lossy().into_owned()),
+                    ..cfg.clone()
+                };
+                &realized
+            } else {
+                cfg
             };
-            &realized
-        } else {
-            cfg
-        };
 
         // An EXISTING, stopped VM gets a chance to be resumed before anything is
         // created. Both local backends answer `None` here (their `boot` is already
@@ -787,11 +809,24 @@ where
         vm.started_unix = None;
         vm.suspended_unix = None;
         st.set(&name, &vm).map_err(Error::from)?;
+        self.settle_seed(&vm);
         // AFTER the save: the vmm is confirmed gone and the record already says
         // so correctly either way — an `Err` from here is a diagnosis on top of a
         // stop that already happened, never a reason to leave the record lying
         // about a dead vmm being `Running`. See `VmBackend::disk_health`.
         Ok(backend.disk_health(&vmdir, &vm)?)
+    }
+    /// Puts an ordinary seed in the place of one that was kept in memory, once
+    /// nothing reads it (ADR-0157 D4). Best effort: the next boot does the same.
+    fn settle_seed(&self, vm: &Vm) {
+        let Some(seed) = vm.boot.seed.as_deref().map(Path::new) else {
+            return;
+        };
+        if forget_memory_seed(seed) {
+            if let Err(e) = self.seed.seed(self.root, &self.restart_config(vm)) {
+                tracing::warn!(vm = %vm.name, "the cloud-init seed will be rebuilt at the next boot: {e}");
+            }
+        }
     }
     /// Loads a VM record, mapping the shared `NotFound` to the VM-specific
     /// `VmNotFound` ("no such VM: …") — same idiom as `stop`/`status`.
@@ -890,6 +925,12 @@ where
         let cfg = self.restart_config(ex);
         // It needs its RAM back, and the host may have lent it since.
         admission_check(&cfg)?;
+        // The guest slept through a reboot of the node, and its seed was in memory.
+        // It has read it; the hypervisor only needs a file to open.
+        let lost = |seed: &str| memory_seed(Path::new(seed)).is_some_and(|dir| !dir.exists());
+        if cfg.seed.as_deref().is_some_and(lost) {
+            self.seed.seed(self.root, &cfg)?;
+        }
         let boot = backend.wake(&self.vmdir(), ex, &cfg)?;
         let mut vm = ex.clone();
         vm.pid = boot.pid;
@@ -1918,13 +1959,47 @@ fn above_ceiling(name: &str, what: &str, target: &str, ceiling: &str, flag: &str
 /// no `..`. Same spirit as the `valid_*` of the `cluster` audit.
 /// What `generate_seed_iso` writes into a VM's seed directory, plus the
 /// preserved snapshot metadata kept beside it. Nothing else belongs there.
-const SEED_DIR_ENTRIES: [&str; 5] = [
+const SEED_DIR_ENTRIES: [&str; 6] = [
     "user-data",
     "meta-data",
     "network-config",
     "seed.iso",
+    "seed.img",
     "snapshots",
 ];
+
+/// How the directory of a seed kept in memory is called (ADR-0157 D3). The seed
+/// beside the VM's disk is then a link into it.
+pub const MEMORY_SEED_PREFIX: &str = "delonix-seed-";
+
+/// The directory in memory that the seed `path` links to, there or not.
+fn memory_seed(path: &Path) -> Option<PathBuf> {
+    let target = std::fs::read_link(path).ok()?;
+    let dir = target.parent()?;
+    let ours = dir.file_name()?.to_str()?.starts_with(MEMORY_SEED_PREFIX);
+    (dir.is_absolute() && ours).then(|| dir.to_path_buf())
+}
+
+/// Frees the memory behind the seed `path`. `false` when it is not kept there.
+/// The link stays: it is how the next boot knows to build another.
+fn forget_memory_seed(path: &Path) -> bool {
+    let Some(dir) = memory_seed(path) else {
+        return false;
+    };
+    match std::fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!("user-data left in memory at {}: {e}", dir.display());
+        }
+        _ => {}
+    }
+    true
+}
+
+fn forget_memory_seeds(seed_dir: &Path) {
+    for name in ["seed.iso", "seed.img"] {
+        forget_memory_seed(&seed_dir.join(name));
+    }
+}
 
 /// Removes a VM's seed directory (`<vmdir>/<name>/`) and returns the bytes it
 /// freed.
@@ -1936,6 +2011,7 @@ const SEED_DIR_ENTRIES: [&str; 5] = [
 /// (2026-12-02 production review, H18). So the directory is removed whole only
 /// when it holds nothing but seed entries; otherwise only those entries go.
 pub fn remove_seed_dir(dir: &Path) -> u64 {
+    forget_memory_seeds(dir);
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -2014,7 +2090,7 @@ fn valid_hostname(h: &str) -> bool {
 }
 /// Whether `u` is a login name cloud-init can create: a lowercase letter or
 /// '_' first, then lowercase letters, digits, '_' or '-', at most 32. Pure.
-fn valid_login(u: &str) -> bool {
+pub fn valid_login(u: &str) -> bool {
     let mut b = u.bytes();
     matches!(b.next(), Some(c) if c.is_ascii_lowercase() || c == b'_')
         && u.len() <= 32
@@ -2111,6 +2187,8 @@ pub fn boot_spec_of(cfg: &VmConfig) -> VmBootSpec {
         // Consumed at the FIRST create (the firewall it closes lives on the node and
         // outlives a restart; the record keeps the annotation until released).
         policy_hold: _,
+        // For the first boot only, and never written down (ADR-0157).
+        user_data: _,
         // Everything below used to exist only for the duration of `vm create`.
         kernel,
         initrd,
@@ -2311,6 +2389,7 @@ pub fn config_from(vm: &Vm) -> VmConfig {
         hostname: b.hostname.clone(),
         ci_user: b.ci_user.clone(),
         ssh_keys: b.ssh_keys.clone(),
+        user_data: None,
         cloud_init: b.cloud_init,
         hugepages: b.hugepages,
         cpu_affinity: b.cpu_affinity.clone(),
@@ -2929,6 +3008,17 @@ mod tests {
             }
             let dir = root.join("vms").join(&cfg.name);
             std::fs::create_dir_all(&dir).unwrap();
+            let link = dir.join("seed.iso");
+            if link.is_symlink() {
+                std::fs::remove_file(&link).unwrap();
+            }
+            if let Some(data) = &cfg.user_data {
+                let memory = root.join(format!("{MEMORY_SEED_PREFIX}{}", cfg.name));
+                std::fs::create_dir_all(&memory).unwrap();
+                std::fs::write(memory.join("seed.iso"), data.as_str()).unwrap();
+                std::os::unix::fs::symlink(memory.join("seed.iso"), &link).unwrap();
+                return Ok(link);
+            }
             std::fs::write(dir.join("user-data"), b"#cloud-config\n").unwrap();
             if self.0.fail_seed {
                 return Err(delonix_model::Error::Invalid("cloud-localds failed".into()));
@@ -3384,6 +3474,95 @@ mod tests {
         );
         assert!(!vms.join("web.pid").exists());
         assert!(!vms.join("web.sock").exists());
+    }
+
+    /// ADR-0157 D3 and D4: the client's data is in memory until the VM stops, and
+    /// an ordinary seed takes its place.
+    #[test]
+    fn user_data_lives_in_memory_and_only_for_the_first_boot() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen {
+            writes_files: true,
+            ..Default::default()
+        });
+        let e = engine(dir.path(), seen.clone());
+        let with_data = |name: &str| VmConfig {
+            user_data: Some(crate::vm_backend::UserData::new("#!hunter2".into()).unwrap()),
+            ..cfg(name)
+        };
+        let memory = |name: &str| dir.path().join(format!("{MEMORY_SEED_PREFIX}{name}"));
+        let seed = dir.path().join("vms/web/seed.iso");
+        let ordinary = || !seed.is_symlink() && std::fs::read(&seed).unwrap() == b"iso";
+
+        let vm = e.create(&with_data("web")).unwrap();
+        assert_eq!(std::fs::read(&seed).unwrap(), b"#!hunter2");
+        let record = serde_json::to_string(&vm).unwrap();
+        assert!(!record.contains("hunter2"), "{record}");
+
+        e.stop("web").unwrap();
+        assert!(!memory("web").exists() && ordinary());
+        e.start("web").unwrap();
+        assert!(ordinary());
+
+        // A VMM that died was never stopped: the next start does it.
+        e.remove_force("web").unwrap();
+        e.create(&with_data("web")).unwrap();
+        *seen.running.borrow_mut() = false;
+        e.start("web").unwrap();
+        assert!(ordinary());
+
+        // `rm` frees it, and so does a boot that failed.
+        e.remove_force("web").unwrap();
+        e.create(&with_data("web")).unwrap();
+        e.remove_force("web").unwrap();
+        assert!(!memory("web").exists());
+        let failing = Rc::new(Seen {
+            writes_files: true,
+            fail_boot: true,
+            ..Default::default()
+        });
+        engine(dir.path(), failing)
+            .create(&with_data("bad"))
+            .unwrap_err();
+        assert!(!memory("bad").exists());
+    }
+
+    #[test]
+    fn user_data_is_refused_where_nothing_would_run_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = Some(crate::vm_backend::UserData::new("#!x".into()).unwrap());
+        let e = engine(dir.path(), Rc::new(Seen::default()));
+        for c in [
+            VmConfig {
+                cloud_init: Some(false),
+                ..cfg("web")
+            },
+            VmConfig {
+                seed: Some("/mine.iso".into()),
+                ..cfg("web")
+            },
+        ] {
+            let c = VmConfig {
+                user_data: data.clone(),
+                ..c
+            };
+            assert!(matches!(
+                e.create(&c),
+                Err(Error::InvalidCloudInitChange(_))
+            ));
+        }
+        let own_storage = Rc::new(Seen {
+            own_storage: true,
+            ..Default::default()
+        });
+        let c = VmConfig {
+            user_data: data,
+            ..cfg("web")
+        };
+        assert!(matches!(
+            engine(dir.path(), own_storage).create(&c),
+            Err(Error::UnsupportedByBackend(_))
+        ));
     }
 
     /// A seed that fails after it wrote its directory takes the overlay built a

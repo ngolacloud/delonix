@@ -69,7 +69,7 @@ mod tests {
         fn allocate(&self, _: &PoolRef, _: &VolumeRequest, _: &Owner) -> Result<Allocation> {
             Err(Error::PoolUnavailable("fake".into()))
         }
-        fn release(&self, _: &PoolRef, _: &str, _: &Owner) -> Result<()> {
+        fn release(&self, _: &PoolRef, _: &crate::pool::VolumeId, _: &Owner) -> Result<()> {
             Ok(())
         }
         fn usage(&self, _: &PoolRef) -> PoolUsage {

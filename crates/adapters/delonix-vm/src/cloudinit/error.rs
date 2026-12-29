@@ -28,6 +28,10 @@ pub enum Error {
     #[error("{0}")]
     ToolMissing(String),
 
+    /// No memory filesystem to keep the client's user-data in (ADR-0157).
+    #[error("{0}")]
+    NoMemory(String),
+
     /// `cloud-localds` could not even be spawned (not an ENOENT — that is
     /// [`Error::ToolMissing`]).
     #[error("{0}")]
@@ -62,6 +66,7 @@ impl Error {
             Error::InvalidName(_) => 1507,
             Error::UserDataCopyFailed(_) => 1516,
             Error::ToolMissing(_) => 6504,
+            Error::NoMemory(_) => 6516,
             Error::ToolSpawnFailed(_) => 9508,
             Error::ToolExitFailed(_) => 9509,
             Error::Engine(e) => e.number(),
@@ -73,7 +78,7 @@ impl From<Error> for Dx {
     fn from(e: Error) -> Self {
         let number = e.number();
         let class = match e {
-            Error::ToolMissing(text) => Dx::Unavailable(text),
+            Error::ToolMissing(text) | Error::NoMemory(text) => Dx::Unavailable(text),
             Error::ToolSpawnFailed(text) | Error::ToolExitFailed(text) => Dx::Runtime {
                 context: "cloud-localds",
                 message: text,
@@ -94,6 +99,7 @@ mod tests {
             Error::InvalidName("invalid VM name: \"../x\"".into()),
             Error::UserDataCopyFailed("could not copy user-data '/x': not found".into()),
             Error::ToolMissing("cloud-localds not found — install it".into()),
+            Error::NoMemory("no tmpfs".into()),
             Error::ToolSpawnFailed("running cloud-localds: Permission denied".into()),
             Error::ToolExitFailed("cloud-localds failed (exit Some(1))".into()),
             Error::Engine(delonix_model::Error::Conflict("x".into())),

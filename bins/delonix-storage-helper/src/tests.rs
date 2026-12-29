@@ -9,7 +9,7 @@ use delonix_pool_helper::Request;
 use delonix_storage::allowlist::Entry;
 use delonix_storage::ownership::Owner;
 use delonix_storage::pool::{
-    Allocation, PoolOp, PoolProbe, PoolUsage, Privilege, VolumeRequest, VolumeShape,
+    Allocation, PoolOp, PoolProbe, PoolUsage, Privilege, VolumeId, VolumeRequest, VolumeShape,
 };
 
 use super::*;
@@ -40,13 +40,13 @@ impl StoragePoolDriver for Fake {
         self.0.lock().unwrap().push(owner.id().to_string());
         Ok(Allocation {
             pool: pool.name.into(),
-            volume: req.name.clone(),
+            volume: req.volume.to_string(),
             shape: req.shape,
             path: "/var/lib/delonix-storage/mounts/fast/db/_data".into(),
             adopted: false,
         })
     }
-    fn release(&self, _: &PoolRef, _: &str, _: &Owner) -> Result<()> {
+    fn release(&self, _: &PoolRef, _: &VolumeId, _: &Owner) -> Result<()> {
         Ok(())
     }
     fn usage(&self, _: &PoolRef) -> PoolUsage {

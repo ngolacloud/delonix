@@ -346,7 +346,11 @@ fn write_manifest(root: &Path, manifest: &str) -> Result<PathBuf, Status> {
 
 /// `CreatePod` — materialises a `kind: Pod` manifest (re-exec of `delonix pod
 /// create`). A terminal [`Operation`] through the ledger.
-pub fn create_in(root: &Path, req: &CreatePodRequest) -> Result<Operation, Status> {
+pub fn create_in(
+    root: &Path,
+    vols: &dyn crate::volume_store::VolumeStore,
+    req: &CreatePodRequest,
+) -> Result<Operation, Status> {
     // Everything the request itself gets wrong is refused before an operation
     // exists — the manifest render is where the validation lives.
     let manifest = render_manifest(req)?;
@@ -358,6 +362,11 @@ pub fn create_in(root: &Path, req: &CreatePodRequest) -> Result<Operation, Statu
     }
     // A cordoned node refuses a NEW create (ADR-0101 §3), after the idempotent replay.
     crate::node_meta::ensure_schedulable(root).map_err(|e| crate::network_ops::status_of(&e))?;
+    let mounts = req.spec.iter().flat_map(|s| &s.containers);
+    let mounts = mounts
+        .filter_map(|c| c.spec.as_ref())
+        .flat_map(|s| &s.mounts);
+    crate::volumes::check_mounts(vols, root, &req.namespace, mounts)?;
     let rec = match operations::begin(root, "create", &target, &req.request_id, &fp)? {
         Begun::Replay(found) => return Ok(operations::message(&found)),
         Begun::New(rec) => rec,
@@ -416,6 +425,9 @@ fn delete_work(root: &Path, name: &str, force: bool) -> delonix_model::Result<()
     Ok(())
 }
 
+/// What `delonix_volume::own_namespace_only` reads.
+const OWN_NAMESPACE_VOLUMES: &str = "DELONIX_OWN_NAMESPACE_VOLUMES";
+
 /// Re-exec `delonix <args>` in a fresh process (the fork-safe seam), capturing
 /// stderr for the failure message. Same contract as `image_ops::reexec`, but
 /// its error class is `Invalid` (a pod mutation is not registry I/O).
@@ -431,6 +443,8 @@ fn reexec(root: &Path, args: &[String], what: &str) -> delonix_model::Result<()>
         .env("DELONIX_ROOT", root)
         .env("DELONIX_INTERNAL", "1")
         .env("NO_COLOR", "1")
+        // ADR-0155 D5, in the process that resolves the mounts.
+        .env(OWN_NAMESPACE_VOLUMES, "1")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -617,5 +631,26 @@ mod tests {
         }];
         let err = render_manifest(&create_req("web", vec![no_source])).unwrap_err();
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    #[test]
+    fn a_pod_names_only_volumes_of_its_own_namespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let volumes = delonix_volume::VolumeStore::open(root).unwrap();
+        volumes.create("data").unwrap();
+        let mut side = member("side", "busybox:1.36");
+        side.spec.as_mut().unwrap().mounts = vec![crate::proto::v1::Mount {
+            source: Some(crate::proto::v1::mount::Source::Volume("data".into())),
+            target: "/data".into(),
+            ..Default::default()
+        }];
+        let mut r = create_req("web", vec![member("main", "busybox:1.36"), side]);
+        r.namespace = "team-a".into();
+        let err = create_in(root, &crate::volume_store::LocalVolumes, &r).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::NotFound, "{err}");
+        assert!(!root.join("operations").exists());
+        // The CLI it runs is told by the name the CLI reads.
+        assert_eq!(OWN_NAMESPACE_VOLUMES, delonix_volume::OWN_NAMESPACE_ENV);
     }
 }
