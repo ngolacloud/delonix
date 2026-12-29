@@ -1,0 +1,145 @@
+name: Release validation (live)
+
+# Runs the four suites of scripts/release-validate.sh, each on
+# its own runner, against the exact commit it is given. It publishes nothing. Run by
+# hand before a release: gh workflow run release-validate-live.yml -f commit=<sha>
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of the commit to validate
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  COMMIT: ${{ inputs.commit }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: '${{ env.COMMIT }}', fetch-depth: 0 }
+      - uses: ./.github/actions/protoc
+      - run: |
+          rustup toolchain install --no-self-update
+          cargo build --release --locked -p delonix-bin -p delonix-cri-bin -p delonix-mgmt-bin -p delonix-mcp-bin -p delonix-node-api-bin
+          ./target/release/delonix --version | head -2
+          tar -czf bins.tgz -C target/release delonix delonix-cri delonix-mgmt delonix-mcp delonix-node-api
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: bins, path: bins.tgz }
+
+  cargo-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: '${{ env.COMMIT }}', fetch-depth: 0 }
+      - uses: ./.github/actions/protoc
+      - run: |
+          set -o pipefail; git rev-parse HEAD
+          rustup toolchain install --no-self-update
+          CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --no-fail-fast 2>&1 | tee cargo-test.log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: cargo-test, path: cargo-test.log }
+
+  live:
+    needs: build
+    name: ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [e2e, chaos, critest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: '${{ env.COMMIT }}', fetch-depth: 0 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: bins }
+      - name: Host
+        run: |
+          mkdir -p target/release && tar -xzf bins.tgz -C target/release && rm bins.tgz
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq slirp4netns uidmap nftables iproute2 conntrack wireguard-tools socat tcpdump busybox-static minisign \
+            qemu-utils qemu-system-x86 ovmf libvirt-daemon-system libvirt-clients cloud-image-utils libguestfs-tools passt apparmor-utils
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo modprobe br_netfilter && sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
+          sudo chmod 666 /dev/kvm; sudo chmod 644 /boot/vmlinuz-*
+          sudo usermod -aG libvirt,kvm "$USER"; sudo systemctl start libvirtd
+          sudo curl -fsSL -o /usr/local/bin/cloud-hypervisor https://github.com/cloud-hypervisor/cloud-hypervisor/releases/latest/download/cloud-hypervisor-static
+          sudo chmod +x /usr/local/bin/cloud-hypervisor; sudo mkdir -p /usr/local/share/delonix
+          sudo curl -fsSL -o /usr/local/share/delonix/CLOUDHV.fd https://github.com/cloud-hypervisor/edk2/releases/latest/download/CLOUDHV.fd
+          sudo mkdir -p /etc/systemd/system/user@.service.d
+          printf '[Service]\nDelegate=cpu cpuset io memory pids\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf
+          sudo systemctl daemon-reload; sudo loginctl enable-linger "$USER"; sudo systemctl restart "user@$(id -u)"
+          cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers"
+          V=v1.36.0; P=v1.10.0; mkdir dl && cd dl
+          for f in critest crictl; do
+            curl -fsSLO https://github.com/kubernetes-sigs/cri-tools/releases/download/$V/$f-$V-linux-amd64.tar.gz
+            echo "$(curl -fsSL https://github.com/kubernetes-sigs/cri-tools/releases/download/$V/$f-$V-linux-amd64.tar.gz.sha256 | awk '{print $1}')  $f-$V-linux-amd64.tar.gz" | sha256sum -c
+            sudo tar -xzf $f-$V-linux-amd64.tar.gz -C /usr/local/bin
+          done
+          curl -fsSLO https://github.com/containernetworking/plugins/releases/download/$P/cni-plugins-linux-amd64-$P.tgz
+          curl -fsSL https://github.com/containernetworking/plugins/releases/download/$P/cni-plugins-linux-amd64-$P.tgz.sha256 | sha256sum -c
+          sudo mkdir -p /opt/cni/bin && sudo tar -xzf cni-plugins-linux-amd64-$P.tgz -C /opt/cni/bin
+          cd .. && rm -rf dl
+      - name: Guest image, libvirt network, hugepages and the previous release
+        if: matrix.suite == 'e2e'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          I=ubuntu-24.04-server-cloudimg-amd64.img; U=https://cloud-images.ubuntu.com/releases/noble/release
+          sudo mkdir -p /opt/dlx && sudo chown "$USER" /opt/dlx && cd /opt/dlx
+          curl -fsSLO "$U/$I"; curl -fsSL "$U/SHA256SUMS" | grep " \*$I\$" | sha256sum -c
+          sudo virsh -c qemu:///system net-info default || true
+          sudo virsh -c qemu:///system net-start default || true
+          printf '<network><name>ingress</name><forward mode="nat"/><bridge name="virbr99"/><ip address="192.168.199.1" netmask="255.255.255.0"><dhcp><range start="192.168.199.10" end="192.168.199.200"/></dhcp></ip></network>' > ingress.xml
+          sudo virsh -c qemu:///system net-define ingress.xml; sudo virsh -c qemu:///system net-start ingress
+          sudo sysctl -w vm.nr_hugepages=640; grep HugePages_Free /proc/meminfo
+          mkdir -p dlold old && cd dlold
+          gh release download v0.2.1 -R "$GITHUB_REPOSITORY" -p '*-x86_64-linux' -p 'SHA256SUMS*'
+          minisign -Vm SHA256SUMS -P "$(sed -n 's/^MINISIGN_PUBKEY="\(.*\)"/\1/p' "$GITHUB_WORKSPACE/scripts/install.sh")"
+          sha256sum -c --ignore-missing SHA256SUMS
+          for f in *-x86_64-linux; do install -m 755 "$f" "../old/${f%-x86_64-linux}"; done; ls -l ../old
+      - name: Suite
+        run: |
+          set -o pipefail; git rev-parse HEAD; ./target/release/delonix --version | head -1
+          cat > "$RUNNER_TEMP/suite.sh" <<'S'
+          set -o pipefail; cd "$1"; B=$PWD/target/release/delonix; export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          SC="systemd-run --user --scope -q -p Delegate=yes --"
+          bash scripts/lab_preflight.sh || true
+          source scripts/release_validate_wait.sh; wait_for_quiet "$2" 4.0 900 || exit 3
+          case $2 in
+            e2e) export OUT=/tmp/dlxe DELONIX_ROOT=/tmp/dlxe/root DELONIX_NET_RUNTIME_DIR=/tmp/dlxe-run; mkdir -p $OUT
+                 export E2E_CLOUDINIT_IMAGE=/opt/dlx/ubuntu-24.04-server-cloudimg-amd64.img DELONIX_UPGRADE_FROM=/opt/dlx/old
+                 "$B" vm image import "$E2E_CLOUDINIT_IMAGE" -t ubuntu-cloud:24.04 --distro ubuntu --release 24.04 || exit 4
+                 $SC bash scripts/e2e.sh "$B" ;;
+            chaos) $SC bash scripts/chaos.sh --bin "$B" --max-load 4.0 ;;
+            critest)
+              sudo mkdir -p /etc/cni/net.d
+              echo '{"cniVersion":"1.0.0","name":"delonixnet","plugins":[{"type":"bridge","bridge":"cni0","isGateway":true,"ipMasq":true,"hairpinMode":true,"ipam":{"type":"host-local","ranges":[[{"subnet":"10.88.0.0/16"}]],"routes":[{"dst":"0.0.0.0/0"}]}},{"type":"portmap","capabilities":{"portMappings":true}}]}' | sudo tee /etc/cni/net.d/10-delonix-bridge.conflist >/dev/null
+              sudo systemd-run --scope -q -p Delegate=yes -- env PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin NO_BUILD=1 PROFILE=release \
+                DELONIX_CNI=1 CNI_PATH=/opt/cni/bin DELONIX_CRI_SECCOMP_NIL=unconfined LOG=/tmp/critest-full.log bash scripts/critest.sh; a=$?
+              NO_BUILD=1 PROFILE=release bash scripts/critest-root-cni.sh; b=$?
+              echo "critest full rc=$a, root+cni rc=$b"; [ $a = 0 ] && [ $b = 0 ] ;;
+          esac
+          S
+          # A fresh login picks up the libvirt and kvm groups.
+          sudo -u "$USER" -H env PATH="$PATH" bash "$RUNNER_TEMP/suite.sh" "$PWD" "$SUITE" 2>&1 | tee "$SUITE.log"
+      - if: always()
+        run: sudo chmod -R a+r /tmp/critest-full.log* /tmp/dlxe/results.jsonl 2>/dev/null || true
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.suite }}
+          path: |
+            ${{ matrix.suite }}.log
+            /tmp/critest-full.log*
+            /tmp/dlxe/results.jsonl
