@@ -23245,14 +23245,14 @@ msgstr "Os índices onde se procura o nome de um plugin"
 msgid "Add an index, and the public key every plugin it lists must be signed with"
 msgstr "Acrescenta um índice, e a chave pública com que todos os plugins que lista têm de estar assinados"
 
-msgid "Add an index, and the public key every plugin it lists must be signed with.\n\nThe engine ships with no index: whose plugins to trust is this node's choice."
-msgstr "Acrescenta um índice, e a chave pública com que todos os plugins que lista têm de estar assinados.\n\nO motor não traz nenhum índice: em que plugins confiar é uma escolha deste nó."
+msgid "Add an index, and the public key every plugin it lists must be signed with.\n\nOnly `official`, the index of this project, is known without it."
+msgstr "Acrescenta um índice, e a chave pública com que todos os plugins que lista têm de estar assinados.\n\nSó o `official`, o índice deste projecto, é conhecido sem isto."
 
 msgid "What to call it here"
 msgstr "O nome que tem aqui"
 
-msgid "The path or `https://` address of the index file"
-msgstr "O caminho ou endereço `https://` do ficheiro do índice"
+msgid "The path or `https://` address of the index file, or `oci://<registry>/<path>`"
+msgstr "O caminho ou endereço `https://` do ficheiro do índice, ou `oci://<registo>/<caminho>`"
 
 msgid "Public key (PEM, ECDSA P-256) of whoever publishes the plugins"
 msgstr "Chave pública (PEM, ECDSA P-256) de quem publica os plugins"
@@ -23323,9 +23323,6 @@ msgstr "o índice de plugins em {location} não se pode usar: {why}"
 msgid "the document is not UTF-8 text"
 msgstr "o documento não é texto UTF-8"
 
-msgid "plugin index, so the name '{name}' leads nowhere — add the one of whoever publishes it: `delonix plugin index add <name> <location> --key <public-key.pem>`"
-msgstr "índice de plugins, por isso o nome '{name}' não leva a lado nenhum — acrescenta o de quem o publica: `delonix plugin index add <nome> <localização> --key <chave-pública.pem>`"
-
 msgid "plugin '{name}' in the index(es) {indexes}"
 msgstr "plugin '{name}' no(s) índice(s) {indexes}"
 
@@ -23371,8 +23368,8 @@ msgstr "plugin '{name}' removido"
 msgid "the address of an index has no `?` or `#`"
 msgstr "o endereço de um índice não tem `?` nem `#`"
 
-msgid "'{location}': an index is a local path or an https:// address"
-msgstr "'{location}': um índice é um caminho local ou um endereço https://"
+msgid "'{location}': an index is a local path, an https:// address, or oci://<registry>/<path>"
+msgstr "'{location}': um índice é um caminho local, um endereço https://, ou oci://<registo>/<caminho>"
 
 msgid "the plugin index '{name}' exists — `delonix plugin index rm {name}` first, to change its address or key"
 msgstr "o índice de plugins '{name}' existe — `delonix plugin index rm {name}` primeiro, para mudar o endereço ou a chave"
@@ -23436,3 +23433,63 @@ msgstr "nenhum plugin instalado tem {kind} em '{version}' — há: {known}"
 
 msgid "Also in"
 msgstr "Também em"
+
+msgid "Read a registry token from stdin, for this download only"
+msgstr "Lê um token do registo do stdin, só para esta transferência"
+
+msgid "Read a registry token from stdin, for this upload only"
+msgstr "Lê um token do registo do stdin, só para este envio"
+
+msgid "Publish a signed plugin document to an OCI registry"
+msgstr "Publica um documento de plugin assinado num registo OCI"
+
+msgid "Publish a signed plugin document to an OCI registry.\n\nThe signature is read from `<document>.sig` and checked before anything is sent. The engine never sees the private key. A version already there is never replaced by other content."
+msgstr "Publica um documento de plugin assinado num registo OCI.\n\nA assinatura é lida de `<documento>.sig` e verificada antes de se enviar seja o que for. O motor nunca vê a chave privada. Uma versão que já lá está nunca é trocada por outro conteúdo."
+
+msgid "The path of the plugin document"
+msgstr "O caminho do documento do plugin"
+
+msgid "Where the index is: `oci://<registry>/<path>`"
+msgstr "Onde está o índice: `oci://<registo>/<caminho>`"
+
+msgid "Public key (PEM) the document was signed with"
+msgstr "Chave pública (PEM) com que o documento foi assinado"
+
+msgid "stdin has no token"
+msgstr "o stdin não tem nenhum token"
+
+msgid "The registry does not show it without a login. Use your GitHub login (gh) for this download? [y/N]"
+msgstr "O registo não o mostra sem login. Usar o teu login do GitHub (gh) nesta transferência? [s/N]"
+
+msgid "if it is private, give a login that can read it: `gh auth token | delonix plugin install {plugin} --token-stdin`. The GitHub login needs the permission to read packages: `gh auth refresh -h github.com -s read:packages`"
+msgstr "se for privado, dá um login que o possa ler: `gh auth token | delonix plugin install {plugin} --token-stdin`. O login do GitHub precisa da permissão de ler pacotes: `gh auth refresh -h github.com -s read:packages`"
+
+msgid "'{location}': a plugin is published to oci://<registry>/<path>, with no tag"
+msgstr "'{location}': um plugin publica-se em oci://<registo>/<caminho>, sem tag"
+
+msgid "the document is not signed"
+msgstr "o documento não está assinado"
+
+msgid "{target} is already there"
+msgstr "{target} já lá está"
+
+msgid "{target} is there with other content — raise `version` in the document"
+msgstr "{target} já lá está com outro conteúdo — sobe `version` no documento"
+
+msgid "{target} published"
+msgstr "{target} publicado"
+
+msgid "the index 'official' is this project's own, and is always there"
+msgstr "o índice 'official' é o deste projecto, e está sempre lá"
+
+msgid "index '{name}' added: trusted key {key}"
+msgstr "índice '{name}' acrescentado: chave de confiança {key}"
+
+msgid "a private one, in a script: the token is used once and not stored"
+msgstr "um privado, num script: o token serve uma vez e não fica guardado"
+
+msgid "publish a document signed in acme-1.0.0.json.sig, with the GitHub login"
+msgstr "publica um documento assinado em acme-1.0.0.json.sig, com o login do GitHub"
+
+msgid "or a path in an OCI registry"
+msgstr "ou um caminho num registo OCI"

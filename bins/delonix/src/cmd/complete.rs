@@ -234,9 +234,14 @@ pub fn plugins() -> Vec<CompletionCandidate> {
     cands(super::plugin::installed_names(&state_root()))
 }
 
-/// Names of the plugin indexes.
+/// Names of the plugin indexes this node added.
 pub fn plugin_indexes() -> Vec<CompletionCandidate> {
     cands(super::plugin::index_names(&state_root()))
+}
+
+/// Every index a plugin can be installed from.
+pub fn plugin_sources() -> Vec<CompletionCandidate> {
+    cands(super::plugin::source_names(&state_root()))
 }
 
 /// Pods — derived from the `delonix.io/pod` label on their members, which is

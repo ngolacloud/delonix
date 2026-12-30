@@ -1197,14 +1197,16 @@ NUNCA são impressos por omissão (redigidos; <code>--reveal</code> é opt-in). 
 <code>delonix.io</code>. Com ele instalado, <code>stack validate</code>, <code>explain</code> e
 <code>api-resources</code> conhecem esses Kinds. Nada dele é executado, e <strong>nenhum comando os
 cria neste nó</strong>: <code>apply</code> e <code>plan</code> recusam o ficheiro inteiro antes de
-tocar em seja o que for. O motor não traz nenhum índice: <code>plugin index add</code> diz em quem
+tocar em seja o que for. O índice <code>official</code> é o deste projecto; <code>plugin index add</code> diz em quem mais
 este nó confia, com a chave pública com que esse publicador assina
 (<a href="../adr/0159-a-plugin-is-a-signed-document-that-teaches-the-engine-a-kind-and-runs-nothing.md">ADR-0159</a>).
 Para escrever o teu: <a href="../plugins.html">Escrever um plugin</a>.""",
         "subs": {
             "install": {"examples": [
                 ("Pelo nome, a partir de um índice de confiança", "delonix plugin install acme"),
+                ("Um privado, num script: o token serve uma vez e não fica guardado", "gh auth token | delonix plugin install acme --token-stdin"),
                 ("De um documento em disco, com a assinatura ao lado (.sig)", "delonix plugin install ./acme-1.0.0.json --key acme.pem")]},
+            "push": {"examples": [("Publicar num registo OCI, com o login do GitHub", "gh auth token | delonix plugin push acme-1.0.0.json oci://ghcr.io/acme/plugins --key acme.pem --token-stdin")]},
             "ls": {"examples": [("O que há, quem assinou, e porque é que algum é recusado", "delonix plugin ls")]},
             "rm": {"examples": [("Os seus Kinds voltam a ser desconhecidos", "delonix plugin rm acme")]},
             "index": {"examples": [
@@ -2271,7 +2273,7 @@ for SSH, and runs the SAME bootstrap — one command, from zero to a cluster run
 <code>delonix.io</code> group. With it installed, <code>stack validate</code>, <code>explain</code>
 and <code>api-resources</code> know those Kinds. Nothing of it is executed, and <strong>no command
 creates them on this node</strong>: <code>apply</code> and <code>plan</code> refuse the whole file
-before touching anything. The engine ships with no index: <code>plugin index add</code> says whom
+before touching anything. The <code>official</code> index is this project's; <code>plugin index add</code> says whom else
 this node trusts, with the public key that publisher signs with
 (<a href="../adr/0159-a-plugin-is-a-signed-document-that-teaches-the-engine-a-kind-and-runs-nothing.md">ADR-0159</a>).
 To write your own: <a href="../plugins.html">Writing a plugin</a>.""",
@@ -3568,8 +3570,10 @@ EXAMPLES_EN = {
     ],
     ("plugin", "install"): [
         "By name, from a trusted index",
+        "A private one, in a script: the token is used once and not stored",
         "From a document on disk, with its signature beside it (.sig)",
     ],
+    ("plugin", "push"): ["Publish to an OCI registry, with the GitHub login"],
     ("plugin", "ls"): ["What is there, who signed it, and why any of it is refused"],
     ("plugin", "rm"): ["Its Kinds are unknown again"],
     ("plugin", "index"): [

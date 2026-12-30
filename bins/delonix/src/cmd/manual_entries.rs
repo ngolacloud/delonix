@@ -2609,9 +2609,18 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("the highest version the indexes list", "delonix plugin install acme"),
             ("one version, also to go back to it", "delonix plugin install acme@1.0.0"),
+            ("a private one, in a script: the token is used once and not stored", "gh auth token | delonix plugin install acme --token-stdin"),
             ("a document on disk, with its signature in acme-1.0.0.json.sig", "delonix plugin install ./acme-1.0.0.json --key acme.pem"),
         ],
         see_also: &["plugin index add", "plugin ls", "plugin rm"],
+    },
+    Entry {
+        path: "plugin push",
+        group: "Lifecycle",
+        examples: &[
+            ("publish a document signed in acme-1.0.0.json.sig, with the GitHub login", "gh auth token | delonix plugin push acme-1.0.0.json oci://ghcr.io/acme/plugins --key acme.pem --token-stdin"),
+        ],
+        see_also: &["plugin install", "plugin index add", "image login"],
     },
     Entry {
         path: "plugin ls",
@@ -2643,6 +2652,7 @@ pub static ENTRIES: &[Entry] = &[
         group: "Lifecycle",
         examples: &[
             ("an index is a file: a path, or an https:// address", "delonix plugin index add acme https://plugins.acme.example/index.json --key acme.pem"),
+            ("or a path in an OCI registry", "delonix plugin index add acme oci://ghcr.io/acme/plugins --key acme.pem"),
         ],
         see_also: &["plugin index ls", "plugin install"],
     },
