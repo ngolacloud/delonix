@@ -168,6 +168,7 @@ fn the_node_contract_over_tcp_requires_a_trusted_client_certificate() {
         key_pem: server_key,
         client_ca_pem: node_ca.cert_pem.clone(),
         client_crl_pem: None,
+        files: None,
     };
     std::thread::spawn(move || {
         let _ = delonix_node_api::serve(
@@ -251,6 +252,7 @@ fn a_revoked_client_certificate_is_refused_while_a_live_one_is_served() {
         key_pem: server_key,
         client_ca_pem: node_ca.cert_pem.clone(),
         client_crl_pem: Some(crl),
+        files: None,
     };
     std::thread::spawn(move || {
         let _ = delonix_node_api::serve(
@@ -330,6 +332,7 @@ fn a_policy_authorizes_by_cert_identity_and_audits_the_denial() {
         key_pem: server_key,
         client_ca_pem: node_ca.cert_pem.clone(),
         client_crl_pem: None,
+        files: None,
     };
     std::thread::spawn(move || {
         let _ = delonix_node_api::serve(
@@ -384,4 +387,75 @@ fn a_policy_authorizes_by_cert_identity_and_audits_the_denial() {
         "an allowed read must not be audited: {audit:?}"
     );
     let _ = std::fs::remove_file(&audit_path);
+}
+
+/// #1706: with a stream open the server never goes idle, so a restart cannot be
+/// what applies a new CRL. The next connection reads the files; a set that does
+/// not load leaves the one in force.
+#[test]
+fn new_certificate_files_apply_to_the_next_connection_of_a_running_server() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let node_ca = generate_ca("delonix-node-ca");
+    let (server_cert, server_key) = issue_leaf(&node_ca, "node", &["127.0.0.1", "localhost"]);
+    let (a_cert, a_key) = issue_leaf_with_serial(&node_ca, "member-a", 0xA);
+    let (b_cert, b_key) = issue_leaf_with_serial(&node_ca, "member-b", 0xB);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
+    let files = delonix_node_api::TlsFiles {
+        cert: path("cert.pem"),
+        key: path("key.pem"),
+        client_ca: path("ca.pem"),
+        client_crl: Some(path("crl.pem")),
+    };
+    std::fs::write(&files.cert, &server_cert).unwrap();
+    std::fs::write(&files.key, &server_key).unwrap();
+    std::fs::write(&files.client_ca, &node_ca.cert_pem).unwrap();
+    let crl = files.client_crl.clone().unwrap();
+    std::fs::write(&crl, crl_pem(&node_ca, &[0xDEAD])).unwrap();
+
+    let (port, fd) = bound_tcp();
+    let tls = files.read().unwrap();
+    std::thread::spawn(move || {
+        let _ = delonix_node_api::serve(
+            delonix_node_api::Listen::Inherited(fd),
+            None,
+            Some(tls),
+            None,
+            common::backing(),
+            common::backing_store(),
+            common::backing_resolver(),
+            common::backing_net(),
+            common::backing_images(),
+            common::backing_providers(),
+            common::backing_linux(),
+            common::backing_volumes(),
+            common::backing_ceph(),
+        );
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let served = |cert: &str, key: &str| {
+        https_get_v1(port, Some((cert, key)), &node_ca.cert_pem)
+            .is_ok_and(|r| r.starts_with("HTTP/1.1 200"))
+    };
+    assert!(served(&a_cert, &a_key) && served(&b_cert, &b_key));
+
+    std::fs::write(&crl, crl_pem(&node_ca, &[0xDEAD, 0xB])).unwrap();
+    assert!(!served(&b_cert, &b_key), "a revoked client was served");
+    assert!(served(&a_cert, &a_key), "the other client was refused");
+
+    // Half-way through a renewal: the certificate is the new one, the key is not.
+    let (new_cert, new_key) = issue_leaf(&node_ca, "node", &["127.0.0.1", "localhost"]);
+    std::fs::write(&files.cert, &new_cert).unwrap();
+    assert!(served(&a_cert, &a_key), "the set in force stopped serving");
+    assert!(!served(&b_cert, &b_key), "the CRL in force was dropped");
+    std::fs::write(&files.key, &new_key).unwrap();
+    assert!(served(&a_cert, &a_key), "the renewed certificate");
+
+    std::fs::remove_file(&crl).unwrap();
+    assert!(
+        !served(&b_cert, &b_key),
+        "a missing CRL let a revoked client in"
+    );
 }

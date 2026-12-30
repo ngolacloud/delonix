@@ -391,6 +391,17 @@ pub fn mac_for(name: &str) -> String {
     )
 }
 
+/// The MAC of the primary NIC of the VM `id` (its `scoped_vm_name`) on
+/// `network`: the one its network leased, or the one its name gives
+/// ([`mac_for`]). What the backend stamps and what the seed matches.
+pub fn guest_mac(id: &str, network: &str) -> Result<String> {
+    let leased = match crate::vm_backend::names_a_declared_network(network) {
+        true => NETWORK.get().map(|n| n.guest_mac(id, network, false)),
+        false => None,
+    };
+    Ok(leased.transpose()?.flatten().unwrap_or_else(|| mac_for(id)))
+}
+
 /// The node's VM network, registered once per process by the composition root
 /// (it moved here with the registry in P4b.4c, so a provider crate reaches it).
 static NETWORK: std::sync::OnceLock<Box<dyn crate::ports::VmNetwork>> = std::sync::OnceLock::new();

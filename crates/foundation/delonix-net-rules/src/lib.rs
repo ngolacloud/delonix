@@ -301,12 +301,48 @@ pub fn vm_dhcp_pool(prefix: &str) -> Option<(u32, u32)> {
 /// container IPAM (which must know what it may NOT hand out). Two copies would
 /// diverge the day the pool changed, and the symptom would be a container on a
 /// VM's IP.
+///
+/// A MAC made by [`vm_mac_of_ip`] says its address outright; the rest are hashed.
 pub fn vm_dhcp_lease_ip(prefix: &str, mac: &str) -> Option<String> {
+    if let Some(ip) = ip_of_mac(mac).filter(|ip| valid_ip_in_subnet(prefix, ip)) {
+        return Some(ip);
+    }
     let (first, size) = vm_dhcp_pool(prefix)?;
     // The server hashes the MAC as it renders it off the wire: lowercase,
     // `:`-separated. Normalizing here (and not at each call site) is what stops
     // an upper-case MAC from a record producing a different, unused address.
     Some(Cidr::fmt_u32(first + fnv32(&mac.to_lowercase()) % size))
+}
+
+/// The first two bytes of a MAC that carries an address. `52` is locally
+/// administered and unicast; the MACs derived from a VM's name are `52:54:00`.
+const ADDRESS_MAC: &str = "52:55:";
+
+/// The MAC of a VM whose address was ALLOCATED (ADR-0154 D4): `52:55` and the
+/// four bytes of the address, so it is unique wherever the address is, and the
+/// DHCP server needs no table to answer it.
+pub fn vm_mac_of_ip(ip: &str) -> Option<String> {
+    let [a, b, c, d] = Cidr::parse_addr(ip)?.to_be_bytes();
+    Some(format!("{ADDRESS_MAC}{a:02x}:{b:02x}:{c:02x}:{d:02x}"))
+}
+
+/// The address a [`vm_mac_of_ip`] MAC carries; `None` for any other.
+pub fn ip_of_mac(mac: &str) -> Option<String> {
+    let mac = mac.to_ascii_lowercase();
+    let mut out = [0u8; 4];
+    let mut bytes = mac.strip_prefix(ADDRESS_MAC)?.split(':');
+    for o in &mut out {
+        let b = bytes.next()?;
+        // `from_str_radix` alone would take a sign.
+        if b.len() != 2 || !b.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        *o = u8::from_str_radix(b, 16).ok()?;
+    }
+    bytes
+        .next()
+        .is_none()
+        .then(|| Cidr::fmt_u32(u32::from_be_bytes(out)))
 }
 
 /// `true` when `ip` falls in the VM DHCP pool of network `prefix`.
@@ -736,6 +772,35 @@ COMMIT
     }
 
     /// The pool's bounds, one by one: `.254.10` to `.254.249` and nothing else.
+    #[test]
+    fn a_mac_carries_its_address_and_the_dhcp_reads_it_back() {
+        let mac = vm_mac_of_ip("10.201.128.7").unwrap();
+        assert_eq!(mac, "52:55:0a:c9:80:07");
+        assert_eq!(ip_of_mac(&mac).as_deref(), Some("10.201.128.7"));
+        assert_eq!(
+            vm_dhcp_lease_ip("10.201", &mac.to_uppercase()).as_deref(),
+            Some("10.201.128.7")
+        );
+        // On another network, or for the gateway, it is a MAC like any other.
+        assert!(in_vm_dhcp_pool(
+            "10.202",
+            &vm_dhcp_lease_ip("10.202", &mac).unwrap()
+        ));
+        let gw = vm_mac_of_ip("10.201.0.1").unwrap();
+        assert!(in_vm_dhcp_pool(
+            "10.201",
+            &vm_dhcp_lease_ip("10.201", &gw).unwrap()
+        ));
+        for no in [
+            "52:54:00:c9:80:07",
+            "52:55:0a:c9:80",
+            "52:55:0a:c9:80:07:01",
+            "52:55:+a:c9:80:07",
+        ] {
+            assert_eq!(ip_of_mac(no), None, "{no}");
+        }
+    }
+
     #[test]
     fn the_dhcp_pool_bounds() {
         assert!(!in_vm_dhcp_pool("10.210", "10.210.254.9"));

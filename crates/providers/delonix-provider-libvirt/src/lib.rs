@@ -4849,6 +4849,35 @@ impl VmBackend for LibvirtBackend {
         })
     }
 
+    /// `virsh shutdown`, then the domain's own state.
+    fn shutdown_guest(
+        &self,
+        _vmdir: &Path,
+        vm: &Vm,
+        grace: std::time::Duration,
+    ) -> delonix_model::Result<bool> {
+        let Some(uri) = libvirt_domain_uri(&vm.name) else {
+            return Ok(false);
+        };
+        if let Err(e) = quiet("virsh", &["-c", uri, "shutdown", "--", &vm.name]) {
+            tracing::warn!(vm = %vm.name, "the guest could not be asked to shut down: {e}");
+            return Ok(false);
+        }
+        let deadline = std::time::Instant::now() + grace;
+        loop {
+            // An unanswered question is not «it is off».
+            if domain_is_down(&quiet("virsh", &["-c", uri, "domstate", "--", &vm.name]))
+                .unwrap_or(false)
+            {
+                return Ok(true);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+
     fn stop(&self, vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
         libvirt_cleanup(&vm.name)?;
         // After the domain is gone: its published ports are let go with it.

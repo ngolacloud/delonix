@@ -631,9 +631,10 @@ impl VmService<'_> {
         delonix_vm::start(self.engine.root(), name)
     }
 
-    /// Stop a running VM, keeping its disk.
-    pub fn stop(&self, name: &str) -> Result<()> {
-        delonix_vm::stop(self.engine.root(), name)
+    /// Stop a running VM, keeping its disk: the guest has up to `grace` to shut
+    /// down before its power is cut.
+    pub fn stop(&self, name: &str, grace: std::time::Duration) -> Result<delonix_vm::StopOutcome> {
+        delonix_vm::stop_within(self.engine.root(), name, grace)
     }
 
     /// The snapshot names a VM carries.

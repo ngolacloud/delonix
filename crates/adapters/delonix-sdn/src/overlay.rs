@@ -156,6 +156,18 @@ pub fn members(networks: &[Network]) -> BTreeMap<u32, BTreeSet<Ipv4Addr>> {
     out
 }
 
+/// The MTU of an encrypted overlay (ADR-0154 D6): what fits in one packet of the
+/// tunnel (1420) after the 50 bytes of VXLAN. Any larger and every full frame
+/// becomes two.
+pub const ENCRYPTED_MTU: u32 = 1370;
+
+/// The bridges with an MTU of their own.
+pub fn mtus(networks: &[Network]) -> BTreeMap<String, u32> {
+    encrypted(networks)
+        .map(|(net, _)| (net.bridge.clone(), ENCRYPTED_MTU))
+        .collect()
+}
+
 /// The FDB destination of a peer: its tunnel address when it has a key,
 /// otherwise the node's own. Seeding and removing an entry must agree on it.
 pub fn fdb_dst(entry: &str) -> String {
@@ -219,7 +231,54 @@ pub fn check_new(net: &Network, others: &[Network], rootless: bool) -> Result<()
             }
         }
     }
+    check_ranges(net)?;
     check_peers(net, others, rootless)
+}
+
+/// Refuses node ranges that cannot keep this node's addresses apart from the
+/// other nodes' (ADR-0154 D3). That the ranges of two NODES differ is for the
+/// caller: one node cannot see the other's.
+pub fn check_ranges(net: &Network) -> Result<()> {
+    let no = |why: String| Error::SubnetNotSupported(format!("network '{}': {why}", net.name));
+    if net.node_ranges.is_empty() {
+        return match net.peers.is_empty() {
+            true => Ok(()),
+            false => Err(no(format!(
+                "it has peers and no node range, so two nodes could give one address to two \
+                 workloads: give each node its own part of {}",
+                net.subnet
+            ))),
+        };
+    }
+    let subnet = Cidr::parse(&net.subnet).ok_or_else(|| no("its subnet is not a prefix".into()))?;
+    let mut seen: Vec<Cidr> = Vec::new();
+    for text in &net.node_ranges {
+        let r = Cidr::parse(text)
+            .filter(|r| r.to_string_cidr() == *text)
+            .ok_or_else(|| {
+                no(format!(
+                    "node range '{text}' is not a prefix like 10.201.64.0/18"
+                ))
+            })?;
+        if !(subnet.contains(r.base) && subnet.contains(r.last())) {
+            return Err(no(format!(
+                "node range {text} is outside the subnet {}",
+                net.subnet
+            )));
+        }
+        if r.len > 28 {
+            return Err(no(format!("node range {text} is smaller than a /28")));
+        }
+        if let Some(o) = seen.iter().find(|o| o.overlaps(&r)) {
+            return Err(Error::SubnetOverlap(format!(
+                "network '{}': node ranges {text} and {} overlap",
+                net.name,
+                o.to_string_cidr()
+            )));
+        }
+        seen.push(r);
+    }
+    Ok(())
 }
 
 const NOTHING: &str = "-";
@@ -311,6 +370,8 @@ mod tests {
         let m = members(&nets);
         assert_eq!(m[&100], BTreeSet::from([ip("10.99.0.2"), ip("10.99.0.3")]));
         assert_eq!(m[&200], BTreeSet::from([ip("10.99.0.2")]));
+        assert_eq!(mtus(&nets)[&nets[0].bridge], 1370);
+        assert!(mtus(&[net("open", 7, "10.203.0.0/16", None, &[])]).is_empty());
         // Without the first network, its private peer is gone from the tunnel.
         assert!(!tunnel(&nets[1..]).unwrap().peers.contains_key(KB));
     }
@@ -356,6 +417,32 @@ mod tests {
         let half = net("half", 9, "10.205.0.0/16", None, &keyed);
         assert!(check_peers(&half, &[], false).is_err());
         assert!(check_peers(&blue(&["not-an-ip".into()]), &[], false).is_err());
+    }
+
+    #[test]
+    fn a_shared_overlay_needs_a_range_of_its_own_subnet() {
+        let shared = blue(&[peer("192.168.1.2", KA, "10.99.0.2")]);
+        let with = |r: &[&str]| {
+            let mut n = shared.clone();
+            n.node_ranges = r.iter().map(|r| r.to_string()).collect();
+            check_ranges(&n)
+        };
+        with(&["10.201.0.0/18"]).unwrap();
+        with(&["10.201.64.0/28", "10.201.128.0/20"]).unwrap();
+        check_ranges(&blue(&[])).unwrap();
+        for (bad, why) in [
+            (&[][..], "no node range"),
+            (&["10.201.64.0"], "not a prefix"),
+            // Host bits: it would silently mean another range.
+            (&["10.201.64.9/18"], "not a prefix"),
+            (&["10.202.0.0/18"], "outside"),
+            (&["10.0.0.0/8"], "outside"),
+            (&["10.201.64.0/29"], "smaller"),
+            (&["10.201.0.0/17", "10.201.64.0/18"], "overlap"),
+        ] {
+            let e = with(bad).unwrap_err().to_string();
+            assert!(e.contains(why), "{bad:?}: {e}");
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::vm_backend::{
     libvirt_nic, mem_mib, names_a_declared_network, parse_mem_mib, CloudInitIntent, CreateStage,
     DestroyStage, GuestInfo, HotplugOutcome, LibvirtNic, MoveOptions, VmBackend, VmConfig,
 };
+use crate::vm_backend::{StopOutcome, DEFAULT_STOP_GRACE};
 use crate::vm_error::{Error, Result};
 use crate::vm_firewall as firewall;
 use crate::{Vm, VmBootSpec};
@@ -355,6 +356,28 @@ where
             refuse_undeclared_network(self.network, &cfg.network)?;
         }
 
+        // A network shared with other nodes lives on our dataplane only. Another
+        // backend would put the VM on a local network of the same name.
+        let id = scoped_vm_name(&ns, &cfg.name);
+        if let Some(net) = self
+            .network
+            .filter(|_| !own_storage && names_a_declared_network(&cfg.network))
+        {
+            if !self
+                .backends
+                .declares(backend.id(), Capability::VmNamespaceIsolation)
+                && net.guest_mac(&id, &cfg.network, false)?.is_some()
+            {
+                net.forget(&id);
+                return Err(Error::UnsupportedByBackend(format!(
+                    "network '{}' is shared with other nodes, and a VM of the '{}' backend cannot \
+                     be on it — use `--backend cloud-hypervisor`",
+                    cfg.network,
+                    backend.id()
+                )));
+            }
+        }
+
         // A create of a NEW VM that fails takes back what it wrote: with no
         // record, nothing else ever will — `vm ls` does not list the leftovers
         // and `rm` answers «no such VM» and keeps them (it deletes nothing it
@@ -381,6 +404,9 @@ where
         let undo = |overlay: &Path| {
             if !fresh {
                 return;
+            }
+            if let Some(net) = self.network {
+                net.forget(&id);
             }
             // Only when WE made it. With `manages_own_storage`, `overlay` IS
             // `cfg.disk` verbatim — the name the caller wrote for something on
@@ -731,6 +757,9 @@ where
         }
         on(DestroyStage::Record);
         st.remove(name).map_err(Error::from)?;
+        if let Some(net) = self.network {
+            net.forget(&scoped_vm_name(self.namespace, name));
+        }
         // The store's per-record lock file (`.<name>.lock`) is the last trace: it
         // outlived every destroy, so «removes everything» was not quite true.
         // Nothing holds it once the record is gone.
@@ -765,7 +794,14 @@ where
     /// (resumable). Unlike `remove`, it deletes nothing. Fixes the case where
     /// the CLI's `vm stop` (direct-QEMU scheme) did not know how to stop a declarative
     /// libvirt VM (pid null → the domain stayed alive, orphaned).
+    ///
+    /// The guest is asked to shut down first; see [`Self::stop_within`].
     pub fn stop(&self, name: &str) -> Result<()> {
+        self.stop_within(name, DEFAULT_STOP_GRACE).map(|_| ())
+    }
+    /// [`Self::stop`], giving the guest up to `grace` to shut down before its
+    /// power is cut, and saying which of the two happened. Zero cuts it at once.
+    pub fn stop_within(&self, name: &str, grace: std::time::Duration) -> Result<StopOutcome> {
         let st = &self.repo;
         let vm = match st.get(name) {
             Ok(vm) => vm,
@@ -777,7 +813,7 @@ where
                     .backends
                     .stop_unrecorded(name, &self.identity_mac(name))?
                 {
-                    Ok(())
+                    Ok(StopOutcome::PowerCut)
                 } else {
                     Err(Error::VmNotFound(name.to_string()))
                 };
@@ -789,12 +825,17 @@ where
         // the boot unit's `ExecStop` calls this on every host shutdown. `restart`
         // and `rm` are the verbs that discard it.
         if !backend.is_running(&vm) && saved_memory(backend.as_ref(), &vm) {
-            return Ok(());
+            return Ok(StopOutcome::NotRunning);
         }
-        self.power_off(vm, backend.as_ref())
+        self.power_off(vm, backend.as_ref(), grace)
     }
     /// The stop itself, whatever the VM was doing. Saved memory goes with it.
-    fn power_off(&self, mut vm: Vm, backend: &dyn VmBackend) -> Result<()> {
+    fn power_off(
+        &self,
+        mut vm: Vm,
+        backend: &dyn VmBackend,
+        grace: std::time::Duration,
+    ) -> Result<StopOutcome> {
         let vmdir = self.vmdir();
         let st = &self.repo;
         let name = vm.name.clone();
@@ -803,6 +844,17 @@ where
         // `remove` deliberately does NOT come through here — there the whole
         // per-VM directory goes anyway.
         backend.preserve_snapshots(&vmdir, &vm)?;
+        let outcome = if !backend.is_running(&vm) {
+            StopOutcome::NotRunning
+        // A paused guest has no running vCPU to answer the button with.
+        } else if !grace.is_zero()
+            && vm.status != Status::Paused
+            && backend.shutdown_guest(&vmdir, &vm, grace)?
+        {
+            StopOutcome::GuestShutDown
+        } else {
+            StopOutcome::PowerCut
+        };
         backend.stop(&vmdir, &vm)?;
         vm.status = Status::Stopped;
         vm.pid = None;
@@ -814,7 +866,8 @@ where
         // so correctly either way — an `Err` from here is a diagnosis on top of a
         // stop that already happened, never a reason to leave the record lying
         // about a dead vmm being `Running`. See `VmBackend::disk_health`.
-        Ok(backend.disk_health(&vmdir, &vm)?)
+        backend.disk_health(&vmdir, &vm)?;
+        Ok(outcome)
     }
     /// Puts an ordinary seed in the place of one that was kept in memory, once
     /// nothing reads it (ADR-0157 D4). Best effort: the next boot does the same.
@@ -1574,6 +1627,16 @@ where
     /// (which no-ops when already running). Same recovered-fields caveat as
     /// `start`/[`config_from`].
     pub fn restart(&self, name: &str) -> Result<Vm> {
+        self.restart_within(name, DEFAULT_STOP_GRACE)
+            .map(|(vm, _)| vm)
+    }
+    /// [`Self::restart`], with the guest's time to shut down and how it ended
+    /// (see [`Self::stop_within`]).
+    pub fn restart_within(
+        &self,
+        name: &str,
+        grace: std::time::Duration,
+    ) -> Result<(Vm, StopOutcome)> {
         let st = &self.repo;
         let vm = st.get(name).map_err(|e| {
             if e.is_not_found() {
@@ -1585,12 +1648,13 @@ where
         refuse_template_start(&vm)?;
         let backend = self.backends.for_vm(&vm)?;
         let mut vm = vm;
+        let mut outcome = StopOutcome::NotRunning;
         if backend.is_running(&vm) || saved_memory(backend.as_ref(), &vm) {
             // Not `stop`, which keeps a suspended guest: a restart is a boot.
-            self.power_off(vm, backend.as_ref())?;
+            outcome = self.power_off(vm, backend.as_ref(), grace)?;
             vm = self.load_vm(name)?;
         }
-        self.create(&self.restart_config(&vm))
+        Ok((self.create(&self.restart_config(&vm))?, outcome))
     }
 
     /// Marks VM `name` as a TEMPLATE: a frozen base `clone_vm` copies from,
@@ -2610,6 +2674,8 @@ mod tests {
     /// hands out.
     #[derive(Default)]
     struct Seen {
+        /// Whether the guest shuts down when asked; `None`: it cannot be asked.
+        guest_obeys: RefCell<Option<bool>>,
         calls: RefCell<Vec<String>>,
         running: RefCell<bool>,
         own_storage: bool,
@@ -2734,6 +2800,21 @@ mod tests {
                 ip: None,
                 lease_floor: vm.dhcp_lease_floor.clone(),
             })
+        }
+        fn shutdown_guest(
+            &self,
+            _vmdir: &Path,
+            vm: &Vm,
+            grace: Duration,
+        ) -> delonix_model::Result<bool> {
+            let Some(obeys) = *self.0.guest_obeys.borrow() else {
+                return Ok(false);
+            };
+            self.0
+                .calls
+                .borrow_mut()
+                .push(format!("shutdown {} {}s", vm.name, grace.as_secs()));
+            Ok(obeys)
         }
         fn stop(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
             self.0.calls.borrow_mut().push(format!("stop {}", vm.name));
@@ -3141,6 +3222,102 @@ mod tests {
         }
     }
 
+    /// `lab-net` shared with other nodes: it gives the MAC, and remembers which
+    /// VMs gave it back.
+    #[derive(Default)]
+    struct SharedNet(std::sync::Mutex<Vec<String>>);
+
+    impl VmNetwork for SharedNet {
+        fn ensure_network(&self, _name: &str) -> delonix_model::Result<()> {
+            Ok(())
+        }
+        fn is_declared(&self, _name: &str) -> delonix_model::Result<bool> {
+            Ok(true)
+        }
+        fn attach_tap(
+            &self,
+            _vm: &str,
+            _network: &str,
+            _mac: &str,
+            _namespace: &str,
+            _grant: &crate::ports::TapSourceGrant,
+        ) -> delonix_model::Result<String> {
+            Ok("tap0".into())
+        }
+        fn guest_mac(
+            &self,
+            _vm: &str,
+            _network: &str,
+            _extra: bool,
+        ) -> delonix_model::Result<Option<String>> {
+            Ok(Some("52:55:0a:c9:40:07".into()))
+        }
+        fn forget(&self, vm: &str) {
+            self.0.lock().unwrap().push(vm.into());
+        }
+        fn lease_ip(&self, _network: &str, _mac: &str) -> Option<String> {
+            None
+        }
+        fn detach_tap(&self, _vm: &str, _lease: Option<&str>) {}
+        fn join_argv(&self) -> Option<Vec<String>> {
+            None
+        }
+    }
+
+    /// ADR-0154 D4: the address a shared network leased is given back by a
+    /// refusal, by a create that fails and by an `rm`, and by nothing else.
+    #[test]
+    fn a_leased_address_goes_back_only_when_the_vm_is_gone() {
+        let on_lab = VmConfig {
+            network: "lab-net".into(),
+            ..cfg("web")
+        };
+        let sdn = || RefCell::new(vec![Capability::VmNamespaceIsolation]);
+        // Creates the VM, does `then` to it, and says what was given back.
+        let run = |seen: Seen, then: &str| {
+            let root = tempfile::tempdir().unwrap();
+            let net = SharedNet::default();
+            let seen = Rc::new(seen);
+            let e = VmEngine {
+                network: Some(&net),
+                ..engine(root.path(), seen.clone())
+            };
+            let created = e.create(&on_lab).map(|_| ()).map_err(|e| e.to_string());
+            match then {
+                "stop" => e.stop("web").unwrap(),
+                "rm" => e.remove("web").unwrap(),
+                _ => {}
+            }
+            let gone = net.0.lock().unwrap().clone();
+            (created, gone, calls(&seen).len())
+        };
+
+        // A backend that is not on the shared dataplane.
+        let (created, gone, touched) = run(Seen::default(), "");
+        let why = created.unwrap_err();
+        assert!(why.contains("shared with other nodes"), "{why}");
+        assert_eq!((gone, touched), (vec!["web".to_string()], 0));
+
+        let failing = Seen {
+            declared: sdn(),
+            fail_boot: true,
+            ..Seen::default()
+        };
+        let (created, gone, _) = run(failing, "");
+        assert!(created.is_err());
+        assert_eq!(gone, ["web"]);
+
+        for (then, given_back) in [("stop", 0), ("rm", 1)] {
+            let good = Seen {
+                declared: sdn(),
+                ..Seen::default()
+            };
+            let (created, gone, _) = run(good, then);
+            created.unwrap();
+            assert_eq!(gone.len(), given_back, "after {then}");
+        }
+    }
+
     /// A network nobody declared is refused as «not found» (exit 4), naming
     /// the network and the command that declares it — and BEFORE the overlay:
     /// the defect was a create that built the disk and defined the domain,
@@ -3474,6 +3651,57 @@ mod tests {
         );
         assert!(!vms.join("web.pid").exists());
         assert!(!vms.join("web.sock").exists());
+    }
+
+    /// #1707: the guest is asked first, and the answer says whether it went by
+    /// itself. The backend's `stop` runs either way: it releases the network.
+    #[test]
+    fn a_stop_asks_the_guest_before_it_cuts_the_power() {
+        let stopped = |obeys, grace, status: Status| {
+            let dir = tempfile::tempdir().unwrap();
+            let seen = Rc::new(Seen::default());
+            *seen.guest_obeys.borrow_mut() = Some(obeys);
+            let e = engine(dir.path(), seen.clone());
+            let mut vm = e.create(&cfg("web")).unwrap();
+            vm.status = status;
+            e.repo.set("web", &vm).unwrap();
+            seen.calls.borrow_mut().clear();
+            let outcome = e.stop_within("web", Duration::from_secs(grace)).unwrap();
+            let calls = seen.calls.borrow().clone();
+            let of_stop: Vec<String> = calls
+                .into_iter()
+                .filter(|c| c.starts_with("shutdown") || c.starts_with("stop"))
+                .collect();
+            (outcome, of_stop)
+        };
+        let both = vec!["shutdown web 7s".to_string(), "stop web".to_string()];
+        assert_eq!(
+            stopped(true, 7, Status::Running),
+            (StopOutcome::GuestShutDown, both.clone())
+        );
+        assert_eq!(
+            stopped(false, 7, Status::Running),
+            (StopOutcome::PowerCut, both)
+        );
+        let cut = (StopOutcome::PowerCut, vec!["stop web".to_string()]);
+        assert_eq!(stopped(true, 0, Status::Running), cut, "zero is no time");
+        assert_eq!(stopped(true, 7, Status::Paused), cut, "no vCPU to answer");
+    }
+
+    /// Removing a VM throws its disk away: there is nothing for the guest to save.
+    #[test]
+    fn a_remove_does_not_wait_for_the_guest() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = Rc::new(Seen::default());
+        *seen.guest_obeys.borrow_mut() = Some(true);
+        let e = engine(dir.path(), seen.clone());
+        e.create(&cfg("web")).unwrap();
+        e.destroy("web", false, false).unwrap();
+        assert!(!seen
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c.starts_with("shutdown")));
     }
 
     /// ADR-0157 D3 and D4: the client's data is in memory until the VM stops, and

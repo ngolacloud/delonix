@@ -61,8 +61,12 @@ impl VmPort for EngineVms {
         self.0.vms().start(name).map(|_| ()).map_err(Into::into)
     }
 
-    fn stop(&self, name: &str) -> Result<(), Error> {
-        self.0.vms().stop(name).map_err(Into::into)
+    fn stop(
+        &self,
+        name: &str,
+        grace: std::time::Duration,
+    ) -> Result<delonix_compute::vm_backend::StopOutcome, Error> {
+        self.0.vms().stop(name, grace).map_err(Into::into)
     }
 
     fn pause(&self, name: &str) -> Result<(), Error> {
@@ -386,6 +390,11 @@ impl NetworkOps for SdnNet {
     fn remove(&self, root: &std::path::Path, name: &str) -> Result<(), Error> {
         let store = delonix_sdn::NetworkStore::open(root)?;
         delonix_sdn::netops::remove(&store, name)?;
+        Ok(())
+    }
+    fn reload(&self, root: &std::path::Path, name: &str) -> Result<(), Error> {
+        let store = delonix_sdn::NetworkStore::open(root)?;
+        delonix_sdn::netops::reload(&store, name)?;
         Ok(())
     }
     fn dependents_of(
@@ -957,21 +966,14 @@ fn tls_material(
     match (cert, key, client_ca) {
         (None, None, None) if client_crl.is_none() => Ok(None),
         (Some(cert), Some(key), Some(client_ca)) => {
-            let read = |what: &str, path: &str| -> Result<String, Error> {
-                std::fs::read_to_string(path).map_err(|e| {
-                    Error::Invalid(format!("node API TLS: cannot read {what} '{path}': {e}"))
-                })
+            // The paths go along: each new connection reads them again.
+            let files = delonix_node_api::TlsFiles {
+                cert,
+                key,
+                client_ca,
+                client_crl,
             };
-            let client_crl_pem = match client_crl {
-                Some(path) => Some(read("--tls-client-crl", &path)?),
-                None => None,
-            };
-            Ok(Some(delonix_node_api::Tls {
-                cert_pem: read("--tls-cert", &cert)?,
-                key_pem: read("--tls-key", &key)?,
-                client_ca_pem: read("--tls-client-ca", &client_ca)?,
-                client_crl_pem,
-            }))
+            files.read().map(Some)
         }
         (cert, key, client_ca) => {
             let missing: Vec<&str> = [

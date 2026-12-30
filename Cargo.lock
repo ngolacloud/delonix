@@ -1208,6 +1208,7 @@ dependencies = [
  "delonix-provider-proxmox",
  "delonix-sdn",
  "delonix-security",
+ "delonix-stack",
  "delonix-state",
  "delonix-storage",
  "delonix-vm",

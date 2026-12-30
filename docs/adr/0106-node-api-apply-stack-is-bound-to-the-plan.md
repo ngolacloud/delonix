@@ -1,7 +1,7 @@
 # ADR-0106: `ApplyStack` is bound to the plan it executes — `PlanStack` returns the plan's digests, `ApplyStack` takes them and refuses a different plan
 
-- **Status:** Proposed (2026-11-27) — design only, nothing implemented; awaiting the owner's
-  decision.
+- **Status:** Proposed (2026-11-27) — D1 to D5 are design only, awaiting the owner's decision. D7 is
+  accepted and built (2026-12-29, amendment below).
 - **Date:** 2026-11-27
 - **Deciders:** Walter Angolar (owner)
 - **Relates to:** ADR-0088 A5 (`stack plan -o json` + `stack apply --plan`/`--plan-digest`),
@@ -111,3 +111,38 @@ digest to the CLI and reads a distinct exit status for `stale_plan` instead of p
 - The CLI's `--plan` becomes stricter (set equality); a saved plan that was relied on as a
   partial filter now refuses. This is a behaviour change documented under `BREAKING` in the
   CHANGELOG under the 0.x policy (`VERSIONING.md`).
+
+## Amendment (2026-12-28, Proposed): what the digest must also cover
+
+Two things were measured with the real server and CLI (`develop` at `a571758e` plus ADR-0155). Without
+them, D1 and D2 would not bind an approval to what runs.
+
+- **The digest of a `Create` does not depend on the document.** It covers the kind, the name and the
+  differences, and a `Create` has none. A volume of 1 GiB and one of 500 GiB gave the same `planDigest`
+  (`73b8b649…`). The same holds for a Kind that is not compared, such as `Secret`.
+- **The node API ignored the stack's name.** Decided and built on its own: D7, in the next amendment.
+
+**D6. `StackPlan.digest` also covers the manifest and the stack's name.** SHA-256 of the manifest's bytes
+and the name join the list in D1. Another manifest is another plan, even when each change looks the same.
+An image tag that moves on its registry between the plan and the apply is not covered: pin the digest.
+
+## Amendment (2026-12-29, Accepted and built): the node API passes the stack's name
+
+Measured with the real server and CLI. `plan_in`, `apply_in` and `destroy_in` never passed `stack` to
+the CLI, which takes the name of the manifest's directory. That was always `<root>/node-api/manifests`,
+so every stack without a `kind: Stack` document was called `manifests`. Applying `project-b` with `prune`
+deleted the volume of `project-a`, with its data, and `DestroyStack` of one removed what all had applied.
+
+**D7. The name in the request is the owner.** An empty name is `INVALID_ARGUMENT`. So is an invalid one,
+`manifests`, one that starts with `gitops.` (the stacks of ADR-0021's passes), and one that differs from
+the name in a `kind: Stack` document.
+
+What was applied before carries the mark `manifests`, and nothing says which project it belongs to. A
+stack that names such a resource in its manifest takes it over: `PlanStack` shows it as `ADOPT`, or as the
+change it needs. `DestroyStack` removes the ones its manifest names. The rest keeps the mark, and no
+`prune` or `destroy` through the API reaches it. `PlannedChange.reason` now carries the engine's reason.
+
+**What this leaves open.** A resource applied before and no longer in any manifest is not pruned; remove
+it by name. A stack applied with the CLI from a directory called `manifests` carries the same mark.
+
+D1 to D6 are still a proposal.

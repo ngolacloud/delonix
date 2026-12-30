@@ -659,6 +659,9 @@ Options:
       --wg-ip &lt;WG_IP&gt;
           WireGuard tunnel IP of this node (encrypted overlay)
 
+      --node-range &lt;CIDR&gt;
+          Part of the subnet this node hands out (`10.201.64.0/18`), repeatable (overlay with peers; a different one on each node)
+
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 
@@ -671,7 +674,7 @@ EXAMPLES:
   delonix network create backend --subnet 10.220.0.0/16
 
   # an encrypted VXLAN overlay across nodes, realized in the rootless holder
-  delonix network create mesh --driver overlay --vni 42 --peer 10.0.0.7 --wg-ip 10.42.0.1
+  delonix network create mesh --driver overlay --vni 42 --subnet 10.201.0.0/16 --node-range 10.201.0.0/18 --wg-ip 10.42.0.1 --peer 10.0.0.7=&lt;pubkey&gt;=10.42.0.2
 
   # macvlan is registered but NOT realized without privilege — the warning
   # says so instead of pretending
@@ -683,7 +686,7 @@ SEE ALSO:
 
   delonix › network › create</code></pre></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Rede bridge para um grupo de serviços</div><div class='cap lang-en'>Bridge network for a group of services</div><pre><code>delonix network create backend</code></pre></div>
-<div class="ex"><div class='cap lang-pt'>Overlay cifrado entre nós (VXLAN + WireGuard)</div><div class='cap lang-en'>Encrypted overlay between nodes (VXLAN + WireGuard)</div><pre><code>delonix network create mesh --driver overlay --vni 42 --peer 10.0.0.2</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Overlay cifrado entre nós (VXLAN + WireGuard)</div><div class='cap lang-en'>Encrypted overlay between nodes (VXLAN + WireGuard)</div><pre><code>delonix network create mesh --driver overlay --vni 42 --subnet 10.201.0.0/16 --node-range 10.201.0.0/18 --wg-ip 10.42.0.1 --peer &#x27;10.0.0.2=PUBKEY=10.42.0.2&#x27;</code></pre></div>
 <h2 id='connect'><code>network connect</code></h2>
 <p class='intro'>Connect a RUNNING container to an additional network, hot.</p>
 <p class='intro'>Multi-homing — the container keeps its primary network, this adds another. Moved here from <code>container update --net-connect</code> (Sprint 5 of the CLI restructuring): this is Docker&#x27;s own verb and argument order (<code>docker network connect NETWORK CONTAINER</code>), for the one operation that is about a NETWORK&#x27;s membership, not a container&#x27;s ports/volumes/ limits — <code>container update</code> keeps those, which Docker cannot do hot at all.</p>

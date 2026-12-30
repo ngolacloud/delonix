@@ -250,13 +250,18 @@ pub struct CloudLocaldsSeed;
 
 impl SeedBuilder for CloudLocaldsSeed {
     fn seed(&self, root: &Path, cfg: &VmConfig) -> delonix_model::Result<PathBuf> {
+        let namespace = cfg.namespace.as_deref().unwrap_or("default");
+        let mac = delonix_compute::vm_registry::guest_mac(
+            &delonix_compute::vm::scoped_vm_name(namespace, &cfg.name),
+            &cfg.network,
+        )?;
         if let Some(data) = &cfg.user_data {
-            return super::cloudinit::generate_memory_seed(root, cfg, data)
+            return super::cloudinit::generate_memory_seed(root, cfg, data, &mac)
                 .map_err(|e| super::Error::from(e).into());
         }
         super::cloudinit::generate_seed(
             root,
-            cfg.namespace.as_deref().unwrap_or("default"),
+            namespace,
             &cfg.name,
             cfg.hostname.as_deref(),
             cfg.ci_user.as_deref(),
@@ -264,6 +269,7 @@ impl SeedBuilder for CloudLocaldsSeed {
             None,
             &cfg.volumes,
             super::cloudinit::SeedFs::for_boot(cfg.kernel.as_deref(), cfg.initrd.as_deref()),
+            &mac,
         )
         .map_err(|e| super::Error::from(e).into())
     }

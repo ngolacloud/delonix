@@ -50,8 +50,13 @@ pub trait VmPort: Send + Sync {
     fn exists(&self, name: &str) -> bool;
     /// Start a stopped VM.
     fn start(&self, name: &str) -> Result<(), delonix_model::Error>;
-    /// Stop a running VM, keeping its disk.
-    fn stop(&self, name: &str) -> Result<(), delonix_model::Error>;
+    /// Stop a running VM, keeping its disk: the guest has up to `grace` to shut
+    /// down, and the answer says whether it did.
+    fn stop(
+        &self,
+        name: &str,
+        grace: std::time::Duration,
+    ) -> Result<delonix_compute::vm_backend::StopOutcome, delonix_model::Error>;
     /// Pause a running VM.
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error>;
     /// What a VM uses (ADR-0156). `name` may be `<namespace>/<name>`.
@@ -188,8 +193,12 @@ impl VmPort for LocalVmReads {
             .map(|_| ())
             .map_err(Into::into)
     }
-    fn stop(&self, name: &str) -> Result<(), delonix_model::Error> {
-        delonix_vm::stop(&self.0, name).map_err(Into::into)
+    fn stop(
+        &self,
+        name: &str,
+        grace: std::time::Duration,
+    ) -> Result<delonix_compute::vm_backend::StopOutcome, delonix_model::Error> {
+        delonix_vm::stop_within(&self.0, name, grace).map_err(Into::into)
     }
     fn pause(&self, name: &str) -> Result<(), delonix_model::Error> {
         delonix_vm::pause(&self.0, name).map_err(Into::into)

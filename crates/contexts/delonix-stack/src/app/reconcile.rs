@@ -439,7 +439,7 @@ fn hot_fields(kind: &str) -> &'static [&'static str] {
         // defines the machine, and stays a refused `Replace` — which discards
         // the disk.
         k::VM => &["labels", "credentials", "ports"],
-        k::NETWORK => &["peers", "labels"],
+        k::NETWORK => &["peers", "nodeRanges", "labels"],
         // Fetching a ref destroys nothing — an image is shared cache, so its
         // whole comparable surface converges without recreating anything.
         k::IMAGE => &["ref", "digest"],
@@ -856,6 +856,29 @@ fn diff_fields(
     out
 }
 
+/// The stack the node API stamped on everything it applied before it passed the
+/// stack's name (ADR-0106 D7): the CLI took it from the manifest's directory,
+/// `<root>/node-api/manifests`. No stack may use it through the API.
+pub const API_SHARED_STACK: &str = "manifests";
+
+/// Set by the node API on the CLI it runs: see [`take_over`].
+pub const TAKE_OVER_ENV: &str = "DELONIX_STACK_TAKES_OVER_SHARED";
+
+/// Hands what carries [`API_SHARED_STACK`] to `owner`, only where the manifest
+/// `declares` it by name. The rest keeps the mark, so neither `--prune` nor
+/// `destroy` reaches what another project applied.
+pub fn take_over(
+    actual: &mut [Actual],
+    owner: Option<&str>,
+    declares: impl Fn(&str, &str) -> bool,
+) {
+    for a in actual {
+        if a.owner.as_deref() == Some(API_SHARED_STACK) && declares(&a.kind, &a.name) {
+            a.owner = owner.map(String::from);
+        }
+    }
+}
+
 /// Decides what has to change. Pure: both sides come in already read.
 ///
 /// `stack` is the name that owns this apply; it is what separates «mine, gone
@@ -1099,6 +1122,35 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    /// ADR-0106 D7: a stack takes over what it names among what the node API
+    /// used to stamp for every project, and never deletes the rest.
+    #[test]
+    fn only_a_named_resource_leaves_the_shared_stack() {
+        let owned = |name: &str, owner: &str| Actual {
+            kind: "Volume".into(),
+            name: name.into(),
+            fields: Default::default(),
+            owner: Some(owner.into()),
+            last_applied: None,
+            protect: false,
+        };
+        let mut actual = vec![
+            owned("mine", API_SHARED_STACK),
+            owned("theirs", API_SHARED_STACK),
+            owned("other", "other"),
+        ];
+        take_over(&mut actual, Some("web"), |k, n| {
+            k == "Volume" && n != "theirs"
+        });
+        let owners: Vec<_> = actual.iter().map(|a| a.owner.as_deref()).collect();
+        assert_eq!(owners, [Some("web"), Some(API_SHARED_STACK), Some("other")]);
+        let doomed: Vec<_> = plan(&[], &actual, "web")
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(doomed, ["mine"]);
     }
 
     /// The generation counter (ADR-0090): `1` on first apply, bumped only when

@@ -715,6 +715,10 @@ message StopVirtualMachineRequest {
   string name = 1;
   string namespace = 2;
   string request_id = 3;
+  // How long the guest has to shut down before its power is cut. Absent = the engine's
+  // default (30s); zero = cut it at once; at most one hour. The call answers when the VM
+  // is stopped, and the operation's `progress_message` says which of the two happened.
+  google.protobuf.Duration grace_period = 4;
 }
 
 message CreateSnapshotRequest {

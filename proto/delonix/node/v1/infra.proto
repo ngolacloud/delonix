@@ -30,6 +30,15 @@ service NetworkService {
   rpc DeleteNetwork(DeleteNetworkRequest) returns (Operation) {
     option (google.api.http) = {delete: "/v1/namespaces/{namespace}/networks/{name}"};
   }
+  // Builds the network's dataplane again from its record. A node that restarted keeps the
+  // record and has lost the dataplane: an overlay's uplink and tunnel, a bridge's device.
+  // Changes nothing on a network that is already up.
+  rpc ReloadNetwork(ReloadNetworkRequest) returns (Operation) {
+    option (google.api.http) = {
+      post: "/v1/namespaces/{namespace}/networks/{name}:reload"
+      body: "*"
+    };
+  }
   rpc ConnectContainer(ConnectContainerRequest) returns (Container) {
     option (google.api.http) = {
       post: "/v1/namespaces/{namespace}/networks/{network}:connect"
@@ -95,6 +104,12 @@ message ListNetworksResponse {
   PageResponse page = 2;
   // "self", and "next" while there is another page.
   repeated Link links = 3;
+}
+
+message ReloadNetworkRequest {
+  string name = 1;
+  string namespace = 2; // empty = default
+  string request_id = 3;
 }
 
 message ConnectContainerRequest {

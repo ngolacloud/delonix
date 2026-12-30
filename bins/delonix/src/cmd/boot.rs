@@ -426,6 +426,12 @@ pub(crate) fn container_unit(
     )
 }
 
+/// What a guest has to shut down when its host does, before its power is cut.
+const VM_SHUTDOWN_SECS: u64 = 60;
+/// And what `vm stop` needs on top of it to cut the power and clean up, before
+/// systemd kills it half-way.
+const VM_POWER_CUT_SECS: u64 = 30;
+
 /// The unit text for one VM.
 ///
 /// **A VM had NO automatic start path at all** — not a unit, and not
@@ -451,10 +457,12 @@ pub(crate) fn vm_unit(
     // specifier anyway so systemd never logs a parse error and drops it.
     let sr = systemd_restart(rp);
     let target = start_target(namespace, name);
+    let grace = VM_SHUTDOWN_SECS;
+    let limit = grace + VM_POWER_CUT_SECS;
     format!(
         "[Unit]\nDescription=Delonix VM {name}\nAfter=network-online.target\nWants=network-online.target\n\n\
-         [Service]\nType=oneshot\nRemainAfterExit=yes\nRestart={sr}\nTimeoutStopSec=60\nEnvironment=DELONIX_INTERNAL=1\nEnvironment=DELONIX_ROOT={root}\n\
-         ExecStart={exe} vm start {target}\nExecStop={exe} vm stop {target}\n\n\
+         [Service]\nType=oneshot\nRemainAfterExit=yes\nRestart={sr}\nTimeoutStopSec={limit}\nEnvironment=DELONIX_INTERNAL=1\nEnvironment=DELONIX_ROOT={root}\n\
+         ExecStart={exe} vm start {target}\nExecStop={exe} vm stop --time {grace} {target}\n\n\
          [Install]\nWantedBy={wanted_by}\n",
     )
 }
@@ -1249,7 +1257,12 @@ mod tests {
     fn a_vm_gets_a_unit_and_does_not_collide_with_a_container_of_the_same_name() {
         let u = vm_unit("default", "db", "always", "/r", "/b", "default.target");
         assert!(u.contains("ExecStart=/b vm start default/db\n"), "{u}");
-        assert!(u.contains("ExecStop=/b vm stop default/db\n"), "{u}");
+        assert!(
+            u.contains("ExecStop=/b vm stop --time 60 default/db\n"),
+            "{u}"
+        );
+        // Longer than the guest's own time, or systemd kills the stop half-way.
+        assert!(u.contains("TimeoutStopSec=90\n"), "{u}");
         // `oneshot` + RemainAfterExit and NOT `forking`: `vm start` returns once
         // the VMM is up and there is no host process for systemd to follow — the
         // backend owns it. Saying `forking` would have systemd hunting for a main
