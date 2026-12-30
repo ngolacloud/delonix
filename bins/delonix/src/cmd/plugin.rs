@@ -24,9 +24,9 @@ const ENGINE: &str = env!("CARGO_PKG_VERSION");
 
 /// The index this project publishes, known without `plugin index add`
 /// (ADR-0159 D9): a name no index of the operator has is looked up here.
-const OFFICIAL: &str = "official";
-const OFFICIAL_LOCATION: &str = "oci://ghcr.io/ngolacloud/delonix-plugins";
-const OFFICIAL_KEY: &str = "-----BEGIN PUBLIC KEY-----
+const BUILT_IN_INDEX: &str = "official";
+const BUILT_IN_INDEX_LOCATION: &str = "oci://ghcr.io/ngolacloud/delonix-plugins";
+const BUILT_IN_INDEX_KEY: &str = "-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1qQ8PDjClj2HU1iFjTAoxcuYMHQu
 WQAL5TdpfSgsvhdn34ouwRsGboNDzbGlQ36jiYVx7d1Uub//9a2RLqstXQ==
 -----END PUBLIC KEY-----
@@ -201,7 +201,7 @@ pub(super) fn index_names(root: &Path) -> Vec<String> {
 
 pub(super) fn source_names(root: &Path) -> Vec<String> {
     let mut names = index_names(root);
-    names.push(OFFICIAL.into());
+    names.push(BUILT_IN_INDEX.into());
     names
 }
 
@@ -512,10 +512,10 @@ enum Listing {
 }
 
 fn index_record(root: &Path, name: &str) -> Result<IndexRecord> {
-    if name == OFFICIAL {
+    if name == BUILT_IN_INDEX {
         return Ok(IndexRecord {
-            location: OFFICIAL_LOCATION.into(),
-            public_key: OFFICIAL_KEY.into(),
+            location: BUILT_IN_INDEX_LOCATION.into(),
+            public_key: BUILT_IN_INDEX_KEY.into(),
         });
     }
     let path = record_path(&indexes_dir(root), name)?;
@@ -659,8 +659,8 @@ fn from_index(
         found.extend(look(index_name)?);
     }
     if found.is_empty() && only.is_none() {
-        indexes.push(OFFICIAL.to_string());
-        found.extend(look(OFFICIAL)?);
+        indexes.push(BUILT_IN_INDEX.to_string());
+        found.extend(look(BUILT_IN_INDEX)?);
     }
     let (index_name, index, listing) = match found.len() {
         0 => {
@@ -1056,7 +1056,7 @@ fn index(root: &Path, action: IndexCmd) -> Result<()> {
             key,
         } => {
             let path = record_path(&dir, &name)?;
-            if name == OFFICIAL {
+            if name == BUILT_IN_INDEX {
                 return Err(Error::Conflict(
                     t("the index 'official' is this project's own, and is always there").into(),
                 ));
@@ -1126,7 +1126,10 @@ fn index(root: &Path, action: IndexCmd) -> Result<()> {
         }
         IndexCmd::Ls { output } => {
             let mut rows = Vec::new();
-            for name in names_in(&dir)?.into_iter().chain([OFFICIAL.to_string()]) {
+            for name in names_in(&dir)?
+                .into_iter()
+                .chain([BUILT_IN_INDEX.to_string()])
+            {
                 let record = index_record(root, &name)?;
                 rows.push(IndexRow {
                     name,

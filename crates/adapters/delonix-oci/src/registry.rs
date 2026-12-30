@@ -6683,7 +6683,7 @@ mod tests {
             .small_artifact("1.0.0", "application/x.one", 10)
             .unwrap();
         assert_eq!(got, (b"text".to_vec(), notes));
-        let mut refused = |media: &str, max| open().small_artifact("1.0.0", media, max).is_err();
+        let refused = |media: &str, max| open().small_artifact("1.0.0", media, max).is_err();
         assert!(refused("application/x.two", 10), "another media type");
         assert!(refused("application/x.one", 3), "over the limit");
         assert!(open()
