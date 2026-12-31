@@ -165,6 +165,19 @@ pub fn limits() -> Option<Limits> {
     }
 }
 
+/// Whether the guest gets a `/dev/kvm`, so that `delonix vm` works inside it.
+/// It takes an Apple M3 or later and macOS 15 or later.
+pub fn nested_virtualization() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        darwin::nested_virtualization()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// Whether this build can boot a guest at all, without touching the host.
 ///
 /// A caller uses it to tell "this platform has no hypervisor of ours" from "the

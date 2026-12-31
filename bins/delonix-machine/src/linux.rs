@@ -100,10 +100,10 @@ pub fn engine_argv(engine: &str, argv: &[String]) -> Vec<String> {
 ///   guest gets whatever the newest release happens to be, which is NOT
 ///   necessarily this client's version — and a client talking to a different
 ///   engine is how a capability appears to exist on one side and not the other.
-/// * **`--no-vm`.** The guest has no `/dev/kvm` (measured: nested
-///   virtualisation is not available to it), so libvirt and QEMU can never run
-///   there. Installing them costs minutes of `apt` and hundreds of megabytes
-///   for a backend that cannot start.
+/// * **`--no-vm`, in a guest without `/dev/kvm`.** No VM backend can start there,
+///   and installing one is time and disk spent on nothing. The script asks, and not
+///   this client, so that an upgrade gives VMs to a machine created without them.
+///   WSL may have the device, but `delonix vm` was never measured there.
 /// * **`--low-ports`.** The guest is single-tenant and disposable, and its whole
 ///   purpose is to run this engine rootless — the same reasoning that already
 ///   applies the sysctl to the project's own rootless VM image. Without it
@@ -115,10 +115,11 @@ pub fn engine_argv(engine: &str, argv: &[String]) -> Vec<String> {
 ///   CPU governor of a real host anyway.
 pub fn installer_script(version: &str) -> String {
     format!(
-        "set -eu; \
+        "set -eu; vm=--no-vm; \
+         if [ -e /dev/kvm ] && ! grep -qi microsoft /proc/version; then vm=; fi; \
          curl -fsSL -o /tmp/delonix-install.sh \
            https://github.com/ngolacloud/delonix/releases/download/v{version}/install.sh; \
-         bash /tmp/delonix-install.sh --user --no-vm --low-ports --no-performance --version v{version}"
+         bash /tmp/delonix-install.sh --user $vm --low-ports --no-performance --version v{version}"
     )
 }
 
@@ -178,8 +179,10 @@ mod tests {
             !c.contains(" sh /tmp/delonix-install.sh"),
             "must not be run under dash"
         );
-        // The guest has no /dev/kvm, so the VM backends cannot run there.
-        assert!(c.contains("--no-vm"), "{c}");
+        // Without /dev/kvm the VM backends cannot run there; with it they are
+        // what the guest needs.
+        assert!(c.contains("vm=--no-vm; if [ -e /dev/kvm ]"), "{c}");
+        assert!(c.contains("--user $vm --low-ports"), "{c}");
         // Nobody is there to answer the installer's questions.
         assert!(c.contains("--no-performance"), "{c}");
         assert!(c.contains("--user"), "a guest engine is installed rootless");
