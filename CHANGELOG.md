@@ -67,6 +67,10 @@ file is the categorized summary.
 
 ### Fixed
 
+- **A published TCP port takes a burst of connections** (#1742). slirp4netns opens each port with room for one
+  waiting connection, so with dozens at once some stalled for a second or more. The engine now raises that to
+  `net.core.somaxconn` after every publish, and says so when the kernel refuses. A container already running
+  gets it on its next restart. A server whose own queue is shorter than the burst still drops connections.
 - `PlanStack` reports an unchanged resource as `NO_OP`; it said `UNSPECIFIED`. Each change now carries its
   reason.
 - **Stopping a VM asks its guest to shut down first** (#1707). `vm stop` and
