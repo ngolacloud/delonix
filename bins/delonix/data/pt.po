@@ -23676,3 +23676,6 @@ msgstr "Mostra só as linhas a partir deste ponto, como em `container logs --sin
 
 msgid "Prefix each line with its RFC3339 timestamp, as in `container logs -t`"
 msgstr "Põe em cada linha a sua data RFC3339, como em `container logs -t`"
+
+msgid "the last 20 lines of one member"
+msgstr "as últimas 20 linhas de um membro"
