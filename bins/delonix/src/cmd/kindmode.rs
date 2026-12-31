@@ -733,6 +733,10 @@ fn cp_join_config_yaml(j: &JoinInfo, cp_ip: &str, cert_key: &str) -> String {
 /// a `kindest/node`). Pinned; `haproxy.cfg` comes from [`super::lb::build_haproxy_cfg`].
 const LB_IMAGE: &str = "haproxy:lts-alpine";
 
+/// The role label of the container [`boot_lb`] starts. It belongs to the cluster
+/// and is not a node of it: Kubernetes never lists it (#1784).
+const LB_ROLE: &str = "external-load-balancer";
+
 /// Boots the HA load balancer: an HAProxy CONTAINER on the cluster network,
 /// TCP-balancing `6443` across the control-planes' IPs, publishing `api_port` to
 /// the host (so `kubectl` reaches the cluster through the LB). Returns the running
@@ -773,7 +777,7 @@ fn boot_lb(
                 "-db".to_string(),
             ],
             labels: vec![
-                "io.x-k8s.kind.role=external-load-balancer".to_string(),
+                format!("io.x-k8s.kind.role={LB_ROLE}"),
                 format!("io.x-k8s.kind.cluster={}", cfg.name),
             ],
             image: LB_IMAGE.to_string(),
@@ -1002,7 +1006,8 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
                 "kubeadm join --config {NODE_SHARED}/{conf} \
                  --ignore-preflight-errors=Swap,SystemVerification,FileContent--proc-sys-net-bridge-bridge-nf-call-iptables,Mem,NumCPU"
             ),
-        )?;
+        )
+        .map_err(|e| explain_join(&cps[i], e))?;
     }
     p.ok();
 
@@ -1051,6 +1056,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
                 ],
             )));
         }
+        p.ok();
     } else {
         // CP-only: untaint so workloads schedule (coredns, the user's pods).
         let _ = node_exec(
@@ -1339,6 +1345,71 @@ fn preflight_cgroup_controllers() -> Result<()> {
     )))
 }
 
+/// The inotify instances one node of the default image holds: 36 to 40 in a ready
+/// cluster of three control-planes (measured, #1782).
+const INOTIFY_PER_NODE: u64 = 40;
+
+/// Refuses a cluster the user's inotify limit cannot hold. Past it the last
+/// kubelet restarts in a loop, and minutes later the error names etcd.
+fn preflight_inotify(nodes: u32) -> Result<()> {
+    let limit = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_instances")
+        .ok()
+        .and_then(|t| t.trim().parse().ok());
+    match limit {
+        Some(limit) => check_inotify(limit, inotify_in_use(), nodes),
+        None => Ok(()),
+    }
+}
+
+/// The instances this user's processes hold: the limit is per user, not per process.
+fn inotify_in_use() -> u64 {
+    let Ok(procs) = std::fs::read_dir("/proc") else {
+        return 0;
+    };
+    procs
+        .flatten()
+        .filter_map(|p| std::fs::read_dir(p.path().join("fd")).ok())
+        .flat_map(|fds| fds.flatten())
+        .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+        .filter(|l| l.as_os_str() == "anon_inode:inotify")
+        .count() as u64
+}
+
+fn check_inotify(limit: u64, used: u64, nodes: u32) -> Result<()> {
+    let need = INOTIFY_PER_NODE * u64::from(nodes);
+    if used + need <= limit {
+        return Ok(());
+    }
+    Err(Error::Unavailable(super::po::tf(
+        "{nodes} node(s) need about {need} inotify instances and this user has {free} of {limit} \
+         left (fs.inotify.max_user_instances). Raise it:\n    \
+         sudo sysctl -w fs.inotify.max_user_instances=8192",
+        &[
+            ("nodes", &nodes.to_string()),
+            ("need", &need.to_string()),
+            ("free", &limit.saturating_sub(used).to_string()),
+            ("limit", &limit.to_string()),
+        ],
+    )))
+}
+
+/// Adds what the node's kubelet says to a join that failed: kubeadm blames etcd
+/// for a kubelet that could not start (#1782).
+fn explain_join(node: &Container, e: Error) -> Error {
+    let kubelet = node_exec_capture(
+        node,
+        "journalctl -u kubelet --no-pager 2>/dev/null | grep -m1 'too many open files'",
+    );
+    match kubelet {
+        Ok((0, line)) if !line.trim().is_empty() => Error::Unavailable(super::po::tf(
+            "{err}\n  the node's kubelet cannot start: too many open files — raise \
+             fs.inotify.max_user_instances on this host and create the cluster again",
+            &[("err", &e.to_string())],
+        )),
+        _ => e,
+    }
+}
+
 /// Re-execs THIS SAME invocation (same argv, unchanged) inside a fresh
 /// `systemd-run --user --scope -p Delegate=yes` transient scope — the
 /// delegated cgroup a rootless Kubernetes node needs to boot.
@@ -1425,6 +1496,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
     // limits APPLY (they do — `memory` and `pids` were delegated) while `cpu`
     // was not.
     preflight_cgroup_controllers()?;
+    preflight_inotify(cfg.control_planes + cfg.workers)?;
     // From here on, a `cluster ls` that finds a node without `admin.conf` must
     // tell a create still on its way from one that died: this file says which.
     let had_state = cluster_dir(&cfg.name).exists();
@@ -2258,7 +2330,9 @@ pub(crate) fn load(
     refs: &[String],
     name: Option<&str>,
 ) -> Result<()> {
-    let (cluster, nodes) = cluster_nodes(store, name)?;
+    let (cluster, mut nodes) = cluster_nodes(store, name)?;
+    // The load balancer has no containerd to import into (#1784).
+    nodes.retain(|c| !is_load_balancer(c));
     let running: Vec<&Container> = nodes
         .iter()
         .filter(|c| matches!(c.status, delonix_model::records::Status::Running))
@@ -2895,7 +2969,7 @@ pub(crate) fn stop(store: &Store, name: Option<&str>) -> Result<()> {
     }
     super::output::info(&super::po::tf(
         "cluster \"{name}\": stopped ({n} node(s))",
-        &[("name", &resolved), ("n", &nodes.len().to_string())],
+        &[("name", &resolved), ("n", &kube_nodes(&nodes).to_string())],
     ));
     Ok(())
 }
@@ -3183,19 +3257,25 @@ pub(crate) fn observe(cluster: &str, nodes: &[Container]) -> ClusterState {
         .iter()
         .filter(|c| matches!(c.status, delonix_model::records::Status::Running))
         .count();
-    let probe = (running == nodes.len() && running > 0)
-        .then(|| nodes.iter().find(|c| is_control_plane(c)))
-        .flatten()
+    if running < nodes.len() {
+        return classify(nodes.len(), running, None, None, false);
+    }
+    // From here on every container runs, and what is compared with the
+    // apiserver's list is the nodes: the load balancer never joins (#1784).
+    let total = kube_nodes(nodes);
+    let probe = nodes
+        .iter()
+        .find(|c| is_control_plane(c))
         .map(probe_readiness);
     // Only asked when it can change the answer: a node without `admin.conf`.
     let creating = probe.as_ref().is_some_and(|p| p.no_admin_conf) && create_in_progress(cluster);
-    let inside = classify(nodes.len(), running, probe.as_ref(), None, creating);
+    let inside = classify(total, total, probe.as_ref(), None, creating);
     if inside != ClusterState::Ready {
         return inside;
     }
     classify(
-        nodes.len(),
-        running,
+        total,
+        total,
         probe.as_ref(),
         host_api_answers(cluster),
         creating,
@@ -3290,6 +3370,27 @@ fn is_control_plane(c: &Container) -> bool {
         .get("io.x-k8s.kind.role")
         .map(|r| r == "control-plane")
         .unwrap_or(false)
+}
+
+fn is_load_balancer(c: &Container) -> bool {
+    c.labels.get("io.x-k8s.kind.role").map(String::as_str) == Some(LB_ROLE)
+}
+
+/// How many of a cluster's containers are Kubernetes nodes.
+fn kube_nodes(containers: &[Container]) -> usize {
+    containers.iter().filter(|c| !is_load_balancer(c)).count()
+}
+
+/// The host port the apiserver answers on: the load balancer's in an HA cluster,
+/// the control-plane's own otherwise.
+fn published_api_port(containers: &[Container]) -> Option<String> {
+    containers
+        .iter()
+        .find(|c| is_load_balancer(c))
+        .or_else(|| containers.iter().find(|c| is_control_plane(c)))
+        .and_then(|c| c.ports.first())
+        .and_then(|p| delonix_sdn::parse_publish(p).ok())
+        .map(|(hp, _, _)| hp)
 }
 
 /// How long the node process has been up (seconds). Comes from
@@ -3521,7 +3622,7 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
                     .unwrap_or(false)
             })
             .collect();
-        let workers = nodes.len() - cp.len();
+        let workers = kube_nodes(&nodes) - cp.len();
         let running = nodes
             .iter()
             .filter(|c| matches!(c.status, delonix_model::records::Status::Running))
@@ -3539,13 +3640,7 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
         }
         let state = observed.label();
 
-        // Apiserver port: the one published by the control-plane.
-        let api = cp
-            .first()
-            .and_then(|c| c.ports.first())
-            .and_then(|p| delonix_sdn::parse_publish(p).ok())
-            .map(|(hp, _, _)| hp)
-            .unwrap_or_else(|| "-".into());
+        let api = published_api_port(&nodes).unwrap_or_else(|| "-".into());
 
         let uptime = cp
             .first()
@@ -3747,12 +3842,7 @@ pub(crate) fn describe(store: &Store, name: &str) -> Result<()> {
         })
         .collect();
     let state = observe(name, &nodes);
-    let api = cp
-        .first()
-        .and_then(|c| c.ports.first())
-        .and_then(|p| delonix_sdn::parse_publish(p).ok())
-        .map(|(hp, _, _)| hp)
-        .unwrap_or_else(|| "-".into());
+    let api = published_api_port(&nodes).unwrap_or_else(|| "-".into());
     let uptime = cp
         .first()
         .and_then(|c| c.pid)
@@ -4460,6 +4550,35 @@ mod tests {
         );
         assert_eq!(ClusterState::Unreachable.label(), "unreachable");
         assert_eq!(ClusterState::Ready.label(), "ready");
+    }
+
+    #[test]
+    fn a_cluster_the_inotify_limit_cannot_hold_is_refused_first() {
+        assert!(check_inotify(128, 0, 3).is_ok());
+        let e = check_inotify(128, 0, 4).unwrap_err().to_string();
+        assert!(e.contains("fs.inotify.max_user_instances=8192"), "{e}");
+        assert!(check_inotify(128, 100, 1).is_err());
+        assert!(check_inotify(8192, 300, 9).is_ok());
+    }
+
+    /// The load balancer of an HA cluster is a container of the cluster and not a
+    /// node: counted as one, the cluster read `not-ready 4/5` for ever (#1784).
+    #[test]
+    fn the_load_balancer_is_not_a_node_and_holds_the_api_port() {
+        let mut lb = fake_node("ha-external-load-balancer", LB_ROLE);
+        lb.ports = vec!["127.0.0.1:40123:6443/tcp".into()];
+        let mut cluster = vec![
+            fake_node("ha-control-plane", "control-plane"),
+            fake_node("ha-worker", "worker"),
+        ];
+        assert_eq!(published_api_port(&cluster), None);
+        cluster.push(lb);
+        assert_eq!(kube_nodes(&cluster), 2);
+        assert_eq!(published_api_port(&cluster).as_deref(), Some("40123"));
+
+        let mut single = fake_node("one-control-plane", "control-plane");
+        single.ports = vec!["127.0.0.1:40124:6443/tcp".into()];
+        assert_eq!(published_api_port(&[single]).as_deref(), Some("40124"));
     }
 
     #[test]
