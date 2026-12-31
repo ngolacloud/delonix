@@ -80,6 +80,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Before anything asks for a password: on macOS the provisioning wrote its first
+# drop-in under /etc as root and only then found that there is no systemctl.
+[ "$(uname -s)" = Linux ] || die "this is $(uname -s), not Linux — run it ON the lab host (Linux with /dev/kvm). Nothing was changed here"
+
 [ -n "$URL" ]   || die "missing --url (the repo or org to register against)"
 [ -n "$TOKEN" ] || die "missing --token (mint one as the owner; see --help)"
 [ -n "$NAME" ]  || NAME="${LAB_LABEL}-$(hostname -s)"
