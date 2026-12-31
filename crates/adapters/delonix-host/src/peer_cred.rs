@@ -16,6 +16,17 @@ use std::os::unix::io::AsRawFd;
 /// `SO_PEERCRED`. `None` on failure (caller should treat that as "reject" —
 /// see each caller's own accept loop).
 pub fn peer_uid(stream: &impl AsRawFd) -> Option<u32> {
+    peer_cred(stream).map(|c| c.uid)
+}
+
+/// pid of the peer of a connected unix-domain-socket stream, via `SO_PEERCRED`.
+/// For the side that connected, the peer is the process that called `listen`.
+/// `None` on failure, and when that process is outside this pid namespace.
+pub fn peer_pid(stream: &impl AsRawFd) -> Option<i32> {
+    peer_cred(stream).map(|c| c.pid).filter(|p| *p > 0)
+}
+
+fn peer_cred(stream: &impl AsRawFd) -> Option<libc::ucred> {
     let mut cred = libc::ucred {
         pid: 0,
         uid: 0,
@@ -32,11 +43,7 @@ pub fn peer_uid(stream: &impl AsRawFd) -> Option<u32> {
             &mut len,
         )
     };
-    if r == 0 {
-        Some(cred.uid)
-    } else {
-        None
-    }
+    (r == 0).then_some(cred)
 }
 
 #[cfg(test)]
@@ -50,5 +57,11 @@ mod tests {
         // SAFETY: geteuid() has no preconditions.
         let me = unsafe { libc::geteuid() };
         assert_eq!(peer_uid(&a), Some(me));
+    }
+
+    #[test]
+    fn peer_pid_of_a_local_peer_is_our_own_pid() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        assert_eq!(peer_pid(&a), Some(std::process::id() as i32));
     }
 }
