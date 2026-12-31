@@ -247,6 +247,17 @@ pub enum SystemCmd {
         #[arg(long = "no-redact")]
         no_redact: bool,
     },
+    /// Upgrade this Delonix to a published release, or go back to the previous one.
+    ///
+    /// Replaces the `delonix` you are running and the servers installed beside
+    /// it. The release has to carry the signature of the Delonix key. The new
+    /// version is then checked on this node, and taken back if it does not work.
+    /// Containers keep running.
+    ///
+    /// It changes no package and no host setting; `delonix system doctor` says
+    /// what the host lacks. On macOS and Windows the same command upgrades the
+    /// client and the engine inside its guests.
+    Upgrade(super::upgrade::UpgradeArgs),
     /// Host virtualization: hypervisor, KVM, virtio — and what there is to tune.
     Virt {
         /// Apply the recommended tuning (needs root).
@@ -474,6 +485,7 @@ pub fn run(action: SystemCmd) -> Result<()> {
             events,
             no_redact,
         } => super::support_bundle::cmd_support_bundle(output, events, no_redact, &state_root()),
+        SystemCmd::Upgrade(args) => super::upgrade::run(args),
         SystemCmd::Prune {
             all,
             build_cache,

@@ -41,6 +41,10 @@ guests; `delonix machine rm` deletes those, and has to run before it.
 `delonix.exe` carries no Authenticode signature. The installer checks the release's own
 one; a copy downloaded with a browser instead may be stopped by SmartScreen.
 
+To upgrade later, `delonix system upgrade` replaces the client and the engine in every
+running guest; [the macOS page](macos.md#upgrading) describes it, and it is the same command
+here. **It has not been run on a real Windows yet**: it compiles for x86-64 and ARM64.
+
 Check the host first. It changes nothing:
 
 ```bash

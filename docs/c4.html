@@ -509,7 +509,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <h1>Architecture — Delonix Engine</h1>
 <p>C4 model (Context → Containers → Components) and functional system design of the
 <strong>Delonix Engine</strong>: a <strong>daemonless, rootless-first, kernel-native</strong> container and
-microVM engine, written in Rust (44 crates, <code>crates/</code> workspace). This document is
+microVM engine, written in Rust (45 crates, <code>crates/</code> workspace). This document is
 canonical and kept in sync with the code — every structural claim carries a reference
 to the crate/file where it was confirmed. Where limits exist, they appear in the
 diagrams, not hidden away in footnotes.</p>
@@ -686,10 +686,10 @@ at read time — <code>reconcile_status</code> (<code>crates/adapters/delonix-li
 reclassifies <code>Running</code>→<code>Crashed</code>/<code>Paused</code>. The CRI calls it in <code>load_reconciled</code>
 before replying to the kubelet.</p>
 <hr />
-<h2>C4 — Level 3: Components (the 44 crates)</h2>
+<h2>C4 — Level 3: Components (the 45 crates)</h2>
 <p>Arrows = <strong>real</strong> dependencies: every normal (non-dev, non-build) dependency of one
 workspace crate on another, as <code>cargo metadata</code> reports them for the <code>Cargo.toml</code> files of
-<code>crates/*/*/</code> and <code>bins/*/</code> — 175 edges, grouped below by source crate. Regenerate the
+<code>crates/*/*/</code> and <code>bins/*/</code> — 178 edges, grouped below by source crate. Regenerate the
 list instead of editing it by hand:</p>
 <pre><code class="language-bash">cargo metadata --no-deps --format-version 1 --offline | python3 -c '
 import json, sys
@@ -698,7 +698,7 @@ for n in sorted(pk):
     for d in sorted(d[&quot;name&quot;] for d in pk[n][&quot;dependencies&quot;] if d[&quot;name&quot;] in pk and d.get(&quot;kind&quot;) is None):
         print(n, &quot;-&gt;&quot;, d)'
 </code></pre>
-<p>There are no cycles. <code>delonix-model</code> is the common root: 33 crates depend on it, and
+<p>There are no cycles. <code>delonix-model</code> is the common root: 34 crates depend on it, and
 the only crates with no internal dependency at all are it, <code>delonix-net-rules</code>,
 <code>delonix-telemetry</code>, <code>delonix-warm</code>, <code>delonix-spiffe</code>, <code>delonix-provider-vz</code> and
 <code>delonix-provider-wsl</code> — the last two deliberately, so a provider cannot lose the distinction between
@@ -747,9 +747,10 @@ its own failures by reaching for the shared error class (ADR-0043 D4).</p>
     HOST[&quot;delonix-host&lt;br&gt;host adapter (ADR-0040 R2): the shared process-and-file&lt;br&gt;mechanism — atomic write, flock, the dispatch contract and the local&lt;br&gt;socket&#x27;s peer cred; an adapter the others may depend on (A1)&quot;]
     POOLHELPER[&quot;delonix-pool-helper&lt;br&gt;the protocol of the PRIVILEGED pool helper (ADR-0067 D3, ADR-0040 R2c):&lt;br&gt;the operations that need root cross to delonix-storage-helper&quot;]
     WARM[&quot;delonix-warm&lt;br&gt;the warm-plane pool (ADR-0095): pre-loaded runners (delonix __poolrunner)&lt;br&gt;that remove the cold-start pre_spawn on the paths with a live process —&lt;br&gt;serve-one-then-exit, it only orchestrates processes and sockets&quot;]
+    RELEASE[&quot;delonix-release&lt;br&gt;a published release (ADR-0119 D1): fetch it, check the signature of the&lt;br&gt;release key, swap the installed files and put them back if the new ones fail —&lt;br&gt;shared by the engine and the macOS/Windows client&quot;]
     CRIBIN[&quot;delonix-cri-bin&lt;br&gt;the delonix-cri executable, which `delonix serve cri` execs&lt;br&gt;(assembles the Engine and serves the CRI runtime.v1)&quot;]
 
-    %% delonix-bin (29)
+    %% delonix-bin (30)
     BIN --&gt; COMPUTE
     BIN --&gt; ENGINE
     BIN --&gt; HOST
@@ -779,6 +780,7 @@ its own failures by reaching for the shared error class (ADR-0043 D4).</p>
     BIN --&gt; VM2
     BIN --&gt; VOL
     BIN --&gt; WARM
+    BIN --&gt; RELEASE
 
     %% delonix-cri-bin (9)
     CRIBIN --&gt; COMPUTE
@@ -790,6 +792,9 @@ its own failures by reaching for the shared error class (ADR-0043 D4).</p>
     CRIBIN --&gt; NET
     CRIBIN --&gt; TEL
     CRIBIN --&gt; WARM
+
+    %% delonix-release (1)
+    RELEASE --&gt; MODEL
 
     %% delonix-mgmt-bin (7)
     MGMTBIN --&gt; COMPUTE
@@ -826,10 +831,11 @@ its own failures by reaching for the shared error class (ADR-0043 D4).</p>
     NODEAPIBIN --&gt; TEL
     NODEAPIBIN --&gt; VOL
 
-    %% delonix-machine (2)
+    %% delonix-machine (4)
     MACHINE --&gt; MODEL
     MACHINE --&gt; VZ
     MACHINE --&gt; WSL
+    MACHINE --&gt; RELEASE
 
     %% delonix-storage-helper (8)
     STORHELPER --&gt; MODEL

@@ -11,12 +11,12 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | --- | ---: | ---: |
 | foundation | 3 | 9,000 |
 | context | 6 | 38,400 |
-| adapter | 11 | 113,200 |
+| adapter | 12 | 114,000 |
 | provider | 12 | 59,500 |
 | interface | 4 | 47,700 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 261,000 |
-| **total** | **44** | **530,000** |
+| bin | 7 | 261,900 |
+| **total** | **45** | **531,900** |
 
 ## Lines per crate
 
@@ -53,6 +53,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-pool-helper | 1,300 |
 | delonix-telemetry | 1,100 |
 | delonix-warm | 1,100 |
+| delonix-release | 900 |
 | delonix-host | 400 |
 
 ### provider
@@ -91,8 +92,8 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 252,000 |
-| delonix-machine | 5,500 |
+| delonix-bin ⚠️ >20k | 252,500 |
+| delonix-machine | 5,900 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
 | delonix-storage-helper | 600 |
@@ -112,7 +113,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-networking | 21,500 | 27 | ✓ |
 | delonix-cluster | 20,700 | 11 | ✓ |
 | delonix-storage | 11,500 | 9 | ✓ |
-| delonix-node | 9,700 | 4 | ✓ |
+| delonix-node | 10,200 | 5 | ✓ |
 | delonix-gateway | 6,900 | 3 | ✓ |
 | delonix-security | 4,000 | 4 | ✓ |
 | delonix-cli | 27,800 | 24 |  |
@@ -126,7 +127,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **202,800** | | |
+| **context total** | **203,300** | | |
 
 ## Ratchets
 
@@ -147,7 +148,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 202,800 | 203,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 203,300 | 203,500 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
@@ -214,6 +215,7 @@ graph LR
   delonix_provider_vz[delonix-provider-vz]
   delonix_provider_wsl[delonix-provider-wsl]
   delonix_provider_zfs[delonix-provider-zfs]
+  delonix_release[delonix-release]
   delonix_scanner[delonix-scanner]
   delonix_sdn[delonix-sdn]
   delonix_security[delonix-security]
@@ -246,6 +248,7 @@ graph LR
   delonix_bin --> delonix_provider_proxmox
   delonix_bin --> delonix_provider_truenas
   delonix_bin --> delonix_provider_zfs
+  delonix_bin --> delonix_release
   delonix_bin --> delonix_scanner
   delonix_bin --> delonix_sdn
   delonix_bin --> delonix_security
@@ -294,6 +297,7 @@ graph LR
   delonix_machine --> delonix_model
   delonix_machine --> delonix_provider_vz
   delonix_machine --> delonix_provider_wsl
+  delonix_machine --> delonix_release
   delonix_mcp --> delonix_compute
   delonix_mcp --> delonix_host
   delonix_mcp --> delonix_mgmt
@@ -371,6 +375,7 @@ graph LR
   delonix_provider_proxmox --> delonix_networking
   delonix_provider_truenas --> delonix_model
   delonix_provider_zfs --> delonix_storage
+  delonix_release --> delonix_model
   delonix_scanner --> delonix_model
   delonix_scanner --> delonix_oci
   delonix_sdn --> delonix_compute
@@ -440,6 +445,7 @@ graph LR
   class delonix_provider_vz provider;
   class delonix_provider_wsl provider;
   class delonix_provider_zfs provider;
+  class delonix_release adapter;
   class delonix_scanner adapter;
   class delonix_sdn adapter;
   class delonix_security context;

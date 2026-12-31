@@ -2,7 +2,7 @@
 
 C4 model (Context → Containers → Components) and functional system design of the
 **Delonix Engine**: a **daemonless, rootless-first, kernel-native** container and
-microVM engine, written in Rust (44 crates, `crates/` workspace). This document is
+microVM engine, written in Rust (45 crates, `crates/` workspace). This document is
 canonical and kept in sync with the code — every structural claim carries a reference
 to the crate/file where it was confirmed. Where limits exist, they appear in the
 diagrams, not hidden away in footnotes.
@@ -146,11 +146,11 @@ before replying to the kubelet.
 
 ---
 
-## C4 — Level 3: Components (the 44 crates)
+## C4 — Level 3: Components (the 45 crates)
 
 Arrows = **real** dependencies: every normal (non-dev, non-build) dependency of one
 workspace crate on another, as `cargo metadata` reports them for the `Cargo.toml` files of
-`crates/*/*/` and `bins/*/` — 175 edges, grouped below by source crate. Regenerate the
+`crates/*/*/` and `bins/*/` — 178 edges, grouped below by source crate. Regenerate the
 list instead of editing it by hand:
 
 ```bash
@@ -162,7 +162,7 @@ for n in sorted(pk):
         print(n, "->", d)'
 ```
 
-There are no cycles. `delonix-model` is the common root: 33 crates depend on it, and
+There are no cycles. `delonix-model` is the common root: 34 crates depend on it, and
 the only crates with no internal dependency at all are it, `delonix-net-rules`,
 `delonix-telemetry`, `delonix-warm`, `delonix-spiffe`, `delonix-provider-vz` and
 `delonix-provider-wsl` — the last two deliberately, so a provider cannot lose the distinction between
@@ -213,9 +213,10 @@ graph TB
     HOST["delonix-host<br>host adapter (ADR-0040 R2): the shared process-and-file<br>mechanism — atomic write, flock, the dispatch contract and the local<br>socket's peer cred; an adapter the others may depend on (A1)"]
     POOLHELPER["delonix-pool-helper<br>the protocol of the PRIVILEGED pool helper (ADR-0067 D3, ADR-0040 R2c):<br>the operations that need root cross to delonix-storage-helper"]
     WARM["delonix-warm<br>the warm-plane pool (ADR-0095): pre-loaded runners (delonix __poolrunner)<br>that remove the cold-start pre_spawn on the paths with a live process —<br>serve-one-then-exit, it only orchestrates processes and sockets"]
+    RELEASE["delonix-release<br>a published release (ADR-0119 D1): fetch it, check the signature of the<br>release key, swap the installed files and put them back if the new ones fail —<br>shared by the engine and the macOS/Windows client"]
     CRIBIN["delonix-cri-bin<br>the delonix-cri executable, which `delonix serve cri` execs<br>(assembles the Engine and serves the CRI runtime.v1)"]
 
-    %% delonix-bin (29)
+    %% delonix-bin (30)
     BIN --> COMPUTE
     BIN --> ENGINE
     BIN --> HOST
@@ -245,6 +246,7 @@ graph TB
     BIN --> VM2
     BIN --> VOL
     BIN --> WARM
+    BIN --> RELEASE
 
     %% delonix-cri-bin (9)
     CRIBIN --> COMPUTE
@@ -256,6 +258,9 @@ graph TB
     CRIBIN --> NET
     CRIBIN --> TEL
     CRIBIN --> WARM
+
+    %% delonix-release (1)
+    RELEASE --> MODEL
 
     %% delonix-mgmt-bin (7)
     MGMTBIN --> COMPUTE
@@ -292,10 +297,11 @@ graph TB
     NODEAPIBIN --> TEL
     NODEAPIBIN --> VOL
 
-    %% delonix-machine (2)
+    %% delonix-machine (4)
     MACHINE --> MODEL
     MACHINE --> VZ
     MACHINE --> WSL
+    MACHINE --> RELEASE
 
     %% delonix-storage-helper (8)
     STORHELPER --> MODEL

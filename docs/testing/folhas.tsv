@@ -278,6 +278,7 @@ cli	system snapshot create	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, P
 cli	system snapshot restore	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	system support-bundle	A	scripts/cli_exec_trace.tsv (2026-12-08, cd7b65c4, VM e2e-grp: e2e.sh PASS=1744 + e2e_grupos.sh RUN 173304, 119/0)
 cli	system thermal	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	system upgrade	B	implementada (ADR-0119 D1); provada por testes de unidade e ao vivo em macOS e numa VM Linux arm64, a bateria exerce as recusas e o --check mas o trace gravado e anterior
 cli	system virt	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	systemcontainer clone	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	systemcontainer move	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)

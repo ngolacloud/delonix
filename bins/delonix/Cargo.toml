@@ -25,6 +25,7 @@ delonix-pool-helper = { workspace = true }
 # and the measurement bench (`__poolbench`), and it is the binary the pool
 # launches — so the manager and this bin share the one crate.
 delonix-warm = { workspace = true }
+delonix-release = { workspace = true }
 # The storage pool drivers the composition root registers (ADR-0067 P2-P4).
 delonix-provider-btrfs = { workspace = true }
 delonix-provider-lvm = { workspace = true }

@@ -50,6 +50,18 @@ fn resolve_state_root(
     Ok(PathBuf::from(home).join(".local/share/delonix"))
 }
 
+/// The names of the machines on this host, sorted.
+pub fn names(root: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(root.join("machines"))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| Paths::new(root, n).config().is_file())
+        .collect();
+    v.sort();
+    v
+}
+
 /// A machine name has to be safe as a single path component: it names a
 /// directory under the state root, and `..` there would escape it.
 pub fn valid_name(name: &str) -> Result<()> {

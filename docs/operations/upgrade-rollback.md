@@ -18,6 +18,36 @@ Direct consequences for an upgrade:
 - There is no "restart the daemon" to upgrade. What changes is (1) the binary
   on disk and (2) the CLI that from then on manages the old containers.
 
+## The command
+
+`delonix system upgrade` performs everything below: it verifies the release, swaps
+`delonix` and the servers installed beside it by rename, checks the new version on this
+node, restarts the network control plane, and puts the old files back if the check fails.
+
+```sh
+delonix system upgrade --check      # what would change
+delonix system upgrade              # the newest release; --to v0.4.0 for a given one
+delonix system upgrade --rollback   # back to the version it replaced
+```
+
+- "Works" means: it starts and says the version asked for, it lists at least as many
+  containers and VMs as the old one did, and `system doctor --strict` passes if it
+  passed before.
+- The replaced files stay in `.delonix-previous`, beside the installed ones. Only the last
+  upgrade can be undone. v0.3.0 and older do not have this command: after going to one of
+  them, copy the files of `.delonix-previous` back by hand.
+- It asks for `sudo` only for the file operations, when the directory needs it. Do not run
+  the whole command with `sudo` on a rootless node: it would look at root's containers and
+  not at yours.
+- `delonix-cri` is replaced and its service is **not** restarted without `--restart-cri`.
+  A server that still runs the old version is named at the end, with its pid.
+- With no internet, `--from-dir` takes a directory with the release's files, and verifies
+  them the same way.
+- It changes no package and no host setting. A release that needs a new one says so in its
+  notes, and `install.sh` applies it.
+
+The rest of this page is what it does, by hand.
+
 ## Upgrade procedure (with live load)
 
 **Golden rule: replace the binary by an atomic RENAME, never by `cp` on top.**
