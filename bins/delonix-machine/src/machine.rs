@@ -439,7 +439,7 @@ pub fn check_shape(
             most >> 20
         )));
     }
-    if memory_bytes % (1 << 20) != 0 {
+    if !memory_bytes.is_multiple_of(1 << 20) {
         return Err(Error::Invalid(format!(
             "--memory {memory_bytes} bytes: give a whole number of MiB"
         )));
