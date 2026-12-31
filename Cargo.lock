@@ -890,7 +890,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "delonix-bin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-compute"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "delonix-net-rules",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-cri"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "delonix-compute",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-cri-bin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-cri",
@@ -1020,7 +1020,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-linux",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-host"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "libc",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-linux"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "caps",
  "delonix-compute",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-machine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "delonix-model",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-host",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-mcp-bin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-engine",
@@ -1121,7 +1121,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-mgmt"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "delonix-compute",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-mgmt-bin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-engine",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-model"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1169,11 +1169,11 @@ dependencies = [
 
 [[package]]
 name = "delonix-net-rules"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "delonix-networking"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "delonix-net-rules",
@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-node"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "libc",
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-node-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "delonix-compute",
@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-node-api-bin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-engine",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-oci"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "criterion",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-pool-helper"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "delonix-storage",
@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-btrfs"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-storage",
  "libc",
@@ -1318,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-ceph"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "delonix-storage",
@@ -1331,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-cloud-hypervisor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-model",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-libvirt"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-host",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-lvm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-storage",
  "libc",
@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-opnsense"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-model",
@@ -1386,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-powerdns"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "reqwest 0.12.28",
@@ -1396,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-proxmox"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-model",
@@ -1416,7 +1416,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-truenas"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "reqwest 0.12.28",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-vz"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "block2",
  "objc2",
@@ -1438,14 +1438,14 @@ dependencies = [
 
 [[package]]
 name = "delonix-provider-wsl"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "delonix-provider-zfs"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-storage",
  "libc",
@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-release"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "minisign-verify",
@@ -1465,7 +1465,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-scanner"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "delonix-oci",
@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-sdn"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-host",
@@ -1502,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-security"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "delonix-node",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-spiffe"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rcgen",
  "rustls",
@@ -1524,7 +1524,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-stack"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "serde",
@@ -1535,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-state"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chacha20poly1305",
  "delonix-compute",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-storage"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "libc",
@@ -1567,7 +1567,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-storage-helper"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-model",
  "delonix-pool-helper",
@@ -1585,7 +1585,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-telemetry"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -1598,7 +1598,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-vm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "delonix-compute",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-volume"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "delonix-compute",
  "delonix-model",
@@ -1634,7 +1634,7 @@ dependencies = [
 
 [[package]]
 name = "delonix-warm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "tempfile",
