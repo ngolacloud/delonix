@@ -1827,6 +1827,46 @@ else
   skip "tudo o que precisa de $IMG" "a imagem não pôde ser obtida — ver o skip acima"
 fi
 
+if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
+  # A name that is not an OCI reference is refused before any work (#1797).
+  for _bad in "UPPER Case:bad tag!" "Bad X" "a:b+c"; do
+    check "image tag refuses '$_bad'" 1 "$BIN" image tag "$IMG" "$_bad"
+  done
+  check "build refuses a bad name" 1 "$BIN" build -t "Bad X" "$OUT"
+  echo junk > "$OUT/junk.tar"
+  check "import refuses a file that is not a tar" 1 "$BIN" image import "$OUT/junk.tar" "junk-$PFX:1"
+  # What the Dockerfile and its base declare is in the image, and `stop` obeys it (#1792).
+  mkdir -p "$OUT/declared"
+  printf 'FROM %s\nLABEL a=1\nSTOPSIGNAL SIGUSR1\nVOLUME /data\n' "$IMG" > "$OUT/declared/Dockerfile"
+  printf 'FROM decl-%s:1\nLABEL b="2 3"\nHEALTHCHECK --retries=7 CMD true\n' "$PFX" > "$OUT/declared/two"
+  check "build: LABEL, STOPSIGNAL, VOLUME and HEALTHCHECK options reach the image, the base's too" ok bash -c "
+    '$BIN' build -t 'decl-$PFX:1' '$OUT/declared' >/dev/null 2>&1 || exit 1
+    '$BIN' build -t 'decl-$PFX:2' -f '$OUT/declared/two' '$OUT/declared' >/dev/null 2>&1 || exit 1
+    '$BIN' image inspect 'decl-$PFX:2' | python3 -c '
+import json,sys
+c=json.load(sys.stdin)[0][\"config\"]
+sys.exit(not(c[\"labels\"]=={\"a\":\"1\",\"b\":\"2 3\"} and c[\"stop_signal\"]==\"SIGUSR1\" and c[\"volumes\"]==[\"/data\"] and c[\"healthcheck_options\"]=={\"Retries\":7}))'"
+  check "stop sends the image's STOPSIGNAL" ok bash -c "
+    '$BIN' run -d --name 'decl-$PFX' 'decl-$PFX:2' sh -c 'trap \"echo got-usr1; exit 0\" USR1; while :; do sleep 0.2; done' >/dev/null 2>&1
+    sleep 1; '$BIN' stop 'decl-$PFX' >/dev/null 2>&1; '$BIN' logs 'decl-$PFX' 2>&1 | grep -c got-usr1 | grep -qx 1"
+  check "run writes a start event" ok bash -c "'$BIN' events 2>/dev/null | grep -F 'decl-$PFX' | grep -c ' start ' | grep -qx 1"
+  "$BIN" rm -f "decl-$PFX" >/dev/null 2>&1
+  check "import without a name makes an untagged image" ok bash -c "
+    '$BIN' run -d --name 'imp-$PFX' '$IMG' sleep 60 >/dev/null 2>&1 && '$BIN' export 'imp-$PFX' -o '$OUT/imp.tar' >/dev/null 2>&1 || exit 1
+    '$BIN' rm -f 'imp-$PFX' >/dev/null 2>&1; o=\$('$BIN' image import '$OUT/imp.tar') || exit 1
+    ! grep -qF ':latest' <<<\"\$o\" && '$BIN' image rm \"\${o##* }\" >/dev/null"
+  # A Kind node's limits reach the kernel (#1770). Judged inside the node's own
+  # cgroup namespace, whose root is its leaf.
+  if "$BIN" run --rm --privileged --label io.x-k8s.kind.role=worker -m 64m "$IMG" true >/dev/null 2>&1; then
+    check "a kind node's -m is in its cgroup" ok bash -c "
+      '$BIN' run --rm --privileged --label io.x-k8s.kind.role=worker -m 64m '$IMG' cat /sys/fs/cgroup/memory.max 2>/dev/null | grep -qx 67108864"
+  else
+    skip "a kind node's -m is in its cgroup" "this session has no cgroup delegation"
+  fi
+  check "net l4guard refuses 0" 2 "$BIN" net l4guard set 0 0
+  "$BIN" image rm "decl-$PFX:2" "decl-$PFX:1" >/dev/null 2>&1
+fi
+
 # `--ulimit` is fail-closed (2026-10-11): an unknown name, or a hard limit the
 # user cannot raise from a user namespace, used to leave the DEFAULT limit in
 # place with rc=0 (measured: `nofile=2000000:2000000` ran with 1048576). The

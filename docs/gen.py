@@ -5108,6 +5108,18 @@ def group_page(name, g):
             body.append(f"<h3>{bi('span', 'Exemplos', 'Examples')}</h3>" + examples_html(meta["examples"], EXAMPLES_EN.get((name, sub)), (name, sub)))
     if name in CLI_LABS:
         body.append(lab_challenge_html(CLI_LABS[name]))
+    # The site is built from the integration branches, so it runs ahead of the
+    # last release (#1802).
+    body.append(bi(
+        "p",
+        "Esta referência também descreve o que chega na próxima versão. Um comando ou uma opção que "
+        "o teu <code>delonix</code> não reconhece pode ser mais recente do que ele: "
+        "<code>delonix system upgrade --check</code> diz se há uma versão nova.",
+        "This reference also describes what comes in the next release. A command or an option your "
+        "<code>delonix</code> does not know may be newer than it: "
+        "<code>delonix system upgrade --check</code> says whether there is a new version.",
+        cls="note",
+    ))
     page(f"commands/{name}.html", g["title"], "\n".join(body), depth=1)
 
 

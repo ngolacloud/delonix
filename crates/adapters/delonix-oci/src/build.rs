@@ -2,7 +2,7 @@
 //! capturing the *diff* of a build as a new content-addressed *layer*.
 
 use crate::cas::strip;
-use crate::image::{now_unix, Image, ImageConfig, ImageStore};
+use crate::image::{now_unix, Declared, Image, ImageConfig, ImageStore};
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -85,6 +85,8 @@ pub struct Stage {
     pub from: String,
     /// The stage's steps.
     pub steps: Vec<Step>,
+    /// `LABEL`, `VOLUME`, `STOPSIGNAL` and the `HEALTHCHECK` options.
+    pub declared: Declared,
 }
 
 /// A parsed `Dockerfile` — Docker-compatible, with Delonix extensions.
@@ -130,6 +132,35 @@ pub struct Dockerfile {
     /// port (`port` or `port/proto`). Fed into the image's `ExposedPorts` so
     /// `run -P` can publish them.
     pub expose: Vec<String>,
+    /// `LABEL`, `VOLUME`, `STOPSIGNAL` and the `HEALTHCHECK` options of the final
+    /// stage. [`Dockerfile::declared_over`] joins them to the base's.
+    pub declared: Declared,
+    /// What the file asks for and the build does not do, one line each.
+    pub ignored: Vec<String>,
+}
+
+impl Dockerfile {
+    /// What the image of `target` (`None` is the final stage) declares: its base's,
+    /// through every earlier stage it starts from, and then its own.
+    pub fn declared_over(
+        &self,
+        target: Option<usize>,
+        base: &dyn Fn(&str) -> Declared,
+    ) -> Declared {
+        let (from, own, before) = match target {
+            Some(i) => (&self.stages[i].from, &self.stages[i].declared, i),
+            None => (&self.from, &self.declared, self.stages.len()),
+        };
+        let parent = self.stages[..before]
+            .iter()
+            .rposition(|s| s.name.as_deref() == Some(from.as_str()));
+        let mut d = match parent {
+            Some(i) => self.declared_over(Some(i), base),
+            None => base(from),
+        };
+        d.extend(own);
+        d
+    }
 }
 
 /// Parses a Dockerfile. **Docker-compatible** (FROM/RUN/CMD/ENTRYPOINT/
@@ -351,6 +382,7 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
                     name,
                     from,
                     steps: Vec::new(),
+                    declared: Declared::default(),
                 });
             }
             "RUN" => {
@@ -450,7 +482,10 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
             "HEALTHCHECK" => {
                 let r = rest.trim();
                 if r.eq_ignore_ascii_case("NONE") {
-                    df.healthcheck = None;
+                    // Kept as the word: `None` would inherit the base's check,
+                    // which is what the instruction turns off.
+                    df.healthcheck = Some(vec!["NONE".to_string()]);
+                    stages.last_mut().unwrap().declared.health_options = Some(Default::default());
                 } else if let Some(idx) = r.find("CMD ").or_else(|| r.find("cmd ")) {
                     let after = r[idx + 4..].trim();
                     // Preserve the form (review 2026-11-04): `CMD ["a","b"]` is EXEC
@@ -464,6 +499,8 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
                         vec!["CMD-SHELL".to_string(), after.to_string()]
                     };
                     df.healthcheck = Some(test);
+                    stages.last_mut().unwrap().declared.health_options =
+                        Some(health_options(&r[..idx], n)?);
                 }
             }
             // EXPOSE <port>[/proto] ... — recorded in the image's ExposedPorts
@@ -481,8 +518,34 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
                     }
                 }
             }
-            // compatibility: accepted but with no build effect (metadata)
-            "LABEL" | "MAINTAINER" | "VOLUME" | "STOPSIGNAL" | "SHELL" | "ONBUILD" => {}
+            "LABEL" => {
+                let st = stages.last_mut().unwrap();
+                let env: HashMap<String, String> = st
+                    .steps
+                    .iter()
+                    .filter_map(|s| match s {
+                        Step::Env { key, val } => Some((key.clone(), val.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                st.declared
+                    .labels
+                    .extend(parse_env_pairs(&substitute_vars(rest, &env)?));
+            }
+            "VOLUME" => {
+                let paths = if rest.starts_with('[') {
+                    parse_cmd(rest)
+                } else {
+                    rest.split_whitespace().map(String::from).collect()
+                };
+                stages.last_mut().unwrap().declared.volumes.extend(paths);
+            }
+            "STOPSIGNAL" => {
+                stages.last_mut().unwrap().declared.stop_signal = Some(rest.to_string());
+            }
+            "MAINTAINER" | "SHELL" | "ONBUILD" => df
+                .ignored
+                .push(format!("line {}: `{instr_up}` has no effect", n + 1)),
             other => {
                 return Err(Error::Dockerfile(format!(
                     "Dockerfile line {}: unknown instruction `{other}`",
@@ -498,6 +561,7 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
     df.last_name = last.name;
     df.from = last.from;
     df.steps = last.steps;
+    df.declared = last.declared;
     df.stages = stages;
     // ENV/WORKDIR of the final stage → image config.
     for s in &df.steps {
@@ -550,6 +614,41 @@ pub fn resolve_target_stage(df: &Dockerfile, target: &str) -> Result<Option<usiz
             known.join(", ")
         }
     )))
+}
+
+/// The options before the `CMD` of a `HEALTHCHECK`, under the names and the units
+/// (nanoseconds) of the image config.
+fn health_options(text: &str, line: usize) -> Result<serde_json::Map<String, serde_json::Value>> {
+    let mut out = serde_json::Map::new();
+    for flag in text.split_whitespace() {
+        let bad = || {
+            Error::Dockerfile(format!(
+                "line {}: HEALTHCHECK {flag}: expected --interval, --timeout, --start-period or \
+                 --start-interval with a duration such as 30s, or --retries with a number",
+                line + 1
+            ))
+        };
+        let (name, value) = flag.split_once('=').ok_or_else(bad)?;
+        let key = match name {
+            "--interval" => "Interval",
+            "--timeout" => "Timeout",
+            "--start-period" => "StartPeriod",
+            "--start-interval" => "StartInterval",
+            "--retries" => {
+                let n: u64 = value.parse().map_err(|_| bad())?;
+                out.insert("Retries".into(), n.into());
+                continue;
+            }
+            _ => return Err(bad()),
+        };
+        out.insert(
+            key.into(),
+            delonix_compute::image_ref::duration_nanos(value)
+                .ok_or_else(bad)?
+                .into(),
+        );
+    }
+    Ok(out)
 }
 
 /// `ENV K=V` or `ENV K V` → (key, value).
@@ -1065,21 +1164,26 @@ impl ImageStore {
             .iter()
             .map(|p| (p.clone(), serde_json::json!({})))
             .collect();
-        let workdir = df.workdir.clone().unwrap_or_default();
+        let workdir = df
+            .workdir
+            .clone()
+            .unwrap_or_else(|| base.config.working_dir.clone());
         let user = if df.user.is_empty() {
             base.config.user.clone()
         } else {
             df.user.clone()
         };
-        let config_json = serde_json::json!({
+        let mut config_json = serde_json::json!({
             // Standard OCI/Docker image config fields (interop).
             "architecture": arch,
             "os": "linux",
-            "config": { "Cmd": cmd, "Entrypoint": entrypoint, "Env": env, "User": user, "Cpus": cpus, "Memory": memory, "Security": security, "ExposedPorts": exposed_map },
+            "config": { "Cmd": cmd, "Entrypoint": entrypoint, "Env": env, "User": user, "Cpus": cpus, "Memory": memory, "Security": security, "ExposedPorts": exposed_map, "WorkingDir": workdir, "Healthcheck": healthcheck.as_ref().map(|t| serde_json::json!({ "Test": t })) },
             "rootfs": { "type": "layers", "diff_ids": diff_ids },
             // Delonix extension (ignored by Docker):
             "created_unix": created,
         });
+        df.declared_over(None, &|_| self.declared(base))
+            .write_into(&mut config_json["config"]);
         let id = self.cas().write(&serde_json::to_vec(&config_json)?)?;
 
         let repo_tags = self.merged_tags(&id, tag);
@@ -1189,6 +1293,7 @@ impl ImageStore {
         arch: &str,
         healthcheck: Option<Vec<String>>,
         exposed_ports: Vec<String>,
+        declared: &Declared,
         ids: &dyn Fn(u32, u32) -> (u32, u32),
     ) -> Result<Image> {
         let buf = Self::pack_rootfs_tar(rootfs, ids)?;
@@ -1203,6 +1308,7 @@ impl ImageStore {
             arch,
             healthcheck,
             exposed_ports,
+            declared,
         )
     }
 
@@ -1240,6 +1346,7 @@ impl ImageStore {
         // path does not have the `df` here, so the same loss the `healthcheck`
         // comment above describes would hit `ExposedPorts` without this.
         exposed_ports: Vec<String>,
+        declared: &Declared,
     ) -> Result<Image> {
         let layer = self.cas().write(&tar_bytes)?; // uncompressed tar → diff_id = digest
         let diff_ids = vec![format!("sha256:{}", strip(&layer))];
@@ -1248,13 +1355,14 @@ impl ImageStore {
             .iter()
             .map(|p| (p.clone(), serde_json::json!({})))
             .collect();
-        let config_json = serde_json::json!({
+        let mut config_json = serde_json::json!({
             "architecture": arch,
             "os": "linux",
             "config": { "Cmd": cmd, "Entrypoint": entrypoint, "Env": env, "User": user, "WorkingDir": workdir, "Healthcheck": healthcheck.as_ref().map(|t| serde_json::json!({ "Test": t })), "ExposedPorts": exposed_map },
             "rootfs": { "type": "layers", "diff_ids": diff_ids },
             "created_unix": created,
         });
+        declared.write_into(&mut config_json["config"]);
         let id = self.cas().write(&serde_json::to_vec(&config_json)?)?;
         let repo_tags = self.merged_tags(&id, tag);
         let img = Image {
@@ -1308,13 +1416,20 @@ impl ImageStore {
         // --platform flag of its own to override it with.
         let arch = base.config.architecture.clone();
         let created = now_unix();
-        let config_json = serde_json::json!({
+        let exposed_map: serde_json::Map<String, serde_json::Value> = base
+            .config
+            .exposed_ports
+            .iter()
+            .map(|p| (p.clone(), serde_json::json!({})))
+            .collect();
+        let mut config_json = serde_json::json!({
             "architecture": arch,
             "os": "linux",
-            "config": { "Cmd": cmd, "Entrypoint": entrypoint, "Env": env, "Cpus": cpus, "Memory": memory, "Security": security },
+            "config": { "Cmd": cmd, "Entrypoint": entrypoint, "Env": env, "Cpus": cpus, "Memory": memory, "Security": security, "User": base.config.user, "WorkingDir": workdir, "Healthcheck": healthcheck.as_ref().map(|t| serde_json::json!({ "Test": t })), "ExposedPorts": exposed_map },
             "rootfs": { "type": "layers", "diff_ids": diff_ids },
             "created_unix": created,
         });
+        self.declared(base).write_into(&mut config_json["config"]);
         let id = self.cas().write(&serde_json::to_vec(&config_json)?)?;
         let repo_tags = self.merged_tags(&id, tag);
         let img = Image {
@@ -1330,7 +1445,7 @@ impl ImageStore {
                 security,
                 healthcheck,
                 exposed_ports: base.config.exposed_ports.clone(),
-                user: String::new(),
+                user: base.config.user.clone(),
                 working_dir: workdir.clone(),
                 architecture: arch,
             },
@@ -1880,5 +1995,48 @@ mod tests {
             parse_env_pairs("GREETING hello world"),
             vec![("GREETING".into(), "hello world".into())]
         );
+    }
+
+    #[test]
+    fn labels_volumes_signal_and_health_options_reach_the_config() {
+        use crate::image::Declared;
+        let df = parse_dockerfile(
+            "FROM base AS one\nENV V=2\nLABEL a=1 ver=$V\nSTOPSIGNAL SIGQUIT\n\
+             FROM one\nLABEL a=\"3 4\" b=5\nVOLUME /data /more\nVOLUME [\"/json\"]\n\
+             HEALTHCHECK --interval=1m30s --retries=7 CMD true\nSHELL [\"/bin/bash\"]\n",
+        )
+        .unwrap();
+        let base = Declared {
+            labels: [("from".to_string(), "base".to_string())].into(),
+            stop_signal: Some("SIGTERM".into()),
+            ..Default::default()
+        };
+        let d = df.declared_over(None, &|_| base.clone());
+        let mut c = serde_json::json!({ "Healthcheck": { "Test": df.healthcheck } });
+        d.write_into(&mut c);
+        assert_eq!(
+            c,
+            serde_json::json!({
+                "Labels": { "from": "base", "a": "3 4", "ver": "2", "b": "5" },
+                "StopSignal": "SIGQUIT",
+                "Volumes": { "/data": {}, "/more": {}, "/json": {} },
+                "Healthcheck": {
+                    "Test": ["CMD-SHELL", "true"], "Interval": 90_000_000_000u64, "Retries": 7
+                },
+            })
+        );
+        assert_eq!(df.ignored.len(), 1);
+        // `--target one` takes nothing from the stage after it.
+        assert_eq!(
+            df.declared_over(Some(0), &|_| base.clone()).volumes.len(),
+            0
+        );
+        assert!(parse_dockerfile("FROM a\nHEALTHCHECK --interval=5 CMD true\n").is_err());
+    }
+
+    #[test]
+    fn healthcheck_none_is_kept_so_that_the_base_does_not_come_back() {
+        let df = parse_dockerfile("FROM a\nHEALTHCHECK NONE\n").unwrap();
+        assert_eq!(df.healthcheck, Some(vec!["NONE".to_string()]));
     }
 }

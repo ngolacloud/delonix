@@ -77,6 +77,14 @@ pub(crate) fn new(
     up: bool,
     edge: super::scaffold::EdgeArgs,
 ) -> Result<()> {
+    if template == "list" {
+        return Err(Error::Invalid(
+            super::po::t(
+                "`list` is not a template — `delonix init --template list` prints the templates",
+            )
+            .into(),
+        ));
+    }
     super::scaffold::check_project_name(&name)?;
     let dir = dir.unwrap_or_else(|| PathBuf::from(&name));
     let abs = absolute(&dir);

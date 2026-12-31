@@ -4298,8 +4298,8 @@ msgstr ""
 msgid "no kind-mode cluster — create one with `delonix cluster create`"
 msgstr "não há nenhum cluster em modo kind — cria um com `delonix cluster create`"
 
-msgid "several clusters ({names}) — pick one with `--name`"
-msgstr "há vários clusters ({names}) — escolhe um com `--name`"
+msgid "several clusters ({names}) — say which one"
+msgstr "há vários clusters ({names}) — diz qual"
 
 msgid "cluster '{name}' has no running node — start it before loading images"
 msgstr "o cluster '{name}' não tem nenhum nó a correr — arranca-o antes de carregar imagens"
@@ -6410,8 +6410,8 @@ msgstr "Imprime UMA snapshot em JSON e sai (sem TUI, sem ANSI) — para scripts/
 msgid "Prints the resolved project (containers/networks/volumes) and exits without creating anything"
 msgstr "Imprime o projecto resolvido (containers/redes/volumes) e sai sem criar nada"
 
-msgid "Quota (e.g. `2g`) — only applied if `--quota` is given"
-msgstr "Quota (ex.: `2g`) — só aplicada se vier `--quota`"
+msgid "A size to watch (e.g. `2g`): `volume ls` says OVER past it. It does not stop the writes"
+msgstr "Um tamanho a vigiar (ex.: `2g`): o `volume ls` diz OVER acima dele. Não pára as escritas"
 
 msgid "Remove it even with live references — DESTROYS the data of whatever is still using it"
 msgstr "Remove-o mesmo com referências vivas — DESTRÓI os dados de quem ainda o estiver a usar"
@@ -7992,8 +7992,8 @@ msgstr "quanto disco um deles ocupa mesmo, medido de dentro do userns"
 msgid "a local named volume — the default driver"
 msgstr "um volume nomeado local — o driver por omissão"
 
-msgid "with a size cap, so one workload cannot fill the whole disk"
-msgstr "com um tecto de tamanho, para um workload não encher o disco todo"
+msgid "with a size to watch: `volume ls` says OVER past it, and nothing stops the writes"
+msgstr "com um tamanho a vigiar: o `volume ls` diz OVER acima dele, e nada pára as escritas"
 
 msgid "an NFS export straight as a volume, without the friendlier `storage` declaration"
 msgstr "um export NFS logo como volume, sem a declaração `storage`, que é mais amigável"
@@ -18598,8 +18598,8 @@ msgstr "Um número de série de certificado de cliente a revogar (hex, como `nod
 msgid "Where to write the CRL (PEM)"
 msgstr "Onde escrever a CRL (PEM)"
 
-msgid "The enrollment authority address: `host:port` or `tcp://host:port`"
-msgstr "O endereço da autoridade de inscrição: `host:port` ou `tcp://host:port`"
+msgid "The enrollment authority address: `host:port`, `tcp://host:port` or `https://host:port`"
+msgstr "O endereço da autoridade de inscrição: `host:porto`, `tcp://host:porto` ou `https://host:porto`"
 
 msgid "The node CA certificate (PEM) to PIN for the authority's server identity — this is what stops a man-in-the-middle from harvesting the token"
 msgstr "O certificado da CA de nó (PEM) a FIXAR para a identidade de servidor da autoridade — é isto que impede um man-in-the-middle de colher o token"
@@ -19481,8 +19481,8 @@ msgstr "deriva: este motor instalou '{desired}' e o cluster está a correr '{obs
 msgid "drift: this engine installed '{desired}' and the cluster has no pod-network agent at all — the DaemonSet is gone. Pods will not get addresses. Re-run `delonix cluster apply` with the same manifest: the install path is idempotent and will reinstate it"
 msgstr "deriva: este motor instalou '{desired}' e o cluster não tem agente nenhum da rede dos pods — o DaemonSet desapareceu. Os pods não vão receber endereços. Volta a correr `delonix cluster apply` com o mesmo manifesto: a instalação é idempotente e repõe-no"
 
-msgid "reading kind config {path}"
-msgstr "a ler a configuração do kind {path}"
+msgid "kind config {path}"
+msgstr "configuração do kind {path}"
 
 msgid "no cluster kubeconfig cached — run `cluster create`/`cluster apply`/`cluster kubeadm` first"
 msgstr "não há nenhum kubeconfig de cluster em cache — corre primeiro `cluster create`/`cluster apply`/`cluster kubeadm`"
@@ -19496,14 +19496,17 @@ msgstr "corre primeiro `cluster create`/`cluster apply`/`cluster kubeadm`"
 msgid "available: {names}"
 msgstr "disponíveis: {names}"
 
-msgid "no kubeconfig for cluster '{name}' — tried {cache} and ~/.kube/config-{name} ({hint})"
-msgstr "não há kubeconfig para o cluster '{name}' — tentei {cache} e ~/.kube/config-{name} ({hint})"
+msgid "kubeconfig for cluster '{name}' — tried {cache} and ~/.kube/config-{name} ({hint})"
+msgstr "kubeconfig para o cluster '{name}' — tentei {cache} e ~/.kube/config-{name} ({hint})"
 
 msgid "kubectl {args}: failed (exit {code})"
 msgstr "kubectl {args}: falhou (saída {code})"
 
-msgid "kubectl not found on PATH — install it to use `cluster drain`/`cluster uncordon`/`cluster upgrade` (https://kubernetes.io/docs/tasks/tools/)"
-msgstr "o kubectl não está no PATH — instala-o para usar `cluster drain`/`cluster uncordon`/`cluster upgrade` (https://kubernetes.io/docs/tasks/tools/)"
+msgid "kubectl not found on PATH, and this cluster has no running kind-mode control-plane to run it in — install it: https://kubernetes.io/docs/tasks/tools/"
+msgstr "o kubectl não está no PATH, e este cluster não tem nenhum control-plane em modo kind a correr onde o usar — instala-o: https://kubernetes.io/docs/tasks/tools/"
+
+msgid "could not ask cluster '{name}' which pod network it runs: {why}"
+msgstr "não foi possível perguntar ao cluster '{name}' que rede de pods usa: {why}"
 
 msgid "running kubectl: {e}"
 msgstr "a correr o kubectl: {e}"
@@ -20982,8 +20985,14 @@ msgstr "mode={mode} denyPrivileged={priv} denyHostNetwork={net} denyLatestTag={t
 msgid "allocated in storage pool '{pool}' — remove it with `volume rm`, which gives the data back to the pool"
 msgstr "alocado no storage pool '{pool}' — remove-o com `volume rm`, que devolve os dados ao pool"
 
-msgid "ShareVolume '{name}': storageRef '{storage_ref}' does not exist — create it first (`delonix volume create --type <nfs|cifs|smb|webdav> ...` / `kind: Volume`)"
-msgstr "ShareVolume '{name}': o storageRef '{storage_ref}' não existe — cria-o primeiro (`delonix volume create --type <nfs|cifs|smb|webdav> ...` / `kind: Volume`)"
+msgid "volume '{storage_ref}', the parent of '{name}' — create it first (`delonix volume create {storage_ref}` / `kind: Volume`)"
+msgstr "volume '{storage_ref}', o pai de '{name}' — cria-o primeiro (`delonix volume create {storage_ref}` / `kind: Volume`)"
+
+msgid "`list` is not a template — `delonix init --template list` prints the templates"
+msgstr "`list` não é um template — `delonix init --template list` mostra os templates"
+
+msgid "a route goes between two networks, and both are '{name}'"
+msgstr "uma rota liga duas redes, e as duas são '{name}'"
 
 msgid "snapshot/{name}: {snap} of {kind} {target} ({state})"
 msgstr "snapshot/{name}: {snap} de {kind} {target} ({state})"
@@ -23742,3 +23751,6 @@ msgstr "[{host}] não tem a rede '{network}' — cria-a lá primeiro, ou escolhe
 
 msgid "[{host}] stops the processes of {user} when their last session ends, the VM included: run `loginctl enable-linger {user}` there"
 msgstr "[{host}] termina os processos de {user} quando a última sessão acaba, incluindo a VM: corre lá `loginctl enable-linger {user}`"
+
+msgid "cluster '{name}'"
+msgstr "cluster '{name}'"

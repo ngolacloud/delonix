@@ -74,6 +74,7 @@ impl delonix_compute::ports::WorkloadImages for HostImages<'_> {
             working_dir: img.config.working_dir.clone(),
             user: img.config.user.clone(),
             exposed_ports: img.config.exposed_ports.clone(),
+            stop_signal: self.store.declared(img).stop_signal,
         }
     }
 

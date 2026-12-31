@@ -3879,14 +3879,19 @@ fn named_image(image: &str) -> &str {
     delonix_oci::image::split_platform_tag(image).map_or(image, |(name, _)| name)
 }
 
+pub(crate) fn check_stop_signal(option: &str, s: &str) -> Result<()> {
+    let n = parse_signal(s).map_err(|e| Error::Invalid(format!("{option}: {e}")))?;
+    if !(1..=64).contains(&n) {
+        return Err(Error::Invalid(format!("{option} {s}: no such signal")));
+    }
+    Ok(())
+}
+
 /// The options whose value only this host can judge (see
 /// `delonix_compute::preflight` for the ones it need not be asked about).
 fn refuse_unusable_options(opts: &RunOpts) -> Result<()> {
     if let Some(s) = opts.stop_signal.as_deref().filter(|s| !s.is_empty()) {
-        let n = parse_signal(s).map_err(|e| Error::Invalid(format!("--stop-signal: {e}")))?;
-        if !(1..=64).contains(&n) {
-            return Err(Error::Invalid(format!("--stop-signal {s}: no such signal")));
-        }
+        check_stop_signal("--stop-signal", s)?;
     }
     runtime::check_devices(&opts.devices)?;
     runtime::check_sysctls(&opts.sysctl, opts.net == "host", opts.host_ipc)?;
@@ -4346,15 +4351,17 @@ pub(crate) fn with_host_workload<R>(
     store: &Store,
     f: impl FnOnce(&runtime::workload::HostWorkload<'_>) -> R,
 ) -> R {
-    with_host_workload_publishing(images, store, &|| {}, f)
+    with_host_workload_publishing(images, store, &|| {}, &|| {}, f)
 }
 
 /// [`with_host_workload`] for a caller that has something to let go once the
-/// record exists (`HostWorkload::on_published`).
+/// record exists (`HostWorkload::on_published`, an unsupervised start), or
+/// something to do after a supervised one (`on_started`).
 fn with_host_workload_publishing<R>(
     images: &ImageStore,
     store: &Store,
     on_published: &dyn Fn(),
+    on_started: &dyn Fn(),
     f: impl FnOnce(&runtime::workload::HostWorkload<'_>) -> R,
 ) -> R {
     let addresses = |l: &delonix_compute::launch::Launch| {
@@ -4392,6 +4399,7 @@ fn with_host_workload_publishing<R>(
         delonix_sdn::uplink::reap_own_uplink(c);
     };
     let on_first_start = |c: &Container| {
+        on_started();
         if let Some(cfg) = c.health.clone() {
             spawn_health_monitor(c.id.clone(), cfg);
         }
@@ -4687,7 +4695,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
                 // then the possible ways out as ready-to-copy commands — whoever
                 // hits this error resolves it without going to --help.
                 let alt = hp.parse::<u32>().map(|n| n + 10000).unwrap_or(18080);
-                return Err(Error::Invalid(super::po::tf(
+                return Err(Error::Conflict(super::po::tf(
                     "port {hp} is already published by container '{owner}'\n\
                      \n\
                      fix it with ONE of these:\n\
@@ -4708,7 +4716,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
                 super::vm_publish::vm_holding(&super::util::state_root(), &hp, None)?
             {
                 let alt = hp.parse::<u32>().map(|n| n + 10000).unwrap_or(18080);
-                return Err(Error::Invalid(super::po::tf(
+                return Err(Error::Conflict(super::po::tf(
                     "port {hp} is already published by VM '{owner}', which keeps it until it is destroyed\n\
                      \n\
                      fix it with ONE of these:\n\
@@ -5273,24 +5281,37 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // (profiled separately by `delonix-linux::spawn_profile`). ADR-0095.
     super::prespawn::mark("record_net");
     super::prespawn::flush(&c.id);
+    let (id_of, name_of) = (c.id.clone(), c.name.clone());
+    let started = || {
+        delonix_node::events::emit(
+            &super::util::state_root(),
+            "container",
+            "start",
+            &id_of,
+            &name_of,
+            Some(&image),
+        );
+    };
     let publish = || {
         if let Some(claim) = &name_claim {
             claim.release();
         }
+        started();
     };
-    let final_status = match with_host_workload_publishing(images, store, &publish, |w| {
-        delonix_compute::launch::start(&opts_copy, &mut c, &launch, w)
-    })? {
-        delonix_compute::launch::Started::Supervised => {
-            // The supervisor takes the whole detached path, so this is where most
-            // `-d` runs end — and where `--wait` used to be silently ignored.
-            if wait_healthy {
-                wait_until_healthy(images, store, &id, wait_timeout)?;
+    let final_status =
+        match with_host_workload_publishing(images, store, &publish, &started, |w| {
+            delonix_compute::launch::start(&opts_copy, &mut c, &launch, w)
+        })? {
+            delonix_compute::launch::Started::Supervised => {
+                // The supervisor takes the whole detached path, so this is where most
+                // `-d` runs end — and where `--wait` used to be silently ignored.
+                if wait_healthy {
+                    wait_until_healthy(images, store, &id, wait_timeout)?;
+                }
+                return Ok(());
             }
-            return Ok(());
-        }
-        delonix_compute::launch::Started::Created(status) => status,
-    };
+            delonix_compute::launch::Started::Created(status) => status,
+        };
     // A supervised start returned above, its supervisor honours `--rm`; a detached
     // start here is unsupervised (`RunOpts::no_supervisor`) and needs a watcher.
     if rm {
@@ -7057,9 +7078,11 @@ fn start_container(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
     // its supervisor restart it once the exit came.
     let _ = store.update(&c.id, |cur| {
         cur.stopped_by_user = false;
+        super::kindmode::lift_unapplied_node_limits(cur);
         true
     });
     c.stopped_by_user = false;
+    super::kindmode::lift_unapplied_node_limits(&mut c);
 
     // A FinOps claim from the PREVIOUS incarnation describes a cgroup that no
     // longer exists (ADR-0129 D4). Dropped here, before the launch and whatever
@@ -8347,6 +8370,7 @@ pub(crate) fn cmd_freeze(store: &Store, id: &str, frozen: bool) -> Result<()> {
 /// blew up with "failed to package the diff: No such file or directory" — the
 /// upperdir doesn't exist. Porting without this would be porting the bug.
 fn cmd_commit(images: &ImageStore, store: &Store, id: &str, tag: &str) -> Result<()> {
+    delonix_oci::image::check_reference(tag)?;
     let c = find(store, id)?;
     // By id first: the tag may be gone, or name a newer image by now (#1796).
     let base = c
@@ -8385,6 +8409,7 @@ fn cmd_commit(images: &ImageStore, store: &Store, id: &str, tag: &str) -> Result
             // A committed image inherits the base's EXPOSEd ports, the same way
             // the overlay `commit_container` path does.
             base.config.exposed_ports.clone(),
+            &images.declared(&base),
             // Packed from the host side: owners go into the layer as the
             // container sees them, not as host uids (see `pack_rootfs_tar`).
             &runtime::container_ids,
@@ -10449,13 +10474,13 @@ pub(crate) fn publish_live(store: &Store, c: &mut Container, spec: &str) -> Resu
             .map(|(h, _, _)| h == hp)
             .unwrap_or(false)
     }) {
-        return Err(Error::Invalid(format!(
+        return Err(Error::Conflict(format!(
             "'{}' already publishes host port {hp} — unpublish it first (--publish-rm {hp})",
             c.name
         )));
     }
     if let Some(owner) = port_owner(store, &hp)? {
-        return Err(Error::Invalid(format!(
+        return Err(Error::Conflict(format!(
             "port {hp} is already published by container '{owner}'"
         )));
     }
