@@ -15,7 +15,7 @@ file is the categorized summary.
 
 ## [0.4.0] - 2026-12-31 — plugins, `system upgrade`, and the faults found testing v0.3.0
 
-A **minor** cut from `develop`. It breaks ten contracts, each listed below with
+A **minor** cut from `develop`. It breaks eleven contracts, each listed below with
 its migration. The prose notes, with what was **not** measured, are in
 [docs/releases/v0.4.0.md](docs/releases/v0.4.0.md).
 
@@ -46,6 +46,8 @@ its migration. The prose notes, with what was **not** measured, are in
 - **`vm stop` and `vm restart` wait for the guest to shut down**, up to 30 s (#1707). **Migrating:** `--time 0` cuts
   the power at once, as before.
 - **`cluster create` removes its nodes when it fails** (#1768). **Migrating:** `--retain` keeps them.
+- **`apply` of a changed Pod asks for `--replace Pod/<name>`** (#1791). It answered 0 and changed nothing.
+  **Migrating:** pass the flag, or add `Replace` to `spec.safety.allow` of a GitOps source.
 - **`cluster upgrade --to` needs the patch version** (#1787): `1.37.0`, not `1.37`.
 - **`emptyDir` with `medium: Memory` is refused when more than one container mounts it** (#1762). Without
   `medium`, a shared one is on disk and no longer in memory.
@@ -107,6 +109,11 @@ its migration. The prose notes, with what was **not** measured, are in
 
 ### Fixed
 
+- **A changed Pod is planned** (#1791). An edit to a member's `command`, `env`, `resources` or volumes, or to
+  any other field of the spec, planned «unchanged», `apply` answered 0 and a GitOps source said «in sync» while
+  the old process kept running. It is now a replace that names the field (`containers.web.env`), so `apply` asks
+  for `--replace Pod/<name>` and a GitOps source for `Replace` in `spec.safety.allow`. A Pod created by an
+  earlier version has nothing to compare with: the plan says so, and never asks to recreate it.
 - **A run option that names nothing is refused** (#1759). A capability, log driver, signal, sysctl, device or DNS
   server that does not exist, a relative `--workdir`, an invalid `--hostname`, an `--env` with no name and a
   `--memory-swap` under `--memory` were dropped, and the container ran with exit 0. **`--cpus` above what the
