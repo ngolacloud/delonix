@@ -236,6 +236,7 @@
 ~	plugin index rm
 ~	plugin install
 ~	plugin ls
+~	plugin push
 ~	plugin rm
 =	pod activate
 ~	pod attach
