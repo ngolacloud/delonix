@@ -502,10 +502,11 @@ pub struct Container {
     /// keeps the runtime default (`0022`).
     #[serde(default)]
     pub umask: Option<u32>,
-    /// Docker/Podman `--cgroupns=private`: unshare a cgroup namespace for the
-    /// container (its `/proc/self/cgroup` root becomes `/`). `false` = `host`.
+    /// Docker/Podman `--cgroupns=host`: share the caller's cgroup namespace.
+    /// `false` (the default, and every record from before this field) gives the
+    /// container its own, with its limits readable under `/sys/fs/cgroup`.
     #[serde(default)]
-    pub cgroupns_private: bool,
+    pub cgroupns_host: bool,
     /// `true` → **privileged** container (`--privileged`): keeps all caps,
     /// seccomp unconfined, cgroup namespace (`CLONE_NEWCGROUP`) and `/sys/fs/cgroup`
     /// mounted RW delegated. Needed to run systemd+containerd (Kind nodes).
@@ -1029,7 +1030,7 @@ impl Container {
             stop_timeout: None,
             init: false,
             umask: None,
-            cgroupns_private: false,
+            cgroupns_host: false,
             cpus: default_cpus(),
             cpu_weight: None,
             cpuset: None,

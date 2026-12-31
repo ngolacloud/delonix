@@ -27,8 +27,10 @@ pub mod regulate;
 pub mod resource_advice;
 pub mod run_host;
 pub mod seccomp_profile;
+pub mod sigproxy;
 pub mod supervise;
 pub mod usage;
+pub mod volume_seed;
 pub mod wake;
 pub mod workload;
 pub mod workload_view;
@@ -3216,6 +3218,7 @@ fn setup_rootfs(
     // stable sort by path depth keeps arrival order among siblings and only
     // lifts parents above their own descendants.
     early_mounts.sort_by_key(|m| mount_target_depth(&m.target));
+    seed_empty_volumes(rootfs, &early_mounts)?;
     for m in early_mounts {
         // A target under `/proc` is mounted here and then COVERED by the
         // `/proc` the engine mounts further down — measured, and deliberately
@@ -5167,14 +5170,10 @@ struct NamespaceSpec {
     /// Kind node (label `io.x-k8s.kind.*`): gets a dedicated cgroup namespace.
     /// A plain `--privileged` container keeps its cgroup hierarchy intact.
     node_cgroup: bool,
-    /// Docker/Podman `--cgroupns=private`: `unshare(CLONE_NEWCGROUP)` after the
-    /// parent has moved us into our leaf but BEFORE `drop_capabilities` (the
-    /// unshare needs `CAP_SYS_ADMIN`), so the container's `/proc/self/cgroup`
-    /// root is `/`. Best-effort and opt-in: `false` (the default, `host`) leaves
-    /// the host view untouched, and a failed unshare simply degrades to that
-    /// same view. Ignored on the Kind node path, which runs its own
-    /// `setup_node_cgroup_ns` unshare.
-    cgroupns_private: bool,
+    /// Docker/Podman `--cgroupns=host`: keep the caller's cgroup namespace. The
+    /// default is one of its own (see `enter_cgroup_namespace`). Ignored on the
+    /// Kind node path, which runs its own in `setup_node_cgroup_ns`.
+    cgroupns_host: bool,
 }
 
 /// The file descriptors tying the child back to the parent.
@@ -5271,6 +5270,44 @@ fn reap_as_init(main_child: libc::pid_t) -> isize {
     main_code
 }
 
+/// Gives the container its own cgroup namespace, rooted at the leaf it is in, and
+/// a view of it at `/sys/fs/cgroup`.
+///
+/// The directory was there and empty, so everything that sizes itself from
+/// `memory.max`/`cpu.max` — a JVM, a Go or Node runtime — saw no limit at all and
+/// took the host's (#1756). Read-only unless `--privileged`, as in Docker: the
+/// limits are the engine's to write. Not mounted without the namespace, which
+/// would show the host's whole tree.
+///
+/// Best-effort: a refusal leaves the container as it was before, with its limits
+/// in force and no view of them.
+fn enter_cgroup_namespace(privileged: bool, mounts: &[Mount]) {
+    if unshare(CloneFlags::CLONE_NEWCGROUP).is_err() {
+        return;
+    }
+    // The caller's own mount there (`-v /sys/fs/cgroup:/sys/fs/cgroup`) wins.
+    if mounts.iter().any(|m| {
+        let t = std::path::Path::new(&m.target);
+        t == std::path::Path::new("/sys") || t.starts_with("/sys/fs/cgroup")
+    }) {
+        return;
+    }
+    let mut flags = MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC;
+    if !privileged {
+        flags |= MsFlags::MS_RDONLY;
+    }
+    // `/sys` is an empty directory of the image under `--net host`, where the
+    // kernel refuses a new sysfs.
+    let _ = std::fs::create_dir_all("/sys/fs/cgroup");
+    let _ = mount(
+        Some("cgroup2"),
+        "/sys/fs/cgroup",
+        Some("cgroup2"),
+        flags,
+        None::<&str>,
+    );
+}
+
 fn container_init(spec: ContainerInitSpec<'_>) -> isize {
     let ContainerInitSpec {
         rootfs,
@@ -5322,7 +5359,7 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
                 host_pid,
                 inherit_userns,
                 node_cgroup,
-                cgroupns_private,
+                cgroupns_host,
             },
         io:
             IoSpec {
@@ -5433,6 +5470,7 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
         on_rootfs: owners_on_rootfs,
         fresh: fresh_volumes,
     } = pending_owner_work(rootfs, run_uid.filter(|u| *u != 0), mounts);
+    let seedable = seedable_volumes(mounts);
     if let Err(e) = setup_rootfs(
         rootfs,
         hostname,
@@ -5588,6 +5626,33 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
             libc::close(w);
         }
     }
+    // CGROUP BEFORE THE WORKLOAD (non-userns twin of the userns GO at the top).
+    // The child cloned WITHOUT a user namespace has, until here, run free: the
+    // parent's `setup_cgroup`/`cgroup.procs` write races the `execvp` below. A
+    // cgroup v2 migration moves a task, never the pages it already faulted, so a
+    // workload that touches its memory in that window (`dd bs=20M` under `-m
+    // 15Mi`) stays uncharged and is never OOM-killed — the CRI OOM conformance
+    // spec failed on exactly this. We block here until the parent writes the GO
+    // byte from `place_without_userns`, which it does only after `setup_cgroup`
+    // placed us in the leaf. Not later: the cgroup namespace just below is rooted
+    // at the cgroup we are in when it is made. The userns path never reaches here
+    // with a pipe (its GO is `sync`, consumed at the top).
+    if let Some((r, w)) = cg_sync {
+        // SAFETY: pipe fds inherited from the clone; close the write, read the
+        // 1-byte GO from the read, close the read. Same shape as the userns `sync`.
+        unsafe {
+            libc::close(w);
+            let mut b = [0u8; 1];
+            let _ = libc::read(r, b.as_mut_ptr() as *mut libc::c_void, 1);
+            libc::close(r);
+        }
+    }
+    // Skipped on the Kind node path, which ran its own in `setup_node_cgroup_ns`.
+    // While we are still uid 0 with every capability: the switch and the drop
+    // below take away what both steps need.
+    if !cgroupns_host && !node_cgroup {
+        enter_cgroup_namespace(privileged, mounts);
+    }
     // After the READY byte so the flush never sits in the parent's `mounts`
     // window; `cid` ties this child line to its parent line in the JSONL.
     spawn_profile::child_flush(cid);
@@ -5608,6 +5673,7 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
     if owners_on_rootfs {
         apply_image_owners(&image_owners);
     }
+    own_seeded_volumes(&seedable, &image_owners);
     // image `USER` (≠ root): switch to the requested uid/gid HERE, while the
     // capabilities to do it are still held — and keep them across the switch
     // (`PR_SET_KEEPCAPS`), so the confinement below narrows them exactly as it
@@ -5674,18 +5740,6 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
                 "delonix: setgroups({groups:?}) failed — are the gids inside the mapped range?"
             );
         }
-    }
-    // Docker/Podman `--cgroupns=private`: anchor the cgroup namespace at our
-    // CURRENT cgroup — the parent has by now moved us into the leaf `dlx-<id>`
-    // (the mounts/ready gate above sequences after that), so the container's
-    // `/proc/self/cgroup` root becomes `/`. MUST run here, while we still hold
-    // `CAP_SYS_ADMIN` from the user namespace: after `drop_capabilities` below
-    // the `unshare(CLONE_NEWCGROUP)` would fail EPERM. Opt-in and best-effort:
-    // `host` (the default) never reaches here, and a refusal leaves the host
-    // view — the same as not asking. Skipped on the Kind node path, which ran
-    // its own unshare in `setup_node_cgroup_ns`.
-    if cgroupns_private && !node_cgroup {
-        let _ = unshare(CloneFlags::CLONE_NEWCGROUP);
     }
     if no_new_privs {
         set_no_new_privs(); // no execve gains privileges (anti-escalation)
@@ -5770,27 +5824,6 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
         // SAFETY: libc umask always succeeds, returning the previous mask.
         unsafe {
             libc::umask(m as libc::mode_t);
-        }
-    }
-    // CGROUP BEFORE THE WORKLOAD (non-userns twin of the userns GO at the top).
-    // The child cloned WITHOUT a user namespace has, until here, run free: the
-    // parent's `setup_cgroup`/`cgroup.procs` write races the `execvp` below. A
-    // cgroup v2 migration moves a task, never the pages it already faulted, so a
-    // workload that touches its memory in that window (`dd bs=20M` under `-m
-    // 15Mi`) stays uncharged and is never OOM-killed — the CRI OOM conformance
-    // spec failed on exactly this. We block here, the LAST point before the user
-    // command (both the `--init` reaper and the `execvp` are past it), until the
-    // parent writes the GO byte from `place_without_userns` — which it does only
-    // after `setup_cgroup` placed us in the leaf. The userns path never reaches
-    // here with a pipe (its GO is `sync`, already consumed before `setup_cgroup`).
-    if let Some((r, w)) = cg_sync {
-        // SAFETY: pipe fds inherited from the clone; close the write, read the
-        // 1-byte GO from the read, close the read. Same shape as the userns `sync`.
-        unsafe {
-            libc::close(w);
-            let mut b = [0u8; 1];
-            let _ = libc::read(r, b.as_mut_ptr() as *mut libc::c_void, 1);
-            libc::close(r);
         }
     }
     // Docker/Podman `--init`: become a tiny reaping init. Everything above (the
@@ -6144,6 +6177,69 @@ fn empty_named_volumes(mounts: &[Mount]) -> Vec<String> {
         .iter()
         .filter(|m| !m.readonly && is_empty_named_volume(std::path::Path::new(&m.source)))
         .map(|m| m.target.clone())
+        .collect()
+}
+
+/// Gives each volume that is still empty what the image has at its mount point
+/// (see [`volume_seed`]). Before the binds: a mount hides what it is mounted on.
+///
+/// A copy that fails stops the start. The alternative is what this replaces: a
+/// container that runs over an empty directory where its files should be.
+fn seed_empty_volumes(rootfs: &str, mounts: &[&Mount]) -> nix::Result<()> {
+    for m in mounts {
+        let data = std::path::Path::new(&m.source);
+        if !mount_target_safe(&m.target) || !is_empty_named_volume(data) {
+            continue;
+        }
+        let Some(image_dir) = safe_bind_target(rootfs, &m.target).filter(|p| p.is_dir()) else {
+            continue;
+        };
+        let tag = std::process::id().to_string();
+        if let Err(e) = volume_seed::seed(&image_dir, data, &tag) {
+            eprintln!(
+                "delonix: could not copy the image's {} into its empty volume: {e}",
+                m.target
+            );
+            return Err(nix::errno::Errno::from_i32(
+                e.raw_os_error().unwrap_or(libc::EIO),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The targets of the volumes [`seed_empty_volumes`] may fill, read before it does.
+fn seedable_volumes(mounts: &[Mount]) -> Vec<String> {
+    mounts
+        .iter()
+        .filter(|m| is_empty_named_volume(std::path::Path::new(&m.source)))
+        .map(|m| m.target.clone())
+        .collect()
+}
+
+/// The image's owners INSIDE the volumes that were filled from it. The copy took
+/// the owners the root filesystem had on disk, which are the image's only when the
+/// lower stack carries them as a layer (ADR-0125). The mount point itself is
+/// [`own_fresh_volumes`]'s.
+fn own_seeded_volumes(targets: &[String], owners: &[delonix_compute::owners::Owner]) {
+    for o in seeded_owners(targets, owners) {
+        lchown_one(&std::path::Path::new("/").join(&o.path), o.uid, o.gid);
+    }
+}
+
+/// The `owners` strictly below one of `targets`. PURE.
+fn seeded_owners<'a>(
+    targets: &[String],
+    owners: &'a [delonix_compute::owners::Owner],
+) -> Vec<&'a delonix_compute::owners::Owner> {
+    owners
+        .iter()
+        .filter(|o| {
+            targets.iter().any(|t| {
+                let t = std::path::Path::new(t.trim_start_matches('/'));
+                o.path != t && o.path.starts_with(t)
+            })
+        })
         .collect()
 }
 
@@ -8583,6 +8679,10 @@ pub struct RunSpec<'a> {
     /// **With userns it runs BEFORE releasing the child** — see `spawn`: the network must
     /// be ready before the entrypoint starts.
     pub on_started: Option<&'a StartedHook<'a>>,
+    /// Called once the record names the new process, before a foreground start
+    /// waits for it: what the caller held only until the container could be found
+    /// by name (the claim on that name) is let go here, not when the container ends.
+    pub on_published: Option<&'a dyn Fn()>,
     /// Container IP to write into `/etc/hosts` (mapped to the hostname), as
     /// Docker/Podman do. `None` = only the loopback entries.
     pub hosts_ip: Option<String>,
@@ -8770,15 +8870,16 @@ fn overlay_staging_root(rootfs: &str) -> Option<String> {
 }
 
 fn write_inside_rootfs(rootfs: &str, rel: &str, contents: &str) {
-    let Some(path) = safe_bind_target(rootfs, rel) else {
-        // Loud, not silent: a refusal here means the image tried to redirect
-        // us out of its own tree, which is the interesting case.
-        eprintln!("delonix: refusing to write '{rel}': path escapes the rootfs (symlink?)");
-        return;
+    // Loud, not silent: a refusal here means the image tried to redirect us out of
+    // its own tree, which is the interesting case.
+    let why = match safe_bind_target(rootfs, rel) {
+        None => "path escapes the rootfs (symlink?)".to_string(),
+        Some(path) => match std::fs::write(&path, contents) {
+            Ok(()) => return,
+            Err(e) => e.to_string(),
+        },
     };
-    if let Err(e) = std::fs::write(&path, contents) {
-        eprintln!("delonix: could not write '{rel}': {e}");
-    }
+    eprintln!("delonix: '{rel}' was not written: {why}");
 }
 
 /// Writes `/etc/hostname` and `/etc/hosts` into the rootfs, as Docker/Podman (which
@@ -9521,6 +9622,9 @@ fn spawn(
     refuse_failed_detached_start(container, pid, spec, pipes.exec, detach, &mounted)?;
 
     publish_or_discard(store, container, pid, replaces_record)?;
+    if let Some(hook) = spec.on_published {
+        hook();
+    }
     // Startup is done: the process runs, is in its cgroup, its network is up and
     // its record is published. Emit the phase profile here — the `wait_foreground`
     // below is the WORKLOAD, not the start. `net` tags host vs isolated so the two
@@ -9734,7 +9838,7 @@ struct InitInputs {
     oom_score_adj: Option<i32>,
     init: bool,
     umask: Option<u32>,
-    cgroupns_private: bool,
+    cgroupns_host: bool,
     mounts: Vec<Mount>,
     read_only: bool,
     tmpfs: Vec<String>,
@@ -9812,7 +9916,7 @@ impl InitInputs {
             oom_score_adj: container.oom_score_adj,
             init: container.init,
             umask: container.umask,
-            cgroupns_private: container.cgroupns_private,
+            cgroupns_host: container.cgroupns_host,
             mounts: spec.mounts.clone(),
             read_only: container.read_only,
             tmpfs: container.tmpfs.clone(),
@@ -9912,7 +10016,7 @@ impl InitInputs {
                 host_pid: self.host_pid,
                 inherit_userns: self.inherit_userns,
                 node_cgroup: self.node_cgroup,
-                cgroupns_private: self.cgroupns_private,
+                cgroupns_host: self.cgroupns_host,
             },
             io,
         }
@@ -10749,8 +10853,12 @@ fn publish_or_discard(
 fn wait_foreground(store: &Store, container: &mut Container, pid: Pid) -> Result<Status> {
     let cgroup = live_cgroup(container);
     let oom_before = oom_kills_before(container, &cgroup);
+    // A signal sent to this process is the container's (see `sigproxy`). Held only
+    // until the exit is seen, while the pid is still ours to signal.
+    let relay = sigproxy::Relay::to(pid.as_raw(), true);
     // Not reaped until the record says how it ended: see `wait_exit`.
     let st = wait_exit(pid)?;
+    drop(relay);
     let status = wait_to_status(st);
     let oom = died_of_oom(&status, oom_before, oom_kill_count(&cgroup));
     // Under the lock, on the record as it is NOW — the supervisor's way. A
@@ -11595,6 +11703,15 @@ pub fn exec_with(
         .filter(|p| safe_to_signal(*p, container.pid_starttime))
         .ok_or_else(|| Error::NotRunning(container.short_id().to_string()))?;
     require_mounted(container)?;
+    // The exec joins the container's cgroup, so in a frozen one it froze too: the
+    // caller hung until someone resumed the container.
+    if is_frozen(container) {
+        return Err(Error::NotRunning(format!(
+            "{} is paused — resume it with `delonix container unpause {}` first",
+            container.short_id(),
+            container.name
+        )));
+    }
 
     // Joins the user namespace FIRST (to gain caps in that ns and be able to join the
     // rest); then UTS, NET, PID and MNT (mnt last). The `user` is ALWAYS included:
@@ -11613,7 +11730,8 @@ pub fn exec_with(
     // engine's sysctl path, which was correct all along.
     //
     // `mnt` stays LAST: the order is load-bearing (see below).
-    let ns_list: &[&str] = &["user", "uts", "net", "ipc", "pid", "mnt"];
+    // `cgroup` too, so `/proc/self/cgroup` in an exec reads like the container's own.
+    let ns_list: &[&str] = &["user", "uts", "net", "ipc", "cgroup", "pid", "mnt"];
     // Open the fds in the PARENT (they resolve in the host context); they are inherited by the fork.
     // Skip the namespaces we ALREADY share (same inode) — e.g. a container
     // with a user ns but no network shares the host's `net`, and joining it after
@@ -14318,6 +14436,38 @@ pub enum LimitUpdate {
     NotEnforced,
 }
 
+/// The smallest memory ceiling a container may be given (Docker's own floor).
+/// Below it the init is killed before it can run anything.
+pub const MIN_MEMORY_BYTES: u64 = 6 * 1024 * 1024;
+
+/// Refuses a `--memory` below [`MIN_MEMORY_BYTES`]. A value that is not a size is
+/// left to the parser that names it. PURE.
+pub fn check_memory_floor(memory: &str) -> Result<()> {
+    match try_mem_bytes(memory) {
+        Some(b) if b < MIN_MEMORY_BYTES => Err(Error::InvalidMemoryLimit(format!(
+            "--memory {memory}: the minimum is 6M (a bare number is bytes)"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses a live ceiling the container is already past. The kernel accepts it
+/// and kills what does not fit, so the update reported success over a dead
+/// container. Only `anon` is counted: the page cache is reclaimed. PURE.
+fn refuse_limit_below_usage(memory: &str, memory_stat: &str) -> Result<()> {
+    let anon = memory_stat
+        .lines()
+        .find_map(|l| l.strip_prefix("anon "))
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    match (try_mem_bytes(memory), anon) {
+        (Some(limit), Some(used)) if used >= limit => Err(Error::InvalidMemoryLimit(format!(
+            "--memory {memory}: the container's processes hold {used} bytes right now, so the \
+             kernel would kill them — pick a higher limit, or stop the container first"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Rewrites, LIVE, a container's cgroup limits (`docker update`).
 ///
 /// Returns which of the three cases happened — see `LimitUpdate`. The caller MUST
@@ -14343,6 +14493,8 @@ pub fn update_limits(
         });
     }
     if let Some(m) = memory {
+        let stat = std::fs::read_to_string(format!("{cg}/memory.stat")).unwrap_or_default();
+        refuse_limit_below_usage(m, &stat)?;
         write_limit(&cg, "memory.max", m)?;
     }
     if let Some(c) = cpus {
@@ -19536,5 +19688,31 @@ mod pidfd_tests {
             Some(libc::ESRCH),
             "the refusal must be ESRCH (gone), not a signal to a recycled pid"
         );
+    }
+}
+
+#[cfg(test)]
+mod memory_floor_tests {
+    use super::{check_memory_floor, refuse_limit_below_usage};
+
+    #[test]
+    fn a_ceiling_nothing_can_run_under_is_refused() {
+        for tiny in ["1", "5M", "5Mi", "6291455"] {
+            let e = check_memory_floor(tiny).unwrap_err();
+            assert_eq!(e.number(), 1102, "{tiny}");
+        }
+        for fine in ["6M", "6291456", "64Mi", "1G", "max"] {
+            assert!(check_memory_floor(fine).is_ok(), "{fine}");
+        }
+    }
+
+    #[test]
+    fn a_live_ceiling_below_what_the_processes_hold_is_refused() {
+        let stat = "anon 20971520\nfile 90000000\n";
+        assert!(refuse_limit_below_usage("16M", stat).is_err());
+        // The page cache is not counted: it is reclaimed, nothing is killed.
+        assert!(refuse_limit_below_usage("32M", stat).is_ok());
+        assert!(refuse_limit_below_usage("max", stat).is_ok());
+        assert!(refuse_limit_below_usage("16M", "").is_ok());
     }
 }
