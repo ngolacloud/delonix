@@ -5208,6 +5208,14 @@ check "vm ls" ok "$BIN" vm ls
 # argument», nunca por a imagem não existir. Um teste que passa pela razão errada
 # é pior que um teste em falta: dá cobertura por adquirida.
 check "vm create com disco inexistente recusa" fail "$BIN" vm create "vm-$PFX" --disk /nao/existe.qcow2
+# #1767: each of these booted a VM other than the one described. The disk does not
+# exist either, so the message is what says which refusal came first.
+for bad in "--memory abc|not a size" "--vcpus 0|at least 1 vCPU" "--ssh-key garbage|not a public key" \
+  "--restart-policy bogus|not a restart policy" "--rm --restart-policy always|exclude each other"; do
+  check "vm create ${bad%%|*}: refused by name (#1767)" ok bash -c "
+    out=\$('$BIN' vm create 'vb-$PFX' --disk /nao/existe.qcow2 ${bad%%|*} 2>&1) && exit 1
+    grep -q '${bad##*|}' <<<\"\$out\" || { echo \"\$out\"; exit 1; }"
+done
 # ADR-0050 D6: a requirement by capability name. An unknown name is an invalid
 # argument (1) BEFORE any backend is asked; a backend whose report does not
 # mark the entry usable is refused in the UNAVAILABLE class (69) before the disk
@@ -10110,6 +10118,7 @@ check "volume export: files of a subordinate id, owners kept through import (#17
 check "rm -f of a running --rm container answers 0 (#1801)" ok bash -c "
   '$BIN' container run -d --rm --net none --name 'rmf-$PFX' '$IMG' sleep 90 >/dev/null && '$BIN' container rm -f 'rmf-$PFX'"
 check "delete of a service that does not exist answers 4 (#1795)" 4 "$BIN" delete services "nosuch-$PFX"
+check "describe of a runtime policy on a node with none answers 4 (#1795)" 4 env DELONIX_ROOT="$OUT/nopolicy" "$BIN" describe runtimepolicies nosuch
 
 # --- #1763: a pod that shares its PID namespace ------------------------------
 printf 'apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: {name: sp-%s}\nspec:\n  restartPolicy: Always\n  shareProcessNamespace: true\n  containers:\n  - {name: a, image: "%s", command: [sleep, "900"]}\n  - {name: b, image: "%s", command: [sleep, "901"]}\n' "$PFX" "$IMG" "$IMG" >"$OUT/sp.yaml"

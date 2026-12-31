@@ -685,6 +685,7 @@ fn allowed_syscalls() -> Vec<i64> {
     // PORTABLE allowlist (exists on x86_64 and aarch64). The legacy syscalls
     // that only exist on x86_64 (old open/stat/fork/*at…) are added
     // conditionally — on aarch64 the `*at`/`clone` variants are used.
+    #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
     let mut v: Vec<i64> = vec![
         // files / FS
         SYS_read,

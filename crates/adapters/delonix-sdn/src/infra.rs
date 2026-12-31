@@ -7766,8 +7766,11 @@ fn do_unfirewall(ip: &str) -> Result<()> {
             ));
         }
     }
+    // Declared before it is deleted: most addresses never had a chain, and deleting
+    // one that is not there fails the script (#1767). A no-op when it exists.
     script.push_str(&format!(
-        "delete chain {INGRESS_FAMILY} {INGRESS_TABLE} {chain}\n"
+        "add chain {INGRESS_FAMILY} {INGRESS_TABLE} {chain}\n\
+         delete chain {INGRESS_FAMILY} {INGRESS_TABLE} {chain}\n"
     ));
     // The failure goes back on the control line instead of being dropped (#1030):
     // a script refused as a whole left the deny in force and answered «ok».
