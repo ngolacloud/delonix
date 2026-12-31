@@ -194,10 +194,10 @@ const CREATE_PID: &str = "create.pid";
 /// Held by `create` for as long as it runs. Removing the file on drop covers
 /// both endings: success, and an error that returns — in each the create is
 /// over, and a node without `admin.conf` from then on is a create that died.
-struct CreateInProgress(std::path::PathBuf);
+pub(crate) struct CreateInProgress(std::path::PathBuf);
 
 impl CreateInProgress {
-    fn mark(name: &str) -> Result<Self> {
+    pub(crate) fn mark(name: &str) -> Result<Self> {
         Self::mark_in(&cluster_dir(name))
     }
 
@@ -1192,7 +1192,11 @@ fn boot_node(
             // fuse for free; our /dev is a tmpfs with a curated list, so
             // it is requested explicitly. It is safe in rootless: on the host
             // /dev/fuse is crw-rw-rw-.
-            devices: vec!["/dev/fuse".to_string()],
+            devices: ["/dev/fuse"]
+                .into_iter()
+                .filter(|d| std::path::Path::new(d).exists())
+                .map(str::to_string)
+                .collect(),
             ports: publish,
             privileged: true,
             entrypoint: None,
@@ -2451,6 +2455,11 @@ fn doomed_in(
         if vms.iter().any(|v| super::cluster::is_cluster_vm(v, &name)) {
             continue;
         }
+        // A cluster being created has no nodes until its image is pulled, and
+        // its directory went from under it (#1769).
+        if create_in_progress_in(&root.join("clusters").join(&name)) {
+            continue;
+        }
         names.insert(name);
     }
     names.into_iter().collect()
@@ -2504,6 +2513,12 @@ fn partition_doomed(doomed: &[String], names: &[String]) -> (Vec<String>, Vec<St
 /// of THIS verb, which is what sends the operator to the right one instead of
 /// to `--help`.
 fn why_not_doomed(store: &Store, name: &str) -> Result<Error> {
+    if create_in_progress(name) {
+        return Ok(Error::Conflict(super::po::tf(
+            "cluster '{name}' is being created right now — wait for it, or stop that command",
+            &[("name", name)],
+        )));
+    }
     let nodes = nodes_of(store, name)?.len();
     if nodes > 0 {
         return Ok(Error::Invalid(super::po::tf(
@@ -5171,6 +5186,26 @@ mod leftover_tests {
                 "cluster 'lab' still has {alive:?}"
             );
         }
+        // One being created has nodes of neither kind yet (#1769). `sleep` under
+        // our name stands in for the other command.
+        use std::os::unix::process::CommandExt;
+        let mut creating = std::process::Command::new("sleep")
+            .arg0("delonix")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let mark = root.path().join("clusters/lab").join(super::CREATE_PID);
+        std::fs::write(&mark, creating.id().to_string()).unwrap();
+        // `spawn` can return an instant before the kernel shows the new argv.
+        let argv = format!("/proc/{}/cmdline", creating.id());
+        while !std::fs::read(&argv).unwrap().starts_with(b"delonix") {
+            std::thread::yield_now();
+        }
+        let spared = doomed_in(root.path(), &live(&[]), &[]);
+        creating.kill().unwrap();
+        creating.wait().unwrap();
+        assert_eq!(spared, vec!["gone".to_string()]);
+        std::fs::remove_file(&mark).unwrap();
         // A VM whose name merely starts with the same characters belongs to
         // another cluster and accounts for nothing here.
         assert_eq!(

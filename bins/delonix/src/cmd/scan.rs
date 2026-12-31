@@ -1732,11 +1732,15 @@ pub fn admission_trust_on_pull(
     images: &ImageStore,
     reference: &str,
     manifest_digest: &str,
+    img: &Image,
 ) -> Result<()> {
     admission_trust_at(
         images,
         reference,
         manifest_digest,
+        // What a refusal takes back is the name THIS pull recorded: the plain
+        // one may be this host's own image, admitted long ago.
+        &delonix_oci::image::pulled_name(reference, img),
         &admission::trust_policy_path(&state_root()),
     )
 }
@@ -1751,6 +1755,7 @@ fn admission_trust_at(
     images: &ImageStore,
     reference: &str,
     manifest_digest: &str,
+    recorded: &str,
     path: &Path,
 ) -> Result<()> {
     use admission::{Trust, TrustPolicyError};
@@ -1779,7 +1784,7 @@ fn admission_trust_at(
         Ok(Trust::Untrusted { enforce: true, err }) => Err(err),
         Err(e) => Ok(e),
     };
-    let removed = removed_note(admission::remove_rejected(images, reference));
+    let removed = removed_note(admission::remove_rejected(images, recorded));
     let path = path.display().to_string();
     Err(Error::Invalid(match refused {
         Err(err) => super::po::tf(
@@ -1826,7 +1831,7 @@ pub(crate) fn admit_pulled(
     manifest_digest: &str,
     img: &Image,
 ) -> Result<()> {
-    admission_trust_on_pull(images, reference, manifest_digest)?;
+    admission_trust_on_pull(images, reference, manifest_digest, img)?;
     admission_scan_on_pull(images, reference, img, true)
 }
 
@@ -1840,7 +1845,7 @@ pub(crate) fn admit_pulled_unattended(
     manifest_digest: &str,
     img: &Image,
 ) -> Result<()> {
-    admission_trust_on_pull(images, reference, manifest_digest)?;
+    admission_trust_on_pull(images, reference, manifest_digest, img)?;
     admission_scan_on_pull(images, reference, img, false)
 }
 
@@ -1891,11 +1896,12 @@ pub fn admission_scan_on_pull(
     let Some(policy) = admission::policy_value() else {
         return Ok(());
     };
+    let recorded = &delonix_oci::image::pulled_name(reference, img);
     // An unrecognized value (a typo — "criticl" for "critical") is not "no
     // policy": the gate is fail-closed, so it refuses before scanning, and
     // takes the image back like any other refusal.
     let Some(parsed) = admission::Policy::parse(&policy) else {
-        let removed = admission::remove_rejected(images, reference);
+        let removed = admission::remove_rejected(images, recorded);
         return Err(Error::Invalid(super::po::tf(
             "DELONIX_SCAN_ON_PULL='{policy}' invalid (warn|low|medium|high|critical) — \
              refused (the policy is a fail-closed gate; an unknown value is not treated \
@@ -1965,7 +1971,7 @@ pub fn admission_scan_on_pull(
         }
         Decision::Refuse(r) => r,
     };
-    let removed = removed_note(admission::remove_rejected(images, reference));
+    let removed = removed_note(admission::remove_rejected(images, recorded));
     Err(Error::Invalid(match refusal {
         // No package manager this scanner reads, and `require-sbom` demands one.
         Refusal::NoSbom(e) => super::po::tf(
@@ -2048,7 +2054,7 @@ mod tests {
             serde_json::json!({"rules": [{"repo": "registry.invalid/*", "key": key}]}).to_string(),
         )
         .unwrap();
-        let e = admission_trust_at(&images, reference, PULLED, &policy).unwrap_err();
+        let e = admission_trust_at(&images, reference, PULLED, reference, &policy).unwrap_err();
         assert!(e.to_string().contains("Image removed"), "{e}");
         assert!(
             images.resolve(reference).is_err(),
@@ -2058,7 +2064,7 @@ mod tests {
         // it used to leave it stored, runnable with no pull and no check.
         save();
         std::fs::write(&policy, "{").unwrap();
-        let e = admission_trust_at(&images, reference, PULLED, &policy).unwrap_err();
+        let e = admission_trust_at(&images, reference, PULLED, reference, &policy).unwrap_err();
         assert!(e.to_string().contains("not valid JSON"), "{e}");
         assert!(e.to_string().contains("Image removed"), "{e}");
         assert!(images.resolve(reference).is_err(), "the image stayed");

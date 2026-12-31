@@ -72,7 +72,7 @@ pub struct ImageConfig {
 /// without an explicit `--platform`. Same mapping as `build::oci_arch`/
 /// `registry::target_arch` (kept private in each of those; duplicated here
 /// rather than exposed cross-module for a 3-line mapping table).
-pub(crate) fn host_arch_default() -> String {
+pub fn host_arch_default() -> String {
     match std::env::consts::ARCH {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
@@ -319,7 +319,12 @@ impl ImageStore {
         if !want.contains('@') {
             let pinned: Vec<&Image> = all
                 .iter()
-                .filter(|img| img.repo_tags.iter().any(|t| tag_without_digest(t) == want))
+                .filter(|img| {
+                    let named = |t: &String| {
+                        split_platform_tag(t).is_none() && tag_without_digest(t) == want
+                    };
+                    img.repo_tags.iter().any(named)
+                })
                 .collect();
             match pinned.as_slice() {
                 [one] => return Ok((*one).clone()),
@@ -475,6 +480,33 @@ pub fn normalise_tag(name: &str) -> String {
     } else {
         format!("{name}:latest")
     }
+}
+
+/// The local name of `reference` for ANOTHER architecture than this host's:
+/// `busybox:1.36` for amd64 is `busybox:1.36+linux-amd64`.
+///
+/// One tag names one image here, so pulling a second architecture under the
+/// plain tag took it from the first, and every later `run` of it went through
+/// the emulator with no message (#1760). `+` is not legal in a tag, so no
+/// registry name can collide with this one. PURE.
+pub fn platform_tag(reference: &str, arch: &str) -> String {
+    format!("{}+linux-{arch}", normalise_tag(reference))
+}
+
+/// The local name a pull of `reference` recorded `img` under. PURE.
+pub fn pulled_name(reference: &str, img: &Image) -> String {
+    let other = platform_tag(reference, &img.config.architecture);
+    if img.repo_tags.contains(&other) {
+        other
+    } else {
+        reference.to_string()
+    }
+}
+
+/// The reference and the architecture a [`platform_tag`] was made of. PURE.
+pub fn split_platform_tag(name: &str) -> Option<(&str, &str)> {
+    name.rsplit_once("+linux-")
+        .filter(|(reference, arch)| !reference.is_empty() && !arch.is_empty())
 }
 
 /// The current instant in Unix seconds.
