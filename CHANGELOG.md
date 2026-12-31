@@ -122,6 +122,20 @@ file is the categorized summary.
 - **`machine init` refuses a size, an account name or a shared directory that cannot work** (#1748), before it
   creates or downloads anything. An `init` that fails leaves nothing behind.
 - **More than ten concurrent commands on macOS print no ssh errors** (#1750), on a machine created by this version.
+- **A rootless container and a `build` can remove a directory that comes from the image** (#1777). It failed with
+  «I/O error» halfway, so `pip install --upgrade` broke a build. A directory a layer replaces no longer shows the
+  files of the layers below.
+- **Ctrl-C on the command that started the network no longer takes it from every container** (#1780).
+- **`cluster restore` works with etcd 3.6, and a restore that fails leaves the cluster running** (#1786). It
+  stopped etcd first and put nothing back. The snapshot leaves the node's `/tmp` in every case.
+- **`cluster backup` finds the etcd release, and the one of the node's architecture** (#1785).
+- **`cluster upgrade` completes** (#1787): no `--cri-socket`, and the drain uses the node's own name. A downgrade,
+  a jump of more than one minor, and a worker ahead of the control plane are refused before the node changes.
+- **`cluster kubeadm` puts its VMs where this host can reach them** (#1783): libvirt where auto-detection would
+  pick Cloud Hypervisor, or a refusal before anything is created. It used to wait five minutes for an SSH that
+  could not come.
+- **`vm migrate` asks the target before it stops the VM, and starts it again when the migration fails** (#1781).
+  A rootless target no longer refuses the VM for want of a delegated cgroup.
 - **A foreground `run` no longer blocks other names** (#1754). It held the lock on its name until it ended, and
   about one name in 256 then failed after 30 seconds.
 - **`exec` in a paused container is refused** (exit 3) and names `unpause`; it used to hang (#1752).
