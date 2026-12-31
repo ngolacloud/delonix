@@ -226,6 +226,8 @@ json.dump(c, open(sys.argv[1], "w"))
 PY
 check "oci-runtime create" ok "$BIN" oci-runtime create --bundle "$W/bundle" "$T-oci"
 check "oci-runtime state = created" ok bash -c "'$BIN' oci-runtime state $T-oci | grep -q '\"created\"'"
+check "#1804: oci-runtime create of an id in use is refused (5)" 5 "$BIN" oci-runtime create --bundle "$W/bundle" "$T-oci"
+check "#1804: oci-runtime create of an id with a slash is refused (1)" 1 "$BIN" oci-runtime create --bundle "$W/bundle" "../../$T-esc"
 check "oci-runtime start" ok "$BIN" oci-runtime start "$T-oci"
 check "oci-runtime state = running" ok bash -c "'$BIN' oci-runtime state $T-oci | grep -q '\"running\"'"
 check "oci-runtime kill TERM" ok "$BIN" oci-runtime kill "$T-oci" TERM
