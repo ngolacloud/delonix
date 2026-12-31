@@ -1924,6 +1924,56 @@ check "#1079: --tmpfs noexec really refuses to execute from the tmpfs" ok bash -
 check "#1079: an unknown --tmpfs option is refused by name, before anything runs" ok bash -c \
   "out=\$('$BIN' container run --rm --net none --tmpfs /scratch:bogus=1 '$IMG' true 2>&1); [ \$? -ne 0 ] && echo \"\$out\" | grep -q \"'bogus=1'\""
 
+# #1777: without `userxattr` the overlay of a user namespace could not mark a
+# directory opaque, so taking away one the image ships ended in EIO with the
+# directory emptied and still there. /var/spool is not empty in either alpine
+# or busybox, which is what makes the kernel need the mark.
+check "#1777: a directory of the image can be renamed, and made again empty" ok bash -c \
+  "'$BIN' container run --rm --net none '$IMG' sh -c 'mv /var/spool /var/s2 && mkdir /var/spool && [ -z \"\$(ls -A /var/spool)\" ]'"
+
+# #1780: the pin was in the process group of the command that started the
+# network, so a Ctrl-C there took the network from every container. A root of
+# its own, because only the FIRST command of a node starts the pin.
+_pin_ctrl_c() {
+  mkdir -p "$OUT/ps" "$OUT/pn" || return 1
+  "$BIN" image save "$IMG" -o "$OUT/ps.tar" >/dev/null 2>&1 || return 1
+  local rc
+  (
+    export DELONIX_ROOT="$OUT/ps" DELONIX_NET_RUNTIME_DIR="$OUT/pn"
+    "$BIN" image load -i "$OUT/ps.tar" >/dev/null && "$BIN" network create n1 >/dev/null || exit 1
+    python3 - "$BIN" "$IMG" <<'PYPIN'
+import os, signal, subprocess, sys, time
+BIN, IMG = sys.argv[1:3]
+fg = subprocess.Popen([BIN, "container", "run", "--rm", "--net", "n1", IMG, "sleep", "60"],
+                      start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def run(*a):
+    # Files, not pipes: what a detached run leaves behind must not hold us.
+    with open(os.environ["DELONIX_ROOT"] + "/out", "w+") as f:
+        subprocess.run([BIN, "container", *a], stdout=f, stderr=f, timeout=60)
+        f.seek(0)
+        return f.read()
+time.sleep(5)
+up = run("run", "-d", "--name", "svc", "--net", "n1", IMG, "sleep", "300")
+def addr():
+    return [l for l in run("exec", "svc", "ip", "addr").splitlines() if "eth0" in l]
+before = addr()
+os.killpg(fg.pid, signal.SIGINT)
+time.sleep(3)
+after = addr()
+for c in run("ps", "-q").split():
+    run("stop", "-t", "0", c)
+if not before:
+    sys.exit(f"svc never had an eth0: {up}")
+if before != after:
+    sys.exit(f"svc lost its network: {before} -> {after}")
+PYPIN
+  )
+  rc=$?
+  DELONIX_ROOT="$OUT/ps" DELONIX_NET_RUNTIME_DIR="$OUT/pn" "$BIN" net netns down >/dev/null 2>&1
+  return $rc
+}
+check "#1780: Ctrl-C on the command that started the network leaves the others theirs" ok _pin_ctrl_c
+
 # #1084: the exec switched user AFTER dropping capabilities, so in a container
 # started with --cap-drop ALL `exec -u` failed with `setgid(…) failed`, and the
 # init logged `setgroups([]) failed` on every start.
