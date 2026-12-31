@@ -87,6 +87,10 @@ file is the categorized summary.
 - **`cluster prune` leaves a cluster that is being created** (#1769), in containers or in VMs.
 - **A `kind` node boots in seconds again, and its log goes on after the start** (#1778). The console of a detached
   privileged container was lost the first time its init closed it, and every unit of systemd then waited for it.
+- **An HA `kind` cluster reads `ready`** (#1784): its load balancer was counted as a node. `cluster ls` shows the
+  port of its API, and `cluster load` no longer tries to import into the load balancer.
+- **`cluster create` refuses a cluster the inotify limit cannot hold** (#1782), with the `sysctl` to run, before it
+  creates anything. A new `delonix machine` guest has the limit raised.
 - **`cluster kube play` refuses a field the engine does not do** (#1779), such as `livenessProbe` or `hostNetwork`,
   instead of running the pod without it. It reads stdin with `-`, says when it ignores `replicas`, and a play
   that fails leaves no pod network behind. `DELONIX_MANIFEST_LENIENT=1` keeps the old behaviour.
@@ -111,6 +115,7 @@ file is the categorized summary.
 - **Every member of a pod with `shareProcessNamespace: true` comes back** when its restart policy says so (#1763).
   `pod ls` says `Paused`, and `manifest validate` refuses the pods `pod create` refuses.
   `pod logs` takes `--tail`, `--since` and `-t`, `pod rm` several pods, and `-c` is `--container`.
+- **`vm ssh` reaches a Cloud Hypervisor VM on Debian 13** (#1765). ssh refused the host's own configuration file.
 - **`machine init` refuses a size, an account name or a shared directory that cannot work** (#1748), before it
   creates or downloads anything. An `init` that fails leaves nothing behind.
 - **More than ten concurrent commands on macOS print no ssh errors** (#1750), on a machine created by this version.

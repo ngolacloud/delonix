@@ -301,6 +301,10 @@ write_files:
     content: |
       net.bridge.bridge-nf-call-iptables = 1
       net.bridge.bridge-nf-call-ip6tables = 1
+  - path: /etc/sysctl.d/99-delonix-inotify.conf
+    content: |
+      fs.inotify.max_user_instances = 8192
+      fs.inotify.max_user_watches = 1048576
   - path: /etc/ssh/sshd_config.d/10-delonix-sessions.conf
     content: |
       # Every engine command from the host is one session of a shared connection.
@@ -488,6 +492,12 @@ mod tests {
         let d = user_data(&cfg(), "k");
         assert!(d.contains("br_netfilter"));
         assert!(d.contains("bridge-nf-call-iptables = 1"));
+    }
+
+    /// Debian's 128 instances per user do not hold a four-node cluster (#1782).
+    #[test]
+    fn the_seed_raises_the_inotify_limit() {
+        assert!(user_data(&cfg(), "k").contains("fs.inotify.max_user_instances = 8192"));
     }
 
     /// sshd's default of 10 refused the eleventh concurrent command (#1750).

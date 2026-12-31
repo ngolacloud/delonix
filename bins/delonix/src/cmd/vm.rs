@@ -6219,6 +6219,13 @@ fn ssh_argv(
         .map(<[String]>::to_vec)
         .unwrap_or_default();
     argv.push("ssh".to_string());
+    if holder_netns_wrap.is_some() {
+        // In the holder's user namespace every root-owned file reads as
+        // `nobody`, and ssh refuses a configuration it owns neither as root nor
+        // as itself: any system-wide drop-in (systemd 256 ships one) ended the
+        // connection before it began (#1765). What matters is passed below.
+        argv.extend(["-F".to_string(), "none".to_string()]);
+    }
     for key in identities {
         argv.push("-i".to_string());
         argv.push(key.to_string_lossy().into_owned());
@@ -7804,9 +7811,11 @@ mod tests {
         let wrapped = super::ssh_argv(Some(&wrap), &[], "delonix", "10.200.1.9", &[]);
         assert_eq!(wrapped[0], "nsenter");
         assert_eq!(&wrapped[..wrap.len()], &wrap[..]);
-        // Everything AFTER the wrap's own `--` is exactly `ssh`'s own argv —
-        // the unwrapped case, byte for byte.
-        assert_eq!(&wrapped[wrap.len()..], &plain[..]);
+        // After the wrap's own `--` comes `ssh`, told to read no configuration
+        // file (#1765), and then the unwrapped case, byte for byte.
+        assert_eq!(&wrapped[wrap.len()..wrap.len() + 3], ["ssh", "-F", "none"]);
+        assert_eq!(&wrapped[wrap.len() + 3..], &plain[1..]);
+        assert!(!plain.contains(&"-F".to_string()));
     }
 
     #[test]
