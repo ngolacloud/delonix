@@ -2695,7 +2695,17 @@ pub fn pull_image_with_events(
     // into `repo_tags` / `repo_digests`; `normalise_tag` leaves the `@` form
     // untouched. The tag comes first so it stays the image's primary name.
     let digest_ref = format!("{}@{}", repo_base(reference), top_manifest_digest);
-    let repo_tags = store.merged_tags_all(&config_digest, &[reference.to_string(), digest_ref]);
+    // Another architecture gets a name of its own, and not the digest one either:
+    // that is the index's, which both architectures share (#1760).
+    // Named after what CAME, which for a single-architecture image is not
+    // necessarily what was asked for.
+    let came = oci_config.architecture().to_string();
+    let names = if requested_arch.is_some() && came != target_arch() {
+        vec![crate::image::platform_tag(reference, &came)]
+    } else {
+        vec![reference.to_string(), digest_ref]
+    };
+    let repo_tags = store.merged_tags_all(&config_digest, &names);
     let image = crate::image::Image {
         id: config_digest,
         repo_tags,
@@ -7015,6 +7025,74 @@ mod tests {
                 .unwrap(),
             index_digest
         );
+    }
+
+    /// Asking for another architecture took the plain tag from this host's
+    /// image, and deleted its record (#1760).
+    #[test]
+    fn another_architecture_does_not_take_the_tag() {
+        let (port, _blob_gets, _handle) = serve_anon_registry();
+        let tmp = tempfile::tempdir().unwrap();
+        let source = format!("127.0.0.1:{port}/multi:1");
+        let mut c = test_client(&format!("127.0.0.1:{port}"), "multi");
+        let store = crate::ImageStore::open(tmp.path()).unwrap();
+        let other = if target_arch() == "amd64" {
+            "arm64"
+        } else {
+            "amd64"
+        };
+
+        let mut entries = Vec::new();
+        for arch in [target_arch(), other] {
+            let config = serde_json::to_vec(&serde_json::json!({
+                "architecture": arch, "os": "linux", "config": {},
+                "rootfs": {"type": "layers", "diff_ids": []},
+            }))
+            .unwrap();
+            let digest = format!("sha256:{}", sha256_hex(&config));
+            c.push_blob(&digest, &config).unwrap();
+            let manifest = serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": 2,
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                           "digest": digest, "size": config.len()},
+                "layers": [],
+            }))
+            .unwrap();
+            let entry = format!("sha256:{}", sha256_hex(&manifest));
+            c.push_manifest(
+                &entry,
+                &manifest,
+                "application/vnd.oci.image.manifest.v1+json",
+            )
+            .unwrap();
+            entries.push(serde_json::json!({
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": entry, "size": manifest.len(),
+                "platform": {"os": "linux", "architecture": arch},
+            }));
+        }
+        let index = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": entries,
+        }))
+        .unwrap();
+        c.push_manifest("1", &index, "application/vnd.oci.image.index.v1+json")
+            .unwrap();
+
+        let ours = pull_image_with_events(&store, &source, None, None, None)
+            .unwrap()
+            .image;
+        let theirs = pull_image_with_events(&store, &source, None, Some(other), None)
+            .unwrap()
+            .image;
+        assert_eq!(theirs.config.architecture, other);
+        assert_eq!(store.resolve(&source).unwrap().id, ours.id, "the tag moved");
+        let name = crate::image::pulled_name(&source, &theirs);
+        assert_eq!(name, crate::image::platform_tag(&source, other));
+        assert_eq!(store.resolve(&name).unwrap().id, theirs.id);
+        assert_eq!(crate::image::pulled_name(&source, &ours), source);
     }
 
     /// The other half of pinning the check: a reference pinned by digest is a

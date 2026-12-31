@@ -5076,6 +5076,17 @@ pub fn run(action: VmCmd) -> Result<()> {
             Ok(())
         }
         VmCmd::Template { name } => {
+            if delonix_vm::status(&base, &name)
+                .is_ok_and(|v| v.status == delonix_model::records::Status::Running)
+            {
+                eprintln!(
+                    "{}",
+                    super::po::tf(
+                        "VM '{name}' is running: it is shut down first, a template does not run",
+                        &[("name", &name)]
+                    )
+                );
+            }
             delonix_vm::mark_template(&base, &name)?;
             eprintln!(
                 "{}",

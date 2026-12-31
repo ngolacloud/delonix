@@ -2333,60 +2333,74 @@ pub enum ContainerCmd {
 /// here. `always` force-pulls before starting (a fresh digest every time, like
 /// `docker run --pull always`). `never` refuses to fetch: if the image is not
 /// already local it fails with a clear reason instead of reaching out.
+///
+/// Returns the name the container uses: the one given, or, for another
+/// architecture, the local name that one is kept under (#1760).
 fn apply_pull_policy(
     images: &ImageStore,
     reference: &str,
     policy: &str,
     platform: Option<&str>,
-) -> Result<()> {
-    // `--platform os/arch[/variant]`: fetch THAT variant up front so the normal
-    // resolve downstream finds it. The registry pull takes the ARCH, so take the
-    // middle (or last) component of the platform string. `--pull never` still
-    // forbids fetching — then we only check the local store.
-    if let Some(p) = platform {
-        let arch = p.split('/').nth(1).unwrap_or(p);
-        if policy == "never" {
-            return images.resolve(reference).map(|_| ()).map_err(|_| {
-                Error::Invalid(format!(
+) -> Result<String> {
+    // The registry pull takes the ARCH: the middle (or last) component of
+    // `os/arch[/variant]`.
+    let arch = platform.map(|p| p.split('/').nth(1).unwrap_or(p));
+    let local = match arch {
+        Some(a) => super::util::local_for_platform(images, reference, a),
+        None => images
+            .resolve(reference)
+            .ok()
+            .map(|img| (reference.to_string(), img)),
+    };
+    if policy != "always" {
+        if let Some((name, img)) = local {
+            if arch.is_none() {
+                warn_other_architecture(reference, &img);
+            }
+            return Ok(name);
+        }
+        match (policy, platform) {
+            ("never", Some(p)) => {
+                return Err(Error::Invalid(format!(
                     "image '{reference}' (platform {p}) is not present locally and `--pull never` \
                      forbids fetching it"
-                ))
-            });
-        }
-        super::util::announce_pull(reference);
-        // The digest-keeping pull: the admission below verifies the signature
-        // over the manifest THIS pull read, never over whatever the tag names
-        // by the time the check asks.
-        let pulled = delonix_oci::registry::pull_image_with_creds_full(
-            images,
-            reference,
-            None,
-            Some(arch),
-            None,
-        )?;
-        return super::scan::admit_pulled(
-            images,
-            reference,
-            &pulled.manifest_digest,
-            &pulled.image,
-        );
-    }
-    match policy {
-        "always" => {
-            super::util::announce_pull(reference);
-            let pulled = delonix_oci::registry::pull_image_with_creds_full(
-                images, reference, None, None, None,
-            )?;
-            super::scan::admit_pulled(images, reference, &pulled.manifest_digest, &pulled.image)
-        }
-        "never" => images.resolve(reference).map(|_| ()).map_err(|_| {
-            Error::Invalid(format!(
+                )))
+            }
+            ("never", None) => {
+                return Err(Error::Invalid(format!(
                 "image '{reference}' is not present locally and `--pull never` forbids fetching \
-                 it — pull it first (`delonix pull {reference}`) or drop `--pull never`"
-            ))
-        }),
-        // "missing": the normal resolve-or-pull downstream handles it.
-        _ => Ok(()),
+                     it — pull it first (`delonix pull {reference}`) or drop `--pull never`"
+            )))
+            }
+            // "missing": the normal resolve-or-pull downstream handles it.
+            (_, None) => return Ok(reference.to_string()),
+            _ => {}
+        }
+    }
+    super::util::announce_pull(reference);
+    // The digest-keeping pull: the admission below verifies the signature
+    // over the manifest THIS pull read, never over whatever the tag names
+    // by the time the check asks.
+    let pulled =
+        delonix_oci::registry::pull_image_with_creds_full(images, reference, None, arch, None)?;
+    super::scan::admit_pulled(images, reference, &pulled.manifest_digest, &pulled.image)?;
+    Ok(delonix_oci::image::pulled_name(reference, &pulled.image))
+}
+
+/// Says that a local image is not this host's: it runs through an emulator, or
+/// not at all, and nothing else in the output says why it is slow.
+fn warn_other_architecture(reference: &str, img: &delonix_oci::Image) {
+    let host = delonix_oci::image::host_arch_default();
+    let of = &img.config.architecture;
+    if !of.is_empty() && *of != host {
+        eprintln!(
+            "{}",
+            super::po::tf(
+                "warning: the local image '{reference}' is for linux/{of}, and this host is \
+                 linux/{host} (`--pull always` fetches the host's, where the registry has it)",
+                &[("reference", reference), ("of", of), ("host", &host)],
+            )
+        );
     }
 }
 
@@ -2849,12 +2863,18 @@ pub fn run(action: ContainerCmd) -> Result<()> {
         // difference is `no_start` — `create` persists the record in `Created`
         // state and stops, `run` goes on to launch. See `run_opts_from_args`.
         ContainerCmd::Run(args) => {
-            apply_pull_policy(&images, args.image(), &args.pull, args.platform.as_deref())?;
-            cmd_run(&images, &store, run_opts_from_args(args, false)?)
+            let image =
+                apply_pull_policy(&images, args.image(), &args.pull, args.platform.as_deref())?;
+            let mut opts = run_opts_from_args(args, false)?;
+            opts.image = image;
+            cmd_run(&images, &store, opts)
         }
         ContainerCmd::Create(args) => {
-            apply_pull_policy(&images, args.image(), &args.pull, args.platform.as_deref())?;
-            cmd_run(&images, &store, run_opts_from_args(args, true)?)
+            let image =
+                apply_pull_policy(&images, args.image(), &args.pull, args.platform.as_deref())?;
+            let mut opts = run_opts_from_args(args, true)?;
+            opts.image = image;
+            cmd_run(&images, &store, opts)
         }
         ContainerCmd::Ps(PsArgs {
             all,
@@ -3853,6 +3873,31 @@ fn isolation_verdict(namespace: &str, filtering: Option<bool>, allow: bool) -> R
     Err(Error::coded(6305, Error::Unavailable(why)))
 }
 
+/// The name the operator gave, which is what a policy rules on: `:latest` pulled
+/// for another architecture is still `:latest`.
+fn named_image(image: &str) -> &str {
+    delonix_oci::image::split_platform_tag(image).map_or(image, |(name, _)| name)
+}
+
+/// The options whose value only this host can judge (see
+/// `delonix_compute::preflight` for the ones it need not be asked about).
+fn refuse_unusable_options(opts: &RunOpts) -> Result<()> {
+    if let Some(s) = opts.stop_signal.as_deref().filter(|s| !s.is_empty()) {
+        let n = parse_signal(s).map_err(|e| Error::Invalid(format!("--stop-signal: {e}")))?;
+        if !(1..=64).contains(&n) {
+            return Err(Error::Invalid(format!("--stop-signal {s}: no such signal")));
+        }
+    }
+    runtime::check_devices(&opts.devices)?;
+    runtime::check_sysctls(&opts.sysctl, opts.net == "host", opts.host_ipc)?;
+    // The kubelet's numbers are its own, and the node it asks may be smaller.
+    if opts.kube_cgroup_parent.is_none() {
+        runtime::check_memory_swap(opts.memory.as_deref(), opts.memory_swap.as_deref())?;
+        runtime::check_cpus(opts.cpus.as_deref(), runtime::online_cpus())?;
+    }
+    Ok(())
+}
+
 /// Refuses `-m`/`--cpus`/`--cpu-weight` when this session has no real cgroup2
 /// delegation, instead of accepting the flag and letting the kernel ignore it.
 ///
@@ -4450,7 +4495,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
         &super::util::state_root(),
         opts.name.as_deref().unwrap_or(&opts.image),
         &super::policy::Request::container(
-            &opts.image,
+            named_image(&opts.image),
             opts.privileged,
             opts.net.is_empty() || opts.net == "host",
         )
@@ -4490,6 +4535,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // side effect — see `delonix_compute::preflight` for the two that used to be
     // checked only after the workload had run, or never.
     delonix_compute::preflight::check_run_opts(&opts)?;
+    refuse_unusable_options(&opts)?;
     // Not for a pod: there the kubelet's limit is the author's, and Kubernetes
     // accepts one this small.
     if let (Some(m), None) = (&opts.memory, &opts.kube_cgroup_parent) {
@@ -4894,12 +4940,11 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
         super::policy::enforce(
             &super::util::state_root(),
             opts_copy.name.as_deref().unwrap_or(&opts_copy.image),
-            &super::policy::Request::container(&opts_copy.image, false, false).with_hardening(
-                super::policy::ContainerHardening {
+            &super::policy::Request::container(named_image(&opts_copy.image), false, false)
+                .with_hardening(super::policy::ContainerHardening {
                     volumes: &as_specs,
                     ..Default::default()
-                },
-            ),
+                }),
         )?;
         for m in &source.mounts {
             let mut m = m.clone();
@@ -9247,6 +9292,153 @@ fn copy_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Resu
     Ok(())
 }
 
+/// Where `container cp` puts `src`, by the rules `docker cp` documents: inside an
+/// existing directory under its own name, or AS `dst` when nothing is there. It
+/// used to spread a directory's files over the destination, replacing those of
+/// the same name, and to fail on a file copied into a directory (#1758).
+///
+/// `src_arg`/`dst_arg` are the words given, because a trailing `/.` (the contents)
+/// or `/` (a directory) is not in the resolved paths. `follow` says whether `dst`
+/// is on the host, where a link to a directory is one; in a container the path is
+/// already resolved inside its filesystem and a link is never followed.
+fn cp_target(
+    src: &std::path::Path,
+    src_arg: &str,
+    dst: PathBuf,
+    dst_arg: &str,
+    follow: bool,
+) -> std::io::Result<PathBuf> {
+    let fail = |kind, why: String| Err(std::io::Error::new(kind, why));
+    let is_dir = |p: &std::path::Path| {
+        let meta = if follow {
+            std::fs::metadata(p)
+        } else {
+            std::fs::symlink_metadata(p)
+        };
+        meta.is_ok_and(|m| m.is_dir())
+    };
+    let src_dir = std::fs::symlink_metadata(src)?.is_dir();
+    if is_dir(&dst) {
+        // `/.` and `.` ask for the contents; `/` has no name to go under.
+        let unnamed =
+            src_arg == "." || src_arg.ends_with("/.") || src_arg.trim_matches('/').is_empty();
+        if src_dir && unnamed {
+            return Ok(dst);
+        }
+        // `..` names no file: it is the directory it leads to.
+        let name = match std::path::Path::new(src_arg).file_name() {
+            Some(n) => n.to_os_string(),
+            None => match src.canonicalize()?.file_name() {
+                Some(n) => n.to_os_string(),
+                None => return Ok(dst),
+            },
+        };
+        let into = dst.join(name);
+        if !src_dir && std::fs::symlink_metadata(&into).is_ok_and(|m| m.is_dir()) {
+            return fail(
+                std::io::ErrorKind::IsADirectory,
+                format!("'{dst_arg}' holds a directory of that name"),
+            );
+        }
+        return Ok(into);
+    }
+    if std::fs::symlink_metadata(&dst).is_ok() {
+        if src_dir {
+            return fail(
+                std::io::ErrorKind::NotADirectory,
+                format!("'{dst_arg}' is a file, and the source is a directory"),
+            );
+        }
+        return Ok(dst);
+    }
+    // A destination that is not there: its parent must be, and a trailing `/`
+    // says a file was meant to go INTO it.
+    let parent = dst.parent().filter(|p| !p.as_os_str().is_empty());
+    if (dst_arg.ends_with('/') && !src_dir) || parent.is_some_and(|p| !p.exists()) {
+        return fail(
+            std::io::ErrorKind::NotFound,
+            format!("no such directory: '{dst_arg}'"),
+        );
+    }
+    Ok(dst)
+}
+
+/// `container cp name:/path -`: `src` as a tar stream, under its own name. Links
+/// travel as links.
+fn tar_out(src: &std::path::Path, src_arg: &str, out: impl std::io::Write) -> std::io::Result<()> {
+    let mut tar = tar::Builder::new(out);
+    tar.follow_symlinks(false);
+    let name = std::path::Path::new(src_arg).file_name();
+    let name = name.map_or_else(|| PathBuf::from("."), PathBuf::from);
+    if std::fs::symlink_metadata(src)?.is_dir() {
+        tar.append_dir_all(name, src)?;
+    } else {
+        tar.append_path_with_name(src, name)?;
+    }
+    tar.finish()
+}
+
+/// `container cp - name:/dir`: extracts a tar stream.
+///
+/// SECURITY: entry by entry, each path resolved by `inside` within the
+/// container's filesystem, and never with `Archive::unpack`: that one
+/// canonicalizes its destination, and `/proc/<pid>/root/tmp` canonicalizes to
+/// the HOST's `/tmp`.
+fn untar_into(
+    stream: impl std::io::Read,
+    inside: impl Fn(&std::path::Path) -> Option<PathBuf>,
+) -> std::io::Result<()> {
+    use tar::EntryType;
+    let escapes = |p: &std::path::Path| {
+        std::io::Error::other(format!(
+            "'{}' does not resolve inside the container",
+            p.display()
+        ))
+    };
+    // A leading `/` would replace the destination in the join, not go under it.
+    let relative = |p: &std::path::Path| p.strip_prefix("/").unwrap_or(p).to_path_buf();
+    for entry in tar::Archive::new(stream).entries()? {
+        let mut entry = entry?;
+        let path = relative(&entry.path()?);
+        // The parent is resolved and the last name is not: a link already there
+        // is replaced, never written through.
+        let Some(name) = path.file_name().map(std::ffi::OsStr::to_os_string) else {
+            continue; // `./`, the destination itself
+        };
+        let dir = path.parent().unwrap_or(std::path::Path::new(""));
+        let dir = inside(dir).ok_or_else(|| escapes(&path))?;
+        std::fs::create_dir_all(&dir)?;
+        let to = dir.join(name);
+        let there = std::fs::symlink_metadata(&to).ok();
+        match entry.header().entry_type() {
+            EntryType::Directory if there.is_some_and(|m| m.is_dir()) => continue,
+            EntryType::Link => {
+                let link = entry.link_name()?.map(|l| relative(&l)).unwrap_or_default();
+                let of = inside(&link).ok_or_else(|| escapes(&link))?;
+                if of != to {
+                    let _ = std::fs::remove_file(&to);
+                    std::fs::hard_link(of, &to)?;
+                }
+            }
+            EntryType::Directory
+            | EntryType::Regular
+            | EntryType::Continuous
+            | EntryType::GNUSparse
+            | EntryType::Symlink => {
+                let _ = std::fs::remove_file(&to);
+                entry.unpack(&to)?;
+            }
+            kind => {
+                return Err(std::io::Error::other(format!(
+                    "'{}': a {kind:?} entry is not extracted",
+                    path.display()
+                )))
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Splits `name:/path`. `None` = it's a host path.
 ///
 /// The `:` has to come before any `/`, otherwise `./a:b/c` or an absolute path
@@ -9278,16 +9470,48 @@ pub(crate) fn cmd_cp(images: &ImageStore, store: &Store, src: &str, dst: &str) -
         })
     };
     match (split_cp_arg(src), split_cp_arg(dst)) {
+        (Some((name, cpath)), None) if dst == "-" => {
+            let c = find(store, &name)?;
+            let root = container_fs_root(images, &c)?;
+            tar_out(
+                &join_root(root.path(), &cpath)?,
+                &cpath,
+                std::io::stdout().lock(),
+            )
+            .map_err(|e| Error::Invalid(format!("cp: {e}")))?;
+        }
+        (None, Some((name, cpath))) if src == "-" => {
+            let c = find(store, &name)?;
+            let root = container_fs_root(images, &c)?;
+            if !join_root(root.path(), &cpath)?.is_dir() {
+                return Err(Error::Invalid(super::po::tf(
+                    "cp: '{p}' is not a directory in the container — a tar stream is extracted into one",
+                    &[("p", &cpath)],
+                )));
+            }
+            untar_into(std::io::stdin().lock(), |inside| {
+                runtime::safe_bind_target(
+                    &root.path().to_string_lossy(),
+                    &std::path::Path::new(&cpath).join(inside).to_string_lossy(),
+                )
+            })
+            .map_err(|e| Error::Invalid(format!("cp: {e}")))?;
+        }
         (Some((name, cpath)), None) => {
             let c = find(store, &name)?;
             let root = container_fs_root(images, &c)?;
-            copy_recursive(&join_root(root.path(), &cpath)?, std::path::Path::new(dst))
+            let from = join_root(root.path(), &cpath)?;
+            cp_target(&from, &cpath, PathBuf::from(dst), dst, true)
+                .and_then(|to| copy_recursive(&from, &to))
                 .map_err(|e| Error::Invalid(format!("cp: {e}")))?;
         }
         (None, Some((name, cpath))) => {
             let c = find(store, &name)?;
             let root = container_fs_root(images, &c)?;
-            copy_recursive(std::path::Path::new(src), &join_root(root.path(), &cpath)?)
+            let from = std::path::Path::new(src);
+            let to = join_root(root.path(), &cpath)?;
+            cp_target(from, src, to, &cpath, false)
+                .and_then(|to| copy_recursive(from, &to))
                 .map_err(|e| Error::Invalid(format!("cp: {e}")))?;
         }
         _ => {
@@ -13002,6 +13226,83 @@ ports: [\"0.0.0.0:8080:80\"]",
         );
         // Regular files still copy normally.
         assert_eq!(std::fs::read(out.join("plain.txt")).unwrap(), b"ok");
+    }
+
+    /// A tar stream round-trips, and nothing in it leaves the container: not by
+    /// `..`, not by an absolute name, not through a link in the destination.
+    #[test]
+    fn a_tar_stream_goes_out_and_back_in_confined() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, root) = (tmp.path().join("w"), tmp.path().join("root"));
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::create_dir_all(root.join("tmp")).unwrap();
+        std::fs::write(src.join("sub/a"), b"a").unwrap();
+        std::os::unix::fs::symlink("sub/a", src.join("l")).unwrap();
+        let mut stream = Vec::new();
+        super::tar_out(&src, "/w", &mut stream).unwrap();
+        let inside = |p: &std::path::Path| {
+            super::runtime::safe_bind_target(
+                root.to_str().unwrap(),
+                std::path::Path::new("/tmp").join(p).to_str().unwrap(),
+            )
+        };
+        super::untar_into(stream.as_slice(), inside).unwrap();
+        assert_eq!(std::fs::read(root.join("tmp/w/sub/a")).unwrap(), b"a");
+        assert!(root.join("tmp/w/l").is_symlink());
+
+        let victim = tmp.path().join("victim");
+        std::fs::write(&victim, b"host").unwrap();
+        std::os::unix::fs::symlink(&victim, root.join("tmp/hook")).unwrap();
+        let mut evil = tar::Builder::new(Vec::new());
+        for name in ["../../victim", "/abs", "hook"] {
+            let mut h = tar::Header::new_gnu();
+            h.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+            h.set_size(4);
+            h.set_mode(0o644);
+            h.set_cksum();
+            evil.append(&h, &b"evil"[..]).unwrap();
+        }
+        super::untar_into(evil.into_inner().unwrap().as_slice(), inside).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"host");
+        assert_eq!(std::fs::read(root.join("tmp/abs")).unwrap(), b"evil");
+        assert_eq!(std::fs::read(root.join("victim")).unwrap(), b"evil");
+    }
+
+    /// `docker cp`'s own table (#1758).
+    #[test]
+    fn cp_lands_where_docker_puts_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |p: &str| tmp.path().join(p);
+        std::fs::create_dir_all(at("w/sub")).unwrap();
+        std::fs::create_dir_all(at("into/taken")).unwrap();
+        for f in ["f", "taken", "w/a", "into/a"] {
+            std::fs::write(at(f), f).unwrap();
+        }
+        let to = |src: &str, dst: &str| {
+            super::cp_target(&at(src.trim_end_matches("/.")), src, at(dst), dst, false).map(|p| {
+                p.strip_prefix(tmp.path())
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string()
+            })
+        };
+        // A directory goes INSIDE one that exists; only `/.` means its contents.
+        assert_eq!(to("w", "into").unwrap(), "into/w");
+        assert_eq!(to("w/", "into/").unwrap(), "into/w");
+        assert_eq!(to("w/.", "into").unwrap(), "into");
+        assert_eq!(to("w", "new").unwrap(), "new");
+        // A file goes inside a directory, or takes the name given.
+        assert_eq!(to("f", "into").unwrap(), "into/f");
+        assert_eq!(to("f", "new").unwrap(), "new");
+        assert_eq!(to("f", "into/a").unwrap(), "into/a");
+        // Nothing is invented: not a parent, not a directory, not a replacement.
+        assert!(to("f", "nodir/").is_err());
+        assert!(to("f", "no/such/x").is_err());
+        assert!(to("w", "no/such").is_err());
+        assert!(to("w", "f").is_err());
+        assert!(to("taken", "into").is_err());
+        assert!(to("missing", "into").is_err());
     }
 
     /// REGRESSION (HIGH): the WRITE direction. Copying INTO a container must not

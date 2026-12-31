@@ -224,6 +224,16 @@ pub fn names_from_mask(mask: u64) -> Vec<&'static str> {
 mod tests {
     use super::*;
 
+    /// The names a run specification is judged by are the ones applied here.
+    #[test]
+    fn the_preflight_names_the_same_capabilities() {
+        for (n, name) in delonix_compute::preflight::CAPABILITIES.iter().enumerate() {
+            assert_eq!(super::cap_num(name), Some(n as u8), "{name}");
+            assert_eq!(super::cap_name(n as u8), Some(*name));
+        }
+        assert_eq!(super::cap_name(41), None, "a new one belongs in both");
+    }
+
     /// `cap_name` and `cap_num` are two hand-written tables that MUST agree: the
     /// ceiling renders a mask with one and the engine parses it back with the
     /// other, so a single mismatched entry would silently drop a capability the

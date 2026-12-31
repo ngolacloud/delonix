@@ -51,9 +51,11 @@ pub fn refuse_undeclared_network(net: Option<&dyn VmNetwork>, network: &str) -> 
 
 /// Refuses to boot a VM marked as a template (`vm template`). A template is a
 /// frozen clone source: letting it run would drift it from the base every
-/// `vm clone` is meant to reproduce exactly. The error points at the way out
-/// (clone it, or un-template it by a fresh create), rather than a silent no-op
-/// that would leave the caller thinking the VM is up.
+/// `vm clone` is meant to reproduce exactly. `create` is refused too: on a name
+/// that exists it recovers that VM, so a provisioning script run twice booted
+/// the template, and the new record lost the mark (#1766). The error points at
+/// the way out rather than a silent no-op that would leave the caller thinking
+/// the VM is up.
 fn refuse_template_start(vm: &Vm) -> Result<()> {
     if vm.template {
         return Err(Error::UnsupportedByBackend(format!(
@@ -243,6 +245,7 @@ where
         // On restart, honor the backend the VM already used; otherwise choose now.
         let backend: Box<dyn VmBackend> = match &restarting {
             Some(ex) => {
+                refuse_template_start(ex)?;
                 // Resolved ONCE. It used to be built twice, which is free for a
                 // local backend and a second authentication for a remote one.
                 let b = self.backends.for_vm(ex)?;
@@ -1735,8 +1738,23 @@ where
         // The independent copy FIRST: a failure here leaves nothing behind (no
         // record, no half-made domain), the same contract `create` keeps for a
         // fresh VM.
-        self.disks
-            .clone_disk(std::path::Path::new(&src.overlay), &dest)?;
+        // A running guest is paused for it: a copy it writes under is of no
+        // instant at all, and may not boot (#1766). By the verb, so that a clone
+        // cut short leaves a record `vm unpause` accepts.
+        let pause = src.status == Status::Running && self.backends.for_vm(&src)?.is_running(&src);
+        if pause {
+            self.pause(source)?;
+        }
+        let copied = self
+            .disks
+            .clone_disk(std::path::Path::new(&src.overlay), &dest);
+        if pause {
+            if let Err(e) = self.unpause(source) {
+                let _ = std::fs::remove_file(&dest);
+                return Err(e);
+            }
+        }
+        copied?;
 
         // Re-point the source's own config at the copied disk. `create_with`
         // overlays `cfg.disk` into `vmdir/<name>.qcow2` only when that file is
@@ -2773,6 +2791,15 @@ mod tests {
         fn ip(&self, _vm: &Vm) -> Option<String> {
             None
         }
+        fn pause(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
+            self.0.calls.borrow_mut().push(format!("pause {}", vm.name));
+            Ok(())
+        }
+        fn unpause(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
+            let call = format!("unpause {}", vm.name);
+            self.0.calls.borrow_mut().push(call);
+            Ok(())
+        }
         fn suspend(&self, _vmdir: &Path, vm: &Vm) -> delonix_model::Result<()> {
             self.0
                 .calls
@@ -3551,6 +3578,11 @@ mod tests {
         e.create(&cfg("src")).expect("source create");
 
         let clone = e.clone_vm("src", "copy").expect("clone");
+        // The guest was held for the copy, and only for it.
+        let log = calls(&seen);
+        let at = |c: &str| log.iter().position(|x| x == c).expect(c);
+        assert!(at("pause src") < at("unpause src"), "{log:?}");
+        assert_eq!(e.load_vm("src").unwrap().status, Status::Running);
         assert_eq!(clone.name, "copy");
         assert!(!clone.template, "a clone must never be born a template");
 
@@ -3620,6 +3652,9 @@ mod tests {
         assert!(tmpl.template, "record not marked a template");
         assert_eq!(tmpl.status, Status::Stopped, "template left running");
 
+        let again = e.create(&config_from(&tmpl)).map(|_| ());
+        again.expect_err("creating over a template must not boot it");
+        assert!(e.load_vm("base").unwrap().template, "the mark was lost");
         let err = e.start("base").expect_err("a template does not boot");
         assert_eq!(err.number(), 1501, "expected UnsupportedByBackend");
 

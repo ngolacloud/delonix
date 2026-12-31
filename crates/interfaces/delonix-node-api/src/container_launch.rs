@@ -563,6 +563,10 @@ pub fn create_in(
     let o = spec_to_run_opts(net, req, spec)?;
     // And so is what the node's policy forbids — the same gate, from the same
     // `policy.json`, that `container run` and the CRI pass through.
+    // The same check `container run` makes: a misspelt `cap_drop` was accepted
+    // here and left the capability in place (#1759).
+    delonix_compute::preflight::check_run_opts(&o)
+        .map_err(|e| Status::invalid_argument(e.to_string()))?;
     admit_container(root, &req.name, &o)?;
     let target = format!("Container/{}", req.name);
     let fp = create_fingerprint(req, spec);
