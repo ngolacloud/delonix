@@ -699,6 +699,7 @@ pub(crate) fn build_plan(docs: &[manifest::ManifestDoc], stack: &str) -> Result<
     // conservative side; it never hides one.
     let created_containers = super::container::created_specs().unwrap_or_default();
     let created_vms = super::vm::created_specs().unwrap_or_default();
+    let created_pods = super::pod::created_specs().unwrap_or_default();
     for c in changes.iter_mut() {
         // A deletion candidate is not in the manifest at all — there is no
         // document to derive prerequisites from, and it is on its way out.
@@ -794,6 +795,15 @@ pub(crate) fn build_plan(docs: &[manifest::ManifestDoc], stack: &str) -> Result<
             if let Some(r) = super::snapshot::repoint_reason(doc) {
                 c.reason = Some(r);
             }
+        }
+        // Before `recreated` below is read: this may turn a `NoOp` into a `Replace`.
+        if c.kind == k::POD {
+            super::pod::plan_uncompared(
+                c,
+                doc,
+                created_pods.get(&c.name),
+                ignore.get(&(c.kind.clone(), c.name.clone())),
+            );
         }
         // A `kind: VirtualMachine` accepts 36 spec fields and the reconciler compares five.
         // On a Create that is harmless — creation applies the whole spec. On a
@@ -1097,6 +1107,13 @@ fn print_not_converged() {
             "Not compared on a Container, and why: `env` and `command` (the record holds them \
              merged with the image's), `user` (the record stores the resolved uid), `labels` \
              (the engine adds its own)."
+        )
+    );
+    println!(
+        "{}",
+        super::po::t(
+            "On a Pod the rest of the spec (a member's `env`, `command`, `resources`, volumes, …) \
+             is compared with the one it was created from, and a change is a replace."
         )
     );
 }
@@ -4393,7 +4410,11 @@ fn stamp_all(
             k::HTTP_ROUTE | k::INGRESS => {
                 super::httproute::stamp(&d.kind, &d.name, stack, &d.fields, protected)
             }
-            k::POD => super::pod::stamp(&d.name, stack, &d.fields, protected),
+            k::POD => {
+                let spec =
+                    created_doc(docs, created, &d.kind, &d.name).map(super::pod::created_spec_of);
+                super::pod::stamp(&d.name, stack, &d.fields, spec.as_ref(), protected)
+            }
             k::VM => {
                 let spec =
                     created_doc(docs, created, &d.kind, &d.name).map(super::vm::created_spec_of);
