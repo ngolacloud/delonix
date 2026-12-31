@@ -147,6 +147,24 @@ v0.2.1 in the guest. `docker compose up` (5.8.1) fails: the API does not serve n
 
 `delonix machine set` also changes `--cpus` and `--memory`. It applies on the next start.
 
+**VMs.** On an M3 or later with macOS 15 or later, `delonix vm` works in the guest, with
+Cloud Hypervisor. `machine doctor` says whether this Mac can. A VM takes its memory from the
+guest, and 2 GiB of that stay reserved for the guest itself, so give the machine enough:
+
+```bash
+delonix machine set --memory 8G    # applies on the next start
+delonix vm create v1 --disk debian-13-genericcloud-arm64.qcow2 --ssh-key @key.pub --wait
+```
+
+A machine created before this has no `/dev/kvm` until it is stopped and started with the new
+client, and no Cloud Hypervisor until the installer runs in it again:
+
+```bash
+delonix machine stop && delonix machine start
+delonix machine ssh
+curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash -s -- --user --low-ports --no-performance
+```
+
 ## The entitlement, and why signing matters
 
 Virtualization.framework refuses any process without the
@@ -308,5 +326,6 @@ Named rather than implied, because an untested claim is worth nothing:
 - **Networking parity.** A container in the guest is reached through published
   ports on `localhost`. There is no host↔guest dataplane giving a
   container a routable address on the Mac's own LAN.
-- **Nested virtualisation.** `delonix vm …` inside the guest is not supported:
-  the guest has no `/dev/kvm`.
+- **VMs on an M1, an M2, or macOS 14 and older.** `delonix vm …` needs a
+  `/dev/kvm` in the guest, and Virtualization.framework gives one from an M3 and
+  macOS 15 on. `delonix machine doctor` says which case this Mac is.
