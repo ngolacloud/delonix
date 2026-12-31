@@ -99,6 +99,8 @@ fn provision_script(user: &str) -> String {
          printf '%s\\n' br_netfilter > /etc/modules-load.d/delonix.conf; \
          printf '%s\\n' 'net.bridge.bridge-nf-call-iptables = 1' \
            'net.bridge.bridge-nf-call-ip6tables = 1' > /etc/sysctl.d/99-delonix-bridge.conf; \
+         printf '%s\\n' 'fs.inotify.max_user_instances = 8192' \
+           'fs.inotify.max_user_watches = 1048576' > /etc/sysctl.d/99-delonix-inotify.conf; \
          apt-get update -q; \
          apt-get install -y -q ca-certificates conntrack curl iproute2 nftables slirp4netns uidmap"
     )
