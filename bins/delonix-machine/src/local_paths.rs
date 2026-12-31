@@ -33,8 +33,13 @@ pub fn for_guest(
                 dir = dir.display()
             )));
         };
-        // `dir/.` means the CONTENTS of `dir`, and a `Path` drops the dot.
-        let dot = if given.ends_with("/.") { "/." } else { "" };
+        // `dir/.` means the CONTENTS of `dir` and `dir/` that it is one, and a
+        // `Path` drops both.
+        let dot = match given {
+            g if g.ends_with("/.") || g == "." => "/.",
+            g if g.ends_with('/') => "/",
+            _ => "",
+        };
         out[i] = format!("{}{}{dot}", &argv[i][..skip], there.display());
     }
     Ok(out)
@@ -154,6 +159,11 @@ mod tests {
             "/mnt/s/a/."
         );
         assert_eq!(
+            run(&["cp", "web:/x", "../shared/a/"]).unwrap()[2],
+            "/mnt/s/a/",
+            "a trailing / says it is a directory"
+        );
+        assert_eq!(
             run(&["export", "web", "--output=../shared/w.tar"]).unwrap()[2],
             "--output=/mnt/s/w.tar"
         );
@@ -166,6 +176,8 @@ mod tests {
             &["exec", "web", "cp", "a", "b"],
             &["container", "ls", "-o", "json"],
             &["export", "web"],
+            &["cp", "-", "web:/x"],
+            &["cp", "web:/x", "-"],
             &["export", "-o", "-", "web"],
         ] {
             assert_eq!(run(args).unwrap(), args);
