@@ -9669,6 +9669,41 @@ else
 fi
 
 ########################################
+section "stack: an edited Pod is planned, and the apply never says it is in sync (#1791)"
+# A member's `command`, `env`, `resources` and volumes planned `=`, `apply`
+# answered 0, and a drift gate stayed green over a process that kept the old ones.
+if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
+PE="$OUT/pod-edit"; mkdir -p "$PE"
+cat > "$PE/a.yaml" <<YAML
+apiVersion: compute.delonix.io/v1beta1
+kind: Pod
+metadata: {name: pe-$PFX}
+spec:
+  containers:
+  - name: w
+    image: $IMG
+    command: [sleep, "300"]
+    env: [{name: A, value: "1"}]
+YAML
+sed 's/value: "1"/value: "2"/' "$PE/a.yaml" > "$PE/b.yaml"
+check "pod edit: the first apply creates it" ok "$BIN" stack apply -f "$PE/a.yaml" --name "pe-$PFX"
+check "pod edit: unchanged, the detailed plan is 0" 0 \
+  "$BIN" stack plan -f "$PE/a.yaml" --name "pe-$PFX" --detailed-exitcode
+check "pod edit: a changed env is a change (2)" 2 \
+  "$BIN" stack plan -f "$PE/b.yaml" --name "pe-$PFX" --detailed-exitcode
+check "pod edit: and the plan names the field" ok bash -c \
+  "'$BIN' stack plan -f '$PE/b.yaml' --name 'pe-$PFX' | grep -q 'containers.w.env'"
+check "pod edit: the apply without --replace is refused" 1 \
+  "$BIN" stack apply -f "$PE/b.yaml" --name "pe-$PFX"
+check "pod edit: --replace gives the process the new env" ok bash -c \
+  "'$BIN' stack apply -f '$PE/b.yaml' --name 'pe-$PFX' --replace 'Pod/pe-$PFX' && [ \"\$('$BIN' exec 'pe-$PFX-w' sh -c 'echo \$A')\" = 2 ]"
+check "pod edit: and then the detailed plan is 0" 0 \
+  "$BIN" stack plan -f "$PE/b.yaml" --name "pe-$PFX" --detailed-exitcode
+check "pod edit: the stack is removed" ok "$BIN" stack destroy -f "$PE/b.yaml" --name "pe-$PFX"
+else
+  skip "stack: an edited Pod" "no image to run"
+fi
+
 section "stack init --template --up (--up levanta o compose.yaml do template)"
 ########################################
 # `--up` corria um `container run` à parte do que o projecto declara — ignorava

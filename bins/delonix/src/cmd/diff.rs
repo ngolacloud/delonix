@@ -92,7 +92,25 @@ pub(crate) fn cmd_diff(
         );
     }
 
-    let (rows, differs) = diff_rows(d, a);
+    let (mut rows, mut differs) = diff_rows(d, a);
+    if f.kind == super::kinds::POD && a.is_some() {
+        let doc = docs
+            .iter()
+            .find(|x| x.kind == f.kind && manifest::plan_name(x) == name);
+        let created = super::pod::created_specs()?;
+        if let (Some(doc), Some(created)) = (doc, created.get(name)) {
+            for c in super::pod::changed_since_created(doc, created) {
+                differs = true;
+                let was = c.from.unwrap_or_else(|| "-".into());
+                rows.push(Row {
+                    field: c.field,
+                    desired: c.to.unwrap_or_else(|| "-".into()),
+                    last_applied: was.clone(),
+                    observed: was,
+                });
+            }
+        }
+    }
     let mut t = Table::new(&["FIELD", "DESIRED", "LAST-APPLIED", "OBSERVED"]);
     for r in rows {
         t.row(vec![r.field, r.desired, r.last_applied, r.observed]);
