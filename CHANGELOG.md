@@ -116,10 +116,12 @@ file is the categorized summary.
   takes a name off the list, and `show` prints the policy in force.
 - **`delete` answers 4 for a name that does not exist**, for services, snapshots, IP pools and addresses, storage
   pools, network gateways and zones, and system containers (#1795). It said «removed».
+  `describe runtimepolicies` answers 4 on a node with no policy.
 - **A Secret or a Config takes `tls.crt`, `config.json` and any other key Kubernetes takes** (#1798). A key that is
   not a variable name is delivered as a file only.
 - **`manifest validate` and `stack validate` fail for a field `apply` refuses** (#1799).
 - **`net capture -w` takes a relative path, and the capture belongs to who asked for it** (#1800).
+- **`net capture --duration` keeps the packets of its last second** (#1815); one second gave an empty file.
 - **`rm -f` of a running `--rm` container answers 0** (#1801).
 - **`container export`, `commit` and `build` write a file with several names once** (#1793). A 1.8 MiB busybox became
   436 MiB.
@@ -133,6 +135,9 @@ file is the categorized summary.
 - **`machine init` refuses a size, an account name or a shared directory that cannot work** (#1748), before it
   creates or downloads anything. An `init` that fails leaves nothing behind.
 - **More than ten concurrent commands on macOS print no ssh errors** (#1750), on a machine created by this version.
+- **`vm create` refuses a memory, vCPU count, key or restart policy that names nothing** (#1767); it booted a
+  different VM. `--rm` with `--restart-policy` is refused, and a network mode picks libvirt or is refused.
+  `vm stop` prints no internal errors when it succeeds, and `vm reach` prints an address a VM can use.
 - **A foreground `run` no longer blocks other names** (#1754). It held the lock on its name until it ended, and
   about one name in 256 then failed after 30 seconds.
 - **`exec` in a paused container is refused** (exit 3) and names `unpause`; it used to hang (#1752).
