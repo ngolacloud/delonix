@@ -23508,3 +23508,126 @@ msgstr "publica um documento assinado em acme-1.0.0.json.sig, com o login do Git
 
 msgid "or a path in an OCI registry"
 msgstr "ou um caminho num registo OCI"
+
+msgid "Upgrade this Delonix to a published release, or go back to the previous one"
+msgstr "Actualiza este Delonix para uma release publicada, ou volta à versão anterior"
+
+msgid "Upgrade this Delonix to a published release, or go back to the previous one.\n\nReplaces the `delonix` you are running and the servers installed beside it. The release has to carry the signature of the Delonix key. The new version is then checked on this node, and taken back if it does not work. Containers keep running.\n\nIt changes no package and no host setting; `delonix system doctor` says what the host lacks. On macOS and Windows the same command upgrades the client and the engine inside its guests."
+msgstr "Actualiza este Delonix para uma release publicada, ou volta à versão anterior.\n\nSubstitui o `delonix` que estás a correr e os servidores instalados ao lado. A release tem de trazer a assinatura da chave do Delonix. A versão nova é depois verificada neste nó, e retirada se não funcionar. Os containers continuam a correr.\n\nNão muda pacotes nem definições do host; o `delonix system doctor` diz o que falta ao host. Em macOS e Windows o mesmo comando actualiza o cliente e o motor dentro das VMs."
+
+msgid "The release to install (e.g. `v0.4.0`), older ones included. Default: the newest"
+msgstr "A release a instalar (ex.: `v0.4.0`), incluindo mais antigas. Por omissão: a mais recente"
+
+msgid "Take the release from a directory with its files, for a host with no internet: the binaries, `SHA256SUMS` and `SHA256SUMS.minisig`"
+msgstr "Lê a release de uma pasta com os ficheiros dela, para um host sem internet: os binários, `SHA256SUMS` e `SHA256SUMS.minisig`"
+
+msgid "Say what would change and stop"
+msgstr "Diz o que mudaria e pára"
+
+msgid "Go back to the version the last upgrade replaced"
+msgstr "Volta à versão que a última actualização substituiu"
+
+msgid "Also restart the `delonix-cri` service, which a Kubernetes node depends on"
+msgstr "Reinicia também o serviço `delonix-cri`, de que um nó Kubernetes depende"
+
+msgid "Do not ask for confirmation"
+msgstr "Não pede confirmação"
+
+msgid "release {v} has no {name} for this machine ({arch})"
+msgstr "a release {v} não tem {name} para esta máquina ({arch})"
+
+msgid "previous version kept in {dir}"
+msgstr "versão anterior guardada em {dir}"
+
+msgid "delonix {current} is newer than the newest release, {newest}. Nothing to do; --to installs an older one"
+msgstr "o delonix {current} é mais novo do que a release mais recente, {newest}. Nada a fazer; --to instala uma mais antiga"
+
+msgid "delonix {v} is already installed in {dir}"
+msgstr "o delonix {v} já está instalado em {dir}"
+
+msgid "there is no terminal to confirm at: pass --yes to upgrade"
+msgstr "não há terminal onde confirmar: usa --yes para actualizar"
+
+msgid "Nothing was changed."
+msgstr "Nada foi alterado."
+
+msgid "fetching {asset}"
+msgstr "a obter {asset}"
+
+msgid "delonix {v} is installed and works"
+msgstr "o delonix {v} está instalado e funciona"
+
+msgid "delonix {from} -> {to} in {dir}"
+msgstr "delonix {from} -> {to} em {dir}"
+
+msgid "  replaces: {names}"
+msgstr "  substitui: {names}"
+
+msgid "  running containers keep running, each on the version that started it until it restarts"
+msgstr "  os containers a correr continuam, cada um na versão que o arrancou até reiniciar"
+
+msgid "  asks for sudo to write there"
+msgstr "  pede sudo para escrever lá"
+
+msgid "  this is an OLDER version: it may not read what the newer one wrote"
+msgstr "  esta versão é MAIS ANTIGA: pode não ler o que a mais nova escreveu"
+
+msgid "  the delonix-cri service keeps the old version until you restart it (--restart-cri does)"
+msgstr "  o serviço delonix-cri fica na versão antiga até o reiniciares (--restart-cri fá-lo)"
+
+msgid "{exe} does not start: {why}"
+msgstr "{exe} não arranca: {why}"
+
+msgid "it cannot list the {what}"
+msgstr "não consegue listar: {what}"
+
+msgid "it sees {n} {what} where there were {b}"
+msgstr "vê {n} {what} onde havia {b}"
+
+msgid "`delonix system doctor --strict` passed before and fails now"
+msgstr "o `delonix system doctor --strict` passava antes e agora falha"
+
+msgid "it says it is {got} and not {target}"
+msgstr "diz que é {got} e não {target}"
+
+msgid "warning: the network control plane still runs the old version; run `delonix net netns up`"
+msgstr "aviso: o plano de controlo da rede ainda corre a versão antiga; corre `delonix net netns up`"
+
+msgid "warning: could not restart delonix-cri; run `sudo systemctl restart delonix-cri`"
+msgstr "aviso: não foi possível reiniciar o delonix-cri; corre `sudo systemctl restart delonix-cri`"
+
+msgid "still on the old version until you restart it: pid {pid}, {cmd}"
+msgstr "ainda na versão antiga até o reiniciares: pid {pid}, {cmd}"
+
+msgid "what the newest release would change here, changing nothing"
+msgstr "o que a release mais recente mudaria aqui, sem mudar nada"
+
+msgid "upgrade, after asking; containers keep running"
+msgstr "actualiza, depois de perguntar; os containers continuam a correr"
+
+msgid "a given release, in a script"
+msgstr "uma release concreta, num script"
+
+msgid "go back to the version the last upgrade replaced"
+msgstr "volta à versão que a última actualização substituiu"
+
+msgid "a host with no internet: the release's files, verified the same way"
+msgstr "um host sem internet: os ficheiros da release, verificados da mesma forma"
+
+msgid "a release that cannot be proved to be ours"
+msgstr "uma release que não se consegue provar ser nossa"
+
+msgid "`delonix system upgrade` found that `SHA256SUMS` is not signed by the Delonix release key, that the signature belongs to another version than the one asked for, or that a file does not match its signed SHA-256. The installed version was not touched."
+msgstr "O `delonix system upgrade` descobriu que o `SHA256SUMS` não está assinado pela chave de release do Delonix, que a assinatura é de outra versão que não a pedida, ou que um ficheiro não corresponde ao seu SHA-256 assinado. A versão instalada não foi tocada."
+
+msgid "Run it again in case the transfer was cut. If it repeats, do not install those files and report it at https://github.com/ngolacloud/delonix/security."
+msgstr "Corre de novo, para o caso de a transferência ter sido cortada. Se se repetir, não instales esses ficheiros e reporta em https://github.com/ngolacloud/delonix/security."
+
+msgid "the upgrade was undone"
+msgstr "a actualização foi desfeita"
+
+msgid "The new version was put in place and then did not start, could not read this node's records, or could not be put in place completely. The files of the previous version were restored. The message says what failed."
+msgstr "A versão nova foi posta no lugar e depois não arrancou, não conseguiu ler os registos deste nó, ou não pôde ser posta no lugar por completo. Os ficheiros da versão anterior foram repostos. A mensagem diz o que falhou."
+
+msgid "Read the cause in the message; the node is on the version it had. If the message says the restore failed too, copy the files of `.delonix-previous`, beside the installed `delonix`, over the installed ones."
+msgstr "Lê a causa na mensagem; o nó está na versão que tinha. Se a mensagem disser que a reposição também falhou, copia os ficheiros de `.delonix-previous`, ao lado do `delonix` instalado, por cima dos instalados."

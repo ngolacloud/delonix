@@ -29,6 +29,11 @@ file is the categorized summary.
 
 ### Added
 
+- **`delonix system upgrade`** (ADR-0119 D1). Takes Delonix to a published release and
+  back (`--rollback`), on Linux, macOS and Windows. It verifies the signature of the
+  release, checks the new version after installing it and takes it back if it does not work. On macOS
+  and Windows it upgrades the client **and** the engine in every running guest: `install.sh` there
+  replaces only the client, and `delonix version` went on answering with the guest's old number.
 - **Plugins: a third party can teach the engine a Kind** (ADR-0159).
   `delonix plugin install <name>` installs a signed document that declares Kinds
   outside `delonix.io`; `stack validate`, `api-resources` and `explain` then know

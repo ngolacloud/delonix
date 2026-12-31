@@ -10569,6 +10569,19 @@ check "system support-bundle: a known env value is gone with redaction and there
   '$BIN' rm -f \"\$n\" >/dev/null 2>&1
   true"
 
+# --- system upgrade: what it refuses, and a --check that changes nothing ------
+# The upgrade itself needs a published release and replaces the binary under test,
+# so it is not run here. A COPY of it is what these touch.
+mkdir -p "$L3/upg"; cp "$BIN" "$L3/upg/delonix"
+check "system upgrade: --rollback with nothing to go back to is a 4" 4 "$L3/upg/delonix" system upgrade --rollback --yes
+check "system upgrade: files that are not signed are refused, and the binary stays" ok bash -c "
+  d='$L3/upg/rel'; mkdir -p \"\$d\"
+  before=\$(sha256sum '$L3/upg/delonix')
+  echo 'x  delonix-x86_64-linux' > \"\$d/SHA256SUMS\"; echo nothing > \"\$d/SHA256SUMS.minisig\"
+  out=\$('$L3/upg/delonix' system upgrade --from-dir \"\$d\" --yes 2>&1) && { echo 'accepted'; exit 1; }
+  grep -q 'DX-1905' <<<\"\$out\" || { echo \"\$out\"; exit 1; }
+  [ \"\$before\" = \"\$(sha256sum '$L3/upg/delonix')\" ]"
+
 # --- network node init/key: the overlay node key ------------------------------
 # Idempotent, the private half at 0600, and the public key printed is the one
 # `wg` derives from the private key on disk — not a second key.

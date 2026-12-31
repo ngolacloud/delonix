@@ -1,6 +1,7 @@
 # ADR-0119 — Day-2 operations are verbs, and they run over a declared set of hosts
 
-**Status:** Proposed (2026-12-05). **D4 (`system support-bundle`) is BUILT** and
+**Status:** Proposed (2026-12-05). **D1 (`system upgrade`) is BUILT** (2026-12-31), with the
+departures listed in D1. **D4 (`system support-bundle`) is BUILT** and
 its pre-Accept measurement (item 3) is done — and it corrected three claims this
 document made, listed in D4. D3 is deliberately carried as a decision for the
 owner and is not to be built with the rest — see D3.
@@ -135,6 +136,27 @@ What the verb must say, and the runbook already knows: containers born under the
 old binary keep running the old code. That is not a defect to fix, it is the
 daemonless model; the verb **lists them** so the operator knows which workloads
 have yet to adopt the new engine, which is information no runbook step produces.
+
+**Built, and where it departs from the text above** (2026-12-31):
+
+- **It also covers macOS and Windows**, which this ADR did not consider. There an
+  installation is a client plus an engine in each guest, and re-running the installer
+  replaced only the first. The client keeps `system upgrade` for itself instead of forwarding it. The
+  shared half, verification and swap, is the crate `delonix-release`.
+- **The signature is checked in-process** (`minisign-verify`), and its trusted comment has to
+  name the version asked for: without that, an older signed release could stand in for a
+  newer one. The guests use the release's own `install.sh`, which works on a guest of any
+  version, the ones from before this command included.
+- **`--from-dir` and not `--from-file`.** A lone binary cannot be verified; a directory with
+  the signed `SHA256SUMS` can.
+- **It uses `sudo` for the file operations** when the directory needs it, instead of handing over a
+  `sudo delonix system upgrade`: that would run the whole command as root and check root's
+  containers. `DX-1906` was not needed, because the new file is staged in the
+  directory of the one it replaces.
+- **`doctor --strict` is compared, not required.** A host may have an old finding, and
+  that is no reason to refuse the upgrade that could fix it.
+- **The previous files are kept in `.delonix-previous`**, not as `delonix-<version>` on the `PATH`.
+- `--check` does not report the state format: a release does not publish which one it writes.
 
 ### D2 — A rolling plan over a declared set of hosts, client-side
 

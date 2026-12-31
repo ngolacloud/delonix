@@ -3595,6 +3595,18 @@ pub static ENTRIES: &[Entry] = &[
         see_also: &["system doctor", "system info", "system events", "container inspect"],
     },
     Entry {
+        path: "system upgrade",
+        group: "Inspect",
+        examples: &[
+            ("what the newest release would change here, changing nothing", "delonix system upgrade --check"),
+            ("upgrade, after asking; containers keep running", "delonix system upgrade"),
+            ("a given release, in a script", "delonix system upgrade --to v0.4.0 --yes"),
+            ("go back to the version the last upgrade replaced", "delonix system upgrade --rollback"),
+            ("a host with no internet: the release's files, verified the same way", "delonix system upgrade --from-dir /media/delonix-v0.4.0"),
+        ],
+        see_also: &["system doctor", "system snapshot create", "version"],
+    },
+    Entry {
         path: "system doctor",
         group: "Inspect",
         examples: &[

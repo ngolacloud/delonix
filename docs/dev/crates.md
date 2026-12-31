@@ -38,7 +38,7 @@ Two conventions you will meet everywhere:
 <!-- dev-docs:begin crates-table -->
 | Crate | Layer | Path | Binaries | Depends on (engine crates) | Used by |
 |---|---|---|---|---|---|
-| `delonix-model` | Foundation | `crates/foundation/delonix-model` | — | — | `delonix-bin`, `delonix-compute`, `delonix-cri`, `delonix-cri-bin`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-machine`, `delonix-mcp`, `delonix-mcp-bin`, `delonix-mgmt`, `delonix-mgmt-bin`, `delonix-networking`, `delonix-node`, `delonix-node-api`, `delonix-node-api-bin`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-cloud-hypervisor`, `delonix-provider-libvirt`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-storage-helper`, `delonix-vm`, `delonix-volume` |
+| `delonix-model` | Foundation | `crates/foundation/delonix-model` | — | — | `delonix-bin`, `delonix-compute`, `delonix-cri`, `delonix-cri-bin`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-machine`, `delonix-mcp`, `delonix-mcp-bin`, `delonix-mgmt`, `delonix-mgmt-bin`, `delonix-networking`, `delonix-node`, `delonix-node-api`, `delonix-node-api-bin`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-cloud-hypervisor`, `delonix-provider-libvirt`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-release`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-storage-helper`, `delonix-vm`, `delonix-volume` |
 | `delonix-net-rules` | Foundation | `crates/foundation/delonix-net-rules` | — | — | `delonix-bin`, `delonix-compute`, `delonix-networking`, `delonix-sdn` |
 | `delonix-spiffe` | Foundation | `crates/foundation/delonix-spiffe` | — | — | — |
 | `delonix-compute` | Contexts | `crates/contexts/delonix-compute` | — | `delonix-model`, `delonix-net-rules`, `delonix-node` | `delonix-bin`, `delonix-cri`, `delonix-cri-bin`, `delonix-engine`, `delonix-linux`, `delonix-mcp`, `delonix-mcp-bin`, `delonix-mgmt`, `delonix-mgmt-bin`, `delonix-node-api`, `delonix-node-api-bin`, `delonix-oci`, `delonix-provider-cloud-hypervisor`, `delonix-provider-libvirt`, `delonix-provider-opnsense`, `delonix-provider-proxmox`, `delonix-sdn`, `delonix-state`, `delonix-vm`, `delonix-volume` |
@@ -51,6 +51,7 @@ Two conventions you will meet everywhere:
 | `delonix-linux` | Adapters | `crates/adapters/delonix-linux` | — | `delonix-compute`, `delonix-model`, `delonix-node`, `delonix-state` | `delonix-bin`, `delonix-cri-bin`, `delonix-engine`, `delonix-node-api-bin` |
 | `delonix-oci` | Adapters | `crates/adapters/delonix-oci` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node`, `delonix-state` | `delonix-bin`, `delonix-cri-bin`, `delonix-engine`, `delonix-node-api-bin`, `delonix-scanner` |
 | `delonix-pool-helper` | Adapters | `crates/adapters/delonix-pool-helper` | — | `delonix-model`, `delonix-storage` | `delonix-bin`, `delonix-node-api`, `delonix-storage-helper` |
+| `delonix-release` | Adapters | `crates/adapters/delonix-release` | — | `delonix-model` | `delonix-bin`, `delonix-machine` |
 | `delonix-scanner` | Adapters | `crates/adapters/delonix-scanner` | — | `delonix-model`, `delonix-oci` | `delonix-bin`, `delonix-cri-bin`, `delonix-engine`, `delonix-node-api-bin` |
 | `delonix-sdn` | Adapters | `crates/adapters/delonix-sdn` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-net-rules`, `delonix-networking`, `delonix-node`, `delonix-state` | `delonix-bin`, `delonix-cri-bin`, `delonix-engine`, `delonix-node-api-bin` |
 | `delonix-state` | Adapters | `crates/adapters/delonix-state` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node` | `delonix-bin`, `delonix-engine`, `delonix-linux`, `delonix-node-api-bin`, `delonix-oci`, `delonix-sdn`, `delonix-vm`, `delonix-volume` |
@@ -75,9 +76,9 @@ Two conventions you will meet everywhere:
 | `delonix-mgmt` | Interfaces | `crates/interfaces/delonix-mgmt` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node`, `delonix-telemetry` | `delonix-bin`, `delonix-mcp`, `delonix-mgmt-bin` |
 | `delonix-node-api` | Interfaces | `crates/interfaces/delonix-node-api` | — | `delonix-compute`, `delonix-host`, `delonix-model`, `delonix-node`, `delonix-pool-helper`, `delonix-security`, `delonix-stack`, `delonix-storage` | `delonix-bin`, `delonix-node-api-bin` |
 | `delonix-engine` | Assembly | `crates/assembly/delonix-engine` | — | `delonix-compute`, `delonix-linux`, `delonix-model`, `delonix-oci`, `delonix-scanner`, `delonix-sdn`, `delonix-state`, `delonix-telemetry`, `delonix-vm`, `delonix-volume` | `delonix-bin`, `delonix-cri-bin`, `delonix-mcp-bin`, `delonix-mgmt-bin`, `delonix-node-api-bin` |
-| `delonix-bin` | Binaries | `bins/delonix` | `delonix` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-mgmt`, `delonix-model`, `delonix-net-rules`, `delonix-networking`, `delonix-node`, `delonix-node-api`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-btrfs`, `delonix-provider-ceph`, `delonix-provider-lvm`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-provider-zfs`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-telemetry`, `delonix-vm`, `delonix-volume`, `delonix-warm` | — |
+| `delonix-bin` | Binaries | `bins/delonix` | `delonix` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-mgmt`, `delonix-model`, `delonix-net-rules`, `delonix-networking`, `delonix-node`, `delonix-node-api`, `delonix-oci`, `delonix-pool-helper`, `delonix-provider-btrfs`, `delonix-provider-ceph`, `delonix-provider-lvm`, `delonix-provider-opnsense`, `delonix-provider-powerdns`, `delonix-provider-proxmox`, `delonix-provider-truenas`, `delonix-provider-zfs`, `delonix-release`, `delonix-scanner`, `delonix-sdn`, `delonix-security`, `delonix-stack`, `delonix-state`, `delonix-storage`, `delonix-telemetry`, `delonix-vm`, `delonix-volume`, `delonix-warm` | — |
 | `delonix-cri-bin` | Binaries | `bins/delonix-cri-bin` | `delonix-cri` | `delonix-compute`, `delonix-cri`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-model`, `delonix-oci`, `delonix-scanner`, `delonix-sdn`, `delonix-telemetry`, `delonix-warm` | — |
-| `delonix-machine` | Binaries | `bins/delonix-machine` | `delonix-machine` | `delonix-model`, `delonix-provider-vz`, `delonix-provider-wsl` | — |
+| `delonix-machine` | Binaries | `bins/delonix-machine` | `delonix-machine` | `delonix-model`, `delonix-provider-vz`, `delonix-provider-wsl`, `delonix-release` | — |
 | `delonix-mcp-bin` | Binaries | `bins/delonix-mcp-bin` | `delonix-mcp` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-mcp`, `delonix-model`, `delonix-node`, `delonix-telemetry` | — |
 | `delonix-mgmt-bin` | Binaries | `bins/delonix-mgmt-bin` | `delonix-mgmt` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-mgmt`, `delonix-model`, `delonix-node`, `delonix-telemetry` | — |
 | `delonix-node-api-bin` | Binaries | `bins/delonix-node-api-bin` | `delonix-node-api` | `delonix-compute`, `delonix-engine`, `delonix-host`, `delonix-linux`, `delonix-model`, `delonix-node`, `delonix-node-api`, `delonix-oci`, `delonix-provider-ceph`, `delonix-provider-opnsense`, `delonix-provider-proxmox`, `delonix-scanner`, `delonix-sdn`, `delonix-state`, `delonix-telemetry`, `delonix-volume` | — |
@@ -1146,6 +1147,31 @@ whole contract between the two sides, so they cannot disagree about it.
 
 **Gotchas.** Pool creation and destruction are never on the socket: they are
 administrator commands at a terminal (ADR-0067 D3.3, D5).
+
+### `delonix-release`
+
+**Purpose.** What `delonix system upgrade` does on every platform (ADR-0119 D1): find a
+published release, prove it, and replace the installed files with a way back.
+
+**Main public API**
+
+| Item | What it is | Where |
+|---|---|---|
+| `Release::open`, `fetch` | a release whose `SHA256SUMS` is signed by the release key **for the version asked for**, and a file of it that matches its digest | `crates/adapters/delonix-release/src/release.rs:Release` |
+| `Installation::apply` | stages, keeps the current files in `.delonix-previous`, renames, runs the caller's check, and puts the files back when it fails | `crates/adapters/delonix-release/src/install.rs:Installation` |
+| `Version` | numbers and not text, because it goes into a URL and into a guest's script | `crates/adapters/delonix-release/src/version.rs` |
+
+**Talks to.** `delonix-model` (its error becomes the shared one) and GitHub through the
+host's `curl`. Used by the CLI and by `delonix-machine`, so it builds on Linux, macOS and
+Windows and knows nothing of containers.
+
+**Notable external dependencies.** `minisign-verify` (no platform ships `minisign`),
+`sha2`, `tempfile`.
+
+**Tests.** Inline, against the real signed files of v0.3.0 in `tests/data/`.
+
+**Gotchas.** An old release is signed too: the version in the signature's trusted
+comment is what stops one from standing in for another.
 
 ### `delonix-warm`
 

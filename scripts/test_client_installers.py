@@ -28,6 +28,9 @@ SUMS_LINE = next(l for l in RELEASE.splitlines() if "sha256sum delonix-" in l an
 class ClientInstallers(unittest.TestCase):
     def test_both_installers_trust_the_same_key(self):
         self.assertIn(f"$publicKey = '{vra.read_pubkey_from_install()}'", PS1)
+        # `delonix system upgrade` verifies with a copy of its own.
+        rs = (ROOT / "crates/adapters/delonix-release/src/release.rs").read_text()
+        self.assertIn(f'PUBLIC_KEY: &str = "{vra.read_pubkey_from_install()}"', rs)
 
     def test_the_installers_ask_for_the_names_the_release_publishes(self):
         asked = set(re.findall(r'^MACOS_ASSET="([^"]+)"', SH, re.M))

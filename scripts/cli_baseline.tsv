@@ -331,6 +331,7 @@
 ~	system snapshot restore
 ~	system support-bundle
 ~	system thermal
+~	system upgrade
 ~	system virt
 ~	tag
 ~	telemetry config

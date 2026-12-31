@@ -89,6 +89,31 @@ exiting. Run `--force` if you do not want to wait.
 
 More than one guest is fine; `--name` selects it and `default` is implied.
 
+## Upgrading
+
+```bash
+delonix system upgrade --check     # what would change, changing nothing
+delonix system upgrade
+delonix system upgrade --rollback  # back to the version it replaced
+```
+
+An installation here is two things, the client on the Mac and the engine in each guest,
+and `delonix version` is answered by the guest. This command takes both to the same
+version; running `install.sh` again replaces only the client.
+
+- Every **running** guest is upgraded. `--machine NAME` limits it to some, and
+  `--client-only` to none. A stopped one is left as it is and named: start it and run the
+  command again.
+- Containers keep running. The guest's Docker API restarts, which drops its clients for a
+  moment.
+- The version is checked after it is installed. One that does not work is taken back, in
+  the client and in the guest. A guest that failed does not undo the others: run the
+  command again and only what is left is done.
+- It upgrades the `delonix` you ran, wherever it is. It asks for your password when that
+  is `/usr/local/bin`.
+- A guest already running is held by the old client until `machine stop` and
+  `machine start`.
+
 ## Ports, directories, amd64 and Docker clients
 
 **Ports.** What a container publishes with `-p` answers on this Mac's `localhost`, ports

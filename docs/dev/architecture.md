@@ -722,6 +722,7 @@ flowchart TB
     delonix_linux["delonix-linux"]
     delonix_oci["delonix-oci"]
     delonix_pool_helper["delonix-pool-helper"]
+    delonix_release["delonix-release"]
     delonix_scanner["delonix-scanner"]
     delonix_sdn["delonix-sdn"]
     delonix_state["delonix-state"]
@@ -782,6 +783,7 @@ flowchart TB
   delonix_bin --> delonix_provider_proxmox
   delonix_bin --> delonix_provider_truenas
   delonix_bin --> delonix_provider_zfs
+  delonix_bin --> delonix_release
   delonix_bin --> delonix_scanner
   delonix_bin --> delonix_sdn
   delonix_bin --> delonix_security
@@ -830,6 +832,7 @@ flowchart TB
   delonix_machine --> delonix_model
   delonix_machine --> delonix_provider_vz
   delonix_machine --> delonix_provider_wsl
+  delonix_machine --> delonix_release
   delonix_mcp --> delonix_compute
   delonix_mcp --> delonix_host
   delonix_mcp --> delonix_mgmt
@@ -907,6 +910,7 @@ flowchart TB
   delonix_provider_proxmox --> delonix_networking
   delonix_provider_truenas --> delonix_model
   delonix_provider_zfs --> delonix_storage
+  delonix_release --> delonix_model
   delonix_scanner --> delonix_model
   delonix_scanner --> delonix_oci
   delonix_sdn --> delonix_compute
@@ -976,6 +980,7 @@ flowchart TB
   class delonix_provider_vz external
   class delonix_provider_wsl external
   class delonix_provider_zfs external
+  class delonix_release block
   class delonix_scanner block
   class delonix_sdn block
   class delonix_security block
