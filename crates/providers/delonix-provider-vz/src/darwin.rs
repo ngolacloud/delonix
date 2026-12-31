@@ -93,6 +93,22 @@ fn attach_root_disk(disk: &Path) -> Result<Retained<VZDiskImageStorageDeviceAtta
     .map_err(|e| from_ns("attaching the guest disk", &e))
 }
 
+pub(crate) fn limits() -> crate::Limits {
+    // SAFETY: four class properties, read-only and valid on any thread.
+    unsafe {
+        crate::Limits {
+            cpus: (
+                VZVirtualMachineConfiguration::minimumAllowedCPUCount() as u32,
+                VZVirtualMachineConfiguration::maximumAllowedCPUCount() as u32,
+            ),
+            memory_bytes: (
+                VZVirtualMachineConfiguration::minimumAllowedMemorySize(),
+                VZVirtualMachineConfiguration::maximumAllowedMemorySize(),
+            ),
+        }
+    }
+}
+
 pub(crate) fn boot_blocking(spec: &GuestSpec) -> Result<()> {
     // Fail on the inputs before asking the hypervisor for anything: a missing
     // disk read back as a framework error would name the framework, not the

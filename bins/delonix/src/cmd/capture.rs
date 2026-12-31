@@ -92,7 +92,17 @@ pub fn run(
         message: super::po::t("ingress infra is down — no holder to enter").into(),
     })?;
 
-    let mut args: Vec<String> = vec!["-i".into(), iface.into(), "-w".into(), write.into()];
+    // The file is opened HERE and handed over as stdout: `ip netns exec` loses the
+    // working directory, and Debian's tcpdump writes as a user of its own, which
+    // left a capture its owner could not delete (#1800).
+    let out = if write == "-" {
+        Stdio::inherit()
+    } else {
+        std::fs::File::create(write)
+            .map_err(|e| Error::Invalid(format!("writing {write}: {e}")))?
+            .into()
+    };
+    let mut args: Vec<String> = vec!["-i".into(), iface.into(), "-w".into(), "-".into()];
     if let Some(n) = count {
         args.push("-c".into());
         args.push(n.to_string());
@@ -102,6 +112,7 @@ pub fn run(
         .args(&prefix[1..])
         .arg("tcpdump")
         .args(&args)
+        .stdout(out)
         .spawn()
         .map_err(|e| Error::Runtime {
             context: "tcpdump spawn",

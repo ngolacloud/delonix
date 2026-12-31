@@ -1179,6 +1179,11 @@ pub(crate) fn stamp(
 ///
 /// Removes only what carries the record's owner mark; an alias/rule of the
 /// same name that does not is left on the appliance, and a line says so.
+/// Whether a record of this name exists — what `delete` asks first (#1795).
+pub(crate) fn exists(name: &str) -> Result<bool> {
+    Ok(store()?.load(name).is_ok())
+}
+
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let s = store()?;
     let Ok(rec) = s.load(name) else {

@@ -2387,7 +2387,7 @@ pub(crate) fn load(
 }
 
 /// Removes the file it names when it goes out of scope, whatever the exit path.
-struct RemoveOnDrop(std::path::PathBuf);
+pub(crate) struct RemoveOnDrop(pub(crate) std::path::PathBuf);
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {

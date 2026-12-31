@@ -329,6 +329,14 @@ pub(crate) fn stamp(
 }
 
 /// `--prune`/`stack destroy`'s teardown.
+/// Whether a record of this name exists — what `delete` asks first (#1795).
+pub(crate) fn exists(plan: &str) -> Result<bool> {
+    let (namespace, name) = manifest::split_plan_name(plan);
+    Ok(delonix_sdn::infra::service_list()
+        .iter()
+        .any(|d| d.namespace == namespace && d.name == name))
+}
+
 pub(crate) fn remove_for_replace(plan: &str) -> Result<()> {
     let (namespace, name) = manifest::split_plan_name(plan);
     delonix_sdn::infra::service_remove(namespace, name)?;

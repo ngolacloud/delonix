@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{Error, Result};
 pub use delonix_model::config::Config;
-use delonix_model::secret::{valid_env_key, valid_name};
+use delonix_model::secret::{valid_data_key, valid_env_key, valid_name};
 
 /// Exclusive file lock (`flock`) sequencing [`ConfigStore::update`]'s
 /// read-modify-write BETWEEN PROCESSES. Same pattern as `SecretStore`'s own
@@ -125,7 +125,7 @@ impl ConfigStore {
             return Err(Error::InvalidConfigName(c.name.clone()));
         }
         for k in c.data.keys() {
-            if !valid_env_key(k) {
+            if !valid_data_key(k) {
                 return Err(Error::InvalidEnvKey(k.clone()));
             }
         }
@@ -228,7 +228,10 @@ impl ConfigStore {
         for n in names {
             if let Ok(c) = self.load(n) {
                 for (k, v) in c.data {
-                    env.insert(k, v);
+                    // `tls.crt` is a key and not a variable: a file delivery has it.
+                    if valid_env_key(&k) {
+                        env.insert(k, v);
+                    }
                 }
             }
         }
@@ -245,7 +248,7 @@ impl ConfigStore {
         for n in names {
             let c = self.load(n)?;
             for (k, v) in &c.data {
-                if !valid_env_key(k) {
+                if !valid_data_key(k) {
                     continue;
                 }
                 let p = dir.join(k);

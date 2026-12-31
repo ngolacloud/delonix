@@ -4794,7 +4794,7 @@ pub(crate) fn validate_as(cmd: &str, file: Option<PathBuf>, strict: bool) -> Res
         println!(
             "{}",
             super::po::tf(
-                "{cmd}: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)",
+                "{cmd}: {n} document(s), all references resolved — but {w} field(s) are not understood (see the warnings above)",
                 &[
                     ("cmd", cmd),
                     ("n", &docs.len().to_string()),
@@ -4802,9 +4802,11 @@ pub(crate) fn validate_as(cmd: &str, file: Option<PathBuf>, strict: bool) -> Res
                 ],
             )
         );
-        if strict {
+        // What `plan` and `apply` do with the same file, under the same switch (#1799).
+        if strict || !manifest::manifest_lenient() {
             return Err(delonix_model::Error::Invalid(super::po::tf(
-                "{w} ignored field(s) — refused by --strict",
+                "{w} field(s) not understood — `apply` refuses this manifest \
+                 (DELONIX_MANIFEST_LENIENT=1 accepts it, `--strict` never does)",
                 &[("w", &ignored.to_string())],
             )));
         }
@@ -4869,6 +4871,7 @@ fn spec_problem_of(doc: &manifest::ManifestDoc) -> Option<String> {
     let e = match doc.kind.as_str() {
         k::VM => super::vm::vm_spec_of(doc).err(),
         k::CONTAINER => super::container::container_spec_of(doc).err(),
+        k::POD => return super::pod::spec_problem(doc),
         k::HTTP_ROUTE | k::INGRESS => return super::httproute::spec_problem(doc),
         k::STORAGE_POOL => super::storage_pool::spec_of(doc).err(),
         k::PIPELINE => return super::pipeline::spec_problem(doc),

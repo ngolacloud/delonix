@@ -2875,8 +2875,8 @@ msgstr "etcd: nome de membro inválido '{label}'"
 msgid "etcd: invalid member ip '{ip}'"
 msgstr "etcd: ip de membro inválido '{ip}'"
 
-msgid "__volsnap: unknown mode '{other}' (create|restore)"
-msgstr "__volsnap: modo desconhecido '{other}' (create|restore)"
+msgid "__volsnap: unknown mode '{other}' (create|restore|export|import)"
+msgstr "__volsnap: modo desconhecido '{other}' (create|restore|export|import)"
 
 msgid "warning: --build-arg '{kv}' ignored — expected KEY=VALUE"
 msgstr "aviso: --build-arg '{kv}' ignorado — esperava KEY=VALUE"
@@ -3694,8 +3694,8 @@ msgstr "  {cd}delonix compose up                # constrói e arranca a stack (c
 msgid "  already exists, skipped: {path}  (use --force to overwrite)"
 msgstr "  já existe, saltado: {path}  (usa --force para substituir)"
 
-msgid "nothing to do — all files already exist in {dir}. To update them, use --force:\n  delonix init --force"
-msgstr "nada a fazer — todos os ficheiros já existem em {dir}. Para os actualizar, usa --force:\n  delonix init --force"
+msgid "nothing to do — all files already exist in {dir}. To update them, use --force:\n  delonix {init} --force"
+msgstr "nada a fazer — todos os ficheiros já existem em {dir}. Para os actualizar, usa --force:\n  delonix {init} --force"
 
 msgid "writing {path}"
 msgstr "a escrever {path}"
@@ -3719,8 +3719,8 @@ msgstr "o container arrancou mas não ficou saudável em {secs}s — vê `deloni
 msgid "done. Now:\n  {cd}delonix build -t {name}:dev .\n  {cd}delonix container apply"
 msgstr "pronto. Agora:\n  {cd}delonix build -t {name}:dev .\n  {cd}delonix container apply"
 
-msgid "done. Now:\n  {cd}delonix vm apply"
-msgstr "pronto. Agora:\n  {cd}delonix vm apply"
+msgid "done. Now:\n  {cd}delonix stack apply"
+msgstr "pronto. Agora:\n  {cd}delonix stack apply"
 
 msgid "done. Now:\n  {cd}delonix cluster create --name {name}    # local, no manifest\n  (or edit cluster-vm.yaml / cluster-ssh.yaml for VMs / remote hosts)"
 msgstr "pronto. Agora:\n  {cd}delonix cluster create --name {name}    # local, sem manifesto\n  (ou edita cluster-vm.yaml / cluster-ssh.yaml para VMs / hosts remotos)"
@@ -3830,11 +3830,11 @@ msgstr "stack apply abortado: {n} referência(s) por resolver (corrige o manifes
 msgid "Fail (exit != 0) when a field was ignored, instead of only warning about it — for CI."
 msgstr "Falha (exit != 0) quando um campo foi ignorado, em vez de apenas avisar — para CI."
 
-msgid "{cmd}: {n} document(s), all references resolved — but {w} field(s) were ignored (see the warnings above)"
-msgstr "{cmd}: {n} documento(s), todas as referências resolvidas — mas {w} campo(s) foram ignorados (ver os avisos acima)"
+msgid "{cmd}: {n} document(s), all references resolved — but {w} field(s) are not understood (see the warnings above)"
+msgstr "{cmd}: {n} documento(s), todas as referências resolvidas — mas {w} campo(s) não são entendidos (ver os avisos acima)"
 
-msgid "{w} ignored field(s) — refused by --strict"
-msgstr "{w} campo(s) ignorado(s) — recusado por --strict"
+msgid "{w} field(s) not understood — `apply` refuses this manifest (DELONIX_MANIFEST_LENIENT=1 accepts it, `--strict` never does)"
+msgstr "{w} campo(s) não entendidos — o `apply` recusa este manifesto (DELONIX_MANIFEST_LENIENT=1 aceita-o, `--strict` nunca)"
 
 msgid "unpacking the image"
 msgstr "a descompactar a imagem"
@@ -5930,8 +5930,8 @@ msgstr "Arranca todos os membros de um pod — `pod start` do Podman"
 msgid "Stop then start every member of a pod — Podman `pod restart`"
 msgstr "Pára e volta a arrancar todos os membros de um pod — `pod restart` do Podman"
 
-msgid "Remove a pod and all its members — Podman `pod rm` (same as `delete pod`)"
-msgstr "Remove um pod e todos os seus membros — `pod rm` do Podman (igual a `delete pod`)"
+msgid "Remove one or more pods and all their members — Podman `pod rm` (same as `delete pod`)"
+msgstr "Remove um ou mais pods e todos os seus membros — `pod rm` do Podman (igual a `delete pod`)"
 
 msgid "Seconds to wait before SIGKILL (default 10)"
 msgstr "Segundos a esperar antes do SIGKILL (por omissão 10)"
@@ -18382,8 +18382,8 @@ msgstr "Gera um `kind: Pod` de um container ou pod, para o stdout.\n\nAceita um 
 msgid "Run workloads from a standard Kubernetes YAML manifest"
 msgstr "Corre workloads de um manifesto YAML Kubernetes standard"
 
-msgid "Run workloads from a standard Kubernetes YAML manifest.\n\nRuns `apiVersion: v1, kind: Pod` (and `apps/v1, kind: Deployment` as a single pod). Equivalent to `podman kube play`. The delonix `PodSpec` already uses k8s field names, so a plain k8s Pod runs as-is."
-msgstr "Corre workloads de um manifesto YAML Kubernetes standard.\n\nCorre `apiVersion: v1, kind: Pod` (e `apps/v1, kind: Deployment` como um único pod). Equivalente a `podman kube play`. O `PodSpec` do delonix já usa nomes de campo k8s, portanto um Pod k8s simples corre tal e qual."
+msgid "Run workloads from a standard Kubernetes YAML manifest.\n\nRuns `apiVersion: v1, kind: Pod` (and `apps/v1, kind: Deployment` as a single pod). Equivalent to `podman kube play`. The delonix `PodSpec` already uses k8s field names, so a plain k8s Pod runs as-is. A field the engine does not do (`livenessProbe`, `lifecycle`, `hostNetwork`…) refuses the file before anything is created."
+msgstr "Corre workloads de um manifesto YAML Kubernetes standard.\n\nCorre `apiVersion: v1, kind: Pod` (e `apps/v1, kind: Deployment` como um único pod). Equivalente a `podman kube play`. O `PodSpec` do delonix já usa nomes de campo k8s, portanto um Pod k8s simples corre tal e qual. Um campo que o motor não faz (`livenessProbe`, `lifecycle`, `hostNetwork`…) recusa o ficheiro antes de criar o que quer que seja."
 
 msgid "Gate on a declarative policy file (JSON: `fail_on`, `ignore` waiver list, `ignore_unfixed`). Richer CI gate than `--fail-on`; takes precedence over it. Exits 1 on failure"
 msgstr "Aplica um ficheiro de policy declarativo (JSON: `fail_on`, lista de waivers `ignore`, `ignore_unfixed`). Gate de CI mais rico que `--fail-on`; tem precedência sobre ele. Sai 1 em falha"
@@ -23469,3 +23469,39 @@ msgstr "aviso: a imagem local '{reference}' é para linux/{of}, e este host é l
 
 msgid "VM '{name}' is running: it is shut down first, a template does not run"
 msgstr "a VM '{name}' está a correr: é desligada primeiro, um template não corre"
+
+msgid "The manifest, or `-` for stdin"
+msgstr "O manifesto, ou `-` para o stdin"
+
+msgid "kube play: {kind} '{name}' asks for {n} replicas and runs as ONE pod"
+msgstr "kube play: {kind} '{name}' pede {n} réplicas e corre como UM pod"
+
+msgid "kube play: {kind} '{name}' was not created — declare it as this engine's `kind: {ours}` and apply it with `delonix stack apply`"
+msgstr "kube play: {kind} '{name}' não foi criado — declara-o como o `kind: {ours}` deste motor e aplica-o com `delonix stack apply`"
+
+msgid "'{host}' in the egress hosts of network '{network}'"
+msgstr "'{host}' nos hosts de saída da rede '{network}'"
+
+msgid "network {network}: egress no longer allows {host} — everything not listed stays denied; `delonix net egress net {network} allow` opens it"
+msgstr "rede {network}: a saída deixou de permitir {host} — o que não está na lista continua negado; `delonix net egress net {network} allow` abre-a"
+
+msgid "network '{network}' was open: from now on it reaches DNS and the listed hosts only"
+msgstr "a rede '{network}' estava aberta: a partir de agora só alcança o DNS e os hosts da lista"
+
+msgid "Take the hostname off the list instead of adding it"
+msgstr "Tira o hostname da lista em vez de o acrescentar"
+
+msgid "secret '{name}': {keys} cannot be an environment variable and is left out — `--secret-files` delivers every key as a file"
+msgstr "secret '{name}': {keys} não pode ser variável de ambiente e fica de fora — `--secret-files` entrega cada chave como ficheiro"
+
+msgid "Show only the last N lines"
+msgstr "Mostra só as últimas N linhas"
+
+msgid "Show only lines at or after this point, as in `container logs --since`"
+msgstr "Mostra só as linhas a partir deste ponto, como em `container logs --since`"
+
+msgid "Prefix each line with its RFC3339 timestamp, as in `container logs -t`"
+msgstr "Põe em cada linha a sua data RFC3339, como em `container logs -t`"
+
+msgid "the last 20 lines of one member"
+msgstr "as últimas 20 linhas de um membro"
