@@ -773,7 +773,7 @@ mod tests {
         let (c, _) = spec_to_container("c10", Path::new("/b"), &spec).unwrap();
         store.save(&c).unwrap();
         let e = refuse_taken_id(&store, "c10").unwrap_err();
-        assert!(matches!(e, Error::Conflict(_)), "{e}");
+        assert_eq!(e.code(), "DX_CONFLICT", "{e}");
         assert!(refuse_taken_id(&store, "c1").is_ok());
         assert!(refuse_taken_id(&store, "c2").is_ok());
     }

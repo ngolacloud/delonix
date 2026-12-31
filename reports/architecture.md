@@ -146,7 +146,7 @@ conflict on every commit.
 | library_prints | 121 | 121 | down |
 | env_writes | 25 | 25 | down |
 | shared_error_imports | 3 | 3 | 0 |
-| raw_error_variant_matches | 1 | 1 | 0 |
+| raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
 | cli_context_lines (grain 500) | 205,600 | 206,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
