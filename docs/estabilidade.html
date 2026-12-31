@@ -1250,7 +1250,7 @@ any of them should be refused clearly, never accepted silently.</p>
 </tr>
 <tr>
 <td><code>--sig-proxy</code></td>
-<td>A foreground <code>run</code>, being daemonless, already inherits and forwards the operator's signals — there is no proxy to switch on/off.</td>
+<td>Always on: a foreground <code>run</code> hands <code>SIGHUP</code>, <code>SIGINT</code>, <code>SIGQUIT</code>, <code>SIGTERM</code>, <code>SIGUSR1</code> and <code>SIGUSR2</code> to the container and keeps waiting; the third <code>SIGINT</code>/<code>SIGTERM</code> kills it. There is no switch to turn it off.</td>
 <td>No equivalent — it is the default behaviour.</td>
 </tr>
 </tbody>

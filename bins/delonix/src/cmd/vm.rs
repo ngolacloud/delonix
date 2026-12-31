@@ -4412,6 +4412,10 @@ pub fn run(action: VmCmd) -> Result<()> {
                     // to fail with "run `vm image build` (or `pull`) first",
                     // which is a research task for an image the project
                     // publishes so it never has to be built by hand.
+                    //
+                    // Nothing is downloaded for a host with no backend to boot it.
+                    let standing = delonix_vm::standing_backend_choice(&super::util::state_root())?;
+                    delonix_vm::select_backend(backend.as_deref().or(standing.as_deref()))?;
                     let tag = match distro {
                         Some(d) => super::vmimage::resolve_or_pull_base_for_distro(&store, d)?,
                         None => super::cluster::resolve_or_pull_vm_image(&store, None, None)?,

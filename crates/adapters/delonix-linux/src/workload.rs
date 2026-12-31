@@ -42,6 +42,9 @@ pub struct HostWorkload<'a> {
     pub detach_slirp: &'a dyn Fn(&Container, i32),
     /// Called once in the supervisor, after the first start was reported.
     pub on_first_start: &'a dyn Fn(&Container),
+    /// Called once an UNSUPERVISED start is on the record (`RunSpec::on_published`):
+    /// a foreground `create` returns only when the container has ended.
+    pub on_published: &'a dyn Fn(),
     /// The error when the supervisor died before saying why the start failed.
     pub silent_death: &'a str,
     /// Called once a detached start is supervised.
@@ -64,7 +67,8 @@ impl WorkloadRuntime for HostWorkload<'_> {
             }
         };
         let (dns, hosts_ip) = (self.addresses)(l);
-        let spec = crate::launch_spec::run_spec(c, l, dns, hosts_ip, &hook);
+        let mut spec = crate::launch_spec::run_spec(c, l, dns, hosts_ip, &hook);
+        spec.on_published = Some(self.on_published);
         Ok(crate::create_with(self.store, c, &l.rootfs, &spec)?)
     }
 

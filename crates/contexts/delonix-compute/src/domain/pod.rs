@@ -1296,10 +1296,11 @@ pub struct PodEmptyDir {
     // The field was `#[allow(dead_code)]` — that is how an accepted-and-ignored
     // field slips by unnoticed: `warn_unknown_fields` lets it in because it is in
     // the schema, and nobody reads it. It is now read in `pod_to_run_opts`, to warn.
-    /// `""` (default) or `"Memory"`. This engine always backs an `emptyDir` with
-    /// tmpfs (host RAM); Kubernetes uses node disk unless `Memory` is set, so a
-    /// manifest that omits this gets a warning. Prefer a named volume for large
-    /// scratch space.
+    /// `""` (default) or `"Memory"`. Mounted by one container of the pod, an
+    /// `emptyDir` is a tmpfs (host RAM) whatever this says, and a manifest that omits
+    /// it gets a warning: Kubernetes would use the node's disk. Mounted by two or
+    /// more, it is one directory on the node's disk, removed with the pod;
+    /// `Memory` is refused there.
     #[serde(default)]
     pub medium: Option<String>,
 }
@@ -1933,6 +1934,64 @@ fn refuse_value_from(owner: &str, env: &[PodEnvVar]) -> Result<()> {
     Ok(())
 }
 
+/// The engine volume that backs an `emptyDir` two or more containers of a pod mount.
+///
+/// `_` separates: a pod name takes letters, digits, `-` and `.`, so pod `a-b` with
+/// `c` can never be pod `a` with `b-c`. A pair too long for a volume name (64), or
+/// with a character one does not take, gives its hash instead.
+pub fn shared_empty_dir_name(pod: &str, volume: &str) -> String {
+    let plain = format!("pod_{pod}_{volume}");
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if plain.len() <= 64 && !plain.contains("..") && plain.chars().all(ok) {
+        return plain;
+    }
+    // FNV-1a: stable across processes, which is all a name needs.
+    let hash = plain.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!("pod_{hash:016x}")
+}
+
+/// Turns every `emptyDir` that MORE THAN ONE container of the pod mounts into a
+/// named volume, and returns the names the caller creates (empty) before the first
+/// container starts and removes with the pod.
+///
+/// Sharing files is what an `emptyDir` is for, and each container got a tmpfs of its
+/// own: the sidecar read an empty directory and nothing failed (#1762). One mounted
+/// by a single container keeps its tmpfs — nobody else can tell the difference.
+///
+/// `medium: Memory` is refused when shared: there is no memory-backed volume two
+/// containers can mount here, and putting on disk what the author kept off it (a key,
+/// a token) is not a substitute to make in silence.
+pub fn share_empty_dirs(pod: &str, spec: &mut PodSpec) -> Result<Vec<String>> {
+    let mut shared = Vec::new();
+    for v in &mut spec.volumes {
+        let Some(ed) = &v.empty_dir else { continue };
+        let users = spec
+            .init_containers
+            .iter()
+            .chain(&spec.containers)
+            .filter(|c| c.volume_mounts.iter().any(|m| m.name == v.name))
+            .count();
+        if users < 2 {
+            continue;
+        }
+        if ed.medium.as_deref() == Some("Memory") {
+            return Err(Error::Invalid(format!(
+                "pod '{pod}': volume '{}' is an emptyDir with `medium: Memory` mounted by {users} \
+                 containers — sharing one in memory is not implemented. Drop `medium` to share it \
+                 on the node's disk",
+                v.name
+            )));
+        }
+        let name = shared_empty_dir_name(pod, &v.name);
+        v.empty_dir = None;
+        v.source = Some(name.clone());
+        shared.push(name);
+    }
+    Ok(shared)
+}
+
 /// Normalizes ONE Pod container (k8s-shaped) into the flat [`RunOpts`], resolving
 /// its `volumeMounts` against the pod-level `volumes`. Shared by the single
 /// `kind: Container` and each member of a `kind: Pod`.
@@ -2011,24 +2070,17 @@ pub fn container_to_run_opts(
         } else if let Some(src) = &vol.source {
             volumes.push(format!("{}:{}{ro}", src, m.mount_path));
         } else if let Some(ed) = &vol.empty_dir {
-            // **Here an `emptyDir` is ALWAYS tmpfs, and in k8s it is not.** There,
-            // `medium` absent or `""` means node disk, and only `medium: Memory`
-            // is RAM. An imported manifest that uses `emptyDir` as build or upload
-            // scratch — several GiB is common — starts consuming HOST RAM, and the
-            // field that expresses the difference was `#[allow(dead_code)]`:
-            // accepted and thrown away.
-            //
-            // Warn instead of changing the behaviour, and the choice is deliberate:
-            // going to disk would require a per-container directory with a lifecycle
-            // of its own (when is it deleted? on `rm`? on `stop`?), which is design
-            // that deserves its own session — and changing it by drift would break
-            // whoever relies on today's semantics. What cannot stay is the silence.
+            // Mounted by this container alone (`share_empty_dirs` already turned a
+            // shared one into a volume): a tmpfs of its own. In Kubernetes a
+            // `medium` that is absent or `""` means node DISK, so a manifest that
+            // uses it as build or upload scratch starts consuming HOST RAM. Said,
+            // because the author cannot see it.
             match ed.medium.as_deref() {
                 Some("Memory") => {}
                 Some("") | None => notices.push(Notice::new(
                     "warning: volume '{vol}': emptyDir without `medium: Memory` is \
-                     node DISK in Kubernetes, but this engine always backs it with \
-                     tmpfs (host RAM, no `size=` — up to half the RAM). Declare \
+                     node DISK in Kubernetes, but this engine backs one mounted by a \
+                     single container with tmpfs (host RAM, no `size=` — up to half the RAM). Declare \
                      `medium: Memory` to say so explicitly, or use a named volume \
                      for large scratch space.",
                     &[("vol", &vol.name)],
@@ -2793,6 +2845,46 @@ mod secrets_and_configs_tests {
             r#"{"containers":[{"name":"c","image":"nginx","env":[{"name":"X","valueFrom":{}}]}]}"#,
         );
         assert!(e.contains("valueFrom"), "{e}");
+    }
+
+    #[test]
+    fn an_empty_dir_two_containers_mount_becomes_one_volume() {
+        let mut spec: PodSpec = serde_json::from_str(
+            r#"{"initContainers":[{"name":"i","image":"a","volumeMounts":[{"name":"w","mountPath":"/o"}]}],
+            "containers":[
+            {"name":"a","image":"a","volumeMounts":[{"name":"w","mountPath":"/w"},{"name":"own","mountPath":"/t"}]},
+            {"name":"b","image":"a","volumeMounts":[{"name":"w","mountPath":"/w"}]}],
+            "volumes":[{"name":"w","emptyDir":{}},{"name":"own","emptyDir":{}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(share_empty_dirs("p", &mut spec).unwrap(), ["pod_p_w"]);
+        assert_eq!(spec.volumes[0].source.as_deref(), Some("pod_p_w"));
+        assert!(spec.volumes[0].empty_dir.is_none());
+        assert!(spec.volumes[1].empty_dir.is_some(), "one user keeps tmpfs");
+    }
+
+    #[test]
+    fn a_shared_empty_dir_in_memory_is_refused_rather_than_put_on_disk() {
+        let mut spec: PodSpec = serde_json::from_str(
+            r#"{"containers":[
+            {"name":"a","image":"a","volumeMounts":[{"name":"k","mountPath":"/k"}]},
+            {"name":"b","image":"a","volumeMounts":[{"name":"k","mountPath":"/k"}]}],
+            "volumes":[{"name":"k","emptyDir":{"medium":"Memory"}}]}"#,
+        )
+        .unwrap();
+        let e = share_empty_dirs("p", &mut spec).unwrap_err().to_string();
+        assert!(e.contains("medium: Memory"), "{e}");
+    }
+
+    #[test]
+    fn shared_empty_dir_names_do_not_collide_and_fit() {
+        assert_ne!(
+            shared_empty_dir_name("a-b", "c"),
+            shared_empty_dir_name("a", "b-c")
+        );
+        let long = shared_empty_dir_name(&"p".repeat(63), "data");
+        assert!(long.len() <= 64, "{long}");
+        assert_ne!(long, shared_empty_dir_name(&"p".repeat(63), "logs"));
     }
 
     /// **Regression, measured.** A Kubernetes `volumes[].secret` fell through

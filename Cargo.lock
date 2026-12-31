@@ -1073,6 +1073,7 @@ dependencies = [
  "delonix-model",
  "delonix-provider-vz",
  "delonix-provider-wsl",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

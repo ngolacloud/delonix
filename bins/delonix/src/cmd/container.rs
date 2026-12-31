@@ -1457,7 +1457,7 @@ pub struct RunArgs {
     /// File-mode creation mask for the container process, in octal (Podman `--umask`, e.g. `0077`). Default keeps the runtime `0022`.
     #[arg(long, value_name = "MASK")]
     umask: Option<String>,
-    /// Cgroup namespace mode: `private` (own cgroup namespace) or `host` (share the host's view) (Docker/Podman `--cgroupns`). Default `host`.
+    /// Cgroup namespace mode: `private` (own cgroup namespace) or `host` (share the host's view) (Docker/Podman `--cgroupns`). Default `private`.
     #[arg(long = "cgroupns", value_name = "MODE")]
     cgroupns: Option<String>,
     /// Add a capability (e.g. `NET_ADMIN`). Repeatable.
@@ -2646,12 +2646,12 @@ fn run_opts_from_args(args: RunArgs, no_start: bool) -> Result<RunOpts> {
             })?)
         }
     };
-    // Docker/Podman `--cgroupns=private|host`. `private` ⇒ its own cgroup
-    // namespace; `host` (the default) ⇒ the host's view. Any other mode
+    // Docker/Podman `--cgroupns=private|host`. `private` (the default) ⇒ its own
+    // cgroup namespace; `host` ⇒ the host's view. Any other mode
     // (`container:<id>`) is refused, never silently downgraded.
-    let cgroupns_private = match cgroupns.as_deref() {
-        None | Some("host") => false,
-        Some("private") => true,
+    let cgroupns_host = match cgroupns.as_deref() {
+        None | Some("private") => false,
+        Some("host") => true,
         Some(other) => {
             return Err(Error::Invalid(format!(
                 "--cgroupns '{other}' is not supported (use `private` or `host`)"
@@ -2750,7 +2750,7 @@ fn run_opts_from_args(args: RunArgs, no_start: bool) -> Result<RunOpts> {
         read_only,
         init,
         umask,
-        cgroupns_private,
+        cgroupns_host,
         cap_add,
         cap_drop,
         allow_source,
@@ -4301,6 +4301,17 @@ pub(crate) fn with_host_workload<R>(
     store: &Store,
     f: impl FnOnce(&runtime::workload::HostWorkload<'_>) -> R,
 ) -> R {
+    with_host_workload_publishing(images, store, &|| {}, f)
+}
+
+/// [`with_host_workload`] for a caller that has something to let go once the
+/// record exists (`HostWorkload::on_published`).
+fn with_host_workload_publishing<R>(
+    images: &ImageStore,
+    store: &Store,
+    on_published: &dyn Fn(),
+    f: impl FnOnce(&runtime::workload::HostWorkload<'_>) -> R,
+) -> R {
     let addresses = |l: &delonix_compute::launch::Launch| {
         let a = delonix_sdn::run_network::launch_addresses(l);
         (a.dns, a.hosts_ip)
@@ -4355,6 +4366,7 @@ pub(crate) fn with_host_workload<R>(
         attach_uplink: &attach_uplink,
         detach_slirp: &detach_slirp,
         on_first_start: &on_first_start,
+        on_published,
         silent_death: super::po::t(
             "the container did not start, and the supervisor died before saying why",
         ),
@@ -4478,6 +4490,11 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // side effect — see `delonix_compute::preflight` for the two that used to be
     // checked only after the workload had run, or never.
     delonix_compute::preflight::check_run_opts(&opts)?;
+    // Not for a pod: there the kubelet's limit is the author's, and Kubernetes
+    // accepts one this small.
+    if let (Some(m), None) = (&opts.memory, &opts.kube_cgroup_parent) {
+        runtime::check_memory_floor(m)?;
+    }
     super::prespawn::mark("policy_preflight");
     // `--publish-all`/`-P`: read the image's EXPOSEd ports and fold one publish
     // entry per port into `opts.ports`, so the rest of the function (ownership,
@@ -4731,8 +4748,13 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // already claimed the name and written the record; the re-exec must neither
     // re-claim nor re-run the uniqueness check (which would now find the record
     // the first pass just wrote and falsely report a self-conflict).
-    let _name_claim = if reexec {
-        None
+    //
+    // It is let go as soon as the record exists, by whichever pass publishes it: the
+    // re-exec inherits it. Held until `cmd_run` returned, a FOREGROUND run kept it
+    // for the container's whole life, and an unrelated name that hashed to the same
+    // lock failed after 30 s (#1754).
+    let name_claim = if reexec {
+        inherited_name_claim()
     } else {
         let claim = store.claim_name(&format!("{namespace}.{cname}"))?;
         if let Some(dup) = store
@@ -4977,7 +4999,14 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
                     // The target OWNS the netns, so `detach_on_fail = false`: a
                     // failed start of ours must never tear down its network — the
                     // same contract a pod member's re-exec states.
-                    return reexec_into_netns(&id, &netns, &ip, &opts_copy, false);
+                    return reexec_into_netns(
+                        &id,
+                        &netns,
+                        &ip,
+                        &opts_copy,
+                        false,
+                        name_claim.as_ref(),
+                    );
                 }
                 NetJoin::Host => {
                     // The target runs in the host (session) netns; so does this
@@ -5018,7 +5047,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
                     });
                 }
             }
-            return reexec_into_netns(&id, &netns, &ip, &opts_copy, true);
+            return reexec_into_netns(&id, &netns, &ip, &opts_copy, true, name_claim.as_ref());
         }
     }
     if let Some(pn) = &pod {
@@ -5068,7 +5097,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
                 .iter()
                 .find_map(|l| l.strip_prefix(&pod_ip_prefix).map(str::to_string))
                 .unwrap_or_else(|| infra::container_ip(pn));
-            let joined = reexec_into_netns(&id, pn, &ip, &opts_copy, false);
+            let joined = reexec_into_netns(&id, pn, &ip, &opts_copy, false, name_claim.as_ref());
             // A `run --pod <name>` into a pod that does not exist fails deep in
             // the netns machinery ("Cannot open network namespace"), which says
             // nothing about WHY. If the join failed AND the pod has no members,
@@ -5193,7 +5222,12 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     // (profiled separately by `delonix-linux::spawn_profile`). ADR-0095.
     super::prespawn::mark("record_net");
     super::prespawn::flush(&c.id);
-    let final_status = match with_host_workload(images, store, |w| {
+    let publish = || {
+        if let Some(claim) = &name_claim {
+            claim.release();
+        }
+    };
+    let final_status = match with_host_workload_publishing(images, store, &publish, |w| {
         delonix_compute::launch::start(&opts_copy, &mut c, &launch, w)
     })? {
         delonix_compute::launch::Started::Supervised => {
@@ -6350,12 +6384,22 @@ fn shares_our_netns(pid: i32) -> Option<bool> {
     Some(theirs == ours)
 }
 
+/// Names the descriptor the second pass inherits its container's name claim on.
+const CLAIM_FD_ENV: &str = "DELONIX_REEXEC_CLAIM_FD";
+
+/// The name claim the first pass shared with this one, if it did.
+fn inherited_name_claim() -> Option<delonix_state::NameClaim> {
+    let fd = std::env::var(CLAIM_FD_ENV).ok()?.parse().ok()?;
+    delonix_state::NameClaim::inherited(fd)
+}
+
 fn reexec_into_netns(
     id: &str,
     netns: &str,
     ip: &str,
     opts: &RunOpts,
     detach_on_fail: bool,
+    claim: Option<&delonix_state::NameClaim>,
 ) -> Result<()> {
     // Enters the netns `netns` (the container's in `--net <custom>`, where
     // `netns == sanitize(id)`; the shared POD's in `--pod`, where it differs from `id`).
@@ -6405,13 +6449,22 @@ fn reexec_into_netns(
             .open(&spec_path)?;
         f.write_all(json.as_bytes())?;
     }
-    let status = std::process::Command::new(&prefix[0])
-        .args(&prefix[1..])
+    let mut cmd = std::process::Command::new(&prefix[0]);
+    cmd.args(&prefix[1..])
         .arg(&exe)
         .args(["netns", "run"])
         .arg(&spec_path)
-        .envs(reexec_env(id, ip))
-        .status();
+        .envs(reexec_env(id, ip));
+    if let Some(claim) = claim {
+        let fd = claim.share_with(&mut cmd);
+        cmd.env(CLAIM_FD_ENV, fd.to_string());
+    }
+    // `nsenter` and `ip netns exec` both `exec`, so this child IS the second pass,
+    // which relays to the container in its turn.
+    let status = cmd.spawn().and_then(|mut child| {
+        let _relay = runtime::sigproxy::Relay::to(child.id() as i32, false);
+        child.wait()
+    });
     let _ = std::fs::remove_file(&spec_path);
     let status = status.map_err(|e| Error::Runtime {
         context: "re-exec nsenter",
@@ -9844,6 +9897,9 @@ fn cmd_update(store: &Store, id: &str, mut o: UpdateOpts) -> Result<()> {
     }
     if o.is_empty() {
         return Err(Error::Invalid("nothing to do: pass at least one change (--publish-add/--publish-rm/--volume-add/--volume-rm/--net-rate/--net-rate-clear/--memory/--cpus) — for network topology, see `network connect`/`network disconnect`".into()));
+    }
+    if let Some(m) = &o.memory {
+        runtime::check_memory_floor(m)?;
     }
     let mut c = find(store, id)?;
     runtime::reconcile_status(&mut c);

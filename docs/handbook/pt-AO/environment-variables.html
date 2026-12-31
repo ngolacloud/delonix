@@ -1218,6 +1218,20 @@ normal comportar-se como uma passagem interna.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>DELONIX_REEXEC_CLAIM_FD</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/container.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix/<wbr>src/<wbr>cmd/<wbr>container.<wbr>rs</code></a> (<code>reexec_into_netns</code>, <code>inherited_name_claim</code>)</td>
+<td>O descritor em que a segunda passagem herda o lock do nome do contentor, para o largar assim que o registo existe.</td>
+<td>Definida por <code>cmd/<wbr>container.<wbr>rs:reexec_into_netns</code>.</td>
+<td>Ignorada se o descritor não for um dos locks de nome do store.</td>
+</tr>
+<tr>
+<td><code>DELONIX_CLIENT_TOKEN</code></td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix-machine/src/relay.rs" target="_blank" rel="noopener"><code>bins/<wbr>delonix-machine/<wbr>src/<wbr>relay.<wbr>rs</code></a></td>
+<td>Identifica, dentro do guest, o comando que uma invocação do cliente macOS lançou, para que um sinal recebido pelo cliente lá chegue.</td>
+<td>Definida pelo cliente em cada comando reencaminhado.</td>
+<td>Nunca a definas à mão.</td>
+</tr>
+<tr>
 <td><code>DELONIX_OWN_NAMESPACE_VOLUMES</code></td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-volume/src/lib.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-volume/<wbr>src/<wbr>lib.<wbr>rs:own_namespace_only</code></a></td>
 <td>Um container ou pod fora de <code>default</code> monta só os volumes do seu próprio namespace (ADR-0155 D5).</td>
