@@ -804,6 +804,11 @@ pub(crate) fn stamp(
 /// Teardown (`--replace`, `--prune`, `destroy`, `delete systemcontainers`):
 /// destroys the container and its volume on the provider, then drops the
 /// record. A name with no record is not an error.
+/// Whether a record of this name exists — what `delete` asks first (#1795).
+pub(crate) fn exists(name: &str) -> Result<bool> {
+    Ok(store()?.load(name).is_ok())
+}
+
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let s = store()?;
     let Ok(rec) = s.load(name) else {

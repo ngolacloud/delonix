@@ -546,6 +546,7 @@ pub(crate) fn delete(kind: &str, names: &[String], force: bool) -> Result<()> {
     if !DELETE_ROUTES.contains(&f.kind) {
         return Err(not_wired_yet("delete", f.plural, f.kind, Verb::Delete));
     }
+    refuse_missing(f.kind, names)?;
     match f.kind {
         k if k == kinds::POD => {
             for n in names {
@@ -729,6 +730,29 @@ pub(crate) fn delete(kind: &str, names: &[String], force: bool) -> Result<()> {
             f.kind
         ))),
     }
+}
+
+/// The Kinds whose removal is idempotent for the reconciler, and answered
+/// «removed» here for a name that never existed (#1795). Every name is checked
+/// before the first one is removed.
+fn refuse_missing(kind: &str, names: &[String]) -> Result<()> {
+    for n in names {
+        let found = match kind {
+            k if k == kinds::SERVICE => super::service::exists(n)?,
+            k if k == kinds::SNAPSHOT => super::snapshot::exists(n)?,
+            k if k == kinds::IPPOOL => super::ippool::exists(n)?,
+            k if k == kinds::IP_ADDRESS => super::ipaddress::exists(n)?,
+            k if k == kinds::STORAGE_POOL => super::storage_pool::exists(n)?,
+            k if k == kinds::NETWORK_GATEWAY => super::network_gateway::exists(n)?,
+            k if k == kinds::NETWORK_ZONE => super::network_zone::exists(n)?,
+            k if k == kinds::SYSTEM_CONTAINER => super::system_container::exists(n)?,
+            _ => return Ok(()),
+        };
+        if !found {
+            return Err(Error::NotFound(format!("{}: {n}", kind.to_lowercase())));
+        }
+    }
+    Ok(())
 }
 
 /// The refusal for `get <kind> <name> -o json` on a Kind with no JSON for one

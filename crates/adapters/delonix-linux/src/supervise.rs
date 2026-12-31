@@ -38,6 +38,11 @@ pub struct Supervision<'a> {
     /// exit after an incarnation ended and none follows — see
     /// [`remove_after_last_exit`].
     pub remove: Option<&'a RemoveHook<'a>>,
+    /// The init whose namespaces a pod member joins, asked again before each
+    /// policy restart: the one it joined first may be gone, and with a shared PID
+    /// namespace its death is what ended this member. It may wait for the pod's
+    /// first member to come back; `None` when it will not.
+    pub pod_infra: &'a dyn Fn(&Container) -> Option<i32>,
 }
 
 /// The operation a failed detached start is reported as.
@@ -171,6 +176,7 @@ pub fn run_supervised(
             libc::close(rd);
             libc::setsid(); // survives the terminal/CLI closing
         }
+        let mut spec = spec.clone();
         let mut restarts: u32 = 0;
         let mut first = true;
         loop {
@@ -178,9 +184,9 @@ pub fn run_supervised(
             // whatever the first start was: a record removed while it restarts
             // stays removed (`rm -f` in the backoff window's last instant).
             let started = if restarts == 0 {
-                crate::create_with(store, c, rootfs, spec)
+                crate::create_with(store, c, rootfs, &spec)
             } else {
-                crate::restart_with(store, c, rootfs, spec)
+                crate::restart_with(store, c, rootfs, &spec)
             };
             // A restart the policy made is a start like any other, and `container
             // ls` counts starts from the event log. The loop used to record only
@@ -305,6 +311,12 @@ pub fn run_supervised(
             // crash-loops can't burn the node.
             let backoff = std::cmp::min(1u64 << std::cmp::min(restarts, 5), 32);
             std::thread::sleep(std::time::Duration::from_secs(backoff));
+            if spec.pod_infra_pid.is_some() {
+                let Some(pid) = (sup.pod_infra)(c) else {
+                    leave(store, c, sup, waited);
+                };
+                spec.pod_infra_pid = Some(pid);
+            }
             // Ask again after the wait. The desired state is most likely to change
             // DURING it — a crash-looping container spends nearly all its time
             // here — and asking only before made `stop` a no-op (measured: RESTARTS
@@ -678,6 +690,7 @@ mod tests {
             discard: &noop_id,
             on_exit: &noop_exit,
             remove: None,
+            pod_infra: &|_| None,
         };
         let with_rm = Supervision {
             remove: Some(&remove),

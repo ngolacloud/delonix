@@ -281,8 +281,10 @@ fn cmd_init(
     // Parsed BEFORE anything is created: a typo in a `--mount` should cost the
     // operator a second of reading, not a 60 GiB provision that then refuses.
     let mounts = machine::mounts_from_args(mounts)?;
+    machine::check_mount_sources(&mounts)?;
+    machine::check_guest_user(guest_user)?;
+    check_shape(cpus, memory_bytes)?;
 
-    std::fs::create_dir_all(&paths.dir)?;
     let cfg = Config {
         name: name.to_string(),
         cpus,
@@ -304,10 +306,11 @@ fn cmd_init(
         provision::human(disk_bytes)
     );
     let base = provision::ensure_base_image(&root, true)?;
-    let pubkey = provision::create_key(&paths)?;
-    provision::create_disk(&base, &paths, disk_bytes)?;
-    provision::create_seed(&paths, &cfg, &pubkey)?;
-    cfg.save(&paths.config())?;
+    if let Err(e) = provision_files(&base, &paths, &cfg) {
+        // Without a config it is a directory no command lists or removes.
+        let _ = std::fs::remove_dir_all(&paths.dir);
+        return Err(e);
+    }
     eprintln!("created {}", paths.dir.display());
 
     if !start {
@@ -317,6 +320,27 @@ fn cmd_init(
         return Ok(0);
     }
     cmd_start(name, true)
+}
+
+/// The machine's directory and all that goes in it. The config comes last: it is
+/// what makes the machine exist to every other command.
+fn provision_files(base: &Path, paths: &Paths, cfg: &Config) -> Result<()> {
+    std::fs::create_dir_all(&paths.dir)?;
+    let pubkey = provision::create_key(paths)?;
+    provision::create_disk(base, paths, cfg.disk_bytes)?;
+    provision::create_seed(paths, cfg, &pubkey)?;
+    cfg.save(&paths.config())
+}
+
+fn check_shape(cpus: u32, memory_bytes: u64) -> Result<()> {
+    match delonix_provider_vz::limits() {
+        Some(l) => {
+            // The framework takes more vCPUs than the host has; the host is the ceiling.
+            let cpu_limits = (l.cpus.0, l.cpus.1.min(host_cpus()));
+            machine::check_shape(cpus, memory_bytes, cpu_limits, l.memory_bytes)
+        }
+        None => Ok(()),
+    }
 }
 
 fn cmd_start(name: &str, install_engine: bool) -> Result<i32> {
@@ -998,16 +1022,13 @@ fn cmd_set(
         ));
     }
     if let Some(c) = cpus {
-        if c == 0 || c > host_cpus() {
-            return Err(Error::Invalid(format!(
-                "--cpus {c}: this host has {}",
-                host_cpus()
-            )));
-        }
         cfg.cpus = c;
     }
     if let Some(m) = memory {
         cfg.memory_bytes = machine::parse_size(m)?;
+    }
+    if cpus.is_some() || memory.is_some() {
+        check_shape(cfg.cpus, cfg.memory_bytes)?;
     }
     if let Some(a) = amd64 {
         cfg.amd64 = a;

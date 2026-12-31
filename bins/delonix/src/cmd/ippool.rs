@@ -493,6 +493,11 @@ pub(crate) fn stamp(
 /// Removes a pool. **Refused while it has leases**: the addresses are published on
 /// listeners right now, and forgetting who holds them is how two claimants end up on
 /// one address.
+/// Whether a record of this name exists — what `delete` asks first (#1795).
+pub(crate) fn exists(name: &str) -> Result<bool> {
+    Ok(read_in(&dir(), name)?.is_some())
+}
+
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let d = dir();
     let _l = Lock::acquire(&d)?;

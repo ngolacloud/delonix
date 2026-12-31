@@ -505,6 +505,11 @@ pub(crate) fn stamp(
 /// ADR-0123 D5 the record is only a policy the allowlist did not set, not the
 /// condition for using the pool, so a pool that still holds volumes no longer
 /// refuses — it says which policy those volumes follow from now on.
+/// Whether a record of this name exists — what `delete` asks first (#1795).
+pub(crate) fn exists(name: &str) -> Result<bool> {
+    Ok(read_in(&dir(), name)?.is_some())
+}
+
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let d = dir();
     let Some(rec) = read_in(&d, name)? else {

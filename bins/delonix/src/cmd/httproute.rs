@@ -1075,8 +1075,7 @@ fn vm_ips(
 }
 
 /// Reads the cert/key pair (PEM) from a `kind: Secret`. Accepts the k8s-style keys
-/// (`tls.crt`/`tls.key`) OR the variant with `_` (the vault does not allow `.` in
-/// env keys — see `valid_env_key`), whichever is found.
+/// (`tls.crt`/`tls.key`) OR the variant with `_`, whichever is found.
 fn tls_from_secret(name: &str) -> Result<TlsMaterial> {
     let store = delonix_state::SecretStore::open(super::util::state_root())?;
     let s = store.load(name)?;

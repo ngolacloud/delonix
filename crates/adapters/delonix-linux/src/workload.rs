@@ -55,6 +55,9 @@ pub struct HostWorkload<'a> {
     /// the pid its last incarnation had. The supervisor calls it for a
     /// [`Launch::auto_remove`] start.
     pub remove: &'a crate::supervise::RemoveHook<'a>,
+    /// The live init a pod member joins on a policy restart — see
+    /// [`crate::supervise::Supervision::pod_infra`].
+    pub pod_infra: &'a dyn Fn(&Container) -> Option<i32>,
 }
 
 impl WorkloadRuntime for HostWorkload<'_> {
@@ -95,6 +98,7 @@ impl WorkloadRuntime for HostWorkload<'_> {
                 discard: self.discard,
                 on_exit: self.detach_slirp,
                 remove: l.auto_remove.then_some(self.remove),
+                pod_infra: self.pod_infra,
             },
         )?;
         (self.on_supervised)(c);

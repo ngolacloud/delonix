@@ -36,6 +36,19 @@ pub fn valid_env_key(k: &str) -> bool {
         && it.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Is a key of a Secret or a Config valid? Kubernetes' rule, `[-._a-zA-Z0-9]+`:
+/// `tls.crt` and `config.json` are keys (#1798). It becomes a file name, so `.`
+/// and anything that starts with `..` are not. Only a [`valid_env_key`] is
+/// delivered as an environment variable.
+pub fn valid_data_key(k: &str) -> bool {
+    !k.is_empty()
+        && k.len() <= 253
+        && k != "."
+        && !k.starts_with("..")
+        && k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// Valid secret name? (`[a-z0-9._-]`, non-empty, ≤ 64).
 pub fn valid_name(n: &str) -> bool {
     !n.is_empty()

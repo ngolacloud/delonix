@@ -473,6 +473,49 @@ install_macos() {
   msg "next: delonix machine doctor, then delonix machine init"
 }
 
+# A here-document and not this file's own comments: those are 500 lines of notes,
+# and with `curl … | bash -s -- --help` there is no file to read them from (#1772).
+usage() {
+  cat <<'USAGE'
+install.sh — installs a published release of Delonix and what it needs to run.
+
+  curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash
+  curl -fsSL …/install.sh | bash -s -- [FLAGS]
+
+On a Mac it installs the signed client, and only --user, --version, --uninstall,
+--print-plan and --insecure-skip-signature apply.
+
+What to install
+  --version vX.Y.Z   a specific release (default: the latest)
+  --user             the binary in ~/.local/bin instead of /usr/local/bin
+  --no-binary        only the dependencies and the host configuration
+  --no-vm            without what VMs need (cloud-hypervisor, qemu-img, cloud-localds)
+  --with-libvirt     the fallback VM backend (libvirt and qemu-system)
+  --vm-provider <libvirt|cloud-hypervisor>
+                     the node's default VM provider (default: detected)
+  --with-cri         delonix-cri, for a Kubernetes node
+  --with-netcapture  tcpdump, for `delonix net capture`
+  --with-image-build what building VM images needs; makes /boot/vmlinuz-* readable
+  --with-gpu         accelerator setup (NVIDIA CDI, the render group); --no-gpu undoes it
+  --dev              everything a developer of Delonix needs (what install-dev.sh runs)
+
+Host settings
+  --low-ports        publish ports from 80 up without root, for the whole host
+  --with-tune        kernel limits for many containers (inotify, sysctls); --no-tune undoes it
+  --production       limits for a loaded node (conntrack, ARP, ports, files, pids)
+  --performance      CPU performance mode, THP, irqbalance and disk GC; --no-performance skips it
+  --no-delegate      do not write the cgroup delegation drop-in
+
+Other
+  --print-plan       print what would be installed here, and change nothing
+  --uninstall        remove the binaries and keep the state (honours --user)
+  --purge            with --uninstall, remove the state and the configuration too
+  --insecure-skip-signature
+                     do not verify the release signature: debugging only
+  -h, --help         this text
+USAGE
+}
+
 [ "$(uname -s)" != Darwin ] || macos_check_flags "$@"
 
 while [ $# -gt 0 ]; do
@@ -513,7 +556,7 @@ while [ $# -gt 0 ]; do
     --uninstall)  UNINSTALL=1 ;;
     --purge)      PURGE=1 ;;
     --version)    shift; VERSION="${1:?--version requires an argument}" ;;
-    -h|--help)    grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)    usage; exit 0 ;;
     *) die "unknown flag: $1 (see --help)" ;;
   esac
   shift

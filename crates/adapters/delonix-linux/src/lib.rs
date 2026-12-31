@@ -1520,11 +1520,12 @@ fn log_shim(
     cri: bool,
     echo: bool,
     mut hub: Option<attach::Hub>,
+    mut console: Option<ConsoleHold>,
 ) -> ! {
     // journald/syslog driver: forwards each line to syslog (which journald
     // captures), instead of the file. `--log-driver journald|syslog`.
     if driver == "journald" || driver == "syslog" {
-        log_shim_syslog(read_fd, tag, echo);
+        log_shim_syslog(read_fd, tag, echo, console);
     }
     use std::io::Write;
     let open_log = |append: bool| {
@@ -1603,6 +1604,8 @@ fn log_shim(
         if let Some(h) = &hub {
             fds.extend(h.pollfds());
         }
+        let hub_end = fds.len();
+        fds.extend(console.as_ref().map(ConsoleHold::pollfd));
         // SAFETY: `fds` is a valid array of `len` pollfd; -1 = block indefinitely.
         let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
         if n < 0 {
@@ -1665,7 +1668,11 @@ fn log_shim(
         }
         // Before `srcs` changes: the hub's descriptors come after them.
         if let Some(h) = &mut hub {
-            h.handle(&fds[srcs.len()..]);
+            h.handle(&fds[srcs.len()..hub_end]);
+        }
+        // The init exited: what it wrote is still read, and then the end comes.
+        if fds.get(hub_end).is_some_and(|p| p.revents != 0) {
+            console = None;
         }
         for i in closed.into_iter().rev() {
             // final line without `\n` (CRI mode) — emit it anyway as partial.
@@ -1687,9 +1694,81 @@ fn log_shim(
     unsafe { libc::_exit(0) }
 }
 
+/// Keeps a container's console alive for as long as its init is (#1778).
+///
+/// Reading a pty master answers `EIO` whenever NOBODY holds the slave, and an
+/// init may close its stdio and open `/dev/console` again: systemd does it at
+/// every start. Taken for the end of the stream, that ended the log and hung
+/// the console up for good, and each unit systemd then started spent a second
+/// retrying it. One slave held here means the hangup never comes, so the end
+/// is the init's own exit, read from a pidfd.
+struct ConsoleHold {
+    init: OwnedFd,
+    _slave: OwnedFd,
+}
+
+impl ConsoleHold {
+    /// `None` when the kernel cannot open the peer: the end is then the first
+    /// `EIO`, as it was.
+    fn open(master: i32, init: OwnedFd) -> Option<Self> {
+        // SAFETY: the ioctl reads no memory of ours (its argument is the open flags) and
+        // returns a fresh descriptor, or -1. `O_NOCTTY`: the shim leads a session with no
+        // terminal, and must not take the container's.
+        let slave = unsafe {
+            libc::ioctl(
+                master,
+                libc::TIOCGPTPEER as _,
+                libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+            )
+        };
+        if slave < 0 {
+            return None;
+        }
+        // SAFETY: `slave` is the fresh descriptor the ioctl returned, owned by nobody else.
+        let _slave = unsafe { OwnedFd::from_raw_fd(slave) };
+        Some(Self { init, _slave })
+    }
+
+    fn pollfd(&self) -> libc::pollfd {
+        libc::pollfd {
+            fd: self.init.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        }
+    }
+
+    /// Blocks until `master` has something to say, dropping the hold when the
+    /// init exits. Returns at once without a hold: the read is what blocks then.
+    fn wait_output(hold: &mut Option<Self>, master: i32) {
+        while let Some(h) = hold {
+            let mut fds = [
+                libc::pollfd {
+                    fd: master,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                h.pollfd(),
+            ];
+            // SAFETY: `fds` is a valid array of two pollfd; -1 blocks indefinitely.
+            let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+            let interrupted =
+                n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
+            if interrupted {
+                continue;
+            }
+            if n < 0 || fds[1].revents != 0 {
+                *hold = None;
+            }
+            if fds[0].revents != 0 {
+                return;
+            }
+        }
+    }
+}
+
 /// Variant of the *logging shim* that writes each line to **syslog** (captured
 /// by journald on systemd systems). `tag` = `delonix/<name>`.
-fn log_shim_syslog(read_fd: i32, tag: String, echo: bool) -> ! {
+fn log_shim_syslog(read_fd: i32, tag: String, echo: bool, mut console: Option<ConsoleHold>) -> ! {
     use std::io::Read;
     use std::os::fd::FromRawFd;
     // the tag must live as long as syslog is open -> deliberate leak.
@@ -1708,6 +1787,7 @@ fn log_shim_syslog(read_fd: i32, tag: String, echo: bool) -> ! {
     let mut line = Vec::new();
     let fmt = c"%s";
     loop {
+        ConsoleHold::wait_output(&mut console, read_fd);
         match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
@@ -8698,7 +8778,7 @@ impl DnsConfig {
 /// The startup specification of a container. Gathers the options that
 /// grew over the phases: `detach` (1), `mounts`/volumes (4),
 /// `new_netns`+`on_started` (3).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct RunSpec<'a> {
     /// Runs in the background (does not wait for the `waitpid`).
     pub detach: bool,
@@ -9631,6 +9711,7 @@ fn spawn(
                     container,
                     true,
                     None,
+                    pidfd_open(pid.as_raw()),
                 );
                 tty_shim_echoes = true;
             }
@@ -9646,6 +9727,7 @@ fn spawn(
                 container,
                 foreground_capture,
                 attach_listener.as_ref().map(|l| (l, attach_stdin)),
+                console_sock.and_then(|_| pidfd_open(pid.as_raw())),
             );
         }
         None
@@ -10583,7 +10665,9 @@ fn receive_console_master((csp, csc): (i32, i32)) -> Option<i32> {
 
 /// Starts the logging shim (reads the pipe/master, writes the log with
 /// rotation), then drops the parent's ends. Reparented to the init when
-/// `delonix run` finishes; dies when the container closes the source.
+/// `delonix run` finishes; dies when the container closes the source, or, for a
+/// console, when its init exits (`console_init`, see [`ConsoleHold`]).
+#[allow(clippy::too_many_arguments)]
 fn start_log_shim(
     src: i32,
     log_pipe: PipePair,
@@ -10592,6 +10676,7 @@ fn start_log_shim(
     container: &Container,
     echo: bool,
     attach: Option<(&std::os::unix::net::UnixListener, PipePair)>,
+    console_init: Option<OwnedFd>,
 ) {
     let lp = spec.log_path.clone().unwrap_or_default();
     let driver = container.log_driver.clone().unwrap_or_default();
@@ -10633,6 +10718,7 @@ fn start_log_shim(
             // closed its stdin would never be noticed.
             keep.extend(stdin.map(|(_, w)| w as u32));
         }
+        keep.extend(console_init.as_ref().map(|fd| fd.as_raw_fd() as u32));
         keep.sort_unstable();
         // SAFETY: in the forked shim child, which never returns (it ends in `log_shim`,
         // then `_exit`): no Rust object here owns the fds being closed, so none is closed
@@ -10693,6 +10779,7 @@ fn start_log_shim(
             spec.log_cri,
             echo,
             hub,
+            console_init.and_then(|init| ConsoleHold::open(src, init)),
         ); // does not return (the parent does not wait)
     }
     // The parent drops the ends: only the container (the source, via fd 1/2 or the pty
@@ -14855,6 +14942,7 @@ fn remove_waiting(
     // each one stops a start that had already begun: a new one cannot begin
     // once the record is gone (`publish_incarnation` refuses it).
     let mut cur = container.clone();
+    let mut signalled = false;
     for _ in 0..REMOVE_ROUNDS {
         if let Some(pid) = cur.pid {
             let st = cur.pid_starttime;
@@ -14870,6 +14958,7 @@ fn remove_waiting(
                 // supervisor reads it when the process exits at last.
                 record_removal_intent(store, &cur.id)?;
                 let _ = kill(Pid::from_raw(pid), signal);
+                signalled = true;
                 if !wait_until_gone(pid, st, exit_ticks) {
                     return Err(Error::StillExiting(format!(
                         "container {}: {signal} sent, but pid {pid} is still exiting after {}s{} — \
@@ -14885,7 +14974,13 @@ fn remove_waiting(
         // `is_live` counts one as alive, and the process just killed is a zombie
         // until its supervisor reaps it — measured: the removal kept finding it.
         let running = |r: &Container| r.pid.is_some_and(|p| !process_gone(p, r.pid_starttime));
-        match store.remove_unless(&cur.id, running)? {
+        let removed = match store.remove_unless(&cur.id, running) {
+            // The supervisor of a `--rm` removes the record the moment the process
+            // we signalled dies: it is gone, which is what was asked (#1801).
+            Err(e) if signalled && e.is_not_found() => None,
+            r => r?,
+        };
+        match removed {
             None => {
                 remove_container_cgroup(&cur);
                 return Ok(());
@@ -19156,6 +19251,7 @@ mod spawn_step_tests {
                     false,
                     true,
                     None,
+                    None,
                 )
             },
             ForkResult::Parent { child } => child,
@@ -19199,6 +19295,70 @@ mod spawn_step_tests {
             file.contains("hello stdout\n") && file.contains("oops stderr\n"),
             "the file carries both streams (non-CRI: merge without tag): {file:?}"
         );
+    }
+
+    /// An init that closes the console and opens it again, as systemd does at
+    /// every start, keeps its log; and the shim still ends when the init does.
+    #[test]
+    fn the_console_log_survives_an_init_that_closes_it_for_an_instant() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let (mut m, mut s) = (0i32, 0i32);
+        let mut path = [0 as libc::c_char; 128];
+        // SAFETY: `openpty` fills two fds; `ttyname_r` writes at most `path.len()` bytes.
+        unsafe {
+            let null = std::ptr::null_mut();
+            assert_eq!(libc::openpty(&mut m, &mut s, null, null as _, null as _), 0);
+            assert_eq!(libc::ttyname_r(s, path.as_mut_ptr(), path.len()), 0);
+        }
+        // SAFETY: the child makes only async-signal-safe calls, on fds and buffers
+        // created above, and leaves through `_exit`.
+        let init = match unsafe { fork() }.unwrap() {
+            ForkResult::Child => unsafe {
+                libc::close(m);
+                libc::write(s, b"one\n".as_ptr().cast(), 4);
+                libc::close(s);
+                libc::usleep(400_000);
+                let again = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_NOCTTY);
+                libc::write(again, b"two\n".as_ptr().cast(), 4);
+                libc::_exit(if again < 0 { 1 } else { 0 })
+            },
+            ForkResult::Parent { child } => child,
+        };
+        let init_fd = super::pidfd_open(init.as_raw()).unwrap();
+        // SAFETY: the forked child only closes its copy of the slave and runs the shim,
+        // which never returns; same pattern as the echo test above.
+        let shim = match unsafe { fork() }.unwrap() {
+            ForkResult::Child => unsafe {
+                libc::close(s);
+                log_shim(
+                    m,
+                    None,
+                    log.to_string_lossy().into_owned(),
+                    MAX_LOG_BYTES,
+                    String::new(),
+                    "delonix/test".into(),
+                    false,
+                    false,
+                    None,
+                    super::ConsoleHold::open(m, init_fd),
+                )
+            },
+            ForkResult::Parent { child } => child,
+        };
+        // SAFETY: the parent's own copies, closed once.
+        unsafe {
+            libc::close(m);
+            libc::close(s);
+        }
+        assert_eq!(
+            waitpid(init, None).unwrap(),
+            nix::sys::wait::WaitStatus::Exited(init, 0),
+            "the init could not open its console again"
+        );
+        waitpid(shim, None).unwrap();
+        let file = std::fs::read_to_string(&log).unwrap();
+        assert!(file.contains("one") && file.contains("two"), "{file:?}");
     }
 
     #[test]

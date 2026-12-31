@@ -286,6 +286,11 @@ pub(crate) fn stamp(
 /// This is the delete/prune path — a `Snapshot` IS the artifact, so taking it
 /// down removes the point-in-time snapshot (unlike a `Volume`, which keeps its
 /// data until its own removal).
+/// Whether a record of this name exists — what `delete` asks first (#1795).
+pub(crate) fn exists(name: &str) -> Result<bool> {
+    Ok(read_in(&dir(), name)?.is_some())
+}
+
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let d = dir();
     let Some(prev) = read_in(&d, name)? else {
