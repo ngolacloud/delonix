@@ -23650,6 +23650,12 @@ msgstr "kube play: {kind} '{name}' pede {n} réplicas e corre como UM pod"
 msgid "kube play: {kind} '{name}' was not created — declare it as this engine's `kind: {ours}` and apply it with `delonix stack apply`"
 msgstr "kube play: {kind} '{name}' não foi criado — declara-o como o `kind: {ours}` deste motor e aplica-o com `delonix stack apply`"
 
+msgid "{nodes} node(s) need about {need} inotify instances and this user has {free} of {limit} left (fs.inotify.max_user_instances). Raise it:\n    sudo sysctl -w fs.inotify.max_user_instances=8192"
+msgstr "{nodes} nó(s) precisam de cerca de {need} instâncias de inotify e este utilizador tem {free} de {limit} livres (fs.inotify.max_user_instances). Sobe o limite:\n    sudo sysctl -w fs.inotify.max_user_instances=8192"
+
+msgid "{err}\n  the node's kubelet cannot start: too many open files — raise fs.inotify.max_user_instances on this host and create the cluster again"
+msgstr "{err}\n  o kubelet do nó não arranca: demasiados ficheiros abertos (too many open files) — sobe o fs.inotify.max_user_instances deste host e cria o cluster outra vez"
+
 msgid "'{host}' in the egress hosts of network '{network}'"
 msgstr "'{host}' nos hosts de saída da rede '{network}'"
 
