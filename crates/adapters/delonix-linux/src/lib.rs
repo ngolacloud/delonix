@@ -2816,7 +2816,10 @@ pub fn mount_overlay_if_marked(rootfs: &str) -> nix::Result<()> {
     // whiteouts and opaque directories, in per-container sidecar lowerdirs
     // interleaved into the stack. The shared per-digest layer dirs are left
     // untouched. See `build_whiteout_sidecars`.
-    let (expanded_lowers, opaque) = build_whiteout_sidecars(base, &lower_paths);
+    let (mut expanded_lowers, opaque) = build_whiteout_sidecars(base, &lower_paths);
+    if let Some(top) = delonix_host::whiteout::hide_store_marker(&base.join("wh")) {
+        expanded_lowers.insert(0, top);
+    }
     let userxattr = needs_userxattr(opaque, in_userns());
     let mounted = match fsopen_overlay(
         &expanded_lowers,
@@ -2969,7 +2972,7 @@ fn build_whiteout_sidecars(base: &std::path::Path, lowers: &[&str]) -> (Vec<Stri
         let mut has_above = false;
         let mut has_below = false;
         for rel in &plan.above_whiteouts {
-            has_above |= mknod_whiteout(&above.join(rel)).is_ok();
+            has_above |= delonix_host::whiteout::create(&above.join(rel)).is_ok();
         }
         for rel in &plan.below_opaque {
             if set_opaque_dir(&below.join(rel)).is_ok() {
@@ -3121,23 +3124,6 @@ fn is_confined_rel(rel: &std::path::Path) -> bool {
         && rel
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
-}
-
-/// Creates a char-dev `0:0` at `path` (an overlay whiteout), making its parents.
-fn mknod_whiteout(path: &std::path::Path) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let c = CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-    // SAFETY: `c` is a valid NUL-terminated path owned by this frame; a char
-    // device with rdev 0 is overlayfs's whiteout, and `mode` 0 matches the
-    // `000` the image's own marker carried.
-    let r = unsafe { libc::mknod(c.as_ptr(), libc::S_IFCHR, 0) };
-    if r != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 /// Creates `dir` and tags it `user.overlay.opaque=y` (honoured under `userxattr`).
