@@ -23631,3 +23631,15 @@ msgstr "A versão nova foi posta no lugar e depois não arrancou, não conseguiu
 
 msgid "Read the cause in the message; the node is on the version it had. If the message says the restore failed too, copy the files of `.delonix-previous`, beside the installed `delonix`, over the installed ones."
 msgstr "Lê a causa na mensagem; o nó está na versão que tinha. Se a mensagem disser que a reposição também falhou, copia os ficheiros de `.delonix-previous`, ao lado do `delonix` instalado, por cima dos instalados."
+
+msgid "cluster '{name}' is being created right now — wait for it, or stop that command"
+msgstr "o cluster '{name}' está a ser criado agora — espera por ele, ou pára esse comando"
+
+msgid "cp: '{p}' is not a directory in the container — a tar stream is extracted into one"
+msgstr "cp: '{p}' não é uma pasta no container — um tar é extraído para dentro de uma"
+
+msgid "warning: the local image '{reference}' is for linux/{of}, and this host is linux/{host} (`--pull always` fetches the host's, where the registry has it)"
+msgstr "aviso: a imagem local '{reference}' é para linux/{of}, e este host é linux/{host} (`--pull always` vai buscar a do host, se o registry a tiver)"
+
+msgid "VM '{name}' is running: it is shut down first, a template does not run"
+msgstr "a VM '{name}' está a correr: é desligada primeiro, um template não corre"

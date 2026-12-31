@@ -4865,6 +4865,9 @@ fn provision_and_apply(args: ProvisionArgs) -> Result<()> {
     ));
     let mut p = output::Progress::new();
 
+    // `cluster prune` must not take the directory, and the key in it, before the
+    // first VM exists (#1769).
+    let _in_progress = super::kindmode::CreateInProgress::mark(&args.name)?;
     let (ssh_key_path, ssh_public) = generate_or_load_ssh_key(&args.name, args.ssh_key.clone())?;
     let ssh = SshSpec {
         user: "delonix".to_string(),

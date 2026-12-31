@@ -10083,8 +10083,20 @@ check "container cp: host -> container" ok bash -c "
 check "container cp: container -> host, byte a byte" ok bash -c "
   '$BIN' container cp 'dc-$PFX:/cpin-$PFX.txt' '$OUT/cpout-$PFX.txt' || exit 1
   diff '$OUT/cpin-$PFX.txt' '$OUT/cpout-$PFX.txt'"
+check "container cp: uma pasta entra DENTRO da que existe (#1758)" ok bash -c "
+  mkdir -p '$OUT/cpd-$PFX' && echo a >'$OUT/cpd-$PFX/a'
+  '$BIN' container cp '$OUT/cpd-$PFX' 'dc-$PFX:/tmp' && '$BIN' container exec 'dc-$PFX' cat '/tmp/cpd-$PFX/a'"
+check "container cp: um pai que não existe recusa" 1 "$BIN" container cp "$OUT/cpin-$PFX.txt" "dc-$PFX:/nao/ha/x"
+check "container cp: um tar entra por stdin e sai por stdout" ok bash -c "
+  tar -C '$OUT' -cf - 'cpin-$PFX.txt' | '$BIN' container cp - 'dc-$PFX:/tmp' &&
+  '$BIN' container cp 'dc-$PFX:/tmp/cpin-$PFX.txt' - | tar -xOf - | diff '$OUT/cpin-$PFX.txt' -"
 e2e_rm "dc-$PFX"
-rm -f "$OUT/cpin-$PFX.txt" "$OUT/cpout-$PFX.txt"
+rm -rf "$OUT/cpin-$PFX.txt" "$OUT/cpout-$PFX.txt" "$OUT/cpd-$PFX"
+
+# --- opções que não existem: recusadas, e nada criado (#1759) ----------------
+check "run --cap-drop com um nome errado recusa" 1 "$BIN" container run --rm --net none --cap-drop NET_RAWW "$IMG" true
+check "run --log-driver desconhecido recusa" 1 "$BIN" container run --rm --net none --log-driver nada "$IMG" true
+check "run --device que não existe recusa" 1 "$BIN" container run --rm --net none --device /dev/nao-ha "$IMG" true
 
 # --- `container apply`: `kind: Container` directo, idempotente por nome -----
 check "container apply: cria do manifesto" ok bash -c "
