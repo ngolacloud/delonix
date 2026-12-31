@@ -1247,7 +1247,7 @@ pub enum VmCmd {
         #[arg(value_hint = clap::ValueHint::FilePath, long)]
         user_data: Option<PathBuf>,
         /// `no`|`on-failure`|`always`.
-        #[arg(long)]
+        #[arg(long, value_parser = super::container::parse_restart_policy)]
         restart_policy: Option<String>,
         #[arg(long)]
         hugepages: bool,
@@ -4329,6 +4329,19 @@ pub fn run(action: VmCmd) -> Result<()> {
                 &allow_source,
                 allow_mac_spoofing,
             )?;
+            // What the flags alone can refuse, before the image is resolved (#1767).
+            delonix_compute::vm::check_size(memory.as_deref().unwrap_or("1G"), vcpus.unwrap_or(1))?;
+            for key in &ssh_keys {
+                resolve_ssh_key(key)?;
+            }
+            if (rm || rm_after.is_some()) && restart_policy.as_deref().is_some_and(|p| p != "no") {
+                return Err(Error::Invalid(
+                    super::po::t(
+                        "--rm and --restart-policy exclude each other: one removes the VM when it stops, the other brings it back",
+                    )
+                    .to_string(),
+                ));
+            }
             // A host port another holder has is refused here, before the
             // image is resolved or a byte is written (ADR-0130 D3).
             let published_ports = super::vm_publish::resolve(
@@ -5513,6 +5526,26 @@ fn insert_bind(m: &mut std::collections::HashMap<String, String>, key: String, a
 /// (the VM network gateway, e.g. `192.168.122.1`), not the safe-by-default
 /// loopback. Surfaces the gap AND the exact fix, instead of leaving the user
 /// with a silent "connection refused" from inside the VM.
+/// The address a VM uses for a published port. A bind on every address is not one
+/// a VM can type (#1767): with a libvirt network it is that network's gateway,
+/// without one the VM is on the engine's own network and has the container itself.
+fn reach_address(
+    bound: &str,
+    gateway: Option<&str>,
+    container_ip: Option<&str>,
+    host_port: &str,
+    container_port: &str,
+) -> String {
+    if bound != "0.0.0.0" && bound != "*" {
+        return format!("{bound}:{host_port}");
+    }
+    match (gateway, container_ip) {
+        (Some(gw), _) => format!("{gw}:{host_port}"),
+        (None, Some(ip)) => format!("{ip}:{container_port}"),
+        (None, None) => format!("<address of this host>:{host_port}"),
+    }
+}
+
 fn cmd_reach(_base: &std::path::Path) -> Result<()> {
     let gateways = libvirt_gateways();
     let binds = listening_binds();
@@ -5533,7 +5566,7 @@ fn cmd_reach(_base: &std::path::Path) -> Result<()> {
             // trap `fmt_ports` documents having fallen into, in the table read
             // precisely to decide what a VM can reach. A spec the parser refuses
             // is skipped rather than guessed at.
-            let Ok((_, hp, _, proto)) = delonix_sdn::parse_publish_addr(p) else {
+            let Ok((_, hp, cp, proto)) = delonix_sdn::parse_publish_addr(p) else {
                 continue;
             };
             match binds.get(&format!("{proto}/{hp}")).map(String::as_str) {
@@ -5549,15 +5582,14 @@ fn cmd_reach(_base: &std::path::Path) -> Result<()> {
                 // bound to a routable address (gateway or 0.0.0.0) → reachable
                 Some(addr) => {
                     n_reach += 1;
-                    let shown = if addr == "0.0.0.0" || addr == "*" {
-                        gateways
-                            .first()
-                            .cloned()
-                            .unwrap_or_else(|| addr.to_string())
-                    } else {
-                        addr.to_string()
-                    };
-                    reachable.row(vec![c.name.clone(), p.clone(), format!("{shown}:{hp}")]);
+                    let shown = reach_address(
+                        addr,
+                        gateways.first().map(String::as_str),
+                        c.ip.as_deref(),
+                        &hp,
+                        &cp,
+                    );
+                    reachable.row(vec![c.name.clone(), p.clone(), shown]);
                 }
                 // in the record but no live listener (container stopped) → skip
                 None => {}
@@ -7669,6 +7701,40 @@ fn describe_one(
 
 /// Resolve a `--ssh-key` entry: literal, or `@path` to read from a file.
 pub(crate) fn resolve_ssh_key(spec: &str) -> Result<String> {
+    let key = read_ssh_key(spec)?;
+    check_public_keys(&key)?;
+    Ok(key)
+}
+
+/// Every line of `text` is a public key, as `authorized_keys` takes them (options
+/// may come first). Anything else booted a VM nobody could log in to (#1767).
+fn check_public_keys(text: &str) -> Result<()> {
+    let is_key = |line: &str| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        words.windows(2).any(|w| {
+            ["ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-"]
+                .iter()
+                .any(|t| w[0].starts_with(t))
+                && w[1].starts_with("AAAA")
+        })
+    };
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .peekable();
+    if lines.peek().is_some() && lines.all(is_key) {
+        return Ok(());
+    }
+    Err(Error::Invalid(
+        super::po::t(
+            "--ssh-key is not a public key: give `ssh-ed25519 AAAA…`, or `@file` with the `.pub` file",
+        )
+        .to_string(),
+    ))
+}
+
+fn read_ssh_key(spec: &str) -> Result<String> {
     match spec.strip_prefix('@') {
         Some(path) => std::fs::read_to_string(path)
             .map(|s| s.trim().to_string())
@@ -7793,6 +7859,41 @@ mod tests {
     /// so `apply` matches a record by `(namespace, name)`. `vm_ns` normalizes an
     /// empty namespace (a record written before the field existed) to `default`,
     /// so matching stays correct across record generations.
+    #[test]
+    fn a_vm_key_has_to_be_a_public_key() {
+        for good in [
+            "ssh-ed25519 AAAAC3 me@host",
+            "sk-ssh-ed25519@openssh.com AAAAG",
+            "from=\"10.0.0.0/8\" ssh-rsa AAAAB3",
+            "# mine\nssh-ed25519 AAAA1\necdsa-sha2-nistp256 AAAA2\n",
+        ] {
+            assert!(super::resolve_ssh_key(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "garbage",
+            "",
+            "ssh-ed25519",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+        ] {
+            assert!(super::resolve_ssh_key(bad).is_err(), "must refuse {bad:?}");
+        }
+    }
+
+    #[test]
+    fn reach_prints_an_address_a_vm_can_type() {
+        let any = |gw, ip| super::reach_address("0.0.0.0", gw, ip, "18102", "80");
+        assert_eq!(
+            any(Some("192.168.122.1"), Some("10.200.0.2")),
+            "192.168.122.1:18102"
+        );
+        assert_eq!(any(None, Some("10.200.0.2")), "10.200.0.2:80");
+        assert_eq!(any(None, None), "<address of this host>:18102");
+        assert_eq!(
+            super::reach_address("10.1.1.1", None, None, "81", "80"),
+            "10.1.1.1:81"
+        );
+    }
+
     #[test]
     fn vm_ns_normalizes_empty_to_default() {
         let mk = |ns: &str| {

@@ -102,7 +102,12 @@ pub fn run(
             .map_err(|e| Error::Invalid(format!("writing {write}: {e}")))?
             .into()
     };
-    let mut args: Vec<String> = vec!["-i".into(), iface.into(), "-w".into(), "-".into()];
+    // Each packet is read and written as it arrives. By default tcpdump reads the
+    // kernel's buffer about once a second, and the signal that ends `--duration`
+    // lost what was in it: a one-second capture was always empty (#1815).
+    let mut args: Vec<String> = ["--immediate-mode", "-U", "-i", iface, "-w", "-"]
+        .map(String::from)
+        .to_vec();
     if let Some(n) = count {
         args.push("-c".into());
         args.push(n.to_string());

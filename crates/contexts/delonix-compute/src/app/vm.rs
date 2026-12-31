@@ -242,6 +242,10 @@ where
                 cfg.name, cfg.name
             )));
         }
+        // Only for a NEW VM: a record written before this check has to go on starting.
+        if restarting.is_none() {
+            check_size(&cfg.memory, cfg.vcpus)?;
+        }
         // On restart, honor the backend the VM already used; otherwise choose now.
         let backend: Box<dyn VmBackend> = match &restarting {
             Some(ex) => {
@@ -2139,6 +2143,21 @@ pub fn valid_vm_namespace(namespace: &str) -> bool {
     namespace.is_empty() || namespace == "default" || valid_vm_name(namespace)
 }
 
+/// The size a new VM asks for, refused when it names nothing: `mem_mib` reads a
+/// mistyped memory as 1 GiB and a backend reads zero vCPUs as one, so the VM that
+/// booted was not the one described (#1767).
+pub fn check_size(memory: &str, vcpus: u32) -> Result<()> {
+    if parse_mem_mib(memory).is_none() {
+        return Err(Error::InvalidResize(format!(
+            "memory '{memory}' is not a size: use a number with an optional M/G suffix (512M, 4G, 4Gi)"
+        )));
+    }
+    if vcpus == 0 {
+        return Err(Error::InvalidResize("a VM needs at least 1 vCPU".into()));
+    }
+    Ok(())
+}
+
 pub fn valid_vm_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -3178,6 +3197,14 @@ mod tests {
             "boot": {}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_size_that_names_nothing_is_refused() {
+        assert!(check_size("2Gi", 1).is_ok());
+        for (memory, vcpus) in [("abc", 1), ("", 1), ("0", 1), ("2G", 0)] {
+            assert!(check_size(memory, vcpus).is_err(), "{memory:?} {vcpus}");
+        }
     }
 
     #[test]

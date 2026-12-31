@@ -284,6 +284,7 @@ fn cmd_init(
     machine::check_mount_sources(&mounts)?;
     machine::check_guest_user(guest_user)?;
     check_shape(cpus, memory_bytes)?;
+    provision::check_disk(disk_bytes, provision::IMAGE_BYTES)?;
 
     let cfg = Config {
         name: name.to_string(),

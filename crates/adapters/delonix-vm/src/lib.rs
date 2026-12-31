@@ -497,7 +497,8 @@ fn select_for_create(
     let standing_choice = standing_backend_choice(base)?;
     let want = match cfg.backend.as_deref().or(standing_choice.as_deref()) {
         Some(b) => Some(b.to_string()),
-        None if !cfg.volumes.is_empty() => Some("libvirt".to_string()),
+        // A network mode (`user`, `nat`, `bridge`) is libvirt's as well.
+        None if !cfg.volumes.is_empty() || cfg.net_mode.is_some() => Some("libvirt".to_string()),
         None if cfg.kernel.is_none() => {
             // Native-VMM-first (owner decision, Nov 2026). Cloud Hypervisor is a
             // from-scratch Rust KVM VMM: it talks to `/dev/kvm` directly, boots a
@@ -2835,6 +2836,7 @@ mod tests {
             name: "vremota".into(),
             disk: vitima.to_string_lossy().into_owned(),
             backend: Some("falharemoto".into()),
+            vcpus: 1,
             memory: "256M".into(),
             ..Default::default()
         };
