@@ -9042,10 +9042,10 @@ check "explain de um código retirado (DX-5340) responde e nomeia o sucessor DX-
 check "explain DX-6381 diz o reason unsupported_capability" ok bash -c \
   "'$BIN' explain DX-6381 | grep -q 'unsupported_capability'"
 # O provider é resolvido ANTES de o registo ser gravado: um nome que ninguém
-# registou é recusado sem deixar registo, e o delete termina na mesma.
-check "delete de um NetworkGateway recusado termina" ok \
+# registou é recusado sem deixar registo, e apagá-lo responde que não existe (#1795).
+check "delete de um NetworkGateway que nunca chegou a existir responde 4" 4 \
   "$BIN" delete networkgateways "$GW-native"
-check "... e o registo desaparece" ok bash -c \
+check "... e o apply recusado não deixou registo" ok bash -c \
   "! '$BIN' get networkgateways 2>/dev/null | grep -q '$GW-native'"
 # Um registo que um build anterior ao F2b deixou, a nomear o `native`: esse
 # provider recusava todas as escritas, logo nada remoto tem a marca dele, e o
