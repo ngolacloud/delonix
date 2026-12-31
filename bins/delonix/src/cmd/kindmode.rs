@@ -284,9 +284,22 @@ fn node_exec(c: &Container, script: &str) -> Result<i32> {
 
 /// `kubectl` inside a running control-plane of the kind-mode cluster `name`, for a
 /// host that has none: every node image carries it. `None` when there is no such
-/// node. A file named in `args` is looked up in the node; `-f -` reads this stdin.
+/// node. A file of this host named in `args` is handed over through the directory
+/// the node shares (`-f -` reads this stdin).
 pub(crate) fn kubectl_in_node(name: &str, args: &[String]) -> Option<Result<i32>> {
     let node = running_control_plane(name)?;
+    if let Some(verb) = kubectl_verb(args).filter(|v| ["cp", "port-forward", "proxy"].contains(v)) {
+        return Some(Err(Error::Unavailable(super::po::tf(
+            "`kubectl {verb}` works on the machine it runs on, and this one has no kubectl. \
+             Install it to use this command.",
+            &[("verb", verb)],
+        ))));
+    }
+    let handover = Handover(cluster_dir_of(&node).join(format!(".kubectl-{}", std::process::id())));
+    let args = match hand_over_files(args, &handover.0) {
+        Ok(args) => args,
+        Err(e) => return Some(Err(e)),
+    };
     let mut argv: Vec<String> = ["env", "KUBECONFIG=/etc/kubernetes/admin.conf", "kubectl"]
         .map(String::from)
         .to_vec();
@@ -296,6 +309,125 @@ pub(crate) fn kubectl_in_node(name: &str, args: &[String]) -> Option<Result<i32>
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
     };
     Some(delonix_linux::exec(&node, &argv, tty).map_err(Into::into))
+}
+
+/// The files a `kubectl` inside a node was given, deleted when it ends.
+struct Handover(std::path::PathBuf);
+
+impl Drop for Handover {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The subcommand of a `kubectl` line, past the global flags that take a value.
+fn kubectl_verb(args: &[String]) -> Option<&str> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-n" | "--namespace" | "--context" | "--cluster" | "--user" | "-s" | "--server"
+            | "-v" | "--request-timeout" => {
+                it.next();
+            }
+            f if f.starts_with('-') => {}
+            verb => return Some(verb),
+        }
+    }
+    None
+}
+
+/// Copies every file or directory of this host that `args` names into `dir`, which
+/// the node sees under [`NODE_SHARED`], and returns the line with the node's paths.
+/// `kubectl` in the node would answer «does not exist» about a file that does.
+fn hand_over_files(args: &[String], dir: &std::path::Path) -> Result<Vec<String>> {
+    const FLAGS: [&str; 5] = [
+        "--filename",
+        "--kustomize",
+        "--from-file",
+        "--from-env-file",
+        "--patch-file",
+    ];
+    // `logs -f` follows, and takes no file.
+    let short = !matches!(kubectl_verb(args), Some("logs" | "log"));
+    let is_path_flag = |f: &str| FLAGS.contains(&f) || (short && (f == "-f" || f == "-k"));
+    let mut copied = 0;
+    let mut one = |flag: &str, value: &str| -> Result<String> {
+        // `--from-file=key=path` names the key; without one it is the file's name,
+        // which the copy keeps.
+        let (key, path) = match value.split_once('=') {
+            Some((k, p)) if flag == "--from-file" => (format!("{k}="), p),
+            _ => (String::new(), value),
+        };
+        if path == "-" || path.starts_with("https://") || path.starts_with("http://") {
+            return Ok(value.to_string());
+        }
+        let source = std::path::Path::new(path);
+        // Not `canonicalize`: `-f <(command)` is a pipe, with no path to resolve.
+        std::fs::metadata(source).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Error::NotFound(super::po::tf("file {path}", &[("path", path)]))
+            } else {
+                Error::Invalid(format!("{path}: {e}"))
+            }
+        })?;
+        let base = source.file_name();
+        let base = base.map_or("files".into(), |n| n.to_string_lossy().into_owned());
+        copied += 1;
+        let slot = dir.join(copied.to_string());
+        copy_tree(source, &slot, &base).map_err(|e| Error::Invalid(format!("{path}: {e}")))?;
+        let of_run = dir.file_name().unwrap_or_default().to_string_lossy();
+        Ok(format!("{key}{NODE_SHARED}/{of_run}/{copied}/{base}"))
+    };
+    let mut many = |flag: &str, value: &str| -> Result<String> {
+        if !matches!(flag, "-f" | "--filename") {
+            return one(flag, value);
+        }
+        let all: Result<Vec<_>> = value.split(',').map(|v| one(flag, v)).collect();
+        Ok(all?.join(","))
+    };
+    let mut out = Vec::with_capacity(args.len());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            out.push(a.clone());
+            out.extend(it.cloned());
+            break;
+        }
+        match a.split_once('=') {
+            Some((flag, value)) if is_path_flag(flag) => {
+                out.push(format!("{flag}={}", many(flag, value)?))
+            }
+            None if is_path_flag(a) => {
+                out.push(a.clone());
+                if let Some(value) = it.next() {
+                    out.push(many(a, value)?);
+                }
+            }
+            _ => out.push(a.clone()),
+        }
+    }
+    Ok(out)
+}
+
+/// Copies `from`, a file or a whole directory, to `slot/base`. Private to this
+/// user: a manifest may hold a Secret.
+fn copy_tree(from: &std::path::Path, slot: &std::path::Path, base: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(slot)?;
+    let to = slot.join(base);
+    if !from.is_dir() {
+        // Read and written, not `fs::copy`: `-f <(command)` is a pipe.
+        return std::fs::write(to, std::fs::read(from)?);
+    }
+    std::fs::create_dir_all(&to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        copy_tree(&entry.path(), &to, &entry.file_name().to_string_lossy())?;
+    }
+    Ok(())
 }
 
 /// The names of the cluster's DaemonSets, asked inside a control-plane.
@@ -4167,6 +4299,44 @@ mod tests {
     /// #1334: on `fuse-overlayfs` the directory containerd announces as `imageFs`
     /// has to lead to the one the snapshotter writes to. Runs the script against
     /// a fake node tree, twice, because a second run must change nothing.
+    #[test]
+    fn a_kubectl_in_the_node_is_given_the_files_of_this_host() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dir) = (tmp.path().join("m"), tmp.path().join(".kubectl-1"));
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("a.yaml"), "a").unwrap();
+        std::fs::write(src.join("sub/b.yaml"), "b").unwrap();
+        let (m, a) = (src.display(), src.join("a.yaml"));
+        let run = |line: String| {
+            let args: Vec<String> = line.split(' ').map(String::from).collect();
+            super::hand_over_files(&args, &dir).map(|a| a.join(" "))
+        };
+        let node = "/kind/delonix/.kubectl-1";
+        assert_eq!(
+            run(format!("-n x apply -f {},- --filename={m}", a.display())).unwrap(),
+            format!("-n x apply -f {node}/1/a.yaml,- --filename={node}/2/m")
+        );
+        assert_eq!(std::fs::read(dir.join("2/m/sub/b.yaml")).unwrap(), b"b");
+        assert_eq!(
+            run(format!("create cm c --from-file=k={}", a.display())).unwrap(),
+            format!("create cm c --from-file=k={node}/1/a.yaml")
+        );
+        for same in [
+            "logs -f web",
+            "exec p -- sh -f x",
+            "apply -f https://h/x.yaml",
+        ] {
+            assert_eq!(run(same.into()).unwrap(), same);
+        }
+        let missing = run("apply -f /nosuch.yaml".into()).unwrap_err();
+        assert_eq!(super::super::exitcode::for_error(&missing), 4, "{missing}");
+        let verb = |l: &str| {
+            let args: Vec<String> = l.split(' ').map(String::from).collect();
+            super::kubectl_verb(&args).map(String::from)
+        };
+        assert_eq!(verb("-n proxy get pod").as_deref(), Some("get"));
+    }
+
     #[test]
     fn the_announced_image_fs_leads_to_the_fuse_overlayfs_root() {
         let dir = tempfile::tempdir().unwrap();

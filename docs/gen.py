@@ -5114,10 +5114,14 @@ def group_page(name, g):
         "p",
         "Esta referência também descreve o que chega na próxima versão. Um comando ou uma opção que "
         "o teu <code>delonix</code> não reconhece pode ser mais recente do que ele: "
-        "<code>delonix system upgrade --check</code> diz se há uma versão nova.",
+        "compara a tua, que <code>delonix version</code> mostra, com a última em "
+        '<a href="https://github.com/ngolacloud/delonix/releases">releases</a>. Da 0.4.0 em diante, '
+        "<code>delonix system upgrade --check</code> faz essa comparação.",
         "This reference also describes what comes in the next release. A command or an option your "
         "<code>delonix</code> does not know may be newer than it: "
-        "<code>delonix system upgrade --check</code> says whether there is a new version.",
+        "compare yours, shown by <code>delonix version</code>, with the latest of the "
+        '<a href="https://github.com/ngolacloud/delonix/releases">releases</a>. From 0.4.0 on, '
+        "<code>delonix system upgrade --check</code> makes that comparison.",
         cls="note",
     ))
     page(f"commands/{name}.html", g["title"], "\n".join(body), depth=1)

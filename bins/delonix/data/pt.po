@@ -23754,3 +23754,9 @@ msgstr "[{host}] termina os processos de {user} quando a última sessão acaba, 
 
 msgid "cluster '{name}'"
 msgstr "cluster '{name}'"
+
+msgid "`kubectl {verb}` works on the machine it runs on, and this one has no kubectl. Install it to use this command."
+msgstr "O `kubectl {verb}` age na máquina onde corre, e esta não tem kubectl. Instala-o para usares este comando."
+
+msgid "file {path}"
+msgstr "ficheiro {path}"

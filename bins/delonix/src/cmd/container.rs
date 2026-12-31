@@ -5289,7 +5289,7 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
             "start",
             &id_of,
             &name_of,
-            Some(&image),
+            Some(FIRST_START),
         );
     };
     let publish = || {
@@ -5951,12 +5951,9 @@ struct ContainerLsRow {
 /// Same source `cluster ls`'s LAST RESTART column already reads, read once for
 /// every container instead of once per row.
 ///
-/// `cmd_run`'s initial launch emits `"create"`, never `"start"`, so there is no
-/// off-by-one to subtract. Two things emit `"start"`: `cmd_start` (a `container
-/// start`/`restart` on an EXISTING container), once per invocation, and the
-/// restart-policy supervisor, once for each restart it actually made. The first
-/// start of a container made by `create` says so ([`FIRST_START`]) and is not a
-/// restart.
+/// The first start of a container, by `run` or by `start` after `create`, says so
+/// ([`FIRST_START`]) and is not a restart. Every other `"start"` is one: from
+/// `container start`/`restart`, or from the restart-policy supervisor.
 fn restart_counts(root: &std::path::Path) -> std::collections::HashMap<String, u32> {
     let mut counts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
     for e in delonix_node::events::read(root) {
@@ -14461,6 +14458,10 @@ containers:
             0,
             "create on its own is not a restart"
         );
+
+        let first = Some(super::FIRST_START);
+        delonix_node::events::emit(root, "container", "start", "c1", "c1", first);
+        assert_eq!(super::restart_counts(root).get("c1"), None);
 
         delonix_node::events::emit(root, "container", "stop", "c1", "c1", None);
         delonix_node::events::emit(root, "container", "die", "c1", "c1", Some("exit=137"));

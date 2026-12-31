@@ -496,7 +496,13 @@ impl Host {
     fn forward(&self, name: &str, argv: &[String]) -> Result<i32> {
         let (_, cfg) = self.resolve(name)?;
         let full = linux::engine_argv(&engine_command(&cfg), &translate_volumes(argv));
-        self.run(name, &full)
+        let code = self.run(name, &full)?;
+        if code == 0 {
+            if let Some(hint) = linux::host_kubectl_hint(argv) {
+                eprintln!("{hint}");
+            }
+        }
+        Ok(code)
     }
 
     fn run(&self, name: &str, argv: &[String]) -> Result<i32> {

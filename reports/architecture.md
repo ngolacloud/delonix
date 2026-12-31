@@ -15,8 +15,8 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | provider | 12 | 59,700 |
 | interface | 4 | 47,700 |
 | assembly | 1 | 1,300 |
-| bin | 7 | 265,200 |
-| **total** | **45** | **537,700** |
+| bin | 7 | 265,400 |
+| **total** | **45** | **538,000** |
 
 ## Lines per crate
 
@@ -54,7 +54,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-telemetry | 1,100 |
 | delonix-warm | 1,100 |
 | delonix-release | 900 |
-| delonix-host | 400 |
+| delonix-host | 500 |
 
 ### provider
 
@@ -92,7 +92,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 
 | Crate | Lines |
 | --- | ---: |
-| delonix-bin ⚠️ >20k | 255,100 |
+| delonix-bin ⚠️ >20k | 255,300 |
 | delonix-machine | 6,500 |
 | delonix-node-api-bin | 1,500 |
 | delonix-cri-bin | 900 |
@@ -110,7 +110,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-stack | 56,000 | 24 | ✓ |
 | delonix-compute | 40,000 | 13 | ✓ |
 | delonix-artifact | 34,000 | 17 | ✓ |
-| delonix-cluster | 21,600 | 11 | ✓ |
+| delonix-cluster | 21,800 | 11 | ✓ |
 | delonix-networking | 21,600 | 27 | ✓ |
 | delonix-storage | 11,500 | 9 | ✓ |
 | delonix-node | 10,200 | 5 | ✓ |
@@ -127,7 +127,7 @@ Context destinations (the `cli_context_lines` ratchet) come first.
 | delonix-ssh | 300 | 1 |  |
 | tests | 300 | 1 |  |
 | delonix-mcp | 100 | 1 |  |
-| **context total** | **205,800** | | |
+| **context total** | **206,000** | | |
 
 ## Ratchets
 
@@ -148,7 +148,7 @@ conflict on every commit.
 | shared_error_imports | 3 | 3 | 0 |
 | raw_error_variant_matches | 0 | 0 | 0 |
 | context_spawns | 0 | 0 | 0 |
-| cli_context_lines (grain 500) | 205,800 | 206,000 | 0 (R4) |
+| cli_context_lines (grain 500) | 206,000 | 206,000 | 0 (R4) |
 | interface_mechanism_deps | 0 | 0 | 0 (R3) |
 | provider_namers | 17 | 17 | 0 (R3/R4) |
 | bin_crates | 7 | 7 | 1 (R1) |
@@ -291,6 +291,7 @@ graph LR
   delonix_engine --> delonix_volume
   delonix_host --> delonix_model
   delonix_linux --> delonix_compute
+  delonix_linux --> delonix_host
   delonix_linux --> delonix_model
   delonix_linux --> delonix_node
   delonix_linux --> delonix_state
