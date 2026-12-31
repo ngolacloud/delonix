@@ -23742,3 +23742,12 @@ msgstr "[{host}] não tem a rede '{network}' — cria-a lá primeiro, ou escolhe
 
 msgid "[{host}] stops the processes of {user} when their last session ends, the VM included: run `loginctl enable-linger {user}` there"
 msgstr "[{host}] termina os processos de {user} quando a última sessão acaba, incluindo a VM: corre lá `loginctl enable-linger {user}`"
+
+msgid "{registry} refused these credentials; nothing was saved"
+msgstr "{registry} recusou estas credenciais; nada foi guardado"
+
+msgid "oci-runtime: '{id}' is not a container id — letters, digits, '.', '_' and '-' only"
+msgstr "oci-runtime: '{id}' não é um id de contentor — só letras, dígitos, '.', '_' e '-'"
+
+msgid "oci-runtime: a container with id '{id}' already exists"
+msgstr "oci-runtime: já existe um contentor com o id '{id}'"
