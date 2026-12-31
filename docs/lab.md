@@ -40,7 +40,8 @@ controllers. This is measured in `AGENTS.md`.
 
 ## Registering the runner
 
-One command, from the `runner` account on the lab host. The
+One command, from the `runner` account ON the lab host (it refuses any system
+that is not Linux). The
 [`scripts/lab_runner_register.sh`](../scripts/lab_runner_register.sh)
 provisions whatever enablers are missing (cgroup delegation, linger,
 `subuid`/`subgid`, and — on kernels that restrict it — the userns AppArmor
