@@ -16,7 +16,7 @@ delonix api-resources -o json
 
 Every Kind lives in a group, and the group is part of its identity — an
 `apiVersion: storage.delonix.io/v1beta1` on a `kind: Pod` is refused, with both
-accepted forms named in the error. There are 37 Kinds (Delonix 0.3.0):
+accepted forms named in the error. There are 37 Kinds (Delonix 0.4.0):
 
 | group | Kinds |
 |---|---|
