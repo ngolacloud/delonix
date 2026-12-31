@@ -23760,3 +23760,12 @@ msgstr "O `kubectl {verb}` age na máquina onde corre, e esta não tem kubectl. 
 
 msgid "file {path}"
 msgstr "ficheiro {path}"
+
+msgid "{registry} refused these credentials; nothing was saved"
+msgstr "{registry} recusou estas credenciais; nada foi guardado"
+
+msgid "oci-runtime: '{id}' is not a container id — letters, digits, '.', '_' and '-' only"
+msgstr "oci-runtime: '{id}' não é um id de contentor — só letras, dígitos, '.', '_' e '-'"
+
+msgid "oci-runtime: a container with id '{id}' already exists"
+msgstr "oci-runtime: já existe um contentor com o id '{id}'"

@@ -1830,6 +1830,86 @@ fn transfer_client() -> Result<reqwest::blocking::Client> {
         .map_err(reg_err)
 }
 
+/// Asks `registry` whether it takes these credentials, the way `docker login`
+/// does: `GET /v2/`, answer its challenge, and use what that gives. `false` is a
+/// refusal; an error is a registry that could not be asked. A registry that asks
+/// for nothing takes anything.
+///
+/// The scope the challenge names is not requested. ghcr puts a made-up
+/// repository there, and being refused THAT says nothing about the password.
+pub fn credentials_accepted(registry: &str, user: &str, password: &str) -> Result<bool> {
+    let host = crate::auth::canonical_host(registry);
+    let http = reqwest::blocking::Client::builder()
+        .user_agent("delonix/0.1")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(reg_err)?;
+    let base = format!("{}://{host}/v2/", scheme_for(&host));
+    let unexpected =
+        |status: reqwest::StatusCode, at: &str| Error::Registry(format!("HTTP {status} at {at}"));
+
+    let resp = http
+        .get(&base)
+        .send()
+        .map_err(|e| reg_err_with_hint(e, &host))?;
+    if resp.status().is_success() {
+        return Ok(true);
+    }
+    if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+        return Err(unexpected(resp.status(), &base));
+    }
+    let challenges: Vec<String> = resp
+        .headers()
+        .get_all(reqwest::header::WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
+    let of = |scheme: &str| {
+        challenges.iter().find(|c| {
+            c.split_whitespace()
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case(scheme))
+        })
+    };
+
+    let answer = if let Some(www) = of("bearer") {
+        let realm = extract(www, "realm")
+            .ok_or_else(|| Error::Registry("authentication without `realm`".into()))?;
+        let mut req = http.get(&realm).basic_auth(user, Some(password));
+        if let Some(service) = extract(www, "service") {
+            req = req.query(&[("service", service)]);
+        }
+        let resp = req.send().map_err(reg_err)?;
+        if is_denied(resp.status()) {
+            return Ok(false);
+        }
+        if !resp.status().is_success() {
+            return Err(unexpected(resp.status(), &realm));
+        }
+        let v: serde_json::Value = resp.json().map_err(reg_err)?;
+        let token = v
+            .get("token")
+            .or_else(|| v.get("access_token"))
+            .and_then(|t| t.as_str())
+            .ok_or_else(|| Error::Registry("authentication response without token".into()))?;
+        http.get(&base).bearer_auth(token)
+    } else if of("basic").is_some() {
+        http.get(&base).basic_auth(user, Some(password))
+    } else {
+        return Err(Error::Registry(format!(
+            "{host} asks for an authentication this engine does not do"
+        )));
+    }
+    .send()
+    .map_err(reg_err)?;
+    match answer.status() {
+        s if s.is_success() => Ok(true),
+        s if is_denied(s) => Ok(false),
+        s => Err(unexpected(s, &base)),
+    }
+}
+
 pub fn registry_client(store: &ImageStore, reference: &str) -> Result<RegistryClient> {
     // The store is read for ONE thing here — `auth::lookup(store.root(), …)` —
     // so everything this client does works just as well from a bare root. VM
@@ -5004,6 +5084,75 @@ mod tests {
             drop(s2);
             auth_header
         })
+    }
+
+    /// A registry that takes only `u:right`, answering `challenge` to the rest.
+    /// `{port}` in the challenge is its own port; `/token` is its token service.
+    fn login_registry(challenge: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use base64::Engine;
+            let good = base64::engine::general_purpose::STANDARD.encode("u:right");
+            for s in listener.incoming() {
+                let mut s = s.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let basic = req.contains(&format!("Basic {good}"));
+                let (status, body) = if req.starts_with("GET /token") {
+                    // A token service that hands a token out to anybody who asks
+                    // for a repository would hide a wrong password.
+                    match basic && !req.contains("scope=") {
+                        true => ("200 OK", r#"{"token":"tok"}"#),
+                        false => ("403 Forbidden", ""),
+                    }
+                } else if challenge.is_empty()
+                    || req.contains("Bearer tok")
+                    || (challenge.starts_with("Basic") && basic)
+                {
+                    ("200 OK", "{}")
+                } else {
+                    ("401 Unauthorized", "")
+                };
+                let www = challenge.replace("{port}", &port.to_string());
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nwww-authenticate: {www}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        format!("127.0.0.1:{port}")
+    }
+
+    /// `image login` saved whatever it was given (#1803).
+    #[test]
+    fn a_login_is_checked_with_the_registry() {
+        use super::credentials_accepted;
+        for challenge in [
+            r#"Bearer realm="http://127.0.0.1:{port}/token",service="t",scope="repository:user/image:pull""#,
+            r#"Basic realm="t""#,
+        ] {
+            let host = login_registry(challenge);
+            assert!(
+                credentials_accepted(&host, "u", "right").unwrap(),
+                "{challenge}"
+            );
+            assert!(
+                !credentials_accepted(&host, "u", "wrong").unwrap(),
+                "{challenge}"
+            );
+        }
+        // Nothing to check against: the registry is open.
+        let open = login_registry("");
+        assert!(credentials_accepted(&open, "u", "any").unwrap());
+        // A registry that cannot be asked is not an accepted login.
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = gone.local_addr().unwrap().to_string();
+        drop(gone);
+        assert!(credentials_accepted(&host, "u", "right").is_err());
     }
 
     fn pull_with_token_answer(answer: &'static str) -> delonix_model::Error {

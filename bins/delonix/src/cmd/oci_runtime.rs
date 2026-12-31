@@ -96,7 +96,40 @@ pub fn run(args: OciRuntimeArgs) -> Result<()> {
     }
 }
 
+/// The ids runc takes, less `+`: the record is a file named after the id, and
+/// any other character became `-` there. `create ../../esc` was accepted and
+/// written as `..-..-esc`, which no other command could find again (#1804).
+fn check_id(id: &str) -> Result<()> {
+    let named = id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if id.is_empty() || id == "." || id == ".." || !named {
+        return Err(Error::Invalid(super::po::tf(
+            "oci-runtime: '{id}' is not a container id — letters, digits, '.', '_' and '-' only",
+            &[("id", id)],
+        )));
+    }
+    Ok(())
+}
+
+/// `create` of an id in use replaced its record, and with it the only way to
+/// reach a container that may be running (#1804). `Store::load` also answers to
+/// a prefix or a name, which is not the id.
+fn refuse_taken_id(store: &Store, id: &str) -> Result<()> {
+    match store.load(id).map_err(Error::from) {
+        Ok(c) if c.id == id => Err(Error::Conflict(super::po::tf(
+            "oci-runtime: a container with id '{id}' already exists",
+            &[("id", id)],
+        ))),
+        Ok(_) => Ok(()),
+        Err(e) if e.is_not_found() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 fn create(store: &Store, id: &str, bundle: &Path) -> Result<()> {
+    check_id(id)?;
+    refuse_taken_id(store, id)?;
     let bundle = bundle
         .canonicalize()
         .map_err(|e| Error::Invalid(format!("oci-runtime: bundle '{}': {e}", bundle.display())))?;
@@ -720,6 +753,29 @@ mod tests {
             .process(process)
             .build()
             .expect("spec")
+    }
+
+    #[test]
+    fn an_id_the_store_cannot_name_is_refused() {
+        for ok in ["c1", "a.b_c-1", "0a1b"] {
+            assert!(check_id(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", ".", "..", "../../esc", "a/b", "a b", "a+b"] {
+            assert!(check_id(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_id_in_use_is_refused_and_a_prefix_of_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let spec = spec_with(&["/bin/sh"], "/", &[]);
+        let (c, _) = spec_to_container("c10", Path::new("/b"), &spec).unwrap();
+        store.save(&c).unwrap();
+        let e = refuse_taken_id(&store, "c10").unwrap_err();
+        assert_eq!(e.code(), "DX_CONFLICT", "{e}");
+        assert!(refuse_taken_id(&store, "c1").is_ok());
+        assert!(refuse_taken_id(&store, "c2").is_ok());
     }
 
     #[test]

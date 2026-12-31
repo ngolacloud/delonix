@@ -10473,16 +10473,41 @@ check "image remove: of the last name deletes the image" ok bash -c "
   '$BIN' image describe 'l3rm-$PFX:v2' >/dev/null 2>&1; [ \$? -eq 4 ]"
 check "image remove: an image that is not in the store is 4" 4 "$BIN" image remove "nao-existe-$PFX:v1"
 
-# --- image login/logout: the credential file, and nothing else ---------------
-# `.invalid` never resolves (RFC 6761): login only writes `auth.json`, so
-# nothing is contacted, and the value is a throwaway made up for this run.
-L3REG="l3-$PFX.invalid"
+# --- image login/logout: checked with the registry, then the credential file --
+# A registry of our own on the loopback that takes one password: login asks it
+# before writing (#1803). The value is a throwaway made up for this run.
+cat >"$OUT/l3reg.py" <<'PYREG'
+import base64, http.server, sys
+good = "Basic " + base64.b64encode(("e2e:" + sys.argv[1]).encode()).decode()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        ok = self.headers.get("Authorization") == good
+        self.send_response(200 if ok else 401)
+        if not ok:
+            self.send_header("WWW-Authenticate", 'Basic realm="e2e"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    def log_message(self, *a):
+        pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+print(srv.server_port, flush=True)
+srv.serve_forever()
+PYREG
+python3 "$OUT/l3reg.py" "tok-$PFX" >"$OUT/l3reg.port" 2>/dev/null &
+L3REG_PID=$!
+for _ in $(seq 50); do [ -s "$OUT/l3reg.port" ] && break; sleep 0.1; done
+L3REG="127.0.0.1:$(cat "$OUT/l3reg.port")"
 check "image login without --password-stdin is refused (1) and names the flag" ok bash -c "
   out=\$('$BIN' image login '$L3REG' -u e2e </dev/null 2>&1); rc=\$?
   [ \$rc -eq 1 ] || { echo \"expected 1, got \$rc\"; exit 1; }
   grep -q -- '--password-stdin' <<<\"\$out\""
+check "#1803: image login with a wrong password is refused, and nothing is saved" ok bash -c "
+  out=\$(printf 'wrong' | '$BIN' image login '$L3REG' -u e2e --password-stdin 2>&1); rc=\$?
+  [ \$rc -eq 1 ] || { echo \"expected 1, got \$rc: \$out\"; exit 1; }
+  grep -q 'refused these credentials' <<<\"\$out\" || { echo \"\$out\"; exit 1; }
+  ! grep -qF '$L3REG' \"\$DELONIX_ROOT/auth.json\" 2>/dev/null"
 check "image login: stored in auth.json at 0600, and the secret is never echoed" ok bash -c "
-  out=\$(printf 'tok-$PFX' | '$BIN' image login '$L3REG' -u e2e --password-stdin 2>&1) || exit 1
+  out=\$(printf 'tok-$PFX' | '$BIN' image login '$L3REG' -u e2e --password-stdin 2>&1) || { echo \"\$out\"; exit 1; }
   grep -q 'tok-$PFX' <<<\"\$out\" && { echo 'the secret was echoed'; exit 1; }
   f=\"\$DELONIX_ROOT/auth.json\"
   [ \"\$(stat -c %a \"\$f\")\" = 600 ] || { echo \"auth.json is \$(stat -c %a \"\$f\")\"; exit 1; }
@@ -10490,6 +10515,7 @@ check "image login: stored in auth.json at 0600, and the secret is never echoed"
 check "image logout: the registry's entry leaves auth.json" ok bash -c "
   '$BIN' image logout '$L3REG' >/dev/null || exit 1
   python3 -c 'import json,sys; sys.exit(1 if sys.argv[2] in json.load(open(sys.argv[1])).get(\"auths\",{}) else 0)' \"\$DELONIX_ROOT/auth.json\" '$L3REG'"
+kill "$L3REG_PID" 2>/dev/null
 
 # --- image verify: the key is parsed before any registry is asked ------------
 # A key that is not a PEM public key is the caller's mistake, and it is refused
