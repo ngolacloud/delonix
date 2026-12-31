@@ -371,7 +371,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 <span class="lang-pt">Pesquisar</span><span class="lang-en">Search</span>
 <span class="kbd">Ctrl K</span></button>
 <div class="hdr-right">
-<a class="ver-pill" href="estabilidade.html" title="Versão documentada / Documented version">v0.3.0</a>
+<a class="ver-pill" href="estabilidade.html" title="Versão documentada / Documented version">v0.4.0</a>
 <button class="lang-toggle" type="button" aria-label="Switch language / Mudar idioma" title="EN / PT">
 <span class="lbl-en">EN</span><span class="lbl-pt">PT</span></button>
 <button class="theme-toggle" type="button" aria-label="Alternar tema claro/escuro" title="Tema claro/escuro">
@@ -667,7 +667,13 @@ trusting you will accept, so keep it out of the repository:</p>
 <li><code>index.json</code>, which lists each version with its digest and signature;</li>
 <li><code>publisher.pem</code>, the public key.</li>
 </ul>
-<p>Publish the directory at any <code>https://</code> address. The documents have to sit next
+<p>There are two ways to publish.</p>
+<p><strong>In an OCI registry</strong>, public or private, such as the one your images are in:</p>
+<pre><code class="language-bash">gh auth token | delonix plugin push dist/library-1.0.0.json oci://ghcr.io/acme/plugins --key dist/publisher.pem --token-stdin
+</code></pre>
+<p>The plugin is then <code>ghcr.io/acme/plugins/library</code>, with a tag per version. The index is
+<code>oci://ghcr.io/acme/plugins</code>, and there is no index file. On ghcr.io a new package is private.</p>
+<p><strong>As files.</strong> Publish the directory at any <code>https://</code> address. The documents have to sit next
 to <code>index.json</code>, and the address cannot have <code>?</code> or <code>#</code>. Give users the key by a
 way they already trust: it is what they check everything else against.</p>
 <h3 id="rehearse-the-install">Rehearse the install</h3>
@@ -706,8 +712,20 @@ publisher.pem</code>.</p>
 <pre><code class="language-bash">delonix plugin index add library https://plugins.library.example/index.json --key publisher.pem
 delonix plugin install library
 </code></pre>
-<p>The first line is once per node. It is needed because the engine ships with no
-index and trusts nobody until told to.</p>
+<p>The first line is once per node: it says whom the node trusts. For a registry the
+address is <code>oci://ghcr.io/acme/plugins</code>.</p>
+<p>A plugin of the <code>official</code> index needs only the second line. That index is this
+project's own, in <code>ghcr.io/ngolacloud/delonix-plugins</code>, and is used when no other
+index has the name.</p>
+<h3 id="when-the-plugin-is-private">When the plugin is private</h3>
+<p><code>plugin install</code> uses the login of <code>delonix image login</code>, if there is one. If not,
+it offers the GitHub login of <code>gh</code>, for that download only. Nothing of it is
+stored. The GitHub login needs the permission to read packages, once:</p>
+<pre><code class="language-bash">gh auth refresh -h github.com -s read:packages
+</code></pre>
+<p>In a script, where nobody answers:</p>
+<pre><code class="language-bash">gh auth token | delonix plugin install library --token-stdin
+</code></pre>
 <h2 id="5-a-new-version">5. A new version</h2>
 <p>Raise <code>version</code>, run <code>release.py</code> again with the same key, and publish <code>dist/</code>.
 Users run <code>plugin install library</code> to get it; nothing updates by itself. Old

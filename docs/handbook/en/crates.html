@@ -300,7 +300,7 @@ crate that owns a change, the files to read first in it, and the traps it has al
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/foundation/delonix-model" target="_blank" rel="noopener"><code>crates/<wbr>foundation/<wbr>delonix-model</code></a></td>
 <td>—</td>
 <td>—</td>
-<td><code>delonix-bin</code>, <code>delonix-compute</code>, <code>delonix-cri</code>, <code>delonix-cri-bin</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-machine</code>, <code>delonix-mcp</code>, <code>delonix-mcp-bin</code>, <code>delonix-mgmt</code>, <code>delonix-mgmt-bin</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-node-api-bin</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-cloud-hypervisor</code>, <code>delonix-provider-libvirt</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-storage-helper</code>, <code>delonix-vm</code>, <code>delonix-volume</code></td>
+<td><code>delonix-bin</code>, <code>delonix-compute</code>, <code>delonix-cri</code>, <code>delonix-cri-bin</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-machine</code>, <code>delonix-mcp</code>, <code>delonix-mcp-bin</code>, <code>delonix-mgmt</code>, <code>delonix-mgmt-bin</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-node-api-bin</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-cloud-hypervisor</code>, <code>delonix-provider-libvirt</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-release</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-storage-helper</code>, <code>delonix-vm</code>, <code>delonix-volume</code></td>
 </tr>
 <tr>
 <td><code>delonix-net-rules</code></td>
@@ -397,6 +397,14 @@ crate that owns a change, the files to read first in it, and the traps it has al
 <td>—</td>
 <td><code>delonix-model</code>, <code>delonix-storage</code></td>
 <td><code>delonix-bin</code>, <code>delonix-node-api</code>, <code>delonix-storage-helper</code></td>
+</tr>
+<tr>
+<td><code>delonix-release</code></td>
+<td>Adapters</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-release" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-release</code></a></td>
+<td>—</td>
+<td><code>delonix-model</code></td>
+<td><code>delonix-bin</code>, <code>delonix-machine</code></td>
 </tr>
 <tr>
 <td><code>delonix-scanner</code></td>
@@ -595,7 +603,7 @@ crate that owns a change, the files to read first in it, and the traps it has al
 <td>Binaries</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix" target="_blank" rel="noopener"><code>bins/delonix</code></a></td>
 <td><code>delonix</code></td>
-<td><code>delonix-compute</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-mgmt</code>, <code>delonix-model</code>, <code>delonix-net-rules</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-btrfs</code>, <code>delonix-provider-ceph</code>, <code>delonix-provider-lvm</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-provider-zfs</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-telemetry</code>, <code>delonix-vm</code>, <code>delonix-volume</code>, <code>delonix-warm</code></td>
+<td><code>delonix-compute</code>, <code>delonix-engine</code>, <code>delonix-host</code>, <code>delonix-linux</code>, <code>delonix-mgmt</code>, <code>delonix-model</code>, <code>delonix-net-rules</code>, <code>delonix-networking</code>, <code>delonix-node</code>, <code>delonix-node-api</code>, <code>delonix-oci</code>, <code>delonix-pool-helper</code>, <code>delonix-provider-btrfs</code>, <code>delonix-provider-ceph</code>, <code>delonix-provider-lvm</code>, <code>delonix-provider-opnsense</code>, <code>delonix-provider-powerdns</code>, <code>delonix-provider-proxmox</code>, <code>delonix-provider-truenas</code>, <code>delonix-provider-zfs</code>, <code>delonix-release</code>, <code>delonix-scanner</code>, <code>delonix-sdn</code>, <code>delonix-security</code>, <code>delonix-stack</code>, <code>delonix-state</code>, <code>delonix-storage</code>, <code>delonix-telemetry</code>, <code>delonix-vm</code>, <code>delonix-volume</code>, <code>delonix-warm</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -611,7 +619,7 @@ crate that owns a change, the files to read first in it, and the traps it has al
 <td>Binaries</td>
 <td><a class="src" href="https://github.com/ngolacloud/delonix/tree/main/bins/delonix-machine" target="_blank" rel="noopener"><code>bins/delonix-machine</code></a></td>
 <td><code>delonix-machine</code></td>
-<td><code>delonix-model</code>, <code>delonix-provider-vz</code>, <code>delonix-provider-wsl</code></td>
+<td><code>delonix-model</code>, <code>delonix-provider-vz</code>, <code>delonix-provider-wsl</code>, <code>delonix-release</code></td>
 <td>—</td>
 </tr>
 <tr>
@@ -2650,6 +2658,44 @@ whole contract between the two sides, so they cannot disagree about it.</p>
 <code>serve</code>, then <code>Routed</code>.</p>
 <p><strong>Gotchas.</strong> Pool creation and destruction are never on the socket: they are
 administrator commands at a terminal (ADR-0067 D3.3, D5).</p>
+<h3 id="delonix-release"><code>delonix-release</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-release" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-release" aria-label="#">#</a></h3>
+<p><strong>Purpose.</strong> What <code>delonix system upgrade</code> does on every platform (ADR-0119 D1): find a
+published release, prove it, and replace the installed files with a way back.</p>
+<p><strong>Main public API</strong></p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What it is</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Release::open</code>, <code>fetch</code></td>
+<td>a release whose <code>SHA256SUMS</code> is signed by the release key <strong>for the version asked for</strong>, and a file of it that matches its digest</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-release/src/release.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-release/<wbr>src/<wbr>release.<wbr>rs:Release</code></a></td>
+</tr>
+<tr>
+<td><code>Installation::apply</code></td>
+<td>stages, keeps the current files in <code>.delonix-previous</code>, renames, runs the caller's check, and puts the files back when it fails</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-release/src/install.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-release/<wbr>src/<wbr>install.<wbr>rs:Installation</code></a></td>
+</tr>
+<tr>
+<td><code>Version</code></td>
+<td>numbers and not text, because it goes into a URL and into a guest's script</td>
+<td><a class="src" href="https://github.com/ngolacloud/delonix/blob/main/crates/adapters/delonix-release/src/version.rs" target="_blank" rel="noopener"><code>crates/<wbr>adapters/<wbr>delonix-release/<wbr>src/<wbr>version.<wbr>rs</code></a></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Talks to.</strong> <code>delonix-model</code> (its error becomes the shared one) and GitHub through the
+host's <code>curl</code>. Used by the CLI and by <code>delonix-machine</code>, so it builds on Linux, macOS and
+Windows and knows nothing of containers.</p>
+<p><strong>Notable external dependencies.</strong> <code>minisign-verify</code> (no platform ships <code>minisign</code>),
+<code>sha2</code>, <code>tempfile</code>.</p>
+<p><strong>Tests.</strong> Inline, against the real signed files of v0.3.0 in <code>tests/data/</code>.</p>
+<p><strong>Gotchas.</strong> An old release is signed too: the version in the signature's trusted
+comment is what stops one from standing in for another.</p>
 <h3 id="delonix-warm"><code>delonix-warm</code> <a class="crate-src" href="https://github.com/ngolacloud/delonix/tree/main/crates/adapters/delonix-warm" target="_blank" rel="noopener">Source</a><a class="hanchor" href="#delonix-warm" aria-label="#">#</a></h3>
 <p><strong>Purpose.</strong> The warm-plane pool behind the persistent servers (crate doc, ADR-0095).
 The measured cold-start cost of a container is the <code>pre_spawn</code> a freshly executed
@@ -4037,6 +4083,7 @@ holder by <code>HostNetwork::publish</code>.</p>
 <li><a href="#delonix-state">delonix-state</a></li>
 <li><a href="#delonix-host">delonix-host</a></li>
 <li><a href="#delonix-pool-helper">delonix-pool-helper</a></li>
+<li><a href="#delonix-release">delonix-release</a></li>
 <li><a href="#delonix-warm">delonix-warm</a></li>
 </ul>
 </li>

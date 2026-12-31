@@ -115,7 +115,18 @@ openssl ecparam -genkey -name prime256v1 -noout -out publisher.key
 - `index.json`, which lists each version with its digest and signature;
 - `publisher.pem`, the public key.
 
-Publish the directory at any `https://` address. The documents have to sit next
+There are two ways to publish.
+
+**In an OCI registry**, public or private, such as the one your images are in:
+
+```bash
+gh auth token | delonix plugin push dist/library-1.0.0.json oci://ghcr.io/acme/plugins --key dist/publisher.pem --token-stdin
+```
+
+The plugin is then `ghcr.io/acme/plugins/library`, with a tag per version. The index is
+`oci://ghcr.io/acme/plugins`, and there is no index file. On ghcr.io a new package is private.
+
+**As files.** Publish the directory at any `https://` address. The documents have to sit next
 to `index.json`, and the address cannot have `?` or `#`. Give users the key by a
 way they already trust: it is what they check everything else against.
 
@@ -170,8 +181,28 @@ delonix plugin index add library https://plugins.library.example/index.json --ke
 delonix plugin install library
 ```
 
-The first line is once per node. It is needed because the engine ships with no
-index and trusts nobody until told to.
+The first line is once per node: it says whom the node trusts. For a registry the
+address is `oci://ghcr.io/acme/plugins`.
+
+A plugin of the `official` index needs only the second line. That index is this
+project's own, in `ghcr.io/ngolacloud/delonix-plugins`, and is used when no other
+index has the name.
+
+### When the plugin is private
+
+`plugin install` uses the login of `delonix image login`, if there is one. If not,
+it offers the GitHub login of `gh`, for that download only. Nothing of it is
+stored. The GitHub login needs the permission to read packages, once:
+
+```bash
+gh auth refresh -h github.com -s read:packages
+```
+
+In a script, where nobody answers:
+
+```bash
+gh auth token | delonix plugin install library --token-stdin
+```
 
 ## 5. A new version
 

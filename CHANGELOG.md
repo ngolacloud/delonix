@@ -11,6 +11,14 @@ file is the categorized summary.
 
 ## [Unreleased]
 
+---
+
+## [0.4.0] - 2026-12-31 — plugins, `system upgrade`, and the faults found testing v0.3.0
+
+A **minor** cut from `develop`. It breaks eleven contracts, each listed below with
+its migration. The prose notes, with what was **not** measured, are in
+[docs/releases/v0.4.0.md](docs/releases/v0.4.0.md).
+
 ### BREAKING
 
 - **A stack applied through the node API has the name in the request** (ADR-0106 D7). Every stack without a
@@ -26,17 +34,45 @@ file is the categorized summary.
   **Migrating:** add `--node-range` (`nodeRanges` in `kind: Network`) to a create
   with `--peer`, a different one on each node. An existing overlay keeps working,
   and `network reload` warns that it has no range.
+- **`run` refuses options it used to drop** (#1759, #1755): a capability, signal, sysctl, device, log driver or
+  DNS server that does not exist, `--cpus` above what the host has, and `--memory` below 6 MiB.
+  **Migrating:** remove the option, or name a value the host has.
+- **`container cp` places directories as Docker does** (#1758). Copying `dir` onto a directory that exists
+  creates `dir` inside it. **Migrating:** write `dir/.` to copy only its contents.
+- **`cluster kube play` refuses a field the engine does not do** (#1779). **Migrating:** remove the field, or set
+  `DELONIX_MANIFEST_LENIENT=1`.
+- **`delete` of a name that does not exist exits 4** for services, snapshots, IP pools, storage pools, network
+  gateways and zones, and system containers (#1795). It exited 0.
+- **`vm stop` and `vm restart` wait for the guest to shut down**, up to 30 s (#1707). **Migrating:** `--time 0` cuts
+  the power at once, as before.
+- **`cluster create` removes its nodes when it fails** (#1768). **Migrating:** `--retain` keeps them.
+- **`apply` of a changed Pod asks for `--replace Pod/<name>`** (#1791). It answered 0 and changed nothing.
+  **Migrating:** pass the flag, or add `Replace` to `spec.safety.allow` of a GitOps source.
+- **`cluster upgrade --to` needs the patch version** (#1787): `1.37.0`, not `1.37`.
+- **`emptyDir` with `medium: Memory` is refused when more than one container mounts it** (#1762). Without
+  `medium`, a shared one is on disk and no longer in memory.
 
 ### Added
 
+- **`delonix vm` works in a `delonix machine` guest on macOS** (#1751), on an Apple M3 or later
+  with macOS 15 or later. The guest gets a `/dev/kvm`, and `machine init` and `system upgrade`
+  install Cloud Hypervisor in it. `machine doctor` says whether this Mac can.
+- **`delonix system upgrade`** (ADR-0119 D1). Takes Delonix to a published release and
+  back (`--rollback`), on Linux, macOS and Windows. It verifies the signature of the
+  release, checks the new version after installing it and takes it back if it does not work. On macOS
+  and Windows it upgrades the client **and** the engine in every running guest: `install.sh` there
+  replaces only the client, and `delonix version` went on answering with the guest's old number.
 - **Plugins: a third party can teach the engine a Kind** (ADR-0159).
   `delonix plugin install <name>` installs a signed document that declares Kinds
   outside `delonix.io`; `stack validate`, `api-resources` and `explain` then know
   them, and a misspelt field is refused. `plugin index add <name> <location>
-  --key <pem>` says whose plugins this node trusts; the engine ships with none.
+  --key <pem>` says whose plugins this node trusts.
   Nothing of a plugin is executed, and `apply`, `plan` and every other command
   that acts refuse a file with such a Kind before touching anything.
   A Kind may have several versions in one plugin; `explain --api-version` chooses.
+  An index can be a private OCI registry: `plugin push` publishes there, and
+  `plugin install` offers the GitHub login of `gh` for the download, without
+  storing it. The `official` index is known without `index add`.
   `docs/plugins.md` shows how to write one, and `examples/plugin/` is one to copy.
 - **`ReloadNetwork` on the node API** (`POST …/networks/{name}:reload`), the
   `delonix network reload` a control plane could not ask for (#1701).
@@ -78,20 +114,6 @@ file is the categorized summary.
   the old process kept running. It is now a replace that names the field (`containers.web.env`), so `apply` asks
   for `--replace Pod/<name>` and a GitOps source for `Replace` in `spec.safety.allow`. A Pod created by an
   earlier version has nothing to compare with: the plan says so, and never asks to recreate it.
-- **A rootless container and a `build` can remove a directory that comes from the image** (#1777). It failed with
-  «I/O error» halfway, so `pip install --upgrade` broke a build. A directory a layer replaces no longer shows the
-  files of the layers below.
-- **Ctrl-C on the command that started the network no longer takes it from every container** (#1780).
-- **`cluster restore` works with etcd 3.6, and a restore that fails leaves the cluster running** (#1786). It
-  stopped etcd first and put nothing back. The snapshot leaves the node's `/tmp` in every case.
-- **`cluster backup` finds the etcd release, and the one of the node's architecture** (#1785).
-- **`cluster upgrade` completes** (#1787): no `--cri-socket`, and the drain uses the node's own name. A downgrade,
-  a jump of more than one minor, and a worker ahead of the control plane are refused before the node changes.
-- **`cluster kubeadm` puts its VMs where this host can reach them** (#1783): libvirt where auto-detection would
-  pick Cloud Hypervisor, or a refusal before anything is created. It used to wait five minutes for an SSH that
-  could not come.
-- **`vm migrate` asks the target before it stops the VM, and starts it again when the migration fails** (#1781).
-  A rootless target no longer refuses the VM for want of a delegated cgroup.
 - **A run option that names nothing is refused** (#1759). A capability, log driver, signal, sysctl, device or DNS
   server that does not exist, a relative `--workdir`, an invalid `--hostname`, an `--env` with no name and a
   `--memory-swap` under `--memory` were dropped, and the container ran with exit 0. **`--cpus` above what the
@@ -143,6 +165,20 @@ file is the categorized summary.
 - **`vm create` refuses a memory, vCPU count, key or restart policy that names nothing** (#1767); it booted a
   different VM. `--rm` with `--restart-policy` is refused, and a network mode picks libvirt or is refused.
   `vm stop` prints no internal errors when it succeeds, and `vm reach` prints an address a VM can use.
+- **A rootless container and a `build` can remove a directory that comes from the image** (#1777). It failed with
+  «I/O error» halfway, so `pip install --upgrade` broke a build. A directory a layer replaces no longer shows the
+  files of the layers below.
+- **Ctrl-C on the command that started the network no longer takes it from every container** (#1780).
+- **`cluster restore` works with etcd 3.6, and a restore that fails leaves the cluster running** (#1786). It
+  stopped etcd first and put nothing back. The snapshot leaves the node's `/tmp` in every case.
+- **`cluster backup` finds the etcd release, and the one of the node's architecture** (#1785).
+- **`cluster upgrade` completes** (#1787): no `--cri-socket`, and the drain uses the node's own name. A downgrade,
+  a jump of more than one minor, and a worker ahead of the control plane are refused before the node changes.
+- **`cluster kubeadm` puts its VMs where this host can reach them** (#1783): libvirt where auto-detection would
+  pick Cloud Hypervisor, or a refusal before anything is created. It used to wait five minutes for an SSH that
+  could not come.
+- **`vm migrate` asks the target before it stops the VM, and starts it again when the migration fails** (#1781).
+  A rootless target no longer refuses the VM for want of a delegated cgroup.
 - **A foreground `run` no longer blocks other names** (#1754). It held the lock on its name until it ended, and
   about one name in 256 then failed after 30 seconds.
 - **`exec` in a paused container is refused** (exit 3) and names `unpause`; it used to hang (#1752).

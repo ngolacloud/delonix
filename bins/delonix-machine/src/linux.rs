@@ -100,10 +100,10 @@ pub fn engine_argv(engine: &str, argv: &[String]) -> Vec<String> {
 ///   guest gets whatever the newest release happens to be, which is NOT
 ///   necessarily this client's version — and a client talking to a different
 ///   engine is how a capability appears to exist on one side and not the other.
-/// * **`--no-vm`.** The guest has no `/dev/kvm` (measured: nested
-///   virtualisation is not available to it), so libvirt and QEMU can never run
-///   there. Installing them costs minutes of `apt` and hundreds of megabytes
-///   for a backend that cannot start.
+/// * **`--no-vm`, in a guest without `/dev/kvm`.** No VM backend can start there,
+///   and installing one is time and disk spent on nothing. The script asks, and not
+///   this client, so that an upgrade gives VMs to a machine created without them.
+///   WSL may have the device, but `delonix vm` was never measured there.
 /// * **`--low-ports`.** The guest is single-tenant and disposable, and its whole
 ///   purpose is to run this engine rootless — the same reasoning that already
 ///   applies the sysctl to the project's own rootless VM image. Without it
@@ -115,10 +115,29 @@ pub fn engine_argv(engine: &str, argv: &[String]) -> Vec<String> {
 ///   CPU governor of a real host anyway.
 pub fn installer_script(version: &str) -> String {
     format!(
-        "set -eu; \
+        "set -eu; vm=--no-vm; \
+         if [ -e /dev/kvm ] && ! grep -qi microsoft /proc/version; then vm=; fi; \
          curl -fsSL -o /tmp/delonix-install.sh \
            https://github.com/ngolacloud/delonix/releases/download/v{version}/install.sh; \
-         bash /tmp/delonix-install.sh --user --no-vm --low-ports --no-performance --version v{version}"
+         bash /tmp/delonix-install.sh --user $vm --low-ports --no-performance --version v{version}"
+    )
+}
+
+/// The shell that takes a guest's engine to `version`, and what outlives a command
+/// with it: the network's control plane and the Docker API unit, which would
+/// otherwise keep serving the version that was replaced.
+///
+/// The installer and not the guest's own `system upgrade`, because it works on a
+/// guest of any version, the ones from before that command included.
+pub fn upgrade_script(engine: &str, version: &str) -> String {
+    format!(
+        "exec 2>&1; export PATH={ENGINE_PATH}; ( {install} ) || exit 1; \
+         {engine} container ps -a -o json >/dev/null || exit 1; \
+         if {engine} net netns status --json | grep -Eq '\"holder_pid\": *[0-9]'; then \
+           systemd-run --user --scope --quiet --collect --property=Delegate=yes -- \
+             {engine} net netns up || exit 1; fi; \
+         systemctl --user try-restart delonix-docker-api.service || true",
+        install = installer_script(version)
     )
 }
 
@@ -160,8 +179,10 @@ mod tests {
             !c.contains(" sh /tmp/delonix-install.sh"),
             "must not be run under dash"
         );
-        // The guest has no /dev/kvm, so the VM backends cannot run there.
-        assert!(c.contains("--no-vm"), "{c}");
+        // Without /dev/kvm the VM backends cannot run there; with it they are
+        // what the guest needs.
+        assert!(c.contains("vm=--no-vm; if [ -e /dev/kvm ]"), "{c}");
+        assert!(c.contains("--user $vm --low-ports"), "{c}");
         // Nobody is there to answer the installer's questions.
         assert!(c.contains("--no-performance"), "{c}");
         assert!(c.contains("--user"), "a guest engine is installed rootless");
@@ -180,5 +201,14 @@ mod tests {
         // Nothing of the user's may be read as an option of `systemd-run`.
         assert_eq!(a[cut + 1], "/bin/dlx");
         assert_eq!(a[cut + 2..], user);
+    }
+
+    #[test]
+    fn upgrading_a_guest_fails_when_the_installer_does_and_moves_what_keeps_running() {
+        let s = upgrade_script("/home/d/.local/bin/delonix", "0.4.0");
+        assert!(s.contains("--version v0.4.0 ) || exit 1"), "{s}");
+        let (install, after) = s.split_once("|| exit 1").unwrap();
+        assert!(install.contains("releases/download/v0.4.0/install.sh"));
+        assert!(after.contains("net netns up") && after.contains("try-restart"));
     }
 }

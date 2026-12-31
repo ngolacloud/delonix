@@ -1,7 +1,7 @@
 # CLI stability promise
 
 > **How this page relates to [VERSIONING.md](../VERSIONING.md).** Delonix is on
-> the `0.x` line (current: 0.3.0). Until `1.0.0`, a **minor** release MAY break a
+> the `0.x` line (current: 0.4.0). Until `1.0.0`, a **minor** release MAY break a
 > CLI, API, JSON or schema contract, and every such break is recorded as
 > `BREAKING` in the [CHANGELOG](../CHANGELOG.md); a **patch** never does. This
 > page lists what the project already treats as stable and tries hard not to
@@ -378,7 +378,7 @@ that would be the second source of truth ADR-0007 abolished. There is a command:
 
 ```bash
 scripts/schema-diff.sh v0.2.0          # from that tag to the current tree
-scripts/schema-diff.sh v0.2.1 v0.3.0   # between two tags
+scripts/schema-diff.sh v0.3.0 v0.4.0   # between two tags
 ```
 
 It compares field by field (name and type), not the raw JSON, and exits **1** when there
@@ -387,7 +387,7 @@ type changed is flagged as a **contract break**, which is what this section
 promises will not happen.
 
 **All Kinds have a generated schema:** `delonix explain <Kind>` answers for every Kind that
-`delonix api-resources` lists (37 Kinds at 0.3.0), with the
+`delonix api-resources` lists (37 Kinds at 0.4.0), with the
 canonical names (`VirtualMachine`, `KubernetesCluster`, `NetworkPolicy`, `Gateway`,
 `Router`, `Bucket`; the old names `Vm`/`Cluster`/`FirewallPolicy`/`Tunnel`/
 `NetworkGateway`/`ObjectStorage` still resolve as an alias). If
@@ -476,7 +476,7 @@ networkDefaults:
   may change shape to accommodate new surfaces.
 * **`provider`** — `ls`/`describe`/`matrix`: what each provider (libvirt,
   cloud-hypervisor, proxmox, linux, opnsense) declares against the capability
-  catalog (ADR-0050; catalog 1.5.0 at 0.3.0), measured on the host. The types are
+  catalog (ADR-0050; catalog 1.5.0 at 0.4.0), measured on the host. The types are
   `compute`, `network`, `storage`, `image` and `gateway`; a `gateway` answers the
   network rows. The capability NAMES (`vm.snapshot.memory`,
   `net.namespace-isolation`, …) and the six states are what a script reads, and
@@ -531,7 +531,7 @@ networkDefaults:
   session, never a daemon); a local HTTP transport, should it come to exist, would be
   loopback-only with a local token, as `serve api` is already local-only and without a
   published contract — do not build automation on it yet.
-* **`plugin`** — `delonix plugin install|ls|rm` and `plugin index add|ls|rm`
+* **`plugin`** — `delonix plugin install|push|ls|rm` and `plugin index add|ls|rm`
   (ADR-0159). New surface, no promise yet, for the commands or for the plugin and
   index formats, which carry a `formatVersion` and refuse any other. It was a
   hidden word that refused `docker plugin`; that one is not implemented.

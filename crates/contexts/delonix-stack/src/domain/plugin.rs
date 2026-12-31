@@ -144,6 +144,25 @@ pub fn foreign_group(api_version: &str) -> Option<&str> {
     (group.contains('.') && !engine).then_some(group)
 }
 
+/// Where an index in an OCI registry is: `oci://<registry>/<path>`, returned
+/// without the scheme. The plugin `x` is the repository `<path>/x`, and each
+/// version is a tag. A tag or a digest in the address is refused, because the
+/// version is what chooses it.
+pub fn oci_index(location: &str) -> Option<&str> {
+    let base = location.strip_prefix("oci://")?;
+    let (host, path) = base.split_once('/')?;
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && p.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+            })
+    };
+    let (name, port) = host.split_once(':').unwrap_or((host, "1"));
+    let port_ok = port.parse::<u16>().is_ok_and(|p| p > 0);
+    (part(name) && port_ok && path.split('/').all(part)).then_some(base)
+}
+
 /// A lowercase DNS label: what a plugin and an index are named with.
 pub fn valid_label(name: &str) -> bool {
     !name.is_empty()
@@ -884,6 +903,30 @@ mod tests {
         let doc =
             json!({ "formatVersion": 1, "plugins": [{ "name": "acme", "versions": [version] }] });
         PluginIndex::parse(doc.to_string().as_bytes())
+    }
+
+    #[test]
+    fn an_oci_index_is_a_registry_and_a_path_and_nothing_more() {
+        assert_eq!(
+            oci_index("oci://ghcr.io/acme/plugins"),
+            Some("ghcr.io/acme/plugins")
+        );
+        assert!(oci_index("oci://127.0.0.1:5000/p").is_some());
+        for bad in [
+            "ghcr.io/acme",
+            "https://ghcr.io/acme",
+            "oci://ghcr.io",
+            "oci://ghcr.io/",
+            "oci://ghcr.io/acme/",
+            "oci://ghcr.io/acme/../x",
+            "oci://ghcr.io/acme/p:1.0.0",
+            "oci://ghcr.io/acme/p@sha256:ab",
+            "oci://user@ghcr.io/acme",
+            "oci://ghcr.io:x/acme",
+            "oci://GHCR.io/acme",
+        ] {
+            assert!(oci_index(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

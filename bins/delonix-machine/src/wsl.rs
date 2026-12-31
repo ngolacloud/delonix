@@ -52,6 +52,34 @@ pub fn forward(name: &str, argv: &[String]) -> Result<i32> {
     Host::new()?.forward(name, argv)
 }
 
+/// Whether this machine is up.
+pub fn is_running(name: &str) -> Result<bool> {
+    Host::new()?.running(name)
+}
+
+/// The engine's path in this guest.
+pub fn engine_of(name: &str) -> Result<String> {
+    Ok(engine_command(&Host::new()?.resolve(name)?.1))
+}
+
+/// Run a script in the guest and return whether it worked and what it printed.
+pub fn guest_script(name: &str, script: &str) -> Result<(bool, String)> {
+    let h = Host::new()?;
+    let (_, cfg) = h.resolve(name)?;
+    let s = Session {
+        user: Some(&cfg.guest_user),
+        dir: None,
+    };
+    h.wsl
+        .capture(&distro(name), s, &words(&["bash", "-lc", script]))
+        .map_err(from_wsl)
+}
+
+/// Nothing more to ask of a client here than that it starts.
+pub fn refuse_client(_exe: &Path) -> Option<String> {
+    None
+}
+
 /// What this host is made of, as values, so a test can give a stand-in for WSL
 /// and a state root of its own.
 struct Host {

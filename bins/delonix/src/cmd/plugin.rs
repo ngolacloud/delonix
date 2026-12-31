@@ -22,6 +22,21 @@ use super::po::{t, tf};
 
 const ENGINE: &str = env!("CARGO_PKG_VERSION");
 
+/// The index this project publishes, known without `plugin index add`
+/// (ADR-0159 D9): a name no index of the operator has is looked up here.
+const BUILT_IN_INDEX: &str = "official";
+const BUILT_IN_INDEX_LOCATION: &str = "oci://ghcr.io/ngolacloud/delonix-plugins";
+const BUILT_IN_INDEX_KEY: &str = "-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1qQ8PDjClj2HU1iFjTAoxcuYMHQu
+WQAL5TdpfSgsvhdn34ouwRsGboNDzbGlQ36jiYVx7d1Uub//9a2RLqstXQ==
+-----END PUBLIC KEY-----
+";
+
+/// What a plugin is in a registry: one layer, the document, with the signature
+/// in an annotation of it.
+const MEDIA_TYPE: &str = "application/vnd.delonix.plugin.v1+json";
+const SIGNATURE_ANNOTATION: &str = "io.delonix.plugin.signature";
+
 #[derive(Subcommand)]
 pub enum PluginCmd {
     /// Install a plugin by name, from an index, or from a local document.
@@ -33,7 +48,7 @@ pub enum PluginCmd {
         /// `<name>`, `<name>@<version>`, or the path of a plugin document.
         plugin: String,
         /// Look the name up in this index only.
-        #[arg(long, value_name = "NAME", add = ArgValueCandidates::new(super::complete::plugin_indexes))]
+        #[arg(long, value_name = "NAME", add = ArgValueCandidates::new(super::complete::plugin_sources))]
         index: Option<String>,
         /// Public key (PEM) that signed a local document; the signature is read from `<path>.sig`.
         #[arg(long, value_name = "PEM", conflicts_with_all = ["index", "allow_unsigned"])]
@@ -41,6 +56,26 @@ pub enum PluginCmd {
         /// Install a local document nobody signed.
         #[arg(long, conflicts_with = "index")]
         allow_unsigned: bool,
+        /// Read a registry token from stdin, for this download only.
+        #[arg(long, conflicts_with_all = ["key", "allow_unsigned"])]
+        token_stdin: bool,
+    },
+    /// Publish a signed plugin document to an OCI registry.
+    ///
+    /// The signature is read from `<document>.sig` and checked before anything is
+    /// sent. The engine never sees the private key. A version already there is
+    /// never replaced by other content.
+    Push {
+        /// The path of the plugin document.
+        document: String,
+        /// Where the index is: `oci://<registry>/<path>`.
+        location: String,
+        /// Public key (PEM) the document was signed with.
+        #[arg(long, value_name = "PEM")]
+        key: PathBuf,
+        /// Read a registry token from stdin, for this upload only.
+        #[arg(long)]
+        token_stdin: bool,
     },
     /// List the installed plugins, the Kinds they add, and any that is refused.
     Ls {
@@ -65,11 +100,11 @@ pub enum PluginCmd {
 pub enum IndexCmd {
     /// Add an index, and the public key every plugin it lists must be signed with.
     ///
-    /// The engine ships with no index: whose plugins to trust is this node's choice.
+    /// Only `official`, the index of this project, is known without it.
     Add {
         /// What to call it here.
         name: String,
-        /// The path or `https://` address of the index file.
+        /// The path or `https://` address of the index file, or `oci://<registry>/<path>`.
         location: String,
         /// Public key (PEM, ECDSA P-256) of whoever publishes the plugins.
         #[arg(long, value_name = "PEM")]
@@ -162,6 +197,12 @@ pub(super) fn installed_names(root: &Path) -> Vec<String> {
 
 pub(super) fn index_names(root: &Path) -> Vec<String> {
     names_in(&indexes_dir(root)).unwrap_or_default()
+}
+
+pub(super) fn source_names(root: &Path) -> Vec<String> {
+    let mut names = index_names(root);
+    names.push(BUILT_IN_INDEX.into());
+    names
 }
 
 fn save<T: Serialize>(path: &Path, record: &T) -> Result<()> {
@@ -462,15 +503,119 @@ fn beside(location: &str, document: &str) -> String {
     }
 }
 
-fn load_index(root: &Path, name: &str) -> Result<(IndexRecord, PluginIndex)> {
+/// An index with what it says it has.
+enum Listing {
+    /// A file: every plugin and version it lists.
+    File(PluginIndex),
+    /// A repository of a registry: the versions of the one plugin asked about.
+    Oci(Vec<String>),
+}
+
+fn index_record(root: &Path, name: &str) -> Result<IndexRecord> {
+    if name == BUILT_IN_INDEX {
+        return Ok(IndexRecord {
+            location: BUILT_IN_INDEX_LOCATION.into(),
+            public_key: BUILT_IN_INDEX_KEY.into(),
+        });
+    }
     let path = record_path(&indexes_dir(root), name)?;
     let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => Error::NotFound(format!("plugin index {name}")),
         _ => e.into(),
     })?;
-    let record: IndexRecord = serde_json::from_slice(&bytes)?;
-    let index = parse_index(&record.location)?;
-    Ok((record, index))
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+/// The registry client of one plugin's repository.
+fn repository(
+    root: &Path,
+    base: &str,
+    plugin: &str,
+    token: Option<&str>,
+) -> Result<delonix_oci::registry::RegistryClient> {
+    let client = delonix_oci::registry::registry_client_at(root, &format!("{base}/{plugin}"))?;
+    Ok(match token {
+        Some(token) => client.with_token(token),
+        None => client,
+    })
+}
+
+/// Whether the index has this plugin, and what of it. A registry that will not
+/// say is an error and not a «no»: going on to the next index would let another
+/// publisher answer for a private name.
+fn listing(
+    root: &Path,
+    record: &IndexRecord,
+    plugin: &str,
+    token: Option<&str>,
+) -> Result<Option<Listing>> {
+    let Some(base) = model::oci_index(&record.location) else {
+        let index = parse_index(&record.location)?;
+        return Ok(index
+            .pick(plugin, None)
+            .is_some()
+            .then_some(Listing::File(index)));
+    };
+    let mut versions = repository(root, base, plugin, token)?.list_tags()?;
+    versions.retain(|v| model::parse_version(v).is_some());
+    versions.sort_by_key(|v| model::parse_version(v));
+    Ok((!versions.is_empty()).then_some(Listing::Oci(versions)))
+}
+
+/// One version of a plugin, as the index has it: the version it is listed as,
+/// and the record that would be kept. `None` when it has no such version.
+fn listed(
+    root: &Path,
+    index: IndexRecord,
+    listing: &Listing,
+    plugin: &str,
+    version: Option<&str>,
+    token: Option<&str>,
+) -> Result<Option<(String, Record)>> {
+    let (listed, document, digest, signature, source) = match listing {
+        Listing::File(file) => {
+            let Some(entry) = file.pick(plugin, version) else {
+                return Ok(None);
+            };
+            let source = beside(&index.location, &entry.document);
+            (
+                entry.version.clone(),
+                fetch(&source)?,
+                entry.digest.clone(),
+                entry.signature.clone(),
+                source,
+            )
+        }
+        Listing::Oci(versions) => {
+            let found = match version {
+                Some(v) => versions.iter().find(|have| *have == v),
+                None => versions.last(),
+            };
+            let (Some(found), Some(base)) = (found, model::oci_index(&index.location)) else {
+                return Ok(None);
+            };
+            let (document, notes) = repository(root, base, plugin, token)?.small_artifact(
+                found,
+                MEDIA_TYPE,
+                model::MAX_BYTES as u64,
+            )?;
+            let digest = format!("sha256:{}", delonix_oci::sha256_hex(&document));
+            let signature = notes.get(SIGNATURE_ANNOTATION).cloned().unwrap_or_default();
+            let source = format!("oci://{base}/{plugin}:{found}");
+            (found.clone(), document, digest, signature, source)
+        }
+    };
+    let record = Record {
+        document: into_text(plugin, document)?,
+        digest,
+        signed: Some(Signed {
+            signature,
+            public_key: index.public_key,
+        }),
+        source,
+        installed_unix: delonix_node::now_unix(),
+    };
+    Ok(Some((listed, record)))
 }
 
 fn parse_index(location: &str) -> Result<PluginIndex> {
@@ -487,30 +632,37 @@ fn into_text(name: &str, bytes: Vec<u8>) -> Result<String> {
 }
 
 /// Resolves a name through the indexes and fetches the document it points at.
-fn from_index(root: &Path, wanted: &str, only: Option<&str>) -> Result<(String, Record)> {
+/// The operator's come first, and the official one only when none of them has
+/// the name.
+fn from_index(
+    root: &Path,
+    wanted: &str,
+    only: Option<&str>,
+    token: Option<&str>,
+) -> Result<(String, Record)> {
     let (name, version) = match wanted.split_once('@') {
         Some((n, v)) => (n, Some(v)),
         None => (wanted, None),
     };
     record_path(&plugins_dir(root), name)?;
-    let indexes = match only {
+    let mut indexes = match only {
         Some(one) => vec![one.to_string()],
         None => names_in(&indexes_dir(root))?,
     };
-    if indexes.is_empty() {
-        return Err(Error::NotFound(tf(
-            "plugin index, so the name '{name}' leads nowhere — add the one of whoever publishes it: `delonix plugin index add <name> <location> --key <public-key.pem>`",
-            &[("name", name)],
-        )));
-    }
+    let look = |index_name: &str| -> Result<Option<(String, IndexRecord, Listing)>> {
+        let record = index_record(root, index_name)?;
+        let found = listing(root, &record, name, token)?;
+        Ok(found.map(|l| (index_name.to_string(), record, l)))
+    };
     let mut found = Vec::new();
     for index_name in &indexes {
-        let (record, index) = load_index(root, index_name)?;
-        if index.pick(name, None).is_some() {
-            found.push((index_name, record, index));
-        }
+        found.extend(look(index_name)?);
     }
-    let (index_name, index_record, index) = match found.len() {
+    if found.is_empty() && only.is_none() {
+        indexes.push(BUILT_IN_INDEX.to_string());
+        found.extend(look(BUILT_IN_INDEX)?);
+    }
+    let (index_name, index, listing) = match found.len() {
         0 => {
             return Err(Error::NotFound(tf(
                 "plugin '{name}' in the index(es) {indexes}",
@@ -526,40 +678,111 @@ fn from_index(root: &Path, wanted: &str, only: Option<&str>) -> Result<(String, 
             )));
         }
     };
-    let Some(entry) = index.pick(name, version) else {
+    let Some((listed, record)) = listed(root, index, &listing, name, version, token)? else {
         return Err(Error::NotFound(tf(
             "version '{version}' of the plugin '{name}' in the index {index}",
             &[
                 ("version", version.unwrap_or_default()),
                 ("name", name),
-                ("index", index_name),
+                ("index", &index_name),
             ],
         )));
-    };
-    let source = beside(&index_record.location, &entry.document);
-    let record = Record {
-        document: into_text(name, fetch(&source)?)?,
-        digest: entry.digest.clone(),
-        signed: Some(Signed {
-            signature: entry.signature.clone(),
-            public_key: index_record.public_key,
-        }),
-        source,
-        installed_unix: delonix_node::now_unix(),
     };
     // The document's own version is the signed one: an index that lists an old
     // document under a new number must not be believed.
     let doc = check(name, &record, &[])?;
-    if doc.version != entry.version {
+    if doc.version != listed {
         return Err(refused(
             name,
             &tf(
                 "the index lists it as version {listed}, and the document is version {version}",
-                &[("listed", &entry.version), ("version", &doc.version)],
+                &[("listed", &listed), ("version", &doc.version)],
             ),
         ));
     }
     Ok((name.to_string(), record))
+}
+
+/// A token from stdin, never from the command line, where `ps` would show it.
+fn token_from_stdin() -> Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::io::stdin().take(64 * 1024).read_to_string(&mut text)?;
+    let token = text.trim();
+    if token.is_empty() {
+        return Err(Error::Invalid(t("stdin has no token").into()));
+    }
+    Ok(token.to_string())
+}
+
+/// The GitHub login of `gh`, when this machine has one and the operator agrees
+/// to use it for this download. Asked only at a terminal.
+fn offer_gh_login() -> Option<String> {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return None;
+    }
+    let token = gh_token()?;
+    eprint!(
+        "{} ",
+        t("The registry does not show it without a login. Use your GitHub login (gh) for this download? [y/N]")
+    );
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).ok()?;
+    matches!(
+        answer.trim().to_lowercase().as_str(),
+        "y" | "yes" | "s" | "sim"
+    )
+    .then_some(token)
+}
+
+fn gh_token() -> Option<String> {
+    let out = std::process::Command::new("gh")
+        .args(["auth", "token", "--hostname", "github.com"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    let token = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (!token.is_empty()).then_some(token)
+}
+
+/// The registry's «it does not exist, or it is private»: the one failure a login
+/// may solve.
+fn needs_login(e: &Error) -> bool {
+    e.number() == 4402
+}
+
+/// [`from_index`], asking for a login when that is what is missing.
+fn from_index_or_login(
+    root: &Path,
+    plugin: &str,
+    index: Option<&str>,
+    token: Option<&str>,
+) -> Result<(String, Record)> {
+    let first = from_index(root, plugin, index, token);
+    let Err(e) = &first else { return first };
+    if !needs_login(e) {
+        return first;
+    }
+    let second = match token {
+        Some(_) => first,
+        None => match offer_gh_login() {
+            Some(token) => from_index(root, plugin, index, Some(&token)),
+            None => first,
+        },
+    };
+    second.inspect_err(|e| {
+        if !needs_login(e) {
+            return;
+        }
+        output::info(&tf(
+            "if it is private, give a login that can read it: `gh auth token | delonix plugin install {plugin} --token-stdin`. The GitHub login needs the permission to read packages: `gh auth refresh -h github.com -s read:packages`",
+            &[("plugin", plugin)],
+        ));
+    })
 }
 
 /// Reads a local document, with its signature or with the word that there is none.
@@ -629,6 +852,7 @@ fn install(
     index: Option<&str>,
     key: Option<&Path>,
     allow_unsigned: bool,
+    token: Option<&str>,
 ) -> Result<()> {
     let local = plugin.contains('/') || plugin.ends_with(".json");
     if !local && (key.is_some() || allow_unsigned) {
@@ -639,7 +863,7 @@ fn install(
     let (name, record) = if local {
         from_file(plugin, key, allow_unsigned)?
     } else {
-        from_index(root, plugin, index)?
+        from_index_or_login(root, plugin, index, token)?
     };
     let _lock = lock(root)?;
     let (good, bad) = load_all(root)?;
@@ -676,6 +900,56 @@ fn install(
             ],
         )
     );
+    Ok(())
+}
+
+/// Publishes a signed document as `<location>/<name>:<version>`.
+fn push(root: &Path, path: &str, location: &str, key: &Path, token: Option<&str>) -> Result<()> {
+    let Some(base) = model::oci_index(location) else {
+        return Err(Error::Invalid(tf(
+            "'{location}': a plugin is published to oci://<registry>/<path>, with no tag",
+            &[("location", location)],
+        )));
+    };
+    let (name, record) = from_file(path, Some(key), false)?;
+    let bytes = record.document.as_bytes();
+    let doc = PluginDocument::parse(bytes).map_err(|why| refused(&name, &why))?;
+    let Some(signed) = &record.signed else {
+        return Err(Error::Invalid(t("the document is not signed").into()));
+    };
+    if !delonix_oci::verify_blob(&signed.public_key, bytes, &signed.signature)? {
+        return Err(refused(
+            &name,
+            t("its signature does not verify with the trusted key"),
+        ));
+    }
+    let mut repo = repository(root, base, &name, token)?;
+    let target = format!("oci://{base}/{name}:{}", doc.version);
+    match repo.small_artifact(&doc.version, MEDIA_TYPE, model::MAX_BYTES as u64) {
+        Ok((there, _)) if there == bytes => {
+            println!(
+                "{}",
+                tf("{target} is already there", &[("target", &target)])
+            );
+            return Ok(());
+        }
+        Ok(_) => {
+            return Err(Error::Conflict(tf(
+                "{target} is there with other content — raise `version` in the document",
+                &[("target", &target)],
+            )))
+        }
+        // A repository that is new, or that this login may write and not read:
+        // the upload is what answers.
+        Err(e) if e.is_not_found() => {}
+        Err(e) => return Err(e.into()),
+    }
+    let notes = std::collections::BTreeMap::from([(
+        SIGNATURE_ANNOTATION.to_string(),
+        signed.signature.trim().to_string(),
+    )]);
+    repo.push_signature(&doc.version, MEDIA_TYPE, bytes, &notes)?;
+    println!("{}", tf("{target} published", &[("target", &target)]));
     Ok(())
 }
 
@@ -782,6 +1056,11 @@ fn index(root: &Path, action: IndexCmd) -> Result<()> {
             key,
         } => {
             let path = record_path(&dir, &name)?;
+            if name == BUILT_IN_INDEX {
+                return Err(Error::Conflict(
+                    t("the index 'official' is this project's own, and is always there").into(),
+                ));
+            }
             let public_key = super::util::read_verify_key("--key", &key)?;
             let print = delonix_oci::public_key_fingerprint(&public_key)?;
             let location = if location.starts_with("https://") {
@@ -792,9 +1071,11 @@ fn index(root: &Path, action: IndexCmd) -> Result<()> {
                     ));
                 }
                 location
+            } else if model::oci_index(&location).is_some() {
+                location
             } else if location.contains("://") {
                 return Err(Error::Invalid(tf(
-                    "'{location}': an index is a local path or an https:// address",
+                    "'{location}': an index is a local path, an https:// address, or oci://<registry>/<path>",
                     &[("location", &location)],
                 )));
             } else {
@@ -808,7 +1089,12 @@ fn index(root: &Path, action: IndexCmd) -> Result<()> {
                     .display()
                     .to_string()
             };
-            let listed = parse_index(&location)?.plugins.len();
+            // A registry is asked about one plugin at a time: it has no list to
+            // read here, and a private one would refuse before anyone needs it.
+            let listed = match model::oci_index(&location) {
+                Some(_) => None,
+                None => Some(parse_index(&location)?.plugins.len()),
+            };
             let _lock = lock(root)?;
             if path.exists() {
                 return Err(Error::Conflict(tf(
@@ -825,18 +1111,26 @@ fn index(root: &Path, action: IndexCmd) -> Result<()> {
             )?;
             println!(
                 "{}",
-                tf(
-                    "index '{name}' added: {n} plugin(s), trusted key {key}",
-                    &[("name", &name), ("n", &listed.to_string()), ("key", &print)],
-                )
+                match listed {
+                    Some(n) => tf(
+                        "index '{name}' added: {n} plugin(s), trusted key {key}",
+                        &[("name", &name), ("n", &n.to_string()), ("key", &print)],
+                    ),
+                    None => tf(
+                        "index '{name}' added: trusted key {key}",
+                        &[("name", &name), ("key", &print)],
+                    ),
+                }
             );
             Ok(())
         }
         IndexCmd::Ls { output } => {
             let mut rows = Vec::new();
-            for name in names_in(&dir)? {
-                let bytes = std::fs::read(dir.join(format!("{name}.json")))?;
-                let record: IndexRecord = serde_json::from_slice(&bytes)?;
+            for name in names_in(&dir)?
+                .into_iter()
+                .chain([BUILT_IN_INDEX.to_string()])
+            {
+                let record = index_record(root, &name)?;
                 rows.push(IndexRow {
                     name,
                     key: delonix_oci::public_key_fingerprint(&record.public_key)?,
@@ -874,13 +1168,27 @@ pub fn run(action: PluginCmd) -> Result<()> {
             index,
             key,
             allow_unsigned,
-        } => install(
-            &root,
-            &plugin,
-            index.as_deref(),
-            key.as_deref(),
-            allow_unsigned,
-        ),
+            token_stdin,
+        } => {
+            let token = token_stdin.then(token_from_stdin).transpose()?;
+            install(
+                &root,
+                &plugin,
+                index.as_deref(),
+                key.as_deref(),
+                allow_unsigned,
+                token.as_deref(),
+            )
+        }
+        PluginCmd::Push {
+            document,
+            location,
+            key,
+            token_stdin,
+        } => {
+            let token = token_stdin.then(token_from_stdin).transpose()?;
+            push(&root, &document, &location, &key, token.as_deref())
+        }
         PluginCmd::Ls { output } => ls(&root, output),
         PluginCmd::Rm { name } => {
             let path = record_path(&plugins_dir(&root), &name)?;

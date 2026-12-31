@@ -1209,6 +1209,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
     delonix_linux[&quot;delonix-linux&quot;]
     delonix_oci[&quot;delonix-oci&quot;]
     delonix_pool_helper[&quot;delonix-pool-helper&quot;]
+    delonix_release[&quot;delonix-release&quot;]
     delonix_scanner[&quot;delonix-scanner&quot;]
     delonix_sdn[&quot;delonix-sdn&quot;]
     delonix_state[&quot;delonix-state&quot;]
@@ -1269,6 +1270,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   delonix_bin --&gt; delonix_provider_proxmox
   delonix_bin --&gt; delonix_provider_truenas
   delonix_bin --&gt; delonix_provider_zfs
+  delonix_bin --&gt; delonix_release
   delonix_bin --&gt; delonix_scanner
   delonix_bin --&gt; delonix_sdn
   delonix_bin --&gt; delonix_security
@@ -1317,6 +1319,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   delonix_machine --&gt; delonix_model
   delonix_machine --&gt; delonix_provider_vz
   delonix_machine --&gt; delonix_provider_wsl
+  delonix_machine --&gt; delonix_release
   delonix_mcp --&gt; delonix_compute
   delonix_mcp --&gt; delonix_host
   delonix_mcp --&gt; delonix_mgmt
@@ -1394,6 +1397,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   delonix_provider_proxmox --&gt; delonix_networking
   delonix_provider_truenas --&gt; delonix_model
   delonix_provider_zfs --&gt; delonix_storage
+  delonix_release --&gt; delonix_model
   delonix_scanner --&gt; delonix_model
   delonix_scanner --&gt; delonix_oci
   delonix_sdn --&gt; delonix_compute
@@ -1463,6 +1467,7 @@ responder «será que A depende de B», e lê as figuras por-camada acima para p
   class delonix_provider_vz external
   class delonix_provider_wsl external
   class delonix_provider_zfs external
+  class delonix_release block
   class delonix_scanner block
   class delonix_sdn block
   class delonix_security block

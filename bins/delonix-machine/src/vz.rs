@@ -79,6 +79,33 @@ pub fn no_console_log(name: &str) -> Error {
     ))
 }
 
+// -------------------------------------------------------------------- upgrade
+
+/// Whether this machine is up.
+pub fn is_running(name: &str) -> Result<bool> {
+    let (_, paths, _) = resolve(name)?;
+    Ok(live_pid(&paths).is_some())
+}
+
+/// The engine's path in this guest.
+pub fn engine_of(name: &str) -> Result<String> {
+    Ok(engine_command(&resolve(name)?.2))
+}
+
+/// Run a script in the guest and return whether it worked and what it printed.
+pub fn guest_script(name: &str, script: &str) -> Result<(bool, String)> {
+    let (_, paths, cfg) = resolve(name)?;
+    let ip = guest::address(&cfg)?
+        .ok_or_else(|| Error::Unavailable(format!("machine {name:?} has no address yet")))?;
+    guest::capture_in_guest(&paths, &cfg, &ip, &["bash", "-lc", script])
+}
+
+/// What stops a downloaded client from being used on this host, if anything.
+pub fn refuse_client(exe: &Path) -> Option<String> {
+    (!has_entitlement(exe))
+        .then(|| "the downloaded client is not signed with the virtualization entitlement".into())
+}
+
 // ----------------------------------------------------------------- resolution
 
 /// The state root, the machine's paths and its config, all at once.
@@ -183,6 +210,17 @@ fn cmd_doctor() -> Result<i32> {
             "0 (no hypervisor)".into()
         },
     );
+
+    // Not counted as missing: containers and clusters do not need it.
+    let (mark, vms) = if delonix_provider_vz::nested_virtualization() {
+        ("ok  ", "`delonix vm` works in a machine")
+    } else {
+        (
+            "no  ",
+            "`delonix vm` needs an Apple M3 or later and macOS 15 or later",
+        )
+    };
+    println!("  {mark}  {:<22} {vms}", "VMs in the guest");
 
     let exe = std::env::current_exe()?;
     let ent = has_entitlement(&exe);
@@ -572,6 +610,9 @@ fn install_engine_in_guest(paths: &Paths, cfg: &Config, ip: &str) -> Result<Stri
              `delonix machine ssh` to look; the guest itself is up."
         )));
     }
+    // The installer may have added the account to `kvm`. The shared connection was
+    // opened before that, and every command through it would still lack the group.
+    guest::drop_control_socket(paths);
     let engine = resolve_engine_path(paths, cfg, ip)?;
     let (ok, ver) = guest::capture_in_guest(paths, cfg, ip, &[&engine, "--version"])?;
     if !ok {

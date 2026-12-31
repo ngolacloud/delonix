@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 delonix-model = { workspace = true }
+delonix-release = { workspace = true }
 delonix-provider-vz = { workspace = true }
 delonix-provider-wsl = { workspace = true }
 clap = { workspace = true, features = ["derive"] }

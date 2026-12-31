@@ -36,6 +36,7 @@ members = [
     "crates/adapters/delonix-host",
     "crates/adapters/delonix-pool-helper",
     "crates/adapters/delonix-warm",
+    "crates/adapters/delonix-release",
     "crates/assembly/delonix-engine",
     "crates/adapters/delonix-telemetry",
     "bins/delonix-mcp-bin",
@@ -48,7 +49,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/ngolacloud/delonix"
@@ -95,6 +96,7 @@ delonix-node = { path = "crates/contexts/delonix-node" }
 delonix-host = { path = "crates/adapters/delonix-host" }
 delonix-pool-helper = { path = "crates/adapters/delonix-pool-helper" }
 delonix-warm = { path = "crates/adapters/delonix-warm" }
+delonix-release = { path = "crates/adapters/delonix-release" }
 delonix-engine = { path = "crates/assembly/delonix-engine" }
 
 serde = { version = "1", features = ["derive"] }
@@ -106,6 +108,9 @@ seccompiler = "0.4"
 landlock = "0.4"
 clap = { version = "4", features = ["derive"] }
 sha2 = "0.10"
+# The signature of a release (ADR-0119 D1), checked in-process: no platform ships
+# `minisign`. By its author, with no dependency of its own.
+minisign-verify = "0.2"
 tar = "0.4"
 flate2 = "1"
 # Tipos OCI canónicos (image/distribution) — evita structs hand-rolled do schema.

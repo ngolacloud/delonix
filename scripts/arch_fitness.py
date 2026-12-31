@@ -121,6 +121,7 @@ LAYERS = {
     "delonix-security": CONTEXT,  # → delonix-security (P2)
     "delonix-host": ADAPTER,  # the host adapter: the delonix-node split's process/fs mechanism (R2)
     "delonix-pool-helper": ADAPTER,  # the storage pool helper protocol, lifted out of the storage context (R2c)
+    "delonix-release": ADAPTER,  # ADR-0119 D1: fetch, prove and swap a published release, on the three platforms
     "delonix-warm": ADAPTER,  # the warm-plane runner pool (ADR-0095): OS process/socket orchestration, no engine knowledge
 
     "delonix-linux": ADAPTER,
@@ -313,9 +314,17 @@ RAW_CURRENT_EXE_ALLOWED = {
         "no delonix dependency"
     ),
     "crates/adapters/delonix-vm/src/lib.rs": "a test re-running its own test binary",
+    "bins/delonix-machine/src/upgrade.rs": (
+        "read once, before the swap it is about to make; the client runs on macOS and "
+        "Windows and cannot link delonix-node"
+    ),
     "bins/delonix-machine/src/vz.rs": (
         "the macOS machine binary checks its own code-signing entitlement; there is "
         "no `(deleted)` marker on that kernel"
+    ),
+    "bins/delonix-machine/src/plugin_login.rs": (
+        "the same macOS and Windows binary, running itself again within one command; "
+        "it has no dependency on delonix-node, and no `(deleted)` marker there either"
     ),
 }
 
@@ -589,7 +598,7 @@ CLI_DESTINATION = {
     # `secret`, so it extracts to the same context as `secret`.
     "config_kind": "delonix-security",
     # delonix-node (the context half of the R2 split)
-    "boot": "delonix-node", "prune": "delonix-node", "system": "delonix-node", "migrate": "delonix-node",
+    "boot": "delonix-node", "prune": "delonix-node", "system": "delonix-node", "upgrade": "delonix-node", "migrate": "delonix-node",
     # delonix-cli (presentation; `serve` becomes the mode dispatcher, R5)
     "output": "delonix-cli", "po": "delonix-cli", "man": "delonix-cli", "manual": "delonix-cli",
     "manual_entries": "delonix-cli", "complete": "delonix-cli", "dash": "delonix-cli",

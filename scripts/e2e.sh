@@ -9327,9 +9327,10 @@ rm -rf "$PLG" && cp -r "$REPO/bins/delonix/src/cmd/plugin/fixtures" "$PLG"
 printf 'apiVersion: acme.example/v1\nkind: Widget\nmetadata: { name: w }\nspec: { size: small }\n' > "$PLG/w.yaml"
 printf 'apiVersion: acme.example/v1\nkind: Widget\nmetadata: { name: w }\nspec: { size: small, siez: 1 }\n' > "$PLG/typo.yaml"
 printf 'apiVersion: networking.delonix.io/v1beta1\nkind: Network\nmetadata: { name: e2eplugnet }\nspec: {}\n---\n' | cat - "$PLG/w.yaml" > "$PLG/mixed.yaml"
-plugin_missing() { "$BIN" stack validate -f "$PLG/w.yaml" 2>&1 | grep -F 'no installed plugin provides `acme.example`' >/dev/null; }
+# Não em pipe: o validate sai com erro, como deve, e com `pipefail` isso chumbava o check.
+plugin_missing() { grep -qF 'no installed plugin provides `acme.example`' <<<"$("$BIN" stack validate -f "$PLG/w.yaml" 2>&1)"; }
 check "sem o plugin, o validate diz que falta um para o grupo" ok plugin_missing
-check "plugin install sem índice nenhum é um «não existe»" 4 "$BIN" plugin install acme
+check "um índice que não existe é um «não existe»" 4 "$BIN" plugin install acme --index nenhum
 check "plugin index add" ok "$BIN" plugin index add acme "$PLG/index-a.json" --key "$PLG/a.pub"
 check "plugin index ls mostra a chave" ok bash -c "'$BIN' plugin index ls -o json | grep -F '\"key\"' >/dev/null"
 check "plugin install recusa um plugin de outra versão do motor" ok bash -c "'$BIN' plugin install future 2>&1 | grep -F 'needs an engine' >/dev/null"
@@ -9376,6 +9377,28 @@ check "explain mostra a versão pedida" ok bash -c "'$BIN' explain Bookshelf | g
 sed -i 's/"minItems": 1/"minItems": 2, "maxItems": 1/' "$AUT/plugin.json"
 check "um esquema que nada satisfaz é recusado ao autor" ok bash -c "'$BIN' plugin install '$AUT/plugin.json' --allow-unsigned 2>&1 | grep -F 'accepts nothing' >/dev/null"
 "$BIN" plugin rm library >/dev/null 2>&1; "$BIN" plugin index rm library >/dev/null 2>&1
+# Um índice num registo PRIVADO: publicar, ser recusado sem login, e instalar com
+# um token que não fica gravado em lado nenhum.
+PRT="$OUT/plugin-registry-port"; rm -f "$PRT"
+python3 "$REPO/scripts/e2e_private_registry.py" "$PRT" segredo-e2e & PRP=$!
+for _ in $(seq 50); do [ -s "$PRT" ] && break; sleep 0.1; done
+PRL="oci://127.0.0.1:$(cat "$PRT")/plugins"
+cp "$AUT/dist/library-1.0.0.json" "$AUT/priv.json"
+openssl dgst -sha256 -sign "$AUT/k" "$AUT/priv.json" | openssl base64 -A > "$AUT/priv.json.sig"
+priv() { printf segredo-e2e | "$BIN" "$@" --token-stdin; }
+check "plugin push publica com um token" ok priv plugin push "$AUT/priv.json" "$PRL" --key "$AUT/dist/publisher.pem"
+check "e a segunda vez não faz nada" ok priv plugin push "$AUT/priv.json" "$PRL" --key "$AUT/dist/publisher.pem"
+sed 's/Where it stands/Where/' "$AUT/priv.json" > "$AUT/other.json"
+openssl dgst -sha256 -sign "$AUT/k" "$AUT/other.json" | openssl base64 -A > "$AUT/other.json.sig"
+check "a mesma versão com outro conteúdo é um conflito" 5 priv plugin push "$AUT/other.json" "$PRL" --key "$AUT/dist/publisher.pem"
+check "um índice num registo não se lê ao acrescentar" ok "$BIN" plugin index add priv "$PRL" --key "$AUT/dist/publisher.pem"
+check "sem login, o plugin privado é um «não existe ou é privado»" 4 "$BIN" plugin install library
+check "com o token instala-se pelo nome" ok priv plugin install library
+check "o token não ficou no estado" fail grep -rF segredo-e2e "$DELONIX_ROOT"
+check "o manifesto do guia é válido com ele" ok "$BIN" stack validate -f "$AUT/shelf.yaml"
+check "o índice oficial não se apaga nem se substitui" 5 "$BIN" plugin index add official "$PRL" --key "$AUT/dist/publisher.pem"
+kill "$PRP" 2>/dev/null; wait "$PRP" 2>/dev/null
+"$BIN" plugin rm library >/dev/null 2>&1; "$BIN" plugin index rm priv >/dev/null 2>&1
 
 section "cancelamento: um terminal em modo raw não é nosso para deixar partido"
 ########################################
@@ -10701,6 +10724,19 @@ check "system support-bundle: a known env value is gone with redaction and there
     echo 'the KEY did not survive — the diagnosis was thrown away with the value'; exit 1; }
   '$BIN' rm -f \"\$n\" >/dev/null 2>&1
   true"
+
+# --- system upgrade: what it refuses, and a --check that changes nothing ------
+# The upgrade itself needs a published release and replaces the binary under test,
+# so it is not run here. A COPY of it is what these touch.
+mkdir -p "$L3/upg"; cp "$BIN" "$L3/upg/delonix"
+check "system upgrade: --rollback with nothing to go back to is a 4" 4 "$L3/upg/delonix" system upgrade --rollback --yes
+check "system upgrade: files that are not signed are refused, and the binary stays" ok bash -c "
+  d='$L3/upg/rel'; mkdir -p \"\$d\"
+  before=\$(sha256sum '$L3/upg/delonix')
+  echo 'x  delonix-x86_64-linux' > \"\$d/SHA256SUMS\"; echo nothing > \"\$d/SHA256SUMS.minisig\"
+  out=\$('$L3/upg/delonix' system upgrade --from-dir \"\$d\" --yes 2>&1) && { echo 'accepted'; exit 1; }
+  grep -q 'DX-1905' <<<\"\$out\" || { echo \"\$out\"; exit 1; }
+  [ \"\$before\" = \"\$(sha256sum '$L3/upg/delonix')\" ]"
 
 # --- network node init/key: the overlay node key ------------------------------
 # Idempotent, the private half at 0600, and the public key printed is the one

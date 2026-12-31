@@ -2,7 +2,7 @@
 
 Engine for **daemonless, rootless-first, kernel-native containers and microVMs, in Rust**.
 **Public** repository (`ngolacloud/delonix`, Apache-2.0) — see
-[README.rst](README.rst) for the architecture of the 44 crates.
+[README.rst](README.rst) for the architecture of the 45 crates.
 
 > **First contact:** a session reads [`.ai/INVARIANTS.md`](.ai/INVARIANTS.md) —
 > the minimal invariants before editing, with pointers. **This file is the
@@ -107,7 +107,7 @@ Engine for **daemonless, rootless-first, kernel-native containers and microVMs, 
 - [Volume reads in the node API, and ADR-0059's F6 deferred (ADR-0042 step E, slice E3, 2026-10-03)](#volume-reads-in-the-node-api-and-adr-0059s-f6-deferred-adr-0042-step-e-slice-e3-2026-10-03)
 - [Storage pools: ADR-0067's P0 (`kind: StoragePool`, driver `dir`, 2026-10-03)](#storage-pools-adr-0067s-p0-kind-storagepool-driver-dir-2026-10-03)
 - [Golden rule: the engine compiles and answers on its own](#golden-rule-the-engine-compiles-and-answers-on-its-own)
-- [Architecture (44 crates in the `crates/` workspace)](#architecture-44-crates-in-the-crates-workspace)
+- [Architecture (45 crates in the `crates/` workspace)](#architecture-45-crates-in-the-crates-workspace)
 - [History](#history)
 - [VMfile, `vm build` and `--network` (v0.44.0/v0.45.0)](#vmfile-vm-build-and---network-v0440v0450)
 - [cgroup delegation: `cpu` fatal, `cpuset`/`io` optional (v0.44.0)](#cgroup-delegation-cpu-fatal-cpusetio-optional-v0440)
@@ -655,7 +655,7 @@ tolerance stops being permanent. Today there are ten, and each one says its phas
 ```
 crates/foundation/   delonix-model, delonix-net-rules
 crates/contexts/     delonix-stack, delonix-compute, delonix-networking, delonix-storage, delonix-node, delonix-security
-crates/adapters/     delonix-linux, delonix-sdn, delonix-oci, delonix-scanner, delonix-state, delonix-volume, delonix-vm, delonix-telemetry, delonix-pool-helper, delonix-warm
+crates/adapters/     delonix-linux, delonix-sdn, delonix-oci, delonix-scanner, delonix-state, delonix-volume, delonix-vm, delonix-telemetry, delonix-pool-helper, delonix-warm, delonix-release
 crates/providers/    delonix-proxmox, delonix-truenas, delonix-opnsense, delonix-powerdns
 crates/interfaces/   delonix-cri, delonix-mgmt, delonix-mcp
 bins/                delonix-bin, delonix-mcp-bin, delonix-mgmt-bin
@@ -8977,7 +8977,7 @@ before any commit:
    SDN. Deciding WHEN and FOR WHOM to publish ports in a multi-tenant fleet is not the
    engine's job.
 
-## Architecture (44 crates in the `crates/` workspace)
+## Architecture (45 crates in the `crates/` workspace)
 
 | Crate | Responsibility |
 |---|---|
@@ -9021,6 +9021,7 @@ before any commit:
 | `delonix-security` | the node's security decisions: the policy (`policy.json`), the **single** admission point — container **and** VM —, the `SecurityEvent`, the explainable score and secret redaction. Pure: three dependencies, no sensors, no daemon and **no notion of tenant** (guard-rail #2, enforced by test) — see ADR-0026 |
 | `delonix-host` | the host adapter (ADR-0040 R2, the split of `delonix-node`): the process-and-file mechanism that the engine servers and the adapters share — atomic write, advisory `flock`, the dispatch contract between `delonix` and the sibling servers and the local socket's peer cred. It is an adapter that the other adapters and providers can depend on directly (A1) |
 | `delonix-pool-helper` | the protocol of the PRIVILEGED storage helper (ADR-0067 D3; pulled out of the Storage context into an adapter of its own, ADR-0040 R2c): the pool operations that need root (everything LVM does, mounting a ZFS dataset) cross through it to `delonix-storage-helper` |
+| `delonix-release` | a published release (ADR-0119 D1): finds it, checks the signature of the release key **and that it was made for the version asked for**, swaps the installed files by rename and puts them back when the new version does not work. Linked by `delonix` and by the macOS/Windows client, so what may be installed is decided in one place |
 | `delonix-warm` | the **warm plane** pool (ADR-0095): keeps pre-loaded *runners* (`delonix __poolrunner`) — binary in memory, stores open, image resolved — that eliminate the cold-start `pre_spawn` on the paths with a live process (CRI/API) or *opt-in*. Serve-one-then-exit (the supervisor's `fork()` always runs single-threaded); it only orchestrates processes and a line protocol over `UnixStream` — it does not know images or the engine |
 | `delonix-cri-bin` | the `delonix-cri` executable: `delonix serve cri` does `exec` of it, assembles the `Engine` (ADR-0040) and serves the CRI `runtime.v1` to the `kubelet`. It composes the `delonix-cri` interface with the `delonix-host` adapters and the `delonix-telemetry` observability |
 

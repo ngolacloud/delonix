@@ -89,6 +89,31 @@ exiting. Run `--force` if you do not want to wait.
 
 More than one guest is fine; `--name` selects it and `default` is implied.
 
+## Upgrading
+
+```bash
+delonix system upgrade --check     # what would change, changing nothing
+delonix system upgrade
+delonix system upgrade --rollback  # back to the version it replaced
+```
+
+An installation here is two things, the client on the Mac and the engine in each guest,
+and `delonix version` is answered by the guest. This command takes both to the same
+version; running `install.sh` again replaces only the client.
+
+- Every **running** guest is upgraded. `--machine NAME` limits it to some, and
+  `--client-only` to none. A stopped one is left as it is and named: start it and run the
+  command again.
+- Containers keep running. The guest's Docker API restarts, which drops its clients for a
+  moment.
+- The version is checked after it is installed. One that does not work is taken back, in
+  the client and in the guest. A guest that failed does not undo the others: run the
+  command again and only what is left is done.
+- It upgrades the `delonix` you ran, wherever it is. It asks for your password when that
+  is `/usr/local/bin`.
+- A guest already running is held by the old client until `machine stop` and
+  `machine start`.
+
 ## Ports, directories, amd64 and Docker clients
 
 **Ports.** What a container publishes with `-p` answers on this Mac's `localhost`, ports
@@ -121,6 +146,24 @@ restart, serves the engine's Docker API on a socket; `machine status` prints the
 v0.2.1 in the guest. `docker compose up` (5.8.1) fails: the API does not serve networks yet.
 
 `delonix machine set` also changes `--cpus` and `--memory`. It applies on the next start.
+
+**VMs.** On an M3 or later with macOS 15 or later, `delonix vm` works in the guest, with
+Cloud Hypervisor. `machine doctor` says whether this Mac can. A VM takes its memory from the
+guest, and 2 GiB of that stay reserved for the guest itself, so give the machine enough:
+
+```bash
+delonix machine set --memory 8G    # applies on the next start
+delonix vm create v1 --disk debian-13-genericcloud-arm64.qcow2 --ssh-key @key.pub --wait
+```
+
+A machine created before this has no `/dev/kvm` until it is stopped and started with the new
+client, and no Cloud Hypervisor until the installer runs in it again:
+
+```bash
+delonix machine stop && delonix machine start
+delonix machine ssh
+curl -fsSL https://github.com/ngolacloud/delonix/releases/latest/download/install.sh | bash -s -- --user --low-ports --no-performance
+```
 
 ## The entitlement, and why signing matters
 
@@ -283,5 +326,6 @@ Named rather than implied, because an untested claim is worth nothing:
 - **Networking parity.** A container in the guest is reached through published
   ports on `localhost`. There is no host↔guest dataplane giving a
   container a routable address on the Mac's own LAN.
-- **Nested virtualisation.** `delonix vm …` inside the guest is not supported:
-  the guest has no `/dev/kvm`.
+- **VMs on an M1, an M2, or macOS 14 and older.** `delonix vm …` needs a
+  `/dev/kvm` in the guest, and Virtualization.framework gives one from an M3 and
+  macOS 15 on. `delonix machine doctor` says which case this Mac is.

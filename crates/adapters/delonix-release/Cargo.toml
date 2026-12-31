@@ -1,0 +1,20 @@
+[package]
+name = "delonix-release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# What `delonix system upgrade` does on every platform (ADR-0119 D1): fetch a
+# published release, prove who signed it, and replace the installed files with a
+# way back. Both `bins/delonix` (Linux) and `bins/delonix-machine` (macOS and
+# Windows) link it, so it builds on the three and knows nothing of containers.
+
+[dependencies]
+delonix-model = { workspace = true }
+minisign-verify = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

@@ -23248,14 +23248,14 @@ msgstr "Os índices onde se procura o nome de um plugin"
 msgid "Add an index, and the public key every plugin it lists must be signed with"
 msgstr "Acrescenta um índice, e a chave pública com que todos os plugins que lista têm de estar assinados"
 
-msgid "Add an index, and the public key every plugin it lists must be signed with.\n\nThe engine ships with no index: whose plugins to trust is this node's choice."
-msgstr "Acrescenta um índice, e a chave pública com que todos os plugins que lista têm de estar assinados.\n\nO motor não traz nenhum índice: em que plugins confiar é uma escolha deste nó."
+msgid "Add an index, and the public key every plugin it lists must be signed with.\n\nOnly `official`, the index of this project, is known without it."
+msgstr "Acrescenta um índice, e a chave pública com que todos os plugins que lista têm de estar assinados.\n\nSó o `official`, o índice deste projecto, é conhecido sem isto."
 
 msgid "What to call it here"
 msgstr "O nome que tem aqui"
 
-msgid "The path or `https://` address of the index file"
-msgstr "O caminho ou endereço `https://` do ficheiro do índice"
+msgid "The path or `https://` address of the index file, or `oci://<registry>/<path>`"
+msgstr "O caminho ou endereço `https://` do ficheiro do índice, ou `oci://<registo>/<caminho>`"
 
 msgid "Public key (PEM, ECDSA P-256) of whoever publishes the plugins"
 msgstr "Chave pública (PEM, ECDSA P-256) de quem publica os plugins"
@@ -23326,9 +23326,6 @@ msgstr "o índice de plugins em {location} não se pode usar: {why}"
 msgid "the document is not UTF-8 text"
 msgstr "o documento não é texto UTF-8"
 
-msgid "plugin index, so the name '{name}' leads nowhere — add the one of whoever publishes it: `delonix plugin index add <name> <location> --key <public-key.pem>`"
-msgstr "índice de plugins, por isso o nome '{name}' não leva a lado nenhum — acrescenta o de quem o publica: `delonix plugin index add <nome> <localização> --key <chave-pública.pem>`"
-
 msgid "plugin '{name}' in the index(es) {indexes}"
 msgstr "plugin '{name}' no(s) índice(s) {indexes}"
 
@@ -23374,8 +23371,8 @@ msgstr "plugin '{name}' removido"
 msgid "the address of an index has no `?` or `#`"
 msgstr "o endereço de um índice não tem `?` nem `#`"
 
-msgid "'{location}': an index is a local path or an https:// address"
-msgstr "'{location}': um índice é um caminho local ou um endereço https://"
+msgid "'{location}': an index is a local path, an https:// address, or oci://<registry>/<path>"
+msgstr "'{location}': um índice é um caminho local, um endereço https://, ou oci://<registo>/<caminho>"
 
 msgid "the plugin index '{name}' exists — `delonix plugin index rm {name}` first, to change its address or key"
 msgstr "o índice de plugins '{name}' existe — `delonix plugin index rm {name}` primeiro, para mudar o endereço ou a chave"
@@ -23455,53 +23452,188 @@ msgstr "as imagens de VM oficiais são só {image}, e este host é {host} — in
 msgid "Keep the nodes when the create fails, to look into them. By default a failed create removes what it made"
 msgstr "Mantém os nós quando a criação falha, para os poderes examinar. Por omissão, uma criação falhada remove o que fez"
 
-msgid "[{host}] no etcd release for the architecture '{arch}'"
-msgstr "[{host}] não há versão do etcd para a arquitetura '{arch}'"
+msgid "Read a registry token from stdin, for this download only"
+msgstr "Lê um token do registo do stdin, só para esta transferência"
 
-msgid "the restore of '{name}' failed, and its etcd was left on the data it had: {e}"
-msgstr "o restauro de '{name}' falhou, e o etcd ficou com os dados que tinha: {e}"
+msgid "Read a registry token from stdin, for this upload only"
+msgstr "Lê um token do registo do stdin, só para este envio"
 
-msgid "etcd on '{name}' did not report healthy within 180s of the restore, so its previous data was put back"
-msgstr "o etcd em '{name}' não reportou saudável em 180s depois do restauro, por isso os dados anteriores foram repostos"
+msgid "Publish a signed plugin document to an OCI registry"
+msgstr "Publica um documento de plugin assinado num registo OCI"
 
-msgid "etcd on '{name}' did not report healthy within 180s of the restore, and putting its previous data back failed: {e} — on the node, the data is in {old} and the manifest in {manifest}"
-msgstr "o etcd em '{name}' não reportou saudável em 180s depois do restauro, e repor os dados anteriores falhou: {e} — no nó, os dados estão em {old} e o manifesto em {manifest}"
+msgid "Publish a signed plugin document to an OCI registry.\n\nThe signature is read from `<document>.sig` and checked before anything is sent. The engine never sees the private key. A version already there is never replaced by other content."
+msgstr "Publica um documento de plugin assinado num registo OCI.\n\nA assinatura é lida de `<documento>.sig` e verificada antes de se enviar seja o que for. O motor nunca vê a chave privada. Uma versão que já lá está nunca é trocada por outro conteúdo."
 
-msgid "the node runs Kubernetes {from}: {to} is a downgrade, which kubeadm does not support"
-msgstr "o nó corre o Kubernetes {from}: {to} é uma descida de versão, que o kubeadm não suporta"
+msgid "The path of the plugin document"
+msgstr "O caminho do documento do plugin"
 
-msgid "the node runs Kubernetes {from}: kubeadm upgrades one minor version at a time, so go through {next} before {to}"
-msgstr "o nó corre o Kubernetes {from}: o kubeadm sobe uma versão menor de cada vez, por isso passa por {next} antes de {to}"
+msgid "Where the index is: `oci://<registry>/<path>`"
+msgstr "Onde está o índice: `oci://<registo>/<caminho>`"
 
-msgid "[{label}] the kubelet identifies itself as '{who}', which is not a node"
-msgstr "[{label}] o kubelet identifica-se como '{who}', que não é um nó"
+msgid "Public key (PEM) the document was signed with"
+msgstr "Chave pública (PEM) com que o documento foi assinado"
 
-msgid "--to '{v}': name the patch too, as in 1.32.1 — it chooses the packages"
-msgstr "--to '{v}': indica também o patch, como em 1.32.1 — é ele que escolhe os pacotes"
+msgid "stdin has no token"
+msgstr "o stdin não tem nenhum token"
 
-msgid "[{label}] could not read the version of its kubelet from '{text}'"
-msgstr "[{label}] não foi possível ler a versão do kubelet em '{text}'"
+msgid "The registry does not show it without a login. Use your GitHub login (gh) for this download? [y/N]"
+msgstr "O registo não o mostra sem login. Usar o teu login do GitHub (gh) nesta transferência? [s/N]"
 
-msgid "the control-plane leader runs Kubernetes {running}: upgrade it to {version} first, with the same command and no node"
-msgstr "o control-plane líder corre o Kubernetes {running}: atualiza-o primeiro para {version}, com o mesmo comando e sem nó"
+msgid "if it is private, give a login that can read it: `gh auth token | delonix plugin install {plugin} --token-stdin`. The GitHub login needs the permission to read packages: `gh auth refresh -h github.com -s read:packages`"
+msgstr "se for privado, dá um login que o possa ler: `gh auth token | delonix plugin install {plugin} --token-stdin`. O login do GitHub precisa da permissão de ler pacotes: `gh auth refresh -h github.com -s read:packages`"
 
-msgid "using libvirt for the nodes: a Cloud Hypervisor VM is on the engine's own network, which this host cannot reach over SSH"
-msgstr "a usar o libvirt para os nós: uma VM do Cloud Hypervisor está na rede própria do motor, a que este host não chega por SSH"
+msgid "'{location}': a plugin is published to oci://<registry>/<path>, with no tag"
+msgstr "'{location}': um plugin publica-se em oci://<registo>/<caminho>, sem tag"
 
-msgid "the VMs of a cluster have to be reachable from this host over SSH, and with '{backend}' they would not be. Install libvirt, give your user its system connection (the `libvirt` group; `virsh -c qemu:///system uri` must answer), and run `delonix vm default-backend --set libvirt` if another one is set. Nothing was created"
-msgstr "as VMs de um cluster têm de ser alcançáveis deste host por SSH, e com '{backend}' não seriam. Instala o libvirt, dá ao teu utilizador a ligação de sistema (o grupo `libvirt`; `virsh -c qemu:///system uri` tem de responder) e corre `delonix vm default-backend --set libvirt` se houver outro definido. Nada foi criado"
+msgid "the document is not signed"
+msgstr "o documento não está assinado"
 
-msgid "{e}\n'{name}' was not migrated and runs here again"
-msgstr "{e}\n'{name}' não foi migrada e volta a correr aqui"
+msgid "{target} is already there"
+msgstr "{target} já lá está"
 
-msgid "{e}\n'{name}' was not migrated and is STOPPED here: starting it again failed: {start}"
-msgstr "{e}\n'{name}' não foi migrada e está PARADA aqui: voltar a arrancá-la falhou: {start}"
+msgid "{target} is there with other content — raise `version` in the document"
+msgstr "{target} já lá está com outro conteúdo — sobe `version` no documento"
 
-msgid "[{host}] has no network '{network}' — create it there first, or choose another with --network"
-msgstr "[{host}] não tem a rede '{network}' — cria-a lá primeiro, ou escolhe outra com --network"
+msgid "{target} published"
+msgstr "{target} publicado"
 
-msgid "[{host}] stops the processes of {user} when their last session ends, the VM included: run `loginctl enable-linger {user}` there"
-msgstr "[{host}] termina os processos de {user} quando a última sessão acaba, incluindo a VM: corre lá `loginctl enable-linger {user}`"
+msgid "the index 'official' is this project's own, and is always there"
+msgstr "o índice 'official' é o deste projecto, e está sempre lá"
+
+msgid "index '{name}' added: trusted key {key}"
+msgstr "índice '{name}' acrescentado: chave de confiança {key}"
+
+msgid "a private one, in a script: the token is used once and not stored"
+msgstr "um privado, num script: o token serve uma vez e não fica guardado"
+
+msgid "publish a document signed in acme-1.0.0.json.sig, with the GitHub login"
+msgstr "publica um documento assinado em acme-1.0.0.json.sig, com o login do GitHub"
+
+msgid "or a path in an OCI registry"
+msgstr "ou um caminho num registo OCI"
+
+msgid "Upgrade this Delonix to a published release, or go back to the previous one"
+msgstr "Actualiza este Delonix para uma release publicada, ou volta à versão anterior"
+
+msgid "Upgrade this Delonix to a published release, or go back to the previous one.\n\nReplaces the `delonix` you are running and the servers installed beside it. The release has to carry the signature of the Delonix key. The new version is then checked on this node, and taken back if it does not work. Containers keep running.\n\nIt changes no package and no host setting; `delonix system doctor` says what the host lacks. On macOS and Windows the same command upgrades the client and the engine inside its guests."
+msgstr "Actualiza este Delonix para uma release publicada, ou volta à versão anterior.\n\nSubstitui o `delonix` que estás a correr e os servidores instalados ao lado. A release tem de trazer a assinatura da chave do Delonix. A versão nova é depois verificada neste nó, e retirada se não funcionar. Os containers continuam a correr.\n\nNão muda pacotes nem definições do host; o `delonix system doctor` diz o que falta ao host. Em macOS e Windows o mesmo comando actualiza o cliente e o motor dentro das VMs."
+
+msgid "The release to install (e.g. `v0.4.0`), older ones included. Default: the newest"
+msgstr "A release a instalar (ex.: `v0.4.0`), incluindo mais antigas. Por omissão: a mais recente"
+
+msgid "Take the release from a directory with its files, for a host with no internet: the binaries, `SHA256SUMS` and `SHA256SUMS.minisig`"
+msgstr "Lê a release de uma pasta com os ficheiros dela, para um host sem internet: os binários, `SHA256SUMS` e `SHA256SUMS.minisig`"
+
+msgid "Say what would change and stop"
+msgstr "Diz o que mudaria e pára"
+
+msgid "Go back to the version the last upgrade replaced"
+msgstr "Volta à versão que a última actualização substituiu"
+
+msgid "Also restart the `delonix-cri` service, which a Kubernetes node depends on"
+msgstr "Reinicia também o serviço `delonix-cri`, de que um nó Kubernetes depende"
+
+msgid "Do not ask for confirmation"
+msgstr "Não pede confirmação"
+
+msgid "release {v} has no {name} for this machine ({arch})"
+msgstr "a release {v} não tem {name} para esta máquina ({arch})"
+
+msgid "previous version kept in {dir}"
+msgstr "versão anterior guardada em {dir}"
+
+msgid "delonix {current} is newer than the newest release, {newest}. Nothing to do; --to installs an older one"
+msgstr "o delonix {current} é mais novo do que a release mais recente, {newest}. Nada a fazer; --to instala uma mais antiga"
+
+msgid "delonix {v} is already installed in {dir}"
+msgstr "o delonix {v} já está instalado em {dir}"
+
+msgid "there is no terminal to confirm at: pass --yes to upgrade"
+msgstr "não há terminal onde confirmar: usa --yes para actualizar"
+
+msgid "Nothing was changed."
+msgstr "Nada foi alterado."
+
+msgid "fetching {asset}"
+msgstr "a obter {asset}"
+
+msgid "delonix {v} is installed and works"
+msgstr "o delonix {v} está instalado e funciona"
+
+msgid "delonix {from} -> {to} in {dir}"
+msgstr "delonix {from} -> {to} em {dir}"
+
+msgid "  replaces: {names}"
+msgstr "  substitui: {names}"
+
+msgid "  running containers keep running, each on the version that started it until it restarts"
+msgstr "  os containers a correr continuam, cada um na versão que o arrancou até reiniciar"
+
+msgid "  asks for sudo to write there"
+msgstr "  pede sudo para escrever lá"
+
+msgid "  this is an OLDER version: it may not read what the newer one wrote"
+msgstr "  esta versão é MAIS ANTIGA: pode não ler o que a mais nova escreveu"
+
+msgid "  the delonix-cri service keeps the old version until you restart it (--restart-cri does)"
+msgstr "  o serviço delonix-cri fica na versão antiga até o reiniciares (--restart-cri fá-lo)"
+
+msgid "{exe} does not start: {why}"
+msgstr "{exe} não arranca: {why}"
+
+msgid "it cannot list the {what}"
+msgstr "não consegue listar: {what}"
+
+msgid "it sees {n} {what} where there were {b}"
+msgstr "vê {n} {what} onde havia {b}"
+
+msgid "`delonix system doctor --strict` passed before and fails now"
+msgstr "o `delonix system doctor --strict` passava antes e agora falha"
+
+msgid "it says it is {got} and not {target}"
+msgstr "diz que é {got} e não {target}"
+
+msgid "warning: the network control plane still runs the old version; run `delonix net netns up`"
+msgstr "aviso: o plano de controlo da rede ainda corre a versão antiga; corre `delonix net netns up`"
+
+msgid "warning: could not restart delonix-cri; run `sudo systemctl restart delonix-cri`"
+msgstr "aviso: não foi possível reiniciar o delonix-cri; corre `sudo systemctl restart delonix-cri`"
+
+msgid "still on the old version until you restart it: pid {pid}, {cmd}"
+msgstr "ainda na versão antiga até o reiniciares: pid {pid}, {cmd}"
+
+msgid "what the newest release would change here, changing nothing"
+msgstr "o que a release mais recente mudaria aqui, sem mudar nada"
+
+msgid "upgrade, after asking; containers keep running"
+msgstr "actualiza, depois de perguntar; os containers continuam a correr"
+
+msgid "a given release, in a script"
+msgstr "uma release concreta, num script"
+
+msgid "go back to the version the last upgrade replaced"
+msgstr "volta à versão que a última actualização substituiu"
+
+msgid "a host with no internet: the release's files, verified the same way"
+msgstr "um host sem internet: os ficheiros da release, verificados da mesma forma"
+
+msgid "a release that cannot be proved to be ours"
+msgstr "uma release que não se consegue provar ser nossa"
+
+msgid "`delonix system upgrade` found that `SHA256SUMS` is not signed by the Delonix release key, that the signature belongs to another version than the one asked for, or that a file does not match its signed SHA-256. The installed version was not touched."
+msgstr "O `delonix system upgrade` descobriu que o `SHA256SUMS` não está assinado pela chave de release do Delonix, que a assinatura é de outra versão que não a pedida, ou que um ficheiro não corresponde ao seu SHA-256 assinado. A versão instalada não foi tocada."
+
+msgid "Run it again in case the transfer was cut. If it repeats, do not install those files and report it at https://github.com/ngolacloud/delonix/security."
+msgstr "Corre de novo, para o caso de a transferência ter sido cortada. Se se repetir, não instales esses ficheiros e reporta em https://github.com/ngolacloud/delonix/security."
+
+msgid "the upgrade was undone"
+msgstr "a actualização foi desfeita"
+
+msgid "The new version was put in place and then did not start, could not read this node's records, or could not be put in place completely. The files of the previous version were restored. The message says what failed."
+msgstr "A versão nova foi posta no lugar e depois não arrancou, não conseguiu ler os registos deste nó, ou não pôde ser posta no lugar por completo. Os ficheiros da versão anterior foram repostos. A mensagem diz o que falhou."
+
+msgid "Read the cause in the message; the node is on the version it had. If the message says the restore failed too, copy the files of `.delonix-previous`, beside the installed `delonix`, over the installed ones."
+msgstr "Lê a causa na mensagem; o nó está na versão que tinha. Se a mensagem disser que a reposição também falhou, copia os ficheiros de `.delonix-previous`, ao lado do `delonix` instalado, por cima dos instalados."
 
 msgid "cluster '{name}' is being created right now — wait for it, or stop that command"
 msgstr "o cluster '{name}' está a ser criado agora — espera por ele, ou pára esse comando"
@@ -23562,3 +23694,51 @@ msgstr "--ssh-key não é uma chave pública: dá `ssh-ed25519 AAAA…`, ou `@fi
 
 msgid "--rm and --restart-policy exclude each other: one removes the VM when it stops, the other brings it back"
 msgstr "--rm e --restart-policy excluem-se: um remove a VM quando ela pára, o outro volta a arrancá-la"
+
+msgid "[{host}] no etcd release for the architecture '{arch}'"
+msgstr "[{host}] não há versão do etcd para a arquitetura '{arch}'"
+
+msgid "the restore of '{name}' failed, and its etcd was left on the data it had: {e}"
+msgstr "o restauro de '{name}' falhou, e o etcd ficou com os dados que tinha: {e}"
+
+msgid "etcd on '{name}' did not report healthy within 180s of the restore, so its previous data was put back"
+msgstr "o etcd em '{name}' não reportou saudável em 180s depois do restauro, por isso os dados anteriores foram repostos"
+
+msgid "etcd on '{name}' did not report healthy within 180s of the restore, and putting its previous data back failed: {e} — on the node, the data is in {old} and the manifest in {manifest}"
+msgstr "o etcd em '{name}' não reportou saudável em 180s depois do restauro, e repor os dados anteriores falhou: {e} — no nó, os dados estão em {old} e o manifesto em {manifest}"
+
+msgid "the node runs Kubernetes {from}: {to} is a downgrade, which kubeadm does not support"
+msgstr "o nó corre o Kubernetes {from}: {to} é uma descida de versão, que o kubeadm não suporta"
+
+msgid "the node runs Kubernetes {from}: kubeadm upgrades one minor version at a time, so go through {next} before {to}"
+msgstr "o nó corre o Kubernetes {from}: o kubeadm sobe uma versão menor de cada vez, por isso passa por {next} antes de {to}"
+
+msgid "[{label}] the kubelet identifies itself as '{who}', which is not a node"
+msgstr "[{label}] o kubelet identifica-se como '{who}', que não é um nó"
+
+msgid "--to '{v}': name the patch too, as in 1.32.1 — it chooses the packages"
+msgstr "--to '{v}': indica também o patch, como em 1.32.1 — é ele que escolhe os pacotes"
+
+msgid "[{label}] could not read the version of its kubelet from '{text}'"
+msgstr "[{label}] não foi possível ler a versão do kubelet em '{text}'"
+
+msgid "the control-plane leader runs Kubernetes {running}: upgrade it to {version} first, with the same command and no node"
+msgstr "o control-plane líder corre o Kubernetes {running}: atualiza-o primeiro para {version}, com o mesmo comando e sem nó"
+
+msgid "using libvirt for the nodes: a Cloud Hypervisor VM is on the engine's own network, which this host cannot reach over SSH"
+msgstr "a usar o libvirt para os nós: uma VM do Cloud Hypervisor está na rede própria do motor, a que este host não chega por SSH"
+
+msgid "the VMs of a cluster have to be reachable from this host over SSH, and with '{backend}' they would not be. Install libvirt, give your user its system connection (the `libvirt` group; `virsh -c qemu:///system uri` must answer), and run `delonix vm default-backend --set libvirt` if another one is set. Nothing was created"
+msgstr "as VMs de um cluster têm de ser alcançáveis deste host por SSH, e com '{backend}' não seriam. Instala o libvirt, dá ao teu utilizador a ligação de sistema (o grupo `libvirt`; `virsh -c qemu:///system uri` tem de responder) e corre `delonix vm default-backend --set libvirt` se houver outro definido. Nada foi criado"
+
+msgid "{e}\n'{name}' was not migrated and runs here again"
+msgstr "{e}\n'{name}' não foi migrada e volta a correr aqui"
+
+msgid "{e}\n'{name}' was not migrated and is STOPPED here: starting it again failed: {start}"
+msgstr "{e}\n'{name}' não foi migrada e está PARADA aqui: voltar a arrancá-la falhou: {start}"
+
+msgid "[{host}] has no network '{network}' — create it there first, or choose another with --network"
+msgstr "[{host}] não tem a rede '{network}' — cria-a lá primeiro, ou escolhe outra com --network"
+
+msgid "[{host}] stops the processes of {user} when their last session ends, the VM included: run `loginctl enable-linger {user}` there"
+msgstr "[{host}] termina os processos de {user} quando a última sessão acaba, incluindo a VM: corre lá `loginctl enable-linger {user}`"

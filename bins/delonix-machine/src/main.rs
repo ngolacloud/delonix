@@ -30,6 +30,8 @@ mod linux;
 // The files and shares of a guest this client holds itself; WSL holds its own.
 #[cfg_attr(windows, allow(dead_code))]
 mod machine;
+mod plugin_login;
+mod upgrade;
 
 // One module per hypervisor, each with the same two doors: `dispatch` for
 // `delonix machine …` and `forward` for everything else (ADR-0148).
@@ -305,7 +307,11 @@ fn machine_not_running(name: &str) -> Error {
 fn run() -> Result<i32> {
     match Cli::parse().cmd {
         Top::Machine { action } => host::dispatch(action),
-        Top::Forward(argv) => host::forward(DEFAULT_NAME, &argv),
+        Top::Forward(argv) if upgrade::is_ours(&argv) => upgrade::run(&argv),
+        Top::Forward(argv) => {
+            let code = host::forward(DEFAULT_NAME, &argv)?;
+            Ok(plugin_login::retry(&argv, code))
+        }
     }
 }
 
