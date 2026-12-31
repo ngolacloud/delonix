@@ -73,6 +73,11 @@ file is the categorized summary.
 
 ### Fixed
 
+- **A changed Pod is planned** (#1791). An edit to a member's `command`, `env`, `resources` or volumes, or to
+  any other field of the spec, planned «unchanged», `apply` answered 0 and a GitOps source said «in sync» while
+  the old process kept running. It is now a replace that names the field (`containers.web.env`), so `apply` asks
+  for `--replace Pod/<name>` and a GitOps source for `Replace` in `spec.safety.allow`. A Pod created by an
+  earlier version has nothing to compare with: the plan says so, and never asks to recreate it.
 - **A rootless container and a `build` can remove a directory that comes from the image** (#1777). It failed with
   «I/O error» halfway, so `pip install --upgrade` broke a build. A directory a layer replaces no longer shows the
   files of the layers below.
