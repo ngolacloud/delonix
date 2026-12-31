@@ -10101,7 +10101,57 @@ check "um exec que cria e apaga um ficheiro" ok "$BIN" container exec "dc-$PFX" 
 check "container diff: mostra o A e o D" ok bash -c "
   out=\$('$BIN' container diff 'dc-$PFX') || exit 1
   grep -q \"A /novo-$PFX.txt\" <<<\"\$out\" || { echo 'não mostrou o A do ficheiro criado'; exit 1; }
+  grep -q '^C /etc\$' <<<\"\$out\" || { echo 'the /etc of the image is not C (#1788)'; exit 1; }
   grep -q 'D /etc/motd' <<<\"\$out\" || { echo 'não mostrou o D do ficheiro apagado'; exit 1; }"
+
+# --- #1778: an init that closes its console for an instant keeps it ----------
+check "console: it survives an init that closes it, and the log goes on (#1778)" ok bash -c "
+  '$BIN' container run -d --privileged --net none --name 'con-$PFX' '$IMG' sh -c 'echo one; exec 0</dev/null 1>/dev/null 2>/dev/null; sleep 1; echo two >/dev/console; exec sleep 100' >/dev/null || exit 1
+  for i in \$(seq 40); do '$BIN' container logs 'con-$PFX' | grep -q two && break; sleep 0.25; done
+  '$BIN' container logs 'con-$PFX' | grep -q two || { echo 'the log stopped at the first close'; exit 1; }
+  '$BIN' container exec 'con-$PFX' sh -c 'echo x >/dev/console'"
+e2e_rm "con-$PFX"
+
+# --- #1779: kube play refuses what it does not do, and leaves nothing behind --
+printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: kp-%s}\nspec:\n  hostNetwork: true\n  containers:\n  - {name: c, image: "%s", command: [sleep, "200"]}\n' "$PFX" "$IMG" >"$OUT/kp-host.yaml"
+printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: kp-%s}\nspec:\n  containers:\n  - {name: c, image: "%s", command: [sleep, "200"], env: [{name: A, valueFrom: {configMapKeyRef: {name: x, key: y}}}]}\n' "$PFX" "$IMG" >"$OUT/kp-ref.yaml"
+check "kube play: a field the engine does not do refuses the file (#1779)" ok bash -c "
+  out=\$('$BIN' cluster kube play - <'$OUT/kp-host.yaml' 2>&1) && { echo 'it played'; exit 1; }
+  grep -q hostNetwork <<<\"\$out\""
+check "kube play: a play that fails leaves no pod network (#1779)" ok bash -c "
+  '$BIN' cluster kube play '$OUT/kp-ref.yaml' && { echo 'it played'; exit 1; }
+  ! '$BIN' network ipam ls | grep 'kp-$PFX'"
+
+# --- #1793/#1794/#1795/#1801 -------------------------------------------------
+check "container export: a second name of a file is a link, not a copy (#1793)" ok bash -c "
+  '$BIN' container exec 'dc-$PFX' sh -c 'dd if=/dev/zero of=/a bs=1M count=8 2>/dev/null; ln /a /b' || exit 1
+  '$BIN' container export 'dc-$PFX' -o '$OUT/hl-$PFX.tar' 2>/dev/null || exit 1
+  tar tvf '$OUT/hl-$PFX.tar' | grep -c 'link to' >'$OUT/hl-$PFX.n'; rm -f '$OUT/hl-$PFX.tar'
+  [ \"\$(cat '$OUT/hl-$PFX.n')\" -gt 0 ]"
+check "volume export: files of a subordinate id, owners kept through import (#1794)" ok bash -c "
+  '$BIN' volume create 'vx-$PFX' >/dev/null && '$BIN' volume create 'vy-$PFX' >/dev/null || exit 1
+  '$BIN' container run --rm --net none -v 'vx-$PFX:/d' '$IMG' sh -c 'echo s >/d/f; chown 999 /d/f; chmod 600 /d/f' || exit 1
+  '$BIN' volume export 'vx-$PFX' -o '$OUT/vx-$PFX.tar' && '$BIN' volume import 'vy-$PFX' '$OUT/vx-$PFX.tar' || exit 1
+  [ \"\$('$BIN' container run --rm --net none -v 'vy-$PFX:/d' '$IMG' stat -c %u /d/f)\" = 999 ]"
+"$BIN" volume rm "vx-$PFX" >/dev/null 2>&1; "$BIN" volume rm "vy-$PFX" >/dev/null 2>&1; rm -f "$OUT/vx-$PFX.tar" "$OUT/hl-$PFX.n"
+check "rm -f of a running --rm container answers 0 (#1801)" ok bash -c "
+  '$BIN' container run -d --rm --net none --name 'rmf-$PFX' '$IMG' sleep 90 >/dev/null && '$BIN' container rm -f 'rmf-$PFX'"
+check "delete of a service that does not exist answers 4 (#1795)" 4 "$BIN" delete services "nosuch-$PFX"
+
+# --- #1763: a pod that shares its PID namespace ------------------------------
+printf 'apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: {name: sp-%s}\nspec:\n  restartPolicy: Always\n  shareProcessNamespace: true\n  containers:\n  - {name: a, image: "%s", command: [sleep, "900"]}\n  - {name: b, image: "%s", command: [sleep, "901"]}\n' "$PFX" "$IMG" "$IMG" >"$OUT/sp.yaml"
+check "pod: a killed pod that shares its PID namespace comes back whole (#1763)" ok bash -c "
+  '$BIN' pod create -f '$OUT/sp.yaml' >/dev/null && '$BIN' pod kill 'sp-$PFX' >/dev/null || exit 1
+  for i in \$(seq 60); do
+    sleep 1; '$BIN' container exec 'sp-$PFX-a' ps 2>/dev/null | grep -q 'sleep 901' && exit 0
+  done
+  '$BIN' pod ls; exit 1"
+check "pod ls: a paused pod says so (#1763)" ok bash -c "
+  '$BIN' pod pause 'sp-$PFX' >/dev/null || exit 1
+  '$BIN' pod ls | grep 'sp-$PFX' | grep -q Paused; r=\$?; '$BIN' pod unpause 'sp-$PFX' >/dev/null; exit \$r"
+"$BIN" pod rm "sp-$PFX" --force >/dev/null 2>&1
+sed 's/^  containers:/  containers: []/;/^  - /d' "$OUT/sp.yaml" >"$OUT/sp-empty.yaml"
+check "manifest validate: a pod with no containers is refused (#1763)" fail "$BIN" manifest validate -f "$OUT/sp-empty.yaml"
 
 # --- `container cp`: os dois sentidos, byte a byte ---------------------------
 check "container cp: host -> container" ok bash -c "

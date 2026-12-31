@@ -743,7 +743,7 @@ SEE ALSO:
 <h2 id='host'><code>egress host</code></h2>
 <p class='intro'>Allow a network&#x27;s egress to a HOSTNAME (and <code>*.hostname</code>). Repeatable.</p>
 <p class='intro'>Learnt live from DNS answers — the FQDN allowlist nft/CIDR can&#x27;t express.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net egress host &lt;NETWORK&gt; &lt;HOSTNAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix net egress host [OPTIONS] &lt;NETWORK&gt; &lt;HOSTNAME&gt;
 
 Arguments:
   &lt;NETWORK&gt;
@@ -753,6 +753,9 @@ Arguments:
           e.g. `github.com` (matches `github.com` and `*.github.com`)
 
 Options:
+      --rm
+          Take the hostname off the list instead of adding it
+
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 

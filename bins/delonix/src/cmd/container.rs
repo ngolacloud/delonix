@@ -4402,6 +4402,7 @@ fn with_host_workload_publishing<R>(
     let remove = |c: &Container, pid: Option<i32>| {
         let _ = destroy_container(images, store, c, pid, true);
     };
+    let pod_infra = |c: &Container| super::pod::await_infra(store, c);
     let state_root = super::util::state_root();
     f(&runtime::workload::HostWorkload {
         store,
@@ -4418,6 +4419,7 @@ fn with_host_workload_publishing<R>(
         on_supervised: &on_supervised,
         discard: &discard,
         remove: &remove,
+        pod_infra: &pod_infra,
     })
 }
 
@@ -4919,6 +4921,10 @@ pub(crate) fn cmd_run(images: &ImageStore, store: &Store, mut opts: RunOpts) -> 
     let mut mounts = resolved.mounts;
     let apparmor_profile = resolved.apparmor_profile;
     let mut c = delonix_compute::run::build_record(&opts_copy, resolved.record)?;
+    c.image_id = images.resolve(&c.image).ok().map(|i| i.id);
+    if !c.secret_files {
+        warn_file_only_keys(&c.secrets);
+    }
     // Docker/Podman `--volumes-from`: copy every mount of each named container
     // into this one. The source's mounts are already RESOLVED (host paths,
     // volume roots), so they transplant directly — no re-resolution. `:ro`
@@ -6125,7 +6131,7 @@ fn cmd_ps(
 
 /// Apply `f` to each ID, continuing with the rest if one fails (docker
 /// semantics: `rm a b c` removes what it can and returns the first error at the end).
-fn for_each_id(ids: &[String], mut f: impl FnMut(&str) -> Result<()>) -> Result<()> {
+pub(crate) fn for_each_id(ids: &[String], mut f: impl FnMut(&str) -> Result<()>) -> Result<()> {
     // Same reasoning as the i18n note below: exiting here bypasses `main.rs`, so
     // the exit-code classification has to be applied here too or a batched
     // command would answer 1 where the same command with ONE id answers 4.
@@ -8342,12 +8348,18 @@ pub(crate) fn cmd_freeze(store: &Store, id: &str, frozen: bool) -> Result<()> {
 /// upperdir doesn't exist. Porting without this would be porting the bug.
 fn cmd_commit(images: &ImageStore, store: &Store, id: &str, tag: &str) -> Result<()> {
     let c = find(store, id)?;
-    let base = images.resolve(&c.image).map_err(|_| {
-        Error::Invalid(format!(
-            "the container's base image '{}' no longer exists",
-            c.image
-        ))
-    })?;
+    // By id first: the tag may be gone, or name a newer image by now (#1796).
+    let base = c
+        .image_id
+        .as_deref()
+        .and_then(|id| images.resolve(id).ok())
+        .map_or_else(|| images.resolve(&c.image), Ok)
+        .map_err(|_| {
+            Error::Invalid(format!(
+                "the container's base image '{}' no longer exists",
+                c.image
+            ))
+        })?;
     let img = if runtime::is_rootless() {
         // `container_fs_root` resolves the three layouts AND, for an overlay
         // container, insists it be running: packing a stopped one would read an
@@ -9095,7 +9107,15 @@ fn cmd_diff(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
             &[("name", &c.name)],
         )));
     }
+    // The image's layers, topmost first. Without the list (a mount made as root)
+    // nothing can be told apart from an addition.
+    let lowers: Vec<PathBuf> = upper
+        .parent()
+        .and_then(|d| std::fs::read_to_string(d.join(ImageStore::LOWERS_FILE)).ok())
+        .map(|t| t.lines().map(PathBuf::from).collect())
+        .unwrap_or_default();
     fn walk(
+        lowers: &[PathBuf],
         base: &std::path::Path,
         dir: &std::path::Path,
         out: &mut Vec<(char, String)>,
@@ -9112,22 +9132,59 @@ fn cmd_diff(images: &ImageStore, store: &Store, id: &str) -> Result<()> {
             let ft = entry.file_type()?;
             if ft.is_char_device() {
                 out.push(('D', format!("/{rel}"))); // overlay whiteout = deleted
-            } else if ft.is_dir() {
-                out.push(('A', format!("/{rel}")));
-                walk(base, &path, out)?;
             } else {
-                out.push(('A', format!("/{rel}")));
+                out.push((added_or_changed(lowers, &rel), format!("/{rel}")));
+                if ft.is_dir() {
+                    walk(lowers, base, &path, out)?;
+                }
             }
         }
         Ok(())
     }
     let mut out = Vec::new();
-    walk(&upper, &upper, &mut out).map_err(|e| Error::Invalid(format!("diff: {e}")))?;
+    walk(&lowers, &upper, &upper, &mut out).map_err(|e| Error::Invalid(format!("diff: {e}")))?;
     out.sort_by(|a, b| a.1.cmp(&b.1));
     for (k, p) in out {
         println!("{k} {p}");
     }
     Ok(())
+}
+
+/// Names the keys a secret delivered as environment leaves out: `tls.crt` is a
+/// key and not a variable name (#1798).
+fn warn_file_only_keys(secrets: &[String]) {
+    let Ok(vault) = delonix_state::SecretStore::open(super::util::state_root()) else {
+        return;
+    };
+    for name in secrets {
+        let keys: Vec<String> = vault
+            .load(name)
+            .map(|s| s.data.into_keys())
+            .into_iter()
+            .flatten()
+            .filter(|k| !delonix_state::secret::valid_env_key(k))
+            .collect();
+        if !keys.is_empty() {
+            super::output::warn(&super::po::tf(
+                "secret '{name}': {keys} cannot be an environment variable and is left out — \
+                 `--secret-files` delivers every key as a file",
+                &[("name", name), ("keys", &keys.join(", "))],
+            ));
+        }
+    }
+}
+
+/// `C` for a path the image has and the container wrote over, `A` for a new one.
+/// The topmost layer that names it decides: a whiteout there means it was gone.
+fn added_or_changed(lowers: &[PathBuf], rel: &str) -> char {
+    use std::os::unix::fs::FileTypeExt;
+    match lowers
+        .iter()
+        .find_map(|l| std::fs::symlink_metadata(l.join(rel)).ok())
+    {
+        Some(m) if !m.file_type().is_char_device() => 'C',
+        _ => 'A',
+    }
 }
 
 /// `container export` — the container's rootfs as an uncompressed tar, to a
@@ -14006,6 +14063,19 @@ restartPolicy: OnFailure
         let got = super::with_metadata_labels(vec!["tier=back".to_string()], &meta);
         assert_eq!(got, ["app=web", "tier=front", "tier=back"]);
         assert!(super::with_metadata_labels(vec![], &Default::default()).is_empty());
+    }
+
+    /// `diff` said `A /etc` for a directory every image has (#1788).
+    #[test]
+    fn a_path_the_image_has_is_changed_and_not_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let (top, base) = (dir.path().join("top"), dir.path().join("base"));
+        std::fs::create_dir_all(base.join("etc")).unwrap();
+        std::fs::create_dir_all(&top).unwrap();
+        let lowers = [top, base];
+        assert_eq!(super::added_or_changed(&lowers, "etc"), 'C');
+        assert_eq!(super::added_or_changed(&lowers, "etc/x"), 'A');
+        assert_eq!(super::added_or_changed(&[], "etc"), 'A');
     }
 
     #[test]

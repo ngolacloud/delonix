@@ -398,9 +398,113 @@ pub fn parse_size(s: &str) -> Result<u64> {
         .ok_or_else(|| Error::Invalid(format!("size overflows: {s:?}")))
 }
 
+/// Below this the guest's Debian has no room for the engine's packages, whatever
+/// the hypervisor would accept.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MIN_MEMORY: u64 = 512 << 20;
+
+/// A guest this host can boot: refused by name before anything is created or
+/// downloaded, and by the same rule in `init` and in `set` (#1748).
+/// `cpu_limits` and `memory_limits` are what the hypervisor takes, as (least, most).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn check_shape(
+    cpus: u32,
+    memory_bytes: u64,
+    cpu_limits: (u32, u32),
+    memory_limits: (u64, u64),
+) -> Result<()> {
+    let (least, most) = cpu_limits;
+    if !(least..=most).contains(&cpus) {
+        return Err(Error::Invalid(format!(
+            "--cpus {cpus}: this host takes {least} to {most}"
+        )));
+    }
+    let (least, most) = (memory_limits.0.max(MIN_MEMORY), memory_limits.1);
+    if !(least..=most).contains(&memory_bytes) {
+        return Err(Error::Invalid(format!(
+            "--memory {memory_bytes} bytes: this host takes {}M to {}M",
+            least >> 20,
+            most >> 20
+        )));
+    }
+    if !memory_bytes.is_multiple_of(1 << 20) {
+        return Err(Error::Invalid(format!(
+            "--memory {memory_bytes} bytes: give a whole number of MiB"
+        )));
+    }
+    Ok(())
+}
+
+/// An account name cloud-init can create. Anything else boots a guest nobody can
+/// log in to, and `start` waits for an ssh that never answers.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn check_guest_user(user: &str) -> Result<()> {
+    let mut chars = user.chars();
+    let first = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_');
+    let rest = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c));
+    if first && rest && user.len() <= 32 {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "--guest-user {user:?}: lowercase letters, digits, `_` and `-`, starting with a letter \
+         or `_`, at most 32 characters"
+    )))
+}
+
+/// Every shared directory exists on this host: a missing one is found out at boot,
+/// after the disk was created.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn check_mount_sources(mounts: &[Mount]) -> Result<()> {
+    match mounts.iter().find(|m| !m.host.is_dir()) {
+        Some(m) => Err(Error::Invalid(format!(
+            "--mount {}: no such directory on this host",
+            m.host.display()
+        ))),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shape_the_host_cannot_boot_is_refused() {
+        let check = |c, m| check_shape(c, m, (1, 18), (4 << 20, 48 << 30));
+        assert!(check(1, 512 << 20).is_ok());
+        assert!(check(18, 48 << 30).is_ok());
+        for (c, m) in [
+            (0, 2 << 30),
+            (999, 2 << 30),
+            (2, 0),
+            (2, 1 << 20),
+            (2, 900 << 30),
+            (2, (2 << 30) + 1),
+        ] {
+            assert!(check(c, m).is_err(), "must refuse {c} cpus, {m} bytes");
+        }
+    }
+
+    #[test]
+    fn a_guest_user_is_an_account_name() {
+        for good in ["delonix", "_svc", "a-b_2"] {
+            assert!(check_guest_user(good).is_ok(), "{good}");
+        }
+        for bad in ["", "a b;c", "Root", "1a", "-x", "a\nb", &"a".repeat(33)] {
+            assert!(check_guest_user(bad).is_err(), "must refuse {bad:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_directory_has_to_exist() {
+        let some = mounts_from_args(&["/:/x".to_string()]).unwrap();
+        assert!(check_mount_sources(&some).is_ok());
+        let none = mounts_from_args(&["/nonexistent:/x".to_string()]).unwrap();
+        assert!(check_mount_sources(&none).is_err());
+    }
 
     // The `--mount` tests are for Unix hosts: a Windows one refuses the option
     // before parsing it (WSL mounts the drives), and `/Users` is not absolute there.

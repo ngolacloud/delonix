@@ -146,6 +146,25 @@ pub fn boot_blocking(spec: &GuestSpec) -> Result<()> {
     }
 }
 
+/// The smallest and largest guest this host's framework accepts.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub cpus: (u32, u32),
+    pub memory_bytes: (u64, u64),
+}
+
+/// [`Limits`] of this host, or `None` where there is no framework to ask.
+pub fn limits() -> Option<Limits> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(darwin::limits())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 /// Whether this build can boot a guest at all, without touching the host.
 ///
 /// A caller uses it to tell "this platform has no hypervisor of ours" from "the

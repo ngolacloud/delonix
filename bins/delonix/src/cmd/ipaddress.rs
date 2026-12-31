@@ -279,6 +279,11 @@ pub(crate) fn stamp(
 /// This is the delete/prune path — an `IPAddress` IS the lease, so taking it
 /// down GIVES the address back (unlike an `IPPool`, which refuses removal while
 /// anyone still holds one of its addresses).
+/// Whether a record of this name exists — what `delete` asks first (#1795).
+pub(crate) fn exists(name: &str) -> Result<bool> {
+    Ok(read_in(&dir(), name)?.is_some())
+}
+
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let d = dir();
     let Some(a) = read_in(&d, name)? else {

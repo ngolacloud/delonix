@@ -3897,7 +3897,8 @@ fn handle_control(line: &str) -> String {
         ["unfirewall", ip] => do_unfirewall(ip),
         ["egress", policy] => do_egress(policy),
         ["egress-net", bridge, policy] => do_egress_net(bridge, policy),
-        ["egress-host", bridge, suffix] => do_egress_host(bridge, suffix),
+        ["egress-host", bridge, suffix] => do_egress_host(bridge, suffix, false),
+        ["egress-host-rm", bridge, suffix] => do_egress_host(bridge, suffix, true),
         ["l4guard", rate, max] => {
             do_l4guard(rate.parse().unwrap_or(50), max.parse().unwrap_or(200))
         }
@@ -6398,11 +6399,18 @@ fn do_egress_net(bridge: &str, policy: &str) -> Result<()> {
     let bridge = sanitize(bridge);
     // Persists the new policy and re-applies the COMPLETE chain (policy + existing
     // FQDN hosts) — so `egress net` and `egress host` compose.
-    let state =
-        update_netdef_egress(&bridge, |e| e.policy = norm.clone())?.unwrap_or(EgressState {
-            policy: norm,
-            hosts: Vec::new(),
-        });
+    let state = update_netdef_egress(&bridge, |e| {
+        e.policy = norm.clone();
+        // An allowed host is what closes the rest: kept, `allow` said ALLOWED
+        // over a network that stayed shut (#1790).
+        if norm.is_none() {
+            e.hosts.clear();
+        }
+    })?
+    .unwrap_or(EgressState {
+        policy: norm,
+        hosts: Vec::new(),
+    });
     apply_egress_from_state(&bridge, &state)
 }
 
@@ -6427,7 +6435,7 @@ fn fqdn_set(bridge: &str) -> String {
 /// Registers an allowed hostname for a bridge's egress: creates the nft set (with
 /// `flags timeout` so entries expire with the TTL), reprograms the bridge's egress
 /// to `DNS + @set + drop`, and memorizes the suffix for the DNS to populate.
-fn do_egress_host(bridge: &str, suffix: &str) -> Result<()> {
+fn do_egress_host(bridge: &str, suffix: &str, remove: bool) -> Result<()> {
     let bridge = sanitize(bridge);
     let suffix = suffix
         .trim()
@@ -6448,6 +6456,31 @@ fn do_egress_host(bridge: &str, suffix: &str) -> Result<()> {
     }
     // Persists the hostname and re-applies the COMPLETE chain (composes with the CIDR
     // policy if any). `apply_egress_from_state` creates the set and registers in FQDN_ALLOW.
+    if remove {
+        let state = update_netdef_egress(&bridge, |e| {
+            e.hosts.retain(|h| *h != suffix);
+            // The list was what closed the network, and its last name leaving
+            // must not open it.
+            if e.hosts.is_empty() && e.policy.is_none() {
+                e.policy = Some("deny".into());
+            }
+        })?;
+        let Some(state) = state else { return Ok(()) };
+        apply_egress_from_state(&bridge, &state)?;
+        // What was learnt for the host goes with it; the others are learnt again
+        // at the next DNS answer.
+        run_ok(
+            "nft",
+            &[
+                "flush",
+                "set",
+                INGRESS_FAMILY,
+                INGRESS_TABLE,
+                &fqdn_set(&bridge),
+            ],
+        );
+        return Ok(());
+    }
     let state = update_netdef_egress(&bridge, |e| {
         if !e.hosts.contains(&suffix) {
             e.hosts.push(suffix.clone());
@@ -7971,9 +8004,7 @@ fn apply_egress_from_state(bridge: &str, state: &EgressState) -> Result<()> {
     .unwrap_or_default();
     // The FQDN suffixes are registered with the DNS learner before the rule
     // that reads their set exists, so no answer is missed in between.
-    if !state.hosts.is_empty() {
-        fqdn_register(&bridge, &fqdn_set(&bridge), &state.hosts);
-    }
+    fqdn_register(&bridge, &fqdn_set(&bridge), &state.hosts);
     let script = egress_replace_script(&bridge, state, &listed);
     if script.is_empty() {
         return Ok(());
@@ -8027,9 +8058,12 @@ fn egress_replace_script(bridge: &str, state: &EgressState, listed: &str) -> Str
 
 /// Builds the `nft insert rule …` arg-vectors for a bridge's egress from the
 /// combined state (CIDR policy + FQDN hosts), in top→bottom order. **PURE**
-/// (no I/O — testable): DNS → allowlist CIDRs → `@set` FQDN → drop. `allow`
-/// with no hosts → empty (default-allow); `deny` with no hosts → only drop. `bridge` comes
-/// already sanitized.
+/// (no I/O — testable): established → DNS → allowlist CIDRs → `@set` FQDN → drop.
+/// `allow` with no hosts → empty (default-allow); `deny` with no hosts → no DNS either.
+/// `bridge` comes already sanitized.
+///
+/// Established comes first because the replies of a published port leave by the
+/// same `tap0`: without it a `deny` took the port down too (#1789).
 fn egress_specs(bridge: &str, state: &EgressState) -> Vec<Vec<String>> {
     let policy = state.policy.as_deref().unwrap_or("allow");
     let has_hosts = !state.hosts.is_empty();
@@ -8057,10 +8091,12 @@ fn egress_specs(bridge: &str, state: &EgressState) -> Vec<Vec<String>> {
     if policy == "allow" && !has_hosts {
         return Vec::new();
     }
+    let replies = base(&["ct", "state", "established,related", "accept"]);
     if policy == "deny" && !has_hosts {
-        return vec![base(&["drop"])];
+        return vec![replies, base(&["drop"])];
     }
     let mut specs = vec![
+        replies,
         base(&["udp", "dport", "53", "accept"]),
         base(&["tcp", "dport", "53", "accept"]),
     ];
@@ -8306,11 +8342,13 @@ pub fn egress_members(bridge: &str) -> Vec<String> {
 /// DNS thread to snoop them. Called on apply and on the post-respawn re-application.
 fn fqdn_register(bridge: &str, set: &str, hosts: &[String]) {
     if let Ok(mut g) = FQDN_ALLOW.lock() {
-        for h in hosts {
-            if !g.iter().any(|(b, _, s)| b == bridge && s == h) {
-                g.push((bridge.to_string(), set.to_string(), h.clone()));
-            }
-        }
+        // The list as it is now: a host taken off it stops feeding the set.
+        g.retain(|(b, _, _)| b != bridge);
+        g.extend(
+            hosts
+                .iter()
+                .map(|h| (bridge.to_string(), set.to_string(), h.clone())),
+        );
     }
 }
 
@@ -9817,6 +9855,12 @@ pub fn set_egress_policy_net_allowlist(bridge: &str, cidrs: &[&str]) -> Result<(
 /// rest (except DNS). Calling more than once adds hostnames to the allowlist.
 pub fn set_egress_host(bridge: &str, suffix: &str) -> Result<()> {
     control_send(&format!("egress-host {bridge} {suffix}"))
+}
+
+/// Takes one hostname off the bridge's allowlist. With the last one gone the
+/// network stays closed: `egress-net allow` is what opens it.
+pub fn remove_egress_host(bridge: &str, suffix: &str) -> Result<()> {
+    control_send(&format!("egress-host-rm {bridge} {suffix}"))
 }
 
 /// Enables/updates the L4 DDoS protection (per-source rate-limit + ct-count). `conn_rate`
@@ -13678,10 +13722,11 @@ Inter-|   Receive                                                |  Transmit
         };
         // allow, no hosts → no rules (default-allow).
         assert!(super::egress_specs("dlx1", &st(None, &[])).is_empty());
-        // deny, no hosts → a single drop.
+        // deny, no hosts → the replies of a published port, then the drop (#1789).
         let d = super::egress_specs("dlx1", &st(Some("deny"), &[]));
-        assert_eq!(d.len(), 1);
-        assert_eq!(d[0].last().unwrap(), "drop");
+        assert_eq!(d.len(), 2);
+        assert!(d[0].contains(&"established,related".to_string()));
+        assert_eq!(d[1].last().unwrap(), "drop");
         // Regression guard: the rule's family MUST be INGRESS_FAMILY (`inet`),
         // not `ip` — a literal `ip` here made nftables refuse every egress rule
         // after the table moved to `inet` (IPv6 phase 4), and the shape-only
@@ -13694,17 +13739,18 @@ Inter-|   Receive                                                |  Transmit
             "dlx1",
             &st(Some("allowlist:1.1.1.0/24,lixo;rm"), &["github.com"]),
         );
-        assert_eq!(a.len(), 5, "2xDNS + 1 CIDR + @set FQDN + drop");
-        assert!(a[2].contains(&"1.1.1.0/24".to_string()));
+        assert_eq!(a.len(), 6, "replies + 2xDNS + 1 CIDR + @set FQDN + drop");
+        assert!(a[0].contains(&"established,related".to_string()));
+        assert!(a[3].contains(&"1.1.1.0/24".to_string()));
         assert!(
-            a[3].iter().any(|x| x.starts_with("@dlxfq")),
+            a[4].iter().any(|x| x.starts_with("@dlxfq")),
             "the FQDN @set rule is present"
         );
-        assert_eq!(a[4].last().unwrap(), "drop");
-        // host only (no CIDR policy) → 2xDNS + @set + drop.
+        assert_eq!(a[5].last().unwrap(), "drop");
+        // host only (no CIDR policy) → replies + 2xDNS + @set + drop.
         let h = super::egress_specs("dlx1", &st(None, &["example.com"]));
-        assert_eq!(h.len(), 4);
-        assert!(h[2].iter().any(|x| x.starts_with("@dlxfq")));
+        assert_eq!(h.len(), 5);
+        assert!(h[3].iter().any(|x| x.starts_with("@dlxfq")));
     }
 
     #[test]
@@ -18248,6 +18294,8 @@ mod tests_egress_atomic {
             [
                 "delete rule inet dlxing fwdeny handle 41",
                 "insert rule inet dlxing fwdeny iifname dlxn0011aabb oifname tap0 drop",
+                "insert rule inet dlxing fwdeny iifname dlxn0011aabb oifname tap0 \
+                 ct state established,related accept",
             ],
             "another bridge's rule is never touched, and the drop rides the same transaction"
         );
@@ -18266,7 +18314,15 @@ mod tests_egress_atomic {
         // Inserted in reverse, so the drop is the FIRST insert and ends up last.
         let inserts: Vec<&str> = script.lines().filter(|l| l.starts_with("insert")).collect();
         assert!(inserts[0].ends_with("drop"), "{script}");
-        assert!(inserts.last().unwrap().contains("dport 53"), "{script}");
+        // The answers of a published port leave this way too: first of all (#1789).
+        assert!(
+            inserts
+                .last()
+                .unwrap()
+                .ends_with("ct state established,related accept"),
+            "{script}"
+        );
+        assert!(inserts[inserts.len() - 2].contains("dport 53"), "{script}");
     }
 }
 
