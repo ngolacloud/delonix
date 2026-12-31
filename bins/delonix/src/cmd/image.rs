@@ -764,6 +764,14 @@ fn cmd_login(registry: &str, username: &str, password_stdin: bool) -> Result<()>
             super::po::t("empty password on stdin").into(),
         ));
     }
+    // Saved first and checked by nobody, a wrong password answered «saved» and
+    // showed up as a failed pull, days later (#1803).
+    if !delonix_oci::registry::credentials_accepted(registry, username, pw)? {
+        return Err(Error::Registry(super::po::tf(
+            "{registry} refused these credentials; nothing was saved",
+            &[("registry", registry)],
+        )));
+    }
     delonix_oci::auth::login(&super::util::state_root(), registry, username, pw)?;
     println!(
         "{}",

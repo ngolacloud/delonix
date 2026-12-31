@@ -126,6 +126,10 @@ its migration. The prose notes, with what was **not** measured, are in
   the kind-mode node. `cluster network status` no longer calls a cluster it could not ask one without a pod network,
   and a cluster that does not exist answers 4. On macOS and Windows, `cluster create` prints how to use the
   computer's own `kubectl`.
+- **`image login` asks the registry before it saves** (#1803). A wrong password answered «saved» and showed up at
+  the next pull. It is now refused and nothing is written, and so is a registry that cannot be reached.
+- **`oci-runtime create` refuses an id in use and an id with a slash** (#1804). The first replaced the record of a
+  container that may be running; the second wrote one that no command could find again.
 - **A changed Pod is planned** (#1791). An edit to a member's `command`, `env`, `resources` or volumes, or to
   any other field of the spec, planned «unchanged», `apply` answered 0 and a GitOps source said «in sync» while
   the old process kept running. It is now a replace that names the field (`containers.web.env`), so `apply` asks
