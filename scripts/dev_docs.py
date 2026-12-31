@@ -323,7 +323,6 @@ ENV_NAME = re.compile(r"\bDELONIX_[A-Z0-9]+(?:_[A-Z0-9]+)*\b")
 # Each one says why, so the list cannot quietly become a way to skip documenting a
 # real variable: a new entry needs a reason a reviewer can check.
 NOT_ENV = {
-    "DELONIX_CRI_SOCKET": "Rust constant in cmd/cluster.rs interpolated into kubeadm --cri-socket",
     "DELONIX_ROOTX": "test fixture in delonix-sdn infra.rs (prefix matching of a process environ)",
     "DELONIX_ROOT_BACKUP": "test fixture in delonix-sdn infra.rs (prefix matching of a process environ)",
     "DELONIX_TEST_MOVE_NS_CHILD": "test fixture in delonix-vm lib.rs (re-exec signal for the fork-safe move_namespace test)",
