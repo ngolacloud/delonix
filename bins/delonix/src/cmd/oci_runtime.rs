@@ -409,6 +409,8 @@ pub fn spec_to_container(id: &str, bundle: &Path, spec: &Spec) -> Result<(Contai
     // independently of any other guard — the wrong-type-path cases MUST error.
     if let Some(nss) = spec.linux().as_ref().and_then(|l| l.namespaces().as_ref()) {
         use oci_spec::runtime::LinuxNamespaceType as NsT;
+        // OCI: no cgroup namespace in the config means none of its own.
+        c.cgroupns_host = true;
         for ns in nss {
             if ns.path().is_some() {
                 return Err(Error::Invalid(format!(
@@ -421,7 +423,7 @@ pub fn spec_to_container(id: &str, bundle: &Path, spec: &Spec) -> Result<(Contai
             match ns.typ() {
                 NsT::User => c.userns = true,
                 NsT::Network => c.net_mode = Some("none".to_string()),
-                NsT::Cgroup => c.cgroupns_private = true,
+                NsT::Cgroup => c.cgroupns_host = false,
                 // pid/ipc/uts/mount: the engine already clones a fresh one of
                 // each, so a pathless request is satisfied as-is.
                 NsT::Pid | NsT::Ipc | NsT::Uts | NsT::Mount => {}

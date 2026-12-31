@@ -672,7 +672,7 @@ any of them should be refused clearly, never accepted silently.
 | `--volume-driver` | There are no external volume driver *plugins* in the daemonless model. | No equivalent; `delonix volume` is what manages volumes. |
 | `--use-api-socket` | There is no daemon nor API socket to mount inside the container. | No equivalent — the model is daemonless. |
 | `--link` | Legacy, deprecated upstream (Docker itself discourages it). | `delonix network connect` and network aliases (`delonix run --network-alias`). |
-| `--sig-proxy` | A foreground `run`, being daemonless, already inherits and forwards the operator's signals — there is no proxy to switch on/off. | No equivalent — it is the default behaviour. |
+| `--sig-proxy` | Always on: a foreground `run` hands `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1` and `SIGUSR2` to the container and keeps waiting; the third `SIGINT`/`SIGTERM` kills it. There is no switch to turn it off. | No equivalent — it is the default behaviour. |
 
 ## How a break is made, when it has to happen
 

@@ -1075,6 +1075,7 @@ dependencies = [
  "delonix-provider-vz",
  "delonix-provider-wsl",
  "delonix-release",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

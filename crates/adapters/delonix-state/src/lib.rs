@@ -19,6 +19,6 @@ pub use error::{Error, Result};
 pub use pipeline::{PipelineRecord, PipelineStore};
 pub use secret::{Secret, SecretStore};
 pub use store::{
-    write_atomic, write_atomic_mode, write_private_temp, JsonStore, PathLock, Store,
+    write_atomic, write_atomic_mode, write_private_temp, JsonStore, NameClaim, PathLock, Store,
     JSON_RECORD_FORMAT,
 };

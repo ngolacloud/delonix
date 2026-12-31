@@ -38,9 +38,13 @@ mod upgrade;
 #[cfg(unix)]
 mod guest;
 #[cfg(unix)]
+mod local_paths;
+#[cfg(unix)]
 mod provision;
 #[cfg(unix)]
 mod publish;
+#[cfg(unix)]
+mod relay;
 #[cfg(unix)]
 mod vz;
 // Compiled for the tests too, so the Windows half is exercised on every host.

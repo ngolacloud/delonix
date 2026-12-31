@@ -1125,6 +1125,16 @@ if [ "$WITH_VM" = 1 ]; then
   CH_STATIC_SHA256="448af3d4e59b22c2987f7df94c213ad40fb53a10d437e42b5ee6c4fce7c29ecc"
   EDK2_TAG="ch-f308d878a6"
   EDK2_SHA256="edd3ceb8de672ec4317a9d68de1f5edc9f48ef2c0283853c7c681332573ff46a"
+  CH_ASSET=cloud-hypervisor-static
+  EDK2_ASSET=CLOUDHV.fd
+  if [ "$ARCH" = aarch64 ]; then
+    # Upstream publishes both for arm64 under other names. The firmware is
+    # installed where the engine looks for it, whatever the asset was called.
+    CH_ASSET=cloud-hypervisor-static-aarch64
+    CH_STATIC_SHA256="f192b510eea1c710cbc439d716bb0573c223fc463dbe3e6523788a2b7ef62850"
+    EDK2_ASSET=CLOUDHV_EFI.fd
+    EDK2_SHA256="de66007bf27bf0cb16c93264a9d6c7b87d5245bfba8c0b327566284b6e8a8cbc"
+  fi
   HYPFW_VERSION="0.5.0"
   HYPFW_SHA256="4a0a1e977368f6b15d2198a216bdedf9a350bf5e5ae07e29e695373ec16ad958"
   verify_pinned_sha256() { # $1=ficheiro local  $2=hash esperado
@@ -1133,11 +1143,8 @@ if [ "$WITH_VM" = 1 ]; then
   if ! command -v cloud-hypervisor >/dev/null 2>&1; then
     if pkg_install cloud-hypervisor >/dev/null 2>&1; then
       stepok vm cloud-hypervisor
-    elif [ "$ARCH" != x86_64 ]; then
-      # The pinned static binary and its checksum are the x86-64 build.
-      warn "cloud-hypervisor is not packaged on this distro and the pinned static build is x86-64 only — the libvirt backend below is the VM backend on $ARCH"
     else
-      CH_URL="https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/$CH_STATIC_VERSION/cloud-hypervisor-static"
+      CH_URL="https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/$CH_STATIC_VERSION/$CH_ASSET"
       fetch_ch() {
         curl -fsSL -o /tmp/cloud-hypervisor-static.$$ "$CH_URL" \
           && verify_pinned_sha256 /tmp/cloud-hypervisor-static.$$ "$CH_STATIC_SHA256" \
@@ -1168,10 +1175,8 @@ if [ "$WITH_VM" = 1 ]; then
   # mais depressa onde funcione, e tirá-lo mudaria o comportamento de uma VM
   # que hoje dependa dele).
   EDK2_DEST=/usr/local/share/delonix/CLOUDHV.fd
-  if [ "$ARCH" != x86_64 ]; then
-    step vm CLOUDHV.fd "x86-64 only — not installed on $ARCH"
-  elif [ ! -e "$EDK2_DEST" ]; then
-    EDK2_URL="https://github.com/cloud-hypervisor/edk2/releases/download/$EDK2_TAG/CLOUDHV.fd"
+  if [ ! -e "$EDK2_DEST" ]; then
+    EDK2_URL="https://github.com/cloud-hypervisor/edk2/releases/download/$EDK2_TAG/$EDK2_ASSET"
     fetch_edk2() {
       $SUDO mkdir -p /usr/local/share/delonix \
         && curl -fsSL -o /tmp/CLOUDHV.fd.$$ "$EDK2_URL" \

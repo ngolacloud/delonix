@@ -54,6 +54,12 @@ file is the categorized summary.
 
 ### Changed
 
+- **A container has its own cgroup namespace, and sees its limits** (#1756). `/sys/fs/cgroup` was empty, so a
+  runtime that sizes itself from `memory.max` or `cpu.max` took the host's. It is read-only, and writable with
+  `--privileged`. `--cgroupns host` keeps the previous view.
+- **An empty named volume starts with what the image has at its mount point** (#1757), as in Docker. A volume
+  that holds anything, a bind mount and a network share are never written.
+- **`cluster create` removes what it made when it fails** (#1768). `--retain` keeps the nodes.
 - **A Kind outside `delonix.io` is refused naming the missing plugin**, where it
   was «not a Kind this engine knows».
 - **`delonix plugin` is a real command.** It was a hidden word that refused
@@ -75,6 +81,22 @@ file is the categorized summary.
 
 ### Fixed
 
+- **A foreground `run` no longer blocks other names** (#1754). It held the lock on its name until it ended, and
+  about one name in 256 then failed after 30 seconds.
+- **`exec` in a paused container is refused** (exit 3) and names `unpause`; it used to hang (#1752).
+- **A memory limit nothing can run under is refused** (#1755): below 6 MiB on `run`, `create` and `update`, and,
+  on `update`, below what the processes already hold. The kernel used to kill the container and the command
+  answered 0.
+- **A signal sent to a foreground `run` reaches the container** (#1753), on macOS too, so `--rm` still removes it.
+  The third `SIGINT` or `SIGTERM` kills it.
+- **`cluster create` works on a host that does not forward IPv4**, and a `kubeadm init` that fails says why
+  (#1768).
+- **Containers of a pod share an `emptyDir`** (#1762). Each had one of its own. A shared one is on disk;
+  `medium: Memory` is refused when more than one container mounts it.
+- **`vm` works on arm64** (#1764): the installer brings Cloud Hypervisor and its firmware, and the libvirt
+  backend writes an arm64 domain. The official images are amd64 only, which is now said before the download.
+- **On macOS, `cp`, `export`, `save` and `load` with a path the guest does not see are refused** (exit 69),
+  naming `machine mount add` (#1749). `cp` answered 0 and left the file in the guest.
 - **A libvirt VM starts on Debian 13** (#1736). QEMU runs as the user who calls the engine, and Debian closes
   `/var/lib/libvirt/qemu` to other users. The VM now runs with the group of that directory, still with the
   user's uid. Where no group opens it, the VM is refused before it is defined, with the command that does.

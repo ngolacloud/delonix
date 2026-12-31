@@ -119,7 +119,53 @@ impl Drop for FileLock {
 /// each generate a distinct id, each pass the name-uniqueness check, and each
 /// write a record — leaving two records that share one name, after which
 /// resolution by name is ambiguous. Dropping the guard releases the claim.
-pub struct NameClaim(#[allow(dead_code)] FileLock);
+pub struct NameClaim(FileLock);
+
+impl NameClaim {
+    /// Lets the claim go before the guard is dropped: the record exists, so the
+    /// name is taken by it and no longer needs the lock. A foreground `run` would
+    /// otherwise hold it for the container's whole life, and every other name in
+    /// the same shard would wait out the deadline and be refused.
+    pub fn release(&self) {
+        // SAFETY: fd owned by the guard, open for as long as it exists.
+        unsafe { libc::flock(self.0 .0.as_raw_fd(), libc::LOCK_UN) };
+    }
+
+    /// Hands the claim to `cmd`'s process as well, and returns the descriptor
+    /// number it arrives on ([`NameClaim::inherited`] takes it there). A `flock`
+    /// belongs to the open file, which the two then share: either can release it.
+    pub fn share_with(&self, cmd: &mut std::process::Command) -> i32 {
+        use std::os::unix::process::CommandExt;
+        let fd = self.0 .0.as_raw_fd();
+        // SAFETY: one async-signal-safe `fcntl` in the forked child, on a
+        // descriptor the guard keeps open until after the spawn.
+        unsafe {
+            cmd.pre_exec(move || match libc::fcntl(fd, libc::F_SETFD, 0) {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+        fd
+    }
+
+    /// The claim a parent shared on descriptor `fd`. `None` when `fd` is not one
+    /// of the name locks: the number comes from the environment.
+    pub fn inherited(fd: i32) -> Option<NameClaim> {
+        let target = fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+        let name = target.file_name()?.to_str()?;
+        if fd <= 2 || !name.starts_with(".names-") || !name.ends_with(".lock") {
+            return None;
+        }
+        // SAFETY: open (the link above resolved), named as ours, and taken over by
+        // nobody else in this process. Close-on-exec again, so the container this
+        // process starts never holds it.
+        let file = unsafe {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            <fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd)
+        };
+        Some(NameClaim(FileLock(file)))
+    }
+}
 
 /// An exclusive, cross-process lock on an arbitrary path, held for as long as the
 /// guard lives (released on drop). The stack apply path uses it to serialise two
@@ -1592,6 +1638,34 @@ mod tests {
     /// REGRESSION (S15-1): the name claim uses a BOUNDED pool of lock files, not
     /// one per name. Many distinct names produce at most [`NAME_LOCK_SHARDS`]
     /// `.names-*.lock` files, and the same name always lands on the same shard.
+    #[test]
+    fn a_released_claim_frees_its_name_while_the_guard_lives() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let path = |st: &Store| {
+            fs::read_dir(&st.root)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.to_string_lossy().contains(".names-"))
+                .unwrap()
+        };
+        let claim = store.claim_name("default.web").unwrap();
+        let lock = path(&store);
+        assert!(FileLock::acquire_nb(&lock).unwrap().is_none());
+        claim.release();
+        assert!(FileLock::acquire_nb(&lock).unwrap().is_some());
+        drop(claim);
+    }
+
+    #[test]
+    fn an_inherited_claim_is_only_ever_a_name_lock() {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        assert!(NameClaim::inherited(f.as_raw_fd()).is_none());
+        assert!(NameClaim::inherited(0).is_none());
+        assert!(NameClaim::inherited(9999).is_none());
+    }
+
     #[test]
     fn claim_name_lock_files_are_bounded_by_a_fixed_pool() {
         let (_tmp, root) = tmp_dir();

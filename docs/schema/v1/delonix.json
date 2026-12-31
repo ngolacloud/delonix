@@ -3520,7 +3520,7 @@
       "properties": {
         "medium": {
           "default": null,
-          "description": "`\"\"` (default) or `\"Memory\"`. This engine always backs an `emptyDir` with\ntmpfs (host RAM); Kubernetes uses node disk unless `Memory` is set, so a\nmanifest that omits this gets a warning. Prefer a named volume for large\nscratch space.",
+          "description": "`\"\"` (default) or `\"Memory\"`. Mounted by one container of the pod, an\n`emptyDir` is a tmpfs (host RAM) whatever this says, and a manifest that omits\nit gets a warning: Kubernetes would use the node's disk. Mounted by two or\nmore, it is one directory on the node's disk, removed with the pod;\n`Memory` is refused there.",
           "type": [
             "string",
             "null"

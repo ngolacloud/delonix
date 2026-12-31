@@ -1092,11 +1092,13 @@ fn cmd_console(name: &str, follow: bool) -> Result<i32> {
 /// Run `delonix <argv>` in the guest.
 pub fn forward(name: &str, argv: &[String]) -> Result<i32> {
     let (_root, paths, cfg) = resolve(name)?;
-    let full = linux::engine_argv(&engine_command(&cfg), argv);
     let _ = paths;
+    let cwd = std::env::current_dir()?;
+    let argv = crate::local_paths::for_guest(argv, &cwd, |p| cfg.guest_dir(p))?;
+    let full = linux::engine_argv(&engine_command(&cfg), &argv);
     // Only an engine command follows the operator's directory; `machine ssh`
     // keeps landing in the guest's home, like any ssh.
-    let dir = std::env::current_dir().ok().and_then(|d| cfg.guest_dir(&d));
+    let dir = cfg.guest_dir(&cwd);
     run_there(name, &full, dir.as_deref())
 }
 
