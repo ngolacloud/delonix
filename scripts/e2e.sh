@@ -4695,6 +4695,22 @@ for _sc in fds exit start listed stats kind hang zombies stopgaveup execfail inf
   fi
 done
 
+# --- a published port takes a burst of connections (#1742) -------------------
+# See the header of `e2e_publish_burst.sh`. 77 = the host does not let it measure.
+declare -A BURST_CHECKS=(
+  [own]="publish: a port takes 100 connections at once (container with its own slirp)"
+  [restart]="publish: a port takes 100 connections at once after a restart"
+  [shared]="publish: a port takes 100 connections at once (container on a network)"
+)
+for _sc in own restart shared; do
+  _out=$(bash "$(dirname "$0")/e2e_publish_burst.sh" "$_sc" "$BIN" "pb$PFX" 2>&1); _rc=$?
+  if [[ $_rc -eq 77 ]]; then
+    skip "${BURST_CHECKS[$_sc]}" "$_out"
+  else
+    check "${BURST_CHECKS[$_sc]}" ok bash -c 'printf "%s\n" "$1"; exit "$2"' _ "$_out" "$_rc"
+  fi
+done
+
 # --- um rm -f que desiste não deixa o --restart ressuscitar o container -----
 # Ver o cabeçalho do `e2e_rm_force_gave_up.sh` (como se segura a saída do
 # PID 1 sem disco saturado). 77 = o host não deixa medir.

@@ -50,6 +50,7 @@ pub mod infra;
 pub mod ipam;
 /// Rootful realization of the `macvlan`/`ipvlan` LAN drivers (see the module).
 pub mod lan;
+mod listen_queue;
 /// KRN-0001: native netlink (currently the `link_exists` query), replacing `ip`.
 mod netlink;
 pub mod netops;
@@ -2995,7 +2996,11 @@ pub fn slirp_add_hostfwd(
                         message: format!("port {host_port}: {}{hint}", resp.trim()),
                     });
                 }
-                return Ok(()); // {"return":{}} = success
+                // {"return":{}} = success
+                if proto == "tcp" {
+                    raise_accept_queue(&s, &host_addr, host_port);
+                }
+                return Ok(());
             }
             Err(e) => {
                 last = e.to_string();
@@ -3007,6 +3012,31 @@ pub fn slirp_add_hostfwd(
         context: "slirp api-socket",
         message: last,
     })
+}
+
+/// Gives the port just opened over `api` an accept queue that takes a burst (see
+/// [`listen_queue`]). Best effort: the port is published and serves without it,
+/// so a refusal is said and never undoes the publish.
+fn raise_accept_queue(api: &std::os::unix::net::UnixStream, host_addr: &str, host_port: &str) {
+    let raised = (|| {
+        let invalid = |e: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, e);
+        let addr = std::net::SocketAddrV4::new(
+            host_addr.parse().map_err(|_| invalid(host_addr.into()))?,
+            host_port.parse().map_err(|_| invalid(host_port.into()))?,
+        );
+        // The process at the other end of the api-socket IS the slirp that
+        // holds the port: no search, and no other slirp to confuse it with.
+        let pid = delonix_host::peer_cred::peer_pid(api)
+            .ok_or_else(|| std::io::Error::other("the slirp4netns process is not visible"))?;
+        listen_queue::raise(pid, addr)
+    })();
+    if let Err(e) = raised {
+        tracing::warn!(
+            "port {host_port} is published, but its accept queue could not be raised ({e}): \
+             it holds one waiting connection, so a burst of connections may stall for a \
+             second or more"
+        );
+    }
 }
 
 fn reg_io(e: &std::io::Error) -> Error {
@@ -4798,6 +4828,32 @@ mod tests_detached_helper {
         );
         assert_eq!(r.ok(), Some(7));
         assert!(!cleared.get(), "nothing is swept when nothing failed");
+    }
+}
+
+#[cfg(test)]
+mod tests_publish_queue {
+    use super::listen_queue::tests::{queue_len, short_listener, v4};
+    use std::io::{Read, Write};
+
+    /// The publish itself raises the queue: a stand-in api-socket that opens the
+    /// port as `libslirp` does, with a queue of one.
+    #[test]
+    fn a_published_tcp_port_does_not_keep_slirps_queue_of_one() {
+        let dir = tempfile::tempdir_in("/tmp").expect("tempdir");
+        let sock = dir.path().join("api.sock");
+        let api = std::os::unix::net::UnixListener::bind(&sock).expect("bind");
+        let port = short_listener(std::net::SocketAddrV4::new([127, 0, 0, 1].into(), 0));
+        let slirp = std::thread::spawn(move || {
+            let (mut c, _) = api.accept().expect("accept");
+            let mut request = [0u8; 1024];
+            let _ = c.read(&mut request).expect("request");
+            c.write_all(br#"{"return":{"id":1}}"#).expect("reply");
+        });
+        let number = v4(&port).port().to_string();
+        super::slirp_add_hostfwd(&sock, &number, "80", "tcp", Some("127.0.0.1")).expect("publish");
+        slirp.join().expect("the stand-in slirp");
+        assert!(queue_len(&port) > 1, "still {}", queue_len(&port));
     }
 }
 
