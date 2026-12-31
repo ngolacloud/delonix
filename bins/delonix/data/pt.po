@@ -4265,6 +4265,12 @@ msgstr "alterado desde a criação e NÃO aplicado ao container existente: {fiel
 msgid "declared and not verifiable on an existing container: {fields} — it carries no record of the spec it was created with (created by hand, or by an older version), and the reconciler compares only {compared}. Recreate it (`--replace Container/{name}`) to be sure, or change it with `container update` where that field is hot"
 msgstr "declarado e não verificável num container existente: {fields} — não guarda registo do spec com que foi criado (criado à mão, ou por uma versão anterior), e o reconciliador compara só {compared}. Recria-o (`--replace Container/{name}`) para ter a certeza, ou muda-o com `container update` onde esse campo é quente"
 
+msgid "declared and not verifiable on an existing pod: {fields} — it carries no record of the spec it was created with (created by hand, or by an older version). Recreate it (`--replace Pod/{name}`) to be sure"
+msgstr "declarado e não verificável num pod existente: {fields} — não guarda registo do spec com que foi criado (criado à mão, ou por uma versão anterior). Recria-o (`--replace Pod/{name}`) para ter a certeza"
+
+msgid "On a Pod the rest of the spec (a member's `env`, `command`, `resources`, volumes, …) is compared with the one it was created from, and a change is a replace."
+msgstr "Num Pod, o resto do spec (o `env`, o `command`, os `resources` e os volumes de um membro, …) é comparado com o da criação, e uma mudança é uma recriação."
+
 msgid "Packaging the image"
 msgstr "A empacotar a imagem"
 

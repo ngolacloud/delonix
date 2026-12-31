@@ -81,6 +81,11 @@ file is the categorized summary.
 
 ### Fixed
 
+- **A changed Pod is planned** (#1791). An edit to a member's `command`, `env`, `resources` or volumes, or to
+  any other field of the spec, planned «unchanged», `apply` answered 0 and a GitOps source said «in sync» while
+  the old process kept running. It is now a replace that names the field (`containers.web.env`), so `apply` asks
+  for `--replace Pod/<name>` and a GitOps source for `Replace` in `spec.safety.allow`. A Pod created by an
+  earlier version has nothing to compare with: the plan says so, and never asks to recreate it.
 - **A run option that names nothing is refused** (#1759). A capability, log driver, signal, sysctl, device or DNS
   server that does not exist, a relative `--workdir`, an invalid `--hostname`, an `--env` with no name and a
   `--memory-swap` under `--memory` were dropped, and the container ran with exit 0. **`--cpus` above what the

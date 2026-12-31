@@ -1694,7 +1694,9 @@ pub(crate) fn remove_pod(name: &str, force: bool) -> Result<()> {
 // Declarative reconciliation
 // ---------------------------------------------------------------------------
 
-/// Fields the reconciler compares for a `kind: Pod`.
+/// Fields the reconciler compares for a `kind: Pod` with the machine. The rest
+/// of the spec is compared with the one the pod was created from
+/// ([`plan_uncompared`]).
 ///
 /// **Nothing here converges hot.** A pod is N containers sharing one netns plus
 /// IPC/UTS; changing a member's image, or the member list, or the network means
@@ -1721,9 +1723,11 @@ pub(crate) fn stamp(
     name: &str,
     stack: &str,
     fields: &std::collections::BTreeMap<String, String>,
+    created: Option<&std::collections::BTreeMap<String, String>>,
     protected: bool,
 ) -> Result<()> {
     let (_images, store) = open_stores()?;
+    let created = created.map(super::reconcile::encode_last_applied);
     for c in members_of(&store, name)? {
         store.update(&c.id, |cur| {
             cur.labels
@@ -1735,6 +1739,10 @@ pub(crate) fn stamp(
             cur.labels
                 .insert(super::reconcile::MANAGED_BY.into(), "delonix".into());
             super::reconcile::stamp_annotations(&mut cur.annotations, fields, k::POD);
+            if let Some(created) = &created {
+                cur.annotations
+                    .insert(super::conditions::CREATED_SPEC.into(), created.clone());
+            }
             true
         })?;
     }
@@ -1772,6 +1780,212 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
         converges: true,
         ownable: true,
     })
+}
+
+/// Pod spec fields whose change alters nothing about an existing pod: `detach`
+/// is the creator's invocation mode, `dependsOn` orders one apply, and
+/// `tolerations` are read by a scheduler above the node.
+const NOT_POD_STATE: &[&str] = &["detach", "dependsOn", "tolerations"];
+
+/// The declared fields [`RECONCILED_POD_FIELDS`] leaves out, a member's under
+/// `containers.<member>.<field>`.
+///
+/// They cannot be compared with the machine (a member's record holds `env` and
+/// `command` merged with the image's), so what is compared is the declaration
+/// against the one the pod was created from ([`super::conditions::CREATED_SPEC`]).
+/// Only a digest of each value is kept: the plan names the field, and the record
+/// does not gain another copy of an `env` that may hold a password.
+fn declared_uncompared(doc: &ManifestDoc) -> super::conditions::Declared {
+    let filled = spec_with_defaults(doc).unwrap_or_else(|_| doc.spec.clone());
+    super::conditions::Declared {
+        values: uncompared_digests(&filled),
+        written: uncompared_digests(&doc.spec).into_keys().collect(),
+    }
+}
+
+fn uncompared_digests(spec: &serde_yaml::Value) -> BTreeMap<String, String> {
+    use super::conditions::uncompared_values;
+    let mut out = uncompared_values(
+        &without_empty_nested(spec),
+        RECONCILED_POD_FIELDS,
+        &[],
+        NOT_POD_STATE,
+    );
+    let members = spec.get("containers").and_then(|v| v.as_sequence());
+    for (i, m) in members.into_iter().flatten().enumerate() {
+        // The same fallback as `desired`.
+        let member = m
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("c{i}"));
+        // `name=image` is what the `containers` field compares.
+        for (field, value) in
+            uncompared_values(&without_empty_nested(m), &["name", "image"], &[], &[])
+        {
+            out.insert(format!("containers.{member}.{field}"), value);
+        }
+    }
+    for value in out.values_mut() {
+        *value = short_digest(value);
+    }
+    out
+}
+
+fn short_digest(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hex: String = Sha256::digest(value.as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
+
+/// `spec` without the null and empty entries INSIDE each of its values.
+///
+/// An optional key a later version adds to a nested block (a volume, a probe)
+/// serializes as null or empty when nobody wrote it. Left in, it would change
+/// the digest of every such block, and the upgrade would ask to recreate pods
+/// nobody edited. The top-level keys stay as they are: `knows: []` and no
+/// `knows` are different requests, and `uncompared_state` already tolerates a
+/// top-level key only one version knows.
+fn without_empty_nested(spec: &serde_yaml::Value) -> serde_yaml::Value {
+    use serde_yaml::Value;
+    fn is_empty(v: &Value) -> bool {
+        match v {
+            Value::Null => true,
+            Value::Sequence(s) => s.is_empty(),
+            Value::Mapping(m) => m.is_empty(),
+            _ => false,
+        }
+    }
+    fn prune(v: &Value) -> Value {
+        match v {
+            Value::Mapping(m) => Value::Mapping(
+                m.iter()
+                    .map(|(k, v)| (k.clone(), prune(v)))
+                    .filter(|(_, v)| !is_empty(v))
+                    .collect(),
+            ),
+            Value::Sequence(s) => Value::Sequence(s.iter().map(prune).collect()),
+            other => other.clone(),
+        }
+    }
+    match spec {
+        Value::Mapping(m) => Value::Mapping(m.iter().map(|(k, v)| (k.clone(), prune(v))).collect()),
+        other => other.clone(),
+    }
+}
+
+/// What to record as [`super::conditions::CREATED_SPEC`] when a stack apply
+/// creates this pod.
+pub(crate) fn created_spec_of(doc: &ManifestDoc) -> BTreeMap<String, String> {
+    declared_uncompared(doc).values
+}
+
+/// Every pod's [`super::conditions::CREATED_SPEC`], by name, read off its first
+/// member like the rest of what the reconciler knows about a pod.
+pub(crate) fn created_specs() -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+    let (_images, store) = open_stores()?;
+    Ok(pods_by_label(&store)?
+        .into_iter()
+        .filter_map(|(pod, members)| {
+            let raw = members
+                .first()?
+                .annotations
+                .get(super::conditions::CREATED_SPEC)?;
+            Some((pod, super::reconcile::decode_last_applied(raw)?))
+        })
+        .collect())
+}
+
+/// The uncompared fields that changed since the pod was created, as cold diffs
+/// between the two digests.
+pub(crate) fn changed_since_created(
+    doc: &ManifestDoc,
+    created: &BTreeMap<String, String>,
+) -> Vec<super::reconcile::FieldDiff> {
+    use super::conditions::Uncompared;
+    let declared = declared_uncompared(doc);
+    let Uncompared::Changed(fields) = super::conditions::uncompared_state(&declared, Some(created))
+    else {
+        return Vec::new();
+    };
+    fields
+        .into_iter()
+        .map(|field| super::reconcile::FieldDiff {
+            from: created.get(&field).cloned(),
+            to: declared.values.get(&field).cloned(),
+            field,
+            hot: false,
+            reboot: false,
+        })
+        .collect()
+}
+
+/// Puts the fields the reconciler does not compare into an existing pod's
+/// planned change.
+///
+/// Editing a member's `command`, `env`, `resources` or volumes used to plan `=`:
+/// `apply` answered 0, a drift gate stayed green and a GitOps pass recorded the
+/// commit as in sync while the old process kept running (#1791). A change is a
+/// `Replace`, like a change of image: a pod converges nothing live.
+///
+/// A pod with no record (created by hand, or by an older version) is never
+/// planned as a `Replace` for it. An upgrade must not ask to recreate every pod
+/// of the node, so it gets the condition a Container gets.
+pub(crate) fn plan_uncompared(
+    change: &mut super::reconcile::Change,
+    doc: &ManifestDoc,
+    created: Option<&BTreeMap<String, String>>,
+    ignore: Option<&std::collections::BTreeSet<String>>,
+) {
+    use super::conditions::{Condition, Uncompared};
+    use super::reconcile::Action;
+    if !matches!(
+        change.action,
+        Action::NoOp | Action::Adopt | Action::Update | Action::Replace
+    ) {
+        return;
+    }
+    let Some(created) = created else {
+        let Uncompared::Unverifiable(fields) =
+            super::conditions::uncompared_state(&declared_uncompared(doc), None)
+        else {
+            return;
+        };
+        if change.action != Action::Replace {
+            change.conditions.push(Condition::bad(
+                "Converged",
+                "FieldsUnverifiable",
+                super::po::tf(
+                    "declared and not verifiable on an existing pod: {fields} — it carries no record of the spec it was created with (created by hand, or by an older version). Recreate it (`--replace Pod/{name}`) to be sure",
+                    &[
+                        ("fields", &fields.join(", ")),
+                        ("name", &doc.metadata.name),
+                    ],
+                ),
+            ));
+        }
+        return;
+    };
+    let mut diffs = changed_since_created(doc, created);
+    diffs.retain(|d| !ignore.is_some_and(|i| i.contains(&d.field)));
+    if diffs.is_empty() {
+        return;
+    }
+    change.action = Action::Replace;
+    change.changed = change.action.is_change();
+    change
+        .cold_fields
+        .extend(diffs.iter().map(|d| d.field.clone()));
+    // English, like every `reason`: it is part of the `-o json` payload.
+    change.reason = Some(format!(
+        "does not converge hot: {}",
+        change.cold_fields.join(", ")
+    ));
+    change.diffs.extend(diffs);
 }
 
 /// The network a pod was declared on, as the reconciler compares it.
@@ -2395,6 +2609,138 @@ mod tests {
                 "`{default_ish}` has to keep meaning the default bridge"
             );
         }
+    }
+
+    fn pod_doc(spec: &str) -> super::ManifestDoc {
+        serde_yaml::from_str(&format!(
+            "apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: {{ name: p }}\nspec: {spec}\n"
+        ))
+        .unwrap()
+    }
+
+    /// The change an existing, owned pod gets when nothing compared differs.
+    fn planned(
+        doc: &super::ManifestDoc,
+        created: Option<&BTreeMap<String, String>>,
+        ignore: &[&str],
+    ) -> crate::cmd::reconcile::Change {
+        use crate::cmd::reconcile;
+        let d = super::desired(doc).unwrap();
+        let a = reconcile::Actual {
+            kind: d.kind.clone(),
+            name: d.name.clone(),
+            fields: d.fields.clone(),
+            owner: Some("s".into()),
+            last_applied: Some(d.fields.clone()),
+            protect: false,
+        };
+        let mut c = reconcile::plan(&[d], &[a], "s").remove(0);
+        let ignore = ignore.iter().map(|s| s.to_string()).collect();
+        super::plan_uncompared(&mut c, doc, created, Some(&ignore));
+        c
+    }
+
+    const BASE: &str =
+        "{ containers: [{ name: w, image: b, command: [sleep, '900'], env: [{ name: A, value: '1' }] }] }";
+
+    /// #1791: every one of these planned `=` and `apply` answered 0.
+    #[test]
+    fn a_changed_member_field_plans_a_replace_that_names_it() {
+        use crate::cmd::reconcile::Action;
+        let created = super::created_spec_of(&pod_doc(BASE));
+        assert_eq!(
+            planned(&pod_doc(BASE), Some(&created), &[]).action,
+            Action::NoOp
+        );
+        for (spec, fields) in [
+            (BASE.replace("900", "901"), vec!["containers.w.command"]),
+            (BASE.replace("'1'", "'2'"), vec!["containers.w.env"]),
+            (
+                BASE.replace("env:", "resources: { limits: { memory: 64Mi } }, env:"),
+                vec!["containers.w.resources"],
+            ),
+            (
+                "{ volumes: [{ name: d, emptyDir: {} }], containers: [{ name: w, image: b, command: [sleep, '900'], env: [{ name: A, value: '1' }], volumeMounts: [{ name: d, mountPath: /d }] }] }"
+                    .to_string(),
+                vec!["containers.w.volumeMounts", "volumes"],
+            ),
+            (
+                BASE.replace("{ containers", "{ hostname: h, containers"),
+                vec!["hostname"],
+            ),
+            // Removed from the manifest: nothing takes it off the pod but a recreate.
+            (
+                "{ containers: [{ name: w, image: b, command: [sleep, '900'] }] }".to_string(),
+                vec!["containers.w.env"],
+            ),
+        ] {
+            let c = planned(&pod_doc(&spec), Some(&created), &[]);
+            assert_eq!(c.action, Action::Replace, "{spec}");
+            assert!(c.changed, "{spec}");
+            assert_eq!(c.cold_fields, fields, "{spec}");
+            assert_eq!(c.diffs.len(), fields.len(), "{spec}");
+        }
+    }
+
+    /// The same declaration spelled another way, or a field that says nothing
+    /// about a running pod, is not a change.
+    #[test]
+    fn a_pod_declared_the_same_is_not_replaced() {
+        use crate::cmd::reconcile::Action;
+        let created = super::created_spec_of(&pod_doc(BASE));
+        for spec in [
+            BASE.replace("name: w, image: b", "image: b, name: w"),
+            BASE.replace("env:", "args: [], env:"),
+            BASE.replace("{ containers", "{ volumes: [], containers"),
+            BASE.replace("{ containers", "{ detach: false, containers"),
+        ] {
+            assert_eq!(
+                planned(&pod_doc(&spec), Some(&created), &[]).action,
+                Action::NoOp,
+                "{spec}"
+            );
+        }
+    }
+
+    /// An upgrade must not ask to recreate the pods an older version created.
+    #[test]
+    fn a_pod_without_a_creation_record_is_named_not_replaced() {
+        use crate::cmd::reconcile::Action;
+        let c = planned(&pod_doc(BASE), None, &[]);
+        assert_eq!(c.action, Action::NoOp);
+        assert_eq!(c.conditions.len(), 1);
+        assert_eq!(c.conditions[0].reason, "FieldsUnverifiable");
+        assert!(c.conditions[0].message.contains("containers.w.env"));
+    }
+
+    #[test]
+    fn an_ignored_member_field_plans_nothing() {
+        use crate::cmd::reconcile::Action;
+        let created = super::created_spec_of(&pod_doc(BASE));
+        let changed = pod_doc(&BASE.replace("'1'", "'2'"));
+        let c = planned(&changed, Some(&created), &["containers.w.env"]);
+        assert_eq!(c.action, Action::NoOp);
+    }
+
+    /// The record sits in the member's annotations, which `inspect` prints.
+    #[test]
+    fn the_creation_record_holds_no_value() {
+        let doc = pod_doc(&BASE.replace("'1'", "'hunter2-secret'"));
+        let created = super::created_spec_of(&doc);
+        assert!(created.contains_key("containers.w.env"));
+        assert!(created.values().all(|v| v.starts_with("sha256:")));
+        assert!(!format!("{created:?}").contains("hunter2"));
+    }
+
+    /// A key a later version adds to a nested block, null when nobody wrote it,
+    /// leaves the digest alone.
+    #[test]
+    fn an_unwritten_nested_key_does_not_change_the_digest() {
+        let digests = |s: &str| super::uncompared_digests(&serde_yaml::from_str(s).unwrap());
+        assert_eq!(
+            digests("{ volumes: [{ name: d, hostPath: { path: /x } }] }"),
+            digests("{ volumes: [{ name: d, hostPath: { path: /x }, later: null, more: [] }] }")
+        );
     }
 
     /// A member with no `name` is `c<i>` by position — the fallback
