@@ -19314,6 +19314,7 @@ mod spawn_step_tests {
         // SAFETY: the child makes only async-signal-safe calls, on fds and buffers
         // created above, and leaves through `_exit`.
         let init = match unsafe { fork() }.unwrap() {
+            // SAFETY: the child side of the fork above: async-signal-safe calls on its own copies.
             ForkResult::Child => unsafe {
                 libc::close(m);
                 libc::write(s, b"one\n".as_ptr().cast(), 4);
@@ -19329,6 +19330,7 @@ mod spawn_step_tests {
         // SAFETY: the forked child only closes its copy of the slave and runs the shim,
         // which never returns; same pattern as the echo test above.
         let shim = match unsafe { fork() }.unwrap() {
+            // SAFETY: the child side of the fork above; the slave is its own copy, closed once.
             ForkResult::Child => unsafe {
                 libc::close(s);
                 log_shim(
