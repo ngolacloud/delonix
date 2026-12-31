@@ -2732,11 +2732,9 @@ pub fn mount_overlay_if_marked(rootfs: &str) -> nix::Result<()> {
     // `.wh..wh..opq`) into what the KERNEL overlay honours: char-dev 0:0
     // whiteouts and opaque directories, in per-container sidecar lowerdirs
     // interleaved into the stack. The shared per-digest layer dirs are left
-    // untouched. `userxattr` is only needed when an opaque dir is present (its
-    // marker is a `user.overlay.opaque` xattr the kernel reads only under that
-    // option); plain char-dev whiteouts need no option. See
-    // `build_whiteout_sidecars`.
-    let (expanded_lowers, userxattr) = build_whiteout_sidecars(base, &lower_paths);
+    // untouched. See `build_whiteout_sidecars`.
+    let (expanded_lowers, opaque) = build_whiteout_sidecars(base, &lower_paths);
+    let userxattr = needs_userxattr(opaque, in_userns());
     let mounted = match fsopen_overlay(
         &expanded_lowers,
         &upperdir,
@@ -2758,6 +2756,21 @@ pub fn mount_overlay_if_marked(rootfs: &str) -> nix::Result<()> {
         other => other,
     };
     mounted.map_err(|e| nix::errno::Errno::from_i32(e.raw_os_error()))
+}
+
+/// Whether the overlay keeps its marks in `user.overlay.*` instead of
+/// `trusted.overlay.*`.
+///
+/// Always inside a user namespace, which may not set a `trusted.` xattr. The
+/// kernel needs one to remove or rename a directory that exists in a lower
+/// layer: it first marks the directory opaque. Without the option that failed
+/// with `EIO` halfway, so `rm -r` of anything the image ships left an emptied
+/// directory behind and `pip install --upgrade` broke a build (#1777).
+///
+/// In the initial user namespace only for an opaque directory this engine
+/// synthesised, whose mark is a `user.` one.
+fn needs_userxattr(synthesised_opaque: bool, in_userns: bool) -> bool {
+    synthesised_opaque || in_userns
 }
 
 /// The new-mount-API half of [`mount_overlay_if_marked`] — split out so the
@@ -2795,7 +2808,7 @@ fn fsopen_overlay(
     // root inside a user namespace) cannot set `trusted.*`, so the opaque dirs
     // this engine synthesises for OCI `.wh..wh..opq` markers are tagged
     // `user.overlay.opaque` and are only honoured under this flag (podman's
-    // rootless default). Set only when a synthesised opaque dir is in the stack.
+    // rootless default). See `needs_userxattr`.
     if userxattr {
         fsconfig_set_flag(&fs, "userxattr")?;
     }
@@ -19322,8 +19335,8 @@ mod whiteout_synthesis_tests {
     //! doc comment and the `rabbitmq:4.0-management-alpine` reproduction); here
     //! the decomposition is pinned without needing a user namespace.
     use super::{
-        build_whiteout_sidecars, is_confined_rel, layer_whiteouts, parse_whiteout_cache,
-        plan_layer, walk_whiteouts, write_whiteout_cache, Whiteout,
+        build_whiteout_sidecars, is_confined_rel, layer_whiteouts, needs_userxattr,
+        parse_whiteout_cache, plan_layer, walk_whiteouts, write_whiteout_cache, Whiteout,
     };
     use std::path::{Path, PathBuf};
 
@@ -19479,6 +19492,16 @@ mod whiteout_synthesis_tests {
         let cache = d.path().join("cafe.whiteouts");
         assert!(cache.exists(), "walk should have written the cache");
         assert_eq!(std::fs::read_to_string(&cache).unwrap(), "f etc/.wh.gone\n");
+    }
+
+    /// Without `userxattr` a user namespace cannot remove a directory of the
+    /// image (#1777); in the initial one the `trusted.` marks keep working.
+    #[test]
+    fn an_overlay_mounted_in_a_user_namespace_keeps_its_marks_in_user_xattrs() {
+        assert!(needs_userxattr(false, true));
+        assert!(needs_userxattr(true, true));
+        assert!(needs_userxattr(true, false));
+        assert!(!needs_userxattr(false, false));
     }
 
     #[test]
