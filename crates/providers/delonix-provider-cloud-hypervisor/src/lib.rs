@@ -2061,6 +2061,14 @@ fn parse_qemu_snapshot_list(out: &str) -> Vec<String> {
 
 /// Boots `cloud-hypervisor` INSIDE the infra netns, in the background, and returns
 /// the PID (real, visible on the host).
+/// The serial port Cloud Hypervisor gives the guest, as its kernel names it: a
+/// PL011 on arm64, a 16550 on x86-64.
+const SERIAL_CONSOLE: &str = if cfg!(target_arch = "aarch64") {
+    "ttyAMA0"
+} else {
+    "ttyS0"
+};
+
 /// Locates the `rust-hypervisor-fw` that the installer places (or one pointed to by
 /// `$DELONIX_HYPERVISOR_FW`), so Cloud Hypervisor can boot cloud images without an
 /// explicit `--firmware`. Returns the 1st existing path, or `None`.
@@ -2394,7 +2402,7 @@ fn boot_ch(
         ch.push(
             cfg.cmdline
                 .clone()
-                .unwrap_or_else(|| "console=ttyS0 root=/dev/vda1 rw".into()),
+                .unwrap_or_else(|| format!("console={SERIAL_CONSOLE} root=/dev/vda1 rw")),
         );
     } else if let Some(fw) = cfg.firmware.clone().or_else(default_ch_firmware) {
         // Without an explicit kernel or firmware: a cloud image (the golden) needs

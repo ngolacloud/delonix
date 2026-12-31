@@ -738,6 +738,92 @@ fn user_label_pairs(pod: &str, labels: &BTreeMap<String, String>) -> Vec<String>
 pub(crate) fn create_pod(
     name: &str,
     namespace: Option<String>,
+    spec: PodSpec,
+    hold: bool,
+    // The document's own labels. Taken as an argument and not read off the spec
+    // because a Pod spec has no `labels` field: they live in `metadata`, the k8s
+    // shape, and this is the one place that can put them on a member.
+    user_labels: &BTreeMap<String, String>,
+) -> Result<()> {
+    let ns = namespace.clone().unwrap_or_else(|| "default".to_string());
+    let created = start_pod(name, namespace, spec, hold, user_labels);
+    if created.is_err() {
+        let (_, store) = open_stores()?;
+        if members_of(&store, name)?.is_empty() {
+            remove_shared_empty_dirs(name, &ns);
+        }
+    }
+    created
+}
+
+/// On a volume: the pod whose `emptyDir` it backs.
+const EMPTY_DIR_LABEL: &str = "delonix.io/pod-emptydir";
+
+/// The store the pod's own volumes live in: its namespace's, where its members
+/// look a volume name up first.
+fn empty_dir_store(ns: &str) -> Result<delonix_volume::VolumeStore> {
+    let root = super::util::state_root();
+    Ok(match ns {
+        "" | "default" => delonix_volume::VolumeStore::open(root)?,
+        _ => delonix_volume::VolumeStore::open_scoped(root, ns)?,
+    })
+}
+
+/// Creates, empty, the volumes behind the pod's shared `emptyDir`s.
+fn create_shared_empty_dirs(pod: &str, ns: &str, names: &[String]) -> Result<()> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    // One from an earlier pod of this name whose members went away one by one: an
+    // `emptyDir` never outlives its pod.
+    remove_shared_empty_dirs(pod, ns);
+    let store = empty_dir_store(ns)?;
+    for n in names {
+        if store.inspect(n).is_ok() {
+            return Err(Error::Conflict(format!(
+                "pod '{pod}': the volume '{n}' its shared emptyDir would use already exists and \
+                 is not the engine's — rename it"
+            )));
+        }
+        let vol = store.create(n)?;
+        std::fs::write(
+            store
+                .volume_dir(n)
+                .join(delonix_linux::volume_seed::NO_SEED_FILE),
+            "",
+        )?;
+        // Kubernetes' mode for an `emptyDir`: members may run as different users.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&vol.mountpoint, std::fs::Permissions::from_mode(0o777))?;
+        let label = (EMPTY_DIR_LABEL.to_string(), Some(pod.to_string()));
+        store.set_metadata(n, &[label], &[])?;
+    }
+    Ok(())
+}
+
+/// Removes the volumes of [`create_shared_empty_dirs`]. Best-effort and said: the
+/// pod itself is gone, and what stays is a volume the operator can see.
+fn remove_shared_empty_dirs(pod: &str, ns: &str) {
+    let Ok(store) = empty_dir_store(ns) else {
+        return;
+    };
+    for v in store.list().unwrap_or_default() {
+        if v.labels.get(EMPTY_DIR_LABEL).map(String::as_str) != Some(pod) {
+            continue;
+        }
+        if let Err(e) = store.remove_with(&v.name, Some(&delonix_linux::remove_tree_mapped)) {
+            output::warn(&super::po::tf(
+                "pod '{pod}': its emptyDir volume '{vol}' was not removed: {err}",
+                &[("pod", pod), ("vol", &v.name), ("err", &e.to_string())],
+            ));
+        }
+    }
+}
+
+/// [`create_pod`] without the cleanup of the volumes it makes.
+fn start_pod(
+    name: &str,
+    namespace: Option<String>,
     mut spec: PodSpec,
     hold: bool,
     // The document's own labels. Taken as an argument and not read off the spec
@@ -866,6 +952,14 @@ pub(crate) fn create_pod(
                 ),
             });
         }
+    }
+
+    // The `emptyDir`s its containers share, before the first of them starts.
+    let shared = delonix_compute::pod::share_empty_dirs(name, &mut spec)
+        .and_then(|names| create_shared_empty_dirs(name, &ns, &names));
+    if let Err(e) = shared {
+        infra::detach_container(&netns, &ip);
+        return Err(e);
     }
 
     // 1b. `initContainers` (ADR-0123 D2): each runs to completion, in order, in
@@ -1477,6 +1571,7 @@ pub(crate) fn remove_pod(name: &str, force: bool) -> Result<()> {
     // Now safe to tear down the shared netns (all members gone).
     let netns = pod_netns_name(name);
     infra::detach_container(&netns, &pod_ip(&members, &netns));
+    remove_shared_empty_dirs(name, &members[0].namespace);
     println!(
         "pod/{name}: removed ({} container(s) + shared netns)",
         members.len()

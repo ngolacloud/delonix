@@ -67,6 +67,8 @@ pub(crate) struct KindCluster {
     /// How many control-planes. >1 is HA — delonix runs an HAProxy container as
     /// the stable endpoint (VIP) in front of them.
     pub control_planes: u32,
+    /// Keep the nodes of a create that fails, to look into them.
+    pub retain: bool,
 }
 
 /// Is the port free? Checks the TWO places that matter: no live container
@@ -935,11 +937,7 @@ fn create_ha(images: &ImageStore, store: &Store, cfg: &KindCluster) -> Result<()
     node_must(
         leader,
         "kubeadm init",
-        &format!(
-            "kubeadm init --config {NODE_SHARED}/kubeadm.conf --upload-certs \
-             --ignore-preflight-errors=Swap,SystemVerification,FileContent--proc-sys-net-bridge-bridge-nf-call-iptables,Mem,NumCPU \
-             2>&1 | tail -3"
-        ),
+        &kubeadm_init_script("--upload-certs"),
     )?;
     let (_, up_out) = node_exec_capture(
         leader,
@@ -1235,8 +1233,28 @@ fn boot_node(
         "containerd snapshotter",
         &link_fuse_overlayfs_root_script(NODE_CONTAINERD_CONFIG, "/var/lib"),
     )?;
+    node_must(&c, "IPv4 forwarding", ENABLE_IP_FORWARD)?;
     Ok(c)
 }
+
+/// The `kubeadm init` of a kind node. Its status is the command's own: piped into
+/// `tail`, it was `tail`'s, so a refused preflight counted as a control-plane that
+/// had started, and the create failed minutes later naming the CNI. [`node_must`]
+/// already shows only the last lines. PURE.
+fn kubeadm_init_script(extra: &str) -> String {
+    format!(
+        "kubeadm init --config {NODE_SHARED}/kubeadm.conf {extra} \
+         --ignore-preflight-errors=Swap,SystemVerification,\
+         FileContent--proc-sys-net-bridge-bridge-nf-call-iptables,Mem,NumCPU 2>&1"
+    )
+}
+
+/// Turns on IPv4 forwarding in the node's OWN network namespace, and checks it
+/// took. A new namespace copies the host's value, so on a host that does not
+/// route — a stock Debian, the macOS guest — `kubeadm init` stopped at the
+/// preflight `FileContent--proc-sys-net-ipv4-ip_forward` (#1768).
+const ENABLE_IP_FORWARD: &str = "echo 1 > /proc/sys/net/ipv4/ip_forward; \
+     [ \"$(cat /proc/sys/net/ipv4/ip_forward)\" = 1 ]";
 
 /// containerd's configuration in the kind node image.
 const NODE_CONTAINERD_CONFIG: &str = "/etc/containerd/config.toml";
@@ -1405,16 +1423,60 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
     preflight_cgroup_controllers()?;
     // From here on, a `cluster ls` that finds a node without `admin.conf` must
     // tell a create still on its way from one that died: this file says which.
+    let had_state = cluster_dir(&cfg.name).exists();
     let _in_progress = CreateInProgress::mark(&cfg.name)?;
-    if cfg.control_planes > 1 {
+    let created = if cfg.control_planes > 1 {
         // HA: several control-planes behind a stable endpoint. Delonix now
         // provisions that endpoint — an HAProxy CONTAINER on the cluster network,
         // TCP-balancing 6443 across the control-planes (what `kind` does with
         // `kindest/haproxy`) — so `controlPlaneEndpoint` points at the LB, not at
         // one CP. See `create_ha`.
-        return create_ha(images, store, cfg);
+        create_ha(images, store, cfg)
+    } else {
+        create_single(images, store, cfg, node)
+    };
+    if created.is_err() {
+        if cfg.retain {
+            super::output::warn(&super::po::tf(
+                "the nodes were kept (--retain) — `delonix delete clusters {name}` removes them",
+                &[("name", &cfg.name)],
+            ));
+        } else {
+            discard_failed_create(images, store, &cfg.name, had_state);
+        }
     }
+    created
+}
 
+/// Takes down what a failed `cluster create` left: nodes that belong to no
+/// working cluster kept their ports, memory and name, so the retry was refused
+/// with «node already exists». Best-effort — the create's own error is the one to
+/// report. `had_state`: the directory was there before this create, and may be
+/// another cluster's (a `mode: vm` one keeps its SSH key in it), so it stays.
+fn discard_failed_create(images: &ImageStore, store: &Store, name: &str, had_state: bool) {
+    for n in nodes_of(store, name).unwrap_or_default() {
+        if let Err(e) = container::remove_container(images, store, &n, true) {
+            super::output::warn(&super::po::tf(
+                "could not remove node '{node}' of the failed create: {err}",
+                &[("node", &n.name), ("err", &e.to_string())],
+            ));
+        }
+    }
+    if cluster_network_exists(name) {
+        remove_cluster_network(name);
+    }
+    if !had_state {
+        let _ = std::fs::remove_dir_all(cluster_dir(name));
+    }
+}
+
+/// The single-control-plane path of [`create`].
+fn create_single(
+    images: &ImageStore,
+    store: &Store,
+    cfg: &KindCluster,
+    node: String,
+) -> Result<()> {
     super::output::info(&format!(
         "{} \"{}\"",
         super::po::t("Creating cluster"),
@@ -1534,15 +1596,7 @@ pub(crate) fn create(images: &ImageStore, store: &Store, cfg: &KindCluster) -> R
     // `kubeadm init` pulls the control-plane images in here — it is the slowest
     // step of all.
     p.step(super::po::t("Starting control-plane"), "🕹️");
-    node_must(
-        &c,
-        "kubeadm init",
-        &format!(
-            "kubeadm init --config {NODE_SHARED}/kubeadm.conf \
-             --ignore-preflight-errors=Swap,SystemVerification,FileContent--proc-sys-net-bridge-bridge-nf-call-iptables,Mem,NumCPU \
-             2>&1 | tail -3"
-        ),
-    )?;
+    node_must(&c, "kubeadm init", &kubeadm_init_script(""))?;
 
     p.ok();
 
@@ -4025,7 +4079,7 @@ mod tests {
     #[test]
     fn both_create_paths_install_the_default_storage_class() {
         let src = include_str!("kindmode.rs");
-        for f in ["fn create(", "fn create_ha("] {
+        for f in ["fn create_single(", "fn create_ha("] {
             let start = src.find(f).unwrap_or_else(|| panic!("{f} not found"));
             let body = &src[start..];
             // The function ends where the next top-level item starts.
@@ -4789,6 +4843,15 @@ mod tests {
         assert_eq!(k8s_version_from_image("myregistry.local/node:custom"), None);
     }
 
+    #[test]
+    fn a_refused_kubeadm_init_is_not_hidden_by_a_pipe() {
+        let s = kubeadm_init_script("--upload-certs");
+        assert!(!s.contains('|'), "{s}");
+        assert!(s.contains("kubeadm.conf --upload-certs --ignore"), "{s}");
+        // One word: kubeadm reads the list as a single flag value.
+        assert!(s.contains("SystemVerification,FileContent--proc"), "{s}");
+    }
+
     fn cluster_for(image: &str, k8s_version: Option<&str>) -> KindCluster {
         KindCluster {
             name: "c".into(),
@@ -4800,6 +4863,7 @@ mod tests {
             cni: "default".into(),
             k8s_version: k8s_version.map(str::to_string),
             workers: 0,
+            retain: false,
         }
     }
 

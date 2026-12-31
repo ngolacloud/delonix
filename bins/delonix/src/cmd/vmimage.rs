@@ -1967,6 +1967,21 @@ pub(crate) const DEFAULT_K8S_VERSION: &str = "1.37";
 /// amd64; this is where that decision is spelled.
 pub(crate) const GOLDEN_ARCH: &str = "amd64";
 
+/// Refuses to fetch an official image for a VM of a host that cannot run it.
+/// They are all [`GOLDEN_ARCH`] (ADR-0018), and on arm64 `vm create` downloaded one
+/// before anything said so (#1764). `host` is `std::env::consts::ARCH`.
+pub(crate) fn refuse_official_image_of_another_arch(host: &str) -> Result<()> {
+    if host == "x86_64" {
+        return Ok(());
+    }
+    Err(Error::Unavailable(super::po::tf(
+        "the official VM images are {image} only, and this host is {host} — name an image of \
+         this architecture instead: `--url-img <https://…-arm64.qcow2>` or `--disk <file>` \
+         (Debian, Ubuntu, Fedora and Rocky publish theirs)",
+        &[("image", GOLDEN_ARCH), ("host", host)],
+    )))
+}
+
 /// VIRTUAL disk size of the golden, in GiB.
 ///
 /// The Ubuntu base image ships at 3.5 GiB (≈2.4 GB of usable root), and that

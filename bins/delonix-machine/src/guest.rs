@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use delonix_model::Error;
 
 use crate::machine::{Config, Paths};
+use crate::relay;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -354,6 +355,7 @@ pub fn run_in_guest(
 ) -> Result<i32> {
     use std::io::IsTerminal;
     let mut cmd = Command::new("ssh");
+    let token = relay::token();
     // A terminal in the guest only when BOTH ends are one here. With it, `run
     // -it` works and Ctrl-C reaches the command instead of only killing ssh;
     // forced on a pipe it would rewrite line endings and merge stderr in.
@@ -366,16 +368,26 @@ pub fn run_in_guest(
         // option, and ONE already-quoted word so the remote shell cannot
         // re-split what the caller meant as separate arguments.
         cmd.arg("--");
-        let run = remote_command(argv);
+        let run = format!("{}={token} {}", relay::TOKEN_ENV, remote_command(argv));
         cmd.arg(match dir {
             Some(d) => format!("cd {} && {run}", shell_quote(&d.to_string_lossy())),
             None => run,
         });
     }
-    let status = cmd
-        .stdin(Stdio::inherit())
-        .status()
-        .map_err(|e| spawn_error("ssh", e))?;
+    // A session of its own per signal: the one the command holds is busy with it.
+    let to_guest = ssh_args(paths, cfg, ip);
+    let deliver = move |signal: &str| {
+        let _ = Command::new("ssh")
+            .args(&to_guest)
+            .arg("--")
+            .arg(relay::deliver_script(&token, signal))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    };
+    let status =
+        relay::wait(cmd.stdin(Stdio::inherit()), deliver).map_err(|e| spawn_error("ssh", e))?;
     match classify_exit(status.code().unwrap_or(1), || ssh_reachable(paths, cfg, ip)) {
         Exit::Workload(code) => Ok(code),
         Exit::SshFailed => Err(Error::Unavailable(format!(

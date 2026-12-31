@@ -46,6 +46,8 @@ pub fn run_spec<'h>(
         } else {
             None
         },
+        // The caller's, not the launch's: see `HostWorkload::create`.
+        on_published: None,
         hosts_ip,
         dns,
         host_pid: c.host_pid,

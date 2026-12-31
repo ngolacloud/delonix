@@ -4243,13 +4243,13 @@ msgstr "taxa tem de ser positiva: {s}"
 
 msgid ""
 "warning: volume '{vol}': emptyDir without `medium: Memory` is node DISK in "
-"Kubernetes, but this engine always backs it with tmpfs (host RAM, no `size=` "
-"— up to half the RAM). Declare `medium: Memory` to say so explicitly, or use "
+"Kubernetes, but this engine backs one mounted by a single container with tmpfs "
+"(host RAM, no `size=` — up to half the RAM). Declare `medium: Memory` to say so explicitly, or use "
 "a named volume for large scratch space."
 msgstr ""
 "aviso: volume '{vol}': um emptyDir sem `medium: Memory` é DISCO do nó em "
-"Kubernetes, mas este motor apoia-o sempre em tmpfs (RAM do host, sem `size=` "
-"— até metade da RAM). Declara `medium: Memory` para o dizer explicitamente, "
+"Kubernetes, mas este motor apoia em tmpfs um que só um contentor monta (RAM do "
+"host, sem `size=` — até metade da RAM). Declara `medium: Memory` para o dizer explicitamente, "
 "ou usa um volume nomeado para scratch grande."
 
 msgid ""
@@ -5845,8 +5845,8 @@ msgstr "Plataforma da imagem a puxar (Docker/Podman `--platform`, ex. `linux/amd
 msgid "File-mode creation mask for the container process, in octal (Podman `--umask`, e.g. `0077`). Default keeps the runtime `0022`."
 msgstr "Máscara de criação de ficheiros para o processo do contentor, em octal (Podman `--umask`, ex. `0077`). Por omissão mantém o `0022` do motor."
 
-msgid "Cgroup namespace mode: `private` (own cgroup namespace) or `host` (share the host's view) (Docker/Podman `--cgroupns`). Default `host`."
-msgstr "Modo do espaço de nomes de cgroup: `private` (espaço de nomes próprio) ou `host` (partilha a vista do host) (Docker/Podman `--cgroupns`). Por omissão `host`."
+msgid "Cgroup namespace mode: `private` (own cgroup namespace) or `host` (share the host's view) (Docker/Podman `--cgroupns`). Default `private`."
+msgstr "Modo do espaço de nomes de cgroup: `private` (espaço de nomes próprio) ou `host` (partilha a vista do host) (Docker/Podman `--cgroupns`). Por omissão `private`."
 
 msgid "Signal `stop` sends first (Docker/Podman `--stop-signal`, e.g. `SIGINT` or `2`). Default `SIGTERM`; `SIGKILL` still follows after the grace period"
 msgstr "Sinal que o `stop` envia primeiro (Docker/Podman `--stop-signal`, ex. `SIGINT` ou `2`). Por omissão `SIGTERM`; o `SIGKILL` ainda vem a seguir ao período de graça"
@@ -23433,6 +23433,21 @@ msgstr "nenhum plugin instalado tem {kind} em '{version}' — há: {known}"
 
 msgid "Also in"
 msgstr "Também em"
+
+msgid "the nodes were kept (--retain) — `delonix delete clusters {name}` removes them"
+msgstr "os nós ficaram (--retain) — `delonix delete clusters {name}` remove-os"
+
+msgid "could not remove node '{node}' of the failed create: {err}"
+msgstr "não foi possível remover o nó '{node}' da criação falhada: {err}"
+
+msgid "pod '{pod}': its emptyDir volume '{vol}' was not removed: {err}"
+msgstr "pod '{pod}': o volume '{vol}' do seu emptyDir não foi removido: {err}"
+
+msgid "the official VM images are {image} only, and this host is {host} — name an image of this architecture instead: `--url-img <https://…-arm64.qcow2>` or `--disk <file>` (Debian, Ubuntu, Fedora and Rocky publish theirs)"
+msgstr "as imagens de VM oficiais são só {image}, e este host é {host} — indica uma imagem desta arquitectura: `--url-img <https://…-arm64.qcow2>` ou `--disk <ficheiro>` (Debian, Ubuntu, Fedora e Rocky publicam as suas)"
+
+msgid "Keep the nodes when the create fails, to look into them. By default a failed create removes what it made"
+msgstr "Mantém os nós quando a criação falha, para os poderes examinar. Por omissão, uma criação falhada remove o que fez"
 
 msgid "Read a registry token from stdin, for this download only"
 msgstr "Lê um token do registo do stdin, só para esta transferência"

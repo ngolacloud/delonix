@@ -293,12 +293,59 @@ impl LibvirtHost {
         let virsh = binary_in_path("virsh");
         LibvirtHost {
             virsh,
-            qemu: binary_in_path("qemu-system-x86_64"),
+            qemu: binary_in_path(HOST.qemu),
             kvm: std::path::Path::new("/dev/kvm").exists(),
             system_uri: virsh && system_libvirt_usable(),
         }
     }
 }
+
+/// What a domain says differently on each host architecture. A guest runs the
+/// host's own: KVM virtualizes a CPU, it does not translate one.
+#[derive(Debug, Clone, Copy)]
+struct GuestArch {
+    /// `<type arch=…>`, and the image's.
+    name: &'static str,
+    qemu: &'static str,
+    /// The machine type when the operator names none.
+    machine: &'static str,
+    /// The interrupt controller's element under `<features>`.
+    interrupts: &'static str,
+    /// The first serial port, as the guest's kernel names it.
+    console: &'static str,
+    /// The screen of a domain nobody asked a screen of.
+    video: &'static str,
+    /// No legacy BIOS: a disk boots through UEFI, which libvirt picks from what the
+    /// distribution installed.
+    needs_uefi: bool,
+}
+
+const X86_64: GuestArch = GuestArch {
+    name: "x86_64",
+    qemu: "qemu-system-x86_64",
+    machine: "q35",
+    interrupts: "<apic/>",
+    console: "ttyS0",
+    video: "vga",
+    needs_uefi: false,
+};
+
+/// `virt` has no VGA, no APIC and no 16550 UART.
+const AARCH64: GuestArch = GuestArch {
+    name: "aarch64",
+    qemu: "qemu-system-aarch64",
+    machine: "virt",
+    interrupts: "<gic/>",
+    console: "ttyAMA0",
+    video: "virtio",
+    needs_uefi: true,
+};
+
+const HOST: GuestArch = if cfg!(target_arch = "aarch64") {
+    AARCH64
+} else {
+    X86_64
+};
 
 /// The libvirt backend's report against `host`.
 pub fn libvirt_report(host: &LibvirtHost) -> ProviderReport {
@@ -309,10 +356,7 @@ pub fn libvirt_report(host: &LibvirtHost) -> ProviderReport {
             "virsh is not installed (libvirt-clients)".to_string(),
         )
     } else if !host.qemu {
-        (
-            "QemuMissing",
-            "qemu-system-x86_64 is not installed".to_string(),
-        )
+        ("QemuMissing", format!("{} is not installed", HOST.qemu))
     } else if !host.kvm {
         (
             "NoKvm",
@@ -328,7 +372,8 @@ pub fn libvirt_report(host: &LibvirtHost) -> ProviderReport {
     };
     // The system connection is what most of the network-facing rows need; a
     // session-only host keeps the lifecycle and loses the observed address.
-    let bin = |s: S| s.on_host(available, "virsh + qemu-system-x86_64 not both installed");
+    let missing = format!("virsh + {} not both installed", HOST.qemu);
+    let bin = |s: S| s.on_host(available, &missing);
     // Narrowed AFTER `bin`: a host without virsh has no system connection
     // either, whatever the probe struct says — `probe()` derives one from the
     // other, but the declaration must not depend on that coupling.
@@ -2143,6 +2188,13 @@ fn libvirt_extra_nic_xml(n: &ExtraNic) -> String {
 }
 
 pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
+    // The unit tests pin the x86-64 domain wherever they run; the other one has
+    // its own, by name.
+    let arch = if cfg!(test) { X86_64 } else { HOST };
+    domain_xml_for(&arch, cfg, overlay, mac)
+}
+
+fn domain_xml_for(arch: &GuestArch, cfg: &VmConfig, overlay: &str, mac: &str) -> String {
     // Full-domain escape hatch: the manifest author owns the entire XML. The
     // rootless seclabel is still injected at boot (`create`, via the </domain>
     // replace), so a full override keeps working under system libvirt.
@@ -2248,11 +2300,19 @@ pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
         s.push_str("  </cputune>\n");
     }
     // Boot: firmware (cloud images) or direct kernel.
-    let machine = cfg.machine.as_deref().unwrap_or("q35");
+    let machine = cfg.machine.as_deref().unwrap_or(arch.machine);
+    let uefi = arch.needs_uefi && cfg.kernel.is_none() && cfg.firmware.is_none();
     s.push_str(&format!(
-        "  <os>\n    <type arch='x86_64' machine='{}'>hvm</type>\n",
+        "  <os{}>\n    <type arch='{}' machine='{}'>hvm</type>\n",
+        if uefi { " firmware='efi'" } else { "" },
+        arch.name,
         xml_escape(machine)
     ));
+    if uefi {
+        // Left to choose, libvirt took the Secure Boot build, and a stock Debian 12
+        // arm64 image died in it before its kernel («Synchronous Exception»).
+        s.push_str("    <firmware><feature enabled='no' name='secure-boot'/></firmware>\n");
+    }
     if let Some(k) = &cfg.kernel {
         s.push_str(&format!("    <kernel>{}</kernel>\n", xml_escape(k)));
         if let Some(i) = &cfg.initrd {
@@ -2261,7 +2321,7 @@ pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
         let cmdline = cfg
             .cmdline
             .clone()
-            .unwrap_or_else(|| "console=ttyS0 root=/dev/vda1 rw".into());
+            .unwrap_or_else(|| format!("console={} root=/dev/vda1 rw", arch.console));
         s.push_str(&format!(
             "    <cmdline>{}</cmdline>\n",
             xml_escape(&cmdline)
@@ -2284,7 +2344,10 @@ pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
         }
     }
     s.push_str("  </os>\n");
-    s.push_str("  <features>\n    <acpi/>\n    <apic/>\n  </features>\n");
+    s.push_str(&format!(
+        "  <features>\n    <acpi/>\n    {}\n  </features>\n",
+        arch.interrupts
+    ));
     // Memory hotplug needs a guest node topology: a DIMM is plugged into a
     // node. One cell, every vCPU, the boot memory.
     let node_cell = max_kib.map(|_| {
@@ -2305,7 +2368,10 @@ pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
         "  <on_reboot>restart</on_reboot>\n  <on_crash>{on_crash}</on_crash>\n"
     ));
     s.push_str("  <devices>\n");
-    s.push_str("    <emulator>/usr/bin/qemu-system-x86_64</emulator>\n");
+    s.push_str(&format!(
+        "    <emulator>/usr/bin/{}</emulator>\n",
+        arch.qemu
+    ));
     // main disk: qcow2 overlay via virtio (vda). The backing file (the base
     // image) is declared EXPLICITLY: on Ubuntu the per-domain AppArmor profile
     // (virt-aa-helper) only whitelists paths present in the XML — without
@@ -2461,7 +2527,10 @@ pub fn libvirt_domain_xml(cfg: &VmConfig, overlay: &str, mac: &str) -> String {
             xml_escape(m)
         )),
         None if cfg.vnc => s.push_str("    <video><model type='virtio' heads='1'/></video>\n"),
-        None => s.push_str("    <video><model type='vga' heads='1'/></video>\n"),
+        None => s.push_str(&format!(
+            "    <video><model type='{}' heads='1'/></video>\n",
+            arch.video
+        )),
     }
     // VFIO: PCI device passthrough (SR-IOV VF, GPU).
     for dev in &cfg.devices {
@@ -3971,7 +4040,7 @@ impl VmBackend for LibvirtBackend {
     }
 
     fn available(&self) -> bool {
-        binary_in_path("virsh") && binary_in_path("qemu-system-x86_64")
+        binary_in_path("virsh") && binary_in_path(HOST.qemu)
     }
 
     fn boot(
@@ -8159,5 +8228,39 @@ mod hotplug_tests {
             memory_outcome(3072, None),
             HotplugOutcome::Partial { .. }
         ));
+    }
+}
+
+#[cfg(test)]
+mod arch_tests {
+    use super::*;
+
+    #[test]
+    fn an_arm64_host_gets_an_arm64_domain() {
+        let cfg = VmConfig {
+            name: "v".into(),
+            memory: "1G".into(),
+            vcpus: 1,
+            ..Default::default()
+        };
+        let xml = domain_xml_for(&AARCH64, &cfg, "/v.qcow2", "52:54:00:00:00:01");
+        for want in [
+            "<os firmware='efi'>",
+            "<feature enabled='no' name='secure-boot'/>",
+            "<type arch='aarch64' machine='virt'>",
+            "<gic/>",
+            "/usr/bin/qemu-system-aarch64",
+        ] {
+            assert!(xml.contains(want), "{want}:\n{xml}");
+        }
+        for not in ["x86_64", "q35", "<apic/>", "'vga'"] {
+            assert!(!xml.contains(not), "{not}:\n{xml}");
+        }
+        // Firmware the operator names is used as it is.
+        let named = VmConfig {
+            firmware: Some("/fw.fd".into()),
+            ..cfg
+        };
+        assert!(domain_xml_for(&AARCH64, &named, "/v.qcow2", "").contains("  <os>\n"));
     }
 }
