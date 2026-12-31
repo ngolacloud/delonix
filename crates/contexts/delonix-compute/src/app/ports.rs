@@ -29,6 +29,8 @@ pub struct ImageConfig {
     /// Read so a rootless `--net host` run can warn BEFORE the workload hits
     /// the privileged bind it cannot do (issue #1011).
     pub exposed_ports: Vec<String>,
+    /// The image's `STOPSIGNAL`, used when the run asks for none.
+    pub stop_signal: Option<String>,
 }
 
 /// Images: resolve a reference (pulling it when absent), read its config, and

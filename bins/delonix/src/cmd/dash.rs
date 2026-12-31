@@ -469,6 +469,7 @@ impl DashData {
         if want_c {
             for (name, st, img, starttime, id, usage, net) in &containers {
                 let up = starttime
+                    .filter(|_| matches!(*st, Status::Running | Status::Paused))
                     .and_then(super::output::uptime_from_starttime)
                     .map(super::output::fmt_duration_secs)
                     .unwrap_or_else(|| "-".to_string());

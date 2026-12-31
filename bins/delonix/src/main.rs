@@ -333,7 +333,7 @@ enum Cmd {
         /// The term to search for (e.g. `nginx`).
         term: String,
         /// Cap the number of results (`docker search --limit`). Default 25.
-        #[arg(long, default_value_t = 25)]
+        #[arg(long, default_value_t = 25, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..=100))]
         limit: usize,
     },
     /// Authenticate to an OCI registry.

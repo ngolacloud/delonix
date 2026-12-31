@@ -2405,7 +2405,7 @@ spec:
   volumes:
     - name: site
       hostPath:
-        path: /srv/www                # bind mount of a host directory
+        path: /usr/share # bind mount; any host directory that EXISTS (`ls` it)
     - name: scratch
       emptyDir: {}                    # ephemeral =&gt; tmpfs
 
@@ -2460,7 +2460,7 @@ spec:
   volumes:
     - name: site
       hostPath:                       # bind mount of a host directory
-        path: /srv/www
+        path: /usr/share # a directory that must exist on the host
     - name: scratch
       emptyDir:                       # ephemeral, backed by tmpfs (host RAM)
         medium: Memory                # &quot;&quot; would warn: k8s means node disk, this engine always uses tmpfs
@@ -2727,7 +2727,7 @@ spec:
   volumes:
     - name: site
       hostPath:
-        path: /srv/www                # bind mount of a host directory
+        path: /usr/share # bind mount; any host directory that EXISTS (`ls` it)
     - name: scratch
       emptyDir: {}                    # ephemeral =&gt; tmpfs
 
@@ -2782,7 +2782,7 @@ spec:
   volumes:
     - name: site
       hostPath:                       # bind mount of a host directory
-        path: /srv/www
+        path: /usr/share # a directory that must exist on the host
     - name: scratch
       emptyDir:                       # ephemeral, backed by tmpfs (host RAM)
         medium: Memory                # &quot;&quot; would warn: k8s means node disk, this engine always uses tmpfs
@@ -4177,7 +4177,7 @@ spec:
   volumes:
     - name: site
       hostPath:
-        path: /srv/www                # bind mount of a host directory
+        path: /usr/share # bind mount; any host directory that EXISTS (`ls` it)
     - name: scratch
       emptyDir: {}                    # ephemeral =&gt; tmpfs
 
@@ -4232,7 +4232,7 @@ spec:
   volumes:
     - name: site
       hostPath:                       # bind mount of a host directory
-        path: /srv/www
+        path: /usr/share # a directory that must exist on the host
     - name: scratch
       emptyDir:                       # ephemeral, backed by tmpfs (host RAM)
         medium: Memory                # &quot;&quot; would warn: k8s means node disk, this engine always uses tmpfs

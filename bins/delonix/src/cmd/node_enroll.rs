@@ -446,7 +446,7 @@ pub fn run_node_ca(cmd: NodeCaCmd) -> Result<()> {
 
 #[derive(Debug, clap::Args)]
 pub struct NodeEnrollArgs {
-    /// The enrollment authority address: `host:port` or `tcp://host:port`.
+    /// The enrollment authority address: `host:port`, `tcp://host:port` or `https://host:port`.
     #[arg(long)]
     server: String,
     /// The node CA certificate (PEM) to PIN for the authority's server identity —
@@ -513,6 +513,7 @@ pub fn run_node_enroll(args: NodeEnrollArgs) -> Result<()> {
     let host = args
         .server
         .strip_prefix("tcp://")
+        .or_else(|| args.server.strip_prefix("https://"))
         .unwrap_or(&args.server)
         .trim_end_matches('/');
     let url = format!("https://{host}/v1/enroll");

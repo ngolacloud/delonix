@@ -371,12 +371,17 @@ delonix build -t myapp:dev -f build/Other .  # explicit file
 <tr>
 <td><code>HEALTHCHECK [opts] CMD &lt;cmd&gt;</code> / <code>HEALTHCHECK NONE</code></td>
 <td><code>CMD</code> 之后的部分会被存为这个镜像的健康检查命令</td>
-<td><code>CMD</code> 之前的选项会被忽略。被 <code>delonix container healthcheck &lt;id&gt;</code> 以及 compose 的 <code>depends_on: condition: service_healthy</code> 用到。</td>
+<td>选项（<code>--interval</code>、<code>--timeout</code>、<code>--start-period</code>、<code>--start-interval</code>、<code>--retries</code>）也会被记录。<code>NONE</code> 会关闭基础镜像的健康检查。被 <code>delonix container healthcheck &lt;id&gt;</code> 以及 compose 的 <code>depends_on: condition: service_healthy</code> 用到。</td>
 </tr>
 <tr>
-<td><code>LABEL</code>、<code>EXPOSE</code>、<code>MAINTAINER</code>、<code>VOLUME</code>、<code>STOPSIGNAL</code>、<code>SHELL</code>、<code>ONBUILD</code></td>
-<td><strong>被接受，但会被忽略</strong></td>
-<td>只是元数据；对构建没有影响。</td>
+<td><code>LABEL</code>、<code>EXPOSE</code>、<code>VOLUME</code>、<code>STOPSIGNAL</code></td>
+<td>记录到镜像配置中，叠加在基础镜像的声明之上</td>
+<td><code>stop</code> 会发送镜像的 <code>STOPSIGNAL</code>，除非运行时给了 <code>--stop-signal</code>。<code>VOLUME</code> 本身不会创建卷。</td>
+</tr>
+<tr>
+<td><code>MAINTAINER</code>、<code>SHELL</code>、<code>ONBUILD</code></td>
+<td><strong>被忽略，并给出警告</strong></td>
+<td></td>
 </tr>
 </tbody>
 </table></div>

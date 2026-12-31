@@ -241,6 +241,10 @@ pub(crate) fn enforce(root: &Path, resource: &str, r: &Request<'_>) -> Result<()
     let policy = load(root)?;
     if let Some(p) = &policy {
         show_lints(p, r.workload);
+    } else if std::env::var_os("DELONIX_REEXEC_ID").is_some() {
+        // The second pass of `run --net <network>`: the first one recorded that
+        // this node has no policy, and there is nothing to refuse.
+        return Ok(());
     }
     let decision = srt::gate::decide(root, resource, policy.as_ref(), r);
 

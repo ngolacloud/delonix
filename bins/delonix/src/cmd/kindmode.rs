@@ -282,6 +282,39 @@ fn node_exec(c: &Container, script: &str) -> Result<i32> {
     Ok(delonix_linux::exec(c, &argv, false)?)
 }
 
+/// `kubectl` inside a running control-plane of the kind-mode cluster `name`, for a
+/// host that has none: every node image carries it. `None` when there is no such
+/// node. A file named in `args` is looked up in the node; `-f -` reads this stdin.
+pub(crate) fn kubectl_in_node(name: &str, args: &[String]) -> Option<Result<i32>> {
+    let node = running_control_plane(name)?;
+    let mut argv: Vec<String> = ["env", "KUBECONFIG=/etc/kubernetes/admin.conf", "kubectl"]
+        .map(String::from)
+        .to_vec();
+    argv.extend(args.iter().cloned());
+    let tty = {
+        use std::io::IsTerminal;
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    };
+    Some(delonix_linux::exec(&node, &argv, tty).map_err(Into::into))
+}
+
+/// The names of the cluster's DaemonSets, asked inside a control-plane.
+pub(crate) fn daemonsets_in_node(name: &str) -> Option<Result<(i32, String)>> {
+    let node = running_control_plane(name)?;
+    Some(node_exec_capture_as(
+        &node,
+        "KUBECONFIG=/etc/kubernetes/admin.conf kubectl get daemonset --all-namespaces -o name",
+        "-daemonsets",
+    ))
+}
+
+fn running_control_plane(name: &str) -> Option<Container> {
+    let (_, store) = super::util::open_stores().ok()?;
+    nodes_of(&store, name).ok()?.into_iter().find(|c| {
+        is_control_plane(c) && matches!(c.status, delonix_model::records::Status::Running)
+    })
+}
+
 /// Like [`node_exec`], but **captures** the output instead of dumping it to the terminal.
 /// Returns `(exit code, combined output)`.
 ///
@@ -1172,6 +1205,7 @@ fn boot_node(
     role: &str,
     publish: Vec<String>,
 ) -> Result<Container> {
+    let limits = delonix_linux::cgroup_limits_apply();
     // No `eprintln` here: the progress is the caller's (see `Progress`), and this is
     // called in PARALLEL by the workers — each one writing its own line would give
     // interleaved output.
@@ -1215,6 +1249,11 @@ fn boot_node(
                 format!("io.x-k8s.kind.cluster={}", cfg.name),
             ],
             image: cfg.image.clone(),
+            // Asked for only where they can be applied: a create warns about a host
+            // without delegation and goes on, and a limit asked for is refused there.
+            memory: limits.then(delonix_linux::node_memory_max),
+            cpus: limits.then(|| delonix_linux::ELASTIC_CPUS.to_string()),
+            pids_limit: limits.then(|| "max".to_string()),
             command: Vec::new(),
             // The progress belongs to `Progress`; the node IDs in the middle were noise.
             quiet: true,
@@ -1873,6 +1912,10 @@ fn create_single(
     println!();
     println!(
         "  {}",
+        super::output::bold(&format!("delonix cluster --name {} get nodes", cfg.name))
+    );
+    println!(
+        "  {}",
         super::output::bold(&format!("kubectl cluster-info --context {ctx}"))
     );
     println!();
@@ -2086,7 +2129,7 @@ fn cluster_nodes(store: &Store, name: Option<&str>) -> Result<(String, Vec<Conta
         None => {
             let names: Vec<String> = by_cluster.into_keys().collect();
             Err(Error::Invalid(super::po::tf(
-                "several clusters ({names}) — pick one with `--name`",
+                "several clusters ({names}) — say which one",
                 &[("names", &names.join(", "))],
             )))
         }
@@ -2098,7 +2141,7 @@ fn cluster_nodes(store: &Store, name: Option<&str>) -> Result<(String, Vec<Conta
 /// here, not an error: the callers that reach for this one (`delete`,
 /// `destroy`, `prune`) each have something different to say about a cluster
 /// that has no nodes, and only they know which.
-fn nodes_of(store: &Store, name: &str) -> Result<Vec<Container>> {
+pub(crate) fn nodes_of(store: &Store, name: &str) -> Result<Vec<Container>> {
     Ok(store
         .list()?
         .into_iter()
@@ -3317,7 +3360,7 @@ fn wait_ready(store: &Store, name: &str, timeout: Duration) -> Result<()> {
             return Ok(());
         }
         if t0.elapsed() >= timeout {
-            return Err(Error::Unavailable(super::po::tf(
+            return Err(Error::Timeout(super::po::tf(
                 "cluster '{name}' is not ready after {secs}s (last state: {state}) — \
                  see `delonix cluster health {name}`, or wait longer with `--timeout`",
                 &[
@@ -3370,6 +3413,23 @@ fn is_control_plane(c: &Container) -> bool {
         .get("io.x-k8s.kind.role")
         .map(|r| r == "control-plane")
         .unwrap_or(false)
+}
+
+/// A node created before its limits were applied (#1770) has the defaults of an
+/// ordinary workload in its record: a quarter of the memory and one CPU, where a
+/// control-plane does not fit. It gets the ones a new node has; a value the operator
+/// chose stays.
+pub(crate) fn lift_unapplied_node_limits(c: &mut Container) {
+    if !c.privileged || !c.labels.contains_key("io.x-k8s.kind.role") {
+        return;
+    }
+    if c.memory_max == delonix_linux::default_memory_max() {
+        c.memory_max = delonix_linux::node_memory_max();
+    }
+    if c.cpus == delonix_linux::default_cpus() {
+        c.cpus = delonix_linux::elastic_cpus();
+    }
+    c.pids_max.get_or_insert_with(|| "max".to_string());
 }
 
 fn is_load_balancer(c: &Container) -> bool {
@@ -5370,5 +5430,35 @@ mod leftover_tests {
         let paths = leftovers_in(root.path(), "withdir").paths();
         assert_eq!(paths.len(), 1, "{paths:?}");
         assert!(paths[0].ends_with("clusters/withdir"), "{paths:?}");
+    }
+
+    /// #1770: a node from before keeps what its operator chose and loses only the
+    /// workload defaults, under which a control-plane does not start.
+    #[test]
+    fn an_old_nodes_workload_defaults_are_lifted_and_a_chosen_limit_stays() {
+        let node = |memory: &str, labels: &[&str]| {
+            let mut c = delonix_compute::Container::new(
+                "id".into(),
+                "n".into(),
+                "kind".into(),
+                vec![],
+                memory.into(),
+            );
+            c.privileged = true;
+            c.cpus = delonix_linux::default_cpus();
+            for l in labels {
+                c.labels.insert(l.to_string(), "worker".into());
+            }
+            super::lift_unapplied_node_limits(&mut c);
+            c
+        };
+        let role = ["io.x-k8s.kind.role"];
+        let old = node(&delonix_linux::default_memory_max(), &role);
+        assert_eq!(old.memory_max, delonix_linux::node_memory_max());
+        assert_eq!(old.cpus, delonix_linux::elastic_cpus());
+        assert_eq!(old.pids_max.as_deref(), Some("max"));
+        assert_eq!(node("3G", &role).memory_max, "3G");
+        let plain = node(&delonix_linux::default_memory_max(), &[]);
+        assert_eq!(plain.memory_max, delonix_linux::default_memory_max());
     }
 }

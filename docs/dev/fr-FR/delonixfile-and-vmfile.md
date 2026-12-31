@@ -66,8 +66,9 @@ commentaires. Les noms d'instructions ne sont pas sensibles à la casse.
 | `WORKDIR <dir>` | Répertoire de travail des `RUN` suivants ; la valeur finale va dans la configuration de l'image | |
 | `USER <name\|uid[:gid]>` | Enregistré dans la configuration de l'image | Vide → hérite de celui de l'image de base. |
 | `CMD`, `ENTRYPOINT` | Enregistrés dans la configuration de l'image | Formes exec (JSON) et shell. |
-| `HEALTHCHECK [opts] CMD <cmd>` / `HEALTHCHECK NONE` | La partie après `CMD` est stockée comme commande de santé de l'image | Les options avant `CMD` sont ignorées. Utilisé par `delonix container healthcheck <id>` et par `depends_on: condition: service_healthy` de compose. |
-| `LABEL`, `EXPOSE`, `MAINTAINER`, `VOLUME`, `STOPSIGNAL`, `SHELL`, `ONBUILD` | **Acceptées et ignorées** | Métadonnées uniquement ; aucun effet sur le build. |
+| `HEALTHCHECK [opts] CMD <cmd>` / `HEALTHCHECK NONE` | La partie après `CMD` est stockée comme commande de santé de l'image | Les options (`--interval`, `--timeout`, `--start-period`, `--start-interval`, `--retries`) sont aussi enregistrées. `NONE` désactive celui de la base. Utilisé par `delonix container healthcheck <id>` et par `depends_on: condition: service_healthy` de compose. |
+| `LABEL`, `EXPOSE`, `VOLUME`, `STOPSIGNAL` | Enregistrées dans la configuration de l'image, par-dessus ce que déclare la base | `stop` envoie le `STOPSIGNAL` de l'image, sauf si `--stop-signal` a été donné. Un `VOLUME` ne crée aucun volume à lui seul. |
+| `MAINTAINER`, `SHELL`, `ONBUILD` | **Ignorées, avec un avertissement** | |
 
 **Extensions Delonix** (analysées dans des champs de `Dockerfile` du même fichier) :
 

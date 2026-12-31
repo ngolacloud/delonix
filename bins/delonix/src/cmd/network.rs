@@ -606,6 +606,12 @@ pub fn run(action: NetworkCmd) -> Result<()> {
                     .into(),
             )),
             (Some(from), Some(to)) => {
+                if from == to {
+                    return Err(Error::Invalid(super::po::tf(
+                        "a route goes between two networks, and both are '{name}'",
+                        &[("name", &from)],
+                    )));
+                }
                 delonix_sdn::infra::network_route(&from, &to, !rm)?;
                 println!(
                     "{}",

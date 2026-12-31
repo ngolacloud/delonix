@@ -371,12 +371,17 @@ in <code>\</code> are joined; lines starting with <code>#</code> are comments. I
 <tr>
 <td><code>HEALTHCHECK [opts] CMD &lt;cmd&gt;</code> / <code>HEALTHCHECK NONE</code></td>
 <td>The part after <code>CMD</code> is stored as the image's health command</td>
-<td>Options before <code>CMD</code> are ignored. Used by <code>delonix container healthcheck &lt;id&gt;</code> and by compose's <code>depends_on: condition: service_healthy</code>.</td>
+<td>The options (<code>--interval</code>, <code>--timeout</code>, <code>--start-period</code>, <code>--start-interval</code>, <code>--retries</code>) are recorded too. <code>NONE</code> turns off the base's. Used by <code>delonix container healthcheck &lt;id&gt;</code> and by compose's <code>depends_on: condition: service_healthy</code>.</td>
 </tr>
 <tr>
-<td><code>LABEL</code>, <code>EXPOSE</code>, <code>MAINTAINER</code>, <code>VOLUME</code>, <code>STOPSIGNAL</code>, <code>SHELL</code>, <code>ONBUILD</code></td>
-<td><strong>Accepted and ignored</strong></td>
-<td>Metadata only; no build effect.</td>
+<td><code>LABEL</code>, <code>EXPOSE</code>, <code>VOLUME</code>, <code>STOPSIGNAL</code></td>
+<td>Recorded in the image config, over what the base declares</td>
+<td><code>stop</code> sends the image's <code>STOPSIGNAL</code> unless the run gave <code>--stop-signal</code>. A <code>VOLUME</code> creates no volume by itself.</td>
+</tr>
+<tr>
+<td><code>MAINTAINER</code>, <code>SHELL</code>, <code>ONBUILD</code></td>
+<td><strong>Ignored, with a warning</strong></td>
+<td></td>
 </tr>
 </tbody>
 </table></div>

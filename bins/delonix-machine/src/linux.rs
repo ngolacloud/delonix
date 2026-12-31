@@ -141,6 +141,30 @@ pub fn upgrade_script(engine: &str, version: &str) -> String {
     )
 }
 
+/// After `cluster create`, whose context goes to the guest's `~/.kube/config`: how
+/// to reach the cluster with the `kubectl` of this computer. PURE.
+pub fn host_kubectl_hint(argv: &[String]) -> Option<String> {
+    let [group, verb, rest @ ..] = argv else {
+        return None;
+    };
+    if group != "cluster" || verb != "create" || rest.iter().any(|a| a == "--help" || a == "-h") {
+        return None;
+    }
+    let name = rest
+        .iter()
+        .enumerate()
+        .find_map(|(i, a)| match a.strip_prefix("--name=") {
+            Some(n) => Some(n),
+            None if a == "--name" => rest.get(i + 1).map(String::as_str),
+            None => None,
+        })
+        .unwrap_or("<name>");
+    Some(format!(
+        "\nThat kubectl context is in the machine. With the kubectl of this computer:\n\n  \
+         delonix cluster kubeconfig {name} > {name}.yaml\n  kubectl --kubeconfig {name}.yaml get nodes"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +234,21 @@ mod tests {
         let (install, after) = s.split_once("|| exit 1").unwrap();
         assert!(install.contains("releases/download/v0.4.0/install.sh"));
         assert!(after.contains("net netns up") && after.contains("try-restart"));
+    }
+
+    #[test]
+    fn the_kubectl_hint_follows_a_create_and_nothing_else() {
+        let hint =
+            |line: &str| host_kubectl_hint(&line.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(hint("cluster create --name qd --workers 1")
+            .unwrap()
+            .contains("cluster kubeconfig qd > qd.yaml"));
+        assert!(hint("cluster create --name=qd")
+            .unwrap()
+            .contains(" qd.yaml"));
+        assert!(hint("cluster create").unwrap().contains("<name>"));
+        for other in ["cluster create --help", "cluster ls", "network create n"] {
+            assert_eq!(hint(other), None, "{other}");
+        }
     }
 }

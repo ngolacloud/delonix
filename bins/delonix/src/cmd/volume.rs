@@ -887,7 +887,7 @@ pub enum VolumeCmd {
         /// mount options, e.g. `vers=4.1,soft`).
         #[arg(long = "opt", value_name = "KEY=VALUE", conflicts_with = "parent")]
         opt: Vec<String>,
-        /// Quota (e.g. `2g`) — only applied if `--quota` is given.
+        /// A size to watch (e.g. `2g`): `volume ls` says OVER past it. It does not stop the writes.
         #[arg(long)]
         quota: Option<String>,
         /// Usage percentage above which `ls`/`describe` flag a WARN (default 90).

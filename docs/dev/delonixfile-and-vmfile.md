@@ -62,8 +62,9 @@ in `\` are joined; lines starting with `#` are comments. Instruction names are c
 | `WORKDIR <dir>` | Working dir of later `RUN`s; final value goes into the image config | |
 | `USER <name\|uid[:gid]>` | Recorded in the image config | Empty → inherits the base image's. |
 | `CMD`, `ENTRYPOINT` | Recorded in the image config | Exec (JSON) and shell forms. |
-| `HEALTHCHECK [opts] CMD <cmd>` / `HEALTHCHECK NONE` | The part after `CMD` is stored as the image's health command | Options before `CMD` are ignored. Used by `delonix container healthcheck <id>` and by compose's `depends_on: condition: service_healthy`. |
-| `LABEL`, `EXPOSE`, `MAINTAINER`, `VOLUME`, `STOPSIGNAL`, `SHELL`, `ONBUILD` | **Accepted and ignored** | Metadata only; no build effect. |
+| `HEALTHCHECK [opts] CMD <cmd>` / `HEALTHCHECK NONE` | The part after `CMD` is stored as the image's health command | The options (`--interval`, `--timeout`, `--start-period`, `--start-interval`, `--retries`) are recorded too. `NONE` turns off the base's. Used by `delonix container healthcheck <id>` and by compose's `depends_on: condition: service_healthy`. |
+| `LABEL`, `EXPOSE`, `VOLUME`, `STOPSIGNAL` | Recorded in the image config, over what the base declares | `stop` sends the image's `STOPSIGNAL` unless the run gave `--stop-signal`. A `VOLUME` creates no volume by itself. |
+| `MAINTAINER`, `SHELL`, `ONBUILD` | **Ignored, with a warning** | |
 
 **Delonix extensions** (parsed into `Dockerfile` fields in the same file):
 

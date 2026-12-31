@@ -499,7 +499,7 @@ mod tests {
             Error::IpNotInSubnet("IP x does not belong to network y (10.201.0.0/16)".into()),
             Error::RouteNotFound("route: a -> b".into()),
             Error::ServiceNotFound("service: default/web".into()),
-            Error::IngressNetworkNotRealized("ingress network 'x' does not exist".into()),
+            Error::IngressNetworkNotRealized("ingress network 'x'".into()),
             Error::NetworkAlreadyExists("network 'x' already exists".into()),
             Error::NoFreeSubnet("no free /16 left for network 'x'".into()),
             Error::SubnetOverlap("subnet 10.50.0.0/16 overlaps network 'x' (10.50.0.0/16)".into()),

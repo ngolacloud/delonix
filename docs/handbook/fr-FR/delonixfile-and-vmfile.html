@@ -374,12 +374,17 @@ commentaires. Les noms d'instructions ne sont pas sensibles à la casse.</p>
 <tr>
 <td><code>HEALTHCHECK [opts] CMD &lt;cmd&gt;</code> / <code>HEALTHCHECK NONE</code></td>
 <td>La partie après <code>CMD</code> est stockée comme commande de santé de l'image</td>
-<td>Les options avant <code>CMD</code> sont ignorées. Utilisé par <code>delonix container healthcheck &lt;id&gt;</code> et par <code>depends_on: condition: service_healthy</code> de compose.</td>
+<td>Les options (<code>--interval</code>, <code>--timeout</code>, <code>--start-period</code>, <code>--start-interval</code>, <code>--retries</code>) sont aussi enregistrées. <code>NONE</code> désactive celui de la base. Utilisé par <code>delonix container healthcheck &lt;id&gt;</code> et par <code>depends_on: condition: service_healthy</code> de compose.</td>
 </tr>
 <tr>
-<td><code>LABEL</code>, <code>EXPOSE</code>, <code>MAINTAINER</code>, <code>VOLUME</code>, <code>STOPSIGNAL</code>, <code>SHELL</code>, <code>ONBUILD</code></td>
-<td><strong>Acceptées et ignorées</strong></td>
-<td>Métadonnées uniquement ; aucun effet sur le build.</td>
+<td><code>LABEL</code>, <code>EXPOSE</code>, <code>VOLUME</code>, <code>STOPSIGNAL</code></td>
+<td>Enregistrées dans la configuration de l'image, par-dessus ce que déclare la base</td>
+<td><code>stop</code> envoie le <code>STOPSIGNAL</code> de l'image, sauf si <code>--stop-signal</code> a été donné. Un <code>VOLUME</code> ne crée aucun volume à lui seul.</td>
+</tr>
+<tr>
+<td><code>MAINTAINER</code>, <code>SHELL</code>, <code>ONBUILD</code></td>
+<td><strong>Ignorées, avec un avertissement</strong></td>
+<td></td>
 </tr>
 </tbody>
 </table></div>
