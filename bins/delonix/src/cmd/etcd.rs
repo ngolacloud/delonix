@@ -19,7 +19,7 @@ use super::cluster::valid_endpoint;
 use super::pki::{self, LeafMaterial};
 use super::remote::{self, SshTarget};
 use super::util::state_root;
-use super::vmimage::{cpu_has_x86_64_v3, hex_sha256_file, http_get_text, stream_download};
+use super::vmimage::{hex_sha256_file, http_get_text, stream_download};
 
 /// Pinned etcd release — kubeadm's own recommended etcd line for the k8s
 /// versions this project's golden images target (1.34/1.35) is 3.5.x.
@@ -130,48 +130,99 @@ pub(crate) fn build_etcd_unit(
     )
 }
 
-/// Pure: the tarball + `SHA256SUMS` URLs for a given etcd version. Confirmed
-/// live against real `etcd-io/etcd` GitHub releases before writing this —
-/// same "confirmed live, not assumed" discipline the Debian/Rocky golden-image
-/// work already used (their checksum formats turned out to differ).
-fn etcd_release_asset_url(version: &str) -> (String, String) {
+/// Pure: the tarball + `SHA256SUMS` URLs for a given etcd version and
+/// architecture. Confirmed live against real `etcd-io/etcd` GitHub releases
+/// before writing this — same "confirmed live, not assumed" discipline the
+/// Debian/Rocky golden-image work already used (their checksum formats turned
+/// out to differ).
+fn etcd_release_asset_url(version: &str, arch: &str) -> (String, String) {
     let base = format!("https://github.com/etcd-io/etcd/releases/download/v{version}");
     (
-        format!("{base}/etcd-v{version}-linux-amd64.tar.gz"),
+        format!("{base}/{}", etcd_asset_name(version, arch)),
         format!("{base}/SHA256SUMS"),
     )
 }
 
-fn etcd_asset_name(version: &str) -> String {
-    format!("etcd-v{version}-linux-amd64.tar.gz")
+fn etcd_asset_name(version: &str, arch: &str) -> String {
+    format!("etcd-v{version}-linux-{arch}.tar.gz")
 }
 
-fn etcd_cache_dir(version: &str) -> PathBuf {
-    state_root().join("bin").join(format!("etcd-{version}"))
+/// The architecture is part of the name: a cache filled for one kind of node
+/// must never be handed to another.
+fn etcd_cache_dir(version: &str, arch: &str) -> PathBuf {
+    state_root()
+        .join("bin")
+        .join(format!("etcd-{version}-{arch}"))
 }
 
-/// Downloads (and caches) the official `etcd`/`etcdctl` binaries, verified
+/// The etcd version in a kubeadm image tag. `registry.k8s.io/etcd:3.6.8-0`
+/// carries the image's own build number after the `-`; the etcd release is
+/// `3.6.8`, and asking GitHub for `v3.6.8-0` is a 404 (#1785).
+pub(crate) fn etcd_version_of_image_tag(tag: &str) -> &str {
+    match tag.rsplit_once('-') {
+        Some((version, build))
+            if !build.is_empty() && build.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            version
+        }
+        _ => tag,
+    }
+}
+
+/// `uname -m` in the spelling etcd's release assets use, for the two
+/// architectures this engine supports. PURE.
+fn etcd_arch(machine: &str) -> Option<&'static str> {
+    match machine.trim() {
+        "x86_64" | "amd64" => Some("amd64"),
+        "aarch64" | "arm64" => Some("arm64"),
+        _ => None,
+    }
+}
+
+/// The etcd asset architecture of the NODE: the binaries run there, and this
+/// host's own architecture says nothing about it.
+pub(crate) fn node_etcd_arch(target: &SshTarget) -> Result<&'static str> {
+    let machine = remote::ssh_run_stdout(target, "uname -m")?;
+    etcd_arch(&machine).ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "[{host}] no etcd release for the architecture '{arch}'",
+            &[("host", &target.host), ("arch", machine.trim())],
+        ))
+    })
+}
+
+/// The binaries of one etcd release, from [`download_and_cache_etcd`].
+pub(crate) struct EtcdBinaries {
+    pub(crate) etcd: PathBuf,
+    pub(crate) etcdctl: PathBuf,
+    /// Restores a snapshot. etcd 3.6 took `snapshot restore` out of `etcdctl`
+    /// (#1786); 3.5 already ships it here, so there is one spelling to use.
+    pub(crate) etcdutl: PathBuf,
+}
+
+/// Downloads (and caches) the official etcd binaries for `arch`, verified
 /// against the release's own `SHA256SUMS` — same non-negotiable as every
 /// other download in this codebase (never installs an unverified binary),
 /// mirroring `vmimage::download_cri_bin`'s exact pattern. Cached under
-/// `<root>/bin/etcd-<version>/`, so this only downloads once per version.
+/// `<root>/bin/etcd-<version>-<arch>/`, so this only downloads once per version.
 ///
-/// `pub(crate)`: also the way `cmd::etcd_backup` gets a version-matched
-/// `etcdctl` for a STACKED control-plane node, which never installs its own
-/// (unlike the external-etcd systemd unit this function was written for).
-pub(crate) fn download_and_cache_etcd(version: &str) -> Result<(PathBuf, PathBuf)> {
-    let cache_dir = etcd_cache_dir(version);
-    let etcd_bin = cache_dir.join("etcd");
-    let etcdctl_bin = cache_dir.join("etcdctl");
-    if etcd_bin.exists() && etcdctl_bin.exists() {
-        return Ok((etcd_bin, etcdctl_bin));
+/// `pub(crate)`: also the way `cmd::etcd_backup` gets version-matched tools
+/// for a STACKED control-plane node, which never installs its own (unlike the
+/// external-etcd systemd unit this function was written for).
+pub(crate) fn download_and_cache_etcd(version: &str, arch: &str) -> Result<EtcdBinaries> {
+    let cache_dir = etcd_cache_dir(version, arch);
+    let bins = EtcdBinaries {
+        etcd: cache_dir.join("etcd"),
+        etcdctl: cache_dir.join("etcdctl"),
+        etcdutl: cache_dir.join("etcdutl"),
+    };
+    let all = [&bins.etcd, &bins.etcdctl, &bins.etcdutl];
+    if all.iter().all(|p| p.exists()) {
+        return Ok(bins);
     }
     std::fs::create_dir_all(&cache_dir)?;
-    let (tarball_url, sums_url) = etcd_release_asset_url(version);
-    let asset = etcd_asset_name(version);
-    // Not CPU-variant-selected like `delonix`/`delonix-cri` — etcd upstream
-    // only publishes one linux/amd64 asset (no `-v3` build), confirmed live.
-    let _ = cpu_has_x86_64_v3();
+    let (tarball_url, sums_url) = etcd_release_asset_url(version, arch);
+    let asset = etcd_asset_name(version, arch);
     let tmp = cache_dir.join(&asset);
     eprintln!(
         "{}",
@@ -216,18 +267,16 @@ pub(crate) fn download_and_cache_etcd(version: &str) -> Result<(PathBuf, PathBuf
             &[("asset", &asset)],
         )));
     }
-    let extracted_dir = cache_dir.join(format!("etcd-v{version}-linux-amd64"));
-    std::fs::rename(extracted_dir.join("etcd"), &etcd_bin)?;
-    std::fs::rename(extracted_dir.join("etcdctl"), &etcdctl_bin)?;
+    let extracted_dir = cache_dir.join(format!("etcd-v{version}-linux-{arch}"));
+    for bin in all {
+        use std::os::unix::fs::PermissionsExt;
+        let name = bin.file_name().unwrap_or_default();
+        std::fs::rename(extracted_dir.join(name), bin)?;
+        std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755))?;
+    }
     let _ = std::fs::remove_dir_all(&extracted_dir);
     let _ = std::fs::remove_file(&tmp);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&etcd_bin, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::set_permissions(&etcdctl_bin, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok((etcd_bin, etcdctl_bin))
+    Ok(bins)
 }
 
 /// Installs+starts etcd on one member: binaries + PKI + systemd unit, same
@@ -375,18 +424,25 @@ pub(crate) fn bootstrap_etcd_cluster(
         .map(|(_, t)| format!("https://{}:2379", t.host))
         .collect();
 
-    let (etcd_bin, etcdctl_bin) = download_and_cache_etcd(DEFAULT_ETCD_VERSION)?;
+    // Asked of every member and downloaded before the threads start: two
+    // members of one architecture would otherwise race for the same cache.
+    let mut binaries = Vec::with_capacity(members.len());
+    for (_, target) in members {
+        binaries.push(download_and_cache_etcd(
+            DEFAULT_ETCD_VERSION,
+            node_etcd_arch(target)?,
+        )?);
+    }
 
     let errors: Vec<String> = std::thread::scope(|scope| {
         let handles: Vec<_> = members
             .iter()
-            .map(|(label, target)| {
+            .zip(&binaries)
+            .map(|((label, target), bins)| {
                 let ca = &ca;
                 let ca_cert_pem = ca.cert_pem.clone();
                 let initial_cluster = initial_cluster.clone();
                 let token = token.clone();
-                let etcd_bin = &etcd_bin;
-                let etcdctl_bin = &etcdctl_bin;
                 let sans = vec![
                     target.host.clone(),
                     label.clone(),
@@ -404,8 +460,8 @@ pub(crate) fn bootstrap_etcd_cluster(
                         &token,
                         &ca_cert_pem,
                         &leaf,
-                        etcd_bin,
-                        etcdctl_bin,
+                        &bins.etcd,
+                        &bins.etcdctl,
                     )
                 })
             })
@@ -529,7 +585,7 @@ mod tests {
 
     #[test]
     fn etcd_release_asset_url_points_to_the_real_release() {
-        let (tarball, sums) = etcd_release_asset_url("3.5.17");
+        let (tarball, sums) = etcd_release_asset_url("3.5.17", "amd64");
         assert_eq!(
             tarball,
             "https://github.com/etcd-io/etcd/releases/download/v3.5.17/etcd-v3.5.17-linux-amd64.tar.gz"
@@ -540,8 +596,32 @@ mod tests {
         );
     }
 
+    /// From what kubeadm writes and what the node says to the file GitHub has:
+    /// each half was right alone while the URL was a 404 (#1785).
     #[test]
-    fn etcd_asset_name_matches_the_name_in_the_url() {
-        assert_eq!(etcd_asset_name("3.5.17"), "etcd-v3.5.17-linux-amd64.tar.gz");
+    fn a_kubeadm_image_tag_and_the_nodes_machine_give_a_real_asset() {
+        let (tarball, _) = etcd_release_asset_url(
+            etcd_version_of_image_tag("3.6.8-0"),
+            etcd_arch("aarch64\n").unwrap(),
+        );
+        assert_eq!(
+            tarball,
+            "https://github.com/etcd-io/etcd/releases/download/v3.6.8/etcd-v3.6.8-linux-arm64.tar.gz"
+        );
+    }
+
+    #[test]
+    fn only_a_numeric_build_suffix_is_dropped_from_the_tag() {
+        assert_eq!(etcd_version_of_image_tag("3.5.16-0"), "3.5.16");
+        assert_eq!(etcd_version_of_image_tag("3.6.8"), "3.6.8");
+        assert_eq!(etcd_version_of_image_tag("3.7.0-rc.1"), "3.7.0-rc.1");
+        assert_eq!(etcd_version_of_image_tag("3.7.0-rc.1-0"), "3.7.0-rc.1");
+    }
+
+    #[test]
+    fn an_unknown_machine_is_not_given_somebody_elses_binary() {
+        assert_eq!(etcd_arch("x86_64"), Some("amd64"));
+        assert_eq!(etcd_arch("riscv64"), None);
+        assert_eq!(etcd_arch(""), None);
     }
 }

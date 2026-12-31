@@ -328,12 +328,12 @@ pub(crate) fn unpack_recording_limited<R: Read>(
         if let Some(rel) = file.path().ok().and_then(|p| relative(&p)) {
             if let Some(base) = rel.file_name().and_then(|s| s.to_str()) {
                 if base == ".wh..wh..opq" {
-                    // An opaque directory needs the `trusted.overlay.opaque`
-                    // xattr (or its userxattr equivalent), which is privileged
-                    // and cannot be set on the rootless path; we at least never
-                    // extract the marker as a visible file. Opaque-dir whiteouts
-                    // in rootless images stay a known gap (they need a userxattr
-                    // mount), but this is the rarer marker.
+                    // Confined like the file whiteout below, and for the same
+                    // reason.
+                    let parent_rel = rel.parent().unwrap_or(Path::new(""));
+                    if let Some(parent) = scoped_resolve(dst, parent_rel) {
+                        mark_opaque(&parent);
+                    }
                     continue;
                 }
                 if let Some(name) = base.strip_prefix(".wh.") {
@@ -452,6 +452,29 @@ fn write_overlay_whiteout(parent: &Path, name: &str) {
     let _ = std::fs::remove_dir_all(&at);
     // Character device, major 0 minor 0 — the overlay whiteout representation.
     let _ = mknod(&at, SFlag::S_IFCHR, Mode::empty(), 0);
+}
+
+/// Marks `dir` opaque for the kernel overlay: what the layers below hold in it
+/// stays hidden. `dir` MUST already be confined by [`scoped_resolve`].
+///
+/// Both spellings, because the layer is shared and the reader differs: a mount
+/// in a user namespace uses `userxattr` and reads `user.overlay.opaque`, one in
+/// the initial namespace reads `trusted.overlay.opaque`, which only real root
+/// may write. The marker used to be dropped, so a directory a build removed and
+/// made again showed the old files. Best-effort, like [`write_overlay_whiteout`].
+fn mark_opaque(dir: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let _ = std::fs::create_dir_all(dir);
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return;
+    };
+    for name in [c"user.overlay.opaque", c"trusted.overlay.opaque"] {
+        // SAFETY: both strings are NUL-terminated and outlive the call, and the
+        // value pointer covers the one byte it is said to have.
+        let _ = unsafe {
+            nix::libc::lsetxattr(path.as_ptr(), name.as_ptr(), b"y".as_ptr().cast(), 1, 0)
+        };
+    }
 }
 
 /// Drops a foreign setuid bit from a freshly unpacked regular file (the extraction
@@ -781,6 +804,49 @@ mod tests {
             );
             assert_eq!(md.rdev(), 0, "overlay whiteout must be device 0:0");
         }
+    }
+
+    /// The opaque marker makes the directory opaque, and never lands as a file:
+    /// it used to be dropped, and what the layers below hold showed through.
+    /// The directory entry comes after the marker's and must not undo it.
+    #[test]
+    fn an_opaque_marker_makes_the_directory_opaque() {
+        let tmp = tempfile::tempdir().unwrap();
+        let probe = std::ffi::CString::new(tmp.path().to_str().unwrap()).unwrap();
+        // SAFETY: NUL-terminated strings and a one-byte value, as in `mark_opaque`.
+        let supported = unsafe {
+            nix::libc::lsetxattr(
+                probe.as_ptr(),
+                c"user.delonix.probe".as_ptr(),
+                b"y".as_ptr().cast(),
+                1,
+                0,
+            )
+        } == 0;
+        let data = tar_of(&[
+            ("var/cache/", 0, 0, true),
+            ("var/cache/.wh..wh..opq", 0, 0, false),
+            ("var/cache/new", 0, 0, false),
+        ]);
+        unpack_recording(&mut tar::Archive::new(&data[..]), tmp.path()).unwrap();
+        let dir = tmp.path().join("var/cache");
+        assert!(dir.join("new").is_file());
+        assert!(!dir.join(".wh..wh..opq").exists());
+        if !supported {
+            return; // a filesystem without user xattrs cannot hold the mark
+        }
+        let path = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
+        let mut buf = [0u8; 4];
+        // SAFETY: the buffer is as long as the length passed with it.
+        let n = unsafe {
+            nix::libc::lgetxattr(
+                path.as_ptr(),
+                c"user.overlay.opaque".as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        assert_eq!(&buf[..usize::try_from(n).unwrap_or(0)], b"y");
     }
 
     /// DC-1/V1: a hostile layer that plants a symlink at a parent component and
