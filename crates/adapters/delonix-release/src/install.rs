@@ -358,12 +358,18 @@ mod tests {
         let exe = tmp.path().join("delonix");
         // `cp` and not `fs::copy`: a child that another test forks would inherit
         // our descriptor open for writing, and Linux would refuse to run the file.
+        // A shell and not `sleep`, which Ubuntu 26.04 has inside one `coreutils`
+        // program that refuses to run under another name.
         let cp = std::process::Command::new("cp")
-            .arg("/bin/sleep")
+            .arg("/bin/sh")
             .arg(&exe)
             .status();
         assert!(cp.unwrap().success());
-        let mut child = std::process::Command::new(&exe).arg("30").spawn().unwrap();
+        let mut child = std::process::Command::new(&exe)
+            .args(["-c", "read line"])
+            .stdin(std::process::Stdio::piped()) // open, so it waits
+            .spawn()
+            .unwrap();
         let new = tmp.path().join("other");
         std::fs::write(&new, "new").unwrap();
         let inst = Installation::of(&exe, "delonix").unwrap();
