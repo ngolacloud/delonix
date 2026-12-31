@@ -90,6 +90,10 @@ pub(crate) fn resolve_or_pull_with_creds(
     if let Ok(img) = images.resolve(reference) {
         return Ok(img);
     }
+    // The name a container run with `--platform` is recorded under.
+    if let Some((base, arch)) = delonix_oci::image::split_platform_tag(reference) {
+        return resolve_or_pull_platform(images, base, Some(arch));
+    }
     announce_pull(reference);
     pull_with_layer_progress(images, reference, creds, None)
 }
@@ -217,7 +221,8 @@ pub(crate) fn announce_pull(reference: &str) {
 /// network round-trip on any ambiguity) rather than half-implementing a
 /// multi-arch-aware local cache index: a locally-tagged image silently
 /// resolving to the WRONG arch under `--platform` would be a much worse
-/// failure mode than an extra pull.
+/// failure mode than an extra pull. An architecture that is not this host's is
+/// kept under a name of its own (`delonix_oci::image::platform_tag`).
 pub(crate) fn resolve_or_pull_platform(
     images: &ImageStore,
     reference: &str,
@@ -226,10 +231,8 @@ pub(crate) fn resolve_or_pull_platform(
     let Some(arch) = platform else {
         return resolve_or_pull(images, reference);
     };
-    if let Ok(img) = images.resolve(reference) {
-        if img.config.architecture == arch {
-            return Ok(img);
-        }
+    if let Some((_, img)) = local_for_platform(images, reference, arch) {
+        return Ok(img);
     }
     eprintln!(
         "{}",
@@ -239,6 +242,23 @@ pub(crate) fn resolve_or_pull_platform(
         )
     );
     pull_with_layer_progress(images, reference, None, Some(arch))
+}
+
+/// The local image of `reference` for `arch`, and the name it is found under.
+pub(crate) fn local_for_platform(
+    images: &ImageStore,
+    reference: &str,
+    arch: &str,
+) -> Option<(String, Image)> {
+    [
+        reference.to_string(),
+        delonix_oci::image::platform_tag(reference, arch),
+    ]
+    .into_iter()
+    .find_map(|name| {
+        let img = images.resolve(&name).ok()?;
+        (img.config.architecture == arch).then_some((name, img))
+    })
 }
 
 /// Effective command (pure function): ENTRYPOINT + (the user's args, otherwise the

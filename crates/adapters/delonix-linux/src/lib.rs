@@ -2490,6 +2490,8 @@ fn bind_devices(src_prefix: &str, rootfs: &str, devices: &[String]) {
         if host.is_empty() {
             continue;
         }
+        // A `run` refuses all of these before it creates anything (`check_devices`);
+        // here they are what a device that went away since looks like to a `start`.
         if is_forbidden_device(host) {
             eprintln!(
                 "delonix: --device {host}: refused (raw memory/port access would compromise \
@@ -4676,6 +4678,92 @@ fn write_secret_values(dir: &str, pairs: &[(String, String)]) -> std::result::Re
             .map_err(|e| format!("chmod secret file {k}: {e}"))?;
     }
     Ok(())
+}
+
+/// Refuses a `--device` that [`bind_devices`] would leave out: the container ran
+/// without it and the command answered 0 (#1759). A CDI name (`vendor/class=x`)
+/// is not a path and is judged where it is resolved.
+pub fn check_devices(devices: &[String]) -> Result<()> {
+    use std::os::unix::fs::FileTypeExt;
+    for spec in devices {
+        let host = spec.split(':').next().unwrap_or("");
+        if !host.starts_with('/') {
+            continue;
+        }
+        let why = if is_forbidden_device(host) {
+            "raw memory and port access is never given to a container"
+        } else {
+            match std::fs::metadata(host).map(|m| m.file_type()) {
+                Err(_) => "no such device on this host",
+                Ok(t) if t.is_block_device() => {
+                    "a block device is never given to a container (raw access to a disk)"
+                }
+                Ok(_) => continue,
+            }
+        };
+        return Err(delonix_model::Error::Invalid(format!("--device {host}: {why}")).into());
+    }
+    Ok(())
+}
+
+/// Refuses a `--sysctl` that [`apply_sysctls`] would leave out whatever
+/// namespaces the container gets: a knob of the host, or one with no value. PURE.
+pub fn check_sysctls(specs: &[String], shares_net: bool, shares_ipc: bool) -> Result<()> {
+    for kv in specs {
+        let why = match kv.split_once('=') {
+            None => "expected <name>=<value>".to_string(),
+            Some((k, _)) if !sysctl_namespaced(k.trim(), true, true) => {
+                "it belongs to the host, not to the container (allowed: net.*, kernel.shm*, \
+                 kernel.msg*, kernel.sem, fs.mqueue.*)"
+                    .to_string()
+            }
+            Some((k, _)) if !sysctl_namespaced(k.trim(), !shares_net, !shares_ipc) => {
+                "the container shares that namespace with the host, so it would change the host's"
+                    .to_string()
+            }
+            Some(_) => continue,
+        };
+        return Err(delonix_model::Error::Invalid(format!("--sysctl {kv}: {why}")).into());
+    }
+    Ok(())
+}
+
+/// Refuses a `--memory-swap` smaller than `--memory`: it is the total of both. PURE.
+pub fn check_memory_swap(memory: Option<&str>, swap: Option<&str>) -> Result<()> {
+    let Some(swap) = swap
+        .map(str::trim)
+        .filter(|s| !matches!(*s, "" | "0" | "-1" | "max"))
+    else {
+        return Ok(());
+    };
+    let invalid = |why: &str| {
+        Err(delonix_model::Error::Invalid(format!("--memory-swap {swap}: {why}")).into())
+    };
+    let Some(total) = try_mem_bytes(swap) else {
+        return invalid("not a size (`512M`, `2G`, or `-1` for no limit)");
+    };
+    match memory.and_then(try_mem_bytes) {
+        Some(m) if total < m => invalid("it is memory plus swap, so it cannot be under --memory"),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses more `--cpus` than the `host` has. A word (`elastic`, `max`) and what
+/// is not a number are judged elsewhere. PURE.
+pub fn check_cpus(cpus: Option<&str>, host: usize) -> Result<()> {
+    match cpus.and_then(|c| c.trim().parse::<f64>().ok()) {
+        Some(n) if n > host as f64 => {
+            Err(delonix_model::Error::Invalid(format!("--cpus {n}: this host has {host}")).into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The CPUs this host has online, whatever this process may use of them.
+pub fn online_cpus() -> usize {
+    // SAFETY: `sysconf` takes a constant and touches no memory of ours.
+    let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+    usize::try_from(n).unwrap_or(1).max(1)
 }
 
 /// Writes the namespaced `sysctl`s (`--sysctl net.x=y`) into the container's
@@ -17795,6 +17883,35 @@ full avg10=8.00 avg60=9.10 avg300=6.20 total=1000
                 !sysctl_namespaced(k, true, true),
                 "{k} should NOT be permitted"
             );
+        }
+    }
+
+    #[test]
+    fn an_option_the_container_would_run_without_is_refused() {
+        let one = |s: &str| vec![s.to_string()];
+        assert!(super::check_devices(&one("/dev/nosuch")).is_err());
+        assert!(super::check_devices(&one("/dev/mem")).is_err());
+        assert!(super::check_devices(&one("/dev/null:/dev/x")).is_ok());
+        assert!(super::check_devices(&one("nvidia.com/gpu=all")).is_ok());
+
+        assert!(super::check_sysctls(&one("kernel.hostname=x"), false, false).is_err());
+        assert!(super::check_sysctls(&one("net.core.somaxconn"), false, false).is_err());
+        assert!(super::check_sysctls(&one("net.core.somaxconn=9"), true, false).is_err());
+        assert!(super::check_sysctls(&one("kernel.sem=1 2 3 4"), false, true).is_err());
+        assert!(super::check_sysctls(&one("net.core.somaxconn=9"), false, false).is_ok());
+
+        assert!(super::check_memory_swap(Some("64m"), Some("10m")).is_err());
+        assert!(super::check_memory_swap(None, Some("lots")).is_err());
+        for ok in ["64m", "1g", "-1", "0", "max"] {
+            assert!(
+                super::check_memory_swap(Some("64m"), Some(ok)).is_ok(),
+                "{ok}"
+            );
+        }
+
+        assert!(super::check_cpus(Some("100"), 4).is_err());
+        for ok in [Some("4"), Some("0.5"), Some("elastic"), None] {
+            assert!(super::check_cpus(ok, 4).is_ok(), "{ok:?}");
         }
     }
 

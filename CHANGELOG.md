@@ -87,6 +87,18 @@ file is the categorized summary.
   could not come.
 - **`vm migrate` asks the target before it stops the VM, and starts it again when the migration fails** (#1781).
   A rootless target no longer refuses the VM for want of a delegated cgroup.
+- **A run option that names nothing is refused** (#1759). A capability, log driver, signal, sysctl, device or DNS
+  server that does not exist, a relative `--workdir`, an invalid `--hostname`, an `--env` with no name and a
+  `--memory-swap` under `--memory` were dropped, and the container ran with exit 0. **`--cpus` above what the
+  host has is refused too**, as Docker does; a manifest that relied on it has to name a number the host has.
+- **`container cp` follows Docker's rules** (#1758). A directory copied into one that exists goes inside it (use
+  `dir/.` for its contents); it used to spread its files over the destination. A file can be copied into a
+  directory, a missing parent is refused, and `-` reads or writes a tar stream.
+- **`run --platform` no longer takes the tag from this host's image** (#1760). The other architecture is kept as
+  `<image>+linux-<arch>` and reused. A local image of another architecture now gives a warning.
+- **`vm create` on the name of a template is refused** (#1766); it started the template and lost the mark.
+  `vm clone` pauses a running VM while its disk is copied, and `vm template` says it shuts the VM down.
+- **`cluster prune` leaves a cluster that is being created** (#1769), in containers or in VMs.
 - **A foreground `run` no longer blocks other names** (#1754). It held the lock on its name until it ended, and
   about one name in 256 then failed after 30 seconds.
 - **`exec` in a paused container is refused** (exit 3) and names `unpause`; it used to hang (#1752).
