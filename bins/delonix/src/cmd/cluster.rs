@@ -1427,6 +1427,10 @@ pub enum ClusterCmd {
         /// truth: a value it sets wins over the matching flag's default.
         #[arg(value_hint = clap::ValueHint::FilePath, long)]
         config: Option<PathBuf>,
+        /// Keep the nodes when the create fails, to look into them. By default a
+        /// failed create removes what it made.
+        #[arg(long)]
+        retain: bool,
     },
     /// Reclaim the state of clusters that have no nodes left.
     ///
@@ -1806,6 +1810,7 @@ pub fn run(action: ClusterCmd) -> Result<()> {
             ref service_subnet,
             ref cni,
             ref config,
+            retain,
         } => {
             let (images, store) = super::util::open_stores()?;
             // `--config <kind.yaml>` makes the kind config the source of truth
@@ -1849,6 +1854,7 @@ pub fn run(action: ClusterCmd) -> Result<()> {
                 &images,
                 &store,
                 &super::kindmode::KindCluster {
+                    retain,
                     name,
                     image: kind_cluster.image,
                     api_port: kind_cluster.api_port,
@@ -3081,6 +3087,7 @@ fn apply_kind(name: &str, spec: &ClusterSpec) -> Result<()> {
         &images,
         &store,
         &super::kindmode::KindCluster {
+            retain: false,
             name: name.to_string(),
             image: spec.kind.image.clone(),
             api_port: spec.kind.api_server_port,
@@ -3111,6 +3118,7 @@ fn apply_kind_config(text: &str, label: &str) -> Result<()> {
         &images,
         &store,
         &super::kindmode::KindCluster {
+            retain: false,
             name,
             image: cfg
                 .image
