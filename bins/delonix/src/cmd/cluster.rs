@@ -6663,6 +6663,8 @@ fn cmd_init(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "app".to_string())
     });
+    // The manifests carry it, and `cluster apply` refuses what this does.
+    check_cluster_name(&name)?;
     super::scaffold::init(
         target,
         &super::scaffold::InitOpts {

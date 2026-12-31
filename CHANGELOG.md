@@ -93,6 +93,35 @@ file is the categorized summary.
 - **`vm create` on the name of a template is refused** (#1766); it started the template and lost the mark.
   `vm clone` pauses a running VM while its disk is copied, and `vm template` says it shuts the VM down.
 - **`cluster prune` leaves a cluster that is being created** (#1769), in containers or in VMs.
+- **A `kind` node boots in seconds again, and its log goes on after the start** (#1778). The console of a detached
+  privileged container was lost the first time its init closed it, and every unit of systemd then waited for it.
+- **`cluster kube play` refuses a field the engine does not do** (#1779), such as `livenessProbe` or `hostNetwork`,
+  instead of running the pod without it. It reads stdin with `-`, says when it ignores `replicas`, and a play
+  that fails leaves no pod network behind. `DELONIX_MANIFEST_LENIENT=1` keeps the old behaviour.
+- **`install.sh --help` prints the usage** (#1772), piped too. It printed the 549 lines of comments of the script.
+- **`container diff` says `C` for what the image already has** (#1788). `vm init` and `cluster init` print commands
+  that work, and `cluster init` refuses a name no cluster can have. The node preflight reports in English.
+- **A network whose egress is `deny` or an allowlist still answers on its published ports** (#1789).
+- **`net egress net <network> allow` opens the network after `egress host` was used** (#1790). `egress host --rm`
+  takes a name off the list, and `show` prints the policy in force.
+- **`delete` answers 4 for a name that does not exist**, for services, snapshots, IP pools and addresses, storage
+  pools, network gateways and zones, and system containers (#1795). It said «removed».
+- **A Secret or a Config takes `tls.crt`, `config.json` and any other key Kubernetes takes** (#1798). A key that is
+  not a variable name is delivered as a file only.
+- **`manifest validate` and `stack validate` fail for a field `apply` refuses** (#1799).
+- **`net capture -w` takes a relative path, and the capture belongs to who asked for it** (#1800).
+- **`rm -f` of a running `--rm` container answers 0** (#1801).
+- **`container export`, `commit` and `build` write a file with several names once** (#1793). A 1.8 MiB busybox became
+  436 MiB.
+- **`volume export` reads the files of a database** (#1794), keeps the owners the container sees, and leaves no
+  partial archive when it fails. `volume import` restores those owners.
+- **`container commit` works after the tag of the image is removed or moved** (#1796).
+- **Every member of a pod with `shareProcessNamespace: true` comes back** when its restart policy says so (#1763).
+  `pod ls` says `Paused`, and `manifest validate` refuses the pods `pod create` refuses.
+  `pod logs` takes `--tail`, `--since` and `-t`, `pod rm` several pods, and `-c` is `--container`.
+- **`machine init` refuses a size, an account name or a shared directory that cannot work** (#1748), before it
+  creates or downloads anything. An `init` that fails leaves nothing behind.
+- **More than ten concurrent commands on macOS print no ssh errors** (#1750), on a machine created by this version.
 - **A foreground `run` no longer blocks other names** (#1754). It held the lock on its name until it ended, and
   about one name in 256 then failed after 30 seconds.
 - **`exec` in a paused container is refused** (exit 3) and names `unpause`; it used to hang (#1752).

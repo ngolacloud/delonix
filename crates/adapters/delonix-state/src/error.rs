@@ -41,7 +41,7 @@ pub enum Error {
 
     /// A secret key that is not a valid environment variable name. Shared with
     /// the plaintext `ConfigStore`: a config key is an env key too.
-    #[error("invalid env key: {0:?}")]
+    #[error("invalid key: {0:?} (letters, digits, `.`, `_` and `-`)")]
     InvalidEnvKey(String),
 
     /// No config of that name — the cleartext `kind: Config` sibling of a secret.

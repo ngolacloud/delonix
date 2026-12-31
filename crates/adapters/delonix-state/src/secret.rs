@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 use crate::cred_vault::CredVault;
 use crate::{Error, Result};
-pub use delonix_model::secret::{parse_env_file, valid_env_key, valid_name, Secret};
+pub use delonix_model::secret::{
+    parse_env_file, valid_data_key, valid_env_key, valid_name, Secret,
+};
 
 // The per-writer temp sequence that used to live here moved into
 // `crate::write_atomic_mode`, along with the `fsync` and the atomic mode that
@@ -168,7 +170,7 @@ impl SecretStore {
             return Err(Error::InvalidSecretName(s.name.clone()));
         }
         for k in s.data.keys() {
-            if !valid_env_key(k) {
+            if !valid_data_key(k) {
                 return Err(Error::InvalidEnvKey(k.clone()));
             }
         }
@@ -298,7 +300,10 @@ impl SecretStore {
         for n in names {
             if let Ok(s) = self.load(n) {
                 for (k, v) in s.data {
-                    env.insert(k, v);
+                    // `tls.crt` is a key and not a variable: a file delivery has it.
+                    if valid_env_key(&k) {
+                        env.insert(k, v);
+                    }
                 }
             }
         }
@@ -315,7 +320,7 @@ impl SecretStore {
         for n in names {
             let s = self.load(n)?;
             for (k, v) in &s.data {
-                if !valid_env_key(k) {
+                if !valid_data_key(k) {
                     continue;
                 }
                 let p = dir.join(k);

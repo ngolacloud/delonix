@@ -1681,6 +1681,11 @@ pub(crate) fn stamp(
 /// and the zone only when the record says this engine created it; whatever
 /// is left is named. A zone that still holds someone else's vnet is refused
 /// by the node, and the whole teardown is rolled back.
+/// Whether a record of this name exists — what `delete` asks first (#1795).
+pub(crate) fn exists(name: &str) -> Result<bool> {
+    Ok(store()?.load(name).is_ok())
+}
+
 pub(crate) fn remove_for_replace(name: &str) -> Result<()> {
     let s = store()?;
     let Ok(mut rec) = s.load(name) else {

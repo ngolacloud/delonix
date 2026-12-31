@@ -547,7 +547,7 @@ Lifecycle Commands:
   pause         Suspend every member of a pod (freeze its cgroup) — Podman `pod pause`
   prune         Remove every stopped pod (no running member) — Podman `pod prune`
   restart       Stop then start every member of a pod — Podman `pod restart`
-  rm            Remove a pod and all its members — Podman `pod rm` (same as `delete pod`)
+  rm            Remove one or more pods and all their members — Podman `pod rm` (same as `delete pod`)
   start         Start every member of a pod — Podman `pod start`
   stop          Stop every member of a pod (SIGTERM, then SIGKILL) — Podman `pod stop`
   unpause       Resume every member of a pod suspended with `pause` — Podman `pod unpause`
@@ -630,11 +630,20 @@ Arguments:
           
 
 Options:
-      --container &lt;CONTAINER&gt;
+  -c, --container &lt;CONTAINER&gt;
           Which container (its short name inside the pod). Default: the first
 
   -f, --follow
           
+
+      --tail &lt;N&gt;
+          Show only the last N lines
+
+      --since &lt;WHEN&gt;
+          Show only lines at or after this point, as in `container logs --since`
+
+  -t, --timestamps
+          Prefix each line with its RFC3339 timestamp, as in `container logs -t`
 
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
@@ -648,6 +657,9 @@ EXAMPLES:
 
   # follow it live
   delonix pod logs -f web
+
+  # the last 20 lines of one member
+  delonix pod logs web -c api --tail 20
 
 SEE ALSO:
   delonix describe · delonix get · delonix container logs
@@ -682,7 +694,7 @@ Options:
   -u, --user &lt;USER&gt;
           Run as this user for this call only: `uid[:gid]` or `name[:group]` (resolved against the container&#x27;s own `/etc/passwd`/`/etc/group`). Default: the container&#x27;s own configured user
 
-      --container &lt;CONTAINER&gt;
+  -c, --container &lt;CONTAINER&gt;
           Which container (its short name inside the pod). Default: the first
 
   -h, --help
@@ -714,7 +726,7 @@ Arguments:
           
 
 Options:
-      --container &lt;CONTAINER&gt;
+  -c, --container &lt;CONTAINER&gt;
           Which container (its short name inside the pod). Default: the first
 
   -h, --help
@@ -747,7 +759,7 @@ Arguments:
           
 
 Options:
-      --container &lt;CONTAINER&gt;
+  -c, --container &lt;CONTAINER&gt;
           Which container (its short name inside the pod). Default: the first
 
   -i, --interactive

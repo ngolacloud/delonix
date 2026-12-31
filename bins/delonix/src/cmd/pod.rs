@@ -175,10 +175,10 @@ pub enum PodCmd {
         #[arg(short = 't', long = "time", default_value_t = 10)]
         time: u64,
     },
-    /// Remove a pod and all its members — Podman `pod rm` (same as `delete pod`).
+    /// Remove one or more pods and all their members — Podman `pod rm` (same as `delete pod`).
     Rm {
-        #[arg(add = clap_complete::engine::ArgValueCandidates::new(super::complete::pods))]
-        pod: String,
+        #[arg(required = true, add = clap_complete::engine::ArgValueCandidates::new(super::complete::pods))]
+        pod: Vec<String>,
         /// Remove even if members are running (stops them first).
         #[arg(short, long)]
         force: bool,
@@ -188,10 +188,19 @@ pub enum PodCmd {
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(super::complete::pods))]
         pod: String,
         /// Which container (its short name inside the pod). Default: the first.
-        #[arg(long)]
+        #[arg(short = 'c', long)]
         container: Option<String>,
         #[arg(long, short)]
         follow: bool,
+        /// Show only the last N lines.
+        #[arg(long, value_name = "N")]
+        tail: Option<usize>,
+        /// Show only lines at or after this point, as in `container logs --since`.
+        #[arg(long, value_name = "WHEN")]
+        since: Option<String>,
+        /// Prefix each line with its RFC3339 timestamp, as in `container logs -t`.
+        #[arg(short = 't', long)]
+        timestamps: bool,
     },
     /// Execute a command inside one member of a pod (defaults to the first).
     Exec {
@@ -215,7 +224,7 @@ pub enum PodCmd {
         #[arg(short = 'u', long = "user")]
         user: Option<String>,
         /// Which container (its short name inside the pod). Default: the first.
-        #[arg(long)]
+        #[arg(short = 'c', long)]
         container: Option<String>,
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(super::complete::pods))]
         pod: String,
@@ -229,7 +238,7 @@ pub enum PodCmd {
     /// more than one member and the first isn't the one you mean.
     Cp {
         /// Which container (its short name inside the pod). Default: the first.
-        #[arg(long)]
+        #[arg(short = 'c', long)]
         container: Option<String>,
         src: String,
         dst: String,
@@ -243,7 +252,7 @@ pub enum PodCmd {
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(super::complete::pods))]
         pod: String,
         /// Which container (its short name inside the pod). Default: the first.
-        #[arg(long)]
+        #[arg(short = 'c', long)]
         container: Option<String>,
         /// Refused: stdin forwarding isn't supported (see the command's own doc above).
         #[arg(short, long)]
@@ -349,12 +358,30 @@ pub fn run(action: PodCmd) -> Result<()> {
             }
         }
         PodCmd::Restart { pod, time } => pod_restart(&pod, time),
-        PodCmd::Rm { pod, force } => remove_pod(&pod, force),
+        PodCmd::Rm { pod, force } => match pod.as_slice() {
+            [one] => remove_pod(one, force),
+            many => container::for_each_id(many, |p| remove_pod(p, force)),
+        },
         PodCmd::Logs {
             pod,
             container,
             follow,
-        } => logs(&pod, container.as_deref(), follow),
+            tail,
+            since,
+            timestamps,
+        } => {
+            let (images, store) = open_stores()?;
+            let target = resolve_target(&store, &pod, container.as_deref())?;
+            container::cmd_logs(
+                &images,
+                &store,
+                &target.name,
+                follow,
+                tail,
+                since.as_deref(),
+                timestamps,
+            )
+        }
         PodCmd::Exec {
             interactive,
             tty,
@@ -889,6 +916,9 @@ fn start_pod(
     // nothing has been created yet, and before `spec` is moved into
     // `pod_member_run_opts` below.
     let pod_rate = delonix_compute::pod::PodNetns::read(name, &spec)?.rate;
+    // And every translation that can refuse the spec, for the same reason: one
+    // that failed after the attach left the pod's network behind (#1779).
+    check_translation(name, namespace.clone(), &spec, &netns)?;
     // Announced because it is the one phase that belongs to the POD rather than
     // to any member, and it is silent: it may have to bring the whole holder up
     // (`ensure_up`), which is seconds. Until now the first thing a `pod create`
@@ -899,10 +929,9 @@ fn start_pod(
             message: format!("failed to create the pod netns '{netns}': {e}"),
         })
     })?;
-    if let Err(e) = container::refuse_if_namespace_isolation_inert(&ns) {
-        infra::detach_container(&netns, &ip);
-        return Err(e);
-    }
+    // Every failure from here to the first member releases the network with it.
+    let mut attached = Attached(Some((&netns, &ip)));
+    container::refuse_if_namespace_isolation_inert(&ns)?;
     // `spec.netBps`: the pod's bandwidth cap, on the pod's OWN veth and applied
     // exactly once. It cannot travel on a member's `RunOpts` — a member's
     // network is `host`, and `preflight` refuses a rate there because such a
@@ -923,15 +952,8 @@ fn start_pod(
                 "pod '{name}': invalid spec.netBps/spec.netBurst: {e}"
             ))
         });
-        let r = match parsed {
-            Ok(r) => r,
-            Err(e) => {
-                infra::detach_container(&netns, &ip);
-                return Err(e);
-            }
-        };
+        let r = parsed?;
         if let Err(e) = infra::set_net_rate(&netns, r.rate_bit, r.burst_bytes) {
-            infra::detach_container(&netns, &ip);
             return Err(Error::Runtime {
                 context: "pod",
                 message: format!("pod '{name}': could not apply spec.netBps: {e}"),
@@ -944,7 +966,6 @@ fn start_pod(
     if hold {
         let closed = container::policy_hold_firewall(&ns);
         if let Err(e) = delonix_sdn::infra::apply_firewall_all(&netns, &[ip.as_str()], &closed) {
-            infra::detach_container(&netns, &ip);
             return Err(Error::Runtime {
                 context: "pod",
                 message: format!(
@@ -955,33 +976,19 @@ fn start_pod(
     }
 
     // The `emptyDir`s its containers share, before the first of them starts.
-    let shared = delonix_compute::pod::share_empty_dirs(name, &mut spec)
-        .and_then(|names| create_shared_empty_dirs(name, &ns, &names));
-    if let Err(e) = shared {
-        infra::detach_container(&netns, &ip);
-        return Err(e);
-    }
+    delonix_compute::pod::share_empty_dirs(name, &mut spec)
+        .and_then(|names| create_shared_empty_dirs(name, &ns, &names))?;
 
     // 1b. `initContainers` (ADR-0123 D2): each runs to completion, in order, in
     // the pod's netns, before any member exists. One that fails stops the pod
     // here, and the netns goes with it: nothing half-started is left behind.
     let inits = std::mem::take(&mut spec.init_containers);
-    let init_opts =
-        match container::pod_init_run_opts(name, namespace.clone(), inits, &spec, &netns) {
-            Ok(o) => o,
-            Err(e) => {
-                infra::detach_container(&netns, &ip);
-                return Err(e);
-            }
-        };
+    let init_opts = container::pod_init_run_opts(name, namespace.clone(), inits, &spec, &netns)?;
     for opts in init_opts {
         let cname = opts.name.clone().unwrap_or_else(|| format!("{name}-init"));
-        if let Err(e) = output::announced(&cname, "⏳", || {
+        output::announced(&cname, "⏳", || {
             run_init(&images, &store, name, &cname, opts)
-        }) {
-            infra::detach_container(&netns, &ip);
-            return Err(e);
-        }
+        })?;
     }
 
     // 2. Each container joins THAT netns (via `--pod`) — same IP, localhost peers.
@@ -1006,9 +1013,14 @@ fn start_pod(
     if let Err(e) = output::announced(&first_name, "📦", || {
         container::cmd_run(&images, &store, first)
     }) {
-        let _ = remove_pod(name, true);
+        // `remove_pod` releases the network with the member's record. A member
+        // that left no record is the guard's; one that would not go keeps both.
+        if remove_pod(name, true).is_ok() || !members_of(&store, name)?.is_empty() {
+            attached.keep();
+        }
         return Err(e);
     }
+    attached.keep();
     // The hold lives on the head member's record, like every other pod-level
     // fact (ownership, last-applied), and goes in as soon as it exists so a
     // restart of the pod cannot reopen it.
@@ -1058,6 +1070,66 @@ fn start_pod(
     Ok(())
 }
 
+/// A pod's attach, released when the pod fails before its first member exists.
+/// Without a member there is no record, and nothing else knows the address.
+struct Attached<'a>(Option<(&'a str, &'a str)>);
+
+impl Attached<'_> {
+    fn keep(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Attached<'_> {
+    fn drop(&mut self) {
+        if let Some((netns, ip)) = self.0 {
+            infra::detach_container(netns, ip);
+        }
+    }
+}
+
+/// Why `stack apply` would refuse this Pod, before anything exists: the same
+/// translation, plus the names its members would collide on (#1763).
+pub(crate) fn spec_problem(doc: &ManifestDoc) -> Option<String> {
+    let name = doc.metadata.name.as_str();
+    let problem = || -> Result<()> {
+        valid_pod_name(name)?;
+        let spec: PodSpec = manifest::spec_of(doc)?;
+        let mut seen = std::collections::BTreeSet::new();
+        for c in spec.init_containers.iter().chain(&spec.containers) {
+            if let Some(n) = c.name.as_deref().filter(|n| !seen.insert(*n)) {
+                return Err(Error::Invalid(format!(
+                    "Pod '{name}': two containers are named '{n}'"
+                )));
+            }
+        }
+        check_translation(
+            name,
+            doc.metadata.namespace.clone(),
+            &spec,
+            &pod_netns_name(name),
+        )
+    };
+    problem().err().map(|e| e.to_string())
+}
+
+/// Runs every translation of `spec` that [`start_pod`] makes, for its refusals
+/// alone: nothing exists yet and nothing is created.
+fn check_translation(
+    name: &str,
+    namespace: Option<String>,
+    spec: &PodSpec,
+    netns: &str,
+) -> Result<()> {
+    let mut spec: PodSpec = serde_yaml::to_value(spec)
+        .and_then(serde_yaml::from_value)
+        .map_err(|e| Error::Invalid(format!("pod '{name}': {e}")))?;
+    delonix_compute::pod::share_empty_dirs(name, &mut spec)?;
+    let inits = std::mem::take(&mut spec.init_containers);
+    container::pod_init_run_opts(name, namespace.clone(), inits, &spec, netns)?;
+    container::pod_member_run_opts(name, namespace, spec, netns).map(drop)
+}
+
 /// Runs one init container to completion: `Ok` only on exit 0, and then its
 /// record is removed. One that fails is KEPT, so `delonix logs <name>` can say
 /// why; the next run removes a leftover of the same name before starting, so it
@@ -1103,6 +1175,45 @@ pub(crate) fn exists(store: &delonix_state::Store, pod: &str) -> bool {
 /// an existing pod joins the same IPC/UTS/hostname instead of starting its own.
 pub(crate) fn infra_pid_of(store: &delonix_state::Store, pod: &str) -> Option<i32> {
     members_of(store, pod).ok()?.first().and_then(|c| c.pid)
+}
+
+/// How long a restarting member waits for the pod's first member to be back: past
+/// the longest pause its own restart policy takes between two tries (32 s).
+const INFRA_BACK_WITHIN: std::time::Duration = std::time::Duration::from_secs(40);
+
+/// The live init of the pod's first member, for `member`'s supervisor to join on a
+/// policy restart. With a shared PID namespace the first member's death ends every
+/// other one, and each came back pointing at the dead init and stayed down (#1763).
+/// `None` when the first member is not coming back.
+pub(crate) fn await_infra(store: &delonix_state::Store, member: &Container) -> Option<i32> {
+    let pod = member.labels.get(POD_LABEL)?;
+    let deadline = std::time::Instant::now() + INFRA_BACK_WITHIN;
+    loop {
+        let head = members_of(store, pod).ok()?.into_iter().next()?;
+        match infra_answer(&head) {
+            InfraAnswer::Up(pid) => return Some(pid),
+            InfraAnswer::Gone => return None,
+            InfraAnswer::Wait if std::time::Instant::now() >= deadline => return None,
+            InfraAnswer::Wait => std::thread::sleep(std::time::Duration::from_millis(200)),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum InfraAnswer {
+    Up(i32),
+    Wait,
+    Gone,
+}
+
+/// What a member waiting for the pod's first one reads off its record.
+fn infra_answer(head: &Container) -> InfraAnswer {
+    match head.pid {
+        Some(pid) if head.is_live() => InfraAnswer::Up(pid),
+        _ if head.stopped_by_user => InfraAnswer::Gone,
+        _ if head.restart_policy.as_deref().is_none_or(|p| p == "no") => InfraAnswer::Gone,
+        _ => InfraAnswer::Wait,
+    }
 }
 
 /// `pod stop` — every member, newest first (an app member before the one that
@@ -1741,6 +1852,20 @@ struct PodLsRow {
     created_unix: u64,
 }
 
+/// The one word `pod ls` says about a pod. `running` counts the paused members too.
+fn pod_status(total: usize, running: usize, paused: usize, asleep: bool) -> &'static str {
+    match running {
+        // Stopped by the engine and one packet away from running: «Stopped» would
+        // send an operator to start what needs no starting.
+        0 if total > 0 && asleep => "Asleep",
+        0 if total > 0 => "Stopped",
+        // Only when nothing in it runs, as `pod pause` leaves it (#1763).
+        n if n == total && paused == total && total > 0 => "Paused",
+        n if n == total => "Running",
+        _ => "Degraded",
+    }
+}
+
 /// The generic `get pods`'s only implementation of "list" — `pod ls` as a
 /// dedicated CLI leaf was cut (B7): identical to `get pods [-n <ns>]` in
 /// every respect, once `get` gained the `--namespace` filter this needed to
@@ -1759,17 +1884,12 @@ pub(crate) fn ls(format: output::OutputFormat, namespace: Option<&str>) -> Resul
             }
         }
         let ip = pod_ip(&members, &pod_netns_name(&pod));
-        let status = if running == members.len() {
-            "Running"
-        } else if running == 0 && members.iter().any(|c| c.hibernated_bytes.is_some()) {
-            // Stopped by the engine and one packet away from running: «Stopped» would
-            // send an operator to start what needs no starting.
-            "Asleep"
-        } else if running == 0 {
-            "Stopped"
-        } else {
-            "Degraded"
-        };
+        let paused = members
+            .iter()
+            .filter(|c| c.status == Status::Paused)
+            .count();
+        let asleep = members.iter().any(|c| c.hibernated_bytes.is_some());
+        let status = pod_status(members.len(), running, paused, asleep);
         let created_unix = members.iter().map(|c| c.created_unix).min().unwrap_or(0);
         rows.push(PodLsRow {
             namespace: members
@@ -1885,12 +2005,6 @@ fn resolve_target(
             }),
         None => Ok(members.into_iter().next().unwrap()),
     }
-}
-
-fn logs(pod: &str, container_short: Option<&str>, follow: bool) -> Result<()> {
-    let (images, store) = open_stores()?;
-    let target = resolve_target(&store, pod, container_short)?;
-    container::cmd_logs(&images, &store, &target.name, follow, None, None, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2142,6 +2256,48 @@ mod tests {
     /// netns names, so they coexist. What is still refused is the pair the
     /// legacy-name fallback could confuse: one of them short, or the other
     /// still living under its truncated name.
+    #[test]
+    fn a_pod_reads_paused_only_when_nothing_in_it_runs() {
+        assert_eq!(super::pod_status(2, 2, 2, false), "Paused");
+        assert_eq!(super::pod_status(2, 2, 1, false), "Running");
+        assert_eq!(super::pod_status(2, 1, 1, false), "Degraded");
+        assert_eq!(super::pod_status(2, 0, 0, true), "Asleep");
+        assert_eq!(super::pod_status(2, 0, 0, false), "Stopped");
+    }
+
+    #[test]
+    fn a_member_waits_only_for_a_first_member_that_comes_back() {
+        use super::InfraAnswer::{Gone, Wait};
+        let mut head = delonix_compute::Container::new(
+            "i".into(),
+            "p-a".into(),
+            "alpine".into(),
+            vec!["true".into()],
+            "64M".into(),
+        );
+        assert_eq!(super::infra_answer(&head), Gone);
+        head.restart_policy = Some("always".into());
+        assert_eq!(super::infra_answer(&head), Wait);
+        head.stopped_by_user = true;
+        assert_eq!(super::infra_answer(&head), Gone);
+    }
+
+    #[test]
+    fn validate_refuses_the_pods_create_refuses() {
+        let doc = |spec: &str| -> super::ManifestDoc {
+            serde_yaml::from_str(&format!(
+                "apiVersion: compute.delonix.io/v1beta1\nkind: Pod\nmetadata: {{name: p}}\nspec: {spec}"
+            ))
+            .unwrap()
+        };
+        let none = super::spec_problem(&doc("{containers: []}")).unwrap();
+        assert!(none.contains("containers is empty"), "{none}");
+        let twice = "{containers: [{name: a, image: x}, {name: a, image: x}]}";
+        assert!(super::spec_problem(&doc(twice)).unwrap().contains("'a'"));
+        let fine = "{containers: [{name: a, image: x}, {name: b, image: x}]}";
+        assert_eq!(super::spec_problem(&doc(fine)), None);
+    }
+
     #[test]
     fn only_a_pair_the_legacy_fallback_could_confuse_is_refused() {
         // Every existing pod resolves to its new (hashed) name.

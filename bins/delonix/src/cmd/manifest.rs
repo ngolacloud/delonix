@@ -1131,25 +1131,49 @@ fn check_pod_members(doc: &ManifestDoc) {
 pub fn load(path: &Path) -> Result<Vec<ManifestDoc>> {
     let before = thread_unknown_len();
     let docs = load_lenient(path)?;
-    super::plugin::refuse(&docs, &path.display().to_string())?;
+    let path = path.display().to_string();
+    super::plugin::refuse(&docs, &path)?;
+    refuse_unknown_since(before, &path)?;
+    Ok(docs)
+}
+
+/// The same check over the pod spec `kube play` read out of a Kubernetes file:
+/// it is the same `PodSpec`, and what this engine does not do was dropped there
+/// without a word (#1779).
+pub(crate) fn check_played_pod(name: &str, spec: &serde_yaml::Value, path: &str) -> Result<()> {
+    let before = thread_unknown_len();
+    check_unknown_fields(&ManifestDoc {
+        api_version: "v1".into(),
+        kind: k::POD.into(),
+        metadata: Metadata {
+            name: name.into(),
+            namespace: None,
+            labels: BTreeMap::new(),
+            annotations: BTreeMap::new(),
+        },
+        spec: spec.clone(),
+    });
+    refuse_unknown_since(before, path)
+}
+
+fn refuse_unknown_since(before: usize, path: &str) -> Result<()> {
     let unknown = take_thread_unknown_from(before);
     if unknown.is_empty() {
-        return Ok(docs);
+        return Ok(());
     }
-    let path = path.display().to_string();
     let n = unknown.len().to_string();
     let fields = unknown.join(", ");
     if !manifest_lenient() {
         return Err(Error::Invalid(super::po::tf(
             "{path}: nothing was applied — {n} field(s) not understood: {fields}; fix the spelling, or set DELONIX_MANIFEST_LENIENT=1 to apply without them",
-            &[("path", &path), ("n", &n), ("fields", &fields)],
+            &[("path", path), ("n", &n), ("fields", &fields)],
         )));
     }
     super::output::warn(&super::po::tf(
         "{path}: {n} field(s) not understood, ignored (DELONIX_MANIFEST_LENIENT=1): {fields}",
-        &[("path", &path), ("n", &n), ("fields", &fields)],
+        &[("path", path), ("n", &n), ("fields", &fields)],
     ));
-    Ok(docs)
+    Ok(())
 }
 
 /// The two levels serde drops in silence: the top of a document and its
@@ -1203,7 +1227,7 @@ fn warn_unknown_document_fields(raw: &serde_yaml::Value, doc: &ManifestDoc) {
     }
 }
 
-fn manifest_lenient() -> bool {
+pub(crate) fn manifest_lenient() -> bool {
     std::env::var("DELONIX_MANIFEST_LENIENT").is_ok_and(|v| v == "1")
 }
 

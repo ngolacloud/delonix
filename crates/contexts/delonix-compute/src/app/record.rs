@@ -356,6 +356,10 @@ pub struct Container {
     pub name: String,
     /// Source image/rootfs.
     pub image: String,
+    /// The id of that image when the container was created: `image` is a name, and
+    /// a tag moves or goes away (#1796). `None` on an older record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
     /// The init command and its arguments.
     pub command: Vec<String>,
     /// The PID (on the host) of the init process, while alive.
@@ -1013,6 +1017,7 @@ impl Container {
             id,
             name,
             image,
+            image_id: None,
             command,
             // No group by default: a standalone container still hangs directly
             // off the delegated base, exactly as before.
