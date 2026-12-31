@@ -2727,38 +2727,42 @@ pub(crate) fn cmd_rm_with(
 /// The tar is of the directory CONTENTS (entries rooted at `.`), so it imports
 /// back cleanly with `volume import`. Refuses to spew a binary tar onto a
 /// terminal, exactly as `container export` does.
+///
+/// Packed in the mapped userns, as a snapshot is: a file of a database belongs
+/// to a subordinate id this process cannot read (#1794). It goes to a temporary
+/// file first, so a failure leaves neither half an archive on disk nor in the pipe.
 fn cmd_export(store: &VolumeStore, name: &str, output: Option<&std::path::Path>) -> Result<()> {
     let v = store.inspect(name)?;
-    let data = std::path::Path::new(&v.mountpoint);
+    if output.is_none() && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        // Refuse to write a binary tar onto a terminal, as Docker/Podman do.
+        return Err(Error::Invalid(
+            "refusing to write a tar archive to a terminal — redirect stdout or use `-o <PATH>`"
+                .into(),
+        ));
+    }
+    let shown = output.unwrap_or(std::path::Path::new("-")).display();
+    let fail = |e: std::io::Error| Error::Invalid(format!("writing {shown}: {e}"));
+    let dir = match output {
+        Some(p) => match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+            _ => std::path::PathBuf::from("."),
+        },
+        None => std::env::temp_dir(),
+    };
+    // The re-exec keeps no promise about its working directory.
+    let dir = std::fs::canonicalize(dir).map_err(fail)?;
+    let tmp = super::kindmode::RemoveOnDrop(
+        dir.join(format!(".delonix-export-{}.tar", std::process::id())),
+    );
+    volsnap_run("export", std::path::Path::new(&v.mountpoint), &tmp.0)?;
     match output {
         Some(path) => {
-            let f = std::fs::File::create(path)
-                .map_err(|e| Error::Invalid(format!("writing {}: {e}", path.display())))?;
-            let mut builder = tar::Builder::new(f);
-            // A symlink in the volume is exported as itself: a container that
-            // wrote `ln -s /etc/shadow x` must not get the host's file out.
-            builder.follow_symlinks(false);
-            builder
-                .append_dir_all(".", data)
-                .and_then(|()| builder.finish())
-                .map_err(|e| Error::Invalid(format!("export: {e}")))?;
+            std::fs::rename(&tmp.0, path).map_err(fail)?;
             eprintln!("exported volume {name} to {}", path.display());
         }
         None => {
-            // Refuse to write a binary tar onto a terminal, as Docker/Podman do.
-            if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
-                return Err(Error::Invalid(
-                    "refusing to write a tar archive to a terminal — redirect stdout or use `-o <PATH>`".into(),
-                ));
-            }
-            let mut builder = tar::Builder::new(std::io::stdout());
-            // A symlink in the volume is exported as itself: a container that
-            // wrote `ln -s /etc/shadow x` must not get the host's file out.
-            builder.follow_symlinks(false);
-            builder
-                .append_dir_all(".", data)
-                .and_then(|()| builder.finish())
-                .map_err(|e| Error::Invalid(format!("export: {e}")))?;
+            let mut f = std::fs::File::open(&tmp.0).map_err(fail)?;
+            std::io::copy(&mut f, &mut std::io::stdout()).map_err(fail)?;
         }
     }
     Ok(())
@@ -2768,32 +2772,13 @@ fn cmd_export(store: &VolumeStore, name: &str, output: Option<&std::path::Path>)
 /// directory (`podman volume import`).
 ///
 /// The volume must exist first (`inspect` fails otherwise, matching Podman,
-/// which does not create it). A plain OR a gzip tar is accepted: gzip is
-/// detected from the two magic bytes (`1f 8b`) peeked without consuming them,
-/// so a `volume export | gzip` round-trips.
+/// which does not create it). A plain OR a gzip tar is accepted, so a
+/// `volume export | gzip` round-trips.
 fn cmd_import(store: &VolumeStore, name: &str, file: &std::path::Path) -> Result<()> {
-    use std::io::{BufRead, Read};
     let v = store.inspect(name)?;
-    let data = std::path::Path::new(&v.mountpoint);
-    let f = std::fs::File::open(file)
+    let from = std::fs::canonicalize(file)
         .map_err(|e| Error::Invalid(format!("reading {}: {e}", file.display())))?;
-    let mut reader = std::io::BufReader::new(f);
-    // Peek the header WITHOUT consuming it — `fill_buf` leaves the bytes in the
-    // buffer, so the same reader still carries the whole stream to the decoder.
-    let is_gzip = {
-        let head = reader
-            .fill_buf()
-            .map_err(|e| Error::Invalid(format!("reading {}: {e}", file.display())))?;
-        head.len() >= 2 && head[0] == 0x1f && head[1] == 0x8b
-    };
-    let stream: Box<dyn Read> = if is_gzip {
-        Box::new(flate2::read::GzDecoder::new(reader))
-    } else {
-        Box::new(reader)
-    };
-    tar::Archive::new(stream)
-        .unpack(data)
-        .map_err(|e| Error::Invalid(format!("import: {e}")))?;
+    volsnap_run("import", std::path::Path::new(&v.mountpoint), &from)?;
     eprintln!("imported {} into volume {name}", file.display());
     Ok(())
 }

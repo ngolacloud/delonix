@@ -301,6 +301,10 @@ write_files:
     content: |
       net.bridge.bridge-nf-call-iptables = 1
       net.bridge.bridge-nf-call-ip6tables = 1
+  - path: /etc/ssh/sshd_config.d/10-delonix-sessions.conf
+    content: |
+      # Every engine command from the host is one session of a shared connection.
+      MaxSessions 200
   - path: /etc/modules-load.d/delonix.conf
     content: |
       br_netfilter
@@ -484,6 +488,12 @@ mod tests {
         let d = user_data(&cfg(), "k");
         assert!(d.contains("br_netfilter"));
         assert!(d.contains("bridge-nf-call-iptables = 1"));
+    }
+
+    /// sshd's default of 10 refused the eleventh concurrent command (#1750).
+    #[test]
+    fn the_seed_lets_many_commands_share_one_connection() {
+        assert!(user_data(&cfg(), "k").contains("MaxSessions 200"));
     }
 
     #[test]

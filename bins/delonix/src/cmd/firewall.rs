@@ -202,6 +202,9 @@ pub enum EgressCmd {
         network: String,
         /// e.g. `github.com` (matches `github.com` and `*.github.com`).
         hostname: String,
+        /// Take the hostname off the list instead of adding it.
+        #[arg(long)]
+        rm: bool,
     },
     /// Show the outbound firewall (policy + rules).
     Ls {
@@ -364,7 +367,11 @@ pub fn run_egress(cmd: EgressCmd) -> Result<()> {
         } => add_rule(&store, &container, "out", Action::Deny, &port, to, note),
         EgressCmd::Policy { container, policy } => set_policy(&store, &container, "out", policy),
         EgressCmd::Net { network, mode, to } => egress_net(&network, mode, to),
-        EgressCmd::Host { network, hostname } => egress_host(&network, &hostname),
+        EgressCmd::Host {
+            network,
+            hostname,
+            rm,
+        } => egress_host(&network, &hostname, rm),
         EgressCmd::Show { network } => egress_show(&network),
         EgressCmd::Ls { container, output } => match container {
             Some(c) => list_rules(&store, &c, "out"),
@@ -2752,11 +2759,11 @@ fn fw_host_ok(h: &str) -> bool {
 fn egress_show(network: &str) -> Result<()> {
     let def = infra::network_get(network)
         .ok_or_else(|| Error::NotFound(format!("network '{network}'")))?;
-    let policy = def
-        .egress
-        .policy
-        .as_deref()
-        .unwrap_or("allow (default — no egress restriction)");
+    let policy = match def.egress.policy.as_deref() {
+        Some(p) => p,
+        None if !def.egress.hosts.is_empty() => "allowlist (DNS and the hosts below, nothing else)",
+        None => "allow (default — no egress restriction)",
+    };
     println!(
         "egress for network {} (bridge {}):",
         output::bold(network),
@@ -2781,9 +2788,37 @@ fn egress_show(network: &str) -> Result<()> {
 }
 
 /// `egress host <net> <hostname>` — FQDN allowlist for a network's egress.
-fn egress_host(network: &str, hostname: &str) -> Result<()> {
+fn egress_host(network: &str, hostname: &str, rm: bool) -> Result<()> {
     let bridge = infra::resolve_net(network)?.bridge;
+    let egress = infra::network_get(network)
+        .map(|d| d.egress)
+        .unwrap_or_default();
+    if rm {
+        let name = hostname.trim_start_matches("*.").to_lowercase();
+        if !egress.hosts.contains(&name) {
+            return Err(Error::NotFound(super::po::tf(
+                "'{host}' in the egress hosts of network '{network}'",
+                &[("host", &name), ("network", network)],
+            )));
+        }
+        infra::remove_egress_host(&bridge, hostname)?;
+        println!(
+            "{}",
+            super::po::tf(
+                "network {network}: egress no longer allows {host} — everything not listed stays \
+                 denied; `delonix net egress net {network} allow` opens it",
+                &[("host", &name), ("network", network)],
+            )
+        );
+        return Ok(());
+    }
     infra::set_egress_host(&bridge, hostname)?;
+    if egress.policy.is_none() && egress.hosts.is_empty() {
+        super::output::warn(&super::po::tf(
+            "network '{network}' was open: from now on it reaches DNS and the listed hosts only",
+            &[("network", network)],
+        ));
+    }
     println!(
         "network {network}: egress now allows {} (and *.{}) — learnt live from DNS",
         hostname, hostname

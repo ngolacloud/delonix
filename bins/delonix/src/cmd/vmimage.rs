@@ -11191,7 +11191,7 @@ Date: Fri, 12 Jun 2026 12:40:56 UTC
         // With no role NO port is demanded, and the reason is SAID: passing
         // in silence is indistinguishable from having measured.
         assert!(preflight_role_ports("").is_empty());
-        let skip = preflight_line_of("skip \"portas");
+        let skip = preflight_line_of("skip \"ports");
         let guard = preflight_lines()
             .into_iter()
             .filter(|(n, l)| {

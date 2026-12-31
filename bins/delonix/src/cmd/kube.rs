@@ -28,9 +28,12 @@ pub enum KubeCmd {
     ///
     /// Runs `apiVersion: v1, kind: Pod` (and `apps/v1, kind: Deployment` as a
     /// single pod). Equivalent to `podman kube play`. The delonix `PodSpec`
-    /// already uses k8s field names, so a plain k8s Pod runs as-is.
+    /// already uses k8s field names, so a plain k8s Pod runs as-is. A field the
+    /// engine does not do (`livenessProbe`, `lifecycle`, `hostNetwork`…) refuses
+    /// the file before anything is created.
     Play {
-        #[arg(value_name = "FICHEIRO")]
+        /// The manifest, or `-` for stdin.
+        #[arg(value_name = "FILE")]
         file: PathBuf,
     },
 }
@@ -99,7 +102,12 @@ fn template_labels(spec: &serde_yaml::Value) -> std::collections::BTreeMap<Strin
 }
 
 fn cmd_play(file: &std::path::Path) -> Result<()> {
-    let text = std::fs::read_to_string(file).map_err(|e| {
+    let read = if file == std::path::Path::new("-") {
+        std::io::read_to_string(std::io::stdin())
+    } else {
+        std::fs::read_to_string(file)
+    };
+    let text = read.map_err(|e| {
         Error::Invalid(super::po::tf(
             "could not read {path}: {err}",
             &[
@@ -191,6 +199,17 @@ pub(crate) fn pods_of(text: &str, path: &str) -> Result<Vec<PlayedPod>> {
                             &[("kind", &doc.kind), ("name", &doc.metadata.name)],
                         ))
                     })?;
+                let replicas = doc.spec.get("replicas").and_then(|r| r.as_u64());
+                if let Some(n) = replicas.filter(|n| *n > 1) {
+                    super::output::warn(&super::po::tf(
+                        "kube play: {kind} '{name}' asks for {n} replicas and runs as ONE pod",
+                        &[
+                            ("kind", &doc.kind),
+                            ("name", &doc.metadata.name),
+                            ("n", &n.to_string()),
+                        ],
+                    ));
+                }
                 let mut labels = template_labels(&doc.spec);
                 if labels.is_empty() {
                     labels = doc.metadata.labels.clone();
@@ -198,6 +217,15 @@ pub(crate) fn pods_of(text: &str, path: &str) -> Result<Vec<PlayedPod>> {
                 (doc.metadata.name.clone(), tmpl, labels)
             }
             "" => continue, // empty document (trailing `---`)
+            kind @ ("ConfigMap" | "Secret") => {
+                let ours = if kind == "Secret" { "Secret" } else { "Config" };
+                super::output::warn(&super::po::tf(
+                    "kube play: {kind} '{name}' was not created — declare it as this engine's \
+                     `kind: {ours}` and apply it with `delonix stack apply`",
+                    &[("kind", kind), ("name", &doc.metadata.name), ("ours", ours)],
+                ));
+                continue;
+            }
             other => {
                 super::output::warn(&super::po::tf(
                     "kube play: skipping unsupported kind '{kind}'",
@@ -218,6 +246,7 @@ pub(crate) fn pods_of(text: &str, path: &str) -> Result<Vec<PlayedPod>> {
                 m.insert(key, serde_yaml::Value::from(net.as_str()));
             }
         }
+        super::manifest::check_played_pod(&name, &spec_value, path)?;
         let spec: PodSpec = serde_yaml::from_value(spec_value).map_err(|e| {
             Error::Invalid(super::po::tf(
                 "pod '{name}': {err} (a Kubernetes field delonix does not support yet?)",
@@ -431,6 +460,29 @@ mod template_label_tests {
         let pods = super::pods_of(y, "test").unwrap();
         assert_eq!(pods[0].spec.network, "blog-net");
         assert_eq!(pods[1].spec.network, "other");
+    }
+
+    /// What the engine does not do refuses the file, at both levels of the spec,
+    /// instead of running a pod without it (#1779).
+    #[test]
+    fn a_field_the_engine_does_not_do_refuses_the_file() {
+        let play = |extra: &str| {
+            let y = format!("apiVersion: v1\nkind: Pod\nmetadata: {{ name: e2 }}\nspec:\n{extra}");
+            super::pods_of(&y, "test").map(|p| p.len())
+        };
+        let one = "  containers:\n  - image: alpine\n";
+        assert_eq!(play(one).unwrap(), 1);
+        for (field, spec) in [
+            ("hostNetwork", format!("  hostNetwork: true\n{one}")),
+            (
+                "livenessProbe",
+                format!("{one}    livenessProbe: {{ exec: {{ command: [\"false\"] }} }}\n"),
+            ),
+            ("bogus", format!("{one}    bogus: 1\n")),
+        ] {
+            let e = play(&spec).unwrap_err().to_string();
+            assert!(e.contains(field), "{e}");
+        }
     }
 
     #[test]

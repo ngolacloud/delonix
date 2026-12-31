@@ -197,6 +197,56 @@ fn verify_snapshot(tarball: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A volume's `_data`, itself included, with the owners this process sees.
+fn append_volume<W: std::io::Write>(b: &mut tar::Builder<W>, data: &Path) -> std::io::Result<()> {
+    let ids = |u, g| (u, g);
+    let links = &mut Default::default();
+    delonix_oci::build::append_tree(b, data, Path::new("."), true, &ids, links)
+}
+
+/// `__volsnap export <data> <tar>` — a plain tar, for `volume export`. In the
+/// mapped userns every file is readable and the owners are the container's (#1794).
+fn volsnap_export(data: &Path, out: &Path) -> Result<()> {
+    let f = std::fs::File::create(out).map_err(io_err("volume export"))?;
+    let mut b = tar::Builder::new(std::io::BufWriter::new(f));
+    append_volume(&mut b, data).map_err(io_err("volume export"))?;
+    let mut f = b.into_inner().map_err(io_err("volume export"))?;
+    std::io::Write::flush(&mut f).map_err(io_err("volume export"))
+}
+
+/// `__volsnap import <data> <tar>` — `volume import`: adds to what the volume
+/// has, plain or gzip, with the archive's owners.
+fn volsnap_import(data: &Path, file: &Path) -> Result<()> {
+    let open = || -> std::io::Result<tar::Archive<Box<dyn std::io::Read>>> {
+        use std::io::BufRead;
+        let mut r = std::io::BufReader::new(std::fs::File::open(file)?);
+        // Peeked, not consumed: `fill_buf` leaves the bytes for the decoder.
+        let gzip = r.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+        Ok(tar::Archive::new(if gzip {
+            Box::new(flate2::read::GzDecoder::new(r))
+        } else {
+            Box::new(r)
+        }))
+    };
+    // An archive of an older `export` names the host's subordinate ids, which no
+    // container can own: such a file is imported as root's, as it was then.
+    let mut owned = true;
+    for e in open()
+        .map_err(io_err("volume import"))?
+        .entries()
+        .map_err(io_err("volume import"))?
+    {
+        let e = e.map_err(io_err("volume import"))?;
+        let id = |r: std::io::Result<u64>| r.unwrap_or(u64::MAX);
+        owned &= id(e.header().uid()) < 65536 && id(e.header().gid()) < 65536;
+    }
+    let mut a = open().map_err(io_err("volume import"))?;
+    a.set_preserve_permissions(true);
+    // SAFETY: `geteuid` reads no memory and always succeeds.
+    a.set_preserve_ownerships(owned && unsafe { libc::geteuid() } == 0);
+    a.unpack(data).map_err(io_err("volume import"))
+}
+
 /// `__volsnap create <data> <tarball>` — tar.gz of a volume's `_data`.
 ///
 /// Writes to a `.tmp` and does a `rename`: a crash midway does not leave a
@@ -210,8 +260,7 @@ pub fn volsnap_create(data: &Path, tarball: &Path) -> Result<()> {
     let enc = flate2::write::GzEncoder::new(f, flate2::Compression::default());
     let mut b = tar::Builder::new(enc);
     b.follow_symlinks(false); // symlinks go in as symlinks, not the target
-    b.append_dir_all(".", data)
-        .map_err(io_err("volume snapshot"))?;
+    append_volume(&mut b, data).map_err(io_err("volume snapshot"))?;
     b.into_inner()
         .and_then(|enc| enc.finish())
         .map_err(io_err("volume snapshot"))?;
@@ -279,8 +328,10 @@ pub fn buildtar(rootfs: &Path, out: &Path) -> Result<()> {
     root.set_mtime(0);
     b.append_data(&mut root, ".", std::io::empty())
         .map_err(io_err("build tar"))?;
-    // An empty prefix adds everything under `rootfs` and not `rootfs` itself.
-    b.append_dir_all("", rootfs).map_err(io_err("build tar"))?;
+    let ids = |u, g| (u, g);
+    let links = &mut Default::default();
+    delonix_oci::build::append_children(&mut b, rootfs, Path::new(""), &ids, links)
+        .map_err(io_err("build tar"))?;
     b.finish().map_err(io_err("build tar"))?;
     Ok(())
 }
@@ -917,8 +968,10 @@ pub fn volsnap(mode: &str, data: &Path, tarball: &Path) -> Result<()> {
     match mode {
         "create" => volsnap_create(data, tarball),
         "restore" => volsnap_restore(data, tarball),
+        "export" => volsnap_export(data, tarball),
+        "import" => volsnap_import(data, tarball),
         other => Err(Error::Invalid(super::po::tf(
-            "__volsnap: unknown mode '{other}' (create|restore)",
+            "__volsnap: unknown mode '{other}' (create|restore|export|import)",
             &[("other", other)],
         ))),
     }
