@@ -3,7 +3,11 @@
     {
       "name": "alpine-3.24",
       "ref": "docker.io/library/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
-      "known": []
+      "known": [
+        {"check": "severity", "id": "CVE-2026-38753", "reason": "NVD holds two ratings: the CNA's (MITRE), which is the vector the Alpine record in OSV carries and delonix reports, and a second one of 7.5 (AV:N, A:H), which grype reports. Checked 2026-12-31."},
+        {"check": "severity", "id": "CVE-2026-38754", "reason": "NVD holds two ratings: the CNA's (MITRE), which is the vector the Alpine record in OSV carries and delonix reports, and a second one of 7.5 (AV:N, A:H), which grype reports. Checked 2026-12-31."},
+        {"check": "severity", "id": "CVE-2026-38755", "reason": "NVD holds two ratings: the CNA's (MITRE), which is the vector the Alpine record in OSV carries and delonix reports, and a second one of 7.5 (AV:N, A:H), which grype reports. Checked 2026-12-31."}
+      ]
     },
     {
       "name": "debian-12.0",
