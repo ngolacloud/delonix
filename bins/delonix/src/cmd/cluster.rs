@@ -2055,6 +2055,8 @@ pub fn run(action: ClusterCmd) -> Result<()> {
                 "vm",
                 control_plane.saturating_add(workers),
             ))?;
+            // Same promise, same reason: before the network exists.
+            let node_backend = resolve_node_backend()?;
             // `--network` omitted: the cluster gets its own, the same way kind
             // mode has always given each cluster one (`cluster_net`). Resolved
             // BEFORE `name` moves into the args below.
@@ -2064,6 +2066,7 @@ pub fn run(action: ClusterCmd) -> Result<()> {
             };
             provision_and_apply(ProvisionArgs {
                 name,
+                node_backend,
                 control_plane,
                 workers,
                 vm_image,
@@ -2704,6 +2707,127 @@ fn bump_k8s_packages(target: &SshTarget, label: &str, version: &str, pkgs: &[&st
     Ok(())
 }
 
+/// `major.minor.patch` as numbers, from any text that carries it after an
+/// optional `v` (`Kubernetes v1.36.8`, `1.37.0`). PURE.
+fn parse_k8s_version(text: &str) -> Option<(u32, u32, u32)> {
+    let word = text.split_whitespace().last()?;
+    let mut parts = word
+        .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()?
+        .split('.')
+        .map(|p| p.parse::<u32>().ok());
+    let v = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(v)
+}
+
+/// Whether kubeadm can take a node from `from` to `to`: never back, and one
+/// minor at a time. Asked BEFORE anything on the node changes — the apt
+/// repository used to be moved first, and a jump of three minors or a
+/// downgrade was only refused by whatever broke next (#1787). PURE.
+fn check_upgrade_step(from: (u32, u32, u32), to: (u32, u32, u32)) -> Result<()> {
+    let show = |v: (u32, u32, u32)| format!("{}.{}.{}", v.0, v.1, v.2);
+    if to < from {
+        return Err(Error::Invalid(super::po::tf(
+            "the node runs Kubernetes {from}: {to} is a downgrade, which kubeadm does not support",
+            &[("from", &show(from)), ("to", &show(to))],
+        )));
+    }
+    if to.0 != from.0 || to.1 > from.1 + 1 {
+        return Err(Error::Invalid(super::po::tf(
+            "the node runs Kubernetes {from}: kubeadm upgrades one minor version at a time, so go \
+             through {next} before {to}",
+            &[
+                ("from", &show(from)),
+                ("next", &format!("{}.{}", from.0, from.1 + 1)),
+                ("to", &show(to)),
+            ],
+        )));
+    }
+    Ok(())
+}
+
+/// The Kubernetes name of the node behind `target`, asked of the node itself:
+/// the kubelet's own credentials say who it is. The manifest cannot answer. It
+/// may give only an address, and `kubectl drain <address>` finds no node.
+fn kubernetes_node_name(target: &SshTarget, label: &str) -> Result<String> {
+    let who = remote::ssh_run_stdout(
+        target,
+        "kubectl --kubeconfig=/etc/kubernetes/kubelet.conf auth whoami \
+         -o jsonpath={.status.userInfo.username}",
+    )
+    .map_err(|e| Error::Invalid(format!("[{label}] {e}")))?;
+    node_name_of_user(&who).map(str::to_string).ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "[{label}] the kubelet identifies itself as '{who}', which is not a node",
+            &[("label", label), ("who", who.trim())],
+        ))
+    })
+}
+
+/// `system:node:<name>` → `<name>`, for a name Kubernetes could have given.
+/// It becomes an argument of `kubectl`, so nothing else goes through. PURE.
+fn node_name_of_user(user: &str) -> Option<&str> {
+    let name = user.trim().strip_prefix("system:node:")?;
+    let ok = !name.is_empty()
+        && !name.starts_with(['-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'));
+    ok.then_some(name)
+}
+
+/// What an upgrade needs to know, and to refuse, before it touches the node:
+/// that `version` is a step kubeadm can take from what the kubelet runs (the
+/// last thing an upgrade replaces, so an interrupted one can be repeated), and
+/// that the node can be drained. Returns the node's Kubernetes name.
+fn upgrade_preflight(
+    cluster_name: &str,
+    target: &SshTarget,
+    label: &str,
+    version: &str,
+    no_drain: bool,
+) -> Result<String> {
+    let wanted = parse_k8s_version(version).ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "--to '{v}': name the patch too, as in 1.32.1 — it chooses the packages",
+            &[("v", version)],
+        ))
+    })?;
+    let running = remote::ssh_run_stdout(target, "kubelet --version")
+        .map_err(|e| Error::Invalid(format!("[{label}] {e}")))?;
+    let running = parse_k8s_version(&running).ok_or_else(|| {
+        Error::Invalid(super::po::tf(
+            "[{label}] could not read the version of its kubelet from '{text}'",
+            &[("label", label), ("text", running.trim())],
+        ))
+    })?;
+    check_upgrade_step(running, wanted).map_err(|e| {
+        // Same class around it, which prints the prefix once.
+        let e = e.to_string();
+        let e = e.strip_prefix("invalid argument: ").unwrap_or(&e);
+        Error::Invalid(format!("[{label}] {e}"))
+    })?;
+    let node = kubernetes_node_name(target, label)?;
+    if !no_drain {
+        // The drain runs from here, after kubeadm has changed the node: find
+        // out now that this host has no kubectl or no credentials.
+        let kubeconfig = kubeconfig_path_or_hint(cluster_name)?;
+        run_kubectl(
+            &kubeconfig,
+            &[
+                "get".into(),
+                "node".into(),
+                node.clone(),
+                // Nothing on stdout: this is a question, not the answer.
+                "-o".into(),
+                "go-template={{\"\"}}".into(),
+            ],
+        )?;
+    }
+    Ok(node)
+}
+
 /// `--to <version>`, no `--node`: the control-plane LEADER step of kubeadm's
 /// own upgrade procedure — bump kubeadm, `kubeadm upgrade apply`, then bump
 /// kubelet/kubectl and restart, draining/uncordoning around that last part
@@ -2722,25 +2846,13 @@ fn upgrade_control_plane_leader(
     let target = target_for(leader, &spec.ssh);
     let label = leader.label();
 
+    let node = upgrade_preflight(cluster_name, &target, &label, version, no_drain)?;
     bump_k8s_packages(&target, &label, version, &["kubeadm"])?;
-    remote::ssh_run(
-        &target,
-        &format!("kubeadm upgrade apply v{version} -y --cri-socket={DELONIX_CRI_SOCKET}"),
-    )
-    .map_err(|e| Error::Invalid(format!("[{label}] kubeadm upgrade apply: {e}")))?;
-
-    if !no_drain {
-        drain_node(cluster_name, &label, true, true, true, None)?;
-    }
-    bump_k8s_packages(&target, &label, version, &["kubelet", "kubectl"])?;
-    remote::ssh_run(
-        &target,
-        "systemctl daemon-reload && systemctl restart kubelet",
-    )
-    .map_err(|e| Error::Invalid(format!("[{label}] restarting kubelet: {e}")))?;
-    if !no_drain {
-        uncordon_node(cluster_name, &label)?;
-    }
+    // No `--cri-socket`: `kubeadm upgrade apply` has no such flag. It reads the
+    // socket from what `kubeadm init` recorded on the node.
+    remote::ssh_run(&target, &format!("kubeadm upgrade apply v{version} -y"))
+        .map_err(|e| Error::Invalid(format!("[{label}] kubeadm upgrade apply: {e}")))?;
+    replace_kubelet(cluster_name, &target, &label, &node, version, no_drain)?;
     println!(
         "{}",
         super::po::tf(
@@ -2752,6 +2864,30 @@ fn upgrade_control_plane_leader(
             ],
         )
     );
+    Ok(())
+}
+
+/// The half every node shares: drain, new kubelet and kubectl, uncordon.
+fn replace_kubelet(
+    cluster_name: &str,
+    target: &SshTarget,
+    label: &str,
+    node: &str,
+    version: &str,
+    no_drain: bool,
+) -> Result<()> {
+    if !no_drain {
+        drain_node(cluster_name, node, true, true, true, None)?;
+    }
+    bump_k8s_packages(target, label, version, &["kubelet", "kubectl"])?;
+    remote::ssh_run(
+        target,
+        "systemctl daemon-reload && systemctl restart kubelet",
+    )
+    .map_err(|e| Error::Invalid(format!("[{label}] restarting kubelet: {e}")))?;
+    if !no_drain {
+        uncordon_node(cluster_name, node)?;
+    }
     Ok(())
 }
 
@@ -2768,22 +2904,28 @@ fn upgrade_one_node(
     let target = target_for(host, &spec.ssh);
     let label = host.label();
 
+    // A kubelet newer than the API server is not a supported cluster, and the
+    // leader is who moves the API server.
+    if let Some(leader) = spec.control_plane.hosts.first() {
+        let running = remote::ssh_run_stdout(
+            &target_for(leader, &spec.ssh),
+            "sed -n 's/.*kube-apiserver:v\\([0-9.]*\\).*/\\1/p' \
+             /etc/kubernetes/manifests/kube-apiserver.yaml",
+        )
+        .map_err(|e| Error::Invalid(format!("[{}] {e}", leader.label())))?;
+        if parse_k8s_version(&running) < parse_k8s_version(version) {
+            return Err(Error::Invalid(super::po::tf(
+                "the control-plane leader runs Kubernetes {running}: upgrade it to {version} \
+                 first, with the same command and no node",
+                &[("running", running.trim()), ("version", version)],
+            )));
+        }
+    }
+    let node = upgrade_preflight(cluster_name, &target, &label, version, no_drain)?;
     bump_k8s_packages(&target, &label, version, &["kubeadm"])?;
     remote::ssh_run(&target, "kubeadm upgrade node")
         .map_err(|e| Error::Invalid(format!("[{label}] kubeadm upgrade node: {e}")))?;
-
-    if !no_drain {
-        drain_node(cluster_name, &label, true, true, true, None)?;
-    }
-    bump_k8s_packages(&target, &label, version, &["kubelet", "kubectl"])?;
-    remote::ssh_run(
-        &target,
-        "systemctl daemon-reload && systemctl restart kubelet",
-    )
-    .map_err(|e| Error::Invalid(format!("[{label}] restarting kubelet: {e}")))?;
-    if !no_drain {
-        uncordon_node(cluster_name, &label)?;
-    }
+    replace_kubelet(cluster_name, &target, &label, &node, version, no_drain)?;
     println!(
         "{}",
         super::po::tf(
@@ -3262,6 +3404,7 @@ fn apply_vm(
         .unwrap_or(300);
     provision_and_apply(ProvisionArgs {
         name: name.to_string(),
+        node_backend: resolve_node_backend()?,
         control_plane: spec.control_plane.count(),
         workers: spec.workers.count(),
         vm_image: spec.vm.image.clone(),
@@ -4111,6 +4254,9 @@ fn install_network_profile(
 
 struct ProvisionArgs {
     name: String,
+    /// From [`resolve_node_backend`]: the backend every VM of the cluster is
+    /// created with, `None` for whatever `vm create` picks.
+    node_backend: Option<&'static str>,
     control_plane: u32,
     workers: u32,
     vm_image: Option<String>,
@@ -4791,6 +4937,62 @@ fn purge_known_host(ip: &str) {
         .status();
 }
 
+/// Where the VMs of a cluster can live. See [`node_backend`].
+#[derive(Debug, PartialEq, Eq)]
+enum NodeBackend {
+    /// Whatever `vm create` picks is reachable from this host.
+    AsChosen,
+    /// Auto-detection picked one that is not, and libvirt is here to serve.
+    Libvirt,
+    /// Nothing usable: the nodes would never answer.
+    Unreachable,
+}
+
+/// Every step of `cluster kubeadm` after the VMs exist is `ssh`/`scp` from this
+/// host, and so is `kubectl` for whoever asked for the cluster. A Cloud
+/// Hypervisor VM is on the engine's own rootless network, with no route from
+/// here, and a libvirt one without the system connection has no address at all.
+/// PURE.
+///
+/// `picked` is the backend a plain `vm create` would use, `asked` whether the
+/// operator named it (`vm default-backend`, `DELONIX_VM_BACKEND`): a choice
+/// somebody made is refused, never replaced.
+fn node_backend(picked: &str, asked: bool, libvirt_system: bool) -> NodeBackend {
+    match picked {
+        "libvirt" if libvirt_system => NodeBackend::AsChosen,
+        "cloud-hypervisor" if libvirt_system && !asked => NodeBackend::Libvirt,
+        "libvirt" | "cloud-hypervisor" => NodeBackend::Unreachable,
+        _ => NodeBackend::AsChosen,
+    }
+}
+
+/// [`node_backend`] asked of this host, before any VM exists. It used to be
+/// found out by waiting `--boot-timeout` for an SSH that could not come, with a
+/// message that blamed the boot (#1783).
+fn resolve_node_backend() -> Result<Option<&'static str>> {
+    let standing = delonix_vm::standing_backend_choice(&state_root())?;
+    let picked = delonix_vm::select_backend(standing.as_deref())?;
+    let libvirt_system = delonix_vm::system_libvirt_usable()
+        && delonix_vm::select_backend(Some("libvirt")).is_ok_and(|b| b.available());
+    match node_backend(picked.id(), standing.is_some(), libvirt_system) {
+        NodeBackend::AsChosen => Ok(None),
+        NodeBackend::Libvirt => {
+            output::info(super::po::t(
+                "using libvirt for the nodes: a Cloud Hypervisor VM is on the engine's own \
+                 network, which this host cannot reach over SSH",
+            ));
+            Ok(Some("libvirt"))
+        }
+        NodeBackend::Unreachable => Err(Error::Invalid(super::po::tf(
+            "the VMs of a cluster have to be reachable from this host over SSH, and with \
+             '{backend}' they would not be. Install libvirt, give your user its system connection \
+             (the `libvirt` group; `virsh -c qemu:///system uri` must answer), and run `delonix \
+             vm default-backend --set libvirt` if another one is set. Nothing was created",
+            &[("backend", picked.id())],
+        ))),
+    }
+}
+
 fn provision_and_apply(args: ProvisionArgs) -> Result<()> {
     if args.control_plane == 0 {
         return Err(Error::Invalid(
@@ -4838,9 +5040,8 @@ fn provision_and_apply(args: ProvisionArgs) -> Result<()> {
     // The backend is not a flag of this command: it comes from the standing
     // choice (`DELONIX_VM_BACKEND` or `vm default-backend`), which is exactly
     // how a control plane provisioning onto Proxmox steers it.
-    let remote_storage = delonix_vm::backend_manages_own_storage(
-        delonix_vm::standing_backend_choice(&state_root())?.as_deref(),
-    );
+    let standing = delonix_vm::standing_backend_choice(&state_root())?;
+    let remote_storage = delonix_vm::backend_manages_own_storage(standing.as_deref());
     let (image_tag, disk) = if remote_storage {
         let ref_ = args.vm_image.clone().ok_or_else(|| {
             Error::Invalid(super::po::t(
@@ -5068,7 +5269,7 @@ fn create_and_wait(
         hugepages: false,
         cpu_affinity: None,
         devices: Vec::new(),
-        backend: None,
+        backend: args.node_backend.map(str::to_string),
         net_mode: None,
         bridge: None,
         volumes: vec![],
@@ -8671,6 +8872,54 @@ workers:
     /// `--node <leader>` is refused — the leader runs `kubeadm upgrade apply`
     /// (no `--node` at all), never `kubeadm upgrade node`. Silently accepting
     /// it would run the wrong verb against the right host.
+    #[test]
+    fn cluster_vms_go_where_this_host_can_reach_them() {
+        use NodeBackend::*;
+        assert_eq!(node_backend("cloud-hypervisor", false, true), Libvirt);
+        assert_eq!(node_backend("cloud-hypervisor", false, false), Unreachable);
+        // A backend the operator chose is refused, never replaced.
+        assert_eq!(node_backend("cloud-hypervisor", true, true), Unreachable);
+        assert_eq!(node_backend("libvirt", true, true), AsChosen);
+        assert_eq!(node_backend("libvirt", false, false), Unreachable);
+        assert_eq!(node_backend("proxmox", true, false), AsChosen);
+    }
+
+    #[test]
+    fn a_kubernetes_version_is_read_from_what_each_tool_prints() {
+        assert_eq!(parse_k8s_version("Kubernetes v1.36.8\n"), Some((1, 36, 8)));
+        assert_eq!(parse_k8s_version("1.37.0"), Some((1, 37, 0)));
+        assert_eq!(parse_k8s_version("v1.37.0-rc.1"), Some((1, 37, 0)));
+        assert_eq!(parse_k8s_version("1.37"), None);
+        assert_eq!(parse_k8s_version(""), None);
+    }
+
+    /// Asked before the node changes (#1787): the apt repository was moved
+    /// first, for a downgrade and for a jump of three minors alike.
+    #[test]
+    fn an_upgrade_goes_forward_one_minor_at_a_time() {
+        let from = (1, 36, 8);
+        for ok in [(1, 36, 8), (1, 36, 9), (1, 37, 0)] {
+            assert!(check_upgrade_step(from, ok).is_ok(), "{ok:?}");
+        }
+        let back = check_upgrade_step(from, (1, 35, 0))
+            .unwrap_err()
+            .to_string();
+        assert!(back.contains("downgrade"), "{back}");
+        let jump = check_upgrade_step(from, (1, 39, 0))
+            .unwrap_err()
+            .to_string();
+        assert!(jump.contains("1.37"), "{jump}");
+        assert!(check_upgrade_step(from, (2, 0, 0)).is_err());
+    }
+
+    #[test]
+    fn the_node_is_drained_by_the_name_its_kubelet_has() {
+        assert_eq!(node_name_of_user("system:node:kx-w1\n"), Some("kx-w1"));
+        assert_eq!(node_name_of_user("system:admin"), None);
+        assert_eq!(node_name_of_user("system:node:"), None);
+        assert_eq!(node_name_of_user("system:node:--all"), None);
+    }
+
     #[test]
     fn find_upgrade_target_refuses_the_leader() {
         let spec = upgrade_test_spec();

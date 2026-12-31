@@ -20386,9 +20386,6 @@ msgstr "o cluster '{name}' tem {n} nós de control-plane — hoje o `cluster res
 msgid "{path} is empty — refusing to restore from it"
 msgstr "{path} está vazio — recusado restaurar a partir dele"
 
-msgid "restored etcd on '{name}' but it did not report healthy within 90s — the OLD data directory was preserved at {data_dir}.bak-{id} on the node; investigate before deciding what to do next"
-msgstr "o etcd foi restaurado em '{name}' mas não reportou saudável em 90s — a pasta de dados ANTIGA foi preservada em {data_dir}.bak-{id} no nó; investiga antes de decidir o que fazer a seguir"
-
 msgid "etcd on '{name}' restored from {path} and reports healthy. The previous data directory was preserved on the node at {data_dir}.bak-{id} — remove it by hand once you've confirmed everything else looks right."
 msgstr "o etcd em '{name}' foi restaurado a partir de {path} e reporta saudável. A pasta de dados anterior foi preservada no nó em {data_dir}.bak-{id} — remove-a à mão depois de confirmares que tudo o resto está bem."
 
@@ -23451,3 +23448,51 @@ msgstr "as imagens de VM oficiais são só {image}, e este host é {host} — in
 
 msgid "Keep the nodes when the create fails, to look into them. By default a failed create removes what it made"
 msgstr "Mantém os nós quando a criação falha, para os poderes examinar. Por omissão, uma criação falhada remove o que fez"
+
+msgid "[{host}] no etcd release for the architecture '{arch}'"
+msgstr "[{host}] não há versão do etcd para a arquitetura '{arch}'"
+
+msgid "the restore of '{name}' failed, and its etcd was left on the data it had: {e}"
+msgstr "o restauro de '{name}' falhou, e o etcd ficou com os dados que tinha: {e}"
+
+msgid "etcd on '{name}' did not report healthy within 180s of the restore, so its previous data was put back"
+msgstr "o etcd em '{name}' não reportou saudável em 180s depois do restauro, por isso os dados anteriores foram repostos"
+
+msgid "etcd on '{name}' did not report healthy within 180s of the restore, and putting its previous data back failed: {e} — on the node, the data is in {old} and the manifest in {manifest}"
+msgstr "o etcd em '{name}' não reportou saudável em 180s depois do restauro, e repor os dados anteriores falhou: {e} — no nó, os dados estão em {old} e o manifesto em {manifest}"
+
+msgid "the node runs Kubernetes {from}: {to} is a downgrade, which kubeadm does not support"
+msgstr "o nó corre o Kubernetes {from}: {to} é uma descida de versão, que o kubeadm não suporta"
+
+msgid "the node runs Kubernetes {from}: kubeadm upgrades one minor version at a time, so go through {next} before {to}"
+msgstr "o nó corre o Kubernetes {from}: o kubeadm sobe uma versão menor de cada vez, por isso passa por {next} antes de {to}"
+
+msgid "[{label}] the kubelet identifies itself as '{who}', which is not a node"
+msgstr "[{label}] o kubelet identifica-se como '{who}', que não é um nó"
+
+msgid "--to '{v}': name the patch too, as in 1.32.1 — it chooses the packages"
+msgstr "--to '{v}': indica também o patch, como em 1.32.1 — é ele que escolhe os pacotes"
+
+msgid "[{label}] could not read the version of its kubelet from '{text}'"
+msgstr "[{label}] não foi possível ler a versão do kubelet em '{text}'"
+
+msgid "the control-plane leader runs Kubernetes {running}: upgrade it to {version} first, with the same command and no node"
+msgstr "o control-plane líder corre o Kubernetes {running}: atualiza-o primeiro para {version}, com o mesmo comando e sem nó"
+
+msgid "using libvirt for the nodes: a Cloud Hypervisor VM is on the engine's own network, which this host cannot reach over SSH"
+msgstr "a usar o libvirt para os nós: uma VM do Cloud Hypervisor está na rede própria do motor, a que este host não chega por SSH"
+
+msgid "the VMs of a cluster have to be reachable from this host over SSH, and with '{backend}' they would not be. Install libvirt, give your user its system connection (the `libvirt` group; `virsh -c qemu:///system uri` must answer), and run `delonix vm default-backend --set libvirt` if another one is set. Nothing was created"
+msgstr "as VMs de um cluster têm de ser alcançáveis deste host por SSH, e com '{backend}' não seriam. Instala o libvirt, dá ao teu utilizador a ligação de sistema (o grupo `libvirt`; `virsh -c qemu:///system uri` tem de responder) e corre `delonix vm default-backend --set libvirt` se houver outro definido. Nada foi criado"
+
+msgid "{e}\n'{name}' was not migrated and runs here again"
+msgstr "{e}\n'{name}' não foi migrada e volta a correr aqui"
+
+msgid "{e}\n'{name}' was not migrated and is STOPPED here: starting it again failed: {start}"
+msgstr "{e}\n'{name}' não foi migrada e está PARADA aqui: voltar a arrancá-la falhou: {start}"
+
+msgid "[{host}] has no network '{network}' — create it there first, or choose another with --network"
+msgstr "[{host}] não tem a rede '{network}' — cria-a lá primeiro, ou escolhe outra com --network"
+
+msgid "[{host}] stops the processes of {user} when their last session ends, the VM included: run `loginctl enable-linger {user}` there"
+msgstr "[{host}] termina os processos de {user} quando a última sessão acaba, incluindo a VM: corre lá `loginctl enable-linger {user}`"
