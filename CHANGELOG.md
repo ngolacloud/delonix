@@ -11,6 +11,14 @@ file is the categorized summary.
 
 ## [Unreleased]
 
+---
+
+## [0.4.0] - 2026-12-31 — plugins, `system upgrade`, and the faults found testing v0.3.0
+
+A **minor** cut from `develop`. It breaks ten contracts, each listed below with
+its migration. The prose notes, with what was **not** measured, are in
+[docs/releases/v0.4.0.md](docs/releases/v0.4.0.md).
+
 ### BREAKING
 
 - **A stack applied through the node API has the name in the request** (ADR-0106 D7). Every stack without a
@@ -26,6 +34,21 @@ file is the categorized summary.
   **Migrating:** add `--node-range` (`nodeRanges` in `kind: Network`) to a create
   with `--peer`, a different one on each node. An existing overlay keeps working,
   and `network reload` warns that it has no range.
+- **`run` refuses options it used to drop** (#1759, #1755): a capability, signal, sysctl, device, log driver or
+  DNS server that does not exist, `--cpus` above what the host has, and `--memory` below 6 MiB.
+  **Migrating:** remove the option, or name a value the host has.
+- **`container cp` places directories as Docker does** (#1758). Copying `dir` onto a directory that exists
+  creates `dir` inside it. **Migrating:** write `dir/.` to copy only its contents.
+- **`cluster kube play` refuses a field the engine does not do** (#1779). **Migrating:** remove the field, or set
+  `DELONIX_MANIFEST_LENIENT=1`.
+- **`delete` of a name that does not exist exits 4** for services, snapshots, IP pools, storage pools, network
+  gateways and zones, and system containers (#1795). It exited 0.
+- **`vm stop` and `vm restart` wait for the guest to shut down**, up to 30 s (#1707). **Migrating:** `--time 0` cuts
+  the power at once, as before.
+- **`cluster create` removes its nodes when it fails** (#1768). **Migrating:** `--retain` keeps them.
+- **`cluster upgrade --to` needs the patch version** (#1787): `1.37.0`, not `1.37`.
+- **`emptyDir` with `medium: Memory` is refused when more than one container mounts it** (#1762). Without
+  `medium`, a shared one is on disk and no longer in memory.
 
 ### Added
 

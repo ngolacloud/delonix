@@ -50,8 +50,8 @@ reaches the remote by accident (`git push --tags`, `push.followTags=true`) canno
 binary in front of the world. A tag with no release is a normal intermediate state here.
 
 ```bash
-git tag -a v0.3.0 -m "v0.3.0" && git push origin v0.3.0   # cuts the version
-gh workflow run release.yml -f tag=v0.3.0                 # publishes it
+git tag -a v0.4.0 -m "v0.4.0" && git push origin v0.4.0   # cuts the version
+gh workflow run release.yml -f tag=v0.4.0                 # publishes it
 ```
 
 A `guard` job runs first and costs seconds: it refuses a `tag` that is not shaped `vX.Y.Z`, one
