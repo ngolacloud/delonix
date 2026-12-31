@@ -2590,7 +2590,29 @@ pub(crate) fn spawn_holding_only(
             Ok(())
         });
     }
-    cmd.spawn()
+    in_own_session(cmd).spawn()
+}
+
+/// Starts `cmd` in a session, and so a process group, of its own.
+///
+/// For every process that outlives the invocation that starts it. A terminal
+/// sends Ctrl-C to the whole foreground group, and `timeout` does the same with
+/// its signal. The netns pin and the slirps were in the group of whichever
+/// command started them, so interrupting that one command killed the pin, and
+/// every container on the node lost its network (#1780).
+pub(crate) fn in_own_session(cmd: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the closure runs in the forked child before `exec` and makes one
+    // async-signal-safe call. `setsid` only fails for a group leader, which a
+    // process that was just forked is not.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Makes `cmd` leave ALL of its caller's descriptors behind at the `exec`,
@@ -4740,6 +4762,30 @@ mod tests_detached_helper {
             given_is_held,
             "a later pre_exec must still hand a descriptor over"
         );
+    }
+
+    /// **A signal to the caller's process group does not reach it** (#1780):
+    /// Ctrl-C on the command that started the network used to kill the pin.
+    #[test]
+    fn a_process_that_outlives_its_caller_is_not_in_the_callers_group() {
+        let (rd, wr) = plain_pipe();
+        let mut slirp = spawn_holding_only(Command::new("sleep").arg("30"), wr).expect("spawn");
+        let mut pin = in_own_session(Command::new("sleep").arg("30").stdin(Stdio::null()))
+            .spawn()
+            .expect("spawn");
+        // SAFETY: `getpgid` on our own live children, and our own pipe ends.
+        let groups = unsafe {
+            libc::close(rd);
+            libc::close(wr);
+            [slirp.id(), pin.id()].map(|p| (p as i32, libc::getpgid(p as i32)))
+        };
+        for c in [&mut slirp, &mut pin] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        for (pid, group) in groups {
+            assert_eq!(group, pid, "the child must lead a group of its own");
+        }
     }
 
     /// A program that cannot be executed is still an error — the descriptors

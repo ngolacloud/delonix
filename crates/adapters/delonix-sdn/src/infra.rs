@@ -2603,8 +2603,9 @@ fn start_control(pin: i32) -> Result<i32> {
     let _ = std::fs::remove_file(status_path());
     let mut cmd = Command::new("nsenter");
     // Restartable and long-lived: it must not keep the descriptors of
-    // whichever CLI happened to start it (see `leave_callers_descriptors`).
-    let child = crate::leave_callers_descriptors(&mut cmd)
+    // whichever CLI happened to start it (see `leave_callers_descriptors`),
+    // nor get the signals meant for that CLI (see `in_own_session`).
+    let child = crate::in_own_session(crate::leave_callers_descriptors(&mut cmd))
         .args([
             "-t",
             &pin.to_string(),
@@ -2759,7 +2760,7 @@ fn start_pin() -> Result<i32> {
     // Registered BEFORE the `pre_exec` below that hands the two sync
     // descriptors over: this one marks everything close-on-exec, that one
     // clears the mark on exactly those two.
-    crate::leave_callers_descriptors(&mut cmd);
+    crate::in_own_session(crate::leave_callers_descriptors(&mut cmd));
     cmd.args(["netns", "pin"])
         .env(crate::pin_userns::SYNC_ENV, pipes.env_value())
         // the holder runs with uid->0 in the userns; forces the paths to the real base.
@@ -2913,7 +2914,7 @@ fn adopt_pin(control: i32) -> Result<i32> {
     let exe = engine_exe()?;
     let _ = std::fs::remove_file(status_path());
     let mut cmd = Command::new("nsenter");
-    let child = crate::leave_callers_descriptors(&mut cmd)
+    let child = crate::in_own_session(crate::leave_callers_descriptors(&mut cmd))
         .args([
             "-t",
             &control.to_string(),
