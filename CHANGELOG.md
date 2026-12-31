@@ -70,6 +70,9 @@ file is the categorized summary.
 
 ### Fixed
 
+- **A libvirt VM starts on Debian 13** (#1736). QEMU runs as the user who calls the engine, and Debian closes
+  `/var/lib/libvirt/qemu` to other users. The VM now runs with the group of that directory, still with the
+  user's uid. Where no group opens it, the VM is refused before it is defined, with the command that does.
 - **A published TCP port takes a burst of connections** (#1742). slirp4netns opens each port with room for one
   waiting connection, so with dozens at once some stalled for a second or more. The engine now raises that to
   `net.core.somaxconn` after every publish, and says so when the kernel refuses. A container already running
