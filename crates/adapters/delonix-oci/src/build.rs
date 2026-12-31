@@ -838,6 +838,116 @@ pub fn oci_arch() -> &'static str {
     }
 }
 
+/// The first name each multiply-linked file was written under.
+pub type HardLinks = std::collections::HashMap<(u64, u64), std::path::PathBuf>;
+
+/// Appends `src` (and, when `recurse`, everything under it) as `in_tar`, with
+/// each owner passed through `ids`. Never follows a symlink: the link itself is
+/// stored. A socket is skipped — it is a live endpoint, not a file of the tree,
+/// and tar has no entry type for one.
+///
+/// The second name of a file is a hard link to the first: busybox is one file
+/// of 1.1 MB under 400 names, and written whole each time it was 436 MiB (#1793).
+pub fn append_tree<W: std::io::Write>(
+    b: &mut tar::Builder<W>,
+    src: &std::path::Path,
+    in_tar: &std::path::Path,
+    recurse: bool,
+    ids: &dyn Fn(u32, u32) -> (u32, u32),
+    links: &mut HardLinks,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let meta = std::fs::symlink_metadata(src)?;
+    let ft = meta.file_type();
+    if ft.is_socket() {
+        return Ok(());
+    }
+    let mut header = tar::Header::new_gnu();
+    header.set_metadata_in_mode(&meta, tar::HeaderMode::Complete);
+    let (uid, gid) = ids(meta.uid(), meta.gid());
+    header.set_uid(uid.into());
+    header.set_gid(gid.into());
+    if ft.is_symlink() {
+        header.set_size(0);
+        return b.append_link(&mut header, in_tar, std::fs::read_link(src)?);
+    }
+    if ft.is_file() {
+        if meta.nlink() > 1 {
+            use std::collections::hash_map::Entry;
+            match links.entry((meta.dev(), meta.ino())) {
+                Entry::Occupied(first) => {
+                    header.set_entry_type(tar::EntryType::Link);
+                    header.set_size(0);
+                    return b.append_link(&mut header, in_tar, first.get());
+                }
+                Entry::Vacant(v) => {
+                    v.insert(in_tar.to_path_buf());
+                }
+            }
+        }
+        return b.append_data(&mut header, in_tar, std::fs::File::open(src)?);
+    }
+    header.set_size(0);
+    b.append_data(&mut header, in_tar, std::io::empty())?;
+    if ft.is_dir() && recurse {
+        append_children(b, src, in_tar, ids, links)?;
+    }
+    Ok(())
+}
+
+/// Everything under `src`, in name order, and not `src` itself.
+pub fn append_children<W: std::io::Write>(
+    b: &mut tar::Builder<W>,
+    src: &std::path::Path,
+    in_tar: &std::path::Path,
+    ids: &dyn Fn(u32, u32) -> (u32, u32),
+    links: &mut HardLinks,
+) -> std::io::Result<()> {
+    let mut names = std::fs::read_dir(src)?
+        .map(|e| e.map(|e| e.file_name()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    names.sort();
+    for name in names {
+        append_tree(b, &src.join(&name), &in_tar.join(&name), true, ids, links)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod append_tree_tests {
+    #[test]
+    fn the_second_name_of_a_file_is_a_link_and_not_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(bin.join("a"), vec![7u8; 100_000]).unwrap();
+        for n in ["b", "c"] {
+            std::fs::hard_link(bin.join("a"), bin.join(n)).unwrap();
+        }
+        let mut b = tar::Builder::new(Vec::new());
+        let ids = |u, g| (u, g);
+        super::append_children(
+            &mut b,
+            dir.path(),
+            "".as_ref(),
+            &ids,
+            &mut Default::default(),
+        )
+        .unwrap();
+        let tar = b.into_inner().unwrap();
+        assert!(tar.len() < 110_000, "one copy of the data: {}", tar.len());
+
+        let out = tempfile::tempdir().unwrap();
+        tar::Archive::new(&tar[..]).unpack(out.path()).unwrap();
+        for n in ["a", "b", "c"] {
+            assert_eq!(
+                std::fs::read(out.path().join("bin").join(n)).unwrap().len(),
+                100_000
+            );
+        }
+    }
+}
+
 impl ImageStore {
     /// The `diff_ids` (UNCOMPRESSED digests) of the base's layers, read from its
     /// ORIGINAL config in the CAS (a pulled image brings them correct). Falls back to the
@@ -1039,6 +1149,7 @@ impl ImageStore {
         rootfs: &std::path::Path,
         ids: &dyn Fn(u32, u32) -> (u32, u32),
     ) -> Result<Vec<u8>> {
+        let mut links = HardLinks::new();
         let mut buf = Vec::new();
         {
             let mut b = tar::Builder::new(&mut buf);
@@ -1053,53 +1164,13 @@ impl ImageStore {
                     .is_some_and(|n| Self::PSEUDO_FS_DIRS.contains(&n));
                 // A pseudo-filesystem mount point: the directory entry itself,
                 // none of its contents.
-                Self::append_tree(&mut b, &entry.path(), in_tar, !is_pseudo, ids)
+                append_tree(&mut b, &entry.path(), in_tar, !is_pseudo, ids, &mut links)
                     .map_err(|e| Error::Layer(format!("pack rootfs: {e}")))?;
             }
             b.finish()
                 .map_err(|e| Error::Layer(format!("close tar: {e}")))?;
         }
         Ok(buf)
-    }
-
-    /// Appends `src` (and, when `recurse`, everything under it) as `in_tar`,
-    /// with each owner passed through `ids`. Never follows a symlink: the link
-    /// itself is stored. A socket is skipped — it is a live endpoint, not a file
-    /// of the image, and tar has no entry type for one.
-    fn append_tree<W: std::io::Write>(
-        b: &mut tar::Builder<W>,
-        src: &std::path::Path,
-        in_tar: &std::path::Path,
-        recurse: bool,
-        ids: &dyn Fn(u32, u32) -> (u32, u32),
-    ) -> std::io::Result<()> {
-        use std::os::unix::fs::{FileTypeExt, MetadataExt};
-        let meta = std::fs::symlink_metadata(src)?;
-        let ft = meta.file_type();
-        if ft.is_socket() {
-            return Ok(());
-        }
-        let mut header = tar::Header::new_gnu();
-        header.set_metadata_in_mode(&meta, tar::HeaderMode::Complete);
-        let (uid, gid) = ids(meta.uid(), meta.gid());
-        header.set_uid(uid.into());
-        header.set_gid(gid.into());
-        if ft.is_symlink() {
-            header.set_size(0);
-            return b.append_link(&mut header, in_tar, std::fs::read_link(src)?);
-        }
-        if ft.is_file() {
-            return b.append_data(&mut header, in_tar, std::fs::File::open(src)?);
-        }
-        header.set_size(0);
-        b.append_data(&mut header, in_tar, std::io::empty())?;
-        if ft.is_dir() && recurse {
-            for child in std::fs::read_dir(src)? {
-                let child = child?;
-                Self::append_tree(b, &child.path(), &in_tar.join(child.file_name()), true, ids)?;
-            }
-        }
-        Ok(())
     }
 
     /// Creates an image from a FLAT rootfs (*rootless*/vfs mode): packs

@@ -35,7 +35,7 @@ PROFILE="${1:-}"
 case "$PROFILE" in
     cilium | calico | flannel | default | none) ;;
     *)
-        echo "uso: $0 <cilium|calico|flannel|default|none> [control-plane|worker]" >&2
+        echo "usage: $0 <cilium|calico|flannel|default|none> [control-plane|worker]" >&2
         exit 2
         ;;
 esac
@@ -44,7 +44,7 @@ ROLE="${2:-}"
 case "$ROLE" in
     control-plane | worker | "") ;;
     *)
-        echo "uso: $0 <cilium|calico|flannel|default|none> [control-plane|worker]" >&2
+        echo "usage: $0 <cilium|calico|flannel|default|none> [control-plane|worker]" >&2
         exit 2
         ;;
 esac
@@ -60,15 +60,15 @@ skip() { echo "SKIP  $1"; }
 if [ "$(id -u)" -ne 0 ]; then
     # Sem root não se lê /proc/sys com fiabilidade nem se vê o cgroup todo. Dizer
     # «não sei» e sair 1, nunca passar por omissão.
-    fail "este preflight precisa de root para medir (correu como uid $(id -u))"
-    echo "$fails verificação(ões) falhada(s)"
+    fail "this preflight needs root to measure (it ran as uid $(id -u))"
+    echo "$fails check(s) failed"
     exit 1
 fi
 
 if swapon --show 2>/dev/null | grep -q .; then
-    fail "swap activa — o kubelet recusa arrancar com swap (ver a receita 'swap desligado')"
+    fail "swap is on — the kubelet refuses to start with swap"
 else
-    ok "swap desligada agora"
+    ok "swap is off now"
 fi
 
 # A persistência, que é meia verificação separada da de cima: a doc do
@@ -76,25 +76,25 @@ fi
 # the system» — e medir só a swap viva dá um nó que passa, trabalha, reinicia e
 # não volta, porque o kubelet recusa arrancar com swap.
 if [ "$(readlink /etc/systemd/system/swap.target 2>/dev/null)" = /dev/null ]; then
-    ok "swap.target mascarado (nada a liga no arranque)"
+    ok "swap.target is masked (nothing turns it on at boot)"
 else
-    fail "swap.target NÃO está mascarado — uma unit *.swap, um zram-generator ou um swapfile activado por outra via volta no próximo arranque e o kubelet não arranca"
+    fail "swap.target is NOT masked — a *.swap unit, a zram-generator or a swapfile comes back at the next boot and the kubelet does not start"
 fi
 # E as units de swap que o systemd conhece AGORA, que é o que a auditoria pediu
 # que se lesse: o fstab é só uma das origens delas.
 swap_units="$(systemctl list-units --type=swap --no-legend --all 2>/dev/null |
     awk '$1 != "" && $0 !~ /not-found/ {print $1}' | tr '\n' ' ')"
 if [ -n "${swap_units% }" ]; then
-    skip "units de swap conhecidas pelo systemd: ${swap_units% }(mascarar o swap.target impede-as de arrancar; a lista fica para diagnóstico)"
+    skip "swap units systemd knows: ${swap_units% } (masking swap.target keeps them from starting; listed for diagnosis)"
 else
-    skip "nenhuma unit de swap conhecida pelo systemd"
+    skip "systemd knows no swap unit"
 fi
 
 for m in overlay br_netfilter; do
     if lsmod 2>/dev/null | grep -q "^$m" || [ -d "/sys/module/$m" ]; then
-        ok "módulo $m presente"
+        ok "module $m is there"
     else
-        fail "módulo $m ausente — o kubelet e o CNI precisam dele"
+        fail "module $m missing — the kubelet and the CNI need it"
     fi
 done
 
@@ -110,9 +110,9 @@ for s in net.ipv4.ip_forward net.bridge.bridge-nf-call-iptables \
         # Um kernel sem IPv6 não tem esta chave, e exigi-la seria recusar um nó
         # que está bem para IPv4. A chave ausente COM IPv6 presente continua a
         # ser falha: aí o br_netfilter não a registou.
-        skip "$s ausente num kernel sem IPv6"
+        skip "$s is absent on a kernel without IPv6"
     else
-        fail "$s=${v:-ausente} (tem de ser 1)"
+        fail "$s=${v:-missing} (must be 1)"
     fi
 done
 
@@ -120,14 +120,15 @@ done
 # socket a que o kubeadm vai falar. Um nó sem ele falha no preflight do kubeadm
 # com uma mensagem sobre containerd, que manda o leitor para o lado errado.
 if systemctl is-active --quiet delonix-cri 2>/dev/null; then
-    ok "delonix-cri activo"
+    ok "delonix-cri is active"
 else
-    fail "delonix-cri não está activo — o kubeadm não tem CRI a que falar"
+    why="$(journalctl -u delonix-cri -n 1 --no-pager -o cat 2>/dev/null)"
+    fail "delonix-cri is not active — kubeadm has no CRI to talk to (its last journal line: ${why:-none})"
 fi
 if [ -S /run/delonix-cri.sock ]; then
-    ok "socket /run/delonix-cri.sock presente"
+    ok "socket /run/delonix-cri.sock is there"
 else
-    fail "socket /run/delonix-cri.sock ausente"
+    fail "socket /run/delonix-cri.sock is missing"
 fi
 
 # --- portas -----------------------------------------------------------------
@@ -166,20 +167,20 @@ case "$ROLE" in
     *) need_ports="" ;;
 esac
 if [ -z "$ROLE" ]; then
-    skip "portas (o papel do nó não foi dado; corre com um segundo argumento control-plane|worker)"
+    skip "ports (no node role given; run with a second argument control-plane|worker)"
 fi
 for prt in $need_ports; do
     if ! port_listener "$prt"; then
-        ok "porta $prt livre"
+        ok "port $prt is free"
         continue
     fi
     occ="$(port_occupant "$prt")"
     if [ -z "$occ" ]; then
-        fail "porta $prt ocupada por um processo que não consegui identificar — o preflight do kubeadm recusa o nó"
+        fail "port $prt is taken by a process that could not be identified — the kubeadm preflight refuses the node"
     elif printf '%s\n' $K8S_OWN | grep -qx "$occ"; then
-        ok "porta $prt ocupada pelo próprio $occ"
+        ok "port $prt is held by $occ itself"
     else
-        fail "porta $prt ocupada por '$occ', que não é um componente do Kubernetes — o preflight do kubeadm recusa o nó"
+        fail "port $prt is taken by '$occ', which is not a Kubernetes component — the kubeadm preflight refuses the node"
     fi
 done
 
@@ -197,7 +198,7 @@ for p in $need_plugins; do
     if [ -x "/opt/cni/bin/$p" ]; then
         ok "plugin /opt/cni/bin/$p"
     else
-        fail "plugin /opt/cni/bin/$p ausente — a cadeia deste perfil executa-o"
+        fail "plugin /opt/cni/bin/$p missing — the chain of this profile runs it"
     fi
 done
 
@@ -207,12 +208,12 @@ done
 case "$PROFILE" in
     cilium | calico | flannel)
         if modprobe -n vxlan 2>/dev/null || [ -d /sys/module/vxlan ]; then
-            ok "vxlan disponível"
+            ok "vxlan is available"
         else
-            fail "vxlan indisponível — sem ele não há tráfego de pods entre nós"
+            fail "vxlan is not available — without it no pod traffic crosses nodes"
         fi
         ;;
-    *) skip "encapsulamento (o perfil $PROFILE não encapsula)" ;;
+    *) skip "encapsulation (the $PROFILE profile does not encapsulate)" ;;
 esac
 
 # --- específico do Cilium ---------------------------------------------------
@@ -221,15 +222,15 @@ if [ "$PROFILE" = "cilium" ]; then
     # nestas distribuições — é precisamente por isso que a golden NÃO o escreve
     # e que se verifica aqui.
     if mount 2>/dev/null | grep -q "on /sys/fs/bpf type bpf"; then
-        ok "bpffs montado em /sys/fs/bpf"
+        ok "bpffs is mounted on /sys/fs/bpf"
     else
-        fail "/sys/fs/bpf não está montado como bpf — o agente Cilium não consegue fixar os mapas eBPF"
+        fail "/sys/fs/bpf is not mounted as bpf — the Cilium agent cannot pin its eBPF maps"
     fi
     # cgroup v2 unificado: o Cilium liga programas eBPF ao cgroup root.
     if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
-        ok "cgroup v2 (hierarquia unificada)"
+        ok "cgroup v2 (unified hierarchy)"
     else
-        fail "cgroup v2 unificado ausente — o Cilium liga programas eBPF ao cgroup root"
+        fail "unified cgroup v2 missing — Cilium attaches eBPF programs to the root cgroup"
     fi
     # O kernel. 5.10 é o mínimo que a documentação do Cilium declara; abaixo
     # disso o dataplane dele não arranca.
@@ -241,7 +242,7 @@ if [ "$PROFILE" = "cilium" ]; then
         { [ "${kmaj:-0}" -eq 5 ] 2>/dev/null && [ "${kmin:-0}" -ge 10 ] 2>/dev/null; }; then
         ok "kernel $kv (>= 5.10)"
     else
-        fail "kernel $kv é anterior a 5.10, o mínimo do dataplane eBPF do Cilium"
+        fail "kernel $kv is older than 5.10, the minimum of the Cilium eBPF dataplane"
     fi
 fi
 
@@ -252,13 +253,13 @@ if [ "$PROFILE" = "calico" ]; then
     if [ "$v" = "0" ] || [ "$v" = "2" ]; then
         ok "net.ipv4.conf.all.rp_filter=$v"
     else
-        fail "net.ipv4.conf.all.rp_filter=${v:-ausente} — o calico-node recusa arrancar com 1"
+        fail "net.ipv4.conf.all.rp_filter=${v:-missing} — calico-node refuses to start with 1"
     fi
     for m in ip_tables nf_conntrack; do
         if lsmod 2>/dev/null | grep -q "^$m" || [ -d "/sys/module/$m" ]; then
-            ok "módulo $m presente"
+            ok "module $m is there"
         else
-            fail "módulo $m ausente — o Calico programa iptables directamente"
+            fail "module $m missing — Calico programs iptables directly"
         fi
     done
 fi
@@ -271,9 +272,9 @@ fi
 # conhece Kubernetes e não conhece delonix. Não impede nada de funcionar, logo
 # não reprova o nó.
 if [ -f /etc/crictl.yaml ] && grep -q 'delonix-cri.sock' /etc/crictl.yaml 2>/dev/null; then
-    ok "/etc/crictl.yaml aponta para o CRI deste motor"
+    ok "/etc/crictl.yaml points at this engine's CRI"
 else
-    skip "/etc/crictl.yaml não aponta para /run/delonix-cri.sock (o crictl precisa de -r à mão; não impede a rede)"
+    skip "/etc/crictl.yaml does not point at /run/delonix-cri.sock (crictl needs -r by hand; the network still works)"
 fi
 
 # --- identidade do nó -------------------------------------------------------
@@ -299,15 +300,15 @@ echo "IDENT product_uuid=$(cat /sys/class/dmi/id/product_uuid 2>/dev/null)"
 
 for t in ip ss tcpdump ethtool conntrack; do
     if command -v "$t" >/dev/null 2>&1; then
-        ok "ferramenta de diagnóstico $t"
+        ok "diagnostic tool $t"
     else
-        skip "ferramenta de diagnóstico $t ausente (não impede a rede; dificulta o diagnóstico)"
+        skip "diagnostic tool $t missing (the network still works; diagnosis is harder)"
     fi
 done
 
 if [ "$fails" -eq 0 ]; then
-    echo "preflight do perfil $PROFILE: tudo presente"
+    echo "preflight of the $PROFILE profile: everything is there"
     exit 0
 fi
-echo "preflight do perfil $PROFILE: $fails verificação(ões) falhada(s)"
+echo "preflight of the $PROFILE profile: $fails check(s) failed"
 exit 1

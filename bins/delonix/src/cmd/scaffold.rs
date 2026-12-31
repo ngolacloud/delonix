@@ -44,6 +44,18 @@ pub(crate) enum Target {
     Stack,
 }
 
+impl Target {
+    /// The command that runs this generator, as it is typed.
+    fn init_command(self) -> &'static str {
+        match self {
+            Target::Container => "container init",
+            Target::Vm => "vm init",
+            Target::Cluster => "cluster init",
+            Target::Stack => "stack init",
+        }
+    }
+}
+
 /// What the person generating may settle on the command line instead of at
 /// the prompt: the ports the project publishes and the names its certificate
 /// covers. One struct, flattened into every `init` that takes a template, so
@@ -240,11 +252,14 @@ pub(crate) fn check_project_name(name: &str) -> Result<()> {
 /// Unlike [`project_name`] above, canonicalize is safe here: this line is only
 /// reached once the files have been found ON DISK, so the directory exists. It
 /// still falls back to the path as given rather than refusing to print.
-fn already_complete_line(dir: &Path) -> String {
+fn already_complete_line(dir: &Path, init: &str) -> String {
     let shown = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     super::po::tf(
-        "nothing to do — all files already exist in {dir}. To update them, use --force:\n  delonix init --force",
-        &[("dir", &shown.display().to_string())],
+        "nothing to do — all files already exist in {dir}. To update them, use --force:\n  delonix {init} --force",
+        &[
+            ("dir", &shown.display().to_string()),
+            ("init", init),
+        ],
     )
 }
 
@@ -1011,7 +1026,7 @@ fn render_planned(
         None => None,
     };
     if n == 0 {
-        eprintln!("{}", already_complete_line(&o.dir));
+        eprintln!("{}", already_complete_line(&o.dir, "init"));
         return Ok(cert);
     }
     // The project is complete here: a repository with everything in it is the
@@ -2293,7 +2308,7 @@ pub(crate) fn init(target: Target, o: &InitOpts) -> Result<()> {
         }
     }
     if n == 0 {
-        eprintln!("{}", already_complete_line(&o.dir));
+        eprintln!("{}", already_complete_line(&o.dir, target.init_command()));
         return Ok(());
     }
     // The generic scaffold writes the same kind of artefact as a template does
@@ -2318,7 +2333,7 @@ fn next_steps(target: Target, o: &InitOpts) -> String {
             "done. Now:\n  {cd}delonix build -t {name}:dev .\n  {cd}delonix container apply",
             &[("cd", &cd), ("name", &o.name)],
         ),
-        Target::Vm => super::po::tf("done. Now:\n  {cd}delonix vm apply", &[("cd", &cd)]),
+        Target::Vm => super::po::tf("done. Now:\n  {cd}delonix stack apply", &[("cd", &cd)]),
         Target::Cluster => super::po::tf(
             "done. Now:\n  {cd}delonix cluster create --name {name}    # local, no manifest\n  (or edit cluster-vm.yaml / cluster-ssh.yaml for VMs / remote hosts)",
             &[("cd", &cd), ("name", &o.name)],
@@ -2501,7 +2516,7 @@ fn manifest_vm(o: &InitOpts) -> String {
 /// on the host's `virbr0`. Attaching both would generate a manifest that looks
 /// right and silently drops one of them, which is the shape this engine spends
 /// its time removing.
-const VM_REFERENCE: &str = r#"# Apply with:  delonix stack apply   (or `delonix vm apply` for the Vm alone)
+const VM_REFERENCE: &str = r#"# Apply with:  delonix stack apply   (the VM needs the Network below)
 # The golden VM image is built once with:
 #   delonix vm image build -t {image} --k8s-version 1.34
 ---
@@ -2553,8 +2568,9 @@ spec:
   hugepages: false
   cpu_affinity: null          # pin vCPUs, e.g. "8-15"
   devices: []                 # VFIO PCI passthrough (sysfs paths)
-  # --- backend selection ---
-  backend: null               # cloud-hypervisor | libvirt | null (auto)
+  # --- hypervisor: omit the block and the engine picks one ---
+  # provider:
+  #   type: libvirt           # cloud-hypervisor | libvirt | proxmox
   net_mode: null              # libvirt only: user | nat | bridge
   bridge: null                # host bridge / libvirt network
 "#;
@@ -2795,7 +2811,7 @@ mod tests {
     fn the_nothing_to_do_line_names_the_directory_instead_of_a_bare_dot() {
         let cwd = std::fs::canonicalize(".").unwrap();
 
-        let line = already_complete_line(Path::new("."));
+        let line = already_complete_line(Path::new("."), "stack init");
         assert!(
             !line.contains(" in .."),
             "the path's dot collided with the sentence's: {line}"
@@ -2810,11 +2826,12 @@ mod tests {
     /// fallback prints what it was given rather than swallowing the message.
     #[test]
     fn the_nothing_to_do_line_survives_a_path_that_does_not_resolve() {
-        let line = already_complete_line(Path::new("/definitely/does/not/exist"));
+        let line = already_complete_line(Path::new("/definitely/does/not/exist"), "cluster init");
         assert!(
             line.contains("/definitely/does/not/exist"),
             "with no canonicalize, it shows the path as given: {line}"
         );
+        assert!(line.contains("delonix cluster init --force"), "{line}");
     }
 
     #[test]

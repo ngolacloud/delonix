@@ -2452,6 +2452,7 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("remove a pod and all its members", "delonix pod rm web"),
             ("force-remove even if members are running", "delonix pod rm -f web"),
+            ("several at once", "delonix pod rm web api"),
         ],
         see_also: &["pod stop", "delete"],
     },
@@ -2462,6 +2463,7 @@ pub static ENTRIES: &[Entry] = &[
             ("the first member's logs, which is what you usually want", "delonix pod logs web"),
             ("a specific container inside the pod, by its short name", "delonix pod logs web --container api"),
             ("follow it live", "delonix pod logs -f web"),
+            ("the last 20 lines of one member", "delonix pod logs web -c api --tail 20"),
         ],
         see_also: &["describe", "get", "container logs"],
     },
