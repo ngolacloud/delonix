@@ -93,6 +93,14 @@ fn attach_root_disk(disk: &Path) -> Result<Retained<VZDiskImageStorageDeviceAtta
     .map_err(|e| from_ns("attaching the guest disk", &e))
 }
 
+/// Whether this Mac can give the guest its own `/dev/kvm`. The API arrived in
+/// macOS 15, and calling it on an older one aborts the process.
+pub fn nested_virtualization() -> bool {
+    // SAFETY: a class property with no arguments, called only where it exists.
+    objc2::available!(macos = 15.0)
+        && unsafe { VZGenericPlatformConfiguration::isNestedVirtualizationSupported() }
+}
+
 pub(crate) fn limits() -> crate::Limits {
     // SAFETY: four class properties, read-only and valid on any thread.
     unsafe {
@@ -164,7 +172,11 @@ pub(crate) fn boot_blocking(spec: &GuestSpec) -> Result<()> {
         };
         boot.setVariableStore(Some(&store));
         cfg.setBootLoader(Some(boot.as_super()));
-        cfg.setPlatform(VZGenericPlatformConfiguration::new().as_super());
+        let platform = VZGenericPlatformConfiguration::new();
+        if nested_virtualization() {
+            platform.setNestedVirtualizationEnabled(true);
+        }
+        cfg.setPlatform(platform.as_super());
 
         // ---- storage: the root disk, plus the one-time cloud-init seed
         let root_att = attach_root_disk(&spec.disk)?;

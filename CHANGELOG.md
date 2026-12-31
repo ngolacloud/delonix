@@ -29,6 +29,9 @@ file is the categorized summary.
 
 ### Added
 
+- **`delonix vm` works in a `delonix machine` guest on macOS** (#1751), on an Apple M3 or later
+  with macOS 15 or later. The guest gets a `/dev/kvm`, and `machine init` and `system upgrade`
+  install Cloud Hypervisor in it. `machine doctor` says whether this Mac can.
 - **`delonix system upgrade`** (ADR-0119 D1). Takes Delonix to a published release and
   back (`--rollback`), on Linux, macOS and Windows. It verifies the signature of the
   release, checks the new version after installing it and takes it back if it does not work. On macOS

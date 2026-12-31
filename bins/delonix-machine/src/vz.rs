@@ -211,6 +211,17 @@ fn cmd_doctor() -> Result<i32> {
         },
     );
 
+    // Not counted as missing: containers and clusters do not need it.
+    let (mark, vms) = if delonix_provider_vz::nested_virtualization() {
+        ("ok  ", "`delonix vm` works in a machine")
+    } else {
+        (
+            "no  ",
+            "`delonix vm` needs an Apple M3 or later and macOS 15 or later",
+        )
+    };
+    println!("  {mark}  {:<22} {vms}", "VMs in the guest");
+
     let exe = std::env::current_exe()?;
     let ent = has_entitlement(&exe);
     row(
@@ -599,6 +610,9 @@ fn install_engine_in_guest(paths: &Paths, cfg: &Config, ip: &str) -> Result<Stri
              `delonix machine ssh` to look; the guest itself is up."
         )));
     }
+    // The installer may have added the account to `kvm`. The shared connection was
+    // opened before that, and every command through it would still lack the group.
+    guest::drop_control_socket(paths);
     let engine = resolve_engine_path(paths, cfg, ip)?;
     let (ok, ver) = guest::capture_in_guest(paths, cfg, ip, &[&engine, "--version"])?;
     if !ok {

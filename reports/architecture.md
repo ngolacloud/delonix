@@ -16,7 +16,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | interface | 4 | 47,700 |
 | assembly | 1 | 1,300 |
 | bin | 7 | 264,900 |
-| **total** | **45** | **536,900** |
+| **total** | **45** | **537,000** |
 
 ## Lines per crate
 
@@ -70,7 +70,7 @@ Line counts to the nearest 100; `arch_fitness.py --list` has them exact.
 | delonix-provider-powerdns | 1,100 |
 | delonix-provider-btrfs | 1,000 |
 | delonix-provider-zfs | 1,000 |
-| delonix-provider-vz | 500 |
+| delonix-provider-vz | 600 |
 | delonix-provider-wsl | 400 |
 
 ### interface
