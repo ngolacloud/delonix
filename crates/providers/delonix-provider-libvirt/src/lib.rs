@@ -2842,10 +2842,66 @@ fn refuse_bridged_forwards(cfg: &VmConfig) -> delonix_model::Result<()> {
 /// Relabelling to the label is safe here because the label IS the files'
 /// owner: the user's disks, seed and serial log stay the user's, and libvirt
 /// gives back what it changed when the domain stops (`remember_owner`).
+///
+/// `gid` is the user's own group, or the one [`qemu_state_dir_gid`] picks.
 fn rootless_dac_seclabel(uid: u32, gid: u32) -> String {
     format!(
         "  <seclabel type='static' model='dac' relabel='yes'>\n    <label>+{uid}:+{gid}</label>\n  </seclabel>\n"
     )
+}
+
+/// Where the system libvirt keeps each domain's private directory.
+const QEMU_STATE_DIR: &str = "/var/lib/libvirt/qemu";
+
+/// The group a rootless QEMU on `qemu:///system` runs with, so that it can enter
+/// `dir`, the parent of the directory libvirt makes for the domain.
+///
+/// Ubuntu lets everyone through it. Debian 13 ships it `0750
+/// libvirt-qemu:libvirt-qemu`, and a QEMU with the user's uid and gid stops at
+/// it: `Unable to read …/master-key.aes: Permission denied` (#1736, measured
+/// 2026-12-31 with libvirt 11.3). Running with THAT group enters, and changes
+/// nothing on the host. The uid stays the user's, which is what reads the disks,
+/// and libvirt adds the user's own groups to the process. It is also the group
+/// every domain without a label of its own already runs with there.
+///
+/// Group 0 is never taken: that is the root group, not a door for QEMU. When no
+/// group opens the directory the VM is refused by name, because it cannot start.
+/// A directory that cannot be read about is no reason to refuse.
+fn qemu_state_dir_gid(name: &str, dir: &str, own: (u32, u32)) -> delonix_model::Result<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let (uid, gid) = own;
+    // An attempt and not the mode bits: an ACL opens the directory without them.
+    let inside = std::fs::metadata(format!("{dir}/."));
+    if inside
+        .err()
+        .is_none_or(|e| e.kind() != std::io::ErrorKind::PermissionDenied)
+    {
+        return Ok(gid);
+    }
+    let Ok(is) = std::fs::metadata(dir) else {
+        return Ok(gid);
+    };
+    if let Some(entry) = group_that_enters(is.mode(), is.gid()) {
+        return Ok(entry);
+    }
+    Err(Error::Command {
+        context: "vm",
+        message: format!(
+            "VM '{name}': QEMU runs as {uid}:{gid} on the libvirt system connection, and \
+             '{dir}' ({}:{} mode {:04o}) does not let it in, so the VM would not start — grant \
+             that user access (`sudo setfacl -m u:{uid}:x {dir}`), or create the VM with \
+             `--net-mode user`, which uses the session connection and has no reachable IP",
+            is.uid(),
+            is.gid(),
+            is.mode() & 0o7777
+        ),
+    }
+    .into())
+}
+
+/// The group that may enter a directory closed to others, if one may. **Pure.**
+fn group_that_enters(mode: u32, gid: u32) -> Option<u32> {
+    (mode & 0o010 != 0 && gid != 0).then_some(gid)
 }
 
 /// What to add to a failed start whose cause is passt's AppArmor profile.
@@ -4022,6 +4078,15 @@ impl VmBackend for LibvirtBackend {
         refuse_bridged_forwards(cfg)?;
         let mac = mac_for(&scoped_vm_name(&vm_namespace_of(cfg), &cfg.name));
         let uri = libvirt_uri_for(cfg.net_mode.as_deref());
+        // The label QEMU gets on the system connection, decided here so that a
+        // host where no label works refuses before anything is defined (#1736).
+        let label = if uri == "qemu:///system" && is_rootless() {
+            // SAFETY: `getuid` and `getgid` take no arguments and have no preconditions.
+            let me = unsafe { (libc::getuid(), libc::getgid()) };
+            Some((me.0, qemu_state_dir_gid(&cfg.name, QEMU_STATE_DIR, me)?))
+        } else {
+            None
+        };
         // #1602. Rootless, QEMU is this very user on both connections (the session
         // daemon, or `rootless_dac_seclabel` on the system one). As root it is
         // whatever libvirt says; with no answer there is nothing to measure.
@@ -4129,9 +4194,7 @@ impl VmBackend for LibvirtBackend {
         // On `qemu:///system` the QEMU process runs as the `libvirt-qemu` user,
         // which cannot read the overlay under a 0700 `$HOME`: see
         // `rootless_dac_seclabel` for the label that lets it.
-        if uri == "qemu:///system" && is_rootless() {
-            // SAFETY: `getuid` and `getgid` take no arguments and have no preconditions.
-            let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        if let Some((uid, gid)) = label {
             let sec = rootless_dac_seclabel(uid, gid);
             xml = xml.replace("</domain>\n", &format!("{sec}</domain>\n"));
         }
@@ -7376,6 +7439,42 @@ mod tests {
     /// A rootless VM on qemu:///system is labelled with the user's own
     /// uid/gid AND relabelled: without the relabel libvirt never hands QEMU
     /// its private directory, and no rootless nat VM starts on a stock libvirt.
+    #[test]
+    fn a_closed_state_dir_is_entered_with_its_own_group() {
+        // Debian 13: 0750 libvirt-qemu:libvirt-qemu.
+        assert_eq!(group_that_enters(0o40750, 64055), Some(64055));
+        assert_eq!(group_that_enters(0o40700, 64055), None);
+        // Read without search does not enter a directory.
+        assert_eq!(group_that_enters(0o40740, 64055), None);
+        // Never the root group.
+        assert_eq!(group_that_enters(0o40750, 0), None);
+    }
+
+    #[test]
+    fn a_state_dir_qemu_can_enter_or_that_is_not_there_keeps_the_users_group() {
+        let open = tempfile::tempdir().unwrap();
+        for dir in [open.path().to_str().unwrap(), "/nonexistent/qemu"] {
+            assert_eq!(qemu_state_dir_gid("v", dir, (1000, 1001)).unwrap(), 1001);
+        }
+    }
+
+    #[test]
+    fn a_state_dir_no_group_enters_is_refused_by_name() {
+        use std::os::unix::fs::PermissionsExt;
+        if !is_rootless() {
+            return; // root enters every directory
+        }
+        let shut = tempfile::tempdir().unwrap();
+        let dir = shut.path().to_str().unwrap();
+        let mode = |m| std::fs::set_permissions(dir, PermissionsExt::from_mode(m)).unwrap();
+        mode(0o000);
+        let got = qemu_state_dir_gid("v", dir, (1000, 1001));
+        mode(0o700);
+        let e = got.unwrap_err().to_string();
+        assert!(e.contains(dir) && e.contains("mode 0000"), "{e}");
+        assert!(e.contains("setfacl -m u:1000:x"), "{e}");
+    }
+
     #[test]
     fn a_rootless_system_vm_is_relabelled_to_its_own_user() {
         let sec = rootless_dac_seclabel(1000, 1001);
