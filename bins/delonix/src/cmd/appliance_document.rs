@@ -384,10 +384,10 @@ mod tests {
     fn an_ssh_key_file_is_written_as_the_key_and_not_as_the_path() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("id.pub");
-        std::fs::write(&path, "ssh-ed25519 BBBB two\n").unwrap();
+        std::fs::write(&path, "ssh-ed25519 AAAABBBB two\n").unwrap();
         let flag = format!("@{}", path.display());
         let (_, spec) = read_back(&document(&["--ssh-key", &flag], None, Disk::Pull(PINNED)));
-        assert_eq!(spec["sshKeys"][0], "ssh-ed25519 BBBB two");
+        assert_eq!(spec["sshKeys"][0], "ssh-ed25519 AAAABBBB two");
     }
 
     #[test]

@@ -23683,6 +23683,12 @@ msgstr "Põe em cada linha a sua data RFC3339, como em `container logs -t`"
 msgid "the last 20 lines of one member"
 msgstr "as últimas 20 linhas de um membro"
 
+msgid "--ssh-key is not a public key: give `ssh-ed25519 AAAA…`, or `@file` with the `.pub` file"
+msgstr "--ssh-key não é uma chave pública: dá `ssh-ed25519 AAAA…`, ou `@ficheiro` com o ficheiro `.pub`"
+
+msgid "--rm and --restart-policy exclude each other: one removes the VM when it stops, the other brings it back"
+msgstr "--rm e --restart-policy excluem-se: um remove a VM quando ela pára, o outro volta a arrancá-la"
+
 msgid "[{host}] no etcd release for the architecture '{arch}'"
 msgstr "[{host}] não há versão do etcd para a arquitetura '{arch}'"
 

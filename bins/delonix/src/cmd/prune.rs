@@ -2110,6 +2110,7 @@ const VM_STATE_SUFFIXES: &[&str] = &[
     ".xml",
     ".pid",
     ".log",
+    ".serial",
 ];
 
 /// **PURE** — the VM name an entry of `vms/` belongs to, and whether the shape
@@ -2425,6 +2426,12 @@ mod tests {
 
     /// The ref of a VM outside `default` is `vm-<ns>/<name>`. Asking only the
     /// default store called it dead, and the GC took a live VM's network ref.
+    /// #1767: listed as a directory no VM record points to.
+    #[test]
+    fn a_serial_capture_belongs_to_its_vm() {
+        assert_eq!(super::vm_state_owner("web.serial"), Some("web"));
+    }
+
     #[test]
     fn a_live_vm_of_another_namespace_keeps_its_ingress_ref() {
         let tmp = tempfile::tempdir().unwrap();

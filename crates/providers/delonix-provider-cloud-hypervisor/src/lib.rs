@@ -964,6 +964,12 @@ impl VmBackend for CloudHypervisorBackend {
                 cfg.name
             )).into());
         }
+        if let Some(mode) = &cfg.net_mode {
+            return Err(Error::RequiresLibvirtBackend(format!(
+                "VM '{}': the network mode '{mode}' is libvirt's, and Cloud Hypervisor puts every VM on this engine's own network — use the libvirt backend or remove the mode",
+                cfg.name
+            )).into());
+        }
         // Before the network is touched: a socket path the kernel will refuse
         // kills the VMM at startup, so it is a clear error here instead.
         ch_socket_paths_fit(vmdir, cfg)?;
@@ -2000,8 +2006,9 @@ fn disk_looks_corrupt(disk: &Path) -> bool {
     stable_cmd("qemu-img")
         .args(["check", "--"])
         .arg(disk)
-        .status()
-        .is_ok_and(|st| st.code() == Some(2))
+        // Captured: its report on a clean disk read as a failed `vm stop` (#1767).
+        .output()
+        .is_ok_and(|out| out.status.code() == Some(2))
 }
 
 /// Pure: the current size of a qcow2 disk from `qemu-img info`'s (plain

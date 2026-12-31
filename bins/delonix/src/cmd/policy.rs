@@ -1259,39 +1259,38 @@ fn list_or_dash(v: &[String]) -> String {
 /// other `describe` gives: one block per name on the command line).
 pub(crate) fn cmd_describe(names: &[String]) -> Result<()> {
     let root = super::util::state_root();
-    let current = load(&root)?;
+    let Some(p) = load(&root)? else {
+        // Like every other `describe` of what is not there (#1795).
+        return Err(Error::NotFound(format!(
+            "runtimepolicy: {} (this node has no policy)",
+            names.join(", ")
+        )));
+    };
     for name in names {
         let mut d = super::output::Describe::new();
         d.field("Name", name);
         d.field("File", path(&root).display().to_string());
-        match &current {
-            None => {
-                d.field("Present", super::po::t("no"));
-            }
-            Some(p) => {
-                d.field("Present", super::po::t("yes"));
-                d.field("Mode", mode_label(p.mode));
-                // Short keys, deliberately: `Describe::field` pads to a fixed
-                // column (see `KEY_W`), and a key at or past that width glues
-                // straight onto its value with no gap — `deny_flag` already
-                // says "deny"/"-", so dropping the "Deny " prefix here loses
-                // nothing.
-                d.field("Privileged", deny_flag(p.deny_privileged));
-                d.field("Host network", deny_flag(p.deny_host_network));
-                d.field("Latest tag", deny_flag(p.deny_latest_tag));
-                d.list("Registries", &p.allowed_registries);
-                d.field("Workload sec", workload_security_label(p.workload_security));
-                d.field("Passthrough", deny_flag(p.deny_device_passthrough));
-                d.list("Passthrough OK", &p.allowed_passthrough_devices);
-                d.field("Latest VM tag", deny_flag(p.deny_latest_vm_image));
-                d.list("URL hosts", &p.allowed_image_url_hosts);
-                d.field("Libvirt XML", deny_flag(p.deny_libvirt_xml_overlay));
-                d.list("Src prefixes", &p.allowed_source_prefixes);
-                d.field("Src check off", grant_flag(p.allow_source_check_opt_out));
-                d.field("Private egress", deny_flag(p.deny_private_egress));
-                d.list("Egress grants", &p.allowed_egress_prefixes);
-            }
-        }
+        d.field("Present", super::po::t("yes"));
+        d.field("Mode", mode_label(p.mode));
+        // Short keys, deliberately: `Describe::field` pads to a fixed
+        // column (see `KEY_W`), and a key at or past that width glues
+        // straight onto its value with no gap — `deny_flag` already
+        // says "deny"/"-", so dropping the "Deny " prefix here loses
+        // nothing.
+        d.field("Privileged", deny_flag(p.deny_privileged));
+        d.field("Host network", deny_flag(p.deny_host_network));
+        d.field("Latest tag", deny_flag(p.deny_latest_tag));
+        d.list("Registries", &p.allowed_registries);
+        d.field("Workload sec", workload_security_label(p.workload_security));
+        d.field("Passthrough", deny_flag(p.deny_device_passthrough));
+        d.list("Passthrough OK", &p.allowed_passthrough_devices);
+        d.field("Latest VM tag", deny_flag(p.deny_latest_vm_image));
+        d.list("URL hosts", &p.allowed_image_url_hosts);
+        d.field("Libvirt XML", deny_flag(p.deny_libvirt_xml_overlay));
+        d.list("Src prefixes", &p.allowed_source_prefixes);
+        d.field("Src check off", grant_flag(p.allow_source_check_opt_out));
+        d.field("Private egress", deny_flag(p.deny_private_egress));
+        d.list("Egress grants", &p.allowed_egress_prefixes);
         d.print();
         println!();
     }

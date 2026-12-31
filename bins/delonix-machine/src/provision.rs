@@ -37,6 +37,9 @@ type Result<T> = std::result::Result<T, Error>;
 /// `failed to prepare the rootfs: EINVAL` — measured on a Debian 12 arm64
 /// guest before this was pinned to 13 (kernel 6.12).
 pub const IMAGE_NAME: &str = "debian-13-genericcloud-arm64-20261123-2671.raw";
+/// Its size on disk, known before it is downloaded: a guest disk smaller than this
+/// cannot hold it.
+pub const IMAGE_BYTES: u64 = 3 << 30;
 pub const IMAGE_URL: &str = "https://cloud.debian.org/images/cloud/trixie/20261123-2671/debian-13-genericcloud-arm64-20261123-2671.raw";
 pub const IMAGE_SHA512: &str = "27983b34f06534021024990ff1b13af9d1d1c98426b0428513360e83b55183da4b4f8e6ded868eff394ef440171932b789a1f01925c60b05bd6fc45488c94c70";
 
@@ -144,6 +147,18 @@ fn sha512(path: &Path) -> Result<String> {
         .ok_or_else(|| Error::Unavailable("shasum printed nothing".into()))
 }
 
+/// Refuses a guest disk that cannot hold the base image.
+pub fn check_disk(disk_bytes: u64, image_bytes: u64) -> Result<()> {
+    if disk_bytes < image_bytes {
+        return Err(Error::Invalid(format!(
+            "a {} disk is smaller than the base image ({}); ask for more",
+            human(disk_bytes),
+            human(image_bytes)
+        )));
+    }
+    Ok(())
+}
+
 /// Copy the base image into the machine's own disk and grow it.
 ///
 /// The copy is what keeps the cached base pristine, so a second machine starts
@@ -156,14 +171,7 @@ fn sha512(path: &Path) -> Result<String> {
 /// boot, which is why the image has to be one that keeps cloud-init.
 pub fn create_disk(base: &Path, paths: &Paths, disk_bytes: u64) -> Result<()> {
     let disk = paths.disk();
-    let base_len = std::fs::metadata(base)?.len();
-    if disk_bytes < base_len {
-        return Err(Error::Invalid(format!(
-            "a {} disk is smaller than the base image ({}); ask for more",
-            human(disk_bytes),
-            human(base_len)
-        )));
-    }
+    check_disk(disk_bytes, std::fs::metadata(base)?.len())?;
     std::fs::copy(base, &disk)?;
     {
         let f = std::fs::OpenOptions::new().write(true).open(&disk)?;
@@ -498,6 +506,13 @@ mod tests {
     #[test]
     fn the_seed_raises_the_inotify_limit() {
         assert!(user_data(&cfg(), "k").contains("fs.inotify.max_user_instances = 8192"));
+    }
+
+    /// #1748: found only after the 3 GiB download.
+    #[test]
+    fn a_disk_smaller_than_the_image_is_refused_by_size_alone() {
+        assert!(check_disk(1 << 20, IMAGE_BYTES).is_err());
+        assert!(check_disk(IMAGE_BYTES, IMAGE_BYTES).is_ok());
     }
 
     /// sshd's default of 10 refused the eleventh concurrent command (#1750).
