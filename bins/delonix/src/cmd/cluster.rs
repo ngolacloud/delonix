@@ -4623,6 +4623,7 @@ pub(crate) fn resolve_or_pull_vm_image(
 
 /// Downloads `tag` from the official repository, or explains what IS there.
 fn pull_official(store: &VmImageStore, tag: &str) -> Result<()> {
+    vmimage::refuse_official_image_of_another_arch(std::env::consts::ARCH)?;
     let source = official_pull_source(tag);
     println!(
         "{}",
