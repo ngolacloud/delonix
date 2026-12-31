@@ -78,6 +78,20 @@ file is the categorized summary.
   the old process kept running. It is now a replace that names the field (`containers.web.env`), so `apply` asks
   for `--replace Pod/<name>` and a GitOps source for `Replace` in `spec.safety.allow`. A Pod created by an
   earlier version has nothing to compare with: the plan says so, and never asks to recreate it.
+- **A rootless container and a `build` can remove a directory that comes from the image** (#1777). It failed with
+  «I/O error» halfway, so `pip install --upgrade` broke a build. A directory a layer replaces no longer shows the
+  files of the layers below.
+- **Ctrl-C on the command that started the network no longer takes it from every container** (#1780).
+- **`cluster restore` works with etcd 3.6, and a restore that fails leaves the cluster running** (#1786). It
+  stopped etcd first and put nothing back. The snapshot leaves the node's `/tmp` in every case.
+- **`cluster backup` finds the etcd release, and the one of the node's architecture** (#1785).
+- **`cluster upgrade` completes** (#1787): no `--cri-socket`, and the drain uses the node's own name. A downgrade,
+  a jump of more than one minor, and a worker ahead of the control plane are refused before the node changes.
+- **`cluster kubeadm` puts its VMs where this host can reach them** (#1783): libvirt where auto-detection would
+  pick Cloud Hypervisor, or a refusal before anything is created. It used to wait five minutes for an SSH that
+  could not come.
+- **`vm migrate` asks the target before it stops the VM, and starts it again when the migration fails** (#1781).
+  A rootless target no longer refuses the VM for want of a delegated cgroup.
 - **A run option that names nothing is refused** (#1759). A capability, log driver, signal, sysctl, device or DNS
   server that does not exist, a relative `--workdir`, an invalid `--hostname`, an `--env` with no name and a
   `--memory-swap` under `--memory` were dropped, and the container ran with exit 0. **`--cpus` above what the
@@ -92,6 +106,10 @@ file is the categorized summary.
 - **`cluster prune` leaves a cluster that is being created** (#1769), in containers or in VMs.
 - **A `kind` node boots in seconds again, and its log goes on after the start** (#1778). The console of a detached
   privileged container was lost the first time its init closed it, and every unit of systemd then waited for it.
+- **An HA `kind` cluster reads `ready`** (#1784): its load balancer was counted as a node. `cluster ls` shows the
+  port of its API, and `cluster load` no longer tries to import into the load balancer.
+- **`cluster create` refuses a cluster the inotify limit cannot hold** (#1782), with the `sysctl` to run, before it
+  creates anything. A new `delonix machine` guest has the limit raised.
 - **`cluster kube play` refuses a field the engine does not do** (#1779), such as `livenessProbe` or `hostNetwork`,
   instead of running the pod without it. It reads stdin with `-`, says when it ignores `replicas`, and a play
   that fails leaves no pod network behind. `DELONIX_MANIFEST_LENIENT=1` keeps the old behaviour.
@@ -116,6 +134,7 @@ file is the categorized summary.
 - **Every member of a pod with `shareProcessNamespace: true` comes back** when its restart policy says so (#1763).
   `pod ls` says `Paused`, and `manifest validate` refuses the pods `pod create` refuses.
   `pod logs` takes `--tail`, `--since` and `-t`, `pod rm` several pods, and `-c` is `--container`.
+- **`vm ssh` reaches a Cloud Hypervisor VM on Debian 13** (#1765). ssh refused the host's own configuration file.
 - **`machine init` refuses a size, an account name or a shared directory that cannot work** (#1748), before it
   creates or downloads anything. An `init` that fails leaves nothing behind.
 - **More than ten concurrent commands on macOS print no ssh errors** (#1750), on a machine created by this version.

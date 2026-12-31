@@ -6219,6 +6219,13 @@ fn ssh_argv(
         .map(<[String]>::to_vec)
         .unwrap_or_default();
     argv.push("ssh".to_string());
+    if holder_netns_wrap.is_some() {
+        // In the holder's user namespace every root-owned file reads as
+        // `nobody`, and ssh refuses a configuration it owns neither as root nor
+        // as itself: any system-wide drop-in (systemd 256 ships one) ended the
+        // connection before it began (#1765). What matters is passed below.
+        argv.extend(["-F".to_string(), "none".to_string()]);
+    }
     for key in identities {
         argv.push("-i".to_string());
         argv.push(key.to_string_lossy().into_owned());
@@ -6433,9 +6440,14 @@ fn valid_migrate_memory_spec(s: &str) -> bool {
 /// operation. Every step after the local flatten runs on the TARGET over SSH
 /// (`remote::scp_to`/`ssh_run_as_user` — NOT `ssh_run`, whose `sudo -n`
 /// wrapping would run the target's `delonix` CLI as root instead of the SSH
-/// user, against the wrong rootless state root entirely), so a failure at
-/// any point leaves the source VM's own state untouched — `--remove-source`
-/// only runs after the target confirms the new VM was created.
+/// user, against the wrong rootless state root entirely).
+///
+/// Everything the target can be asked is asked while the source still runs
+/// ([`migrate_preflight`]); only then is it stopped, and a failure after that
+/// starts it again ([`migrate_stopped`]). It used to stop first and ask later,
+/// so a target without a current `delonix`, or without the network, left the VM
+/// down on both sides (#1781). `--remove-source` only runs after the target
+/// confirms the new VM was created.
 ///
 /// `--network`/`--backend`/`--memory` are validated FIRST, before touching
 /// the source VM at all — a security-audit finding (2026-09): they used to
@@ -6489,7 +6501,16 @@ fn cmd_migrate(
             &[("name", name), ("disks", &left.join(", "))],
         )));
     }
-    if vm.status == delonix_model::records::Status::Running {
+    let target = SshTarget {
+        host: host.to_string(),
+        user: user.to_string(),
+        key: ssh_key.map(std::path::Path::to_path_buf),
+        port: ssh_port,
+    };
+    let home = migrate_preflight(&target, name, network)?;
+
+    let was_running = vm.status == delonix_model::records::Status::Running;
+    if was_running {
         eprintln!(
             "{}",
             super::po::tf(
@@ -6499,44 +6520,25 @@ fn cmd_migrate(
         );
         delonix_vm::stop(base, name)?;
     }
-
-    let overlay = std::path::PathBuf::from(&vm.overlay);
-    let tmp_dir = std::env::temp_dir();
-    let flat = tmp_dir.join(format!("delonix-migrate-{name}-{}.qcow2", random_suffix()));
-    eprintln!(
-        "{}",
-        super::po::tf(
-            "flattening {name}'s disk (no backing-file dependency to carry across hosts)...",
-            &[("name", name)],
-        )
-    );
-    let flatten = std::process::Command::new("qemu-img")
-        .args(["convert", "-O", "qcow2", "--"])
-        .arg(&overlay)
-        .arg(&flat)
-        .status();
-    match flatten {
-        Ok(s) if s.success() => {}
-        Ok(s) => {
-            return Err(Error::Runtime {
-                context: "qemu-img convert",
-                message: format!("exit {}", s.code().map_or(-1, |c| c)),
-            });
+    if let Err(e) = migrate_stopped(&target, &home, name, network, backend, vcpus, memory, &vm) {
+        if !was_running {
+            return Err(e);
         }
-        Err(e) => {
-            return Err(Error::Runtime {
-                context: "qemu-img convert",
-                message: e.to_string(),
-            });
-        }
+        // Wrapped in an error of the same class, which prints its own prefix.
+        let e = e.to_string();
+        let e = e.strip_prefix("invalid argument: ").unwrap_or(&e);
+        return Err(Error::Invalid(match delonix_vm::start(base, name) {
+            Ok(_) => super::po::tf(
+                "{e}\n'{name}' was not migrated and runs here again",
+                &[("e", e), ("name", name)],
+            ),
+            Err(start) => super::po::tf(
+                "{e}\n'{name}' was not migrated and is STOPPED here: starting it again failed: \
+                 {start}",
+                &[("e", e), ("name", name), ("start", &start.to_string())],
+            ),
+        }));
     }
-    // From here on, a failure must not leave `flat` behind on THIS host —
-    // it is a full copy of the VM's disk, not a small marker file.
-    let result = migrate_transfer_and_create(
-        &flat, host, user, ssh_key, ssh_port, name, network, backend, vcpus, memory, &vm,
-    );
-    let _ = std::fs::remove_file(&flat);
-    result?;
 
     if remove_source {
         delonix_vm::remove_force(base, name)?;
@@ -6563,8 +6565,149 @@ fn cmd_migrate(
     Ok(())
 }
 
+/// The part of `vm migrate` that needs the source stopped: a flat copy of its
+/// disk, the transfer, and the VM on the other side. `flat` is a full copy of
+/// the disk, so it goes away on every path out.
+#[allow(clippy::too_many_arguments)]
+fn migrate_stopped(
+    target: &SshTarget,
+    home: &str,
+    name: &str,
+    network: &str,
+    backend: Option<&str>,
+    vcpus: Option<u32>,
+    memory: Option<&str>,
+    vm: &delonix_compute::Vm,
+) -> Result<()> {
+    let flat =
+        std::env::temp_dir().join(format!("delonix-migrate-{name}-{}.qcow2", random_suffix()));
+    eprintln!(
+        "{}",
+        super::po::tf(
+            "flattening {name}'s disk (no backing-file dependency to carry across hosts)...",
+            &[("name", name)],
+        )
+    );
+    let flatten = std::process::Command::new("qemu-img")
+        .args(["convert", "-O", "qcow2", "--"])
+        .arg(&vm.overlay)
+        .arg(&flat)
+        .status();
+    let result = match flatten {
+        Ok(s) if s.success() => migrate_transfer_and_create(
+            &flat, target, home, name, network, backend, vcpus, memory, vm,
+        ),
+        Ok(s) => Err(Error::Runtime {
+            context: "qemu-img convert",
+            message: format!("exit {}", s.code().map_or(-1, |c| c)),
+        }),
+        Err(e) => Err(Error::Runtime {
+            context: "qemu-img convert",
+            message: e.to_string(),
+        }),
+    };
+    let _ = std::fs::remove_file(&flat);
+    result
+}
+
+/// A shell line that runs the TARGET's `delonix` with `args`.
+///
+/// `~/.local/bin` is where `install.sh --user` puts the engine, and a
+/// non-interactive SSH session does not have it on `PATH`.
+fn remote_engine(args: &str) -> String {
+    format!("export PATH=\"$HOME/.local/bin:$PATH:/usr/sbin:/sbin\"; delonix {args}")
+}
+
+/// [`remote_engine`] for what creates a VM: in a systemd scope of its own, with
+/// delegation.
+///
+/// An SSH session has no delegated cgroup, and without one a rootless engine
+/// refuses to start a Cloud Hypervisor VM, whose ceilings it could not enforce.
+/// So a rootless target refused every migration (#1781). Where there is no user
+/// manager to ask (root, a host without systemd) the command runs as it is.
+fn remote_engine_delegated(args: &str) -> String {
+    format!(
+        "export PATH=\"$HOME/.local/bin:$PATH:/usr/sbin:/sbin\"; \
+         if [ \"$(id -u)\" -ne 0 ] && systemd-run --user --scope -q -p Delegate=yes true \
+         >/dev/null 2>&1; then exec systemd-run --user --scope -q -p Delegate=yes delonix {args}; \
+         else exec delonix {args}; fi"
+    )
+}
+
+/// Asks the target, while the source still runs, everything that would refuse
+/// the migration later. Returns the target's `$HOME`.
+fn migrate_preflight(target: &SshTarget, name: &str, network: &str) -> Result<String> {
+    let (host, user) = (&target.host, &target.user);
+    // Asked instead of assumed (`/home/<user>` is not universal — a system
+    // account, a non-Linux target, or a custom `HOME` would all silently
+    // break a guessed path) — the SAME lesson `k8s_repo_version`/`family_of`
+    // already paid for in this codebase: derive from the real host, never
+    // from a naming convention.
+    //
+    // The value is fenced with a sentinel because `ssh_run_as_user` folds the
+    // session's STDERR into its return (right for an error message, wrong for a
+    // value): on FIRST contact `ssh` prints `Warning: Permanently added '<host>'
+    // ... to the list of known hosts.` to stderr, which a bare `echo "$HOME"`
+    // would concatenate straight onto the path (`/home/walterWarning: ...`) and
+    // scp would then fail on a destination directory that does not exist. Parsing
+    // the one line we tagged is robust against that warning and any login banner.
+    let home_out = remote::ssh_run_as_user(target, "printf '__DLX_HOME__=%s\\n' \"$HOME\"")
+        .map_err(|e| {
+            Error::Invalid(format!(
+                "[{host}] resolving the target's home directory: {e}"
+            ))
+        })?;
+    let home = parse_remote_home(&home_out).unwrap_or("");
+    if home.is_empty() {
+        return Err(Error::Invalid(format!(
+            "[{host}] the target reported an empty $HOME — cannot place the transferred disk"
+        )));
+    }
+    let asks = |args: &str| -> Result<Option<i32>> {
+        let probe = remote::ssh_run_as_user(
+            target,
+            &format!(
+                "{} >/dev/null 2>&1; printf '__DLX_RC__=%s\\n' \"$?\"",
+                remote_engine(args)
+            ),
+        )
+        .map_err(|e| Error::Invalid(format!("[{host}] {e}")))?;
+        Ok(parse_remote_rc(&probe))
+    };
+    // `vm create` on the target is idempotent: with a VM of this name already
+    // there it answers success WITHOUT using the migrated disk — and a
+    // `--remove-source` that trusted that answer deleted the only copy. Only
+    // "does not exist" (exit 4) goes on.
+    match asks(&format!("describe vm {name}"))? {
+        Some(4) => {}
+        Some(0) => {
+            return Err(Error::Conflict(super::po::tf(
+                "[{host}] already has a VM named '{name}' — migrating onto it would keep THAT VM \
+                 and discard this one's disk; remove or rename it there first",
+                &[("host", host), ("name", name)],
+            )));
+        }
+        other => {
+            return Err(Error::Invalid(format!(
+                "[{host}] could not tell whether a VM named '{name}' exists there (`delonix \
+                 describe vm` exited {}) — is a current `delonix` installed for {user}?",
+                other.map_or("?".to_string(), |c| c.to_string())
+            )));
+        }
+    }
+    // The default network is not a declared one, and every node has it.
+    if network != "ingress" && asks(&format!("network inspect {network}"))? == Some(4) {
+        return Err(Error::Invalid(super::po::tf(
+            "[{host}] has no network '{network}' — create it there first, or choose another with \
+             --network",
+            &[("host", host), ("network", network)],
+        )));
+    }
+    Ok(home.to_string())
+}
+
 /// Pull the remote `$HOME` back out of the sentinel-tagged line
-/// `migrate_transfer_and_create` asks the target to print. The input is the
+/// [`migrate_preflight`] asks the target to print. The input is the
 /// COMBINED stdout+stderr of the SSH session (see the note at the call site),
 /// so this returns the value of the FIRST `__DLX_HOME__=` line and ignores a
 /// host-key warning or a login banner on any other line.
@@ -6606,16 +6749,14 @@ fn parse_remote_home(combined: &str) -> Option<&str> {
         .filter(|h| !h.is_empty())
 }
 
-/// The over-SSH half of `cmd_migrate` — kept separate so the caller can clean
-/// up the local flattened copy on every exit path (`?` inside this function
-/// would skip that cleanup).
+/// The over-SSH half of [`migrate_stopped`] — kept separate so the caller can
+/// clean up the local flattened copy on every exit path (`?` inside this
+/// function would skip that cleanup).
 #[allow(clippy::too_many_arguments)]
 fn migrate_transfer_and_create(
     flat: &std::path::Path,
-    host: &str,
-    user: &str,
-    ssh_key: Option<&std::path::Path>,
-    ssh_port: Option<u16>,
+    target: &SshTarget,
+    home: &str,
     name: &str,
     network: &str,
     backend: Option<&str>,
@@ -6623,63 +6764,7 @@ fn migrate_transfer_and_create(
     memory: Option<&str>,
     vm: &delonix_compute::Vm,
 ) -> Result<()> {
-    let target = SshTarget {
-        host: host.to_string(),
-        user: user.to_string(),
-        key: ssh_key.map(std::path::Path::to_path_buf),
-        port: ssh_port,
-    };
-    // Asked instead of assumed (`/home/<user>` is not universal — a system
-    // account, a non-Linux target, or a custom `HOME` would all silently
-    // break a guessed path) — the SAME lesson `k8s_repo_version`/`family_of`
-    // already paid for in this codebase: derive from the real host, never
-    // from a naming convention.
-    //
-    // The value is fenced with a sentinel because `ssh_run_as_user` folds the
-    // session's STDERR into its return (right for an error message, wrong for a
-    // value): on FIRST contact `ssh` prints `Warning: Permanently added '<host>'
-    // ... to the list of known hosts.` to stderr, which a bare `echo "$HOME"`
-    // would concatenate straight onto the path (`/home/walterWarning: ...`) and
-    // scp would then fail on a destination directory that does not exist. Parsing
-    // the one line we tagged is robust against that warning and any login banner.
-    let home_out = remote::ssh_run_as_user(&target, "printf '__DLX_HOME__=%s\\n' \"$HOME\"")
-        .map_err(|e| {
-            Error::Invalid(format!(
-                "[{host}] resolving the target's home directory: {e}"
-            ))
-        })?;
-    let home = parse_remote_home(&home_out).unwrap_or("");
-    if home.is_empty() {
-        return Err(Error::Invalid(format!(
-            "[{host}] the target reported an empty $HOME — cannot place the transferred disk"
-        )));
-    }
-    // `vm create` on the target is idempotent: with a VM of this name already
-    // there it answers success WITHOUT using the migrated disk — and a
-    // `--remove-source` that trusted that answer deleted the only copy. Asked
-    // before a byte is transferred; only "does not exist" (exit 4) goes on.
-    let probe = remote::ssh_run_as_user(
-        &target,
-        &format!("delonix describe vm {name} >/dev/null 2>&1; printf '__DLX_RC__=%s\\n' \"$?\""),
-    )
-    .map_err(|e| Error::Invalid(format!("[{host}] checking for a VM named '{name}': {e}")))?;
-    match parse_remote_rc(&probe) {
-        Some(4) => {}
-        Some(0) => {
-            return Err(Error::Conflict(super::po::tf(
-                "[{host}] already has a VM named '{name}' — migrating onto it would keep THAT VM \
-                 and discard this one's disk; remove or rename it there first",
-                &[("host", host), ("name", name)],
-            )));
-        }
-        other => {
-            return Err(Error::Invalid(format!(
-                "[{host}] could not tell whether a VM named '{name}' exists there (`delonix \
-                 describe vm` exited {}) — is a current `delonix` installed for {user}?",
-                other.map_or("?".to_string(), |c| c.to_string())
-            )));
-        }
-    }
+    let (host, user) = (&target.host, &target.user);
     let local_sum = super::vmimage::hex_sha256_file(flat)?;
     let remote_tmp = format!("{home}/delonix-migrate-{name}-{}.qcow2", random_suffix());
     eprintln!(
@@ -6689,13 +6774,13 @@ fn migrate_transfer_and_create(
             &[("user", user), ("host", host), ("path", &remote_tmp)],
         )
     );
-    remote::scp_to(&target, flat, &remote_tmp)?;
+    remote::scp_to(target, flat, &remote_tmp)?;
     // `scp` returning 0 says the copy ended, not that the bytes are the ones
     // sent; the source is about to be trusted to them.
-    let sum_out = remote::ssh_run_as_user(&target, &format!("sha256sum -- {remote_tmp}"));
+    let sum_out = remote::ssh_run_as_user(target, &format!("sha256sum -- {remote_tmp}"));
     let remote_sum = sum_out.as_deref().ok().and_then(parse_sha256_line);
     if remote_sum != Some(local_sum.as_str()) {
-        let _ = remote::ssh_run_as_user(&target, &format!("rm -f -- {remote_tmp}"));
+        let _ = remote::ssh_run_as_user(target, &format!("rm -f -- {remote_tmp}"));
         return Err(Error::Invalid(format!(
             "[{host}] the transferred disk does not match the one sent (sha256 {local_sum} here, \
              {} there) — nothing was created and the source is untouched",
@@ -6710,11 +6795,12 @@ fn migrate_transfer_and_create(
     // treat it as a first boot again (regenerated host keys, reset network),
     // exactly the surprise this flag exists to prevent for an appliance's own
     // baked-in state.
-    let import_cmd =
-        format!("delonix vm image import {remote_tmp} --tag {image_tag} --appliance --force");
-    let import_result = remote::ssh_run_as_user(&target, &import_cmd);
+    let import_cmd = remote_engine(&format!(
+        "vm image import {remote_tmp} --tag {image_tag} --appliance --force"
+    ));
+    let import_result = remote::ssh_run_as_user(target, &import_cmd);
     if let Err(e) = &import_result {
-        let _ = remote::ssh_run_as_user(&target, &format!("rm -f -- {remote_tmp}"));
+        let _ = remote::ssh_run_as_user(target, &format!("rm -f -- {remote_tmp}"));
         return Err(Error::Invalid(format!(
             "[{host}] registering the transferred disk: {e}"
         )));
@@ -6722,24 +6808,38 @@ fn migrate_transfer_and_create(
 
     let vcpus = vcpus.unwrap_or(vm.vcpus);
     let memory = memory.unwrap_or(&vm.memory);
-    let mut create_cmd = format!(
-        "delonix vm create {name} --disk {image_tag} --vcpus {vcpus} --memory {memory} --network {network}"
+    let mut create_args = format!(
+        "vm create {name} --disk {image_tag} --vcpus {vcpus} --memory {memory} --network {network}"
     );
     if let Some(b) = backend {
-        create_cmd.push_str(&format!(" --backend {b}"));
+        create_args.push_str(&format!(" --backend {b}"));
     }
-    let create_result = remote::ssh_run_as_user(&target, &create_cmd);
+    let create_result = remote::ssh_run_as_user(target, &remote_engine_delegated(&create_args));
     // Best-effort either way: the transferred file is now safely inside the
     // target's own VmImageStore (or the import itself failed and it never
     // will be) — the loose copy at `remote_tmp` is disposable in both cases.
-    let _ = remote::ssh_run_as_user(&target, &format!("rm -f -- {remote_tmp}"));
+    let _ = remote::ssh_run_as_user(target, &format!("rm -f -- {remote_tmp}"));
     create_result.map_err(|e| {
+        // The source goes on from here, so this copy is only stale from now on.
+        let _ =
+            remote::ssh_run_as_user(target, &remote_engine(&format!("vm image rm {image_tag}")));
         Error::Invalid(format!(
-            "[{host}] creating the VM from the imported disk: {e} (the image was imported as \
-             '{image_tag}' — `delonix vm image rm {image_tag}` to clean it up, or retry `vm create` \
-             by hand against it)"
+            "[{host}] creating the VM from the imported disk: {e}"
         ))
     })?;
+    // Where the user manager stops with the last session, it takes the VM with
+    // it: said here, because the session that created it is this one.
+    let linger = remote::ssh_run_as_user(
+        target,
+        "loginctl show-user \"$(id -un)\" -p Linger --value 2>/dev/null; true",
+    );
+    if linger.is_ok_and(|out| out.lines().any(|l| l.trim() == "no")) {
+        super::output::warn(&super::po::tf(
+            "[{host}] stops the processes of {user} when their last session ends, the VM included: \
+             run `loginctl enable-linger {user}` there",
+            &[("host", host), ("user", user)],
+        ));
+    }
     Ok(())
 }
 
@@ -7804,9 +7904,11 @@ mod tests {
         let wrapped = super::ssh_argv(Some(&wrap), &[], "delonix", "10.200.1.9", &[]);
         assert_eq!(wrapped[0], "nsenter");
         assert_eq!(&wrapped[..wrap.len()], &wrap[..]);
-        // Everything AFTER the wrap's own `--` is exactly `ssh`'s own argv —
-        // the unwrapped case, byte for byte.
-        assert_eq!(&wrapped[wrap.len()..], &plain[..]);
+        // After the wrap's own `--` comes `ssh`, told to read no configuration
+        // file (#1765), and then the unwrapped case, byte for byte.
+        assert_eq!(&wrapped[wrap.len()..wrap.len() + 3], ["ssh", "-F", "none"]);
+        assert_eq!(&wrapped[wrap.len() + 3..], &plain[1..]);
+        assert!(!plain.contains(&"-F".to_string()));
     }
 
     #[test]
@@ -7856,6 +7958,52 @@ mod tests {
             vec![ssh.join("id_rsa"), ssh.join("id_ed25519")]
         );
         assert!(super::default_ssh_identities(&tmp.path().join("nobody")).is_empty());
+    }
+
+    /// Runs a remote line in a real `bash`, on a `$HOME` whose `.local/bin` has
+    /// a `delonix` that prints its arguments and the `systemd-run` given.
+    fn run_remote_line(line: &str, systemd_run: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, body) in [
+            ("delonix", "echo \"engine: $*\""),
+            ("systemd-run", systemd_run),
+        ] {
+            let p = bin.join(name);
+            std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let out = std::process::Command::new("bash")
+            .args(["-c", line])
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// A non-interactive SSH session has no `~/.local/bin` on `PATH`, and no
+    /// delegated cgroup: a rootless target refused every migration (#1781).
+    #[test]
+    fn a_remote_vm_create_asks_for_a_delegated_scope_and_finds_the_engine() {
+        assert_eq!(
+            run_remote_line(&super::remote_engine("vm ls"), "exit 1"),
+            "engine: vm ls"
+        );
+        let line = super::remote_engine_delegated("vm create web --vcpus 1");
+        assert_eq!(
+            run_remote_line(&line, "exit 1"),
+            "engine: vm create web --vcpus 1"
+        );
+        // SAFETY: geteuid() has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(
+                run_remote_line(&line, "echo \"scope: $*\"; shift 5; exec \"$@\""),
+                "scope: --user --scope -q -p Delegate=yes delonix vm create web --vcpus 1\n\
+                 engine: vm create web --vcpus 1"
+            );
+        }
     }
 
     /// A destination that LOOKS like a flag (an address or hostname starting

@@ -67,7 +67,9 @@ pub use delonix_compute::vm_registry::set_process_leaves;
 #[cfg(test)]
 use delonix_compute::vm_registry::{auto_detect, unmet};
 use delonix_provider_libvirt::LibvirtBackend;
-pub use delonix_provider_libvirt::{libvirt_domain_xml, libvirt_uri, port_forward};
+pub use delonix_provider_libvirt::{
+    libvirt_domain_xml, libvirt_uri, port_forward, system_libvirt_usable,
+};
 pub use local_ports::disk_backing_format;
 use local_ports::{CloudLocaldsSeed, QemuImgDisks, RegistryBackends};
 // The pure halves of the use cases, read by this crate's own tests by their
