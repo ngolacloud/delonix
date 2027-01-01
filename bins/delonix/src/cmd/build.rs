@@ -1818,6 +1818,7 @@ pub fn build_from_spec(
     target: Option<&str>,
     net: BuildNet,
 ) -> Result<Image> {
+    delonix_oci::image::check_reference(tag)?;
     let (images, store) = open_stores()?;
     let text = std::fs::read_to_string(dockerfile_path).map_err(|e| {
         Error::Invalid(format!(
@@ -1829,6 +1830,12 @@ pub fn build_from_spec(
         ))
     })?;
     let df = parse_dockerfile_with_args(&text, build_args)?;
+    if let Some(signal) = &df.declared.stop_signal {
+        super::container::check_stop_signal("STOPSIGNAL", signal)?;
+    }
+    for what in &df.ignored {
+        super::output::warn(what);
+    }
     // `Some(idx)`: stop at `df.stages[idx]` and package IT, skipping the
     // Dockerfile's own final stage and any stage after `idx` entirely (same
     // as `docker build --target`). `None`: the default final stage (either
@@ -2062,6 +2069,16 @@ pub fn build_from_spec(
                 arch,
                 healthcheck,
                 exposed_ports,
+                &df.declared_over(target_idx, &|from| {
+                    match &final_state.image {
+                        Some(base) => images.declared(base),
+                        // `FROM <stage>`: the state no longer has the image it started from.
+                        None => images
+                            .resolve(from)
+                            .map(|base| images.declared(&base))
+                            .unwrap_or_default(),
+                    }
+                }),
             )
         } else {
             // `build_image` reads CMD/ENTRYPOINT/USER/ENV/WORKDIR/HEALTHCHECK
@@ -2285,6 +2302,7 @@ fn commit_flat_rootless(
     arch: &str,
     healthcheck: Option<Vec<String>>,
     exposed_ports: Vec<String>,
+    declared: &delonix_oci::image::Declared,
 ) -> Result<Image> {
     let view = layers::prepare_new(images, stack, ids)?;
     let tar_path = std::env::temp_dir().join(format!("delonix-build-{}.tar", view.id));
@@ -2314,6 +2332,7 @@ fn commit_flat_rootless(
                 arch,
                 healthcheck,
                 exposed_ports,
+                declared,
             )
             .map_err(Into::into)
     });

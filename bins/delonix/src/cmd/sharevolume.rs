@@ -134,9 +134,9 @@ fn apply_one(
     // share's data out from under it and orphan every byte already written there.
     let existing_mountpoint = store.inspect(name).ok().map(|v| v.mountpoint);
     let parent = vstore.inspect(&spec.storage_ref).map_err(|_| {
-        Error::Invalid(super::po::tf(
-            "ShareVolume '{name}': storageRef '{storage_ref}' does not exist — create it first \
-             (`delonix volume create --type <nfs|cifs|smb|webdav> ...` / `kind: Volume`)",
+        Error::NotFound(super::po::tf(
+            "volume '{storage_ref}', the parent of '{name}' — create it first \
+             (`delonix volume create {storage_ref}` / `kind: Volume`)",
             &[("name", name), ("storage_ref", &spec.storage_ref)],
         ))
     })?;
@@ -247,7 +247,10 @@ mod tests {
             alert_pct: None,
         };
         let err = apply_one(tmp, "sv1", &spec, Some("default")).unwrap_err();
-        assert!(format!("{err}").contains("storageRef"));
+        assert!(
+            format!("{err}").contains("no such volume 'does-not-exist'"),
+            "{err}"
+        );
     }
 
     #[test]

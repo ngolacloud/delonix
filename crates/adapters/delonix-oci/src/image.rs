@@ -104,6 +104,8 @@ pub(crate) fn healthcheck_test(config_bytes: &[u8]) -> Option<Vec<String>> {
         .filter(|t: &Vec<String>| !t.is_empty())
 }
 
+pub use delonix_compute::image_ref::{check_reference, Declared};
+
 /// A locally registered image.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Image {
@@ -176,6 +178,14 @@ impl ImageStore {
         PathBuf::from("/var/lib/delonix")
     }
 
+    /// What `img`'s config declares beyond [`ImageConfig`].
+    pub fn declared(&self, img: &Image) -> Declared {
+        self.cas
+            .read(&img.id)
+            .map(|b| Declared::from_config_blob(&b))
+            .unwrap_or_default()
+    }
+
     /// Access to the underlying CAS.
     pub fn cas(&self) -> &Cas {
         &self.cas
@@ -218,7 +228,8 @@ impl ImageStore {
     /// that one is intended.
     pub(crate) fn merged_tags_all(&self, id: &str, new_tags: &[String]) -> Vec<String> {
         let mut tags: Vec<String> = Vec::new();
-        for t in new_tags {
+        // An empty name is an image without one, not one called `:latest`.
+        for t in new_tags.iter().filter(|t| !t.is_empty()) {
             let t = normalise_tag(t);
             if !tags.contains(&t) {
                 tags.push(t);
@@ -395,6 +406,7 @@ impl ImageStore {
     /// image if it is already there — the tag stays unique).
     pub fn tag(&self, source: &str, new_tag: &str) -> Result<()> {
         refuse_digest_name(new_tag)?;
+        check_reference(new_tag)?;
         let mut img = self.resolve(source)?;
         let tag = normalise_tag(new_tag);
         if !img.repo_tags.contains(&tag) {
@@ -752,5 +764,12 @@ mod tests {
             .filter(|n| n.ends_with(".tmp"))
             .collect();
         assert!(stray.is_empty(), "{stray:?}");
+    }
+
+    #[test]
+    fn an_image_without_a_name_is_not_called_latest() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ImageStore::open(dir.path()).unwrap();
+        assert!(store.merged_tags("sha256:none", "").is_empty());
     }
 }

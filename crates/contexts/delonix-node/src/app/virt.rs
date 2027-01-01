@@ -47,6 +47,8 @@ fn classify(
         "virtualbox".into()
     } else if vl.contains("microsoft") && pl.contains("virtual") {
         "hyper-v".into()
+    } else if vl.contains("apple") {
+        "apple".into()
     } else if hv_flag || has_virtio {
         "unknown".into()
     } else {

@@ -15,7 +15,7 @@ file is the categorized summary.
 
 ## [0.4.0] - 2026-12-31 — plugins, `system upgrade`, and the faults found testing v0.3.0
 
-A **minor** cut from `develop`. It breaks ten contracts, each listed below with
+A **minor** cut from `develop`. It breaks eleven contracts, each listed below with
 its migration. The prose notes, with what was **not** measured, are in
 [docs/releases/v0.4.0.md](docs/releases/v0.4.0.md).
 
@@ -46,6 +46,8 @@ its migration. The prose notes, with what was **not** measured, are in
 - **`vm stop` and `vm restart` wait for the guest to shut down**, up to 30 s (#1707). **Migrating:** `--time 0` cuts
   the power at once, as before.
 - **`cluster create` removes its nodes when it fails** (#1768). **Migrating:** `--retain` keeps them.
+- **`apply` of a changed Pod asks for `--replace Pod/<name>`** (#1791). It answered 0 and changed nothing.
+  **Migrating:** pass the flag, or add `Replace` to `spec.safety.allow` of a GitOps source.
 - **`cluster upgrade --to` needs the patch version** (#1787): `1.37.0`, not `1.37`.
 - **`emptyDir` with `medium: Memory` is refused when more than one container mounts it** (#1762). Without
   `medium`, a shared one is on disk and no longer in memory.
@@ -107,6 +109,23 @@ its migration. The prose notes, with what was **not** measured, are in
 
 ### Fixed
 
+- **The nodes of a kind-mode cluster have limits** (#1770). They ran with none, so one pod could take all the memory
+  of the host. They are now under the ceiling that every rootless container shares, and each has the engine's own as
+  its limit, not the quarter of the memory an ordinary container gets, where a control-plane does not start. A
+  cluster from before gets them on its next `start`.
+- **`run` writes a `start` event, `net l4guard set 0 0` is refused, and a taken host port answers 5** (#1806), with
+  other small findings: `volume create --parent` of a missing volume answers 4, `node-enroll` accepts `https://`,
+  `system virt` knows a Mac's guest, `search --limit 0` and `app new -t list` are refused, `dashboard` shows no
+  uptime for a stopped container, and the help of `--quota` says that it does not stop the writes.
+- **`stop` sends the signal the image declares, and `build` keeps `LABEL`, `VOLUME`, `STOPSIGNAL` and the options of
+  `HEALTHCHECK`** (#1792), its base's included. Every `stop` of a stock nginx cut the requests in progress.
+  `HEALTHCHECK NONE` turns off the base's. `MAINTAINER`, `SHELL` and `ONBUILD` now say that they are ignored.
+- **`tag`, `build -t`, `commit`, `import`, `push` and `pull` refuse a name that is not an image reference** (#1797),
+  before any work. `import` refuses a file that is not a whole tar.
+- **`cluster --name X get …`, `drain` and `uncordon` work without `kubectl` on the host** (#1771), through the one in
+  the kind-mode node. `cluster network status` no longer calls a cluster it could not ask one without a pod network,
+  and a cluster that does not exist answers 4. On macOS and Windows, `cluster create` prints how to use the
+  computer's own `kubectl`.
 - **`image login` asks the registry before it saves** (#1803). A wrong password answered «saved» and showed up at
   the next pull. It is now refused and nothing is written, and so is a registry that cannot be reached.
 - **`oci-runtime create` refuses an id in use and an id with a slash** (#1804). The first replaced the record of a

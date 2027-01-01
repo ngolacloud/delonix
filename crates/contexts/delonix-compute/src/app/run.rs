@@ -33,6 +33,8 @@ pub struct ResolvedRun {
     pub image_command: Vec<String>,
     /// The image's environment, in its order.
     pub image_env: Vec<String>,
+    /// The image's `STOPSIGNAL`, for a run that asks for none.
+    pub image_stop_signal: Option<String>,
     /// The image's working directory (`""` = none).
     pub image_workdir: String,
     /// The contents of each `--env-file`, in the order given.
@@ -249,6 +251,7 @@ where
             namespace,
             image_command,
             image_env: config.env,
+            image_stop_signal: config.stop_signal,
             image_workdir: config.working_dir,
             env_files,
             label_files,
@@ -548,7 +551,11 @@ pub fn build_record(o: &RunOpts, r: ResolvedRun) -> Result<Container> {
     c.memory_low = o.memory_reservation.clone();
     c.memory_swap = o.memory_swap.clone();
     c.pids_max = o.pids_limit.clone();
-    c.stop_signal = o.stop_signal.clone();
+    c.stop_signal = o
+        .stop_signal
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or(r.image_stop_signal);
     c.stop_timeout = o.stop_timeout;
     c.cpu_weight = o.cpu_weight.clone();
     c.cpuset = o.cpuset.clone();
@@ -726,6 +733,19 @@ mod tests {
             net: "host".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_images_stop_signal_is_used_unless_the_run_asks_for_one() {
+        let of = |asked: Option<&str>| {
+            let mut o = opts();
+            o.stop_signal = asked.map(String::from);
+            let mut r = resolved();
+            r.image_stop_signal = Some("SIGQUIT".into());
+            build_record(&o, r).unwrap().stop_signal
+        };
+        assert_eq!(of(None).as_deref(), Some("SIGQUIT"));
+        assert_eq!(of(Some("INT")).as_deref(), Some("INT"));
     }
 
     fn resolved() -> ResolvedRun {
@@ -967,6 +987,7 @@ mod tests {
                 working_dir: "/app".into(),
                 user: self.image_user.clone(),
                 exposed_ports: self.exposed.clone(),
+                stop_signal: Some("SIGQUIT".into()),
             }
         }
         fn prepare_rootfs(

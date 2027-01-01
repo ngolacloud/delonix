@@ -63,8 +63,9 @@ delonix build -t myapp:dev -f build/Other .  # explicit file
 | `WORKDIR <dir>` | 之后各个 `RUN` 的工作目录；最终的值会写进镜像配置 | |
 | `USER <name\|uid[:gid]>` | 记录进镜像配置 | 留空 → 继承 base 镜像的设置。 |
 | `CMD`、`ENTRYPOINT` | 记录进镜像配置 | 支持 exec（JSON）和 shell 两种形式。 |
-| `HEALTHCHECK [opts] CMD <cmd>` / `HEALTHCHECK NONE` | `CMD` 之后的部分会被存为这个镜像的健康检查命令 | `CMD` 之前的选项会被忽略。被 `delonix container healthcheck <id>` 以及 compose 的 `depends_on: condition: service_healthy` 用到。 |
-| `LABEL`、`EXPOSE`、`MAINTAINER`、`VOLUME`、`STOPSIGNAL`、`SHELL`、`ONBUILD` | **被接受，但会被忽略** | 只是元数据；对构建没有影响。 |
+| `HEALTHCHECK [opts] CMD <cmd>` / `HEALTHCHECK NONE` | `CMD` 之后的部分会被存为这个镜像的健康检查命令 | 选项（`--interval`、`--timeout`、`--start-period`、`--start-interval`、`--retries`）也会被记录。`NONE` 会关闭基础镜像的健康检查。被 `delonix container healthcheck <id>` 以及 compose 的 `depends_on: condition: service_healthy` 用到。 |
+| `LABEL`、`EXPOSE`、`VOLUME`、`STOPSIGNAL` | 记录到镜像配置中，叠加在基础镜像的声明之上 | `stop` 会发送镜像的 `STOPSIGNAL`，除非运行时给了 `--stop-signal`。`VOLUME` 本身不会创建卷。 |
+| `MAINTAINER`、`SHELL`、`ONBUILD` | **被忽略，并给出警告** | |
 
 **Delonix 扩展**（被解析进同一个文件里的 `Dockerfile` 字段）：
 

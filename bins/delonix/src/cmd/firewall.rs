@@ -261,8 +261,10 @@ pub enum L4guardCmd {
     /// Turn the guard on (or update it): new conns/s and concurrent conns, per source IP.
     Set {
         /// New connections per second allowed from ONE source address.
+        #[arg(value_parser = clap::value_parser!(u32).range(1..))]
         conn_rate: u32,
         /// Concurrent connections allowed from ONE source address at a time.
+        #[arg(value_parser = clap::value_parser!(u32).range(1..))]
         conn_max: u32,
     },
     /// Turn the guard off.

@@ -376,12 +376,17 @@ instruções não distinguem maiúsculas de minúsculas.</p>
 <tr>
 <td><code>HEALTHCHECK [opts] CMD &lt;cmd&gt;</code> / <code>HEALTHCHECK NONE</code></td>
 <td>A parte depois de <code>CMD</code> é guardada como o comando de saúde da imagem</td>
-<td>As opções antes de <code>CMD</code> são ignoradas. Usado por <code>delonix container healthcheck &lt;id&gt;</code> e pelo <code>depends_on: condition: service_healthy</code> do compose.</td>
+<td>As opções (<code>--interval</code>, <code>--timeout</code>, <code>--start-period</code>, <code>--start-interval</code>, <code>--retries</code>) também ficam gravadas. <code>NONE</code> desliga o da base. Usado por <code>delonix container healthcheck &lt;id&gt;</code> e pelo <code>depends_on: condition: service_healthy</code> do compose.</td>
 </tr>
 <tr>
-<td><code>LABEL</code>, <code>EXPOSE</code>, <code>MAINTAINER</code>, <code>VOLUME</code>, <code>STOPSIGNAL</code>, <code>SHELL</code>, <code>ONBUILD</code></td>
-<td><strong>Aceites e ignoradas</strong></td>
-<td>Só metadados; nenhum efeito no build.</td>
+<td><code>LABEL</code>, <code>EXPOSE</code>, <code>VOLUME</code>, <code>STOPSIGNAL</code></td>
+<td>Gravadas na configuração da imagem, por cima do que a base declara</td>
+<td>O <code>stop</code> envia o <code>STOPSIGNAL</code> da imagem, salvo se o run deu <code>--stop-signal</code>. Um <code>VOLUME</code> não cria nenhum volume sozinho.</td>
+</tr>
+<tr>
+<td><code>MAINTAINER</code>, <code>SHELL</code>, <code>ONBUILD</code></td>
+<td><strong>Ignoradas, com um aviso</strong></td>
+<td></td>
 </tr>
 </tbody>
 </table></div>

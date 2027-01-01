@@ -2816,7 +2816,10 @@ pub fn mount_overlay_if_marked(rootfs: &str) -> nix::Result<()> {
     // whiteouts and opaque directories, in per-container sidecar lowerdirs
     // interleaved into the stack. The shared per-digest layer dirs are left
     // untouched. See `build_whiteout_sidecars`.
-    let (expanded_lowers, opaque) = build_whiteout_sidecars(base, &lower_paths);
+    let (mut expanded_lowers, opaque) = build_whiteout_sidecars(base, &lower_paths);
+    if let Some(top) = delonix_host::whiteout::hide_store_marker(&base.join("wh")) {
+        expanded_lowers.insert(0, top);
+    }
     let userxattr = needs_userxattr(opaque, in_userns());
     let mounted = match fsopen_overlay(
         &expanded_lowers,
@@ -2969,7 +2972,7 @@ fn build_whiteout_sidecars(base: &std::path::Path, lowers: &[&str]) -> (Vec<Stri
         let mut has_above = false;
         let mut has_below = false;
         for rel in &plan.above_whiteouts {
-            has_above |= mknod_whiteout(&above.join(rel)).is_ok();
+            has_above |= delonix_host::whiteout::create(&above.join(rel)).is_ok();
         }
         for rel in &plan.below_opaque {
             if set_opaque_dir(&below.join(rel)).is_ok() {
@@ -3121,23 +3124,6 @@ fn is_confined_rel(rel: &std::path::Path) -> bool {
         && rel
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
-}
-
-/// Creates a char-dev `0:0` at `path` (an overlay whiteout), making its parents.
-fn mknod_whiteout(path: &std::path::Path) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let c = CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-    // SAFETY: `c` is a valid NUL-terminated path owned by this frame; a char
-    // device with rdev 0 is overlayfs's whiteout, and `mode` 0 matches the
-    // `000` the image's own marker carried.
-    let r = unsafe { libc::mknod(c.as_ptr(), libc::S_IFCHR, 0) };
-    if r != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 /// Creates `dir` and tags it `user.overlay.opaque=y` (honoured under `userxattr`).
@@ -5108,7 +5094,7 @@ fn seed_kind_nft() {
     }
 }
 
-fn setup_node_cgroup_ns(cid: &str) {
+fn setup_node_cgroup_ns(cid: &str, limits: &[(&str, String)]) {
     // 1) Uncover the real cgroup2. On the rootless-with-network path the `ip netns exec` mounts
     //    a FRESH sysfs over `/sys` (WITHOUT cgroup2 → WITHOUT the
     //    `cgroup.controllers` file), covering the delegated cgroup2. It is detected by the ABSENCE
@@ -5145,12 +5131,18 @@ fn setup_node_cgroup_ns(cid: &str) {
             })
         })
     {
-        // scope = parent of the current cgroup (the node inherits `<scope>/kind` from `kind`).
-        if let Some(scope) = std::path::Path::new(&base)
-            .parent()
-            .map(|p| p.to_path_buf())
-        {
-            let scope = scope.to_string_lossy().to_string();
+        // The engine's own base, where every other container goes: empty, delegated,
+        // and under the ceiling all of them share (#1770). Without one, the parent of
+        // the current cgroup (the node inherits `<scope>/kind` from `kind`).
+        let own = user_service_base(&base).filter(|b| std::fs::create_dir_all(b).is_ok());
+        if let Some(b) = &own {
+            apply_aggregate_ceiling(b);
+        }
+        if let Some(scope) = own.or_else(|| {
+            std::path::Path::new(&base)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+        }) {
             // RACE-CLOSE (deterministic): delegating `subtree_control` with DIRECT
             // processes in the scope is rejected (no-internal-processes) → the `+cpu` did not
             // engage and the node did not become Ready (part of the ~50% flakiness, masked
@@ -5213,6 +5205,11 @@ fn setup_node_cgroup_ns(cid: &str) {
                     std::process::id().to_string(),
                 );
             }
+            // Best-effort like the rest: a file is missing when the host does not
+            // delegate its controller, and the caller has already said so.
+            for (file, value) in limits {
+                let _ = std::fs::write(format!("{leaf}/{file}"), value);
+            }
             // Record the leaf's real path for `remove_container_cgroup` to find
             // deterministically later — from a DIFFERENT process, possibly a
             // different session entirely, which cannot recompute `scope` the way
@@ -5249,6 +5246,9 @@ struct ContainerInitSpec<'a> {
     rootfs: &'a str,
     /// Container id. Names the Kind node's dedicated cgroup leaf.
     cid: &'a str,
+    /// The Kind node's limits, as `(cgroup file, value)`. Empty for the others,
+    /// whose limits the parent writes (`setup_cgroup`).
+    node_limits: &'a [(&'static str, String)],
     process: ProcessSpec<'a>,
     filesystem: FilesystemSpec<'a>,
     security: SecuritySpec<'a>,
@@ -5494,6 +5494,7 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
     let ContainerInitSpec {
         rootfs,
         cid,
+        node_limits,
         process:
             ProcessSpec {
                 hostname,
@@ -5638,7 +5639,7 @@ fn container_init(spec: ContainerInitSpec<'_>) -> isize {
     // `--privileged` — a normal privileged container should not have its cgroup
     // hierarchy meddled with. Best-effort.
     if node_cgroup {
-        setup_node_cgroup_ns(cid);
+        setup_node_cgroup_ns(cid, node_limits);
     }
     // `setup_rootfs` runs as the user ns creator (full caps, even being
     // `nobody`): the pivot_root and the files go to the host overlay (which accepts
@@ -6831,6 +6832,16 @@ pub fn resolve_cpus(asked: Option<&str>) -> String {
         None => default_cpus(),
         Some(ELASTIC_CPUS) => elastic_cpus(),
         Some(v) => v.to_string(),
+    }
+}
+
+/// The memory ceiling of a cluster node that declares none: the engine's whole
+/// slice, as with `elastic` for the CPU. The quarter a workload gets does not fit a
+/// control-plane, and the nodes together stay under the ceiling of their parent.
+pub fn node_memory_max() -> String {
+    match host_mem_bytes() {
+        0 => "max".into(),
+        mem => format!("{}M", mem / 100 * host_reserve_pct() / (1024 * 1024)),
     }
 }
 
@@ -8610,7 +8621,7 @@ fn setup_cgroup(c: &Container, pid: i32, io_dev: Option<&str>) -> Result<()> {
     if let Some(k) = &c.kube_cgroup {
         return setup_kube_cgroup(c, k, pid);
     }
-    let kind_node = c.labels.keys().any(|k| k.starts_with("io.x-k8s.kind"));
+    let kind_node = is_kind_node(c.privileged, &c.labels);
     if !kind_node && (is_rootless() || in_userns()) {
         // **The cgroup2 may be COVERED, and it is the normal path that covers it.**
         //
@@ -8651,6 +8662,9 @@ fn setup_cgroup(c: &Container, pid: i32, io_dev: Option<&str>) -> Result<()> {
             warn_if_unprotected_memory(c, Some(&base));
             return Ok(());
         }
+    }
+    if kind_node && (is_rootless() || in_userns()) && cgroup_limits_apply() {
+        return Ok(());
     }
     ensure_delonix_slice(); // the parent-slice with the aggregate limits (robustness)
 
@@ -10050,6 +10064,7 @@ struct InitInputs {
     host_pid: bool,
     inherit_userns: bool,
     node_cgroup: bool,
+    node_limits: Vec<(&'static str, String)>,
     detach: bool,
 }
 
@@ -10143,6 +10158,11 @@ impl InitInputs {
             host_pid: spec.host_pid,
             inherit_userns: spec.inherit_userns,
             node_cgroup: is_kind_node(privileged, &container.labels),
+            node_limits: if is_kind_node(privileged, &container.labels) {
+                node_limit_files(container)
+            } else {
+                Vec::new()
+            },
             detach: spec.detach,
         }
     }
@@ -10153,6 +10173,7 @@ impl InitInputs {
         ContainerInitSpec {
             rootfs: &self.rootfs,
             cid: &self.cid,
+            node_limits: &self.node_limits,
             process: ProcessSpec {
                 hostname: &self.hostname,
                 argv: &self.argv,
@@ -10205,6 +10226,26 @@ impl InitInputs {
             io,
         }
     }
+}
+
+/// The cgroup files a Kind node's record asks for. A value the kernel would not
+/// read is left out: `setup_cgroup` has refused it by then.
+fn node_limit_files(c: &Container) -> Vec<(&'static str, String)> {
+    let mut files = vec![
+        ("pids.max", pids_max_write_value(c.pids_max.as_deref())),
+        ("memory.oom.group", "0".to_string()),
+    ];
+    if let Some(memory) = mem_limit_write_value(&c.memory_max) {
+        files.push((
+            "memory.swap.max",
+            swap_max_write_value(&c.memory_max, c.memory_swap.as_deref()),
+        ));
+        files.push(("memory.max", memory));
+    }
+    if let Some(cpu) = try_cpu_max_value(&c.cpus) {
+        files.push(("cpu.max", cpu));
+    }
+    files
 }
 
 /// KIND node (label `io.x-k8s.kind.*`): only these get the dedicated cgroup-ns —
@@ -19050,6 +19091,7 @@ mod spawn_step_tests {
         let i = InitInputs::gather(&c, "/r", &spec, "h".into(), vec![], vec![]);
         assert_eq!(i.caps, CapSets::from_keep(all_caps_mask()));
         assert!(i.seccomp_unconfined && i.privileged && !i.node_cgroup);
+        assert!(i.node_limits.is_empty());
 
         // Only a privileged KIND node gets the dedicated cgroup namespace.
         c.labels

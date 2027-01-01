@@ -1135,7 +1135,13 @@ pub fn forward(name: &str, argv: &[String]) -> Result<i32> {
     // Only an engine command follows the operator's directory; `machine ssh`
     // keeps landing in the guest's home, like any ssh.
     let dir = cfg.guest_dir(&cwd);
-    run_there(name, &full, dir.as_deref())
+    let code = run_there(name, &full, dir.as_deref())?;
+    if code == 0 {
+        if let Some(hint) = linux::host_kubectl_hint(&argv) {
+            eprintln!("{hint}");
+        }
+    }
+    Ok(code)
 }
 
 /// Run a command in the guest verbatim, with the guest's exit code passed back.
