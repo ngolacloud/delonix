@@ -781,10 +781,11 @@ impl ImageStore {
             write_owners(&base.join(Self::OWNERS_FILE), owners)?;
         }
 
-        let lowerdir = lowers
-            .iter()
-            .rev()
-            .map(|p| p.to_string_lossy().into_owned())
+        let top = delonix_host::whiteout::hide_store_marker(&base.join("wh"));
+        let below = lowers.iter().rev();
+        let lowerdir = top
+            .into_iter()
+            .chain(below.map(|p| p.to_string_lossy().into_owned()))
             .collect::<Vec<_>>()
             .join(":");
         let opts = format!(

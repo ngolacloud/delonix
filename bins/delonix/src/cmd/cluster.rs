@@ -1148,7 +1148,7 @@ fn cmd_network_status(name: Option<String>) -> Result<()> {
     // Observed through the cached kubeconfig, with the system `kubectl`: the
     // same boundary `drain`/`uncordon` already use, so this works for every
     // cluster family rather than only the ones with a container to exec into.
-    let observed = observed_profile_via_kubectl(&kubeconfig);
+    let observed = observed_profile_via_kubectl(&name, &kubeconfig)?;
 
     match &record {
         Some(r) => {
@@ -1223,15 +1223,29 @@ fn cmd_network_status(name: Option<String>) -> Result<()> {
 /// Which pod network the live cluster runs, asked through the cached
 /// kubeconfig rather than over SSH — so it answers for a kind-mode cluster
 /// too, and needs no reachable control-plane host.
-fn observed_profile_via_kubectl(kubeconfig: &std::path::Path) -> String {
+///
+/// A cluster that could not be asked is an error, never «no agent» (#1771).
+fn observed_profile_via_kubectl(name: &str, kubeconfig: &std::path::Path) -> Result<String> {
     let out = Command::new("kubectl")
         .env("KUBECONFIG", kubeconfig)
         .args(["get", "daemonset", "--all-namespaces", "-o", "name"])
         .output();
-    let text = match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => return String::new(),
+    let (ok, text) = match out {
+        Ok(o) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).into_owned()),
+        Ok(o) => (false, String::from_utf8_lossy(&o.stderr).into_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let (code, out) =
+                super::kindmode::daemonsets_in_node(name).ok_or_else(no_kubectl)??;
+            (code == 0, out)
+        }
+        Err(e) => (false, e.to_string()),
     };
+    if !ok {
+        return Err(Error::Unavailable(super::po::tf(
+            "could not ask cluster '{name}' which pod network it runs: {why}",
+            &[("name", name), ("why", text.trim())],
+        )));
+    }
     for (needle, name) in [
         ("cilium", "cilium"),
         ("calico-node", "calico"),
@@ -1239,10 +1253,10 @@ fn observed_profile_via_kubectl(kubeconfig: &std::path::Path) -> String {
         ("kindnet", "default"),
     ] {
         if text.contains(needle) {
-            return name.to_string();
+            return Ok(name.to_string());
         }
     }
-    String::new()
+    Ok(String::new())
 }
 
 /// Refuses a cluster CIDR that overlaps a network this host already uses.
@@ -1823,7 +1837,7 @@ pub fn run(action: ClusterCmd) -> Result<()> {
                 let text = std::fs::read_to_string(&path).map_err(|e| {
                     Error::not_found_or_io(e, || {
                         super::po::tf(
-                            "reading kind config {path}",
+                            "kind config {path}",
                             &[("path", &path.display().to_string())],
                         )
                     })
@@ -2306,7 +2320,7 @@ pub fn run_named(name: &str, args: &[String]) -> Result<()> {
     if !first.starts_with('-') && !is_kubectl_command(first) && !kubectl_plugin_on_path(first) {
         return Err(not_a_kubectl_command(name, first));
     }
-    run_kubectl(&kubeconfig, args)
+    run_kubectl(name, &kubeconfig, args)
 }
 
 /// The refusal for a word after `--name <cluster>` that kubectl does not have.
@@ -2487,14 +2501,24 @@ fn kubeconfig_path_or_hint(name: &str) -> Result<PathBuf> {
     }
     // Naming BOTH paths that were tried, because "no kubeconfig" sends the
     // reader looking in the wrong one half the time.
-    Err(Error::Invalid(super::po::tf(
-        "no kubeconfig for cluster '{name}' — tried {cache} and ~/.kube/config-{name} ({hint})",
+    Err(Error::NotFound(super::po::tf(
+        "kubeconfig for cluster '{name}' — tried {cache} and ~/.kube/config-{name} ({hint})",
         &[
             ("name", name),
             ("cache", &cache.display().to_string()),
             ("hint", &avail),
         ],
     )))
+}
+
+fn no_kubectl() -> Error {
+    Error::Unavailable(
+        super::po::t(
+            "kubectl not found on PATH, and this cluster has no running kind-mode control-plane \
+             to run it in — install it: https://kubernetes.io/docs/tasks/tools/",
+        )
+        .into(),
+    )
 }
 
 /// `kubectl` on the OPERATOR's own machine — never reimplemented here, same
@@ -2508,34 +2532,41 @@ fn kubeconfig_path_or_hint(name: &str) -> Result<PathBuf> {
 /// The kubeconfig goes in through `KUBECONFIG`, not `--kubeconfig=`: kubectl
 /// refuses any flag placed before a PLUGIN name («flags cannot be placed
 /// before plugin name»), so the flag broke every plugin.
-fn run_kubectl(kubeconfig: &Path, args: &[String]) -> Result<()> {
+///
+/// Without a `kubectl` here, a kind-mode cluster answers through the one in its
+/// control-plane (#1771).
+fn run_kubectl(name: &str, kubeconfig: &Path, args: &[String]) -> Result<()> {
     let status = Command::new("kubectl")
         .env("KUBECONFIG", kubeconfig)
         .args(args)
         .status();
+    let failed = |code: String| {
+        Error::Invalid(super::po::tf(
+            "kubectl {args}: failed (exit {code})",
+            &[("args", &args.join(" ")), ("code", &code)],
+        ))
+    };
+    if matches!(&status, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        match super::kindmode::kubectl_in_node(name, args) {
+            // 141: the reader of a pipe went away, as below.
+            Some(code) => {
+                return match code? {
+                    0 | 141 => Ok(()),
+                    n => Err(failed(n.to_string())),
+                }
+            }
+            None => return Err(no_kubectl()),
+        }
+    }
     match status {
         Ok(s) if s.success() => Ok(()),
         // `… get pods | head`: the reader went away and kubectl died of
         // SIGPIPE, which is how a pipeline ends, not a failure to report.
         Ok(s) if std::os::unix::process::ExitStatusExt::signal(&s) == Some(libc::SIGPIPE) => Ok(()),
-        Ok(s) => Err(Error::Invalid(super::po::tf(
-            "kubectl {args}: failed (exit {code})",
-            &[
-                ("args", &args.join(" ")),
-                (
-                    "code",
-                    &s.code()
-                        .map(|c| c.to_string())
-                        .unwrap_or_else(|| "?".into()),
-                ),
-            ],
-        ))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Invalid(
-            super::po::t(
-                "kubectl not found on PATH — install it to use `cluster drain`/`cluster \
-                 uncordon`/`cluster upgrade` (https://kubernetes.io/docs/tasks/tools/)",
-            )
-            .into(),
+        Ok(s) => Err(failed(
+            s.code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "?".into()),
         )),
         Err(e) => Err(Error::Invalid(super::po::tf(
             "running kubectl: {e}",
@@ -2569,7 +2600,7 @@ pub(crate) fn drain_node(
     if let Some(t) = timeout {
         args.push(format!("--timeout={t}"));
     }
-    run_kubectl(&kubeconfig, &args)?;
+    run_kubectl(name, &kubeconfig, &args)?;
     println!(
         "{}",
         super::po::tf(
@@ -2583,7 +2614,11 @@ pub(crate) fn drain_node(
 /// See [`drain_node`] — same sharing rationale, the other half of the pair.
 pub(crate) fn uncordon_node(name: &str, node: &str) -> Result<()> {
     let kubeconfig = kubeconfig_path_or_hint(name)?;
-    run_kubectl(&kubeconfig, &["uncordon".to_string(), node.to_string()])?;
+    run_kubectl(
+        name,
+        &kubeconfig,
+        &["uncordon".to_string(), node.to_string()],
+    )?;
     println!(
         "{}",
         super::po::tf(
@@ -2814,6 +2849,7 @@ fn upgrade_preflight(
         // out now that this host has no kubectl or no credentials.
         let kubeconfig = kubeconfig_path_or_hint(cluster_name)?;
         run_kubectl(
+            cluster_name,
             &kubeconfig,
             &[
                 "get".into(),

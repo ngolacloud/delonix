@@ -106,6 +106,13 @@ fn parse_etcd_member_identity(manifest_yaml: &str) -> Result<EtcdMemberIdentity>
 /// same two checks either caller would otherwise have to repeat.
 fn resolve_cp1(name: &str) -> Result<(SshTarget, usize)> {
     let vms = super::cluster::cluster_vm_names(name)?;
+    let (_, store) = super::util::open_stores()?;
+    if vms.is_empty() && super::kindmode::nodes_of(&store, name)?.is_empty() {
+        return Err(Error::NotFound(super::po::tf(
+            "cluster '{name}'",
+            &[("name", name)],
+        )));
+    }
     if vms.is_empty() {
         return Err(Error::Invalid(super::po::tf(
             "cluster '{name}' has no VM-provisioned nodes known to this engine — `cluster \

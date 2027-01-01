@@ -8956,7 +8956,7 @@ pub fn resolve_net(name: &str) -> Result<NetPlan> {
     }
     let def = network_get(name).ok_or_else(|| {
         Error::IngressNetworkNotRealized(format!(
-            "ingress network '{name}' does not exist — create it with `delonix network create {name}`, or use the default network"
+            "ingress network '{name}' — create it with `delonix network create {name}`, or use the default network"
         ))
     })?;
     let bridge_addr = gateway_of(&def.prefix);

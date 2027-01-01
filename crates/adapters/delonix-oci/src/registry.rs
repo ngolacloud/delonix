@@ -2542,6 +2542,7 @@ pub fn pull_image_with_events(
     requested_arch: Option<&str>,
     events: Option<PullEventCb>,
 ) -> Result<PulledImage> {
+    crate::image::check_reference(reference)?;
     let (host, repo, refr) = parse_reference(reference);
     let http = transfer_client()?;
     let creds = creds_override.or_else(|| crate::auth::lookup(store.root(), &host));

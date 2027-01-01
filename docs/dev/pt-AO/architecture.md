@@ -806,6 +806,7 @@ flowchart TB
   delonix_engine --> delonix_volume
   delonix_host --> delonix_model
   delonix_linux --> delonix_compute
+  delonix_linux --> delonix_host
   delonix_linux --> delonix_model
   delonix_linux --> delonix_node
   delonix_linux --> delonix_state

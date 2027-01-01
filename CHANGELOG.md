@@ -109,6 +109,23 @@ its migration. The prose notes, with what was **not** measured, are in
 
 ### Fixed
 
+- **The nodes of a kind-mode cluster have limits** (#1770). They ran with none, so one pod could take all the memory
+  of the host. They are now under the ceiling that every rootless container shares, and each has the engine's own as
+  its limit, not the quarter of the memory an ordinary container gets, where a control-plane does not start. A
+  cluster from before gets them on its next `start`.
+- **`run` writes a `start` event, `net l4guard set 0 0` is refused, and a taken host port answers 5** (#1806), with
+  other small findings: `volume create --parent` of a missing volume answers 4, `node-enroll` accepts `https://`,
+  `system virt` knows a Mac's guest, `search --limit 0` and `app new -t list` are refused, `dashboard` shows no
+  uptime for a stopped container, and the help of `--quota` says that it does not stop the writes.
+- **`stop` sends the signal the image declares, and `build` keeps `LABEL`, `VOLUME`, `STOPSIGNAL` and the options of
+  `HEALTHCHECK`** (#1792), its base's included. Every `stop` of a stock nginx cut the requests in progress.
+  `HEALTHCHECK NONE` turns off the base's. `MAINTAINER`, `SHELL` and `ONBUILD` now say that they are ignored.
+- **`tag`, `build -t`, `commit`, `import`, `push` and `pull` refuse a name that is not an image reference** (#1797),
+  before any work. `import` refuses a file that is not a whole tar.
+- **`cluster --name X get …`, `drain` and `uncordon` work without `kubectl` on the host** (#1771), through the one in
+  the kind-mode node. `cluster network status` no longer calls a cluster it could not ask one without a pod network,
+  and a cluster that does not exist answers 4. On macOS and Windows, `cluster create` prints how to use the
+  computer's own `kubectl`.
 - **`image login` asks the registry before it saves** (#1803). A wrong password answered «saved» and showed up at
   the next pull. It is now refused and nothing is written, and so is a registry that cannot be reached.
 - **`oci-runtime create` refuses an id in use and an id with a slash** (#1804). The first replaced the record of a

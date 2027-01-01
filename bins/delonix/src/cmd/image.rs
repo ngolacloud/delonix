@@ -573,7 +573,7 @@ pub enum ImageCmd {
         /// The term to search for (e.g. `nginx`).
         term: String,
         /// Cap the number of results (`docker search --limit`). Default 25.
-        #[arg(long, default_value_t = 25)]
+        #[arg(long, default_value_t = 25, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..=100))]
         limit: usize,
     },
     /// Apply the `kind: Image` documents of a manifest.
@@ -1135,6 +1135,9 @@ fn cmd_push(images: &ImageStore, image: &str, destination: Option<&str>) -> Resu
     // Without a destination, publishes under its own reference (the common case: the image
     // was already built with the destination registry's tag).
     let dest = destination.unwrap_or(image);
+    delonix_oci::image::check_reference(
+        delonix_oci::image::split_platform_tag(dest).map_or(dest, |(name, _)| name),
+    )?;
     // The same bar as the pull: without it, an upload of a large image looked
     // hung for as long as it took.
     let label = format!("[push] {dest}");
@@ -1308,9 +1311,21 @@ fn cmd_inspect(images: &ImageStore, names: &[String]) -> Result<()> {
     for name in names {
         imgs.push(images.resolve(name)?);
     }
+    let docs: Vec<serde_json::Value> = imgs
+        .iter()
+        .map(|img| {
+            let mut v = serde_json::json!(img);
+            let d = images.declared(img);
+            v["config"]["labels"] = serde_json::json!(d.labels);
+            v["config"]["volumes"] = serde_json::json!(d.volumes);
+            v["config"]["stop_signal"] = serde_json::json!(d.stop_signal);
+            v["config"]["healthcheck_options"] = serde_json::json!(d.health_options);
+            v
+        })
+        .collect();
     println!(
         "{}",
-        serde_json::to_string_pretty(&imgs).map_err(|e| Error::Invalid(e.to_string()))?
+        serde_json::to_string_pretty(&docs).map_err(|e| Error::Invalid(e.to_string()))?
     );
     Ok(())
 }
@@ -1432,6 +1447,27 @@ fn describe_one(images: &ImageStore, img: &delonix_oci::Image) {
     );
     if !c.security.is_empty() {
         d.sub("Security", c.security.join(", "));
+    }
+    let declared = images.declared(img);
+    d.sub_opt("Stop signal", declared.stop_signal.as_deref());
+    if !declared.volumes.is_empty() {
+        d.sub(
+            "Volumes",
+            declared
+                .volumes
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    let labels: Vec<String> = declared
+        .labels
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    if !labels.is_empty() {
+        d.list("Labels", &labels);
     }
     d.list("Env", &c.env);
     d.print();
@@ -1589,6 +1625,9 @@ fn cmd_load(images: &ImageStore, input: &std::path::Path) -> Result<()> {
 /// rootless build uses, after decompressing gzip if the magic says so.
 fn cmd_import(images: &ImageStore, input: &str, reference: Option<&str>) -> Result<()> {
     use std::io::Read;
+    if let Some(r) = reference {
+        delonix_oci::image::check_reference(r)?;
+    }
     let raw = if input == "-" {
         let mut buf = Vec::new();
         std::io::stdin()
@@ -1609,6 +1648,8 @@ fn cmd_import(images: &ImageStore, input: &str, reference: Option<&str>) -> Resu
     } else {
         raw
     };
+    check_tar(&tar_bytes)
+        .map_err(|e| Error::Invalid(format!("import: {input} is not a tar archive: {e}")))?;
     // Docker leaves the name `<none>` when no reference is given; the engine's
     // tagging uses an empty string for that, same as a dangling commit.
     let tag = reference.unwrap_or("");
@@ -1624,6 +1665,7 @@ fn cmd_import(images: &ImageStore, input: &str, reference: Option<&str>) -> Resu
             delonix_oci::build::oci_arch(), // the host's arch
             None,                           // no HEALTHCHECK
             Vec::new(),                     // no EXPOSEd ports
+            &Default::default(),
         )
         .map_err(|e| Error::Invalid(format!("import: {e}")))?;
     let tags = if img.repo_tags.is_empty() {
@@ -1632,6 +1674,18 @@ fn cmd_import(images: &ImageStore, input: &str, reference: Option<&str>) -> Resu
         img.repo_tags.join(", ")
     };
     println!("{}", super::po::tf("imported: {tags}", &[("tags", &tags)]));
+    Ok(())
+}
+
+/// Reads a tar to its end, so that a file that is not one, or was cut short, is
+/// refused before it becomes an image that cannot run.
+fn check_tar(bytes: &[u8]) -> std::io::Result<()> {
+    if bytes.len() < 512 {
+        return Err(std::io::Error::other("it is shorter than one tar record"));
+    }
+    for entry in tar::Archive::new(bytes).entries()? {
+        std::io::copy(&mut entry?, &mut std::io::sink())?;
+    }
     Ok(())
 }
 

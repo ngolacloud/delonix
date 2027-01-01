@@ -13,6 +13,7 @@ pub mod dispatch;
 mod flock;
 mod memory;
 pub mod peer_cred;
+pub mod whiteout;
 
 pub use atomic::{unique_tmp_suffix, write_atomic_mode};
 pub use flock::{flock_exclusive, flock_exclusive_until, FLOCK_DEADLINE};

@@ -68,8 +68,9 @@ instruções não distinguem maiúsculas de minúsculas.
 | `WORKDIR <dir>` | Directório de trabalho dos `RUN`s seguintes; o valor final vai para a config da imagem | |
 | `USER <name\|uid[:gid]>` | Registado na config da imagem | Vazio → herda o da imagem base. |
 | `CMD`, `ENTRYPOINT` | Registados na config da imagem | Formas exec (JSON) e shell. |
-| `HEALTHCHECK [opts] CMD <cmd>` / `HEALTHCHECK NONE` | A parte depois de `CMD` é guardada como o comando de saúde da imagem | As opções antes de `CMD` são ignoradas. Usado por `delonix container healthcheck <id>` e pelo `depends_on: condition: service_healthy` do compose. |
-| `LABEL`, `EXPOSE`, `MAINTAINER`, `VOLUME`, `STOPSIGNAL`, `SHELL`, `ONBUILD` | **Aceites e ignoradas** | Só metadados; nenhum efeito no build. |
+| `HEALTHCHECK [opts] CMD <cmd>` / `HEALTHCHECK NONE` | A parte depois de `CMD` é guardada como o comando de saúde da imagem | As opções (`--interval`, `--timeout`, `--start-period`, `--start-interval`, `--retries`) também ficam gravadas. `NONE` desliga o da base. Usado por `delonix container healthcheck <id>` e pelo `depends_on: condition: service_healthy` do compose. |
+| `LABEL`, `EXPOSE`, `VOLUME`, `STOPSIGNAL` | Gravadas na configuração da imagem, por cima do que a base declara | O `stop` envia o `STOPSIGNAL` da imagem, salvo se o run deu `--stop-signal`. Um `VOLUME` não cria nenhum volume sozinho. |
+| `MAINTAINER`, `SHELL`, `ONBUILD` | **Ignoradas, com um aviso** | |
 
 **Extensões Delonix** (analisadas para campos de `Dockerfile` no mesmo ficheiro):
 

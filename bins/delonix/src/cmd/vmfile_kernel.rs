@@ -945,7 +945,8 @@ mod tests {
             .map(std::path::PathBuf::from)
             .map(|d| vec![d.join("bzImage-x86_64"), d.join("vmlinux-x86_64")])
             .unwrap_or_default();
-        if let Ok(rd) = std::fs::read_dir("/boot") {
+        // An arm64 host's own kernel is an Image, which direct boot refuses.
+        if let (true, Ok(rd)) = (cfg!(target_arch = "x86_64"), std::fs::read_dir("/boot")) {
             files.extend(
                 rd.flatten()
                     .map(|e| e.path())

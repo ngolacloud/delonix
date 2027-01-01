@@ -446,7 +446,7 @@ pub fn run_node_ca(cmd: NodeCaCmd) -> Result<()> {
 
 #[derive(Debug, clap::Args)]
 pub struct NodeEnrollArgs {
-    /// The enrollment authority address: `host:port` or `tcp://host:port`.
+    /// The enrollment authority address: `host:port`, `tcp://host:port` or `https://host:port`.
     #[arg(long)]
     server: String,
     /// The node CA certificate (PEM) to PIN for the authority's server identity —
@@ -497,7 +497,24 @@ fn member_cn<'a>(token: &'a str, cn: &str) -> Result<&'a str> {
     Ok(identity)
 }
 
+/// The `host:port` of the enrollment authority. Another scheme is refused here:
+/// taken as part of the name, it failed seconds later as a DNS error.
+fn authority_host(server: &str) -> Result<&str> {
+    let host = server
+        .strip_prefix("tcp://")
+        .or_else(|| server.strip_prefix("https://"))
+        .unwrap_or(server)
+        .trim_end_matches('/');
+    if host.is_empty() || host.contains("://") {
+        return Err(Error::Invalid(format!(
+            "'{server}' is not an enrollment authority address — use host:port, tcp://host:port or https://host:port"
+        )));
+    }
+    Ok(host)
+}
+
 pub fn run_node_enroll(args: NodeEnrollArgs) -> Result<()> {
+    let host = authority_host(&args.server)?;
     member_cn(&args.token, &args.cn)?;
     // Generate the key pair and the CSR here; the private key is never sent.
     let key = KeyPair::generate().map_err(rcgen_err("member key"))?;
@@ -510,11 +527,6 @@ pub fn run_node_enroll(args: NodeEnrollArgs) -> Result<()> {
         .pem()
         .map_err(rcgen_err("member CSR PEM"))?;
 
-    let host = args
-        .server
-        .strip_prefix("tcp://")
-        .unwrap_or(&args.server)
-        .trim_end_matches('/');
     let url = format!("https://{host}/v1/enroll");
     let ca_pem = read_pem("--ca", &args.ca)?;
 
@@ -903,6 +915,16 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_authority_address_with_another_scheme_is_refused() {
+        for ok in ["h:1", "tcp://h:1", "https://h:1/"] {
+            assert_eq!(super::authority_host(ok).unwrap(), "h:1");
+        }
+        for bad in ["http://h:1", "ftp://h:1", "", "https://"] {
+            assert!(super::authority_host(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_token_is_spendable_exactly_once() {

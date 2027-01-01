@@ -610,7 +610,11 @@ spec:
 # overrides it (inline wins over the file), and `fromEnv` adds to it. There is
 # no `data:` (base64) field: the engine only reads these three.
 #
-# Apply:    delonix stack apply -f examples/core/secret.yaml
+# Apply:    documents 3, 4 and 5 read these variables, and a missing one stops the apply:
+#
+#   EXAMPLE_DB_PASSWORD=x EXAMPLE_API_TOKEN=x EXAMPLE_EXTRA=x \
+#   DATABASE_URL=x SENTRY_DSN=x delonix stack apply -f examples/core/secret.yaml
+#
 #   Secrets are applied BEFORE whatever references them (Volume/Container/Image).
 # ============================================================================
 
@@ -2389,10 +2393,14 @@ spec:
         failureThreshold: 3
       volumeMounts:
         - name: site
-          mountPath: /usr/share/nginx/html
+          mountPath: /srv/site
           readOnly: true
         - name: scratch
           mountPath: /tmp/cache
+        - name: nginx-cache           # the root is read-only and nginx writes here
+          mountPath: /var/cache/nginx
+        - name: run                   # and its pid file here
+          mountPath: /run
       resources:
         limits:
           cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
@@ -2401,13 +2409,17 @@ spec:
         readOnlyRootFilesystem: true
         capabilities:
           drop: [&quot;ALL&quot;]
-          add: [&quot;NET_BIND_SERVICE&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;, &quot;CHOWN&quot;, &quot;SETUID&quot;, &quot;SETGID&quot;]   # what nginx needs to drop to its own user
   volumes:
     - name: site
       hostPath:
-        path: /srv/www                # bind mount of a host directory
+        path: /usr/share              # bind mount; any host directory that EXISTS (`ls` it)
     - name: scratch
       emptyDir: {}                    # ephemeral =&gt; tmpfs
+    - name: nginx-cache
+      emptyDir: {}
+    - name: run
+      emptyDir: {}
 
 # ── 4. full multi-container — every pod-level and container field ───────────
 ---
@@ -2460,7 +2472,7 @@ spec:
   volumes:
     - name: site
       hostPath:                       # bind mount of a host directory
-        path: /srv/www
+        path: /usr/share              # a directory that must exist on the host
     - name: scratch
       emptyDir:                       # ephemeral, backed by tmpfs (host RAM)
         medium: Memory                # &quot;&quot; would warn: k8s means node disk, this engine always uses tmpfs
@@ -2469,6 +2481,10 @@ spec:
         claimName: pod-data
     - name: cache
       source: pod-cache               # delonix extension: named Volume by plain source string
+    - name: nginx-cache
+      emptyDir: {}
+    - name: run
+      emptyDir: {}
 
   # ---- members ----
   containers:
@@ -2476,10 +2492,10 @@ spec:
       image: nginx:latest             # REQUIRED
       command: [&quot;/bin/sh&quot;, &quot;-c&quot;]      # k8s `command` =&gt; overrides ENTRYPOINT
       args: [&quot;nginx -g &#x27;daemon off;&#x27;&quot;]   # k8s `args` =&gt; overrides CMD
-      workingDir: /usr/share/nginx/html  # directory the process starts in
+      workingDir: /srv/site              # directory the process starts in
       ports:
         - containerPort: 80
-          hostPort: 8080              # published only when hostPort is set
+          hostPort: 8081              # published only when hostPort is set
           protocol: TCP               # TCP | UDP (default TCP)
           hostIP: 127.0.0.1           # bind address of the published port
         - containerPort: 443          # no hostPort =&gt; informational only, not published
@@ -2490,7 +2506,7 @@ spec:
           value: info
       volumeMounts:
         - name: site
-          mountPath: /usr/share/nginx/html
+          mountPath: /srv/site
           readOnly: true
         - name: scratch
           mountPath: /tmp/cache
@@ -2498,6 +2514,10 @@ spec:
           mountPath: /var/lib/web
         - name: cache
           mountPath: /var/cache/web
+        - name: nginx-cache
+          mountPath: /var/cache/nginx
+        - name: run
+          mountPath: /run
       resources:
         limits:                       # enforced as cgroup limits (`requests` advisory)
           cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
@@ -2505,18 +2525,22 @@ spec:
           # Only `cpu` and `memory` are enforced here. Any OTHER resource name
           # (`nvidia.com/gpu`, `ephemeral-storage`, `hugepages-*`) is REFUSED by
           # name, not dropped — this engine has no device-count scheduler.
-        cpuWeight: &quot;200&quot;              # delonix extensions, BESIDE `limits` because they
-        cpuset: &quot;0-3&quot;                 # are not Kubernetes resource names
-        ioWeight: &quot;300&quot;
+        cpuWeight: &quot;200&quot;              # delonix extension, BESIDE `limits` because it is not a
+                                      # Kubernetes resource name. So are the next two, which a
+                                      # rootless session refuses (exit 69) until the host
+                                      # delegates the `cpuset` and `io` controllers:
+        # cpuset: &quot;0-3&quot;
+        # ioWeight: &quot;300&quot;
       devices: [&quot;/dev/fuse&quot;]          # host device, or a CDI qualified name
-      gpus: nvidia                    # `all` | `nvidia` | `dri` — every card, never a count
+      # gpus: nvidia                  # `all` | `nvidia` | `dri` — every card, never a count.
+                                      # Refused on a host without the card and its CDI spec.
       securityContext:
         privileged: false
-        runAsUser: 101
+        # runAsUser: 101              # nginx starts as root and drops to its own user
         readOnlyRootFilesystem: true
         capabilities:
           drop: [&quot;ALL&quot;]
-          add: [&quot;NET_BIND_SERVICE&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;, &quot;CHOWN&quot;, &quot;SETUID&quot;, &quot;SETGID&quot;]   # what nginx needs to drop to its own user
 
     - name: sidecar                   # 2nd member: reaches `web` on localhost (shared netns)
       image: busybox:latest
@@ -2711,10 +2735,14 @@ spec:
         failureThreshold: 3
       volumeMounts:
         - name: site
-          mountPath: /usr/share/nginx/html
+          mountPath: /srv/site
           readOnly: true
         - name: scratch
           mountPath: /tmp/cache
+        - name: nginx-cache           # the root is read-only and nginx writes here
+          mountPath: /var/cache/nginx
+        - name: run                   # and its pid file here
+          mountPath: /run
       resources:
         limits:
           cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
@@ -2723,13 +2751,17 @@ spec:
         readOnlyRootFilesystem: true
         capabilities:
           drop: [&quot;ALL&quot;]
-          add: [&quot;NET_BIND_SERVICE&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;, &quot;CHOWN&quot;, &quot;SETUID&quot;, &quot;SETGID&quot;]   # what nginx needs to drop to its own user
   volumes:
     - name: site
       hostPath:
-        path: /srv/www                # bind mount of a host directory
+        path: /usr/share              # bind mount; any host directory that EXISTS (`ls` it)
     - name: scratch
       emptyDir: {}                    # ephemeral =&gt; tmpfs
+    - name: nginx-cache
+      emptyDir: {}
+    - name: run
+      emptyDir: {}
 
 # ── 4. full multi-container — every pod-level and container field ───────────
 ---
@@ -2782,7 +2814,7 @@ spec:
   volumes:
     - name: site
       hostPath:                       # bind mount of a host directory
-        path: /srv/www
+        path: /usr/share              # a directory that must exist on the host
     - name: scratch
       emptyDir:                       # ephemeral, backed by tmpfs (host RAM)
         medium: Memory                # &quot;&quot; would warn: k8s means node disk, this engine always uses tmpfs
@@ -2791,6 +2823,10 @@ spec:
         claimName: pod-data
     - name: cache
       source: pod-cache               # delonix extension: named Volume by plain source string
+    - name: nginx-cache
+      emptyDir: {}
+    - name: run
+      emptyDir: {}
 
   # ---- members ----
   containers:
@@ -2798,10 +2834,10 @@ spec:
       image: nginx:latest             # REQUIRED
       command: [&quot;/bin/sh&quot;, &quot;-c&quot;]      # k8s `command` =&gt; overrides ENTRYPOINT
       args: [&quot;nginx -g &#x27;daemon off;&#x27;&quot;]   # k8s `args` =&gt; overrides CMD
-      workingDir: /usr/share/nginx/html  # directory the process starts in
+      workingDir: /srv/site              # directory the process starts in
       ports:
         - containerPort: 80
-          hostPort: 8080              # published only when hostPort is set
+          hostPort: 8081              # published only when hostPort is set
           protocol: TCP               # TCP | UDP (default TCP)
           hostIP: 127.0.0.1           # bind address of the published port
         - containerPort: 443          # no hostPort =&gt; informational only, not published
@@ -2812,7 +2848,7 @@ spec:
           value: info
       volumeMounts:
         - name: site
-          mountPath: /usr/share/nginx/html
+          mountPath: /srv/site
           readOnly: true
         - name: scratch
           mountPath: /tmp/cache
@@ -2820,6 +2856,10 @@ spec:
           mountPath: /var/lib/web
         - name: cache
           mountPath: /var/cache/web
+        - name: nginx-cache
+          mountPath: /var/cache/nginx
+        - name: run
+          mountPath: /run
       resources:
         limits:                       # enforced as cgroup limits (`requests` advisory)
           cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
@@ -2827,18 +2867,22 @@ spec:
           # Only `cpu` and `memory` are enforced here. Any OTHER resource name
           # (`nvidia.com/gpu`, `ephemeral-storage`, `hugepages-*`) is REFUSED by
           # name, not dropped — this engine has no device-count scheduler.
-        cpuWeight: &quot;200&quot;              # delonix extensions, BESIDE `limits` because they
-        cpuset: &quot;0-3&quot;                 # are not Kubernetes resource names
-        ioWeight: &quot;300&quot;
+        cpuWeight: &quot;200&quot;              # delonix extension, BESIDE `limits` because it is not a
+                                      # Kubernetes resource name. So are the next two, which a
+                                      # rootless session refuses (exit 69) until the host
+                                      # delegates the `cpuset` and `io` controllers:
+        # cpuset: &quot;0-3&quot;
+        # ioWeight: &quot;300&quot;
       devices: [&quot;/dev/fuse&quot;]          # host device, or a CDI qualified name
-      gpus: nvidia                    # `all` | `nvidia` | `dri` — every card, never a count
+      # gpus: nvidia                  # `all` | `nvidia` | `dri` — every card, never a count.
+                                      # Refused on a host without the card and its CDI spec.
       securityContext:
         privileged: false
-        runAsUser: 101
+        # runAsUser: 101              # nginx starts as root and drops to its own user
         readOnlyRootFilesystem: true
         capabilities:
           drop: [&quot;ALL&quot;]
-          add: [&quot;NET_BIND_SERVICE&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;, &quot;CHOWN&quot;, &quot;SETUID&quot;, &quot;SETGID&quot;]   # what nginx needs to drop to its own user
 
     - name: sidecar                   # 2nd member: reaches `web` on localhost (shared netns)
       image: busybox:latest
@@ -4161,10 +4205,14 @@ spec:
         failureThreshold: 3
       volumeMounts:
         - name: site
-          mountPath: /usr/share/nginx/html
+          mountPath: /srv/site
           readOnly: true
         - name: scratch
           mountPath: /tmp/cache
+        - name: nginx-cache           # the root is read-only and nginx writes here
+          mountPath: /var/cache/nginx
+        - name: run                   # and its pid file here
+          mountPath: /run
       resources:
         limits:
           cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
@@ -4173,13 +4221,17 @@ spec:
         readOnlyRootFilesystem: true
         capabilities:
           drop: [&quot;ALL&quot;]
-          add: [&quot;NET_BIND_SERVICE&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;, &quot;CHOWN&quot;, &quot;SETUID&quot;, &quot;SETGID&quot;]   # what nginx needs to drop to its own user
   volumes:
     - name: site
       hostPath:
-        path: /srv/www                # bind mount of a host directory
+        path: /usr/share              # bind mount; any host directory that EXISTS (`ls` it)
     - name: scratch
       emptyDir: {}                    # ephemeral =&gt; tmpfs
+    - name: nginx-cache
+      emptyDir: {}
+    - name: run
+      emptyDir: {}
 
 # ── 4. full multi-container — every pod-level and container field ───────────
 ---
@@ -4232,7 +4284,7 @@ spec:
   volumes:
     - name: site
       hostPath:                       # bind mount of a host directory
-        path: /srv/www
+        path: /usr/share              # a directory that must exist on the host
     - name: scratch
       emptyDir:                       # ephemeral, backed by tmpfs (host RAM)
         medium: Memory                # &quot;&quot; would warn: k8s means node disk, this engine always uses tmpfs
@@ -4241,6 +4293,10 @@ spec:
         claimName: pod-data
     - name: cache
       source: pod-cache               # delonix extension: named Volume by plain source string
+    - name: nginx-cache
+      emptyDir: {}
+    - name: run
+      emptyDir: {}
 
   # ---- members ----
   containers:
@@ -4248,10 +4304,10 @@ spec:
       image: nginx:latest             # REQUIRED
       command: [&quot;/bin/sh&quot;, &quot;-c&quot;]      # k8s `command` =&gt; overrides ENTRYPOINT
       args: [&quot;nginx -g &#x27;daemon off;&#x27;&quot;]   # k8s `args` =&gt; overrides CMD
-      workingDir: /usr/share/nginx/html  # directory the process starts in
+      workingDir: /srv/site              # directory the process starts in
       ports:
         - containerPort: 80
-          hostPort: 8080              # published only when hostPort is set
+          hostPort: 8081              # published only when hostPort is set
           protocol: TCP               # TCP | UDP (default TCP)
           hostIP: 127.0.0.1           # bind address of the published port
         - containerPort: 443          # no hostPort =&gt; informational only, not published
@@ -4262,7 +4318,7 @@ spec:
           value: info
       volumeMounts:
         - name: site
-          mountPath: /usr/share/nginx/html
+          mountPath: /srv/site
           readOnly: true
         - name: scratch
           mountPath: /tmp/cache
@@ -4270,6 +4326,10 @@ spec:
           mountPath: /var/lib/web
         - name: cache
           mountPath: /var/cache/web
+        - name: nginx-cache
+          mountPath: /var/cache/nginx
+        - name: run
+          mountPath: /run
       resources:
         limits:                       # enforced as cgroup limits (`requests` advisory)
           cpu: &quot;500m&quot;                 # 500m =&gt; 0.5 cores
@@ -4277,18 +4337,22 @@ spec:
           # Only `cpu` and `memory` are enforced here. Any OTHER resource name
           # (`nvidia.com/gpu`, `ephemeral-storage`, `hugepages-*`) is REFUSED by
           # name, not dropped — this engine has no device-count scheduler.
-        cpuWeight: &quot;200&quot;              # delonix extensions, BESIDE `limits` because they
-        cpuset: &quot;0-3&quot;                 # are not Kubernetes resource names
-        ioWeight: &quot;300&quot;
+        cpuWeight: &quot;200&quot;              # delonix extension, BESIDE `limits` because it is not a
+                                      # Kubernetes resource name. So are the next two, which a
+                                      # rootless session refuses (exit 69) until the host
+                                      # delegates the `cpuset` and `io` controllers:
+        # cpuset: &quot;0-3&quot;
+        # ioWeight: &quot;300&quot;
       devices: [&quot;/dev/fuse&quot;]          # host device, or a CDI qualified name
-      gpus: nvidia                    # `all` | `nvidia` | `dri` — every card, never a count
+      # gpus: nvidia                  # `all` | `nvidia` | `dri` — every card, never a count.
+                                      # Refused on a host without the card and its CDI spec.
       securityContext:
         privileged: false
-        runAsUser: 101
+        # runAsUser: 101              # nginx starts as root and drops to its own user
         readOnlyRootFilesystem: true
         capabilities:
           drop: [&quot;ALL&quot;]
-          add: [&quot;NET_BIND_SERVICE&quot;]
+          add: [&quot;NET_BIND_SERVICE&quot;, &quot;CHOWN&quot;, &quot;SETUID&quot;, &quot;SETGID&quot;]   # what nginx needs to drop to its own user
 
     - name: sidecar                   # 2nd member: reaches `web` on localhost (shared netns)
       image: busybox:latest
