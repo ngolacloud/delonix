@@ -683,6 +683,8 @@ OVERSIZE_ALLOWLIST = {
     "delonix-provider-proxmox": "R5 split plan for delonix-provider-proxmox (ADR pending)",
     "delonix-sdn": "R5 split plan for the SDN adapter (ADR pending)",
     "delonix-linux": "R5 split plan for the container runtime adapter (ADR pending)",
+    "delonix-oci": "the Dockerfile parser (build.rs) reads text and moves to the compute context, as "
+    "image_ref did (ADR pending)",
     # R3d routed the mechanism edges behind ports (ADR-0040 A5); the port records
     # the interface re-declares (image/linux/volume/ceph summaries) are what push
     # it over. R3h moves the container/image/volume services into the Engine, so
