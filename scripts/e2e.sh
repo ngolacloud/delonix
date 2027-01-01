@@ -10918,15 +10918,15 @@ check "cluster init: one manifest per mode (kind, vm, ssh), each one valid" ok b
 check "cluster drain: no cached cluster is refused (1) before kubectl, naming how to get one" ok bash -c "
   out=\$(HOME='$L3H' KUBECONFIG='$L3H/.kube/config' '$BIN' cluster drain l3node 2>&1); rc=\$?
   [ \$rc -eq 1 ] && grep -q 'no cluster kubeconfig cached' <<<\"\$out\""
-check "cluster uncordon: a cluster name with no kubeconfig is refused (1), naming where it looked" ok bash -c "
+check "cluster uncordon: a cluster name with no kubeconfig is 4, naming where it looked" ok bash -c "
   out=\$(HOME='$L3H' KUBECONFIG='$L3H/.kube/config' '$BIN' cluster uncordon l3node --name 'nao-existe-$PFX' 2>&1); rc=\$?
-  [ \$rc -eq 1 ] && grep -qF 'nao-existe-$PFX-kubeconfig.yaml' <<<\"\$out\""
-check "cluster backup: a cluster with no kubeadm control-plane is refused (1) before any SSH" ok bash -c "
+  [ \$rc -eq 4 ] && grep -qF 'nao-existe-$PFX-kubeconfig.yaml' <<<\"\$out\""
+check "cluster backup: a cluster that does not exist is 4, before any SSH" ok bash -c "
   out=\$(HOME='$L3H' '$BIN' cluster backup 'nao-existe-$PFX' 2>&1); rc=\$?
-  [ \$rc -eq 1 ] && grep -q 'only support clusters created by .cluster kubeadm.' <<<\"\$out\""
-check "cluster restore: the same refusal, before the snapshot file is even read" ok bash -c "
+  [ \$rc -eq 4 ] && grep -qF \"no such cluster 'nao-existe-$PFX'\" <<<\"\$out\""
+check "cluster restore: the same 4, before the snapshot file is even read" ok bash -c "
   out=\$(HOME='$L3H' '$BIN' cluster restore 'nao-existe-$PFX' --from '$L3/nao-existe.db' 2>&1); rc=\$?
-  [ \$rc -eq 1 ] && grep -q 'no VM-provisioned nodes' <<<\"\$out\""
+  [ \$rc -eq 4 ] && grep -qF \"no such cluster 'nao-existe-$PFX'\" <<<\"\$out\""
 
 # --- cluster stop/start/load/health/destroy over a stand-in kind cluster -------
 # A kind-mode cluster IS its labelled containers (`cluster ls` derives it from
@@ -10962,6 +10962,13 @@ check "cluster load: a cluster with no running node is refused (1), naming it" o
 check "cluster start: every node of the cluster runs again" ok bash -c "
   HOME='$L3H' KUBECONFIG='$L3H/.kube/config' '$BIN' cluster start --name '$L3K' --no-wait >/dev/null || exit 1
   s=\$($L3KST); [ \"\$s\" = 'Running Running' ] || { echo \"nodes are: \$s\"; exit 1; }"
+# The cluster exists and has no VMs: another refusal than an unknown name (4).
+check "cluster backup/restore: a kind-mode cluster is refused (1), naming cluster kubeadm" ok bash -c "
+  for v in \"backup $L3K\" \"restore $L3K --from $L3/nao-existe.db\"; do
+    out=\$(HOME='$L3H' '$BIN' cluster \$v 2>&1); rc=\$?
+    { [ \$rc -eq 1 ] && grep -q 'only support clusters created by .cluster kubeadm.' <<<\"\$out\"; } \\
+      || { echo \"\$v: rc=\$rc \$out\"; exit 1; }
+  done"
 # No apiserver behind these nodes: `health` must say so with a non-zero exit.
 # A `health` returning 0 here is the dishonest report its own help says it
 # never gives.
