@@ -542,23 +542,23 @@ mounts the secret for that one instruction only, without leaving it in a layer, 
 <code>--platform linux/&lt;arch&gt;</code> picks the base image of that architecture (running a foreign-arch
 <code>RUN</code> needs the host's binfmt_misc/qemu-user-static).</p>
 <p class='src-link'>📄 Implementação real em Rust: <a href="https://github.com/ngolacloud/delonix/blob/main/bins/delonix/src/cmd/build.rs"><code>cmd/build.rs</code></a></p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix build [OPTIONS] --tag &lt;TAG&gt; [CONTEXT]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix build [OPTIONS] [CONTEXT]
 
 Arguments:
   [CONTEXT]
-          Build context (default: `.`) — root for `COPY`
+          Build context (default: `.`) — root for `COPY`. `-` reads the Dockerfile from stdin
           
           [default: .]
 
 Options:
   -f, --file &lt;FILE&gt;
-          Path of the Dockerfile (default: `&lt;context&gt;/Dockerfile`)
+          Path of the Dockerfile (default: `&lt;context&gt;/Dockerfile`). `-` reads it from stdin
 
   -t, --tag &lt;TAG&gt;
-          Tag of the resulting image (`repo:tag`)
+          Tag of the resulting image (`repo:tag`), repeatable. Without one the image has only its id
 
       --build-arg &lt;BUILD_ARG&gt;
-          Build-time variable (`KEY=VALUE`), repeatable — only takes effect for a name the Dockerfile actually declares with `ARG KEY[=default]` (an override with no matching `ARG` is silently ignored, same as Docker)
+          Build-time variable (`KEY=VALUE`), repeatable — only takes effect for a name the Dockerfile actually declares with `ARG KEY[=default]` (an override with no matching `ARG` is reported and ignored, same as Docker)
 
       --no-cache
           Bypasses the layer cache entirely (neither reads nor writes it) — same as Docker&#x27;s `--no-cache`
@@ -598,6 +598,9 @@ EXAMPLES:
   # cross-arch: resolves the right base image and stamps the arch into the
   # result
   delonix build -t myapp:v1 --platform linux/arm64 .
+
+  # the build file on stdin, without a context
+  cat Dockerfile | delonix build -t myapp:v1 -
 
 SEE ALSO:
   delonix image ls · delonix image push · delonix container run · delonix init

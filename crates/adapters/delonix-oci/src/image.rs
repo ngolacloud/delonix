@@ -104,7 +104,7 @@ pub(crate) fn healthcheck_test(config_bytes: &[u8]) -> Option<Vec<String>> {
         .filter(|t: &Vec<String>| !t.is_empty())
 }
 
-pub use delonix_compute::image_ref::{check_reference, Declared};
+pub use delonix_compute::image_ref::{check_reference, Built, Declared};
 
 /// A locally registered image.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -183,6 +183,13 @@ impl ImageStore {
         self.cas
             .read(&img.id)
             .map(|b| Declared::from_config_blob(&b))
+            .unwrap_or_default()
+    }
+
+    /// When and how `img` was built, from its config blob.
+    pub fn built(&self, img: &Image) -> Built {
+        let blob = self.cas.read(&img.id);
+        blob.map(|b| Built::from_config_blob(&b))
             .unwrap_or_default()
     }
 

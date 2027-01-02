@@ -342,12 +342,39 @@ pub(crate) fn desired(doc: &ManifestDoc) -> Result<super::reconcile::Desired> {
 }
 
 pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
-    let record = load()?;
     // Never written (fresh node) ⇒ nothing to reconcile against; the first apply creates.
-    if record == NodeRecord::default() {
+    if load()? == NodeRecord::default() {
         return Ok(vec![]);
     }
-    Ok(vec![super::reconcile::Actual {
+    Ok(vec![current()?])
+}
+
+/// `delete nodes <name>`: the scheduling config goes, and the node is back to its
+/// defaults. Refused while data on this disk depends on its topology labels.
+pub(crate) fn reset() -> Result<()> {
+    let labels = load()?.metadata.labels;
+    node_meta::validate_topology_change(&labels, &Default::default(), &local_data())?;
+    if let Err(e) = std::fs::remove_file(path()) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(Error::Invalid(format!("node: {e}")));
+        }
+    }
+    println!(
+        "{}",
+        super::po::t("node: scheduling config removed, back to the defaults")
+    );
+    Ok(())
+}
+
+/// This machine as the reconciler reads it. One never configured answers with the
+/// defaults, under its host name.
+pub(crate) fn current() -> Result<super::reconcile::Actual> {
+    let mut record = load()?;
+    if record.metadata.name.is_empty() {
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+        record.metadata.name = host.trim().to_string();
+    }
+    Ok(super::reconcile::Actual {
         kind: k::NODE.into(),
         name: record.metadata.name.clone(),
         fields: record.version_fields(),
@@ -365,7 +392,7 @@ pub(crate) fn actual() -> Result<Vec<super::reconcile::Actual>> {
             .metadata
             .labels
             .contains_key(super::reconcile::PROTECT),
-    }])
+    })
 }
 
 fn apply_one(doc: &ManifestDoc) -> Result<()> {

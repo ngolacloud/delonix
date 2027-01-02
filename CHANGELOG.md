@@ -11,6 +11,36 @@ file is the categorized summary.
 
 ## [Unreleased]
 
+### Added
+
+- **More of what a `docker` script uses** (#1803):
+  - `rmi`, `volume rm` and `secret rm` take several names;
+  - `save IMAGE > FILE`, several images in one archive, and `load < FILE`;
+  - `build` takes several `-t`, no `-t`, the file on stdin (`build -`) and `RUN <<EOF`, and names a `--build-arg` that
+    no `ARG` declares;
+  - `compose stop`, `start`, `restart`, `exec`, `run`, `build` and `pull`, and `compose up SERVICE`;
+  - `pull -q`, `volume ls -q`, and `--dry-run` on `image prune` and `volume prune`.
+
+- **More of what a `kubectl` script uses** (#1803): `apply -f -`, `get KIND NAME -o json`, `get clusters -o json`, and
+  `get`, `describe` and `delete` for `networkaccessrules`, `httproutes` and `nodes`.
+
+### Changed
+
+- `compose` creates the project's default network only for a service that uses it (#1803).
+- `images` shows when an image was built, not when it was pulled, and `history` shows what created each layer (#1803).
+
+### Fixed
+
+- **Networks, pods and VMs work for a normal user on Debian** (#1833), whose PATH has no `sbin`. The engine looks for
+  `nft`, `ip` and `tc` there too, and names the package of one that is missing.
+- **`cluster --name X apply -k` of an overlay takes the base it names** (#1829), without `kubectl` on the host.
+  `cluster --name X kustomize DIR` works too.
+- **`appliance ls` and `vm image ls-remote` read the registry several tags at a time** (#1805), and say why a row has
+  only dashes.
+- **A container leaves its network sooner** (#1805): 8 commands on the node instead of 25. `run --rm` on a network went
+  from 589 to 380 ms on the same machine.
+- On macOS, `machine init --name X` suggests a command that runs in that machine.
+
 ---
 
 ## [0.4.0] - 2026-12-31 — plugins, `system upgrade`, and the faults found testing v0.3.0

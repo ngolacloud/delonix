@@ -274,6 +274,9 @@ pub struct PullArgs {
     /// authenticated beyond the registry's own digest.
     #[arg(value_hint = clap::ValueHint::FilePath, long, value_name = "PEM")]
     verify: Option<PathBuf>,
+    /// Print only the image id, without the progress.
+    #[arg(short = 'q', long)]
+    quiet: bool,
 }
 
 // The flags of the image verbs this engine ALSO exposes at the root as
@@ -310,8 +313,8 @@ pub struct TagArgs {
 pub struct RemoveArgs {
     // `pub(crate)` because `verbs.rs` (the generic `delete image`) builds this
     // struct by hand to reach the SAME handler as `image rm` / `rmi`.
-    #[arg(add = ArgValueCandidates::new(super::complete::images))]
-    pub(crate) image: String,
+    #[arg(required = true, add = ArgValueCandidates::new(super::complete::images))]
+    pub(crate) images: Vec<String>,
     /// Remove it even if a container still uses it.
     #[arg(short = 'f', long)]
     pub(crate) force: bool,
@@ -319,18 +322,18 @@ pub struct RemoveArgs {
 
 #[derive(clap::Args)]
 pub struct SaveArgs {
-    #[arg(add = ArgValueCandidates::new(super::complete::images))]
-    image: String,
-    /// Destination file. Use `-o /dev/stdout` to pipe (e.g. into `gzip`).
+    #[arg(required = true, add = ArgValueCandidates::new(super::complete::images))]
+    images: Vec<String>,
+    /// Destination file. Without it the archive goes to stdout, for a pipe or a redirect.
     #[arg(value_hint = clap::ValueHint::FilePath, short = 'o', long = "output", value_name = "FILE")]
-    output: PathBuf,
+    output: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
 pub struct LoadArgs {
-    /// Archive to read (`.tar`; a `.tar.gz` must be gunzipped first).
+    /// Archive to read (`.tar`; a `.tar.gz` must be gunzipped first). Without it, stdin.
     #[arg(value_hint = clap::ValueHint::FilePath, short = 'i', long = "input", value_name = "FILE")]
-    input: PathBuf,
+    input: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -526,6 +529,9 @@ pub enum ImageCmd {
         /// Also remove unused images that DO have a tag (not just the dangling ones).
         #[arg(short, long)]
         all: bool,
+        /// Say what would be removed, and remove nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Export an OCI runtime bundle (rootfs + config.json) for `runc`/`crun`.
     Export {
@@ -655,7 +661,11 @@ pub fn run(action: ImageCmd) -> Result<()> {
     }
     let (images, store) = open_stores()?;
     match action {
-        ImageCmd::Pull(PullArgs { image, verify }) => cmd_pull(&images, &image, verify.as_deref()),
+        ImageCmd::Pull(PullArgs {
+            image,
+            verify,
+            quiet,
+        }) => cmd_pull(&images, &image, verify.as_deref(), quiet),
         // `all` is accepted for Docker parity only (see `LsArgs`): the listing
         // already includes every image, so there is nothing extra to surface.
         ImageCmd::Ls(LsArgs {
@@ -713,15 +723,25 @@ pub fn run(action: ImageCmd) -> Result<()> {
         ImageCmd::Sbom { image, attach } => super::scan::cmd_sbom(&image, attach),
         ImageCmd::Attestations { image } => super::scan::cmd_attestations(&image),
         ImageCmd::Provenance { image, attach } => super::scan::cmd_provenance(&image, attach),
-        ImageCmd::Remove(RemoveArgs { image, force }) => cmd_rm(&images, &store, &image, force),
-        ImageCmd::Prune { force, all } => cmd_prune(&images, &store, force, all),
+        ImageCmd::Remove(RemoveArgs {
+            images: refs,
+            force,
+        }) => super::container::for_each_id(&refs, |r| cmd_rm(&images, &store, r, force)),
+        ImageCmd::Prune {
+            force,
+            all,
+            dry_run,
+        } => cmd_prune(&images, &store, force, all, dry_run),
         ImageCmd::Export {
             image,
             dir,
             rootless,
         } => cmd_export(&images, &image, &dir, rootless),
-        ImageCmd::Save(SaveArgs { image, output }) => cmd_save(&images, &image, &output),
-        ImageCmd::Load(LoadArgs { input }) => cmd_load(&images, &input),
+        ImageCmd::Save(SaveArgs {
+            images: refs,
+            output,
+        }) => cmd_save(&images, &refs, output.as_deref()),
+        ImageCmd::Load(LoadArgs { input }) => cmd_load(&images, input.as_deref()),
         ImageCmd::Import { input, reference } => cmd_import(&images, &input, reference.as_deref()),
         ImageCmd::Search { term, limit } => cmd_search(&term, limit),
         ImageCmd::Apply { file } => {
@@ -898,7 +918,12 @@ pub fn apply(docs: &[ManifestDoc]) -> Result<()> {
     Ok(())
 }
 
-fn cmd_pull(images: &ImageStore, reference: &str, verify: Option<&std::path::Path>) -> Result<()> {
+pub(crate) fn cmd_pull(
+    images: &ImageStore,
+    reference: &str,
+    verify: Option<&std::path::Path>,
+    quiet: bool,
+) -> Result<()> {
     // Per-layer progress block (`docker pull`-style): one line per layer,
     // digest + bar + bytes, «already exists» for layers the CAS already
     // holds. The old single aggregate bar («layer N/M») could only ever show
@@ -907,6 +932,7 @@ fn cmd_pull(images: &ImageStore, reference: &str, verify: Option<&std::path::Pat
     // shows them all. History of the aggregate line — a pull that looked
     // hung for hundreds of MB — in `pull_from_registry_with_creds_full`'s
     // doc comment.
+    super::util::QUIET_PULL.store(quiet, std::sync::atomic::Ordering::Relaxed);
     let pulled = super::util::pull_pinned_with_layer_progress(images, reference, None, None)?;
     let img = pulled.image;
     // Verify AFTER the pull (the cosign signature lives in a tag alongside the
@@ -953,8 +979,13 @@ fn cmd_tag(images: &ImageStore, source: &str, target: &str) -> Result<()> {
 /// that of the COMPRESSED blob in the CAS — see the note in `image_size`.
 fn cmd_history(images: &ImageStore, image: &str) -> Result<()> {
     let img = images.resolve(image)?;
-    let mut t = super::output::Table::new(&["#", "LAYER", "SIZE"]).right_align(2);
+    let steps = images.built(&img).steps;
+    let mut by = steps.iter().filter(|(_, layer)| *layer).map(|(by, _)| by);
+    let mut t = super::output::Table::new(&["#", "LAYER", "SIZE", "CREATED BY"]).right_align(2);
     for (i, dg) in img.layers.iter().enumerate() {
+        let by = by
+            .next()
+            .map(|b| b.split_whitespace().collect::<Vec<_>>().join(" "));
         let size = std::fs::metadata(images.cas().path(dg))
             .map(|m| m.len())
             .unwrap_or(0);
@@ -962,6 +993,8 @@ fn cmd_history(images: &ImageStore, image: &str) -> Result<()> {
             i.to_string(),
             super::output::truncate(dg, 23),
             super::output::fmt_size(size),
+            by.filter(|b| !b.is_empty())
+                .map_or("-".into(), |b| super::output::truncate(&b, 60)),
         ]);
     }
     t.print();
@@ -1238,6 +1271,10 @@ fn image_is_orphan(store: &delonix_state::Store, img: &delonix_oci::Image) -> Op
 fn cmd_ls(images: &ImageStore, quiet: bool, format: super::output::OutputFormat) -> Result<()> {
     let format = super::config::resolve_output(&super::util::state_root(), format);
     let mut imgs = images.list()?;
+    // CREATED is when the image was built, not when it was pulled.
+    for img in &mut imgs {
+        img.created_unix = images.built(img).created_unix.unwrap_or(img.created_unix);
+    }
     // Newest first, as in `docker images`.
     imgs.sort_by_key(|i| std::cmp::Reverse(i.created_unix));
     // `-q` prints one id per image (already deduplicated — `list()` returns one
@@ -1485,7 +1522,26 @@ fn cmd_prune(
     store: &delonix_state::Store,
     force: bool,
     all: bool,
+    dry_run: bool,
 ) -> Result<()> {
+    if dry_run {
+        let plan = super::prune::plan(images, store, all, false, true)?;
+        println!(
+            "{}",
+            super::prune::listed(
+                &super::po::tf(
+                    "dry run — would remove {n} image(s), {b} CAS blob(s) and {l} unpacked layer(s)",
+                    &[
+                        ("n", &plan.images.len().to_string()),
+                        ("b", &plan.blobs.to_string()),
+                        ("l", &plan.layers.to_string()),
+                    ],
+                ),
+                &plan.images,
+            )
+        );
+        return Ok(());
+    }
     // The preview only fires for `--all`, and it earns its place: the default
     // takes only untagged leftovers, while `--all` takes images someone pulled
     // on purpose and merely is not running right now.
@@ -1589,10 +1645,32 @@ fn cmd_rm(
 /// The reference is written into the archive VERBATIM (not the store's first
 /// tag): an image can carry several tags, and loading under a name the caller
 /// never asked for is how a deploy ends up pinning the wrong thing.
-fn cmd_save(images: &ImageStore, reference: &str, output: &std::path::Path) -> Result<()> {
-    let img = images.resolve(reference)?;
-    let ref_name = delonix_oci::image::normalise_tag(reference);
-    delonix_oci::write_oci_archive(images, &img, &ref_name, output)?;
+fn cmd_save(images: &ImageStore, refs: &[String], output: Option<&std::path::Path>) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+    // Every name resolved before the file is opened: a typo must not leave an
+    // empty archive where a good one was.
+    let mut all = Vec::new();
+    for r in refs {
+        all.push((images.resolve(r)?, delonix_oci::image::normalise_tag(r)));
+    }
+    let Some(output) = output else {
+        let out = std::io::stdout();
+        if out.is_terminal() {
+            return Err(Error::Invalid(
+                super::po::t("the archive is binary — redirect it (`> FILE`), or pass -o FILE")
+                    .into(),
+            ));
+        }
+        let mut out = std::io::BufWriter::new(out.lock());
+        delonix_oci::write_oci_archives(images, &all, &mut out)?;
+        return Ok(out.flush()?);
+    };
+    delonix_oci::write_oci_archives(images, &all, std::fs::File::create(output)?)?;
+    let ref_name = all
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect::<Vec<_>>()
+        .join(", ");
     // stdout is a legitimate destination (`-o /dev/stdout | gzip`) — reporting to
     // stdout there would corrupt the archive. All progress goes to stderr.
     eprintln!(
@@ -1608,14 +1686,25 @@ fn cmd_save(images: &ImageStore, reference: &str, output: &std::path::Path) -> R
 /// `image load` — imports an archive into the local store. Accepts what
 /// `docker save`/`podman save`/`delonix image save` produce (the legacy
 /// `manifest.json` layout).
-fn cmd_load(images: &ImageStore, input: &std::path::Path) -> Result<()> {
-    let img = delonix_oci::load_docker_archive(images, input)?;
-    let tags = if img.repo_tags.is_empty() {
-        img.short_id()
-    } else {
-        img.repo_tags.join(", ")
+fn cmd_load(images: &ImageStore, input: Option<&std::path::Path>) -> Result<()> {
+    use std::io::IsTerminal;
+    let loaded = match input {
+        Some(path) => delonix_oci::load_docker_archives(images, std::fs::File::open(path)?)?,
+        None if std::io::stdin().is_terminal() => {
+            return Err(Error::Invalid(
+                super::po::t("no archive to read — pass -i FILE, or redirect it (`< FILE`)").into(),
+            ))
+        }
+        None => delonix_oci::load_docker_archives(images, std::io::stdin().lock())?,
     };
-    println!("{}", super::po::tf("loaded: {tags}", &[("tags", &tags)]));
+    for img in loaded {
+        let tags = if img.repo_tags.is_empty() {
+            img.short_id()
+        } else {
+            img.repo_tags.join(", ")
+        };
+        println!("{}", super::po::tf("loaded: {tags}", &[("tags", &tags)]));
+    }
     Ok(())
 }
 

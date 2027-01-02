@@ -30,12 +30,57 @@ pub enum OutputFormat {
     Json,
 }
 
+thread_local! {
+    static ONLY_NAMED: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs a listing so that [`print_json`] keeps only the elements of these
+/// names: `get <kind> <name> -o json` is that Kind's list, narrowed.
+pub fn only_named<R>(names: &[String], list: impl FnOnce() -> R) -> R {
+    ONLY_NAMED.set(Some(names.to_vec()));
+    let out = list();
+    ONLY_NAMED.set(None);
+    out
+}
+
+/// The elements of `all` named in `names`, in that order; a name that is not
+/// there is an error, and so is a list whose elements have no `name`.
+fn pick_named(
+    all: serde_json::Value,
+    names: &[String],
+) -> delonix_model::Result<serde_json::Value> {
+    let all = all.as_array().cloned().unwrap_or_default();
+    if all.iter().any(|i| !i["name"].is_string()) {
+        return Err(delonix_model::Error::Invalid(
+            "this listing has no JSON for one resource: take it from the whole list, without a name"
+                .into(),
+        ));
+    }
+    let mut out = Vec::new();
+    for name in names {
+        let found: Vec<_> = all.iter().filter(|i| i["name"] == **name).collect();
+        if found.is_empty() {
+            return Err(delonix_model::Error::NotFound(format!("resource: {name}")));
+        }
+        out.extend(found.into_iter().cloned());
+    }
+    Ok(out.into())
+}
+
 /// Prints `items` as a pretty JSON **array** (one element per resource, `[]` when
 /// empty) — the ADR-0005 contract for `-o json`. Newline-terminated, no human
 /// chrome, safe to pipe into `jq`.
 pub fn print_json<T: serde::Serialize>(items: &[T]) -> delonix_model::Result<()> {
-    let s = serde_json::to_string_pretty(items)
-        .map_err(|e| delonix_model::Error::Invalid(format!("json output: {e}")))?;
+    let bad = |e| delonix_model::Error::Invalid(format!("json output: {e}"));
+    let named = ONLY_NAMED.with_borrow(Clone::clone);
+    let s = match named {
+        None => serde_json::to_string_pretty(items).map_err(bad)?,
+        Some(names) => {
+            let all = serde_json::to_value(items).map_err(bad)?;
+            serde_json::to_string_pretty(&pick_named(all, &names)?).map_err(bad)?
+        }
+    };
     println!("{s}");
     Ok(())
 }

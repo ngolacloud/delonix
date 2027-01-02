@@ -915,6 +915,9 @@ pub enum VolumeCmd {
     },
     /// List the volumes.
     Ls {
+        /// Print only the names.
+        #[arg(short = 'q', long)]
+        quiet: bool,
         /// Output format: `table` (default) or `json` (ADR-0005).
         #[arg(short = 'o', long = "output", value_enum, default_value_t)]
         output: output::OutputFormat,
@@ -957,8 +960,8 @@ pub enum VolumeCmd {
     /// Refuses while a container or a share carved out of it still references
     /// it (use `--force` to remove it anyway).
     Rm {
-        #[arg(add = ArgValueCandidates::new(super::complete::volumes))]
-        name: String,
+        #[arg(required = true, add = ArgValueCandidates::new(super::complete::volumes))]
+        names: Vec<String>,
         /// Remove it even with live references — DESTROYS the data of whatever
         /// is still using it.
         #[arg(short = 'f', long)]
@@ -989,6 +992,9 @@ pub enum VolumeCmd {
         /// Skip the confirmation prompt (REQUIRED when stdin is not a terminal).
         #[arg(short = 'f', long)]
         force: bool,
+        /// Say what would be destroyed, and destroy nothing.
+        #[arg(long)]
+        dry_run: bool,
         /// Sweep the volumes owned by THIS namespace, and nothing else.
         ///
         /// This is the teardown primitive: when a tenant is deleted its volumes
@@ -1120,44 +1126,32 @@ pub fn run(action: VolumeCmd) -> Result<()> {
             output,
             namespace,
             all_namespaces,
-        } => cmd_ls(&store, output, namespace.as_deref(), all_namespaces),
+            quiet,
+        } => cmd_ls(&store, output, namespace.as_deref(), all_namespaces, quiet),
         VolumeCmd::Inspect { name, output } => cmd_inspect(&store, &name, output),
         VolumeCmd::Describe { names, namespace } => {
             cmd_describe(&store, &names, namespace.as_deref())
         }
         VolumeCmd::Rm {
-            name,
-            force,
-            namespace,
-            ..
-        } if super::container::rm_force_skips(
-            force,
-            volume_lookup(&store, &name, namespace.as_deref())
-                .err()
-                .as_ref(),
-        ) =>
-        {
-            Ok(())
-        }
-        VolumeCmd::Rm {
-            name,
+            names,
             force,
             destroy_remote,
             purge_data,
             namespace,
-        } => cmd_rm_with(
-            &store,
-            &name,
-            force,
-            destroy_remote,
-            purge_data,
-            namespace.as_deref(),
-        ),
+        } => super::container::for_each_id(&names, |name| {
+            let ns = namespace.as_deref();
+            let missing = volume_lookup(&store, name, ns).err();
+            if super::container::rm_force_skips(force, missing.as_ref()) {
+                return Ok(());
+            }
+            cmd_rm_with(&store, name, force, destroy_remote, purge_data, ns)
+        }),
         VolumeCmd::Prune {
             force,
             namespace,
             all_namespaces,
-        } => cmd_prune(&store, force, namespace, all_namespaces),
+            dry_run,
+        } => cmd_prune(&store, force, namespace, all_namespaces, dry_run),
         VolumeCmd::Exists { name } => cmd_exists(&store, &name),
         VolumeCmd::Export { name, output } => cmd_export(&store, &name, output.as_deref()),
         VolumeCmd::Import { name, file } => cmd_import(&store, &name, &file),
@@ -1725,6 +1719,7 @@ fn cmd_ls(
     format: output::OutputFormat,
     namespace: Option<&str>,
     all_namespaces: bool,
+    quiet: bool,
 ) -> Result<()> {
     let format = super::config::resolve_output(&super::util::state_root(), format);
     // Without a flag this is EXACTLY what it always was: `VolumeStore::list`
@@ -1761,6 +1756,13 @@ fn cmd_ls(
                 .collect(),
         }
     };
+    // JSON wins over `--quiet`, as in `image ls` and `container ps`.
+    if quiet && format != output::OutputFormat::Json {
+        for (_, v) in &vols {
+            println!("{}", v.name);
+        }
+        return Ok(());
+    }
     if format == output::OutputFormat::Json {
         let rows: Vec<VolumeLsRow> = vols
             .into_iter()
@@ -2427,6 +2429,7 @@ fn cmd_prune(
     force: bool,
     namespace: Option<String>,
     all_namespaces: bool,
+    dry_run: bool,
 ) -> Result<()> {
     let owners = super::prune::volume_owners(store)?;
     let scope = match (namespace, all_namespaces) {
@@ -2483,6 +2486,13 @@ fn cmd_prune(
     }
 
     let names: Vec<String> = take.iter().map(|v| v.qualified()).collect();
+    if dry_run {
+        let n = names.len().to_string();
+        let head = super::po::tf("dry run — would DESTROY {n} volume(s)", &[("n", &n)]);
+        println!("{}", super::prune::listed(&head, &names));
+        note_unswept_owners(&scope, &owners);
+        return Ok(());
+    }
     if !super::prune::confirm(
         force,
         super::po::t(

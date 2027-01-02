@@ -743,16 +743,22 @@ fn cmd_ls(source: Option<&str>) -> Result<()> {
         "IN STORE",
     ]);
     let dash = || "-".to_string();
-    for tag in &tags {
-        let Ok(a) = delonix_oci::registry::describe_remote_artifact(&root, &source, tag) else {
-            // A tag whose manifest cannot be read still gets its row: a
-            // listing that hides a product because one HTTP call failed would
-            // be worse than one that admits it does not know. The same rule
-            // `vm image ls-remote` follows.
-            let mut row = vec![tag.clone()];
-            row.extend(std::iter::repeat_with(dash).take(9));
-            t.row(row);
-            continue;
+    let mut unread = Vec::new();
+    let read = delonix_oci::registry::describe_remote_artifacts(&root, &source, &tags);
+    for (tag, artifact) in tags.iter().zip(read) {
+        let a = match artifact {
+            Ok(a) => a,
+            Err(e) => {
+                unread.push((tag.clone(), e.to_string()));
+                // A tag whose manifest cannot be read still gets its row: a
+                // listing that hides a product because one HTTP call failed would
+                // be worse than one that admits it does not know. The same rule
+                // `vm image ls-remote` follows.
+                let mut row = vec![tag.clone()];
+                row.extend(std::iter::repeat_with(dash).take(9));
+                t.row(row);
+                continue;
+            }
         };
         let img = remote_image(&a.annotations);
         let c = img.appliance.as_ref();
@@ -784,6 +790,7 @@ fn cmd_ls(source: Option<&str>) -> Result<()> {
         ]);
     }
     t.print();
+    super::vmimage::warn_unread(&unread);
     Ok(())
 }
 

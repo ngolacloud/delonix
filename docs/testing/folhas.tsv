@@ -65,6 +65,13 @@ cli	compose down	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 F
 cli	compose logs	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	compose ps	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	compose up	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
+cli	compose build	B	implementada (#1803); provada ao vivo numa VM Debian 13 arm64, a bateria exerce-a mas o trace gravado e anterior
+cli	compose exec	B	implementada (#1803); provada ao vivo numa VM Debian 13 arm64, a bateria exerce-a mas o trace gravado e anterior
+cli	compose pull	B	implementada (#1803); provada ao vivo numa VM Debian 13 arm64, a bateria exerce-a mas o trace gravado e anterior
+cli	compose restart	B	implementada (#1803); provada ao vivo numa VM Debian 13 arm64, a bateria exerce-a mas o trace gravado e anterior
+cli	compose run	B	implementada (#1803); provada ao vivo numa VM Debian 13 arm64, a bateria exerce-a mas o trace gravado e anterior
+cli	compose start	B	implementada (#1803); provada ao vivo numa VM Debian 13 arm64, a bateria exerce-a mas o trace gravado e anterior
+cli	compose stop	B	implementada (#1803); provada ao vivo numa VM Debian 13 arm64, a bateria exerce-a mas o trace gravado e anterior
 cli	config get	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	config set	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)
 cli	config unset	A	scripts/cli_exec_trace.tsv (2026-10-16, e5be0903, PASS=1324 FAIL=0)

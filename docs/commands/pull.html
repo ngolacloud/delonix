@@ -520,6 +520,9 @@ Options:
       --verify &lt;PEM&gt;
           Verify the cosign signature with this public key (PEM) AFTER the pull, and fail if it does not match. Without this, a pull is not authenticated beyond the registry&#x27;s own digest
 
+  -q, --quiet
+          Print only the image id, without the progress
+
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 
@@ -532,6 +535,9 @@ EXAMPLES:
 
   # refuse the image unless it carries a cosign signature made by this key
   delonix pull --verify cosign.pub ghcr.io/ngolacloud/app:1.2.0
+
+  # print only the image id, for a script
+  delonix pull -q postgres:16
 
 SEE ALSO:
   delonix image pull · delonix image ls · delonix run

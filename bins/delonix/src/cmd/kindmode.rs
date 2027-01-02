@@ -374,9 +374,15 @@ fn hand_over_files(args: &[String], dir: &std::path::Path) -> Result<Vec<String>
         let base = base.map_or("files".into(), |n| n.to_string_lossy().into_owned());
         copied += 1;
         let slot = dir.join(copied.to_string());
-        copy_tree(source, &slot, &base).map_err(|e| Error::Invalid(format!("{path}: {e}")))?;
+        let bad = |e: std::io::Error| Error::Invalid(format!("{path}: {e}"));
+        let there = if matches!(flag, "-k" | "--kustomize") && source.is_dir() {
+            copy_kustomization(source, &slot).map_err(bad)?
+        } else {
+            copy_tree(source, &slot, &base).map_err(bad)?;
+            base
+        };
         let of_run = dir.file_name().unwrap_or_default().to_string_lossy();
-        Ok(format!("{key}{NODE_SHARED}/{of_run}/{copied}/{base}"))
+        Ok(format!("{key}{NODE_SHARED}/{of_run}/{copied}/{there}"))
     };
     let mut many = |flag: &str, value: &str| -> Result<String> {
         if !matches!(flag, "-f" | "--filename") {
@@ -385,6 +391,9 @@ fn hand_over_files(args: &[String], dir: &std::path::Path) -> Result<Vec<String>
         let all: Result<Vec<_>> = value.split(',').map(|v| one(flag, v)).collect();
         Ok(all?.join(","))
     };
+    if kubectl_verb(args) == Some("kustomize") {
+        return kustomize_line(args, |path| one("-k", path));
+    }
     let mut out = Vec::with_capacity(args.len());
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -407,6 +416,124 @@ fn hand_over_files(args: &[String], dir: &std::path::Path) -> Result<Vec<String>
         }
     }
     Ok(out)
+}
+
+/// `kubectl kustomize [DIR]`: the directory is a plain argument, and `.` without one.
+fn kustomize_line(
+    args: &[String],
+    mut hand_over: impl FnMut(&str) -> Result<String>,
+) -> Result<Vec<String>> {
+    let is_output = |a: &String| a.starts_with("-o") || a.starts_with("--output");
+    if args.iter().any(is_output) {
+        return Err(Error::Invalid(
+            super::po::t(
+                "`kubectl kustomize --output` would write inside the node — use `kustomize DIR > FILE`",
+            )
+            .into(),
+        ));
+    }
+    let mut out = args.to_vec();
+    let verb = args.iter().position(|a| a == "kustomize").unwrap_or(0);
+    let given = args[verb + 1..].iter().position(|a| !a.starts_with('-'));
+    match given.map(|i| i + verb + 1) {
+        // A remote one (`github.com/…`) is fetched by kubectl.
+        Some(i) if std::path::Path::new(&args[i]).exists() => out[i] = hand_over(&args[i])?,
+        Some(_) => {}
+        None => out.insert(verb + 1, hand_over(".")?),
+    }
+    Ok(out)
+}
+
+/// Copies into `slot` the files the kustomization in `root` reaches, at the same
+/// distance from each other, and returns where `root` is under it. An overlay names
+/// its base as `../../base`, outside the directory the command was given.
+fn copy_kustomization(root: &std::path::Path, slot: &std::path::Path) -> std::io::Result<String> {
+    let root = root.canonicalize()?;
+    let mut reached = std::collections::BTreeSet::new();
+    reach_kustomization(&root, &mut reached);
+    // Without a kustomization file, kubectl is the one to say so.
+    reached.insert(root.clone());
+    let mut top = root.as_path();
+    while !reached.iter().all(|p| p.starts_with(top)) {
+        top = top.parent().unwrap_or(std::path::Path::new("/"));
+    }
+    let under = |p: &std::path::Path| slot.join(p.strip_prefix(top).unwrap_or(p));
+    use std::os::unix::fs::DirBuilderExt;
+    let mut private = std::fs::DirBuilder::new();
+    private.recursive(true).mode(0o700).create(under(&root))?;
+    for p in reached.iter().filter(|p| **p != root) {
+        let (to, name) = (under(p), p.file_name().unwrap_or_default());
+        copy_tree(p, to.parent().unwrap_or(slot), &name.to_string_lossy())?;
+    }
+    let at = root.strip_prefix(top).unwrap_or(std::path::Path::new(""));
+    Ok(at.to_string_lossy().into_owned())
+}
+
+/// The kustomization file of `dir`, and every local file it names, directly or
+/// through another kustomization.
+fn reach_kustomization(
+    dir: &std::path::Path,
+    reached: &mut std::collections::BTreeSet<std::path::PathBuf>,
+) {
+    const NAMES: [&str; 3] = ["kustomization.yaml", "kustomization.yml", "Kustomization"];
+    let Some(file) = NAMES.iter().map(|n| dir.join(n)).find(|f| f.is_file()) else {
+        return;
+    };
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    if !reached.insert(file) {
+        return;
+    }
+    let mut named = Vec::new();
+    if let Ok(doc) = serde_yaml::from_str(&text) {
+        named_files(&doc, false, &mut named);
+    }
+    for name in named {
+        // `files: [key=path]` names the key.
+        let path = name.split_once('=').map_or(name.as_str(), |(_, p)| p);
+        // A URL, or an inline patch, is no file; a missing one is kubectl's to report.
+        let Ok(path) = dir.join(path).canonicalize() else {
+            continue;
+        };
+        if path.is_dir() && NAMES.iter().any(|n| path.join(n).is_file()) {
+            reach_kustomization(&path, reached);
+        } else {
+            reached.insert(path);
+        }
+    }
+}
+
+/// The values of the kustomization fields that hold paths.
+fn named_files(value: &serde_yaml::Value, holds_paths: bool, out: &mut Vec<String>) {
+    const FIELDS: [&str; 16] = [
+        "resources",
+        "bases",
+        "components",
+        "path",
+        "patchesStrategicMerge",
+        "configurations",
+        "crds",
+        "generators",
+        "transformers",
+        "validators",
+        "files",
+        "envs",
+        "env",
+        "chartHome",
+        "valuesFile",
+        "additionalValuesFiles",
+    ];
+    match value {
+        serde_yaml::Value::String(s) if holds_paths => out.push(s.clone()),
+        serde_yaml::Value::Sequence(items) => {
+            items.iter().for_each(|v| named_files(v, holds_paths, out))
+        }
+        serde_yaml::Value::Mapping(fields) => {
+            for (k, v) in fields {
+                named_files(v, k.as_str().is_some_and(|k| FIELDS.contains(&k)), out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Copies `from`, a file or a whole directory, to `slot/base`. Private to this
@@ -3738,7 +3865,7 @@ fn kubeadm_version_line(cfg: &KindCluster) -> String {
 /// answers "what is running now" badly when the answer sits buried among a
 /// dozen stopped ones. Nothing is lost -- the count of what was hidden is
 /// printed, so the listing never pretends the others do not exist.
-pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
+pub(crate) fn list(store: &Store, all: bool, output: super::output::OutputFormat) -> Result<()> {
     use std::collections::BTreeMap;
     let mut clusters: BTreeMap<String, Vec<Container>> = BTreeMap::new();
     for mut c in store.list()? {
@@ -3768,7 +3895,8 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
     // the trace cannot.
     let vm_clusters = vm_clusters(&super::util::state_root());
 
-    if clusters.is_empty() && vm_clusters.is_empty() {
+    let json = output == super::output::OutputFormat::Json;
+    if clusters.is_empty() && vm_clusters.is_empty() && !json {
         println!(
             "{}",
             super::po::t("(no clusters — create one with `delonix cluster create`)")
@@ -3787,6 +3915,7 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
     // not abbreviated.
     let (mut shown, mut hidden) = (0usize, 0usize);
     let mut incomplete: Vec<String> = Vec::new();
+    let mut rows: Vec<Vec<String>> = Vec::new();
     let mut t = super::output::Table::new(&[
         "NAME",
         // Two different things share this list and they are not interchangeable:
@@ -3867,7 +3996,7 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
             .and_then(|c| k8s_version_from_image(&c.image))
             .unwrap_or_else(|| "-".into());
 
-        t.row(vec![
+        rows.push(vec![
             name.clone(),
             "kind".to_string(),
             state,
@@ -3934,7 +4063,7 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
             })
             .unwrap_or_else(|| "-".into());
         let api = vm_api_port(&name);
-        t.row(vec![
+        rows.push(vec![
             name,
             "vm".to_string(),
             state,
@@ -3948,6 +4077,10 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
         ]);
     }
 
+    if json {
+        let rows: Vec<_> = rows.iter().map(|r| cluster_json(r)).collect();
+        return super::output::print_json(&rows);
+    }
     // Everything there is was filtered out: say THAT, not "no clusters".
     // The two claims are different and only one of them is true here.
     if shown == 0 {
@@ -3961,6 +4094,9 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
         return Ok(());
     }
 
+    rows.into_iter().for_each(|r| {
+        t.row(r);
+    });
     t.print();
     for name in &incomplete {
         println!(
@@ -3972,6 +4108,41 @@ pub(crate) fn list(store: &Store, all: bool) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// One row of [`list`] as JSON: what the table prints as a dash is `null`.
+fn cluster_json(row: &[String]) -> serde_json::Value {
+    const KEYS: [&str; 10] = [
+        "name",
+        "mode",
+        "state",
+        "control_planes",
+        "workers",
+        "api_port",
+        "uptime",
+        "last_restart",
+        "cri_socket",
+        "k8s_version",
+    ];
+    let value = |v: &String| match v.parse::<u64>() {
+        Ok(n) => n.into(),
+        Err(_) if v == "-" || v == "—" => serde_json::Value::Null,
+        Err(_) => v.clone().into(),
+    };
+    KEYS.iter()
+        .zip(row)
+        .map(|(k, v)| {
+            (
+                k.to_string(),
+                if *k == "name" {
+                    v.clone().into()
+                } else {
+                    value(v)
+                },
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 /// One VM cluster's nodes: `(started_unix, role, running)` each.
@@ -4299,6 +4470,58 @@ mod tests {
     /// #1334: on `fuse-overlayfs` the directory containerd announces as `imageFs`
     /// has to lead to the one the snapshotter writes to. Runs the script against
     /// a fake node tree, twice, because a second run must change nothing.
+    #[test]
+    fn an_overlay_is_handed_over_with_the_base_it_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |p: &str| tmp.path().join("src").join(p);
+        let put = |p: &str, text: &str| {
+            std::fs::create_dir_all(at(p).parent().unwrap()).unwrap();
+            std::fs::write(at(p), text).unwrap();
+        };
+        put("base/kustomization.yaml", "resources: [c.yaml, ../shared]");
+        put("base/c.yaml", "c");
+        put("base/notes.txt", "not named");
+        put(
+            "shared/kustomization.yml",
+            "resources: [../base]\nnamespace: base",
+        );
+        let overlay = "resources: [../../base, https://h/x.yaml, absent.yaml]\n\
+            patches: [{path: p.yaml}, {patch: '- op: add'}]\n\
+            configMapGenerator: [{name: m, files: [k=m.txt]}]\n";
+        put("overlays/prod/kustomization.yaml", overlay);
+        put("overlays/prod/p.yaml", "p");
+        put("overlays/prod/m.txt", "m");
+        put("other/secret.yaml", "not named");
+        let run = |n: u32, line: &[&str]| {
+            let args: Vec<String> = line.iter().map(|a| a.to_string()).collect();
+            let dir = tmp.path().join(format!(".kubectl-{n}"));
+            super::hand_over_files(&args, &dir).map(|a| a.join(" "))
+        };
+        let prod = at("overlays/prod").display().to_string();
+        assert_eq!(
+            run(1, &["apply", "-k", &prod]).unwrap(),
+            "apply -k /kind/delonix/.kubectl-1/1/overlays/prod"
+        );
+        let copy = tmp.path().join(".kubectl-1/1");
+        for there in [
+            "base/c.yaml",
+            "base/kustomization.yaml",
+            "shared/kustomization.yml",
+            "overlays/prod/p.yaml",
+            "overlays/prod/m.txt",
+        ] {
+            assert!(copy.join(there).is_file(), "{there}");
+        }
+        assert!(!copy.join("base/notes.txt").exists() && !copy.join("other").exists());
+        assert_eq!(
+            run(2, &["kustomize", &prod, "--enable-helm"]).unwrap(),
+            "kustomize /kind/delonix/.kubectl-2/1/overlays/prod --enable-helm"
+        );
+        let remote = ["kustomize", "github.com/o/r?ref=v1"];
+        assert_eq!(run(3, &remote).unwrap(), remote.join(" "));
+        assert!(run(4, &["kustomize", &prod, "-o", "f"]).is_err());
+    }
+
     #[test]
     fn a_kubectl_in_the_node_is_given_the_files_of_this_host() {
         let tmp = tempfile::tempdir().unwrap();

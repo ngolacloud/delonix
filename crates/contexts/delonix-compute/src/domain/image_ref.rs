@@ -82,6 +82,50 @@ impl Declared {
     }
 }
 
+/// What an image's config says about how it was built.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Built {
+    /// When, in seconds since the epoch. `None` when the config has no date.
+    pub created_unix: Option<u64>,
+    /// One entry per build step, oldest first: the command, and whether it
+    /// produced a layer.
+    pub steps: Vec<(String, bool)>,
+}
+
+impl Built {
+    pub fn from_config_blob(bytes: &[u8]) -> Self {
+        let config: serde_json::Value = serde_json::from_slice(bytes).unwrap_or_default();
+        let steps = config["history"].as_array().into_iter().flatten().map(|h| {
+            let by = h["created_by"].as_str().unwrap_or_default();
+            (by.to_string(), h["empty_layer"] != true)
+        });
+        Built {
+            created_unix: config["created"].as_str().and_then(unix_of_rfc3339),
+            steps: steps.collect(),
+        }
+    }
+}
+
+/// Seconds since the epoch of a UTC `2026-12-31T23:59:59…Z`.
+fn unix_of_rfc3339(text: &str) -> Option<u64> {
+    let (date, time) = text.split_once('T')?;
+    let numbers =
+        |s: &str, sep: char| -> Option<Vec<i64>> { s.split(sep).map(|n| n.parse().ok()).collect() };
+    let [y, m, d] = numbers(date, '-')?.try_into().ok()?;
+    let [h, min, s]: [i64; 3] = numbers(time.get(..8)?, ':')?.try_into().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + h * 3600 + min * 60 + s).ok()
+}
+
 /// Whether `reference` follows the OCI grammar for `[host[:port]/]path[:tag][@digest]`.
 /// PURE.
 pub fn check_reference(reference: &str) -> Result<()> {
@@ -210,6 +254,22 @@ mod tests {
             long.as_str(),
         ] {
             assert!(super::check_reference(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_config_says_when_and_how_the_image_was_built() {
+        let blob = br#"{"created":"2026-12-31T23:59:59.5Z","history":[
+            {"created_by":"COPY a b"},{"created_by":"CMD x","empty_layer":true}]}"#;
+        let built = super::Built::from_config_blob(blob);
+        assert_eq!(built.created_unix, Some(1_798_761_599));
+        assert_eq!(
+            built.steps,
+            [("COPY a b".to_string(), true), ("CMD x".into(), false)]
+        );
+        assert_eq!(super::unix_of_rfc3339("1970-01-01T00:00:00Z"), Some(0));
+        for none in ["", "0001-01-01T00:00:00Z", "2026-13-01T00:00:00Z", "x"] {
+            assert_eq!(super::unix_of_rfc3339(none), None, "{none:?}");
         }
     }
 

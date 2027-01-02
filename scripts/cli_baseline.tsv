@@ -46,10 +46,17 @@
 =	compatibility docker
 ~	completion editor
 ~	completion shell
+=	compose build
 =	compose config
 =	compose down
+=	compose exec
 =	compose logs
 =	compose ps
+=	compose pull
+=	compose restart
+=	compose run
+=	compose start
+=	compose stop
 =	compose up
 ~	config get
 ~	config set
