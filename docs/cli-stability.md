@@ -520,6 +520,7 @@ networkDefaults:
 * **`compose`** — native `docker-compose.yml` support. `profiles`, top-level
   `configs`/`secrets` and multi-file (`-f a -f b`) are served; the YAML
   `include:` directive is the remaining refused key (use `-f a -f b`).
+  `compose run` publishes no port and joins the service's first network only.
   `delonix compatibility compose` prints the full key-by-key coverage.
 * **`system`, `dashboard`, `completion`, `init`, `man`, `config`,
   `explain`, `api-resources`, `version`** — utilities/introspection, no

@@ -3219,9 +3219,10 @@ pub(crate) fn cmd_ls_remote(source: &str) -> Result<()> {
     // columns: a listing that hides a tag because one HTTP call failed would be
     // worse than one that admits it does not know.
     let mut t = output::Table::new(&["TAG", "PRODUCT", "DISTRO", "TYPE", "SIZE"]).right_align(4);
-    for tag in tags.iter_mut() {
-        let tag = std::mem::take(tag);
-        match delonix_oci::registry::describe_remote_artifact(&root, source, &tag) {
+    let mut unread = Vec::new();
+    let read = delonix_oci::registry::describe_remote_artifacts(&root, source, &tags);
+    for (tag, artifact) in tags.into_iter().zip(read) {
+        match artifact {
             Ok(a) => {
                 let get = |k: &str| {
                     a.annotations
@@ -3251,13 +3252,34 @@ pub(crate) fn cmd_ls_remote(source: &str) -> Result<()> {
                     fmt_size(a.size),
                 ]);
             }
-            Err(_) => t.row(vec![tag, "-".into(), "-".into(), "-".into(), "-".into()]),
+            Err(e) => {
+                t.row(vec![
+                    tag.clone(),
+                    "-".into(),
+                    "-".into(),
+                    "-".into(),
+                    "-".into(),
+                ]);
+                unread.push((tag, e.to_string()));
+            }
         }
     }
     // PRODUCT says nothing in a repository of bases or golden nodes.
     let t = t.drop_uninformative();
     t.print();
+    warn_unread(&unread);
     Ok(())
+}
+
+/// Says why rows of a remote listing hold only dashes, each reason once.
+pub(crate) fn warn_unread(unread: &[(String, String)]) {
+    let mut by_reason: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    for (tag, reason) in unread {
+        by_reason.entry(reason).or_default().push(tag);
+    }
+    for (reason, tags) in by_reason {
+        eprintln!("{}: {reason}", tags.join(", "));
+    }
 }
 
 /// Kernel baked into a disk image this engine did NOT build, read without

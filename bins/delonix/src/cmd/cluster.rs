@@ -1312,6 +1312,9 @@ pub enum ClusterCmd {
         /// Also show clusters whose every node is stopped.
         #[arg(short = 'A', long)]
         all: bool,
+        /// Output format: `table` (default) or `json`.
+        #[arg(short = 'o', long = "output", value_enum, default_value_t)]
+        output: super::output::OutputFormat,
     },
     /// Stop every node of a kind-mode cluster at once — no rebuild, no state lost.
     ///
@@ -1981,7 +1984,7 @@ pub fn run(action: ClusterCmd) -> Result<()> {
         | ClusterCmd::Destroy { .. } => {
             unreachable!("tratados acima")
         }
-        ClusterCmd::Ls { all } => cmd_ls(all),
+        ClusterCmd::Ls { all, output } => cmd_ls(all, output),
         ClusterCmd::Kube { action } => super::kube::run(action),
         ClusterCmd::Apply { file, cri_bin } => {
             let path = manifest::resolve_path(file)?;
@@ -2249,9 +2252,10 @@ fn cmd_kubeconfig(name: Option<String>) -> Result<()> {
 /// The two verbs pass different `all`, on purpose: `get` is the kubectl-shaped
 /// verb and `kubectl get` lists a resource whatever state it is in, while `ls`
 /// is the docker-shaped one and `docker ps` lists what is up.
-pub(crate) fn cmd_ls(all: bool) -> Result<()> {
+pub(crate) fn cmd_ls(all: bool, output: super::output::OutputFormat) -> Result<()> {
+    let output = super::config::resolve_output(&super::util::state_root(), output);
     let (_, store) = super::util::open_stores()?;
-    super::kindmode::list(&store, all)
+    super::kindmode::list(&store, all, output)
 }
 
 /// `cluster delete`'s old body — now also the target of the generic `delete clusters`.

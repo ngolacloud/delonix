@@ -3694,6 +3694,36 @@ pub fn describe_remote_artifact(
     })
 }
 
+/// [`describe_remote_artifact`] for every tag, in the order given, a few at a
+/// time: a listing read one after the other took over a second per tag (#1805).
+pub fn describe_remote_artifacts(
+    root: &std::path::Path,
+    source: &str,
+    tags: &[String],
+) -> Vec<Result<RemoteArtifact>> {
+    const AT_ONCE: usize = 8;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let read = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(tag) = tags.get(i) else { return done };
+            done.push((i, describe_remote_artifact(root, source, tag)));
+        }
+    };
+    let mut all: Vec<_> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..AT_ONCE.min(tags.len()))
+            .map(|_| s.spawn(read))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    all.sort_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, r)| r).collect()
+}
+
 /// The artifact type of a layered VM image (ADR-0126). The bin publishes
 /// under this one name, so a describe and a push cannot disagree on it.
 pub const VM_IMAGE_V2_ARTIFACT_TYPE: &str = "application/vnd.delonix.vmimage.v2";

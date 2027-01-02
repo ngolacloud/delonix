@@ -17,7 +17,7 @@
 //! how you ask this» are different answers, and a caller deserves to know which.
 
 use super::kinds::{self, KindFacts};
-use super::output::OutputFormat;
+use super::output::{self, OutputFormat};
 use super::resource::resolve_kind;
 use delonix_model::{Error, Result};
 
@@ -26,6 +26,8 @@ use delonix_model::{Error, Result};
 /// `get` and read the error text: it did real store I/O to answer a question
 /// about a table, and would have passed or failed on the state of the machine.
 pub(crate) const GET_ROUTES: &[&str] = &[
+    kinds::NETWORK_ACCESS_RULE,
+    kinds::NODE,
     kinds::RUNTIME_POLICY,
     kinds::POD,
     kinds::NETWORK,
@@ -52,20 +54,10 @@ pub(crate) const GET_ROUTES: &[&str] = &[
     kinds::PIPELINE,
     kinds::OBJECT_STORAGE,
 ];
-
-/// Kinds whose listing has no `-o json` today. Listed rather than discovered,
-/// because the alternative is accepting `-o json` and printing a table — the
-/// silently-ignored flag this engine refuses everywhere else.
-///
-/// A list of refusals rots in BOTH directions, and this one had rotted the
-/// expensive way: `Gateway` and `HTTPRoute` sat here long after
-/// [`super::tunnel::cmd_ls`] and [`super::httproute::cmd_ls`] grew full JSON
-/// arms, so `get gateways -o json` and `get httproutes -o json` were refused
-/// by a list rather than by the code — a capability that works, turned off by
-/// a stale constant. Only `KubernetesCluster` is genuinely table-only: it
-/// routes to [`super::kindmode::list`], which takes no format argument at all.
-const NO_JSON_YET: &[&str] = &[kinds::CLUSTER];
 pub(crate) const DESCRIBE_ROUTES: &[&str] = &[
+    kinds::HTTP_ROUTE,
+    kinds::NETWORK_ACCESS_RULE,
+    kinds::NODE,
     kinds::RUNTIME_POLICY,
     kinds::POD,
     kinds::NETWORK,
@@ -92,6 +84,9 @@ pub(crate) const DESCRIBE_ROUTES: &[&str] = &[
     kinds::OBJECT_STORAGE,
 ];
 pub(crate) const DELETE_ROUTES: &[&str] = &[
+    kinds::HTTP_ROUTE,
+    kinds::NETWORK_ACCESS_RULE,
+    kinds::NODE,
     kinds::POD,
     kinds::NETWORK,
     kinds::VOLUME,
@@ -168,7 +163,6 @@ pub(crate) fn fallback_command(kind: &str, verb: Verb) -> &'static str {
             k if k == kinds::IMAGE => "image ls",
             k if k == kinds::APP => "image ls",
             k if k == kinds::FIREWALL_POLICY => "net ingress ls",
-            k if k == kinds::NETWORK_ACCESS_RULE => "net ingress ls",
             k if k == kinds::DEPENDENCY => "net ingress ls",
             k if k == kinds::STACK => "stack ls",
             k if k == kinds::WORKLOAD => "workload ls",
@@ -191,7 +185,6 @@ pub(crate) fn fallback_command(kind: &str, verb: Verb) -> &'static str {
             // A rule has no detail view of its own — it lives inside the
             // target's own fw.rules table, which this listing already prints.
             k if k == kinds::FIREWALL_POLICY => "net ingress ls",
-            k if k == kinds::NETWORK_ACCESS_RULE => "net ingress ls",
             k if k == kinds::DEPENDENCY => "net ingress ls",
             k if k == kinds::NETWORK_ROUTE => "network route",
             // `vm describe`, `pod describe`, `cluster describe` and `net
@@ -213,9 +206,7 @@ pub(crate) fn fallback_command(kind: &str, verb: Verb) -> &'static str {
             k if k == kinds::IMAGE => "image remove",
             k if k == kinds::WORKLOAD => "workload rm",
             k if k == kinds::FIREWALL_POLICY => "net ingress rm",
-            k if k == kinds::NETWORK_ACCESS_RULE => "net ingress rm",
             k if k == kinds::DEPENDENCY => "net ingress rm",
-            k if k == kinds::HTTP_ROUTE => "net httproute rm",
             k if k == kinds::INGRESS => "net httproute rm",
             // `vm`, `pod`, `cluster` and `stack` have no `rm` leaf: `vm prune`
             // and `stack destroy` are different questions, not short spellings.
@@ -331,7 +322,7 @@ pub(crate) fn get(
         if output != OutputFormat::Table {
             return match f.kind {
                 k if k == kinds::VM => super::vm::cmd_get_json(&super::util::state_root(), names),
-                _ => Err(named_json_refusal(f)),
+                _ => output::only_named(names, || get(kind, &[], output, None)),
             };
         }
         return describe(kind, names);
@@ -349,19 +340,6 @@ pub(crate) fn get(
             f.plural
         )));
     }
-    // A format accepted and ignored is worse than one refused: whoever asks for
-    // `-o json` in a pipeline gets a table and only finds out downstream.
-    if output != OutputFormat::Table && NO_JSON_YET.contains(&f.kind) {
-        // No signpost here on purpose: `get` IS this Kind's listing, so there
-        // is no other command to point at. The old sentence pointed at one
-        // anyway — `cluster ls`, which exits 2 — and blamed the format on a
-        // group that does not have the leaf.
-        return Err(Error::Invalid(format!(
-            "`get {}` has no JSON yet — that listing is table-only, and answering a \
-             table to `-o json` would break whatever reads it",
-            f.plural
-        )));
-    }
     if !GET_ROUTES.contains(&f.kind) {
         return Err(not_wired_yet("get", f.plural, f.kind, Verb::Get));
     }
@@ -370,6 +348,7 @@ pub(crate) fn get(
         k if k == kinds::POD => super::pod::ls(output, namespace.as_deref()),
         k if k == kinds::NETWORK => super::network::run(super::network::NetworkCmd::Ls { output }),
         k if k == kinds::VOLUME => super::volume::run(super::volume::VolumeCmd::Ls {
+            quiet: false,
             output,
             namespace,
             all_namespaces: false,
@@ -397,13 +376,16 @@ pub(crate) fn get(
                 output,
             }))
         }
-        k if k == kinds::CLUSTER => super::cluster::cmd_ls(true),
+        k if k == kinds::CLUSTER => super::cluster::cmd_ls(true, output),
         k if k == kinds::GATEWAY => super::tunnel::cmd_ls(output),
         k if k == kinds::HTTP_ROUTE => super::httproute::cmd_ls(output),
         // The route group's own listing, which already shows both the record and
         // the live map. A route has no name someone chose — the PAIR is its
         // identity — so there is nothing else `get` could key on.
         k if k == kinds::NETWORK_ROUTE => super::netroute::cmd_ls(output),
+        k if k == kinds::NETWORK_ACCESS_RULE || k == kinds::NODE => {
+            super::applied::cmd_ls(f.kind, output)
+        }
         k if k == kinds::SERVICE => super::service::cmd_ls(output),
         k if k == kinds::GITOPS_SOURCE => super::gitops::cmd_ls(output, namespace.as_deref()),
         k if k == kinds::IPPOOL => super::ippool::cmd_ls(output),
@@ -505,6 +487,7 @@ pub(crate) fn describe(kind: &str, names: &[String]) -> Result<()> {
         k if k == kinds::COMPUTE_PLACEMENT => super::compute_placement::cmd_describe(&n),
         k if k == kinds::PIPELINE => super::pipeline::cmd_describe(&n),
         k if k == kinds::NETWORK_ROUTE => super::netroute::cmd_describe(&n),
+        k if super::applied::KINDS.contains(&k) => super::applied::cmd_describe(k, &n),
         k if k == kinds::SERVICE => super::service::cmd_describe(&n),
         k if k == kinds::GITOPS_SOURCE => super::gitops::cmd_describe(&n),
         k if k == kinds::IPPOOL => super::ippool::cmd_describe(&n),
@@ -548,6 +531,7 @@ pub(crate) fn delete(kind: &str, names: &[String], force: bool) -> Result<()> {
     }
     refuse_missing(f.kind, names)?;
     match f.kind {
+        k if super::applied::KINDS.contains(&k) => super::applied::cmd_rm(k, names),
         k if k == kinds::POD => {
             for n in names {
                 super::pod::remove_pod(n, force)?;
@@ -565,7 +549,7 @@ pub(crate) fn delete(kind: &str, names: &[String], force: bool) -> Result<()> {
         k if k == kinds::VOLUME => {
             for n in names {
                 super::volume::run(super::volume::VolumeCmd::Rm {
-                    name: n.clone(),
+                    names: vec![n.clone()],
                     force,
                     destroy_remote: false,
                     purge_data: false,
@@ -583,7 +567,9 @@ pub(crate) fn delete(kind: &str, names: &[String], force: bool) -> Result<()> {
         }
         k if k == kinds::SECRET => {
             for n in names {
-                super::secret::run(super::secret::SecretCmd::Rm { name: n.clone() })?;
+                super::secret::run(super::secret::SecretCmd::Rm {
+                    names: vec![n.clone()],
+                })?;
             }
             Ok(())
         }
@@ -608,7 +594,7 @@ pub(crate) fn delete(kind: &str, names: &[String], force: bool) -> Result<()> {
         k if k == kinds::IMAGE => {
             for n in names {
                 super::image::run(super::image::ImageCmd::Remove(super::image::RemoveArgs {
-                    image: n.clone(),
+                    images: vec![n.clone()],
                     force,
                 }))?;
             }
@@ -755,22 +741,6 @@ fn refuse_missing(kind: &str, names: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The refusal for `get <kind> <name> -o json` on a Kind with no JSON for one
-/// resource: the list has it (when `get` routes the Kind and it is not
-/// table-only), so that is where it points.
-fn named_json_refusal(f: &KindFacts) -> Error {
-    let list = if GET_ROUTES.contains(&f.kind) && !NO_JSON_YET.contains(&f.kind) {
-        format!(" — `get {} -o json` lists them all", f.plural)
-    } else {
-        String::new()
-    };
-    Error::Invalid(format!(
-        "`get {} <name> -o json` has no JSON for one resource yet{list}; \
-         `describe {} <name>` is the detail view",
-        f.plural, f.plural
-    ))
-}
-
 fn refuse_if_unreachable(f: &'static KindFacts) -> Result<()> {
     let why = no_verb_reason(f.kind);
     if why.is_empty() {
@@ -807,9 +777,7 @@ mod tests {
     ///
     /// | Kind | what it answers today | what is missing |
     /// |---|---|---|
-    /// | `NetworkAccessRule` | nothing under its own name; the three alternative tables already send a reader to `net ingress ls`/`rm` | a route into that listing, or a reason saying the rule lives inside the target's own `fw.rules` |
-    /// | `Node` | nothing under `node …` (`node-api`, `node-ca`, `node-enroll` are other surfaces) | both |
-    const UNWIRED: &[&str] = &[kinds::NETWORK_ACCESS_RULE, kinds::NODE];
+    const UNWIRED: &[&str] = &[];
 
     /// Every Kind either answers the generic verbs, or writes down what stops
     /// it, or is named in `UNWIRED`. Without this a Kind added later answers
@@ -838,8 +806,6 @@ mod tests {
         // And it must not ALSO claim it cannot: that pair is what the sibling
         // test refuses, and it is how a half-done wiring would look.
         assert_eq!(no_verb_reason(kinds::OBJECT_STORAGE), "");
-        // Its listing has `-o json`, so it may not sit in the refusal list.
-        assert!(!NO_JSON_YET.contains(&kinds::OBJECT_STORAGE));
     }
 
     /// An Application and a Job are SUGAR: `manifest render` turns an
@@ -862,13 +828,6 @@ mod tests {
                 "{kind} is sugar and must not route a listing that would always be empty"
             );
         }
-    }
-
-    /// The debt list is two Kinds, and each is there for a reason a reader can
-    /// check. A test that only counted would pass on the wrong two.
-    #[test]
-    fn the_debt_list_is_the_two_kinds_it_says_it_is() {
-        assert_eq!(UNWIRED, &[kinds::NETWORK_ACCESS_RULE, kinds::NODE]);
     }
 
     #[test]
@@ -906,40 +865,6 @@ decided that for — route them, give them a reason, or add them to the list: \
                 !(blocked && GET_ROUTES.contains(&f.kind)),
                 "{} both routes and declares itself blocked",
                 f.kind
-            );
-        }
-    }
-
-    /// `get <kind> <name> -o json` printed `describe`'s table with rc 0 for
-    /// every Kind (measured on `get vm <name> -o json`). A Kind without JSON for
-    /// one resource now refuses — before any I/O, so this needs no state root.
-    #[test]
-    fn a_named_get_never_answers_json_with_a_table() {
-        for kind in ["pods", "networks", "volumes", "images", "clusters"] {
-            let e = get(kind, &["x".into()], OutputFormat::Json, None)
-                .unwrap_err()
-                .to_string();
-            assert!(e.contains("<name> -o json"), "{kind}: {e}");
-        }
-        // The pointer to the list is only there when the list has JSON.
-        let e = get("pods", &["x".into()], OutputFormat::Json, None)
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("`get pods -o json`"), "{e}");
-        let e = get("clusters", &["x".into()], OutputFormat::Json, None)
-            .unwrap_err()
-            .to_string();
-        assert!(!e.contains("-o json` lists"), "{e}");
-    }
-
-    /// A Kind listed as table-only has to be a Kind `get` actually routes —
-    /// otherwise the refusal never fires and the list is decoration.
-    #[test]
-    fn table_only_kinds_are_kinds_get_routes() {
-        for k in NO_JSON_YET {
-            assert!(
-                GET_ROUTES.contains(k),
-                "{k} is in NO_JSON_YET without being in GET_ROUTES"
             );
         }
     }

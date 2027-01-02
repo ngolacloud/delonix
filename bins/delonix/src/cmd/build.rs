@@ -80,18 +80,19 @@ use layers::Layers;
 
 #[derive(Args)]
 pub struct BuildArgs {
-    /// Build context (default: `.`) — root for `COPY`.
+    /// Build context (default: `.`) — root for `COPY`. `-` reads the Dockerfile from stdin.
     #[arg(value_hint = clap::ValueHint::DirPath, default_value = ".")]
     context: PathBuf,
-    /// Path of the Dockerfile (default: `<context>/Dockerfile`).
+    /// Path of the Dockerfile (default: `<context>/Dockerfile`). `-` reads it from stdin.
     #[arg(value_hint = clap::ValueHint::FilePath, short = 'f', long = "file")]
     file: Option<PathBuf>,
-    /// Tag of the resulting image (`repo:tag`).
+    /// Tag of the resulting image (`repo:tag`), repeatable. Without one the image
+    /// has only its id.
     #[arg(short = 't', long = "tag")]
-    tag: String,
+    tag: Vec<String>,
     /// Build-time variable (`KEY=VALUE`), repeatable — only takes effect for a
     /// name the Dockerfile actually declares with `ARG KEY[=default]` (an
-    /// override with no matching `ARG` is silently ignored, same as Docker).
+    /// override with no matching `ARG` is reported and ignored, same as Docker).
     #[arg(long = "build-arg")]
     build_arg: Vec<String>,
     /// Bypasses the layer cache entirely (neither reads nor writes it) — same
@@ -255,17 +256,37 @@ pub(crate) fn default_build_file(context: &Path) -> PathBuf {
 }
 
 pub fn run(args: BuildArgs) -> Result<()> {
-    let file = args
-        .file
-        .clone()
-        .unwrap_or_else(|| default_build_file(&args.context));
+    for tag in &args.tag {
+        delonix_oci::image::check_reference(tag)?;
+    }
+    let dash = Path::new("-");
+    let from_stdin = args.context == dash || args.file.as_deref() == Some(dash);
+    // Held to the end: an empty context, and the Dockerfile that came on stdin.
+    let tmp = tempfile::tempdir()?;
+    let context = if args.context == dash {
+        tmp.path().join("context")
+    } else {
+        args.context.clone()
+    };
+    let file = if from_stdin {
+        let text = std::io::read_to_string(std::io::stdin())?;
+        std::fs::create_dir_all(tmp.path().join("context"))?;
+        let path = tmp.path().join("Dockerfile");
+        std::fs::write(&path, text)?;
+        path
+    } else {
+        args.file
+            .clone()
+            .unwrap_or_else(|| default_build_file(&context))
+    };
+    let tag = args.tag.first().map_or("", String::as_str);
     let build_args = parse_build_args(&args.build_arg);
     let secrets = parse_build_secrets(&args.secret)?;
     let platform = args.platform.as_deref().map(parse_platform).transpose()?;
     let img = build_from_spec(
-        &args.context,
+        &context,
         &file,
-        &args.tag,
+        tag,
         &build_args,
         !args.no_cache,
         &secrets,
@@ -273,6 +294,12 @@ pub fn run(args: BuildArgs) -> Result<()> {
         args.target.as_deref(),
         BuildNet::parse(&args.network),
     )?;
+    if args.tag.len() > 1 {
+        let (images, _) = open_stores()?;
+        for more in &args.tag[1..] {
+            images.tag(&img.id, more)?;
+        }
+    }
     if let Some(mode_raw) = &args.provenance {
         let mode = match mode_raw.as_str() {
             "min" => delonix_scanner::ProvenanceMode::Min,
@@ -284,14 +311,7 @@ pub fn run(args: BuildArgs) -> Result<()> {
                 )))
             }
         };
-        write_provenance(
-            mode,
-            &img,
-            &file,
-            &args.tag,
-            platform.as_deref(),
-            &build_args,
-        )?;
+        write_provenance(mode, &img, &file, tag, platform.as_deref(), &build_args)?;
     }
     println!("{}", img.short_id());
     Ok(())
@@ -1818,7 +1838,9 @@ pub fn build_from_spec(
     target: Option<&str>,
     net: BuildNet,
 ) -> Result<Image> {
-    delonix_oci::image::check_reference(tag)?;
+    if !tag.is_empty() {
+        delonix_oci::image::check_reference(tag)?;
+    }
     let (images, store) = open_stores()?;
     let text = std::fs::read_to_string(dockerfile_path).map_err(|e| {
         Error::Invalid(format!(

@@ -168,14 +168,23 @@ pub(crate) fn pull_pinned_with_layer_progress(
 /// [`pull_with_layer_progress`] so the distroless fallback can make a second,
 /// clean attempt against the conventional base without re-entering the fallback
 /// logic (the fallback target is never itself distroless).
+/// Set by `pull --quiet`: no progress, only the id on stdout.
+pub(crate) static QUIET_PULL: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn pull_once(
     images: &ImageStore,
     reference: &str,
     creds: Option<(String, String)>,
     platform: Option<&str>,
 ) -> Result<Pulled> {
+    let quiet = QUIET_PULL.load(std::sync::atomic::Ordering::Relaxed);
     let renderer = super::output::PullRenderer::new();
-    let on_event = |ev: delonix_oci::registry::PullEvent<'_>| renderer.handle(ev);
+    let on_event = |ev: delonix_oci::registry::PullEvent<'_>| {
+        if !quiet {
+            renderer.handle(ev)
+        }
+    };
     let pulled = delonix_oci::registry::pull_image_with_events(
         images,
         reference,

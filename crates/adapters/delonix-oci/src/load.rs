@@ -89,8 +89,15 @@ fn resolve_blob(reference: &str, extracted: &HashMap<String, String>) -> Result<
 /// BOTH formats: the OCI image layout (`blobs/sha256/...`) and the classic
 /// daemon `docker save` (`<id>/layer.tar` + `<cfg>.json` at the top level).
 pub fn load_docker_archive(store: &ImageStore, tar_path: &Path) -> Result<Image> {
-    let file = std::fs::File::open(tar_path)?;
-    let mut archive = tar::Archive::new(file);
+    let all = load_docker_archives(store, std::fs::File::open(tar_path)?)?;
+    all.into_iter()
+        .next()
+        .ok_or_else(|| Error::Archive("empty manifest.json".into()))
+}
+
+/// [`load_docker_archive`] for every image of the archive, read from any source.
+pub fn load_docker_archives<R: Read>(store: &ImageStore, source: R) -> Result<Vec<Image>> {
+    let mut archive = tar::Archive::new(source);
     let mut manifest_bytes: Option<Vec<u8>> = None;
     // Archive path (as `manifest.json` names it) → the content digest we hashed
     // it to. Populated for every blob of EITHER format, so the classic
@@ -130,16 +137,26 @@ pub fn load_docker_archive(store: &ImageStore, tar_path: &Path) -> Result<Image>
     let manifest_bytes = manifest_bytes
         .ok_or_else(|| Error::Archive("manifest.json missing from the archive".into()))?;
     let manifests: Vec<DockerManifest> = serde_json::from_slice(&manifest_bytes)?;
-    let manifest = manifests
-        .into_iter()
-        .next()
-        .ok_or_else(|| Error::Archive("empty manifest.json".into()))?;
+    if manifests.is_empty() {
+        return Err(Error::Archive("empty manifest.json".into()));
+    }
+    manifests
+        .iter()
+        .map(|m| record_image(store, m, &extracted))
+        .collect()
+}
 
-    let config_digest = resolve_blob(&manifest.config, &extracted)?;
+/// Records the image one entry of `manifest.json` describes.
+fn record_image(
+    store: &ImageStore,
+    manifest: &DockerManifest,
+    extracted: &HashMap<String, String>,
+) -> Result<Image> {
+    let config_digest = resolve_blob(&manifest.config, extracted)?;
     let layers: Vec<String> = manifest
         .layers
         .iter()
-        .map(|l| resolve_blob(l, &extracted))
+        .map(|l| resolve_blob(l, extracted))
         .collect::<Result<_>>()?;
 
     // O6: every blob the manifest names must have actually reached the CAS. A

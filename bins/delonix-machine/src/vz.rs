@@ -407,8 +407,13 @@ fn cmd_start(name: &str, install_engine: bool) -> Result<i32> {
         // The seed has done its one job. Dropping it means the next boot cannot
         // re-run the one-time provisioning.
         let _ = std::fs::remove_file(paths.seed());
+        // Without a name, `delonix …` goes to the default machine.
+        let to = match name {
+            n if n == crate::machine::DEFAULT_NAME => String::new(),
+            n => format!("machine exec --name {n} "),
+        };
         eprintln!(
-            "\nmachine {name:?} is ready. Try:  delonix container run --rm alpine echo hello"
+            "\nmachine {name:?} is ready. Try:  delonix {to}container run --rm alpine echo hello"
         );
     }
     Ok(0)

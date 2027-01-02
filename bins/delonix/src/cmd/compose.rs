@@ -121,6 +121,9 @@ pub(crate) const COMPOSE_SERVICE_LABEL: &str = "delonix.io/compose-service";
 /// compose types and helpers this file keeps private.
 #[path = "compose_lower.rs"]
 mod lower;
+/// `stop`, `start`, `restart`, `exec`, `run`, `build` and `pull` (#1803).
+#[path = "compose_verbs.rs"]
+mod verbs;
 pub(crate) use lower::{lower_stack_compose, LOWERED_PROJECT, LOWERED_SERVICE};
 /// ADR-0127 D2's gate: `compose up` and the lowered Stack run the same
 /// containers, field by field, over every template.
@@ -476,6 +479,8 @@ pub enum ComposeCmd {
     /// (gated on the declared condition). A container whose definition, `env_file`
     /// or image changed since `up` created it is recreated (named volumes stay).
     Up {
+        /// Only these services, and the ones they depend on (default: all).
+        services: Vec<String>,
         /// Repeatable — `-f a.yml -f b.yml` merges left-to-right (see the
         /// module doc-comment, "Multi-file compose"). No `-f` at all falls
         /// back to the usual single-file search.
@@ -533,6 +538,8 @@ pub enum ComposeCmd {
         #[arg(long)]
         follow: bool,
     },
+    #[command(flatten)]
+    More(verbs::ComposeVerb),
     /// Validates and prints the resolved project, without creating anything
     /// (`docker compose config` equivalent).
     Config {
@@ -549,13 +556,15 @@ pub enum ComposeCmd {
 
 pub fn run(cmd: ComposeCmd) -> Result<()> {
     match cmd {
+        ComposeCmd::More(verb) => verbs::run(verb),
         ComposeCmd::Up {
+            services,
             file,
             project,
             dry_run,
             detach: _,
             profile,
-        } => cmd_up(file, project, dry_run, profile),
+        } => cmd_up(file, project, dry_run, profile, &services),
         ComposeCmd::Down {
             file,
             project,
@@ -1795,6 +1804,15 @@ fn resolve_network_names(project: &str, compose: &ComposeFile) -> BTreeMap<Strin
     map
 }
 
+/// Whether one of `services` is on the project's default network: it names no
+/// network of its own, or names that one. Nobody on it, no network (#1803).
+fn uses_default(compose: &ComposeFile, services: &[String]) -> bool {
+    services.iter().any(|name| {
+        let keys = compose.services[name].networks.keys();
+        keys.is_empty() || keys.iter().any(|k| k == "default")
+    })
+}
+
 fn resolve_volume_names(project: &str, compose: &ComposeFile) -> BTreeMap<String, String> {
     compose
         .volumes
@@ -2534,7 +2552,9 @@ fn translate_with(
         network_docs.push(simple_doc(k::NETWORK, &network_names[key]));
     }
     let default_real = network_names["default"].clone();
-    if !network_docs.iter().any(|d| d.metadata.name == default_real) {
+    if uses_default(compose, &order)
+        && !network_docs.iter().any(|d| d.metadata.name == default_real)
+    {
         network_docs.push(simple_doc(k::NETWORK, &default_real));
     }
 
@@ -3907,10 +3927,22 @@ fn cmd_up(
     project: Option<String>,
     dry_run: bool,
     profile: Vec<String>,
+    services: &[String],
 ) -> Result<()> {
     let (compose, default_project, base_dir, _path) = load_compose(file)?;
     let project = project.unwrap_or(default_project);
-    let translated = translate(&compose, &project, &base_dir, &profile)?;
+    let compose = verbs::select(compose, services)?;
+    up_project(&compose, &project, &base_dir, dry_run, &profile)
+}
+
+fn up_project(
+    compose: &ComposeFile,
+    project: &str,
+    base_dir: &Path,
+    dry_run: bool,
+    profile: &[String],
+) -> Result<()> {
+    let translated = translate(compose, project, base_dir, profile)?;
 
     // `up` is the one command that delivers secret/config bytes, so it is the
     // one that reads them — `config` renders the project without this step.
@@ -3949,7 +3981,7 @@ fn cmd_up(
     super::image::apply(&translated.image_docs)?;
     super::network::apply(&translated.network_docs)?;
     super::volume::apply(&translated.volume_docs)?;
-    super::secret::apply(&secret_docs, &base_dir)?;
+    super::secret::apply(&secret_docs, base_dir)?;
 
     let (images, store) = open_stores()?;
     for name in &translated.order {
@@ -3981,7 +4013,10 @@ fn cmd_up(
             let (mut started, mut stale) = (false, None);
             if let Some(mut c) = store.list()?.into_iter().find(|c| c.name == final_name) {
                 delonix_linux::reconcile_status(&mut c);
-                let ours = c.labels.get(COMPOSE_PROJECT_LABEL) == Some(&project);
+                let ours = c
+                    .labels
+                    .get(COMPOSE_PROJECT_LABEL)
+                    .is_some_and(|p| p == project);
                 match recreate::existing(&c.status, &c.labels, ours, &hash, image.as_deref()) {
                     recreate::Existing::Keep => {}
                     recreate::Existing::Start => {
@@ -4025,16 +4060,7 @@ fn cmd_up(
                         .cloned()
                         .unwrap_or_default(),
                 );
-                let others: Vec<(String, Container)> = translated
-                    .containers
-                    .iter()
-                    .filter(|(svc, _)| *svc != name)
-                    .filter_map(|(svc, inst)| {
-                        let first = &inst.first()?.1;
-                        let rec = records.iter().find(|c| &c.name == first)?;
-                        Some((svc.clone(), rec.clone()))
-                    })
-                    .collect();
+                let others = siblings(&records, project, name);
                 // The user's own `extra_hosts:` first: in `/etc/hosts` the first
                 // line that names a host wins, and a declared address is the
                 // author's decision.
@@ -4087,6 +4113,30 @@ fn cmd_up(
         }
     }
     Ok(())
+}
+
+/// The other services of the project that have a container, by service name.
+fn siblings(records: &[Container], project: &str, service: &str) -> Vec<(String, Container)> {
+    let mut first: BTreeMap<String, Container> = BTreeMap::new();
+    for c in records.iter().filter(|c| is_member(c, project)) {
+        let Some(svc) = c.labels.get(COMPOSE_SERVICE_LABEL) else {
+            continue;
+        };
+        // The first replica has the shortest name.
+        let shorter = first.get(svc).is_none_or(|f| c.name.len() < f.name.len());
+        if svc != service && shorter {
+            first.insert(svc.clone(), c.clone());
+        }
+    }
+    first.into_iter().collect()
+}
+
+/// A container of one of the project's services — not a `compose run`.
+fn is_member(c: &Container, project: &str) -> bool {
+    c.labels
+        .get(COMPOSE_PROJECT_LABEL)
+        .is_some_and(|p| p == project)
+        && !c.labels.contains_key(verbs::ONEOFF_LABEL)
 }
 
 fn cmd_down(file: Vec<PathBuf>, project: Option<String>, remove_volumes: bool) -> Result<()> {
@@ -4206,12 +4256,7 @@ fn cmd_ps(file: Vec<PathBuf>, project: Option<String>) -> Result<()> {
     let members: Vec<Container> = store
         .list()?
         .into_iter()
-        .filter(|c| {
-            c.labels
-                .get(COMPOSE_PROJECT_LABEL)
-                .map(|v| v == &project)
-                .unwrap_or(false)
-        })
+        .filter(|c| is_member(c, &project))
         .collect();
     let mut t = output::Table::new(&["SERVICE", "NAME", "IMAGE", "STATUS"]);
     for c in &members {
@@ -4243,12 +4288,7 @@ fn cmd_logs(
     let members: Vec<Container> = store
         .list()?
         .into_iter()
-        .filter(|c| {
-            c.labels
-                .get(COMPOSE_PROJECT_LABEL)
-                .map(|v| v == &project)
-                .unwrap_or(false)
-        })
+        .filter(|c| is_member(c, &project))
         .filter(|c| {
             service
                 .as_deref()

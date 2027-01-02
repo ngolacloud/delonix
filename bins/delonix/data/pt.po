@@ -5361,8 +5361,8 @@ msgstr "Volta a VM a um snapshot com nome."
 msgid "List the VM's snapshots."
 msgstr "Lista os snapshots da VM."
 
-msgid "Native `docker-compose.yml` support (up/down/ps/logs/config)."
-msgstr "Suporte NATIVO a `docker-compose.yml` (up/down/ps/logs/config)."
+msgid "Native `docker-compose.yml` support."
+msgstr "Suporte NATIVO a `docker-compose.yml`."
 
 msgid "Creates/starts every service — build, then network, then volume, then containers in `depends_on` order (gated on the declared condition)."
 msgstr "Cria/arranca todos os serviços — build, depois rede, depois volume, depois os containers pela ordem do `depends_on` (à espera da condição declarada)."
@@ -6332,8 +6332,8 @@ msgstr "Opções de montagem adicionais (driver `nfs`)"
 msgid "Auto-provision N more VMs as a DEDICATED etcd cluster (delonix generates its own CA + certs and bootstraps it) instead of the default `stacked` etcd (co-located with the control-planes). Use an ODD number for a well-defined quorum (3, 5, ...) — 1 is allowed for dev/test but has no HA (a single point of failure). Omit for today's default behavior"
 msgstr "Provisiona automaticamente mais N VMs como cluster etcd DEDICADO (o delonix gera a sua própria CA + certificados e faz-lhe o bootstrap) em vez do etcd `stacked` por omissão (co-localizado com os control-planes). Usa um número ÍMPAR para um quórum bem definido (3, 5, ...) — 1 é aceite para dev/teste mas não tem HA (ponto único de falha). Omite-o para o comportamento por omissão de hoje"
 
-msgid "Build-time variable (`KEY=VALUE`), repeatable — only takes effect for a name the Dockerfile actually declares with `ARG KEY[=default]` (an override with no matching `ARG` is silently ignored, same as Docker)"
-msgstr "Variável de build (`CHAVE=VALOR`), repetível — só tem efeito para um nome que o Dockerfile declare mesmo com `ARG CHAVE[=default]` (um override sem `ARG` correspondente é ignorado em silêncio, tal como no Docker)"
+msgid "Build-time variable (`KEY=VALUE`), repeatable — only takes effect for a name the Dockerfile actually declares with `ARG KEY[=default]` (an override with no matching `ARG` is reported and ignored, same as Docker)"
+msgstr "Variável de build (`CHAVE=VALOR`), repetível — só tem efeito para um nome que o Dockerfile declare mesmo com `ARG CHAVE[=default]` (um override sem `ARG` correspondente é assinalado e ignorado, tal como no Docker)"
 
 msgid "Bypasses the layer cache entirely (neither reads nor writes it) — same as Docker's `--no-cache`"
 msgstr "Ignora por completo a cache de layers (não a lê nem escreve) — o mesmo que o `--no-cache` do Docker"
@@ -23769,3 +23769,183 @@ msgstr "oci-runtime: '{id}' não é um id de contentor — só letras, dígitos,
 
 msgid "oci-runtime: a container with id '{id}' already exists"
 msgstr "oci-runtime: já existe um contentor com o id '{id}'"
+
+msgid "`kubectl kustomize --output` would write inside the node — use `kustomize DIR > FILE`"
+msgstr "O `kubectl kustomize --output` escreveria dentro do nó — usa `kustomize DIR > FICHEIRO`"
+
+msgid "Destination file. Without it the archive goes to stdout, for a pipe or a redirect."
+msgstr "Ficheiro de destino. Sem ele o arquivo vai para o stdout, para um pipe ou um redirecionamento."
+
+msgid "Archive to read (`.tar`; a `.tar.gz` must be gunzipped first). Without it, stdin."
+msgstr "Arquivo a ler (`.tar`; um `.tar.gz` tem de ser descomprimido antes). Sem ele, o stdin."
+
+msgid "Build context (default: `.`) — root for `COPY`. `-` reads the Dockerfile from stdin."
+msgstr "Contexto do build (por omissão: `.`) — raiz dos `COPY`. `-` lê o Dockerfile do stdin."
+
+msgid "Path of the Dockerfile (default: `<context>/Dockerfile`). `-` reads it from stdin."
+msgstr "Caminho do Dockerfile (por omissão: `<context>/Dockerfile`). `-` lê-o do stdin."
+
+msgid "Tag of the resulting image (`repo:tag`), repeatable. Without one the image has only its id."
+msgstr "Etiqueta da imagem (`repo:tag`), repetível. Sem nenhuma, a imagem fica só com o id."
+
+msgid "Print only the image id, without the progress."
+msgstr "Escreve só o id da imagem, sem o progresso."
+
+msgid "Say what would be removed, and remove nothing."
+msgstr "Diz o que seria removido, sem remover nada."
+
+msgid "Say what would be destroyed, and destroy nothing."
+msgstr "Diz o que seria destruído, sem destruir nada."
+
+msgid "Print only the names."
+msgstr "Escreve só os nomes."
+
+msgid "the archive is binary — redirect it (`> FILE`), or pass -o FILE"
+msgstr "o arquivo é binário — redireciona-o (`> FICHEIRO`) ou usa -o FICHEIRO"
+
+msgid "no archive to read — pass -i FILE, or redirect it (`< FILE`)"
+msgstr "nenhum arquivo para ler — usa -i FICHEIRO ou redireciona-o (`< FICHEIRO`)"
+
+msgid "dry run — would remove {n} image(s), {b} CAS blob(s) and {l} unpacked layer(s)"
+msgstr "simulação — removia {n} imagem(ns), {b} blob(s) do CAS e {l} camada(s) extraída(s)"
+
+msgid "dry run — would DESTROY {n} volume(s)"
+msgstr "simulação — DESTRUÍA {n} volume(s)"
+
+msgid "several images in one archive"
+msgstr "várias imagens num só arquivo"
+
+msgid "see what would go, and remove nothing"
+msgstr "ver o que sairia, sem remover nada"
+
+msgid "names only, for a script"
+msgstr "só os nomes, para um script"
+
+msgid "the build file on stdin, without a context"
+msgstr "o ficheiro de build pela entrada padrão, sem contexto"
+
+msgid "print only the image id, for a script"
+msgstr "imprimir só o id da imagem, para um script"
+
+msgid "Repeatable, like `up`'s."
+msgstr "Repetível, como no `up`."
+
+msgid "Stops the project's containers, and keeps them."
+msgstr "Pára os containers do projecto, e guarda-os."
+
+msgid "Only these services (default: all)."
+msgstr "Só estes serviços (por omissão: todos)."
+
+msgid "Only these services, and the ones they depend on (default: all)."
+msgstr "Só estes serviços, e aqueles de que dependem (por omissão: todos)."
+
+msgid "Seconds to wait before SIGKILL (default: `stop_grace_period`, or 10)."
+msgstr "Segundos a esperar antes do SIGKILL (por omissão: `stop_grace_period`, ou 10)."
+
+msgid "Starts containers that `stop` left."
+msgstr "Arranca os containers que o `stop` deixou."
+
+msgid "Restarts the project's containers."
+msgstr "Reinicia os containers do projecto."
+
+msgid "Runs a command in a service's running container."
+msgstr "Corre um comando no container em execução de um serviço."
+
+msgid "Runs a command in a service's running container.\n\nWith a terminal, unless `-T` or the input or output is not one."
+msgstr "Corre um comando no container em execução de um serviço.\n\nCom terminal, a não ser com `-T` ou se a entrada ou a saída não for um."
+
+msgid "No terminal, for a script."
+msgstr "Sem terminal, para um script."
+
+msgid "Environment variable for this command (`KEY=VAL`, repeatable)."
+msgstr "Variável de ambiente para este comando (`CHAVE=VALOR`, repetível)."
+
+msgid "Which container, in a service with several."
+msgstr "Qual dos containers, num serviço com vários."
+
+msgid "Service, then the command and its arguments."
+msgstr "Serviço, depois o comando e os seus argumentos."
+
+msgid "Runs one command in a NEW container of a service."
+msgstr "Corre um comando num container NOVO de um serviço."
+
+msgid "Runs one command in a NEW container of a service.\n\nThe services it depends on are started first. The container publishes no port, and stays after it ends unless `--rm`."
+msgstr "Corre um comando num container NOVO de um serviço.\n\nOs serviços de que depende arrancam primeiro. O container não publica portas, e fica depois de acabar, a não ser com `--rm`."
+
+msgid "Remove the container when it ends."
+msgstr "Remove o container quando acabar."
+
+msgid "Do not start the services it depends on."
+msgstr "Não arranca os serviços de que depende."
+
+msgid "Environment variable (`KEY=VAL`, repeatable)."
+msgstr "Variável de ambiente (`CHAVE=VALOR`, repetível)."
+
+msgid "Name of the container."
+msgstr "Nome do container."
+
+msgid "Program to run instead of the image's entrypoint."
+msgstr "Programa a correr em vez do entrypoint da imagem."
+
+msgid "Service, then the command and its arguments (default: the service's)."
+msgstr "Serviço, depois o comando e os seus argumentos (por omissão: o do serviço)."
+
+msgid "Builds the images of the services with a `build:`."
+msgstr "Constrói as imagens dos serviços com `build:`."
+
+msgid "Pulls the images of the services without a `build:`."
+msgstr "Descarrega as imagens dos serviços sem `build:`."
+
+msgid "Print only the image ids."
+msgstr "Imprime só os ids das imagens."
+
+msgid "no service here has a `build:`"
+msgstr "nenhum serviço aqui tem `build:`"
+
+msgid "the container is only on {net}: a `compose run` joins the service's first network"
+msgstr "o container está só em {net}: um `compose run` entra na primeira rede do serviço"
+
+msgid "node: scheduling config removed, back to the defaults"
+msgstr "node: configuração de agendamento removida, de volta aos valores por omissão"
+
+msgid "Output format: `table` (default) or `json`."
+msgstr "Formato de saída: `table` (por omissão) ou `json`."
+
+msgid "stop the project, and keep its containers for a start"
+msgstr "parar o projecto, e guardar os containers para um start"
+
+msgid "one service only, with a minute to finish"
+msgstr "só um serviço, com um minuto para acabar"
+
+msgid "bring back what stop left"
+msgstr "trazer de volta o que o stop deixou"
+
+msgid "after a change the running process has to read"
+msgstr "depois de uma alteração que o processo tem de ler"
+
+msgid "a shell in the running container of a service"
+msgstr "uma shell no container em execução de um serviço"
+
+msgid "from a script, where there is no terminal"
+msgstr "a partir de um script, onde não há terminal"
+
+msgid "a one-off job in a new container, removed when it ends"
+msgstr "uma tarefa única num container novo, removido no fim"
+
+msgid "without starting what the service depends on"
+msgstr "sem arrancar aquilo de que o serviço depende"
+
+msgid "build what the project declares, and start nothing"
+msgstr "construir o que o projecto declara, sem arrancar nada"
+
+msgid "fetch the images before an up"
+msgstr "descarregar as imagens antes de um up"
+
+msgid "one service, and what it depends on"
+msgstr "um serviço, e aquilo de que depende"
+
+msgid "a manifest from another command"
+msgstr "um manifesto vindo de outro comando"
+
+msgid "Run in the background."
+msgstr "Corre em segundo plano."
