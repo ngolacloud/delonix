@@ -1057,6 +1057,7 @@ in <code>delonix volume</code>.</p>
 <li><strong><code>compose</code></strong> — native <code>docker-compose.yml</code> support. <code>profiles</code>, top-level
   <code>configs</code>/<code>secrets</code> and multi-file (<code>-f a -f b</code>) are served; the YAML
   <code>include:</code> directive is the remaining refused key (use <code>-f a -f b</code>).
+  <code>compose run</code> publishes no port and joins the service's first network only.
   <code>delonix compatibility compose</code> prints the full key-by-key coverage.</li>
 <li><strong><code>system</code>, <code>dashboard</code>, <code>completion</code>, <code>init</code>, <code>man</code>, <code>config</code>,
   <code>explain</code>, <code>api-resources</code>, <code>version</code></strong> — utilities/introspection, no

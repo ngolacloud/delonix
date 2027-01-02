@@ -559,6 +559,9 @@ EXAMPLES:
   # what exists, with driver and mountpoint
   delonix volume ls
 
+  # names only, for a script
+  delonix volume ls -q
+
   # how much disk one of them really holds, measured from inside the userns
   delonix volume inspect pgdata
 
@@ -709,6 +712,9 @@ SEE ALSO:
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume ls [OPTIONS]
 
 Options:
+  -q, --quiet
+          Print only the names
+
   -o, --output &lt;OUTPUT&gt;
           Output format: `table` (default) or `json` (ADR-0005)
           
@@ -727,6 +733,9 @@ Options:
 EXAMPLES:
   # every volume, with driver and mountpoint
   delonix volume ls
+
+  # names only, for a script
+  delonix volume ls -q
 
   # as JSON, for a backup job or a monitoring script
   delonix volume ls -o json
@@ -773,10 +782,10 @@ SEE ALSO:
 <h2 id='rm'><code>volume rm</code></h2>
 <p class='intro'>Remove a volume.</p>
 <p class='intro'>Refuses while a container or a share carved out of it still references it (use <code>--force</code> to remove it anyway).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume rm [OPTIONS] &lt;NAME&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix volume rm [OPTIONS] &lt;NAMES&gt;...
 
 Arguments:
-  &lt;NAME&gt;
+  &lt;NAMES&gt;...
           
 
 Options:
@@ -849,6 +858,9 @@ Options:
   -f, --force
           Skip the confirmation prompt (REQUIRED when stdin is not a terminal)
 
+      --dry-run
+          Say what would be destroyed, and destroy nothing
+
       --namespace &lt;NAMESPACE&gt;
           Sweep the volumes owned by THIS namespace, and nothing else.
           
@@ -864,6 +876,9 @@ EXAMPLES:
   # DESTROY every local volume nothing references — the data does not come
   # back
   delonix volume prune
+
+  # see what would go, and remove nothing
+  delonix volume prune --dry-run
 
   # in CI, where there is no terminal to confirm at
   delonix volume prune -f

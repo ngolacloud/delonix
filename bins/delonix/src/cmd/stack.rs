@@ -36,8 +36,12 @@ pub(crate) fn stack_name(path: &Path, explicit: Option<&str>) -> String {
     if let Some(n) = stack_kind_name(path) {
         return n;
     }
-    std::fs::canonicalize(path)
-        .ok()
+    // A manifest on stdin belongs to the directory it is applied from.
+    let file = match path == Path::new("-") {
+        true => std::env::current_dir().map(|d| d.join("-")),
+        false => std::fs::canonicalize(path),
+    };
+    file.ok()
         .and_then(|p| {
             p.parent()
                 .and_then(|d| d.file_name())
@@ -53,7 +57,7 @@ pub(crate) fn stack_name(path: &Path, explicit: Option<&str>) -> String {
 /// the Stack document itself does not survive, so by the time anything else sees
 /// the manifest the name is gone.
 fn stack_kind_name(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = manifest::read_source(path).ok()?;
     for doc in serde_yaml::Deserializer::from_str(&text) {
         let v = serde_yaml::Value::deserialize(doc).ok()?;
         let kind = v.get("kind")?.as_str().unwrap_or_default();

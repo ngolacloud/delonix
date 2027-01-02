@@ -117,10 +117,7 @@ nix = { workspace = true }
 ratatui = { workspace = true }
 oci-spec = { workspace = true, features = ["runtime"] }
 schemars = { workspace = true, features = ["derive"] }
-
-[dev-dependencies]
-# A per-test temp dir that is removed when the test ends, also on panic
-# (`scripts/tmp_roots_gate.py`).
+# The Dockerfile a `build -` reads from stdin; a per-test directory in the tests.
 tempfile = { workspace = true }
 
 [lints]

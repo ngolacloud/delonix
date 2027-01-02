@@ -1,11 +1,11 @@
 {
   "self_exec_sites": 35,
   "library_prints": 121,
-  "env_writes": 25,
+  "env_writes": 26,
   "shared_error_imports": 3,
   "raw_error_variant_matches": 0,
   "context_spawns": 0,
-  "cli_context_lines": 206500,
+  "cli_context_lines": 207500,
   "interface_mechanism_deps": 0,
   "provider_namers": 17,
   "bin_crates": 7,

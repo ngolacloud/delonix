@@ -137,6 +137,19 @@ pub fn resolve_path(explicit: Option<PathBuf>) -> Result<PathBuf> {
     }
 }
 
+/// The text of a manifest; `-` is the standard input, read once and kept: one
+/// `apply` opens its manifest more than once.
+pub(crate) fn read_source(path: &Path) -> std::io::Result<String> {
+    static STDIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if path != Path::new("-") {
+        return std::fs::read_to_string(path);
+    }
+    if STDIN.get().is_none() {
+        let _ = STDIN.set(std::io::read_to_string(std::io::stdin())?);
+    }
+    Ok(STDIN.get().cloned().unwrap_or_default())
+}
+
 /// The single `apiVersion` every Kind used to share, and which **keeps
 /// loading**.
 ///
@@ -1302,7 +1315,7 @@ fn take_thread_unknown_from(from: usize) -> Vec<String> {
 /// and a valid document of a plugin's Kind is returned. For the commands that
 /// JUDGE a manifest and change nothing.
 pub fn load_lenient(path: &Path) -> Result<Vec<ManifestDoc>> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
+    let text = read_source(path).map_err(|e| {
         Error::Invalid(format!(
             "{} {}: {e}",
             super::po::t("could not read"),

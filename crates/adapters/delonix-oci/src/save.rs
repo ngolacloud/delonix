@@ -44,20 +44,33 @@ pub fn write_oci_archive(
     ref_name: &str,
     dest: &Path,
 ) -> Result<()> {
+    let images = [(image.clone(), ref_name.to_string())];
+    write_oci_archives(store, &images, std::fs::File::create(dest)?)
+}
+
+/// [`write_oci_archive`] for several images in one archive, as `docker save A B`
+/// writes them. A blob they share goes in once.
+pub fn write_oci_archives<W: std::io::Write>(
+    store: &ImageStore,
+    images: &[(Image, String)],
+    dest: W,
+) -> Result<()> {
     // The media type is whatever `build_manifest` actually emitted: Docker v2
     // for an all-gzip image, OCI the moment a layer has no Docker v2s2 type. The
     // index entry MUST echo it — hard-coding Docker v2 over an OCI body was the
     // O4 incoherence on this path.
-    let (manifest_bytes, manifest_digest, manifest_media_type) = build_manifest(store, image)?;
-    write_archive(
-        store,
-        image,
-        ref_name,
-        dest,
-        manifest_media_type,
-        &manifest_bytes,
-        &manifest_digest,
-    )
+    let mut entries = Vec::new();
+    for (image, ref_name) in images {
+        let (manifest, digest, media_type) = build_manifest(store, image)?;
+        entries.push(Entry {
+            image,
+            ref_name,
+            media_type,
+            manifest,
+            digest,
+        });
+    }
+    write_archive(store, &entries, dest)
 }
 
 /// What an archive written by [`write_oci_media_archive`] is, by digest.
@@ -90,15 +103,14 @@ pub fn write_oci_media_archive(
     dest: &Path,
 ) -> Result<OciArchive> {
     let (manifest_bytes, manifest_digest) = build_oci_manifest(store, image)?;
-    write_archive(
-        store,
+    let entry = Entry {
         image,
         ref_name,
-        dest,
-        OCI_MANIFEST_MEDIA_TYPE,
-        &manifest_bytes,
-        &manifest_digest,
-    )?;
+        media_type: OCI_MANIFEST_MEDIA_TYPE,
+        manifest: manifest_bytes,
+        digest: manifest_digest.clone(),
+    };
+    write_archive(store, &[entry], std::fs::File::create(dest)?)?;
     Ok(OciArchive {
         image_id: image.id.clone(),
         manifest_digest,
@@ -107,19 +119,18 @@ pub fn write_oci_media_archive(
 
 const OCI_MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
 
-/// The archive itself: the layout, the legacy `manifest.json`, and the blobs,
-/// with `manifest_bytes` as the manifest the index points at.
-fn write_archive(
-    store: &ImageStore,
-    image: &Image,
-    ref_name: &str,
-    dest: &Path,
-    manifest_media_type: &str,
-    manifest_bytes: &[u8],
-    manifest_digest: &str,
-) -> Result<()> {
-    let file = std::fs::File::create(dest)?;
-    let mut tar = tar::Builder::new(file);
+/// One image of an archive, with the manifest its index entry points at.
+struct Entry<'a> {
+    image: &'a Image,
+    ref_name: &'a str,
+    media_type: &'static str,
+    manifest: Vec<u8>,
+    digest: String,
+}
+
+/// The archive itself: the layout, the legacy `manifest.json`, and the blobs.
+fn write_archive<W: std::io::Write>(store: &ImageStore, entries: &[Entry], dest: W) -> Result<()> {
+    let mut tar = tar::Builder::new(dest);
 
     // `oci-layout` marker — an importer that does not find it treats the tar as
     // the legacy `docker save` format and looks for a `manifest.json` we do not write.
@@ -128,12 +139,12 @@ fn write_archive(
     let index = serde_json::json!({
         "schemaVersion": 2,
         "mediaType": "application/vnd.oci.image.index.v1+json",
-        "manifests": [{
-            "mediaType": manifest_media_type,
-            "digest": manifest_digest,
-            "size": manifest_bytes.len(),
-            "annotations": annotations(ref_name),
-        }],
+        "manifests": entries.iter().map(|e| serde_json::json!({
+            "mediaType": e.media_type,
+            "digest": e.digest,
+            "size": e.manifest.len(),
+            "annotations": annotations(e.ref_name),
+        })).collect::<Vec<_>>(),
     });
     append_file(&mut tar, "index.json", &serde_json::to_vec(&index)?)?;
 
@@ -143,21 +154,34 @@ fn write_archive(
     // while `docker load` and our own [`crate::load::load_docker_archive`] read
     // this. Writing only the layout would make `delonix image save` |
     // `delonix image load` fail to round-trip through our own loader.
-    let legacy = serde_json::json!([{
-        "Config": blob_path(&image.id),
-        "RepoTags": [ref_name],
-        "Layers": image.layers.iter().map(|d| blob_path(d)).collect::<Vec<_>>(),
-    }]);
+    let legacy: Vec<_> = entries
+        .iter()
+        .map(|e| {
+            serde_json::json!({
+                "Config": blob_path(&e.image.id),
+                "RepoTags": [e.ref_name],
+                "Layers": e.image.layers.iter().map(|d| blob_path(d)).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
     append_file(&mut tar, "manifest.json", &serde_json::to_vec(&legacy)?)?;
 
     // The manifest and config are a few KiB — read whole. The layers are not:
     // each is streamed straight from its blob FILE into the tar (O7), where
     // `cas().read` used to pull a multi-GB layer into a `Vec` only to re-emit it.
-    append_blob(&mut tar, manifest_digest, manifest_bytes)?;
-    let config = store.cas().read(&image.id)?;
-    append_blob(&mut tar, &image.id, &config)?;
-    for digest in &image.layers {
-        append_blob_streaming(&mut tar, store.cas(), digest)?;
+    let mut written = std::collections::HashSet::new();
+    for e in entries {
+        if written.insert(e.digest.as_str()) {
+            append_blob(&mut tar, &e.digest, &e.manifest)?;
+        }
+        if written.insert(e.image.id.as_str()) {
+            append_blob(&mut tar, &e.image.id, &store.cas().read(&e.image.id)?)?;
+        }
+        for digest in &e.image.layers {
+            if written.insert(digest.as_str()) {
+                append_blob_streaming(&mut tar, store.cas(), digest)?;
+            }
+        }
     }
 
     tar.finish()?;

@@ -533,13 +533,20 @@ philosophy as <code>stack describe</code>.</p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose &lt;COMMAND&gt;
 
 Lifecycle Commands:
-  down    Removes every container this project&#x27;s `up` created
-  up      Creates/starts every service
+  build    Builds the images of the services with a `build:`
+  down     Removes every container this project&#x27;s `up` created
+  pull     Pulls the images of the services without a `build:`
+  restart  Restarts the project&#x27;s containers
+  run      Runs one command in a NEW container of a service
+  start    Starts containers that `stop` left
+  stop     Stops the project&#x27;s containers, and keeps them
+  up       Creates/starts every service
 
 Inspect Commands:
-  config  Validates and prints the resolved project, without creating anything (`docker compose config` equivalent)
-  logs    Logs of one service (default: every service, one after another)
-  ps      Containers of this project (derived from labels)
+  config   Validates and prints the resolved project, without creating anything (`docker compose config` equivalent)
+  exec     Runs a command in a service&#x27;s running container
+  logs     Logs of one service (default: every service, one after another)
+  ps       Containers of this project (derived from labels)
 
 Options:
   -h, --help
@@ -584,7 +591,11 @@ binary itself: <code>delonix compatibility compose</code>; to score a file of yo
 <h2 id='up'><code>compose up</code></h2>
 <p class='intro'>Creates/starts every service.</p>
 <p class='intro'>Build, then network, then volume, then containers in <code>depends_on</code> order (gated on the declared condition). A container whose definition, <code>env_file</code> or image changed since <code>up</code> created it is recreated (named volumes stay).</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose up [OPTIONS]
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose up [OPTIONS] [SERVICES]...
+
+Arguments:
+  [SERVICES]...
+          Only these services, and the ones they depend on (default: all)
 
 Options:
   -f, --file &lt;FILE&gt;
@@ -608,6 +619,9 @@ Options:
 EXAMPLES:
   # build, then network, then volumes, then the containers in depends_on order
   delonix compose up -d
+
+  # one service, and what it depends on
+  delonix compose up web
 
   # a compose file that lives somewhere else
   delonix compose up -f docker-compose.yml -d
@@ -690,6 +704,264 @@ SEE ALSO:
   delonix › compose › logs</code></pre></div>
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Logs de um serviço</div><div class='cap lang-en'>One service&#x27;s logs</div><pre><code>delonix compose logs db</code></pre></div>
 <div class="ex"><div class='cap lang-pt'>Todos os serviços, um a seguir ao outro</div><div class='cap lang-en'>All services, one after another</div><pre><code>delonix compose logs</code></pre></div>
+<h2 id='stop'><code>compose stop</code></h2>
+<p class='intro'>Stops the project&#x27;s containers, and keeps them</p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose stop [OPTIONS] [SERVICES]...
+
+Arguments:
+  [SERVICES]...
+          Only these services (default: all)
+
+Options:
+  -t, --timeout &lt;TIMEOUT&gt;
+          Seconds to wait before SIGKILL (default: `stop_grace_period`, or 10)
+
+  -f, --file &lt;FILE&gt;
+          Repeatable, like `up`&#x27;s
+
+  -p, --project-name &lt;PROJECT&gt;
+          
+
+  -h, --help
+          Print help (see a summary with &#x27;-h&#x27;)
+
+EXAMPLES:
+  # stop the project, and keep its containers for a start
+  delonix compose stop
+
+  # one service only, with a minute to finish
+  delonix compose stop -t 60 db
+
+SEE ALSO:
+  delonix compose start · delonix compose down
+
+  delonix › compose › stop</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Pára o projecto e guarda os containers</div><div class='cap lang-en'>Stop the project and keep its containers</div><pre><code>delonix compose stop</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>Só um serviço, com 60 s para acabar</div><div class='cap lang-en'>One service only, with 60 s to finish</div><pre><code>delonix compose stop -t 60 db</code></pre></div>
+<h2 id='start'><code>compose start</code></h2>
+<p class='intro'>Starts containers that <code>stop</code> left</p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose start [OPTIONS] [SERVICES]...
+
+Arguments:
+  [SERVICES]...
+          Only these services (default: all)
+
+Options:
+  -f, --file &lt;FILE&gt;
+          Repeatable, like `up`&#x27;s
+
+  -p, --project-name &lt;PROJECT&gt;
+          
+
+  -h, --help
+          Print help (see a summary with &#x27;-h&#x27;)
+
+EXAMPLES:
+  # bring back what stop left
+  delonix compose start
+
+SEE ALSO:
+  delonix compose stop · delonix compose up
+
+  delonix › compose › start</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Arranca o que o `stop` deixou</div><div class='cap lang-en'>Start what `stop` left</div><pre><code>delonix compose start</code></pre></div>
+<h2 id='restart'><code>compose restart</code></h2>
+<p class='intro'>Restarts the project&#x27;s containers</p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose restart [OPTIONS] [SERVICES]...
+
+Arguments:
+  [SERVICES]...
+          Only these services (default: all)
+
+Options:
+  -t, --timeout &lt;TIMEOUT&gt;
+          Seconds to wait before SIGKILL (default: `stop_grace_period`, or 10)
+
+  -f, --file &lt;FILE&gt;
+          Repeatable, like `up`&#x27;s
+
+  -p, --project-name &lt;PROJECT&gt;
+          
+
+  -h, --help
+          Print help (see a summary with &#x27;-h&#x27;)
+
+EXAMPLES:
+  # after a change the running process has to read
+  delonix compose restart web
+
+SEE ALSO:
+  delonix compose stop · delonix compose start
+
+  delonix › compose › restart</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Reinicia um serviço</div><div class='cap lang-en'>Restart one service</div><pre><code>delonix compose restart web</code></pre></div>
+<h2 id='exec'><code>compose exec</code></h2>
+<p class='intro'>Runs a command in a service&#x27;s running container.</p>
+<p class='intro'>With a terminal, unless <code>-T</code> or the input or output is not one.</p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose exec [OPTIONS] &lt;SERVICE&gt;...
+
+Arguments:
+  &lt;SERVICE&gt;...
+          Service, then the command and its arguments
+
+Options:
+  -f, --file &lt;FILE&gt;
+          Repeatable, like `up`&#x27;s
+
+  -p, --project-name &lt;PROJECT&gt;
+          
+
+  -T, --no-tty
+          No terminal, for a script
+
+  -d, --detach
+          Run in the background
+
+  -e, --env &lt;ENV&gt;
+          Environment variable for this command (`KEY=VAL`, repeatable)
+
+  -w, --workdir &lt;WORKDIR&gt;
+          
+
+  -u, --user &lt;USER&gt;
+          
+
+      --index &lt;INDEX&gt;
+          Which container, in a service with several
+          
+          [default: 1]
+
+  -h, --help
+          Print help (see a summary with &#x27;-h&#x27;)
+
+EXAMPLES:
+  # a shell in the running container of a service
+  delonix compose exec web sh
+
+  # from a script, where there is no terminal
+  delonix compose exec -T db pg_dump -U app app
+
+SEE ALSO:
+  delonix compose run · delonix container exec
+
+  delonix › compose › exec</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Uma shell no container em execução de um serviço</div><div class='cap lang-en'>A shell in a service&#x27;s running container</div><pre><code>delonix compose exec web sh</code></pre></div>
+<div class="ex"><div class='cap lang-pt'>A partir de um script, sem terminal</div><div class='cap lang-en'>From a script, with no terminal</div><pre><code>delonix compose exec -T db pg_dump -U app app</code></pre></div>
+<h2 id='run'><code>compose run</code></h2>
+<p class='intro'>Runs one command in a NEW container of a service.</p>
+<p class='intro'>The services it depends on are started first. The container publishes no port, and stays after it ends unless <code>--rm</code>.</p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose run [OPTIONS] &lt;SERVICE&gt;...
+
+Arguments:
+  &lt;SERVICE&gt;...
+          Service, then the command and its arguments (default: the service&#x27;s)
+
+Options:
+  -f, --file &lt;FILE&gt;
+          Repeatable, like `up`&#x27;s
+
+  -p, --project-name &lt;PROJECT&gt;
+          
+
+      --rm
+          Remove the container when it ends
+
+  -T, --no-tty
+          No terminal, for a script
+
+  -d, --detach
+          Run in the background
+
+      --no-deps
+          Do not start the services it depends on
+
+  -e, --env &lt;ENV&gt;
+          Environment variable (`KEY=VAL`, repeatable)
+
+  -w, --workdir &lt;WORKDIR&gt;
+          
+
+  -u, --user &lt;USER&gt;
+          
+
+      --name &lt;NAME&gt;
+          Name of the container
+
+      --entrypoint &lt;ENTRYPOINT&gt;
+          Program to run instead of the image&#x27;s entrypoint
+
+  -h, --help
+          Print help (see a summary with &#x27;-h&#x27;)
+
+EXAMPLES:
+  # a one-off job in a new container, removed when it ends
+  delonix compose run --rm web ./manage.py migrate
+
+  # without starting what the service depends on
+  delonix compose run --rm --no-deps web env
+
+SEE ALSO:
+  delonix compose exec · delonix compose up
+
+  delonix › compose › run</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Uma tarefa única num container novo, removido no fim</div><div class='cap lang-en'>A one-off job in a new container, removed when it ends</div><pre><code>delonix compose run --rm web ./manage.py migrate</code></pre></div>
+<h2 id='build'><code>compose build</code></h2>
+<p class='intro'>Builds the images of the services with a <code>build:</code></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose build [OPTIONS] [SERVICES]...
+
+Arguments:
+  [SERVICES]...
+          Only these services (default: all)
+
+Options:
+  -f, --file &lt;FILE&gt;
+          Repeatable, like `up`&#x27;s
+
+  -p, --project-name &lt;PROJECT&gt;
+          
+
+  -h, --help
+          Print help (see a summary with &#x27;-h&#x27;)
+
+EXAMPLES:
+  # build what the project declares, and start nothing
+  delonix compose build
+
+SEE ALSO:
+  delonix compose up · delonix build
+
+  delonix › compose › build</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Constrói as imagens dos serviços com `build:`</div><div class='cap lang-en'>Build the images of the services with a `build:`</div><pre><code>delonix compose build</code></pre></div>
+<h2 id='pull'><code>compose pull</code></h2>
+<p class='intro'>Pulls the images of the services without a <code>build:</code></p>
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose pull [OPTIONS] [SERVICES]...
+
+Arguments:
+  [SERVICES]...
+          Only these services (default: all)
+
+Options:
+  -q, --quiet
+          Print only the image ids
+
+  -f, --file &lt;FILE&gt;
+          Repeatable, like `up`&#x27;s
+
+  -p, --project-name &lt;PROJECT&gt;
+          
+
+  -h, --help
+          Print help (see a summary with &#x27;-h&#x27;)
+
+EXAMPLES:
+  # fetch the images before an up
+  delonix compose pull
+
+SEE ALSO:
+  delonix compose up · delonix pull
+
+  delonix › compose › pull</code></pre></div>
+<h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><div class='cap lang-pt'>Descarrega as imagens antes de um `up`</div><div class='cap lang-en'>Fetch the images before an `up`</div><pre><code>delonix compose pull</code></pre></div>
 <h2 id='config'><code>compose config</code></h2>
 <p class='intro'>Validates and prints the resolved project, without creating anything (<code>docker compose config</code> equivalent)</p>
 <div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix compose config [OPTIONS]

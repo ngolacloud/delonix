@@ -173,7 +173,8 @@ fn join_continuations(text: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut start = 0usize;
-    for (i, raw) in text.lines().enumerate() {
+    let mut lines = text.lines().enumerate();
+    while let Some((i, raw)) = lines.next() {
         if cur.is_empty() {
             start = i;
         }
@@ -183,6 +184,21 @@ fn join_continuations(text: &str) -> Vec<(usize, String)> {
             cur.push(' ');
         } else {
             cur.push_str(t);
+            // The body of a `RUN <<EOF` belongs to the instruction, line by line.
+            for (word, strip_tabs) in heredocs(&cur) {
+                for (_, body) in lines.by_ref() {
+                    cur.push('\n');
+                    cur.push_str(body);
+                    let end = if strip_tabs {
+                        body.trim_start_matches('\t')
+                    } else {
+                        body
+                    };
+                    if end == word {
+                        break;
+                    }
+                }
+            }
             out.push((start, std::mem::take(&mut cur)));
         }
     }
@@ -190,6 +206,60 @@ fn join_continuations(text: &str) -> Vec<(usize, String)> {
         out.push((start, cur)); // trailing `\` with no line after — do not lose the content
     }
     out
+}
+
+/// The here-documents a logical `RUN`, `COPY` or `ADD` line opens, in order: the
+/// word that ends each, and whether `<<-` lets it be indented with tabs.
+fn heredocs(line: &str) -> Vec<(String, bool)> {
+    let instr = line.split_whitespace().next().unwrap_or_default();
+    if !["RUN", "COPY", "ADD"]
+        .iter()
+        .any(|i| instr.eq_ignore_ascii_case(i))
+    {
+        return Vec::new();
+    }
+    line.split_whitespace()
+        .filter_map(|w| {
+            let rest = w.trim_start_matches(|c: char| c.is_ascii_digit());
+            let rest = rest.strip_prefix("<<")?;
+            let (rest, tabs) = match rest.strip_prefix('-') {
+                Some(r) => (r, true),
+                None => (rest, false),
+            };
+            let word = rest.trim_matches(|c| c == '"' || c == '\'');
+            let named = word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            named.then(|| (word.to_string(), tabs))
+        })
+        .collect()
+}
+
+/// `RUN <<EOF` with no command: the body IS the script. With one (`RUN python3
+/// <<EOF`), the shell that runs the line reads the here-document itself.
+fn heredoc_script(cmdline: String) -> Result<String> {
+    let Some((first, body)) = cmdline.split_once('\n') else {
+        return Ok(cmdline);
+    };
+    let Some((_, tabs)) = heredocs(&format!("RUN {first}")).pop() else {
+        return Ok(cmdline);
+    };
+    if first.split_whitespace().count() != 1 {
+        return Ok(cmdline);
+    }
+    let mut lines: Vec<&str> = body.lines().collect();
+    lines.pop(); // the line that ends it
+    let script: Vec<&str> = lines
+        .iter()
+        .map(|l| if tabs { l.trim_start_matches('\t') } else { l })
+        .collect();
+    let script = script.join("\n");
+    if script.starts_with("#!") {
+        return Err(Error::Dockerfile(
+            "RUN <<EOF with a `#!` line is not supported — name the interpreter: `RUN python3 <<EOF`"
+                .into(),
+        ));
+    }
+    Ok(script)
 }
 
 /// Convenience wrapper for callers with no `--build-arg` overrides (most
@@ -387,6 +457,7 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
             }
             "RUN" => {
                 let (secret_mounts, cache_mounts, cmdline) = parse_run_flags(rest)?;
+                let cmdline = heredoc_script(cmdline)?;
                 stages.last_mut().unwrap().steps.push(Step::Run(RunStep {
                     cmdline,
                     secret_mounts,
@@ -422,6 +493,13 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
             }
             "COPY" | "ADD" => {
                 // `COPY [--from=<stage>] [--chmod=…] [--chown=…] [--link] <src> <dst>`
+                if !heredocs(&format!("COPY {}", rest.lines().next().unwrap_or(""))).is_empty() {
+                    return Err(Error::Dockerfile(format!(
+                        "line {}: {instr} with a here-document is not supported — write the file in the \
+                         context, or with `RUN cat > FILE <<EOF`",
+                        n + 1
+                    )));
+                }
                 let (flags, rest) = parse_copy_flags(instr, n, rest)?;
                 let parts: Vec<&str> = rest.split_whitespace().collect();
                 if parts.len() < 2 {
@@ -552,6 +630,22 @@ pub fn parse_dockerfile_with_args(text: &str, cli_args: &[(String, String)]) -> 
                     n + 1
                 )))
             }
+        }
+    }
+    // Docker's own variables need no `ARG`.
+    const PREDEFINED: [&str; 5] = [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "FTP_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+    ];
+    for (name, _) in cli_args {
+        let known = PREDEFINED.contains(&name.to_ascii_uppercase().as_str());
+        if !known && !known_args.contains_key(name) {
+            df.ignored.push(format!(
+                "`--build-arg {name}` was not used: the Dockerfile has no `ARG {name}`"
+            ));
         }
     }
     // The last stage is the final one (the resulting image); the earlier ones are intermediate.
@@ -1951,6 +2045,43 @@ mod tests {
         let parsed =
             parse_dockerfile_with_args(df, &[("GHOST".to_string(), "boo".to_string())]).unwrap();
         assert!(matches!(&parsed.steps[0], super::Step::Run(s) if s.cmdline == "echo $GHOST"));
+    }
+
+    #[test]
+    fn a_run_here_document_is_its_script() {
+        let text = "FROM a\nRUN <<EOF\necho one \\\n  two\n# kept\nEOF\n\
+            RUN python3 <<-'END' && echo ok\n\tprint(1)\n\tEND\nRUN echo $((1<<2))\nENV X=1";
+        let df = super::parse_dockerfile(text).unwrap();
+        let runs: Vec<&str> = df
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                super::Step::Run(r) => Some(r.cmdline.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                "echo one \\\n  two\n# kept",
+                "python3 <<-'END' && echo ok\n\tprint(1)\n\tEND",
+                "echo $((1<<2))",
+            ]
+        );
+        assert_eq!(df.env, ["X=1"]);
+        let copy = super::parse_dockerfile("FROM a\nCOPY <<EOF /f\nx\nEOF");
+        assert!(copy.unwrap_err().to_string().contains("here-document"));
+    }
+
+    #[test]
+    fn a_build_arg_no_arg_declares_is_reported() {
+        let args = |n: &str| vec![(n.to_string(), "1".to_string())];
+        let ignored = |n| {
+            let df = super::parse_dockerfile_with_args("FROM a\nARG USED", &args(n));
+            df.unwrap().ignored
+        };
+        assert!(ignored("USED").is_empty() && ignored("http_proxy").is_empty());
+        assert!(ignored("NOPE")[0].contains("no `ARG NOPE`"));
     }
 
     #[test]

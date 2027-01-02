@@ -636,11 +636,11 @@ SEE ALSO:
 <h2 id='load'><code>image load</code></h2>
 <p class='intro'>Load an image from an archive (the counterpart of <code>save</code>).</p>
 <p class='intro'>Reads archives produced by <code>delonix image save</code>, <code>docker save</code> or <code>podman save</code>.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image load --input &lt;FILE&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image load [OPTIONS]
 
 Options:
   -i, --input &lt;FILE&gt;
-          Archive to read (`.tar`; a `.tar.gz` must be gunzipped first)
+          Archive to read (`.tar`; a `.tar.gz` must be gunzipped first). Without it, stdin
 
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
@@ -650,7 +650,7 @@ EXAMPLES:
   delonix image load -i postgres-16.tar
 
   # a gzipped archive has to be gunzipped first
-  gunzip -c nginx.tar.gz &gt; nginx.tar &amp;&amp; delonix image load -i nginx.tar
+  gunzip -c nginx.tar.gz | delonix image load
 
 SEE ALSO:
   delonix image save · delonix image ls · delonix image pull
@@ -660,15 +660,15 @@ SEE ALSO:
 <h2 id='save'><code>image save</code></h2>
 <p class='intro'>Save an image to a portable archive (<code>docker save</code>&#x27;s counterpart).</p>
 <p class='intro'>The way to move an image to another machine with no registry. The archive is an OCI layout WITH the legacy <code>manifest.json</code>, so <code>delonix image load</code>, <code>docker load</code>, <code>podman load</code> and <code>ctr images import</code> all read it.</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image save --output &lt;FILE&gt; &lt;IMAGE&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image save [OPTIONS] &lt;IMAGES&gt;...
 
 Arguments:
-  &lt;IMAGE&gt;
+  &lt;IMAGES&gt;...
           
 
 Options:
   -o, --output &lt;FILE&gt;
-          Destination file. Use `-o /dev/stdout` to pipe (e.g. into `gzip`)
+          Destination file. Without it the archive goes to stdout, for a pipe or a redirect
 
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
@@ -678,7 +678,10 @@ EXAMPLES:
   delonix image save postgres:16 -o postgres-16.tar
 
   # pipe it straight into gzip instead of writing the plain archive
-  delonix image save nginx -o /dev/stdout | gzip &gt; nginx.tar.gz
+  delonix image save nginx | gzip &gt; nginx.tar.gz
+
+  # several images in one archive
+  delonix image save postgres:16 nginx -o both.tar
 
 SEE ALSO:
   delonix image load · delonix image push · delonix image export
@@ -866,6 +869,9 @@ Options:
       --verify &lt;PEM&gt;
           Verify the cosign signature with this public key (PEM) AFTER the pull, and fail if it does not match. Without this, a pull is not authenticated beyond the registry&#x27;s own digest
 
+  -q, --quiet
+          Print only the image id, without the progress
+
   -h, --help
           Print help (see a summary with &#x27;-h&#x27;)
 
@@ -919,10 +925,10 @@ SEE ALSO:
 <h3><span class='lang-pt'>Exemplos</span><span class='lang-en'>Examples</span></h3><div class="ex"><pre><code>delonix image ls</code></pre></div>
 <h2 id='remove'><code>image remove</code></h2>
 <p class='intro'>Remove a local image</p>
-<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image remove [OPTIONS] &lt;IMAGE&gt;
+<div class='help'><div class='help-note lang-pt'>Saída real do binário (em inglês).</div><div class='help-note lang-en'>Real output of the binary (English).</div><pre><code>Usage: delonix image remove [OPTIONS] &lt;IMAGES&gt;...
 
 Arguments:
-  &lt;IMAGE&gt;
+  &lt;IMAGES&gt;...
           
 
 Options:

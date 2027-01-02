@@ -4907,37 +4907,41 @@ fn do_cni_del(netns: &str, id: &str, ifname: &str, hex: &str) -> Result<()> {
 /// IPs) + `@dlxns_<ns>` (the container's namespace). Beforehand, **removes it from
 /// any previous `@dlxns_*`** — so a re-attach (or namespace change)
 /// stays correct without needing cleanup on detach. Best-effort/idempotent.
-/// Removes `elem` from EVERY `@dlxns_*` set (the set name is the 2nd token of `set X {`).
-/// Shared by join (which moves an IP between namespaces) and leave (which takes it out for
-/// good) — two copies of this scan would drift the day the naming changes.
-fn drop_from_every_ns_set(elem: &str, fam: Family) {
-    let sets =
-        crate::capture("nft", &["list", "sets", INGRESS_FAMILY, INGRESS_TABLE]).unwrap_or_default();
-    for line in sets.lines() {
-        if let Some(name) = line.split_whitespace().nth(1) {
-            // `dlxns6…` starts with `dlxns` too, so the family is selected by the `6`:
-            // a v4 element deleted from an `ipv6_addr` set (or vice versa) would be a
-            // type error on every detach. ADR-0082 phase 4.
-            let is_v6_set = name.starts_with("dlxns6");
-            let belongs = match fam {
-                Family::V4 => name.starts_with("dlxns") && !is_v6_set,
-                Family::V6 => is_v6_set,
-            };
-            if belongs {
-                run_ok(
-                    "nft",
-                    &[
-                        "delete",
-                        "element",
-                        INGRESS_FAMILY,
-                        INGRESS_TABLE,
-                        name,
-                        elem,
-                    ],
-                );
+/// The `delete element` lines that take `addrs` out of every `@dlxns_*` set that
+/// holds one, and out of `@dlxall` too with `all_too`. Shared by join (which moves
+/// an IP between namespaces) and leave (which takes it out for good) — two copies of
+/// this scan would drift the day the naming changes.
+///
+/// PURE, from one `nft -j list sets`: only an element that is there is deleted, so
+/// the lines can go in one transaction. A process per set cost a detach 9 of its 25
+/// (#1805).
+fn leave_ns_sets_script(listed: &str, addrs: &[String], all_too: bool) -> String {
+    let parse = |a: &str| a.parse::<std::net::IpAddr>().ok();
+    let gone: Vec<_> = addrs.iter().filter_map(|a| parse(a)).collect();
+    let sets: serde_json::Value = serde_json::from_str(listed).unwrap_or_default();
+    let mut script = String::new();
+    for set in sets["nftables"].as_array().into_iter().flatten() {
+        let set = &set["set"];
+        let name = set["name"].as_str().unwrap_or_default();
+        let all = name == DLXALL_SET || name == DLXALL6_SET;
+        if !(name.starts_with("dlxns") || (all && all_too)) {
+            continue;
+        }
+        for el in set["elem"].as_array().into_iter().flatten() {
+            let addr = el.as_str().unwrap_or_default();
+            if parse(addr).is_some_and(|a| gone.contains(&a)) {
+                script.push_str(&format!(
+                    "delete element {INGRESS_FAMILY} {INGRESS_TABLE} {name} {{ {addr} }}\n"
+                ));
             }
         }
     }
+    script
+}
+
+fn list_ns_sets() -> String {
+    let args = ["-j", "list", "sets", INGRESS_FAMILY, INGRESS_TABLE];
+    crate::capture("nft", &args).unwrap_or_default()
 }
 
 /// Takes an IP OUT of the namespace sets, on detach. The counterpart `ns_set_join` existed
@@ -4953,39 +4957,19 @@ fn ns_set_leave(ip: &str) {
     if !is_sdn_workload_ip(ip) {
         return; // only SDN IPs
     }
-    let elem = format!("{{ {ip} }}");
-    run_ok(
-        "nft",
-        &[
-            "delete",
-            "element",
-            INGRESS_FAMILY,
-            INGRESS_TABLE,
-            DLXALL_SET,
-            &elem,
-        ],
-    );
-    drop_from_every_ns_set(&elem, Family::V4);
     // The container's IPv6 leaves the v6 namespace sets too (ADR-0082 phase 4) —
     // UNCONDITIONALLY, so toggling v6 off later does not strand v6 elements: the
     // address the attach recorded (ADR-0112 step 3) and the derived ULA an attach
     // from before it used. The record goes with it.
     let recorded = recorded_v6(ip);
     forget_v6(ip);
-    for ula in recorded.into_iter().chain(v6_of(ip)) {
-        let elem6 = format!("{{ {ula} }}");
-        run_ok(
-            "nft",
-            &[
-                "delete",
-                "element",
-                INGRESS_FAMILY,
-                INGRESS_TABLE,
-                DLXALL6_SET,
-                &elem6,
-            ],
-        );
-        drop_from_every_ns_set(&elem6, Family::V6);
+    let mut addrs = vec![ip.to_string()];
+    addrs.extend(recorded.into_iter().chain(v6_of(ip)));
+    let script = leave_ns_sets_script(&list_ns_sets(), &addrs, true);
+    if !script.is_empty() {
+        if let Err(e) = apply_nft_stdin(&script) {
+            tracing::warn!("{ip} stays in the namespace sets: {e}");
+        }
     }
 }
 
@@ -4993,84 +4977,28 @@ fn ns_set_join(ip: &str, ns: &str) {
     if !is_sdn_workload_ip(ip) {
         return; // only SDN IPs
     }
-    let elem = format!("{{ {ip} }}");
-    run_ok(
-        "nft",
-        &[
-            "add",
-            "element",
-            INGRESS_FAMILY,
-            INGRESS_TABLE,
-            DLXALL_SET,
-            &elem,
-        ],
-    );
-    // takes the IP out of any previous namespace (set name = 2nd token of "set X {").
-    drop_from_every_ns_set(&elem, Family::V4);
-    let nsset = dlxns_set(ns);
-    run_ok(
-        "nft",
-        &[
-            "add",
-            "set",
-            INGRESS_FAMILY,
-            INGRESS_TABLE,
-            &nsset,
-            "{ type ipv4_addr; }",
-        ],
-    );
-    run_ok(
-        "nft",
-        &[
-            "add",
-            "element",
-            INGRESS_FAMILY,
-            INGRESS_TABLE,
-            &nsset,
-            &elem,
-        ],
-    );
+    let join = |addr: &str, all: &str, set: &str, kind: &str| {
+        format!(
+            "add element {INGRESS_FAMILY} {INGRESS_TABLE} {all} {{ {addr} }}\n\
+             add set {INGRESS_FAMILY} {INGRESS_TABLE} {set} {{ type {kind}; }}\n\
+             add element {INGRESS_FAMILY} {INGRESS_TABLE} {set} {{ {addr} }}\n"
+        )
+    };
+    let listed = list_ns_sets();
+    let enter = |addr: &str, all: &str, set: &str, kind: &str| {
+        let script =
+            leave_ns_sets_script(&listed, &[addr.to_string()], false) + &join(addr, all, set, kind);
+        if let Err(e) = apply_nft_stdin(&script) {
+            tracing::warn!("{addr} did not join the sets of namespace {ns}: {e}");
+        }
+    };
+    enter(ip, DLXALL_SET, &dlxns_set(ns), "ipv4_addr");
     // The container's ULA joins the matching v6 namespace sets, so namespace
     // isolation governs v6 exactly as v4 (ADR-0082 phase 4). Only while v6 is on; the
     // ULA address itself is assigned in `do_attach` under the same gate.
     if ipv6_enabled() {
         if let Some(ula) = v6_for(ip) {
-            let elem6 = format!("{{ {ula} }}");
-            run_ok(
-                "nft",
-                &[
-                    "add",
-                    "element",
-                    INGRESS_FAMILY,
-                    INGRESS_TABLE,
-                    DLXALL6_SET,
-                    &elem6,
-                ],
-            );
-            drop_from_every_ns_set(&elem6, Family::V6);
-            let nsset6 = dlxns6_set(ns);
-            run_ok(
-                "nft",
-                &[
-                    "add",
-                    "set",
-                    INGRESS_FAMILY,
-                    INGRESS_TABLE,
-                    &nsset6,
-                    "{ type ipv6_addr; }",
-                ],
-            );
-            run_ok(
-                "nft",
-                &[
-                    "add",
-                    "element",
-                    INGRESS_FAMILY,
-                    INGRESS_TABLE,
-                    &nsset6,
-                    &elem6,
-                ],
-            );
+            enter(&ula.to_string(), DLXALL6_SET, &dlxns6_set(ns), "ipv6_addr");
         }
     }
 }
@@ -5440,6 +5368,22 @@ fn spoof_family() -> SpoofFamily {
     }
 }
 
+/// The `dlxspoof` table as JSON, sets and elements included.
+fn list_spoof_table(family: SpoofFamily) -> String {
+    let args = ["-j", "list", "table", family.nft(), SPOOF_TABLE];
+    crate::capture("nft", &args).unwrap_or_default()
+}
+
+/// [`spoof_family`] and its table, in one read for the usual `bridge`.
+fn spoof_listing() -> (SpoofFamily, String) {
+    let listed = list_spoof_table(SpoofFamily::Bridge);
+    if listed.contains(SPOOF_TABLE) {
+        return (SpoofFamily::Bridge, listed);
+    }
+    let family = spoof_family();
+    (family, list_spoof_table(family))
+}
+
 /// In the `netdev` family: the lines that hook `port` into the shared chain, or
 /// with `on: false` only take the hook out. The old one goes first, because one
 /// whose device is gone stays behind, tied to nothing, and a port name is reused.
@@ -5578,10 +5522,10 @@ fn nd_guard_migration(listed: &str) -> Option<String> {
     )
 }
 
-/// The elements of `set` (as `nft -j list set` prints them) that belong to
+/// The elements of `set` (as `nft -j list table` prints them) that belong to
 /// `port`, rendered back in the form `nft delete element` accepts. Pure, so
 /// the parsing is tested against the real JSON shape.
-fn spoof_elements_of(json: &str, port: &str) -> Vec<String> {
+fn spoof_elements_of(json: &str, set: &str, port: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
         return Vec::new();
     };
@@ -5592,6 +5536,7 @@ fn spoof_elements_of(json: &str, port: &str) -> Vec<String> {
     for item in items {
         let Some(elems) = item
             .get("set")
+            .filter(|s| s["name"] == set)
             .and_then(|s| s.get("elem"))
             .and_then(|e| e.as_array())
         else {
@@ -5643,18 +5588,17 @@ const SPOOF_SETS: &[&str] = &[
 ];
 
 /// The `delete element` lines that remove every element naming `port` from
-/// `sets`, as one nft script fragment (empty when the port is pinned nowhere).
+/// [`SPOOF_SETS`], as one nft script fragment (empty when the port is pinned
+/// nowhere), from one listing of the table.
 /// Split out of [`spoof_forget`] so a (re)bind can run the deletes and the
 /// matching adds in a SINGLE transaction — see [`spoof_bind`]. Each line targets
 /// only an element that was just LISTED, so applying the fragment never fails on
 /// a missing element.
-fn spoof_forget_script(family: SpoofFamily, port: &str, sets: &[&str]) -> String {
+fn spoof_forget_script(family: SpoofFamily, listed: &str, port: &str) -> String {
     let family = family.nft();
     let mut script = String::new();
-    for set in sets {
-        let listed = crate::capture("nft", &["-j", "list", "set", family, SPOOF_TABLE, set])
-            .unwrap_or_default();
-        for el in spoof_elements_of(&listed, port) {
+    for set in SPOOF_SETS {
+        for el in spoof_elements_of(listed, set, port) {
             script.push_str(&format!(
                 "delete element {family} {SPOOF_TABLE} {set} {{ {el} }}\n"
             ));
@@ -5668,8 +5612,8 @@ fn spoof_forget_script(family: SpoofFamily, port: &str, sets: &[&str]) -> String
 /// restarts, a netns hash), and an element left behind would pin the NEXT
 /// workload on that name to the previous one's address.
 fn spoof_forget(port: &str) {
-    let family = spoof_family();
-    let mut script = spoof_forget_script(family, port, SPOOF_SETS);
+    let (family, listed) = spoof_listing();
+    let mut script = spoof_forget_script(family, &listed, port);
     script.push_str(&port_hook_script(family, port, false));
     if !script.is_empty() {
         // One transaction; the deletes only reference just-listed elements.
@@ -5719,7 +5663,7 @@ fn spoof_bind(port: &str, ip: &str, mac: Option<&str>) -> Result<()> {
     // adds closes it: the port is never absent from `@ports`. The deletes also
     // clear any stale v6 pins (`src6`/`srcll6`); their re-add below is best-effort
     // and `drop`-policy, so that gap is fail-CLOSED.
-    let forget = spoof_forget_script(family, port, SPOOF_SETS);
+    let forget = spoof_forget_script(family, &list_spoof_table(family), port);
     let script = spoof_rebind_script(family, port, ip, mac, &forget);
     // One transaction: a port must never be in `ports` without its address
     // (would drop all of its traffic), nor out of `ports` under policy accept
@@ -5777,7 +5721,7 @@ fn spoof_allow_port(port: &str, cidrs: &[&str]) -> Result<()> {
     let listed = crate::capture("nft", &["-j", "list", "set", family, SPOOF_TABLE, "srcpfx"])
         .unwrap_or_default();
     let mut script = String::new();
-    for el in spoof_elements_of(&listed, port) {
+    for el in spoof_elements_of(&listed, "srcpfx", port) {
         script.push_str(&format!(
             "delete element {family} {SPOOF_TABLE} srcpfx {{ {el} }}\n"
         ));
@@ -5838,6 +5782,11 @@ fn control_mac_ok(s: &str) -> bool {
 /// that never matched (see [`SPOOF_TABLE`]). Kept so a holder that ran an older
 /// binary sheds the dead rule the next time the port is attached or detached.
 fn clear_antispoof(vh: &str) {
+    // Nothing writes that rule any more, so a chain seen without one stays without.
+    static NONE_LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if NONE_LEFT.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let listed = crate::capture(
         "nft",
         &[
@@ -5851,6 +5800,11 @@ fn clear_antispoof(vh: &str) {
     )
     .unwrap_or_default();
     let needle = format!("iifname \"{vh}\"");
+    let legacy = |l: &str| l.contains("iifname \"") && l.contains("saddr !=") && l.contains("drop");
+    if listed.contains("chain fwdeny") && !listed.lines().any(legacy) {
+        NONE_LEFT.store(true, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
     for line in listed.lines() {
         if line.contains(&needle) && line.contains("saddr") && line.contains("drop") {
             if let Some(h) = line
@@ -7399,6 +7353,17 @@ pub fn dlxns6_set(ns: &str) -> String {
     format!("dlxns6{:08x}", crate::fnv32(ns))
 }
 
+/// One map out of `nft list maps`, which prints every map of the table. Empty when
+/// it is not there. PURE.
+fn map_section<'a>(maps: &'a str, name: &str) -> &'a str {
+    let Some(start) = maps.find(&format!("map {name} {{")) else {
+        return "";
+    };
+    let section = &maps[start..];
+    let end = section.find("\n\tmap ").unwrap_or(section.len());
+    &section[..end]
+}
+
 /// Parses `nft list map inet dlxing fwmap` into `(address, chain)` pairs. Text and
 /// not `-j`: the JSON shape of a verdict map is markedly more code to walk, for a
 /// listing whose text form is two tokens around a `:`. Pure and tested.
@@ -7739,28 +7704,21 @@ fn firewall_script(
 /// the container's cleanup.
 fn do_unfirewall(ip: &str) -> Result<()> {
     let chain = fw_chain_name(ip);
-    let listing = crate::capture(
-        "nft",
-        &["list", "map", INGRESS_FAMILY, INGRESS_TABLE, FWMAP],
-    )
-    .unwrap_or_default();
     // Both dispatch maps point at this one chain (ADR-0082 phase 4), so both are
     // swept before the chain is deleted — a leftover `@fwmap6` entry would make nft
     // refuse to delete the chain it still references.
-    let listing6 = crate::capture(
-        "nft",
-        &["list", "map", INGRESS_FAMILY, INGRESS_TABLE, FWMAP6],
-    )
-    .unwrap_or_default();
+    let maps =
+        crate::capture("nft", &["list", "maps", INGRESS_FAMILY, INGRESS_TABLE]).unwrap_or_default();
+    let (listing, listing6) = (map_section(&maps, FWMAP), map_section(&maps, FWMAP6));
     let mut script = String::new();
-    for (addr, c) in parse_fwmap_elements(&listing) {
+    for (addr, c) in parse_fwmap_elements(listing) {
         if c == chain {
             script.push_str(&format!(
                 "delete element {INGRESS_FAMILY} {INGRESS_TABLE} {FWMAP} {{ {addr} }}\n"
             ));
         }
     }
-    for (addr, c) in parse_fwmap_elements(&listing6) {
+    for (addr, c) in parse_fwmap_elements(listing6) {
         if c == chain {
             script.push_str(&format!(
                 "delete element {INGRESS_FAMILY} {INGRESS_TABLE} {FWMAP6} {{ {addr} }}\n"
@@ -11465,10 +11423,7 @@ pub(crate) fn apply_nft_stdin(ruleset: &str) -> Result<()> {
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| Error::Command {
-            context: "spawn nft",
-            message: e.to_string(),
-        })?;
+        .map_err(|e| crate::spawn_failed("nft", &e))?;
     child
         .stdin
         .take()
@@ -14218,6 +14173,15 @@ Inter-|   Receive                                                |  Transmit
         let mine: Vec<_> = els.iter().filter(|(_, c)| c == "fwaaaaaaaa").collect();
         assert_eq!(mine.len(), 2, "both addresses of the multi-homed container");
         assert!(parse_fwmap_elements("map fwmap { type ipv4_addr : verdict }").is_empty());
+        // `list maps` prints them all: an empty map must not read its neighbour's.
+        let all = "table inet dlxing {\n\tmap fwmap {\n\t\ttype ipv4_addr : verdict\n\t}\n\
+            \tmap fwmap6 {\n\t\telements = { fd00::7 : jump fwab }\n\t}\n\tmap netpair {\n\t}\n}";
+        assert!(parse_fwmap_elements(super::map_section(all, "fwmap")).is_empty());
+        assert_eq!(
+            parse_fwmap_elements(super::map_section(all, "fwmap6")),
+            [("fd00::7".to_string(), "fwab".to_string())]
+        );
+        assert_eq!(super::map_section(all, "nosuch"), "");
         // #1030: an IPv6 key has `:`s of its own; the verdict follows the LAST one.
         let v6 = "map fwmap6 {\n\t\ttype ipv6_addr : verdict\n\t\telements = { fd00:200::250 : jump fw11b54437, fd00:200::251 : jump fw22c65548 }\n\t}";
         assert_eq!(
@@ -15987,23 +15951,48 @@ Inter-|   Receive                                                |  Transmit
     #[test]
     fn spoof_elements_are_found_per_port_in_every_set_shape() {
         assert_eq!(
-            super::spoof_elements_of(SPOOF_PORTS_JSON, "vh1"),
+            super::spoof_elements_of(SPOOF_PORTS_JSON, "ports", "vh1"),
             vec!["\"vh1\""]
         );
         assert_eq!(
-            super::spoof_elements_of(SPOOF_SRC_JSON, "vh1"),
+            super::spoof_elements_of(SPOOF_SRC_JSON, "src", "vh1"),
             vec!["\"vh1\" . 10.200.0.7"]
         );
         assert_eq!(
-            super::spoof_elements_of(SPOOF_PFX_JSON, "vh2"),
+            super::spoof_elements_of(SPOOF_PFX_JSON, "srcpfx", "vh2"),
             vec!["\"vh2\" . 10.244.2.0/24"]
         );
         assert_eq!(
-            super::spoof_elements_of(SPOOF_MACS_JSON, "vh1"),
+            super::spoof_elements_of(SPOOF_MACS_JSON, "macs", "vh1"),
             vec!["\"vh1\" . 02:42:ac:11:00:02"]
         );
-        assert!(super::spoof_elements_of(SPOOF_MACS_JSON, "vh2").is_empty());
-        assert!(super::spoof_elements_of("not json", "vh1").is_empty());
+        assert!(super::spoof_elements_of(SPOOF_MACS_JSON, "macs", "vh2").is_empty());
+        assert!(super::spoof_elements_of("not json", "src", "vh1").is_empty());
+        // A whole table is read at once: another set's elements are not this one's.
+        assert!(super::spoof_elements_of(SPOOF_SRC_JSON, "src6", "vh1").is_empty());
+    }
+
+    /// From what `nft -j list sets inet dlxing` printed on a node (nft 1.1.3).
+    #[test]
+    fn an_address_leaves_only_the_sets_that_hold_it() {
+        let listed = r#"{"nftables": [{"metainfo": {"version": "1.1.3"}},
+            {"set": {"name": "dlxall", "table": "dlxing", "elem": ["10.242.56.164", "10.242.0.9"]}},
+            {"set": {"name": "dlxall6", "table": "dlxing", "elem": ["fd76:e6f9:965b:1::38a4"]}},
+            {"set": {"name": "dlxbr", "table": "dlxing", "elem": ["dlxn6336718d"]}},
+            {"set": {"name": "dlxns933b5bde", "table": "dlxing", "elem": ["10.242.56.164"]}},
+            {"set": {"name": "dlxnsother", "table": "dlxing"}},
+            {"set": {"name": "dlxns6933b5bde", "table": "dlxing", "elem": ["fd76:e6f9:965b:1::38a4"]}}]}"#;
+        let addrs = [
+            "10.242.56.164".to_string(),
+            "fd76:e6f9:965b:1:0:0:0:38a4".into(),
+        ];
+        let run = |all| super::leave_ns_sets_script(listed, &addrs, all);
+        let line = |set: &str, a: &str| format!("delete element inet dlxing {set} {{ {a} }}\n");
+        let (v4, v6) = ("10.242.56.164", "fd76:e6f9:965b:1::38a4");
+        let ns = line("dlxns933b5bde", v4) + &line("dlxns6933b5bde", v6);
+        assert_eq!(run(false), ns);
+        assert_eq!(run(true), line("dlxall", v4) + &line("dlxall6", v6) + &ns);
+        assert_eq!(super::leave_ns_sets_script("", &addrs, true), "");
     }
 
     /// A reused port must be re-pinned WITHOUT ever leaving `@ports` while the

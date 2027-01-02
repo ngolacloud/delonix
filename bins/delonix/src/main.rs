@@ -679,7 +679,7 @@ enum Cmd {
         #[command(subcommand)]
         action: cmd::stack::StackCmd,
     },
-    /// Native `docker-compose.yml` support (up/down/ps/logs/config).
+    /// Native `docker-compose.yml` support.
     Compose {
         #[command(subcommand)]
         action: cmd::compose::ComposeCmd,
@@ -2489,6 +2489,38 @@ fn cmd_syntax(editor: SyntaxEditor, dir: Option<&std::path::Path>) -> Result<()>
     Ok(())
 }
 
+/// `path` with the `sbin` directories it lacks at the end, so nothing it already
+/// finds changes. `None` when it has them all.
+fn path_with_sbin(path: &str) -> Option<String> {
+    let has = |d: &&str| path.split(':').any(|p| p.trim_end_matches('/') == *d);
+    let sbin = ["/usr/local/sbin", "/usr/sbin", "/sbin"].into_iter();
+    let missing: Vec<&str> = sbin.filter(|d| !has(d)).collect();
+    (!missing.is_empty()).then(|| {
+        let old = std::iter::once(path).filter(|p| !p.is_empty());
+        old.chain(missing).collect::<Vec<_>>().join(":")
+    })
+}
+
+#[cfg(test)]
+mod path_tests {
+    #[test]
+    fn the_sbin_directories_go_last_and_only_when_missing() {
+        let debian = "/usr/local/bin:/usr/bin:/bin";
+        assert_eq!(
+            super::path_with_sbin(debian).unwrap(),
+            format!("{debian}:/usr/local/sbin:/usr/sbin:/sbin")
+        );
+        assert_eq!(
+            super::path_with_sbin("/usr/sbin/:/bin").unwrap(),
+            "/usr/sbin/:/bin:/usr/local/sbin:/sbin"
+        );
+        assert_eq!(
+            super::path_with_sbin("/usr/local/sbin:/usr/sbin:/sbin"),
+            None
+        );
+    }
+}
+
 fn main() {
     // `delonix image ls | head` used to end in a Rust PANIC — "failed printing to
     // stdout: Broken pipe (os error 32)" plus a backtrace note — because Rust's
@@ -2512,6 +2544,11 @@ fn main() {
     // thread exists, so no other thread can be mid-write.
     unsafe {
         install_sigpipe_handler();
+    }
+    // Debian leaves `sbin` out of a normal user's PATH, and `nft`, `ip` and `tc` are
+    // there (#1833). Done once, before any thread exists; children inherit it.
+    if let Some(path) = path_with_sbin(&std::env::var("PATH").unwrap_or_default()) {
+        std::env::set_var("PATH", path);
     }
     // An image's owners become a layer every rootless container of it stacks
     // (ADR-0125); building one needs this binary's mapped user namespace, and
@@ -3658,7 +3695,7 @@ mod cluster_name_tests {
     #[test]
     fn without_name_the_subcommands_are_unchanged() {
         assert!(
-            matches!(parse(&["ls", "-A"]), (None, k, Some(ClusterCmd::Ls { all: true })) if k.is_empty())
+            matches!(parse(&["ls", "-A"]), (None, k, Some(ClusterCmd::Ls { all: true, .. })) if k.is_empty())
         );
         assert!(matches!(
             parse(&["start", "gdg", "--no-wait"]),

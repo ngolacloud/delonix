@@ -446,15 +446,31 @@ fn default_prefix() -> String {
 
 // ---- process helpers -----------------------------------------------------
 
+/// A tool that did not start. Said as «No such file or directory», a missing one
+/// sent the reader looking for a path (#1833).
+fn spawn_failed(prog: &str, e: &std::io::Error) -> Error {
+    let message = if e.kind() == std::io::ErrorKind::NotFound {
+        let package = match prog {
+            "nft" => "nftables",
+            "ip" | "tc" => "iproute2",
+            other => other,
+        };
+        format!("`{prog}` is not in the PATH — install the package `{package}`")
+    } else {
+        format!("{prog}: {e}")
+    };
+    Error::Command {
+        context: "spawn",
+        message,
+    }
+}
+
 /// Runs a command; errors if the exit code is not zero.
 fn run(prog: &str, args: &[&str]) -> Result<()> {
     let out = Command::new(prog)
         .args(args)
         .output()
-        .map_err(|e| Error::Command {
-            context: "spawn",
-            message: format!("{prog}: {e}"),
-        })?;
+        .map_err(|e| spawn_failed(prog, &e))?;
     if !out.status.success() {
         return Err(Error::Command {
             context: "net cmd",
@@ -478,10 +494,7 @@ fn capture(prog: &str, args: &[&str]) -> Result<String> {
     let out = Command::new(prog)
         .args(args)
         .output()
-        .map_err(|e| Error::Command {
-            context: "spawn",
-            message: format!("{prog}: {e}"),
-        })?;
+        .map_err(|e| spawn_failed(prog, &e))?;
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
