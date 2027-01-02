@@ -1950,6 +1950,95 @@ if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
 fi
 
 ########################################
+section "scripts written for docker: several names, pipes, and builds from stdin (#1803)"
+
+if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
+  check "#1803: save to a pipe, load from stdin, and two images in one archive" ok bash -c "
+    set -o pipefail
+    '$BIN' image tag '$IMG' 'e2e-two-$PFX:a' && '$BIN' image tag '$IMG' 'e2e-two-$PFX:b' || exit 1
+    '$BIN' image save 'e2e-two-$PFX:a' 'e2e-two-$PFX:b' > '$OUT/two.tar' || exit 1
+    '$BIN' rmi 'e2e-two-$PFX:a' 'e2e-two-$PFX:b' || exit 1
+    '$BIN' image ls | grep -qF 'e2e-two-$PFX' && { echo 'rmi left a name behind'; exit 1; }
+    '$BIN' image load < '$OUT/two.tar' || exit 1
+    [ \"\$('$BIN' image ls | grep -cF 'e2e-two-$PFX:')\" -ge 2 ]"
+  check "#1803: one name that does not exist gives 4, and the others still go" 4 \
+    "$BIN" rmi "e2e-two-$PFX:a" "e2e-nosuch-$PFX:x" "e2e-two-$PFX:b"
+  check "#1803: the two names of that rmi left the store" ok bash -c \
+    "! '$BIN' image ls | grep -F 'e2e-two-$PFX'"
+  rm -f "$OUT/two.tar"
+  check "#1803: a RUN heredoc runs its body, and both tags name the result" ok bash -c "
+    printf 'FROM %s\nRUN <<EOF\necho one > /f\necho two >> /f\nEOF\nCMD [\"cat\", \"/f\"]\n' '$IMG' > '$OUT/heredoc.df'
+    '$BIN' build -t 'e2e-hd-$PFX:a' -t 'e2e-hd-$PFX:b' --build-arg NOPE=1 - < '$OUT/heredoc.df' > '$OUT/heredoc.log' 2>&1 || { cat '$OUT/heredoc.log'; exit 1; }
+    grep -q NOPE '$OUT/heredoc.log' || { echo 'the unused build-arg was not named'; exit 1; }
+    for t in a b; do [ \"\$('$BIN' container run --rm --net none 'e2e-hd-$PFX:'\$t | tr '\\n' ' ')\" = 'one two ' ] || exit 1; done"
+  check "teardown: the heredoc build's two tags leave the store" ok "$BIN" rmi -f "e2e-hd-$PFX:a" "e2e-hd-$PFX:b"
+  rm -f "$OUT/heredoc.df" "$OUT/heredoc.log"
+  check "#1803: image prune --dry-run removes nothing" ok bash -c \
+    "'$BIN' image prune -a --dry-run >/dev/null && '$BIN' image ls | grep -qF '$IMG '"
+fi
+check "#1803: volumes: ls -q, prune --dry-run keeps them, rm takes two" ok bash -c "
+  '$BIN' volume create 'e2e-va-$PFX' >/dev/null && '$BIN' volume create 'e2e-vb-$PFX' >/dev/null || exit 1
+  '$BIN' volume prune --dry-run || exit 1
+  [ \"\$('$BIN' volume ls -q | grep -c 'e2e-v[ab]-$PFX\$')\" = 2 ] || exit 1
+  '$BIN' volume rm 'e2e-va-$PFX' 'e2e-vb-$PFX' || exit 1
+  ! '$BIN' volume ls -q | grep 'e2e-v[ab]-$PFX\$'"
+check "#1803: secret rm takes two names" ok bash -c "
+  '$BIN' secret create 'e2e-sa-$PFX' --from-literal k=v && '$BIN' secret create 'e2e-sb-$PFX' --from-literal k=v || exit 1
+  '$BIN' secret rm 'e2e-sa-$PFX' 'e2e-sb-$PFX'"
+
+CV="$OUT/composev-$PFX"; mkdir -p "$CV"
+cat >"$CV/compose.yml" <<YAML
+services:
+  web: { image: "$IMG", command: ["sleep", "600"], depends_on: [db], networks: [back], stop_grace_period: 1s }
+  db: { image: "$IMG", command: ["sleep", "600"], networks: [back], stop_grace_period: 1s }
+networks: { back: {} }
+YAML
+if [[ $E2E_HAVE_IMAGE -eq 1 ]]; then
+  check "#1803: compose up SERVICE brings what it depends on, and no default network" ok bash -c "
+    '$BIN' compose up web -d -f '$CV/compose.yml' -p 'cv$PFX' || exit 1
+    [ \"\$('$BIN' compose ps -f '$CV/compose.yml' -p 'cv$PFX' | grep -c Running)\" = 2 ] || exit 1
+    ! '$BIN' network ls | grep 'cv${PFX}_default'"
+  check "#1803: compose exec gives the command's output and exit code" ok bash -c "
+    [ \"\$('$BIN' compose exec -f '$CV/compose.yml' -p 'cv$PFX' -T web echo hi)\" = hi ] || exit 1
+    '$BIN' compose exec -f '$CV/compose.yml' -p 'cv$PFX' -T web sh -c 'exit 7'; [ \$? = 7 ]"
+  check "#1803: compose stop, start and restart keep the same containers" ok bash -c "
+    ids() { '$BIN' container ps -a --filter name='cv$PFX' -q | sort; }
+    c() { '$BIN' compose \"\$@\" -f '$CV/compose.yml' -p 'cv$PFX'; }
+    before=\$(ids); c stop || exit 1; c ps | grep Running && exit 1
+    c start || exit 1; c restart web || exit 1
+    [ \"\$(c ps | grep -c Running)\" = 2 ] && [ \"\$(ids)\" = \"\$before\" ]"
+  check "#1803: compose run is a container of its own, and returns its code" ok bash -c "
+    '$BIN' compose run -f '$CV/compose.yml' -p 'cv$PFX' --rm -T web sh -c 'exit 5'; [ \$? = 5 ] || exit 1
+    [ \"\$('$BIN' compose run -f '$CV/compose.yml' -p 'cv$PFX' --rm -T web echo only 2>/dev/null)\" = only ] || exit 1
+    [ \"\$('$BIN' compose ps -f '$CV/compose.yml' -p 'cv$PFX' | grep -c Running)\" = 2 ]"
+  printf 'FROM %s\nCMD true\n' "$IMG" > "$CV/Dockerfile"
+  printf 'services: { b: { build: ., image: "e2e-cb-%s:x" }, i: { image: "%s" } }\n' "$PFX" "$IMG" > "$CV/build.yml"
+  check "#1803: compose build makes the image its service names" ok bash -c "
+    '$BIN' compose build -f '$CV/build.yml' && '$BIN' image ls | grep -qF 'e2e-cb-$PFX:x'"
+  check "#1803: compose pull -q prints the id of the image that is not built" ok bash -c "
+    [ \"\$('$BIN' compose pull -q -f '$CV/build.yml' | wc -l)\" -eq 1 ]"
+  check "teardown: the compose build's image leaves the store" ok "$BIN" rmi "e2e-cb-$PFX:x"
+  check "#1803: a service that is not in the file gives 4" 4 \
+    "$BIN" compose stop -f "$CV/compose.yml" -p "cv$PFX" nosuch
+  check "teardown: that compose project comes down" ok \
+    "$BIN" compose down -f "$CV/compose.yml" -p "cv$PFX"
+fi
+rm -rf "$OUT/composev-$PFX"
+check "#1803: apply -f - reads the manifest from stdin" ok bash -c "
+  printf 'apiVersion: storage.delonix.io/v1alpha1\nkind: Volume\nmetadata: { name: e2e-in-$PFX }\nspec: {}\n' | '$BIN' apply -f - || exit 1
+  '$BIN' get volumes 'e2e-in-$PFX' -o json | grep -q '\"e2e-in-$PFX\"' || exit 1
+  '$BIN' volume rm 'e2e-in-$PFX'"
+check "#1803: a named get -o json of nothing gives 4" 4 "$BIN" get volumes "e2e-nosuch-$PFX" -o json
+check "#1803: get nodes -o json names this machine" ok bash -c "'$BIN' get nodes -o json | grep -q '\"name\"'"
+check "#1803: get kubernetesclusters -o json is JSON" ok bash -c \
+  "'$BIN' get kubernetesclusters -o json | python3 -c 'import json,sys; json.load(sys.stdin)'"
+
+# #1833: Debian's PATH for a normal user has no sbin.
+check "#1833: a network works with a PATH that has no sbin" ok bash -c "
+  PATH=/usr/local/bin:/usr/bin:/bin '$BIN' network create 'e2e-np-$PFX' || exit 1
+  PATH=/usr/local/bin:/usr/bin:/bin '$BIN' network rm 'e2e-np-$PFX'"
+
+########################################
 section "fix/open-issues: one check per issue the branch closed (#1079 #1084 #1080 #1083 #1071 #1040 #1082 #1072 #1081)"
 
 # #1079: `--tmpfs /p:opts` handed every option to mount(2) as tmpfs DATA, so a
@@ -8821,12 +8910,6 @@ check "ingress ls json separa governado de aberto" ok bash -c \
     check "get $_k -o json é JSON a sério" ok bash -c \
       "'$BIN' get $_k -o json | python3 -c 'import json,sys; json.load(sys.stdin)'"
   done
-  # E o Kind que CONTINUA sem JSON é recusado, não fingido — a lista encolheu,
-  # não desapareceu, e recusado-com-razão e em-falta são estados diferentes.
-  check "get kubernetesclusters -o json continua recusado, com razão" 1 \
-    "$BIN" get kubernetesclusters -o json
-  check "…e a recusa diz que a listagem é table-only" ok bash -c \
-    "'$BIN' get kubernetesclusters -o json 2>&1 | grep -q 'table-only'"
   check "net flow --help" ok "$BIN" net flow --help
   # `net boot` dobrou-se em `system boot` no B2 (#151), com `namespace`.
   check "system boot status" ok "$BIN" system boot status
@@ -9598,8 +9681,6 @@ for k in pods virtualmachines networks volumes secrets images \
 done
 # O container é a superfície IMPERATIVA (§3.3 da especificação), não declarativa.
 check "get containers explica-se"  1 "$BIN" get containers
-# Um formato que o grupo não sabe produzir é RECUSADO, não ignorado.
-check "get -o json onde não há"    1 "$BIN" get kubernetesclusters -o json
 # As três grafias de um Kind são a mesma pergunta.
 check "get aceita o plural"       ok "$BIN" get pods
 check "get aceita o singular"     ok "$BIN" get pod

@@ -32,12 +32,12 @@ pub use cas::{sha256_hex, Cas};
 pub use detect::{detect, Detected};
 pub use error::{Error, Result};
 pub use image::{Image, ImageConfig, ImageStore};
-pub use load::load_docker_archive;
+pub use load::{load_docker_archive, load_docker_archives};
 pub use registry::{
     build_manifest, http_get, http_get_at_most, http_get_feed, pull_from_registry,
     pull_from_registry_with_creds, pull_image_with_creds_full, push_to_registry, PulledImage,
 };
-pub use save::{write_oci_archive, write_oci_media_archive, OciArchive};
+pub use save::{write_oci_archive, write_oci_archives, write_oci_media_archive, OciArchive};
 pub use sign::{
     public_key_fingerprint, verify_blob, verify_pulled_signature_at, verify_signature,
     verify_signature_at,

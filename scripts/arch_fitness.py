@@ -540,6 +540,8 @@ CLI_DESTINATION = {
     # a translation of the manifest model, so it extracts with `manifest`.
     "k8s_convert": "delonix-stack",
     "k8s_convert_gate": "delonix-stack",  # the round-trip gate of k8s_convert (tests only)
+    "compose_verbs": "delonix-stack",  # stop/start/exec/run over a compose project, a submodule of compose
+    "applied": "delonix-stack",  # get/describe/delete of what `stack plan` reads inside another record
     "compose_lower": "delonix-stack",  # compose → Pod/Volume/Network, a submodule of compose (ADR-0127)
     "compose_parity": "delonix-stack",  # the compose-up/lowered-Stack parity gate (tests only)
     # `manifest convert` of the Kinds ADR-0123 D1 retires: a rewrite of the

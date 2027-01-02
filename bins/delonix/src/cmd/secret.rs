@@ -108,8 +108,8 @@ pub enum SecretCmd {
     },
     /// Remove a secret.
     Rm {
-        #[arg(add = clap_complete::engine::ArgValueCandidates::new(super::complete::secrets))]
-        name: String,
+        #[arg(required = true, add = clap_complete::engine::ArgValueCandidates::new(super::complete::secrets))]
+        names: Vec<String>,
     },
     /// Rotate one key's VALUE to a fresh random one.
     ///
@@ -947,19 +947,20 @@ pub fn run(action: SecretCmd) -> Result<()> {
                 )
             );
         }
-        SecretCmd::Rm { name } => {
-            store.remove(&name)?;
+        SecretCmd::Rm { names } => super::container::for_each_id(&names, |name| {
+            store.remove(name)?;
             // The event log had NO record of any secret/volume/storage lifecycle
             // operation — only containers. A credential being destroyed is exactly
             // what an operator needs to find in `system events` afterwards. The
             // NAME only: values never leave the vault, and events are deliberately
             // short (see `events.rs` on PIPE_BUF atomicity).
-            delonix_node::events::emit(&state_root(), "secret", "remove", &name, &name, None);
+            delonix_node::events::emit(&state_root(), "secret", "remove", name, name, None);
             println!(
                 "{}",
-                super::po::tf("secret '{name}' removed", &[("name", &name)])
+                super::po::tf("secret '{name}' removed", &[("name", name)])
             );
-        }
+            Ok(())
+        })?,
         SecretCmd::Rotate { name, key, length } => {
             if length == 0 {
                 return Err(Error::Invalid(

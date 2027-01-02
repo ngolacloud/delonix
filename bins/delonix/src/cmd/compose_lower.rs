@@ -234,7 +234,8 @@ pub(crate) fn lower_stack_compose(
         }
     }
     let default_net = network_names["default"].clone();
-    if !out.iter().any(|d| d.metadata.name == default_net) {
+    // As `compose up` does: only for the services that name no network.
+    if uses_default(&compose, &order) && !out.iter().any(|d| d.metadata.name == default_net) {
         out.push(doc(k::NETWORK, &default_net, serde_json::json!({}))?);
     }
     for (key, vol) in &compose.volumes {

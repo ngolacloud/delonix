@@ -22,6 +22,7 @@ pub static ENTRIES: &[Entry] = &[
             ("a Delonixfile, or any other build file path", "delonix build -t myapp:v1 -f Delonixfile ."),
             ("a build secret, bind-mounted live for one `RUN` and structurally unable to reach a layer", "delonix build -t myapp:v1 --secret id=npmrc,src=/home/me/.npmrc ."),
             ("cross-arch: resolves the right base image and stamps the arch into the result", "delonix build -t myapp:v1 --platform linux/arm64 ."),
+            ("the build file on stdin, without a context", "cat Dockerfile | delonix build -t myapp:v1 -"),
         ],
         see_also: &["image ls", "image push", "container run", "init"],
     },
@@ -145,6 +146,7 @@ pub static ENTRIES: &[Entry] = &[
             ("the common case — repository and tag", "delonix pull postgres:16"),
             ("a registry other than Docker Hub — write it out in the reference", "delonix pull ghcr.io/ngolacloud/kaeso-odoo:18"),
             ("refuse the image unless it carries a cosign signature made by this key", "delonix pull --verify cosign.pub ghcr.io/ngolacloud/app:1.2.0"),
+            ("print only the image id, for a script", "delonix pull -q postgres:16"),
         ],
         see_also: &["image pull", "image ls", "run"],
     },
@@ -192,6 +194,7 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("remove an image nothing is using", "delonix rmi alpine:3.19"),
             ("remove it even though a container still references it", "delonix rmi -f odoo:16"),
+            ("several at once", "delonix rmi alpine:3.18 alpine:3.19"),
         ],
         see_also: &["images", "rm", "image remove"],
     },
@@ -209,7 +212,8 @@ pub static ENTRIES: &[Entry] = &[
         group: "Artifacts",
         examples: &[
             ("move an image to another machine with no registry in between", "delonix save postgres:16 -o postgres-16.tar"),
-            ("pipe it straight into gzip instead of writing the plain archive", "delonix save nginx -o /dev/stdout | gzip > nginx.tar.gz"),
+            ("pipe it straight into gzip instead of writing the plain archive", "delonix save nginx | gzip > nginx.tar.gz"),
+            ("several images in one archive", "delonix save postgres:16 nginx -o both.tar"),
         ],
         see_also: &["load", "push", "image save"],
     },
@@ -218,7 +222,7 @@ pub static ENTRIES: &[Entry] = &[
         group: "Artifacts",
         examples: &[
             ("read back an archive written by `save`, `docker save` or `podman save`", "delonix load -i postgres-16.tar"),
-            ("a gzipped archive has to be gunzipped first", "gunzip -c nginx.tar.gz > nginx.tar && delonix load -i nginx.tar"),
+            ("a gzipped archive has to be gunzipped first", "gunzip -c nginx.tar.gz | delonix load"),
         ],
         see_also: &["save", "images", "image load"],
     },
@@ -732,11 +736,71 @@ pub static ENTRIES: &[Entry] = &[
         group: "Lifecycle",
         examples: &[
             ("build, then network, then volumes, then the containers in depends_on order", "delonix compose up -d"),
+            ("one service, and what it depends on", "delonix compose up web"),
             ("a compose file that lives somewhere else", "delonix compose up -f docker-compose.yml -d"),
             ("the resolved project, creating nothing", "delonix compose up --dry-run"),
             ("two copies of the same file side by side, told apart by project name", "delonix compose up -p staging -d"),
         ],
         see_also: &["compose ps", "compose logs", "compose down", "compose config"],
+    },
+    Entry {
+        path: "compose stop",
+        group: "Lifecycle",
+        examples: &[
+            ("stop the project, and keep its containers for a start", "delonix compose stop"),
+            ("one service only, with a minute to finish", "delonix compose stop -t 60 db"),
+        ],
+        see_also: &["compose start", "compose down"],
+    },
+    Entry {
+        path: "compose start",
+        group: "Lifecycle",
+        examples: &[
+            ("bring back what stop left", "delonix compose start"),
+        ],
+        see_also: &["compose stop", "compose up"],
+    },
+    Entry {
+        path: "compose restart",
+        group: "Lifecycle",
+        examples: &[
+            ("after a change the running process has to read", "delonix compose restart web"),
+        ],
+        see_also: &["compose stop", "compose start"],
+    },
+    Entry {
+        path: "compose exec",
+        group: "Inspect",
+        examples: &[
+            ("a shell in the running container of a service", "delonix compose exec web sh"),
+            ("from a script, where there is no terminal", "delonix compose exec -T db pg_dump -U app app"),
+        ],
+        see_also: &["compose run", "container exec"],
+    },
+    Entry {
+        path: "compose run",
+        group: "Lifecycle",
+        examples: &[
+            ("a one-off job in a new container, removed when it ends", "delonix compose run --rm web ./manage.py migrate"),
+            ("without starting what the service depends on", "delonix compose run --rm --no-deps web env"),
+        ],
+        see_also: &["compose exec", "compose up"],
+    },
+    Entry {
+        path: "compose build",
+        group: "Lifecycle",
+        examples: &[
+            ("build what the project declares, and start nothing", "delonix compose build"),
+        ],
+        see_also: &["compose up", "build"],
+    },
+    Entry {
+        path: "compose pull",
+        group: "Lifecycle",
+        examples: &[
+            ("fetch the images before an up", "delonix compose pull"),
+        ],
+        see_also: &["compose up", "pull"],
     },
     Entry {
         path: "compose config",
@@ -1344,6 +1408,7 @@ pub static ENTRIES: &[Entry] = &[
         group: "Maintenance",
         examples: &[
             ("drop the dangling images and the blobs nobody references", "delonix image prune"),
+            ("see what would go, and remove nothing", "delonix image prune -a --dry-run"),
             ("also drop tagged images no container uses", "delonix image prune -a -f"),
         ],
         see_also: &["image remove", "image ls", "container prune", "system prune"],
@@ -1528,7 +1593,7 @@ pub static ENTRIES: &[Entry] = &[
         group: "Storage",
         examples: &[
             ("read back an archive written by `save`, `docker save` or `podman save`", "delonix image load -i postgres-16.tar"),
-            ("a gzipped archive has to be gunzipped first", "gunzip -c nginx.tar.gz > nginx.tar && delonix image load -i nginx.tar"),
+            ("a gzipped archive has to be gunzipped first", "gunzip -c nginx.tar.gz | delonix image load"),
         ],
         see_also: &["image save", "image ls", "image pull"],
     },
@@ -1537,7 +1602,8 @@ pub static ENTRIES: &[Entry] = &[
         group: "Storage",
         examples: &[
             ("move an image to another machine with no registry in between", "delonix image save postgres:16 -o postgres-16.tar"),
-            ("pipe it straight into gzip instead of writing the plain archive", "delonix image save nginx -o /dev/stdout | gzip > nginx.tar.gz"),
+            ("pipe it straight into gzip instead of writing the plain archive", "delonix image save nginx | gzip > nginx.tar.gz"),
+            ("several images in one archive", "delonix image save postgres:16 nginx -o both.tar"),
         ],
         see_also: &["image load", "image push", "image export"],
     },
@@ -4110,6 +4176,7 @@ pub static ENTRIES: &[Entry] = &[
         examples: &[
             ("a named volume, so the data outlives the container that writes to it", "delonix volume create pgdata"),
             ("what exists, with driver and mountpoint", "delonix volume ls"),
+            ("names only, for a script", "delonix volume ls -q"),
             ("how much disk one of them really holds, measured from inside the userns", "delonix volume inspect pgdata"),
         ],
         see_also: &["container run", "volume create", "volume snapshot", "dashboard"],
@@ -4180,6 +4247,7 @@ pub static ENTRIES: &[Entry] = &[
         group: "Maintenance",
         examples: &[
             ("DESTROY every local volume nothing references — the data does not come back", "delonix volume prune"),
+            ("see what would go, and remove nothing", "delonix volume prune --dry-run"),
             ("in CI, where there is no terminal to confirm at", "delonix volume prune -f"),
             ("reclaim the disk of a tenant that no longer exists — its volumes live under its own namespace, where an unscoped prune never looks", "delonix volume prune --namespace acme -f"),
             ("the whole store: the unscoped root AND every tenant", "delonix volume prune -A -f"),
@@ -4250,6 +4318,7 @@ pub static ENTRIES: &[Entry] = &[
         group: "Inspect",
         examples: &[
             ("every volume, with driver and mountpoint", "delonix volume ls"),
+            ("names only, for a script", "delonix volume ls -q"),
             ("as JSON, for a backup job or a monitoring script", "delonix volume ls -o json"),
             ("every namespace at once, so a share hanging off a parent is never invisible", "delonix volume ls -A"),
         ],
